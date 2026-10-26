@@ -133,11 +133,112 @@ impl crate::desk::Host for MockHost {
     }
 
     fn spawn(&self, argv: &[String]) -> Result<(), String> {
-        self.log
-            .lock()
-            .expect("log")
-            .push(format!("spawn {}", argv.join(" ")));
+        let line = format!("spawn {}", argv.join(" "));
+        eprintln!("mock: {line}");
+        self.log.lock().expect("log").push(line);
         Ok(())
+    }
+
+    /// Canned answers for the read-only probes; nothing is run.
+    fn capture(&self, argv: &[String], _timeout: Duration) -> Result<String, String> {
+        let line = format!("capture {}", argv.join(" "));
+        eprintln!("mock: {line}");
+        self.log.lock().expect("log").push(line);
+        match argv.first().map(String::as_str) {
+            Some("omarchy-toggle-nightlight") => {
+                Ok(r#"{"enabled":false,"temperature":6500}"#.into())
+            }
+            Some("omarchy-shell") => Ok("off\n".into()),
+            Some("omarchy-theme-list") => Ok("Catppuccin\nGruvbox\nKanagawa\nTokyo Night\n".into()),
+            Some("omarchy-theme-current") => Ok("Tokyo Night\n".into()),
+            _ => Ok(String::new()),
+        }
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.state_dir.join("home")
+    }
+
+    fn script_dirs(&self) -> Vec<std::path::PathBuf> {
+        vec![self.state_dir.join("bin")]
+    }
+
+    fn keylock_state(&self) -> Option<Value> {
+        None
+    }
+
+    fn proc_source(&self) -> Box<dyn crate::desk::procs::Source> {
+        Box::<crate::desk::procs::Fake>::default()
+    }
+
+    fn clipboard_text(&self) -> String {
+        "copied text".into()
+    }
+
+    fn trowel_exe(&self) -> String {
+        "trowel".into()
+    }
+
+    fn timer_sound(&self) -> bool {
+        true
+    }
+
+    fn state_exists(&self) -> bool {
+        self.state_dir.join("state.sqlite").exists()
+    }
+}
+
+/// Fixture `omarchy-*` scripts for "All Omarchy commands" (never run: spawn only logs).
+fn write_mock_scripts(dir: &std::path::Path) {
+    let bin = dir.join("bin");
+    let _ = fs::create_dir_all(&bin);
+    for (name, body) in [
+        ("omarchy-theme-bg-next", "# omarchy:summary=Cycle to the next background for the current theme\n"),
+        ("omarchy-update", "# omarchy:summary=Update Omarchy and the system\ngum confirm \"Update?\"\n"),
+        ("omarchy-toggle-idle", "# omarchy:summary=Toggle idle behavior\n# omarchy:args=[toggle|stay-awake|allow-idle|status]\n"),
+        ("omarchy-theme-set", "# omarchy:summary=Apply an Omarchy theme\n# omarchy:args=<theme-name>\n"),
+        ("omarchy-internal", "# omarchy:summary=Internal\n# omarchy:hidden=true\n"),
+    ] {
+        let _ = fs::write(bin.join(name), body);
+    }
+}
+
+/// Five snippets and two timers, so every Phase 9 view has something to show.
+fn seed_desk(desk: &crate::desk::Desk) {
+    let sink = crate::desk::Sink::new(|_| {}, || false);
+    let snippets = [
+        ("Email signature", ";sig", "Best,\nAlex"),
+        ("Meeting link", ";meet", "https://meet.example.com/trowel"),
+        (
+            "Greeting",
+            ";hi",
+            "Hi {argument:name}, thanks for reaching out!",
+        ),
+        ("Today's date", ";date", "{date}"),
+        ("Quote clipboard", ";quote", "> {clipboard}"),
+    ];
+    for (name, keyword, body) in snippets {
+        let _ = desk.handle(
+            serde_json::from_value(json!({"op": "snippet_save", "snippet": {"name": name, "keyword": keyword, "body": body}}))
+                .expect("op"),
+            sink.clone(),
+        );
+    }
+    let _ = desk.handle(
+        serde_json::from_value(json!({"op": "timer_start", "seconds": 1500, "label": "Tea"}))
+            .expect("op"),
+        sink.clone(),
+    );
+    if let Ok(t) = desk.handle(
+        serde_json::from_value(json!({"op": "timer_start", "seconds": 600, "label": "Stretch"}))
+            .expect("op"),
+        sink.clone(),
+    ) {
+        let _ = desk.handle(
+            serde_json::from_value(json!({"op": "timer_pause", "timer_id": t["timer"]["id"]}))
+                .expect("op"),
+            sink,
+        );
     }
 }
 
@@ -232,7 +333,9 @@ pub fn run(opts: MockOpts) -> io::Result<()> {
     // `<socket>.state`: one per mock (tests run several side by side in /tmp), empty each run.
     let desk_dir = std::path::PathBuf::from(format!("{}.state", socket.display()));
     let _ = fs::remove_dir_all(&desk_dir);
+    write_mock_scripts(&desk_dir);
     let desk = crate::desk::Desk::new(Arc::new(MockHost::new(desk_dir)));
+    seed_desk(&desk);
     let state = Arc::new(MockState {
         desk,
         launcher,
@@ -495,6 +598,7 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
                             .to_string(),
                         );
                     }
+                    "island" => state.desk.island.subscribe(conn.sink.clone()),
                     _ => {}
                 }
             }
