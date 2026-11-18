@@ -127,7 +127,7 @@ Item {
     }
     if (root.phase === "words") {
       // Rows on screen already: the field's hairline says meaning search is still running (11.6).
-      if (client.rows.count > 0)
+      if (client.rows.count > 0 || root.showCalc)
         return ""
       var st = client.status || {}
       return st.worker === "starting" ? "Matching words; meaning search is warming up…" : "Matching words…"
