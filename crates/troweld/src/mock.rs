@@ -692,16 +692,16 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
         },
-        op => match {
+        op => {
             // Blocks this connection like a slow daemon would delay the answer.
             if matches!(op, Op::AppsQuery { .. }) && !state.apps_latency.is_zero() {
                 std::thread::sleep(state.apps_latency);
             }
-            state.launcher.handle(op)
-        } {
-            Ok(body) => reply_ok(conn, id, body),
-            Err((code, message)) => reply_error(conn, Some(id), code, message),
-        },
+            match state.launcher.handle(op) {
+                Ok(body) => reply_ok(conn, id, body),
+                Err((code, message)) => reply_error(conn, Some(id), code, message),
+            }
+        }
     }
 }
 
