@@ -64,6 +64,7 @@ Rectangle {
       width: parent.width
       text: root.title
       elide: Text.ElideRight
+      horizontalAlignment: Text.AlignLeft
       color: Theme.foreground
       font.family: Theme.fontFamily
       font.pixelSize: Theme.rowTitleSize

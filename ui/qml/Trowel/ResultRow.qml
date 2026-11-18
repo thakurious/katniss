@@ -70,6 +70,7 @@ Rectangle {
         Text {
           width: Math.min(implicitWidth, parent.width - (place.visible ? place.implicitWidth + 6 : 0))
           text: (root.row && (root.row.title || root.row.name)) ? (root.row.title || root.row.name) : ""
+          horizontalAlignment: Text.AlignLeft
           color: Theme.foreground
           font.family: Theme.fontFamily
           font.pixelSize: Theme.rowTitleSize

@@ -159,6 +159,11 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
+# 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
+grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
+       {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
+       {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-back"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(grp), str(here / "out-grp")], capture_output=True, text=True).stdout
 states = {}
 for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
@@ -281,6 +286,7 @@ checks = [
     ("submitting the form saves: and a toast", lambda s: s["x-saved"]["toast"] == "Saved Write tests"),
     ("Esc leaves the extension's view", lambda s: s["x-back"]["view"] == "search"),
     ("Panel Background: solid 0.98, clear 0.80, frosted 0.94", lambda s: (s["x-solid"]["panelAlpha"], s["x-clear"]["panelAlpha"], s["x-frosted"]["panelAlpha"]) == (0.98, 0.8, 0.94)),
+    ("Ctrl+G keeps the process selected under the other grouping, and back", lambda s: s["grp-before"]["title"] == s["grp-after"]["title"] == s["grp-back"]["title"] and s["grp-after"]["selection"] != s["grp-before"]["selection"] and s["grp-back"]["selection"] == s["grp-before"]["selection"] and bool(s["grp-before"]["title"])),
     ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
     ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),

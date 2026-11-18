@@ -53,10 +53,29 @@ DeskView {
     }
   }
 
+  // The process Ctrl+G was pressed on: the other grouping selects the row that holds it.
+  property int keepPid: 0
+
+  function afterSync(list) {
+    if (!view.keepPid)
+      return
+    for (var i = 0; i < list.length; i++)
+      if (list[i].raw && list[i].raw.pids && list[i].raw.pids.indexOf(view.keepPid) >= 0) {
+        view.panel.selection = list[i].rowId
+        view.panel.navigated = true
+        view.keepPid = 0
+        return
+      }
+  }
+
   function toggleGroup() {
+    var r = view.panel.selectedRow
+    view.keepPid = r && r.rowType === "proc" && r.raw.pids.length ? r.raw.pids[0] : 0
     view.group = view.group === "app" ? "pid" : "app"
-    view.panel.selection = ""
-    view.panel.navigated = false
+    if (!view.keepPid) {
+      view.panel.selection = ""
+      view.panel.navigated = false
+    }
     view.client.procSubscribe(view.sort, view.group)
     view.panel.toast.show(view.group === "app" ? "Grouped by app" : "Every process")
   }

@@ -36,6 +36,9 @@ ViewBase {
 
   emptyTitle: {
     var phase = view.panel.phase
+    // The daemon is down (the banner above says so): never "Searching…" forever.
+    if (!view.client.helloOk)
+      return view.client.connected ? "Connecting to Trowel…" : "Trowel isn't running"
     if (phase === "home")
       return "Type to search apps, commands and files"
     if (phase === "codeHint")
@@ -52,6 +55,8 @@ ViewBase {
   }
   emptyDetail: {
     var phase = view.panel.phase
+    if (!view.client.helloOk)
+      return view.client.connected ? "" : "Press Start above. Search needs it, and starts it again by itself next time."
     if (phase === "home")
       return "Apps you open show up here. Ctrl+K on any app or command pins it."
     if (phase === "words" || phase === "ext")
@@ -64,6 +69,8 @@ ViewBase {
   // Footer, left: `upstream/Sources/DigUpApp/SearchPanelView.swift:131` statusText.
   statusText: {
     var phase = view.panel.phase
+    if (!view.client.helloOk)
+      return ""
     if (phase === "words") {
       // Rows on screen already: the field's hairline says meaning search is still running (11.6).
       if (view.client.rows.count > 0 || view.showCalc)

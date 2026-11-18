@@ -75,6 +75,8 @@ Rectangle {
       Text {
         width: parent.width
         text: (root.row && root.row.title) ? root.row.title : ""
+        // A right-to-left title stays flush left like its neighbours.
+        horizontalAlignment: Text.AlignLeft
         color: Theme.foreground
         font.family: root.kind === "code" ? Theme.monoFamily : Theme.fontFamily
         font.pixelSize: Theme.rowTitleSize
