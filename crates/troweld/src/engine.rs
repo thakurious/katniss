@@ -47,7 +47,16 @@ use crate::watcher::{FolderWatch, CODE_LONGEST_WAIT, CODE_QUIET, DEBOUNCE};
 const QUEUE_CAP: usize = 256;
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v2: `apps` since L2, `clipboard` since L3; `calc` (D22) has been served since L2c.
-const CAPABILITIES: &[&str] = &["code", "audio", "video", "ocr", "apps", "clipboard", "calc"];
+const CAPABILITIES: &[&str] = &[
+    "code",
+    "audio",
+    "video",
+    "ocr",
+    "apps",
+    "clipboard",
+    "calc",
+    "extensions",
+];
 const SEARCHER_REFRESH: Duration = Duration::from_secs(2);
 
 pub struct EngineOpts {
@@ -112,6 +121,8 @@ struct Engine {
     /// Phase 9 (island, processes, system commands, timers, snippets). Set right after the
     /// engine is built, since its host holds a weak reference back.
     desk: std::sync::OnceLock<Arc<crate::desk::Desk>>,
+    /// Phase 12: what connected extensions registered, and the routing between them and panels.
+    ext: crate::ext::Registry,
 }
 
 /// The desk's view of the real daemon.
@@ -376,6 +387,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         clip_expiring: AtomicBool::new(true),
         clip_sensitive_found: Mutex::new(Vec::new()),
         desk: std::sync::OnceLock::new(),
+        ext: crate::ext::Registry::new(),
     });
     let _ = engine.desk.set(crate::desk::Desk::new(Arc::new(EngineHost(
         Arc::downgrade(&engine),
@@ -602,6 +614,7 @@ fn handle_conn(stream: UnixStream, engine: Arc<Engine>, peer_pid: u32) -> io::Re
     }
     out.close();
     engine.desk().forget(&conn.sink);
+    engine.ext.disconnect(&conn.sink);
     let _ = write_thread.join();
     Ok(())
 }
@@ -1332,6 +1345,15 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
                 Err(err) => reply_error(conn, Some(id), ErrorCode::Io, err),
             }
         }
+        Op::EmbedTexts { texts, purpose } => match embed_texts(engine, &texts, purpose) {
+            Ok(body) => reply_ok(conn, id, body),
+            Err((code, message)) => reply_error(conn, Some(id), code, message),
+        },
+        op if op.is_v4() => match engine.ext.handle(op, &conn.sink) {
+            Some(Ok(body)) => reply_ok(conn, id, body),
+            Some(Err((code, message))) => reply_error(conn, Some(id), code, message),
+            None => reply_error(conn, Some(id), ErrorCode::Internal, "unrouted op"),
+        },
         op => match engine.desk().handle(op, conn.sink.clone()) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
@@ -1573,6 +1595,49 @@ fn query_vector(engine: &Engine, text: &str, code: bool) -> Option<Vec<f32>> {
         engine.query_cache.insert(key, values.clone());
     }
     vector
+}
+
+/// `embed_texts` (v4): the on-device embedder for an extension, so none loads a second model. The
+/// worker starts on demand (`not_ready` if it can't; the caller retries) and idles out like any
+/// other use of it.
+fn embed_texts(
+    engine: &Engine,
+    texts: &[String],
+    purpose: trowel_proto::EmbedPurpose,
+) -> Result<Value, (ErrorCode, String)> {
+    use base64::Engine as _;
+    if texts.is_empty() || texts.len() > 64 {
+        return Err((ErrorCode::BadRequest, "send 1 to 64 texts".into()));
+    }
+    if texts.iter().any(|t| t.len() > 8 * 1024) {
+        return Err((ErrorCode::BadRequest, "a text is at most 8 KiB".into()));
+    }
+    let prompts: Vec<String> = texts
+        .iter()
+        .map(|t| match purpose {
+            trowel_proto::EmbedPurpose::Query => Prompts::query(t),
+            trowel_proto::EmbedPurpose::Document => Prompts::document(None, t),
+        })
+        .collect();
+    engine.touch();
+    let vectors = if engine.fake {
+        FakeEmbedder::new().embed_texts(&prompts)
+    } else {
+        let mut slot = engine.encoder.lock().expect("encoder");
+        if !start_encoder(engine, &mut slot) {
+            return Err((ErrorCode::NotReady, "the embedder is not ready".into()));
+        }
+        slot.as_mut()
+            .ok_or((ErrorCode::NotReady, "no embedder".into()))?
+            .embed_texts(&prompts)
+    }
+    .map_err(|e| (ErrorCode::Internal, e))?;
+    let dim = vectors.first().map_or(0, Vec::len);
+    let encoded: Vec<String> = vectors
+        .iter()
+        .map(|v| base64::engine::general_purpose::STANDARD.encode(trowel_core::Vectors::half(v)))
+        .collect();
+    Ok(json!({"vectors": encoded, "dim": dim, "model": "embeddinggemma-2"}))
 }
 
 /// `(embed_query, fts_prefix_last)`. Hybrid without document vectors must not

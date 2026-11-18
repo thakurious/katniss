@@ -1,0 +1,1244 @@
+//! Extensions (Phase 12, protocol v4; `EXTENSIONS.md`). Another local program connects to the
+//! socket, says `hello` with `client: "extension"` and registers commands, prefix sources and
+//! views. The daemon only routes: the panel's main-field text goes out to the sources it matches
+//! with a deadline, a view's lifetime is a session, and everything a connection registered
+//! disappears when it closes. Rows, previews and text are the extension's; Trowel never learns
+//! what they mean.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+use trowel_proto::{ErrorCode, Op};
+
+use crate::desk::{OpResult, Sink};
+
+const MAX_ROWS: usize = 200;
+const MAX_ACTIONS: usize = 12;
+const MAX_MARKDOWN: usize = 64 * 1024;
+const MAX_REGISTERED: usize = 200;
+const DEFAULT_DEADLINE_MS: u64 = 150;
+const MAX_DEADLINE_MS: u64 = 1000;
+/// A global source answers queries of at least this many characters.
+const GLOBAL_MIN_CHARS: usize = 3;
+/// Keys an action may name; anything else is dropped from the row.
+const KEYS: &[&str] = &[
+    "enter",
+    "ctrl+enter",
+    "shift+enter",
+    "ctrl+delete",
+    "ctrl+e",
+    "ctrl+n",
+    "ctrl+d",
+    "space",
+];
+const PREVIEW_TYPES: &[&str] = &["markdown", "text", "form", "image"];
+
+struct Ext {
+    name: String,
+    version: String,
+    icon: Option<String>,
+    commands: Vec<Value>,
+    sources: Vec<Value>,
+    views: Vec<Value>,
+    sink: Sink,
+}
+
+struct Pending {
+    ext: String,
+    source: String,
+    ui: Sink,
+    gen: u64,
+    deadline: Instant,
+}
+
+struct Session {
+    ext: String,
+    ui: Sink,
+}
+
+#[derive(Default)]
+struct Inner {
+    exts: HashMap<String, Ext>,
+    /// Extensions seen this run that are not connected now: Settings shows "Not running".
+    gone: HashMap<String, (String, String)>,
+    disabled: HashSet<String>,
+    ui: Vec<Sink>,
+    queries: HashMap<u64, Pending>,
+    sessions: HashMap<u64, Session>,
+    previews: HashMap<u64, (String, Sink)>,
+    next: u64,
+}
+
+#[derive(Default)]
+pub struct Registry {
+    inner: Mutex<Inner>,
+}
+
+fn bad(msg: impl Into<String>) -> (ErrorCode, String) {
+    (ErrorCode::BadRequest, msg.into())
+}
+
+fn valid_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    (3..=64).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'.' || *c == b'-')
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// Commands, sources and views must each have an id (and commands and views a name or title).
+fn check_decls(kind: &str, list: &[Value], need: &[&str]) -> Result<(), (ErrorCode, String)> {
+    if list.len() > MAX_REGISTERED {
+        return Err(bad(format!("too many {kind}")));
+    }
+    let mut seen = HashSet::new();
+    for item in list {
+        let Some(id) = str_of(item, "id") else {
+            return Err(bad(format!("a {kind} needs an id")));
+        };
+        for field in need {
+            if str_of(item, field).is_none() {
+                return Err(bad(format!("{kind} {id} needs {field}")));
+            }
+        }
+        if !seen.insert(id.to_string()) {
+            return Err(bad(format!("{kind} {id} is declared twice")));
+        }
+    }
+    Ok(())
+}
+
+/// A row from an extension: `id` and `title` are required; unknown action keys are dropped and
+/// actions are capped, so a row can never claim a key Trowel owns.
+fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
+    let Some(obj) = row.as_object() else {
+        return Err(bad("a row is an object"));
+    };
+    if str_of(row, "id").is_none() || str_of(row, "title").is_none() {
+        return Err(bad("a row needs id and title"));
+    }
+    let mut out = obj.clone();
+    if let Some(Value::Array(actions)) = out.get("actions").cloned() {
+        let cleaned: Vec<Value> = actions
+            .into_iter()
+            .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
+            .take(MAX_ACTIONS)
+            .map(|mut a| {
+                let ok = a
+                    .get("keys")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| KEYS.contains(&k));
+                if !ok {
+                    if let Some(m) = a.as_object_mut() {
+                        m.remove("keys");
+                    }
+                }
+                a
+            })
+            .collect();
+        out.insert("actions".into(), Value::Array(cleaned));
+    }
+    Ok(Value::Object(out))
+}
+
+fn clean_rows(rows: &[Value]) -> Result<Vec<Value>, (ErrorCode, String)> {
+    if rows.len() > MAX_ROWS {
+        return Err(bad(format!("at most {MAX_ROWS} rows per answer")));
+    }
+    rows.iter().map(clean_row).collect()
+}
+
+fn clean_preview(preview: &Value) -> Result<Value, (ErrorCode, String)> {
+    let Some(kind) = str_of(preview, "type") else {
+        return Err(bad("a preview needs a type"));
+    };
+    if !PREVIEW_TYPES.contains(&kind) {
+        return Err(bad(format!("unknown preview type {kind}")));
+    }
+    if kind == "markdown" {
+        let len = preview
+            .get("markdown")
+            .and_then(Value::as_str)
+            .map_or(0, str::len);
+        if len > MAX_MARKDOWN {
+            return Err(bad("markdown is limited to 64 KiB"));
+        }
+    }
+    if kind == "text" && str_of(preview, "stream_id").is_none() {
+        return Err(bad("a text preview needs a stream_id"));
+    }
+    Ok(preview.clone())
+}
+
+fn send(sink: &Sink, value: Value) {
+    sink.send(value.to_string());
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Extensions switched off in Settings: their `ext_register` is refused.
+    pub fn set_disabled(&self, ids: HashSet<String>) {
+        let mut inner = self.inner.lock().expect("ext");
+        inner.disabled = ids;
+        let off: Vec<String> = inner
+            .exts
+            .keys()
+            .filter(|id| inner.disabled.contains(*id))
+            .cloned()
+            .collect();
+        for id in off {
+            Self::drop_ext(&mut inner, &id);
+        }
+        Self::changed(&inner);
+    }
+
+    fn changed(inner: &Inner) {
+        for ui in &inner.ui {
+            send(ui, json!({"event": "ext_changed"}));
+        }
+    }
+
+    /// Removes one extension and everything routed through it.
+    fn drop_ext(inner: &mut Inner, id: &str) {
+        if let Some(ext) = inner.exts.remove(id) {
+            inner
+                .gone
+                .insert(id.to_string(), (ext.name.clone(), ext.version.clone()));
+        }
+        inner.queries.retain(|_, p| p.ext != id);
+        inner.previews.retain(|_, (ext, _)| ext != id);
+        let closed: Vec<u64> = inner
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.ext == id)
+            .map(|(n, _)| *n)
+            .collect();
+        for n in closed {
+            if let Some(s) = inner.sessions.remove(&n) {
+                send(
+                    &s.ui,
+                    json!({"event": "ext_view_closed", "view_session": n}),
+                );
+            }
+        }
+    }
+
+    /// The connection closed: an extension's registrations vanish; a panel's sessions end.
+    pub fn disconnect(&self, sink: &Sink) {
+        let mut inner = self.inner.lock().expect("ext");
+        let mine: Vec<String> = inner
+            .exts
+            .iter()
+            .filter(|(_, e)| e.sink.id == sink.id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let was_ext = !mine.is_empty();
+        for id in mine {
+            Self::drop_ext(&mut inner, &id);
+        }
+        inner.ui.retain(|u| u.id != sink.id);
+        let dead: Vec<(u64, String)> = inner
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.ui.id == sink.id)
+            .map(|(n, s)| (*n, s.ext.clone()))
+            .collect();
+        for (n, ext) in dead {
+            inner.sessions.remove(&n);
+            if let Some(e) = inner.exts.get(&ext) {
+                send(
+                    &e.sink,
+                    json!({"event": "ext_view_close", "view_session": n}),
+                );
+            }
+        }
+        let stale: Vec<u64> = inner
+            .queries
+            .iter()
+            .filter(|(_, p)| p.ui.id == sink.id)
+            .map(|(n, _)| *n)
+            .collect();
+        for n in stale {
+            inner.queries.remove(&n);
+        }
+        inner.previews.retain(|_, (_, ui)| ui.id != sink.id);
+        if was_ext {
+            Self::changed(&inner);
+        }
+    }
+
+    fn owner(inner: &Inner, sink: &Sink) -> Result<String, (ErrorCode, String)> {
+        inner
+            .exts
+            .iter()
+            .find(|(_, e)| e.sink.id == sink.id)
+            .map(|(id, _)| id.clone())
+            .ok_or((ErrorCode::NotAllowed, "ext_register first".into()))
+    }
+
+    fn describe(id: &str, e: &Ext) -> Value {
+        json!({
+            "id": id, "name": e.name, "version": e.version, "icon": e.icon,
+            "commands": e.commands, "sources": e.sources, "views": e.views,
+            "state": "connected",
+        })
+    }
+
+    /// For Settings and the main list: connected extensions with what they registered, then the
+    /// ones seen earlier that are gone, then disabled ones.
+    pub fn list(&self) -> Value {
+        let inner = self.inner.lock().expect("ext");
+        let mut rows: Vec<Value> = inner
+            .exts
+            .iter()
+            .map(|(id, e)| Self::describe(id, e))
+            .collect();
+        rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let mut gone: Vec<_> = inner.gone.iter().collect();
+        gone.sort();
+        for (id, (name, version)) in gone {
+            let state = if inner.disabled.contains(id) {
+                "disabled"
+            } else {
+                "not_running"
+            };
+            rows.push(json!({
+                "id": id, "name": name, "version": version, "icon": null,
+                "commands": [], "sources": [], "views": [], "state": state,
+            }));
+        }
+        json!({"extensions": rows})
+    }
+
+    pub fn handle(&self, op: Op, sink: &Sink) -> Option<OpResult> {
+        Some(match op {
+            Op::ExtRegister {
+                ext,
+                name,
+                version,
+                icon,
+                commands,
+                sources,
+                views,
+            } => self.register(sink, ext, name, version, icon, commands, sources, views),
+            Op::ExtUpdate {
+                commands,
+                sources,
+                views,
+            } => self.update(sink, commands, sources, views),
+            Op::ExtRows {
+                request_id,
+                rows,
+                done,
+            } => self.rows(sink, request_id, &rows, done),
+            Op::ExtViewRows {
+                view_session,
+                rows,
+                status,
+                done,
+            } => self.view_rows(sink, view_session, &rows, status, done),
+            Op::ExtPreview {
+                request_id,
+                preview,
+            } => self.preview(sink, request_id, &preview),
+            Op::ExtText {
+                stream_id,
+                delta,
+                replace,
+                done,
+                error,
+            } => self.text(sink, stream_id, delta, replace, done, error),
+            Op::ExtToast { text, ttl_ms } => self.toast(sink, text, ttl_ms),
+            Op::ExtList => {
+                self.attach(sink);
+                Ok(self.list())
+            }
+            Op::ExtQueryMain { text, gen } => self.query_main(sink, &text, gen),
+            Op::ExtViewOpen {
+                ext,
+                view_id,
+                params,
+            } => self.view_open(sink, &ext, &view_id, params),
+            Op::ExtViewQuery {
+                view_session,
+                text,
+                filter,
+            } => self.view_query(sink, view_session, text, filter),
+            Op::ExtViewClose { view_session } => self.view_close(sink, view_session),
+            Op::ExtSelect {
+                ext,
+                row_id,
+                view_session,
+            } => self.select(sink, &ext, &row_id, view_session),
+            Op::ExtRun {
+                ext,
+                row_id,
+                action_id,
+                view_session,
+                form,
+            } => self.run(&ext, &row_id, &action_id, view_session, form),
+            _ => return None,
+        })
+    }
+
+    /// A panel: it gets `ext_changed`, `ext_rows`, `ext_view_rows`, `ext_preview`, `ext_text`.
+    pub fn attach(&self, sink: &Sink) {
+        let mut inner = self.inner.lock().expect("ext");
+        if !inner.ui.iter().any(|u| u.id == sink.id) {
+            inner.ui.push(sink.clone());
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register(
+        &self,
+        sink: &Sink,
+        ext: String,
+        name: String,
+        version: String,
+        icon: Option<String>,
+        commands: Vec<Value>,
+        sources: Vec<Value>,
+        views: Vec<Value>,
+    ) -> OpResult {
+        if !valid_id(&ext) {
+            return Err(bad("ext must match [a-z0-9][a-z0-9.-]{2,63}"));
+        }
+        if name.trim().is_empty() {
+            return Err(bad("name is required"));
+        }
+        check_decls("command", &commands, &["name"])?;
+        check_decls("source", &sources, &["name"])?;
+        check_decls("view", &views, &["title"])?;
+        let mut inner = self.inner.lock().expect("ext");
+        if inner.disabled.contains(&ext) {
+            return Err((
+                ErrorCode::NotAllowed,
+                format!("{ext} is turned off in Settings"),
+            ));
+        }
+        Self::check_prefixes(&inner, &ext, &sources)?;
+        inner.gone.remove(&ext);
+        inner.exts.insert(
+            ext,
+            Ext {
+                name,
+                version,
+                icon,
+                commands,
+                sources,
+                views,
+                sink: sink.clone(),
+            },
+        );
+        Self::changed(&inner);
+        Ok(json!({}))
+    }
+
+    /// A prefix belongs to one source: a second claim is refused so typing it is never ambiguous.
+    fn check_prefixes(
+        inner: &Inner,
+        ext: &str,
+        sources: &[Value],
+    ) -> Result<(), (ErrorCode, String)> {
+        let mut mine = HashSet::new();
+        for s in sources {
+            let Some(prefix) = str_of(s, "prefix") else {
+                continue;
+            };
+            if prefix.chars().count() > 3 || prefix.chars().any(char::is_whitespace) {
+                return Err(bad("a prefix is 1 to 3 characters without spaces"));
+            }
+            if !mine.insert(prefix.to_string()) {
+                return Err(bad(format!("prefix {prefix} is used twice")));
+            }
+            for (id, other) in &inner.exts {
+                if id != ext
+                    && other
+                        .sources
+                        .iter()
+                        .any(|o| str_of(o, "prefix") == Some(prefix))
+                {
+                    return Err((
+                        ErrorCode::Busy,
+                        format!("prefix {prefix} already belongs to {id}"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn update(
+        &self,
+        sink: &Sink,
+        commands: Option<Vec<Value>>,
+        sources: Option<Vec<Value>>,
+        views: Option<Vec<Value>>,
+    ) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let id = Self::owner(&inner, sink)?;
+        if let Some(c) = &commands {
+            check_decls("command", c, &["name"])?;
+        }
+        if let Some(s) = &sources {
+            check_decls("source", s, &["name"])?;
+            Self::check_prefixes(&inner, &id, s)?;
+        }
+        if let Some(v) = &views {
+            check_decls("view", v, &["title"])?;
+        }
+        let ext = inner.exts.get_mut(&id).expect("owner exists");
+        if let Some(c) = commands {
+            ext.commands = c;
+        }
+        if let Some(s) = sources {
+            ext.sources = s;
+        }
+        if let Some(v) = views {
+            ext.views = v;
+        }
+        Self::changed(&inner);
+        Ok(json!({}))
+    }
+
+    /// Which sources a main-field text goes to: the one whose prefix starts it (with the prefix
+    /// stripped), else every `global` source for a long enough text.
+    fn matching(inner: &Inner, text: &str) -> Vec<(String, String, String, u64)> {
+        let mut out = Vec::new();
+        let trimmed = text.trim_start();
+        for (ext_id, ext) in &inner.exts {
+            for s in &ext.sources {
+                let Some(source) = str_of(s, "id") else {
+                    continue;
+                };
+                let deadline = s
+                    .get("deadline_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(DEFAULT_DEADLINE_MS)
+                    .clamp(10, MAX_DEADLINE_MS);
+                match str_of(s, "prefix") {
+                    Some(prefix) if trimmed.starts_with(prefix) => out.push((
+                        ext_id.clone(),
+                        source.to_string(),
+                        trimmed[prefix.len()..].trim_start().to_string(),
+                        deadline,
+                    )),
+                    Some(_) => {}
+                    None => {
+                        if s.get("global").and_then(Value::as_bool) == Some(true)
+                            && trimmed.chars().count() >= GLOBAL_MIN_CHARS
+                        {
+                            out.push((
+                                ext_id.clone(),
+                                source.to_string(),
+                                trimmed.to_string(),
+                                deadline.min(DEFAULT_DEADLINE_MS),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // A prefix claims the whole query: the global sources stay out of it.
+        let prefixed: Vec<_> = out
+            .iter()
+            .filter(|(e, s, _, _)| {
+                inner
+                    .exts
+                    .get(e)
+                    .and_then(|x| x.sources.iter().find(|v| str_of(v, "id") == Some(s)))
+                    .is_some_and(|v| str_of(v, "prefix").is_some())
+            })
+            .cloned()
+            .collect();
+        if prefixed.is_empty() {
+            out
+        } else {
+            prefixed
+        }
+    }
+
+    fn query_main(&self, ui: &Sink, text: &str, gen: u64) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        if !inner.ui.iter().any(|u| u.id == ui.id) {
+            inner.ui.push(ui.clone());
+        }
+        let now = Instant::now();
+        // Older questions from this panel are void; a slow answer would only repaint stale rows.
+        let stale: Vec<u64> = inner
+            .queries
+            .iter()
+            .filter(|(_, p)| p.ui.id == ui.id || now > p.deadline + Duration::from_secs(5))
+            .map(|(n, _)| *n)
+            .collect();
+        for n in stale {
+            if let Some(p) = inner.queries.remove(&n) {
+                if let Some(e) = inner.exts.get(&p.ext) {
+                    send(&e.sink, json!({"event": "ext_cancel", "request_id": n}));
+                }
+            }
+        }
+        let targets = Self::matching(&inner, text);
+        let mut matched = Vec::new();
+        for (ext, source, query, deadline_ms) in targets {
+            inner.next += 1;
+            let request_id = inner.next;
+            let sink = inner.exts[&ext].sink.clone();
+            send(
+                &sink,
+                json!({"event": "ext_query", "request_id": request_id, "source_id": source,
+                       "text": query, "deadline_ms": deadline_ms}),
+            );
+            matched.push(json!({"ext": ext, "source": source}));
+            inner.queries.insert(
+                request_id,
+                Pending {
+                    ext,
+                    source,
+                    ui: ui.clone(),
+                    gen,
+                    deadline: now + Duration::from_millis(deadline_ms),
+                },
+            );
+        }
+        Ok(json!({"gen": gen, "matched": matched}))
+    }
+
+    fn rows(&self, sink: &Sink, request_id: u64, rows: &[Value], done: bool) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let rows = clean_rows(rows)?;
+        let Some(p) = inner.queries.get(&request_id) else {
+            return Ok(json!({"dropped": true}));
+        };
+        if p.ext != ext {
+            return Err((ErrorCode::NotAllowed, "not your request".into()));
+        }
+        if Instant::now() > p.deadline {
+            inner.queries.remove(&request_id);
+            return Ok(json!({"dropped": true}));
+        }
+        send(
+            &p.ui,
+            json!({"event": "ext_rows", "gen": p.gen, "ext": ext, "source": p.source,
+                   "rows": rows, "done": done}),
+        );
+        if done {
+            inner.queries.remove(&request_id);
+        }
+        Ok(json!({}))
+    }
+
+    fn view_open(&self, ui: &Sink, ext: &str, view_id: &str, params: Value) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let Some(e) = inner.exts.get(ext) else {
+            return Err((ErrorCode::NotFound, format!("{ext} is not running")));
+        };
+        let Some(decl) = e.views.iter().find(|v| str_of(v, "id") == Some(view_id)) else {
+            return Err((ErrorCode::NotFound, format!("{ext} has no view {view_id}")));
+        };
+        let decl = decl.clone();
+        let sink = e.sink.clone();
+        inner.next += 1;
+        let session = inner.next;
+        inner.sessions.insert(
+            session,
+            Session {
+                ext: ext.to_string(),
+                ui: ui.clone(),
+            },
+        );
+        send(
+            &sink,
+            json!({"event": "ext_view_open", "view_session": session, "view_id": view_id,
+                   "params": params}),
+        );
+        Ok(json!({"view_session": session, "view": decl}))
+    }
+
+    fn session_ext(inner: &Inner, ui: &Sink, n: u64) -> Result<Sink, (ErrorCode, String)> {
+        let s = inner
+            .sessions
+            .get(&n)
+            .filter(|s| s.ui.id == ui.id)
+            .ok_or((ErrorCode::NotFound, "no such view session".to_string()))?;
+        inner
+            .exts
+            .get(&s.ext)
+            .map(|e| e.sink.clone())
+            .ok_or((ErrorCode::NotFound, "the extension is not running".into()))
+    }
+
+    fn view_query(&self, ui: &Sink, n: u64, text: String, filter: Option<String>) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let sink = Self::session_ext(&inner, ui, n)?;
+        send(
+            &sink,
+            json!({"event": "ext_view_query", "view_session": n, "text": text, "filter": filter}),
+        );
+        Ok(json!({}))
+    }
+
+    fn view_close(&self, ui: &Sink, n: u64) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        if let Ok(sink) = Self::session_ext(&inner, ui, n) {
+            send(&sink, json!({"event": "ext_view_close", "view_session": n}));
+        }
+        inner.sessions.remove(&n);
+        Ok(json!({}))
+    }
+
+    fn view_rows(
+        &self,
+        sink: &Sink,
+        n: u64,
+        rows: &[Value],
+        status: Option<String>,
+        done: bool,
+    ) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let rows = clean_rows(rows)?;
+        let Some(s) = inner.sessions.get(&n).filter(|s| s.ext == ext) else {
+            return Ok(json!({"dropped": true}));
+        };
+        send(
+            &s.ui,
+            json!({"event": "ext_view_rows", "view_session": n, "rows": rows,
+                   "status": status, "done": done}),
+        );
+        Ok(json!({}))
+    }
+
+    fn select(&self, ui: &Sink, ext: &str, row_id: &str, view_session: Option<u64>) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let Some(e) = inner.exts.get(ext) else {
+            return Err((ErrorCode::NotFound, format!("{ext} is not running")));
+        };
+        let sink = e.sink.clone();
+        inner.next += 1;
+        let request_id = inner.next;
+        // Only the newest preview of a panel matters.
+        inner.previews.retain(|_, (_, u)| u.id != ui.id);
+        inner
+            .previews
+            .insert(request_id, (ext.to_string(), ui.clone()));
+        send(
+            &sink,
+            json!({"event": "ext_preview_request", "request_id": request_id, "row_id": row_id,
+                   "view_session": view_session}),
+        );
+        Ok(json!({"request_id": request_id}))
+    }
+
+    fn preview(&self, sink: &Sink, request_id: u64, preview: &Value) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let preview = clean_preview(preview)?;
+        let Some((owner, ui)) = inner.previews.remove(&request_id) else {
+            return Ok(json!({"dropped": true}));
+        };
+        if owner != ext {
+            return Err((ErrorCode::NotAllowed, "not your request".into()));
+        }
+        send(
+            &ui,
+            json!({"event": "ext_preview", "request_id": request_id, "ext": ext,
+                   "preview": preview}),
+        );
+        Ok(json!({}))
+    }
+
+    fn text(
+        &self,
+        sink: &Sink,
+        stream_id: String,
+        delta: Option<String>,
+        replace: Option<String>,
+        done: bool,
+        error: Option<String>,
+    ) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let mut line = Map::new();
+        line.insert("event".into(), json!("ext_text"));
+        line.insert("ext".into(), json!(ext));
+        line.insert("stream_id".into(), json!(stream_id));
+        line.insert("delta".into(), json!(delta));
+        line.insert("replace".into(), json!(replace));
+        line.insert("done".into(), json!(done));
+        line.insert("error".into(), json!(error));
+        for ui in &inner.ui {
+            send(ui, Value::Object(line.clone()));
+        }
+        Ok(json!({}))
+    }
+
+    fn toast(&self, sink: &Sink, text: String, ttl_ms: Option<u32>) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        for ui in &inner.ui {
+            send(
+                ui,
+                json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms}),
+            );
+        }
+        Ok(json!({}))
+    }
+
+    fn run(
+        &self,
+        ext: &str,
+        row_id: &str,
+        action_id: &str,
+        view_session: Option<u64>,
+        form: Option<Value>,
+    ) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let Some(e) = inner.exts.get(ext) else {
+            return Err((ErrorCode::NotFound, format!("{ext} is not running")));
+        };
+        send(
+            &e.sink,
+            json!({"event": "ext_action", "row_id": row_id, "action_id": action_id,
+                   "view_session": view_session, "form": form}),
+        );
+        Ok(json!({}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct Wire {
+        sink: Sink,
+        lines: Arc<StdMutex<Vec<Value>>>,
+    }
+
+    impl Wire {
+        fn new() -> Self {
+            let lines = Arc::new(StdMutex::new(Vec::new()));
+            let push = Arc::clone(&lines);
+            Self {
+                sink: Sink::new(
+                    move |l| push.lock().unwrap().push(serde_json::from_str(&l).unwrap()),
+                    || true,
+                ),
+                lines,
+            }
+        }
+        fn events(&self, name: &str) -> Vec<Value> {
+            self.lines
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l["event"] == name)
+                .cloned()
+                .collect()
+        }
+    }
+
+    fn op(v: Value) -> Op {
+        let mut v = v;
+        v["id"] = json!(1);
+        serde_json::from_value::<trowel_proto::Request>(v)
+            .unwrap()
+            .op
+    }
+
+    fn register(reg: &Registry, w: &Wire, ext: &str, sources: Value) -> OpResult {
+        reg.handle(
+            op(
+                json!({"op": "ext_register", "ext": ext, "name": "Demo", "version": "1",
+                      "commands": [{"id": "c", "name": "Do"}], "sources": sources,
+                      "views": [{"id": "v", "title": "View"}]}),
+            ),
+            &w.sink,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn register_validates_and_lists() {
+        let reg = Registry::new();
+        let e = Wire::new();
+        assert!(register(&reg, &e, "Bad Id", json!([])).is_err());
+        assert!(register(&reg, &e, "ab", json!([])).is_err());
+        register(
+            &reg,
+            &e,
+            "demo",
+            json!([{"id": "echo", "name": "Echo", "prefix": "!"}]),
+        )
+        .unwrap();
+        let list = reg.list();
+        assert_eq!(list["extensions"][0]["id"], "demo");
+        assert_eq!(list["extensions"][0]["state"], "connected");
+        let e2 = Wire::new();
+        let err = register(
+            &reg,
+            &e2,
+            "other",
+            json!([{"id": "x", "name": "X", "prefix": "!"}]),
+        );
+        assert_eq!(
+            err.unwrap_err().0,
+            ErrorCode::Busy,
+            "a prefix has one owner"
+        );
+        let err = reg.handle(
+            op(json!({"op": "ext_register", "ext": "dup", "name": "D",
+                      "commands": [{"id": "a", "name": "A"}, {"id": "a", "name": "B"}]})),
+            &e2.sink,
+        );
+        assert!(err.unwrap().is_err(), "a duplicate command id is refused");
+    }
+
+    #[test]
+    fn prefix_query_fans_out_with_the_prefix_stripped_and_answers_are_routed() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(
+            &reg,
+            &e,
+            "demo",
+            json!([
+                {"id": "echo", "name": "Echo", "prefix": "!", "deadline_ms": 500},
+                {"id": "all", "name": "All", "global": true}
+            ]),
+        )
+        .unwrap();
+        let reply = reg
+            .handle(
+                op(json!({"op": "ext_query_main", "text": "! hello", "gen": 7})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reply["matched"].as_array().unwrap().len(),
+            1,
+            "a prefix claims the query"
+        );
+        let q = &e.events("ext_query")[0];
+        assert_eq!(q["source_id"], "echo");
+        assert_eq!(q["text"], "hello");
+        let rid = q["request_id"].as_u64().unwrap();
+        reg.handle(
+            op(json!({"op": "ext_rows", "request_id": rid, "done": true,
+                      "rows": [{"id": "r1", "title": "one",
+                                "actions": [{"id": "a", "label": "A", "keys": "ctrl+q"},
+                                            {"id": "b", "label": "B", "keys": "ctrl+e"}]}]})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        let got = &ui.events("ext_rows")[0];
+        assert_eq!(got["gen"], 7);
+        assert_eq!(got["ext"], "demo");
+        let actions = got["rows"][0]["actions"].as_array().unwrap();
+        assert!(
+            actions[0].get("keys").is_none(),
+            "an unknown key is dropped"
+        );
+        assert_eq!(actions[1]["keys"], "ctrl+e");
+        // Answered once: the request is gone.
+        let again = reg
+            .handle(
+                op(json!({"op": "ext_rows", "request_id": rid, "rows": []})),
+                &e.sink,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(again["dropped"], true);
+    }
+
+    #[test]
+    fn global_sources_need_three_characters_and_a_newer_query_cancels_the_older() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(
+            &reg,
+            &e,
+            "demo",
+            json!([{"id": "all", "name": "All", "global": true}]),
+        )
+        .unwrap();
+        let none = reg
+            .handle(
+                op(json!({"op": "ext_query_main", "text": "ab", "gen": 1})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(none["matched"].as_array().unwrap().is_empty());
+        reg.handle(
+            op(json!({"op": "ext_query_main", "text": "abc", "gen": 2})),
+            &ui.sink,
+        );
+        reg.handle(
+            op(json!({"op": "ext_query_main", "text": "abcd", "gen": 3})),
+            &ui.sink,
+        );
+        let queries = e.events("ext_query");
+        assert_eq!(queries.len(), 2);
+        let cancels = e.events("ext_cancel");
+        assert_eq!(cancels.len(), 1);
+        assert_eq!(cancels[0]["request_id"], queries[0]["request_id"]);
+        // The first answer is late now: dropped, nothing reaches the panel.
+        let old = queries[0]["request_id"].as_u64().unwrap();
+        let r = reg
+            .handle(
+                op(json!({"op": "ext_rows", "request_id": old, "rows": []})),
+                &e.sink,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["dropped"], true);
+        assert!(ui.events("ext_rows").is_empty());
+    }
+
+    #[test]
+    fn a_late_answer_is_dropped() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(
+            &reg,
+            &e,
+            "demo",
+            json!([{"id": "s", "name": "S", "prefix": "?", "deadline_ms": 10}]),
+        )
+        .unwrap();
+        reg.handle(
+            op(json!({"op": "ext_query_main", "text": "?x", "gen": 1})),
+            &ui.sink,
+        );
+        let rid = e.events("ext_query")[0]["request_id"].as_u64().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let r = reg
+            .handle(
+                op(json!({"op": "ext_rows", "request_id": rid, "rows": [], "done": true})),
+                &e.sink,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["dropped"], true);
+        assert!(ui.events("ext_rows").is_empty());
+    }
+
+    #[test]
+    fn views_previews_text_and_toasts_reach_the_panel() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        let opened = reg
+            .handle(
+                op(json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap();
+        let n = opened["view_session"].as_u64().unwrap();
+        assert_eq!(opened["view"]["title"], "View");
+        assert_eq!(e.events("ext_view_open")[0]["view_id"], "v");
+        reg.handle(
+            op(
+                json!({"op": "ext_view_rows", "view_session": n, "status": "3 open",
+                             "rows": [{"id": "t1", "title": "Todo"}]}),
+            ),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ui.events("ext_view_rows")[0]["rows"][0]["id"], "t1");
+        // Another panel can't drive this session.
+        let other = Wire::new();
+        assert!(reg
+            .handle(
+                op(json!({"op": "ext_view_query", "view_session": n, "text": "x"})),
+                &other.sink
+            )
+            .unwrap()
+            .is_err());
+        reg.handle(
+            op(json!({"op": "ext_view_query", "view_session": n, "text": "x"})),
+            &ui.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(e.events("ext_view_query")[0]["text"], "x");
+        let sel = reg
+            .handle(
+                op(json!({"op": "ext_select", "ext": "demo", "row_id": "t1", "view_session": n})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap();
+        let rid = sel["request_id"].as_u64().unwrap();
+        assert!(reg
+            .handle(
+                op(json!({"op": "ext_preview", "request_id": rid,
+                              "preview": {"type": "video"}})),
+                &e.sink
+            )
+            .unwrap()
+            .is_err());
+        reg.handle(
+            op(json!({"op": "ext_preview", "request_id": rid,
+                             "preview": {"type": "text", "stream_id": "s1"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ui.events("ext_preview")[0]["preview"]["stream_id"], "s1");
+        reg.handle(
+            op(json!({"op": "ext_text", "stream_id": "s1", "delta": "Hi", "done": true})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ui.events("ext_text")[0]["delta"], "Hi");
+        reg.handle(op(json!({"op": "ext_toast", "text": "Saved"})), &e.sink)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ui.events("ext_toast")[0]["text"], "Saved");
+        reg.handle(
+            op(
+                json!({"op": "ext_run", "ext": "demo", "row_id": "t1", "action_id": "done",
+                             "form": {"text": "x"}}),
+            ),
+            &ui.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(e.events("ext_action")[0]["form"]["text"], "x");
+        reg.handle(
+            op(json!({"op": "ext_view_close", "view_session": n})),
+            &ui.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(e.events("ext_view_close")[0]["view_session"], n);
+    }
+
+    #[test]
+    fn a_disconnect_removes_everything_and_the_panel_is_told() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(
+            &reg,
+            &e,
+            "demo",
+            json!([{"id": "s", "name": "S", "prefix": "?"}]),
+        )
+        .unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        let n = reg
+            .handle(
+                op(json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap()["view_session"]
+            .as_u64()
+            .unwrap();
+        reg.disconnect(&e.sink);
+        assert_eq!(ui.events("ext_view_closed")[0]["view_session"], n);
+        assert!(!ui.events("ext_changed").is_empty());
+        let list = reg.list();
+        assert_eq!(list["extensions"][0]["state"], "not_running");
+        assert!(list["extensions"][0]["commands"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        // The prefix is free again.
+        let e2 = Wire::new();
+        register(
+            &reg,
+            &e2,
+            "next",
+            json!([{"id": "s", "name": "S", "prefix": "?"}]),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_panel_closing_ends_its_sessions_and_a_restart_replaces_the_old_registration() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        let n = reg
+            .handle(
+                op(json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap()["view_session"]
+            .as_u64()
+            .unwrap();
+        reg.disconnect(&ui.sink);
+        assert_eq!(e.events("ext_view_close")[0]["view_session"], n);
+        // The new process registers before the old connection is seen to close.
+        let e2 = Wire::new();
+        register(&reg, &e2, "demo", json!([])).unwrap();
+        reg.disconnect(&e.sink);
+        assert_eq!(
+            reg.list()["extensions"][0]["state"],
+            "connected",
+            "the old close leaves the new one"
+        );
+    }
+
+    #[test]
+    fn disabled_extensions_are_refused_and_dropped() {
+        let reg = Registry::new();
+        let e = Wire::new();
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.set_disabled(["demo".to_string()].into());
+        assert_eq!(reg.list()["extensions"][0]["state"], "disabled");
+        let e2 = Wire::new();
+        assert_eq!(
+            register(&reg, &e2, "demo", json!([])).unwrap_err().0,
+            ErrorCode::NotAllowed
+        );
+        reg.set_disabled(HashSet::new());
+        register(&reg, &e2, "demo", json!([])).unwrap();
+    }
+
+    #[test]
+    fn rows_are_limited() {
+        let reg = Registry::new();
+        let e = Wire::new();
+        register(&reg, &e, "demo", json!([])).unwrap();
+        let rows: Vec<Value> = (0..201)
+            .map(|i| json!({"id": format!("r{i}"), "title": "t"}))
+            .collect();
+        let err = reg
+            .handle(
+                op(json!({"op": "ext_view_rows", "view_session": 1, "rows": rows})),
+                &e.sink,
+            )
+            .unwrap();
+        assert_eq!(err.unwrap_err().0, ErrorCode::BadRequest);
+        let err = reg
+            .handle(
+                op(json!({"op": "ext_view_rows", "view_session": 1, "rows": [{"id": "x"}]})),
+                &e.sink,
+            )
+            .unwrap();
+        assert!(err.is_err(), "a row needs a title");
+    }
+}

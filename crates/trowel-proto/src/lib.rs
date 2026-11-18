@@ -21,13 +21,14 @@ pub use launcher::{
     ClipContent, ClipImage, ClipKind, ClipOffer, ClipQueryResult, ClipRow, CommandSignal, HomePin,
     HomeResult, LearnedSignal, PasteMode,
 };
-pub use ops::{HelloOk, Op, Request};
+pub use ops::{EmbedPurpose, HelloOk, Op, Request};
 pub use path::PathValue;
 pub use results::{Meaning, ResultGroup, ResultRow, SearchMode, SearchResult};
 pub use status::{Counts, ModelStatus, Progress, Status};
 
-/// v3 (Phase 9) is additive: the daemon still accepts a v2 `hello` ([`OLDEST_PROTOCOL`]).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// v3 (Phase 9) and v4 (Phase 12, extensions) are additive: the daemon still accepts a v2 `hello`
+/// ([`OLDEST_PROTOCOL`]).
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const OLDEST_PROTOCOL: u32 = 2;
 /// Max JSON line length. A longer line closes the connection with `{"error":"too_large"}`.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
@@ -125,8 +126,43 @@ mod tests {
         let v3_names = ops::KNOWN_OPS
             .iter()
             .skip_while(|n| **n != "island_post")
+            .take_while(|n| **n != "ext_register")
             .collect::<Vec<_>>();
         assert_eq!(v3_names.len(), seen.len(), "a v3 op has no sample");
+    }
+
+    #[test]
+    fn every_v4_op_parses_and_is_known() {
+        let samples = [
+            r#"{"id":1,"op":"ext_register","ext":"demo","name":"Demo","version":"1","commands":[{"id":"c"}]}"#,
+            r#"{"id":1,"op":"ext_update","commands":[]}"#,
+            r#"{"id":1,"op":"ext_rows","request_id":4,"rows":[],"done":true}"#,
+            r#"{"id":1,"op":"ext_view_rows","view_session":2,"rows":[]}"#,
+            r#"{"id":1,"op":"ext_preview","request_id":4,"preview":{"type":"markdown","markdown":"x"}}"#,
+            r#"{"id":1,"op":"ext_text","stream_id":"s","delta":"hi"}"#,
+            r#"{"id":1,"op":"ext_toast","text":"hi"}"#,
+            r#"{"id":1,"op":"embed_texts","texts":["a"],"purpose":"query"}"#,
+            r#"{"id":1,"op":"ext_list"}"#,
+            r#"{"id":1,"op":"ext_query_main","text":"? x","gen":3}"#,
+            r#"{"id":1,"op":"ext_view_open","ext":"demo","view_id":"v"}"#,
+            r#"{"id":1,"op":"ext_view_query","view_session":2,"text":"a"}"#,
+            r#"{"id":1,"op":"ext_view_close","view_session":2}"#,
+            r#"{"id":1,"op":"ext_select","ext":"demo","row_id":"r"}"#,
+            r#"{"id":1,"op":"ext_run","ext":"demo","row_id":"r","action_id":"a"}"#,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for raw in samples {
+            let req: Request = serde_json::from_str(raw).unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(req.id, 1, "{raw}: params must not shadow the envelope id");
+            assert!(ops::KNOWN_OPS.contains(&req.op.name()), "{raw}");
+            assert!(req.op.is_v4() && !req.op.is_v3(), "{raw}");
+            seen.insert(req.op.name());
+        }
+        let v4_names = ops::KNOWN_OPS
+            .iter()
+            .skip_while(|n| **n != "ext_register")
+            .collect::<Vec<_>>();
+        assert_eq!(v4_names.len(), seen.len(), "a v4 op has no sample");
     }
 
     #[test]
