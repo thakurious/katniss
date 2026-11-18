@@ -89,13 +89,13 @@ Rectangle {
         text: {
           var r = root.row || {}
           var parts = []
+          var left = Math.max(0, Math.round((r.expiresAt || 0) - root.now))
           if (r.kind === "link" && r.domain)
             parts.push(r.domain)
           else if (r.kind === "files" && r.files > 1)
             parts.push(r.files + " files")
           if (r.expiresAt) {
             // A one-time code (D38): it leaves history by itself.
-            var left = Math.max(0, Math.round(r.expiresAt - root.now))
             return "One-time code · expires in " + Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + (left % 60)
           }
           if (r.sourceApp)
