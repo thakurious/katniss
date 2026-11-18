@@ -126,6 +126,9 @@ Item {
       return (n === 1 ? "1 item" : n + " items") + (root.clipPaused ? " · capture paused" : "")
     }
     if (root.phase === "words") {
+      // Rows on screen already: the field's hairline says meaning search is still running (11.6).
+      if (client.rows.count > 0)
+        return ""
       var st = client.status || {}
       return st.worker === "starting" ? "Matching words; meaning search is warming up…" : "Matching words…"
     }
@@ -971,7 +974,20 @@ Item {
       root.openSelected()
   }
 
+  // "Show all N files": lift the cap for this text and keep the selection where the fold was.
+  function showAllFiles() {
+    var ids = ListMerge.selectable(shownRows(), root.showCalc)
+    var at = ids.indexOf(ListMerge.MORE_FILES)
+    client.filesExpanded = true
+    client.syncModel()
+    var after = ListMerge.selectable(shownRows(), root.showCalc)
+    root.selection = after[Math.max(0, at)] || ""
+    root.navigated = true
+    pickSelected()
+  }
+
   function onQueryEdited() {
+    client.filesExpanded = false
     root.navigated = false
     root.deferredEnter = ""
     root.armedCommand = ""
@@ -1409,6 +1425,10 @@ Item {
     if (root.selection === client.weakerId) {
       client.showWeaker = !client.showWeaker
       root.showWeaker = client.showWeaker
+      return
+    }
+    if (root.selection === ListMerge.MORE_FILES) {
+      root.showAllFiles()
       return
     }
     if (root.selectedRow)
@@ -1850,7 +1870,7 @@ Item {
         id: fill
         anchors.fill: parent
         radius: Math.max(Style.cornerRadius, 0)
-        color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.75)
+        color: Theme.panelFill
         clip: true
         border.width: 1
         border.color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.14)
@@ -1927,7 +1947,7 @@ Item {
               })[root.view] || ""
             hybridPending: root.phase === "words"
             countText: root.activityBadge
-            placeholder: root.view === "timers" ? "How long? 25m tea, 1h 30m, at 15:30" : root.view === "procs" ? "Filter by name or PID" : root.view === "snippets" ? "Search snippets" : root.view === "snippet-edit" ? "" : root.view === "omarchy" ? "Search Omarchy commands" : root.view === "menu" ? "Search Omarchy's menu" : root.view === "themes" ? "Search themes" : root.view === "keylock" ? "How long? Pick one, or type 45 or 3m" : root.view === "settings" ? "Search settings" : root.view === "clipboard" ? "Search clipboard history" : (root.codeMode ? "Search your code" : "Describe it: “payment error screenshot”, “zebra in a video”…")
+            placeholder: root.view === "timers" ? "How long? 25m tea, 1h 30m, at 15:30" : root.view === "procs" ? "Filter by name or PID" : root.view === "snippets" ? "Search snippets" : root.view === "snippet-edit" ? "" : root.view === "omarchy" ? "Search Omarchy commands" : root.view === "menu" ? "Search Omarchy's menu" : root.view === "themes" ? "Search themes" : root.view === "keylock" ? "How long? Pick one, or type 45 or 3m" : root.view === "settings" ? "Search settings" : root.view === "clipboard" ? "Search clipboard history" : (root.codeMode ? "Search your code" : (tabs.current === "all" ? "Search apps, commands and files…" : "Describe it: “payment error screenshot”, “zebra in a video”…"))
             onTextEdited: root.onQueryEdited()
             onKeyPressed: function (event) {
               var ctrl = event.modifiers & Qt.ControlModifier
@@ -2358,9 +2378,15 @@ Item {
                   visible: rowType === "fold"
                   width: parent.width
                   count: model.count
-                  expanded: client.showWeaker
+                  label: rowId === ListMerge.MORE_FILES ? model.title : ""
+                  expanded: rowId === ListMerge.MORE_FILES ? false : client.showWeaker
                   selected: root.selection === rowId
                   onToggled: {
+                    if (rowId === ListMerge.MORE_FILES) {
+                      root.selection = rowId
+                      root.showAllFiles()
+                      return
+                    }
                     client.showWeaker = !client.showWeaker
                     root.showWeaker = client.showWeaker
                     root.selection = client.weakerId

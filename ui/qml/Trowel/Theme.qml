@@ -27,7 +27,8 @@ QtObject {
   property real selectedFillAlpha: 0.18
   property var shellValues: ({})
 
-  readonly property color panelFill: Qt.rgba(background.r, background.g, background.b, 0.75)
+  // 0.94 with the compositor's blur: windows behind no longer show through the text (11.7; was 0.75).
+  readonly property color panelFill: Qt.rgba(background.r, background.g, background.b, 0.94)
   readonly property color secondary: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.62)
   readonly property color hairline: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.14)
   readonly property color keycapFill: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.07)

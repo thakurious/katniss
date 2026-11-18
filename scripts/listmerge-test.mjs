@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ListMerge.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
+vm.runInNewContext(src + "\nthis.M = { MORE_FILES, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
 const L = M.M;
 
 const files = [
@@ -200,4 +200,35 @@ test("Omarchy menu matches", () => {
   const after = L.merge(files, [], "clip", { commands: [clip], menu: [{ ...ffx, id: "menu:x", strong: false }] });
   assert.deepEqual(ids(after).slice(0, 3), ["hdr:commands", "cmd:clipboard", "cmd:menu:x"]);
 });
+// PHASE11-PLAN 11.5: a short launch-like text caps the files below the launcher.
+const many = [
+  { rowType: "header", rowId: "hdr:documents" },
+  ...[1, 2, 3, 4, 5].map((i) => ({ rowType: "row", rowId: "/d/f" + i })),
+  { rowType: "header", rowId: "hdr:images" },
+  { rowType: "row", rowId: "/i/1.png" },
+  { rowType: "fold", rowId: "\u0000weaker" },
+];
+test("short launch text: launcher first, 3 files under one header, then show all", () => {
+  const rows = L.merge(many, [firefox], "fire", { capFiles: 3 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", "hdr:files", "/d/f1", "/d/f2", "/d/f3", L.MORE_FILES]);
+  assert.equal(rows[rows.length - 1].title, "Show all 6 files");
+  assert.equal(L.defaultSelection(rows, false), "app:firefox");
+});
+test("short text with no strong launcher match: files uncapped", () => {
+  const rows = L.merge(many, [chromium], "inv", { capFiles: 3 });
+  assert.deepEqual(ids(rows).slice(0, 7), ids(many).slice(0, 7));
+});
+test("longer text: no cap", () => {
+  const rows = L.merge(many, [firefox], "firefox", { capFiles: 3 });
+  assert.ok(ids(rows).includes("/d/f5") && !ids(rows).includes(L.MORE_FILES));
+});
+test("few files: kept as they are, below the launcher", () => {
+  const rows = L.merge(files, [firefox], "fire", { capFiles: 3 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", ...ids(files)]);
+});
+test("capFiles 0 (expanded): the usual merge", () => {
+  const rows = L.merge(many, [firefox], "fire", { capFiles: 0 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", ...ids(many)]);
+});
+
 console.log(`listmerge: ${n} tests passed`);

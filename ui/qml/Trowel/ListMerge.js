@@ -300,8 +300,38 @@ function merge(files, apps, query, opts) {
     for (var h = 0; h < hits.length; h++)
       sn.push(snippetItem(hits[h]))
   }
+  // A short text that names an app or command (`fire`, `sl`, `clip`) is a launch: files go below
+  // the launcher sections, at most opts.capFiles of them under one header, with a row that shows the
+  // rest (PHASE11-PLAN 11.5). opts.capFiles 0 = never cap.
+  var cap = opts.capFiles || 0
+  if (cap > 0 && (cmdTop || appTop) && String(query).replace(/^\s+|\s+$/g, "").length <= 4) {
+    var fileRows = []
+    for (var f = 0; f < fold; f++)
+      if (rest[f].rowType === "row")
+        fileRows.push(rest[f])
+    if (fileRows.length <= cap)
+      return sn.concat(top, bottom, rest)
+    var capped = [{
+      rowType: "header",
+      rowId: "hdr:files",
+      title: "Files",
+      kind: "files",
+      count: fileRows.length
+    }].concat(fileRows.slice(0, cap))
+    capped.push({
+      rowType: "fold",
+      rowId: MORE_FILES,
+      title: "Show all " + fileRows.length + " files",
+      count: fileRows.length,
+      expanded: false
+    })
+    return sn.concat(top, bottom, capped)
+  }
   return sn.concat(top, rest.slice(0, fold), bottom, rest.slice(fold))
 }
+
+// The row under capped files that shows them all.
+var MORE_FILES = "\u0000more-files"
 
 // Row types ↑/↓ can land on (headers and the like are skipped).
 var SELECTABLE = ["row", "fold", "app", "clip", "command", "setting", "duration", "timer-new", "timer", "proc", "snippet", "script", "theme", "menu"]

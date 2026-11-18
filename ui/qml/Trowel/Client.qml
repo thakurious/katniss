@@ -94,6 +94,9 @@ QtObject {
   // code search). Commands are local, so they show on the keystroke.
   property string launcherQuery: ""
   property int appsGen: 0
+  // A short launch-like text caps the files under the launcher; "Show all N files" lifts the cap
+  // until the text changes (ListMerge.merge `capFiles`).
+  property bool filesExpanded: false
   // The last gen whose reply landed (or that needs none): ↵ waits while the launcher answer for
   // the text on screen is still out (PHASE11-PLAN 11.4).
   property int appsAnswered: 0
@@ -767,7 +770,8 @@ QtObject {
       commands: root.allCommands,
       lead: (q.length && timer) ? [timer] : [],
       menu: DeskModel.menuCommands(root.omarchyMenu, q, 4),
-      snippets: q.length ? DeskModel.keywordHits(root.keywordSnippets, q) : []
+      snippets: q.length ? DeskModel.keywordHits(root.keywordSnippets, q) : [],
+      capFiles: root.filesExpanded ? 0 : 3
     })
   }
 

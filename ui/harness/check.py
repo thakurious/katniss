@@ -103,6 +103,10 @@ steps = [
     {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600},
     {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600}, {"do": "log", "what": "direct-again"},
     {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-again-super"},
+    # 11.5: a short text naming an app caps the files below it; "Show all" lifts the cap.
+    {"do": "type", "text": "sla", "wait": 900}, {"do": "log", "what": "short"},
+    {"do": "call", "fn": "showAllFiles", "wait": 300}, {"do": "log", "what": "short-all"},
+    {"do": "type", "text": "slac", "wait": 900}, {"do": "log", "what": "short-again"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
 # 11.4: ↵ typed in the same burst as the text, with the daemon's apps answer 60 ms late (twice: the type step asks twice), still
@@ -190,6 +194,9 @@ checks = [
     ("Super+D after a direct summon: the main search, blank", lambda s: s["direct-then-super"]["view"] == "search" and s["direct-then-super"]["query"] == "" and s["direct-then-super"]["rows"] == []),
     ("the same direct summon within 90 s: that view again", lambda s: s["direct-again"]["view"] == "settings"),
     ("…and Super+D still lands on search", lambda s: s["direct-again-super"]["view"] == "search"),
+    ("short launch text: the app first, 3 files, then Show all", lambda s: s["short"]["rows"][:2] == ["hdr:apps", "app:Slack"] and s["short"]["rows"][-5:] == ["hdr:files", "/tmp/slack-export-1.pdf", "/tmp/slack-export-2.pdf", "/tmp/slack-export-3.pdf", "\u0000more-files"] and s["short"]["selection"] == "app:Slack"),
+    ("Show all lists every file", lambda s: "/tmp/slack-export-5.pdf" in s["short-all"]["rows"] and "\u0000more-files" not in s["short-all"]["rows"]),
+    ("a new text caps again", lambda s: "\u0000more-files" in s["short-again"]["rows"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0
