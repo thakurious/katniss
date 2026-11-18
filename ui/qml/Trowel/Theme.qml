@@ -12,7 +12,8 @@ QtObject {
 
   readonly property string home: Quickshell.env("HOME")
   readonly property string stateHome: home + "/.local/state"
-  readonly property string currentThemePath: stateHome + "/omarchy/current/theme"
+  // TROWEL_THEME_DIR points the panel at another theme (the gallery renders each Omarchy theme this way).
+  readonly property string currentThemePath: Quickshell.env("TROWEL_THEME_DIR") || (stateHome + "/omarchy/current/theme")
 
   property color foreground: "#cacccc"
   property color background: "#101315"
