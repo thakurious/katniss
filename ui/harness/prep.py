@@ -41,7 +41,7 @@ hooks = """
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       setting: root.selectedSetting ? root.selectedSetting.id : null, detailFocus: settingDetail.activeFocus, cursor: settingDetail.cursor,
       completions: settingDetail.completions, items: settingDetail.items.map(function (i) { return i.kind + (i.label ? ":" + i.label : "") }), cfg: client.config,
-      opened: root.opened, armed: root.armedCommand, procSort: root.procSort, procArmed: root.procArmed, procNotice: root.procNotice,
+      opened: root.opened, lastOpened: root.lastOpened, pending: client.launcherPending, appsGen: client.appsGen, appsAnswered: client.appsAnswered, calcGen: client.calcGen, calcAnswered: client.calcAnswered, armed: root.armedCommand, procSort: root.procSort, procArmed: root.procArmed, procNotice: root.procNotice,
       accessory: root.selectedRow && root.selectedRow.accessory !== undefined ? root.selectedRow.accessory : null,
       title: root.selectedRow && root.selectedRow.title !== undefined ? root.selectedRow.title : null,
       snippetEditing: snippetPane.editing, menuNode: root.menuNode, menuStack: root.menuStack, island: client.island.map(function (a) { return a.id }),

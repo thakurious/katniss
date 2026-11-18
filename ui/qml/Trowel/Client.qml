@@ -94,6 +94,11 @@ QtObject {
   // code search). Commands are local, so they show on the keystroke.
   property string launcherQuery: ""
   property int appsGen: 0
+  // The last gen whose reply landed (or that needs none): ↵ waits while the launcher answer for
+  // the text on screen is still out (PHASE11-PLAN 11.4).
+  property int appsAnswered: 0
+  property int calcAnswered: 0
+  readonly property bool launcherPending: root.launcherQuery !== "" && (root.appsAnswered < root.appsGen || root.calcAnswered < root.calcGen)
   property var calcResult: null
   property string calcError: ""
   property int calcGen: 0
@@ -212,6 +217,7 @@ QtObject {
 
   function clearApps() {
     root.appsGen += 1
+    root.appsAnswered = root.appsGen
     root.apps = []
     root.commandSignals = ({})
     root.appsText = ""
@@ -229,6 +235,7 @@ QtObject {
 
   function clearCalc() {
     root.calcGen += 1
+    root.calcAnswered = root.calcGen
     root.calcResult = null
     root.calcError = ""
   }
@@ -351,12 +358,17 @@ QtObject {
   // A routed reply: true when handled.
   function onRouted(op, msg) {
     if (msg.ok === false) {
+      if (op === "apps_query")
+        root.appsAnswered = root.appsGen
+      else if (op === "calc")
+        root.calcAnswered = root.calcGen
       root.opFailed(op, msg.error || {})
       return true
     }
     if (op === "apps_query") {
       if (msg.gen < root.appsGen)
         return true
+      root.appsAnswered = msg.gen
       root.apps = msg.rows || []
       var sigs = {}
       var cs = msg.commands || []
@@ -368,6 +380,7 @@ QtObject {
     } else if (op === "calc") {
       if (msg.gen < root.calcGen)
         return true
+      root.calcAnswered = msg.gen
       root.calcResult = msg.result || null
       root.calcError = msg.error || ""
       root.calcArrived()

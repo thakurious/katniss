@@ -52,6 +52,8 @@ ShellRoot {
         panel.runCommand(s.id)
       else if (s.do === "enter")
         panel.openSelected()
+      else if (s.do === "key-enter")
+        panel.pressEnter(s.how || "plain")
       else if (s.do === "back")
         panel.goBack()
       else if (s.do === "esc")

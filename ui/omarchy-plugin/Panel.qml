@@ -69,6 +69,11 @@ Item {
   // direct summon named ("clipboard", "settings", a desk view). Pop to root restores a session only
   // for the same entry point, so Super+D never lands in a view that was opened directly.
   property string entry: "search"
+  // ↵ pressed while the launcher answer for the text on screen was still out: run it once that
+  // answer lands, or after 150 ms (PHASE11-PLAN 11.4). Holds the modifiers' intent.
+  property string deferredEnter: ""
+  // What the last ↵ acted on (debugState and the harness read it).
+  property string lastOpened: ""
   // Pop to root (Raycast, oma-cast `LauncherWindow.qml`): reopening within this many seconds of
   // closing keeps the view, query and selection; after it, the panel opens blank. 0 = always blank.
   readonly property int popToRootSeconds: (client.config && client.config.ui && client.config.ui.pop_to_root_seconds !== undefined) ? client.config.ui.pop_to_root_seconds : 90
@@ -937,8 +942,38 @@ Item {
       root.open("{}")
   }
 
+  // ↵ from the field. In the main search, if the rows on screen answer an older text (the launcher's
+  // answer for this one is still out) and the user hasn't picked a row, wait for it (11.4).
+  function pressEnter(how) {
+    if (root.view === "search" && !root.navigated && client.launcherPending) {
+      root.deferredEnter = how
+      enterTimer.restart()
+    } else if (how === "ctrl")
+      root.revealSelected()
+    else if (how === "shift" && root.selectedType === "clip")
+      root.pasteSelectedPlain()
+    else
+      root.openSelected()
+  }
+
+  // Runs a deferred ↵ once nothing it waits for is out (or when its timer gives up).
+  function flushEnter(force) {
+    if (!root.deferredEnter.length || (!force && client.launcherPending))
+      return
+    var how = root.deferredEnter
+    root.deferredEnter = ""
+    enterTimer.stop()
+    if (!root.opened || root.view !== "search")
+      return
+    if (how === "ctrl")
+      root.revealSelected()
+    else
+      root.openSelected()
+  }
+
   function onQueryEdited() {
     root.navigated = false
+    root.deferredEnter = ""
     root.armedCommand = ""
     if (root.inDesk) {
       if (root.view === "timers")
@@ -1214,6 +1249,7 @@ Item {
     idx = Math.max(0, Math.min(ids.length - 1, idx + step))
     root.selection = ids[idx]
     root.navigated = true
+    root.deferredEnter = ""
     pickSelected()
   }
 
@@ -1281,6 +1317,7 @@ Item {
   // Enter: the calculator copies, an app launches, a clip pastes into the app below (D21: the
   // panel hides first, the daemon sends Shift+Insert after 150 ms), a file opens.
   function openSelected() {
+    root.lastOpened = root.selection
     var t = root.selectedType
     if (t === "calc") {
       copyCalc("copy")
@@ -1599,12 +1636,16 @@ Item {
       root.settleSelection()
     }
     onAppsArrived: {
-      if (root.view === "search")
+      if (root.view === "search") {
         root.settleSelection()
+        root.flushEnter()
+      }
     }
     onCalcArrived: {
-      if (root.view === "search")
+      if (root.view === "search") {
         root.settleSelection()
+        root.flushEnter()
+      }
     }
     onClipsArrived: {
       if (root.view === "clipboard")
@@ -1702,6 +1743,13 @@ Item {
         return true
     }
     return false
+  }
+
+  Timer {
+    id: enterTimer
+    interval: 150
+    repeat: false
+    onTriggered: root.flushEnter(true)
   }
 
   Timer {
@@ -1940,12 +1988,7 @@ Item {
                 root.moveSelection(root.gridMode ? -3 : -1)
                 event.accepted = true
               } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                if (ctrl)
-                  root.revealSelected()
-                else if (shift && root.selectedType === "clip")
-                  root.pasteSelectedPlain()
-                else
-                  root.openSelected()
+                root.pressEnter(ctrl ? "ctrl" : (shift ? "shift" : "plain"))
                 event.accepted = true
               } else if (event.key === Qt.Key_Space && root.navigated && root.selection.length && (root.selectedType === "row" || root.selection === client.weakerId)) {
                 if (root.selection === client.weakerId) {

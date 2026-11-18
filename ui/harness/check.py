@@ -105,6 +105,13 @@ steps = [
     {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-again-super"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
+# 11.4: ↵ typed in the same burst as the text, with the daemon's apps answer 60 ms late (twice: the type step asks twice), still
+# launches the app the answer brings (not whatever was on screen).
+slow = [{"do": "ready"}, {"do": "open"}, {"do": "type", "text": "notes", "wait": 700},
+        {"do": "type", "text": "fire", "wait": 5}, {"do": "key-enter", "wait": 900}, {"do": "log", "what": "slow-enter"}]
+import os
+out += subprocess.run([str(here / "run.sh"), json.dumps(slow), str(here / "out-slow")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_APPS_LATENCY_MS="60")).stdout
 states = {}
 for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
@@ -178,6 +185,7 @@ checks = [
     ("an action is offered in the main list, never leading", lambda s: "cmd:menu:install.aur" in s["menu-aur"]["rows"]),
     ("Omarchy Menu opens the top", lambda s: s["menu-cmd"]["view"] == "menu" and s["menu-cmd"]["menuNode"] == "root"),
     ("↵ on an action runs it and closes", lambda s: s["menu-ran"]["opened"] is False),
+    ("↵ waits for a late apps answer, then launches it", lambda s: s["slow-enter"]["opened"] is False and s["slow-enter"]["lastOpened"] == "app:firefox"),
     ("a directly summoned view opens", lambda s: s["direct-clip"]["view"] == "clipboard"),
     ("Super+D after a direct summon: the main search, blank", lambda s: s["direct-then-super"]["view"] == "search" and s["direct-then-super"]["query"] == "" and s["direct-then-super"]["rows"] == []),
     ("the same direct summon within 90 s: that view again", lambda s: s["direct-again"]["view"] == "settings"),

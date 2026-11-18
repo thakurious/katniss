@@ -31,6 +31,8 @@ pub struct MockOpts {
     pub socket: Option<PathBuf>,
     pub fixture: Option<PathBuf>,
     pub latency_ms: u64,
+    /// Artificial `apps_query` latency (the panel's ↵-waits-for-the-launcher check, 11.4).
+    pub apps_latency_ms: u64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -89,6 +91,7 @@ fn ready() -> String {
 struct MockState {
     fixture: FixtureFile,
     latency: Duration,
+    apps_latency: Duration,
     config: Mutex<Config>,
     status: Mutex<Status>,
     launcher: LauncherMock,
@@ -370,6 +373,7 @@ pub fn run(opts: MockOpts) -> io::Result<()> {
         config: Mutex::new(Config::default()),
         fixture,
         latency: Duration::from_millis(opts.latency_ms),
+        apps_latency: Duration::from_millis(opts.apps_latency_ms),
     });
 
     // Bind only once the state is built: a client that connects early would otherwise wait out
@@ -688,7 +692,13 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
         },
-        op => match state.launcher.handle(op) {
+        op => match {
+            // Blocks this connection like a slow daemon would delay the answer.
+            if matches!(op, Op::AppsQuery { .. }) && !state.apps_latency.is_zero() {
+                std::thread::sleep(state.apps_latency);
+            }
+            state.launcher.handle(op)
+        } {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
         },
