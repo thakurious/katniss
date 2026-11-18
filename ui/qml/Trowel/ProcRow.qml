@@ -36,7 +36,7 @@ Rectangle {
       anchors.centerIn: parent
       kind: (root.row && (root.row.protected || root.row.kill_refused)) ? "lock" : "process"
       side: 15
-      color: root.selected ? Theme.accent : Theme.secondary
+      color: root.selected ? Theme.accentText : Theme.secondary
     }
   }
 

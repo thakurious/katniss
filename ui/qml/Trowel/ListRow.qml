@@ -39,13 +39,13 @@ Rectangle {
       visible: root.textGlyph.length === 0
       kind: root.glyph
       side: 16
-      color: root.selected ? Theme.accent : Theme.secondary
+      color: root.selected ? Theme.accentText : Theme.secondary
     }
     Text {
       anchors.centerIn: parent
       visible: root.textGlyph.length > 0
       text: root.textGlyph
-      color: root.selected ? Theme.accent : Theme.secondary
+      color: root.selected ? Theme.accentText : Theme.secondary
       font.family: Theme.monoFamily
       font.pixelSize: 15
     }
@@ -86,7 +86,7 @@ Rectangle {
     horizontalAlignment: Text.AlignRight
     text: root.accessory
     elide: Text.ElideLeft
-    color: root.accent ? Theme.accent : Theme.secondary
+    color: root.accent ? Theme.accentText : Theme.secondary
     font.family: root.mono ? Theme.monoFamily : Theme.fontFamily
     font.pixelSize: Theme.captionSize
     font.features: {

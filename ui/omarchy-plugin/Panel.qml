@@ -807,7 +807,7 @@ Item {
               }
               Text {
                 text: root.current.tabHint
-                color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.62)
+                color: Theme.secondary
                 font.pixelSize: 11
                 anchors.verticalCenter: parent.verticalCenter
               }
@@ -895,7 +895,7 @@ Item {
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             text: root.current.statusText
-            color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.62)
+            color: Theme.secondary
             font.pixelSize: Math.round(Style.font.body * 0.92)
           }
 
@@ -915,7 +915,7 @@ Item {
                 }
                 Text {
                   text: modelData[1]
-                  color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.62)
+                  color: Theme.secondary
                   font.pixelSize: 11
                   anchors.verticalCenter: parent.verticalCenter
                   rightPadding: 6

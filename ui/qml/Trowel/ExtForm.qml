@@ -189,7 +189,7 @@ Item {
             visible: input.kind === "date" && cell.value.length > 0
             readonly property var parsed: ExtModel.parseDate(cell.value, new Date())
             text: parsed ? parsed.label + " · " + parsed.iso : "Not a date"
-            color: parsed ? Theme.secondary : Theme.urgent
+            color: parsed ? Theme.secondary : Theme.urgentText
             font.pixelSize: Theme.captionSize
           }
         }
@@ -198,7 +198,7 @@ Item {
       Text {
         visible: root.error.length > 0
         text: root.error
-        color: Theme.urgent
+        color: Theme.urgentText
         font.pixelSize: Theme.captionSize
       }
 

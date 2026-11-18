@@ -140,12 +140,12 @@ Item {
     spacing: 10
     Text {
       text: root.streamError
-      color: Theme.urgent
+      color: Theme.urgentText
       font.pixelSize: Theme.captionSize
     }
     Text {
       text: "Retry"
-      color: Theme.accent
+      color: Theme.accentText
       font.pixelSize: Theme.captionSize
       MouseArea {
         anchors.fill: parent
