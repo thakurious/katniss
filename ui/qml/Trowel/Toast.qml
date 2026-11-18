@@ -4,6 +4,7 @@ import QtQuick
 Rectangle {
   id: root
   property int holdMs: 1400
+  readonly property alias text: label.text
   visible: opacity > 0
   opacity: 0
   implicitWidth: label.implicitWidth + 24

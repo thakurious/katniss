@@ -11,6 +11,8 @@ ViewBase {
   property var index: ({})
   // Omarchy commands, themes and the menu follow the daemon's `system_commands` reply.
   property bool followsSystem: false
+  // The extensions list changed (a connection came or went).
+  property bool followsExtensions: false
   // The process view's sort key, for ProcRow's metric.
   property string sortKey: "cpu"
   model: deskRows
@@ -76,6 +78,8 @@ ViewBase {
     function onOpDone(op, msg) {
       if (op === "system_commands" && desk.followsSystem && desk.active)
         desk.sync()
+      else if (op === "ext_list" && desk.followsExtensions && desk.active)
+        desk.sync()
     }
   }
 
@@ -106,7 +110,7 @@ ViewBase {
           title: deskCell.item.title || ""
           subtitle: deskCell.item.subtitle || ""
           accessory: deskCell.item.accessory || ""
-          accent: deskCell.rowType === "timer" && deskCell.item.state === "running" || deskCell.item.accessory === "Current"
+          accent: deskCell.rowType === "timer" && deskCell.item.state === "running" || deskCell.item.accessory === "Current" || deskCell.item.tone === "ok" || deskCell.item.tone === "warn"
           mono: deskCell.rowType === "timer" || deskCell.rowType === "snippet"
           selected: desk.panel.selection === deskCell.rowId
           onClicked: desk.panel.choose(deskCell.rowId, true)

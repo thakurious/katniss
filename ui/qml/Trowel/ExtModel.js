@@ -1,0 +1,259 @@
+.pragma library
+
+// Phase 12 (EXTENSIONS.md): what the panel does with an extension's commands, sources, rows and
+// forms. Pure (no QML types), so `scripts/extmodel-test.mjs` runs it under node. The daemon routes;
+// this only shapes rows and parses what the user typed into a form.
+
+var GLYPHS = ["audio", "code", "doc", "folder", "image", "pdf", "screenshot", "video", "link", "text", "files", "clipboard", "app", "pin", "settings", "keyboard", "lock", "timer", "process", "snippet", "terminal", "palette", "power"]
+
+// An extension's icon name, as a glyph the panel draws; anything else is a document.
+function glyph(icon) {
+  return GLYPHS.indexOf(String(icon || "")) >= 0 ? icon : "doc"
+}
+
+// Main-list commands for the connected extensions (ListMerge.matchCommands shape). `ext:<ext>:<id>`
+// is the command id; `raw.ext` carries what ↵ needs.
+function commands(list) {
+  var out = []
+  for (var i = 0; i < (list || []).length; i++) {
+    var e = list[i]
+    if (e.state !== "connected")
+      continue
+    for (var j = 0; j < (e.commands || []).length; j++) {
+      var c = e.commands[j]
+      out.push({
+        id: "ext:" + e.id + ":" + c.id,
+        name: c.name,
+        subtitle: c.subtitle || e.name,
+        keywords: c.keywords || [],
+        glyph: glyph(c.icon || e.icon),
+        ext: e.id,
+        commandKey: c.id,
+        opensView: c.opens_view || "",
+        action: c.action || ""
+      })
+    }
+  }
+  return out
+}
+
+// The source a main-field text addresses by prefix, or null. Mirrors the daemon (`ext.rs`).
+function prefixSource(list, text) {
+  var t = String(text || "").replace(/^\s+/, "")
+  for (var i = 0; i < (list || []).length; i++) {
+    var e = list[i]
+    if (e.state !== "connected")
+      continue
+    for (var j = 0; j < (e.sources || []).length; j++) {
+      var s = e.sources[j]
+      if (s.prefix && t.indexOf(s.prefix) === 0)
+        return {
+          ext: e.id,
+          extName: e.name,
+          source: s.id,
+          name: s.name,
+          placeholder: s.placeholder || "",
+          prefix: s.prefix,
+          icon: s.icon || e.icon || ""
+        }
+    }
+  }
+  return null
+}
+
+// Whether any connected extension answers the main field (a prefix or a global source).
+function hasSources(list) {
+  return (list || []).some(function (e) {
+    return e.state === "connected" && (e.sources || []).length > 0
+  })
+}
+
+// One row from an extension as a list item (rowType "extrow"). `where` is "main" or a view session.
+function rowItem(ext, row, where) {
+  var acc = row.accessory || {}
+  return {
+    rowType: "extrow",
+    rowId: "x:" + ext + ":" + row.id,
+    extId: ext,
+    itemId: row.id,
+    title: row.title,
+    name: row.title,
+    subtitle: row.subtitle || "",
+    glyph: glyph(row.icon),
+    accessory: acc.text || "",
+    tone: acc.tone || "",
+    group: row.group || "",
+    actions: row.actions || [],
+    raw: row,
+    where: where || "main"
+  }
+}
+
+// Rows grouped by their `group` under headers, in the order the extension sent them.
+function grouped(ext, rows, where, idPrefix) {
+  var out = []
+  var last = null
+  for (var i = 0; i < (rows || []).length; i++) {
+    var g = rows[i].group || ""
+    if (g.length && g !== last)
+      out.push({
+        rowType: "header",
+        rowId: (idPrefix || "xh:") + g,
+        title: g,
+        kind: "ext",
+        count: 0
+      })
+    last = g
+    out.push(rowItem(ext, rows[i], where))
+  }
+  return out
+}
+
+// The main list's sections for the sources' answers: [{title, rows}] → header + rows.
+function mainSections(answers) {
+  var out = []
+  for (var i = 0; i < (answers || []).length; i++) {
+    var a = answers[i]
+    if (!(a.rows || []).length)
+      continue
+    out.push({
+      rowType: "header",
+      rowId: "hdr:x:" + a.ext + ":" + a.source,
+      title: a.title,
+      kind: "ext",
+      count: a.rows.length
+    })
+    for (var j = 0; j < a.rows.length; j++)
+      out.push(rowItem(a.ext, a.rows[j], "main"))
+  }
+  return out
+}
+
+// The action a key runs on a row: `keys` is "enter", "ctrl+enter", "ctrl+delete", ….
+function actionForKey(row, keys) {
+  var acts = (row && row.actions) || []
+  for (var i = 0; i < acts.length; i++)
+    if (acts[i].keys === keys)
+      return acts[i]
+  // ↵ with no action naming it: the first one.
+  return keys === "enter" && acts.length ? acts[0] : null
+}
+
+// Ctrl+K: the row's actions in the ActionPanel's shape.
+function panelActions(row) {
+  var out = []
+  var acts = (row && row.actions) || []
+  var shown = {
+    "enter": "↵",
+    "ctrl+enter": "ctrl ↵",
+    "shift+enter": "shift ↵",
+    "ctrl+delete": "ctrl del",
+    "ctrl+e": "ctrl E",
+    "ctrl+n": "ctrl N",
+    "ctrl+d": "ctrl D",
+    "space": "space"
+  }
+  for (var i = 0; i < acts.length; i++)
+    out.push({
+      id: acts[i].id,
+      label: acts[i].label,
+      keys: acts[i].keys ? shown[acts[i].keys] : ""
+    })
+  return out
+}
+
+// A key event as the extension protocol names it, or "".
+function keyName(key, ctrl, shift) {
+  var KEY_ENTER = 0x01000004
+  var KEY_RETURN = 0x01000005
+  var KEY_DELETE = 0x01000007
+  var KEY_SPACE = 0x20
+  var KEY_E = 0x45
+  var KEY_N = 0x4e
+  var KEY_D = 0x44
+  if (key === KEY_RETURN || key === KEY_ENTER)
+    return ctrl ? "ctrl+enter" : (shift ? "shift+enter" : "enter")
+  if (ctrl && key === KEY_DELETE)
+    return "ctrl+delete"
+  if (ctrl && key === KEY_E)
+    return "ctrl+e"
+  if (ctrl && key === KEY_N)
+    return "ctrl+n"
+  if (ctrl && key === KEY_D)
+    return "ctrl+d"
+  if (!ctrl && key === KEY_SPACE)
+    return "space"
+  return ""
+}
+
+// ---- Forms. ----
+
+var WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+function two(n) {
+  return (n < 10 ? "0" : "") + n
+}
+
+function iso(d) {
+  return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate())
+}
+
+// What a date field accepts: 2026-11-21, today, tomorrow, a weekday (the next one), +3d. `today`
+// is a Date. Returns {iso, label} or null.
+function parseDate(text, today) {
+  var t = String(text || "").trim().toLowerCase()
+  if (!t.length)
+    return null
+  var d = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t)
+  if (m) {
+    var exact = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    if (exact.getMonth() !== Number(m[2]) - 1)
+      return null
+    d = exact
+  } else if (t === "today") {
+  } else if (t === "tomorrow" || t === "tmr") {
+    d.setDate(d.getDate() + 1)
+  } else if ((m = /^\+(\d{1,3})d?$/.exec(t))) {
+    d.setDate(d.getDate() + Number(m[1]))
+  } else {
+    var day = -1
+    for (var i = 0; i < 7; i++)
+      if (t.length >= 3 && WEEKDAYS[i].indexOf(t.slice(0, 3)) === 0 && ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][i].indexOf(t) === 0)
+        day = i
+    if (day < 0)
+      return null
+    var ahead = (day - d.getDay() + 7) % 7
+    d.setDate(d.getDate() + (ahead === 0 ? 7 : ahead))
+  }
+  var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  return {
+    iso: iso(d),
+    label: names[d.getDay()] + " " + d.getDate() + " " + months[d.getMonth()]
+  }
+}
+
+// The values a form submits: each field's `value`, dates resolved to ISO. Returns
+// {values, missing} where `missing` names the first required field left empty.
+function formValues(fields, entered, today) {
+  var values = {}
+  var missing = ""
+  for (var i = 0; i < (fields || []).length; i++) {
+    var f = fields[i]
+    var v = entered[f.id] !== undefined ? entered[f.id] : (f.value !== undefined ? f.value : "")
+    if (f.kind === "date" && String(v).length) {
+      var p = parseDate(v, today)
+      v = p ? p.iso : ""
+      if (!p && !missing)
+        missing = f.id
+    }
+    if (f.required && !String(v).length && !missing)
+      missing = f.id
+    values[f.id] = v
+  }
+  return {
+    values: values,
+    missing: missing
+  }
+}

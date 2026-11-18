@@ -131,6 +131,30 @@ slow = [{"do": "ready"}, {"do": "open"}, {"do": "type", "text": "notes", "wait":
 import os
 out += subprocess.run([str(here / "run.sh"), json.dumps(slow), str(here / "out-slow")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_APPS_LATENCY_MS="60")).stdout
+# Phase 12: the demo extension (tests/ext-demo/demo.py) against the mock: a prefix source, a view
+# with chips, previews of each kind, a form, a stream, and the extension going away.
+ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x-connected"},
+       {"do": "type", "text": "tasks", "wait": 800}, {"do": "logext", "what": "x-command"},
+       {"do": "type", "text": "!hi there", "wait": 900}, {"do": "logext", "what": "x-prefix"}, {"do": "shot", "name": "x-prefix"},
+       {"do": "type", "text": "", "wait": 300},
+       {"do": "command", "id": "ext:demo:todos", "wait": 1000}, {"do": "logext", "what": "x-view"}, {"do": "shot", "name": "x-view"},
+       {"do": "call", "target": "ext", "fn": "pickChip", "args": ["done"], "wait": 600}, {"do": "logext", "what": "x-chip-done"},
+       {"do": "call", "target": "ext", "fn": "pickChip", "args": [""], "wait": 500},
+       {"do": "type", "text": "finance", "wait": 1200}, {"do": "logext", "what": "x-filter"}, {"do": "shot", "name": "x-stream"},
+       {"do": "type", "text": "", "wait": 500}, {"do": "logext", "what": "x-all"},
+       {"do": "actions", "wait": 300}, {"do": "logext", "what": "x-actions"},
+       {"do": "enter", "wait": 700}, {"do": "logext", "what": "x-done"},
+       # The form preview: the first row is "New todo".
+       {"do": "type", "text": "new", "wait": 1000}, {"do": "logext", "what": "x-form"}, {"do": "shot", "name": "x-form"},
+       {"do": "call", "target": "extform", "fn": "set", "args": ["text", "Write tests"], "wait": 100},
+       {"do": "call", "target": "extform", "fn": "set", "args": ["due", "tomorrow"], "wait": 100},
+       {"do": "call", "target": "extform", "fn": "send", "wait": 900}, {"do": "logext", "what": "x-saved"},
+       {"do": "type", "text": "", "wait": 500}, {"do": "esc", "wait": 400}, {"do": "logext", "what": "x-back"},
+       # Extensions: listed with their state, ↵ switches one off (the daemon drops it).
+       {"do": "type", "text": "extens", "wait": 700}, {"do": "enter", "wait": 800}, {"do": "logext", "what": "x-list"},
+       {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
 states = {}
 for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
@@ -138,13 +162,14 @@ for line in out.splitlines():
         states[m.group(1)] = json.loads(m.group(2))
 # `--golden FILE` records every state the steps logged; `--compare FILE` diffs against a recording
 # (the panel split, PHASE11-PLAN 11.1, must leave every state byte-identical).
-volatile = ("closedAgo", "appsGen", "calcGen", "appsAnswered", "calcAnswered", "drawn", "err")
+volatile = ("closedAgo", "appsGen", "calcGen", "appsAnswered", "calcAnswered", "drawn", "err", "caps")
 def steady(all_states):
     # `drawn` lists transient delegates, and a countdown moves between runs: both are checked above.
     # A config reply carries the request id, which moves whenever the panel asks one more thing.
     for st in all_states.values():
         if isinstance(st.get("cfg"), dict):
             st["cfg"].pop("id", None)
+            st["cfg"].pop("extensions", None)
     clean = lambda v: re.sub(r"\|\d+:\d\d$", "|T", v) if isinstance(v, str) else v
     return {k: {f: ([clean(x) for x in v] if f == "desk" else v) for f, v in st.items() if f not in volatile} for k, st in all_states.items()}
 if "--golden" in sys.argv:
@@ -237,6 +262,20 @@ checks = [
     ("Save as snippet opens the editor on top of the clipboard", lambda s: s["nav-edit"]["view"] == "snippet-edit"),
     ("Esc from that editor returns to the clipboard, then the search", lambda s: s["nav-edit-back"]["view"] == "clipboard" and s["nav-clip-back"]["view"] == "search"),
     ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
+    ("an extension's command is in the main list and its source is known", lambda s: "demo:connected" in s["x-connected"]["exts"] and "cmd:ext:demo:todos" in s["x-command"]["rows"]),
+    ("a prefix makes the field that source's, with only its rows", lambda s: s["x-prefix"]["phase"] == "ext" and s["x-prefix"]["crumb"] == "Echo" and s["x-prefix"]["placeholder"] == "Say something" and s["x-prefix"]["rows"] == ["hdr:x:demo:echo", "x:demo:e1", "x:demo:e2"]),
+    ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),
+    ("a chip filters in the extension", lambda s: s["x-chip-done"]["rows"] == ["xh:Done", "x:demo:t3"] and s["x-chip-done"]["filter"] == "done"),
+    ("typing in the view goes to the extension", lambda s: s["x-filter"]["rows"] == ["xh:Open", "x:demo:t2"]),
+    ("Ctrl+K lists the row's actions", lambda s: s["x-actions"]["actions"] == ["done", "snooze"]),
+    ("↵ runs the first action: the row moves to Done", lambda s: s["x-done"]["status"] == "1 open" and s["x-done"]["rows"] == ["xh:Open", "x:demo:t2", "xh:Done", "x:demo:t1", "x:demo:t3"]),
+    ("a markdown preview arrives for the selection", lambda s: s["x-view"]["preview"] == "markdown"),
+    ("a text preview streams and finishes", lambda s: s["x-filter"]["preview"] == "text" and "Friday." in s["x-filter"]["stream"] and s["x-filter"]["streaming"] is False),
+    ("the first row opens a form", lambda s: s["x-form"]["selection"] == "x:demo:new" and s["x-form"]["preview"] == "form"),
+    ("submitting the form saves: and a toast", lambda s: s["x-saved"]["toast"] == "Saved Write tests"),
+    ("Esc leaves the extension's view", lambda s: s["x-back"]["view"] == "search"),
+    ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
+    ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0

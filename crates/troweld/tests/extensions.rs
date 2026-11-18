@@ -31,6 +31,11 @@ impl Drop for Daemon {
 }
 
 fn start() -> Daemon {
+    start_with(&[])
+}
+
+/// `managed`: (id, python source) pairs written as `extensions/<id>.toml` before the daemon starts.
+fn start_with(managed: &[(&str, &str)]) -> Daemon {
     let root = std::env::temp_dir().join(format!(
         "trowel-ext-{}-{}",
         std::process::id(),
@@ -43,6 +48,18 @@ fn start() -> Daemon {
         ..Default::default()
     };
     troweld::config_file::save(&root.join("config.toml"), &cfg).unwrap();
+    if !managed.is_empty() {
+        fs::create_dir_all(root.join("extensions")).unwrap();
+    }
+    for (id, code) in managed {
+        let script = root.join(format!("{id}.py"));
+        fs::write(&script, code).unwrap();
+        fs::write(
+            root.join("extensions").join(format!("{id}.toml")),
+            format!("exec = [\"python3\", \"-I\", \"{}\"]\n", script.display()),
+        )
+        .unwrap();
+    }
     let socket = root.join("troweld.sock");
     let child = Command::new(env!("CARGO_BIN_EXE_troweld"))
         .arg("--fake")
@@ -250,4 +267,69 @@ fn embed_texts_matches_the_workers_vectors() {
     let too_many: Vec<String> = (0..65).map(|i| format!("t{i}")).collect();
     let err = ext.call(json!({"op": "embed_texts", "texts": too_many}));
     assert_eq!(err["error"]["code"], "bad_request");
+}
+
+/// A managed extension: connects with the socket the daemon hands it, registers, and stays.
+const MANAGED: &str = r#"
+import json, os, socket, time
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["TROWEL_SOCKET"])
+def send(o): s.sendall((json.dumps(o) + "\n").encode())
+send({"id": 1, "op": "hello", "protocol": 4, "client": "extension", "pid": os.getpid()})
+send({"id": 2, "op": "ext_register", "ext": os.environ["TROWEL_EXTENSION"], "name": "Managed", "version": "1",
+      "commands": [{"id": "hi", "name": "Hi"}]})
+open(os.environ["TROWEL_SOCKET"] + ".pid", "a").write(str(os.getpid()) + "\n")
+time.sleep(3600)
+"#;
+
+#[test]
+fn a_managed_extension_starts_registers_restarts_and_shows_in_doctor() {
+    let d = start_with(&[("managed-demo", MANAGED)]);
+    let mut panel = Peer::new(&d, "panel");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let first = loop {
+        let list = panel.call(json!({"op": "ext_list"}));
+        let row = &list["extensions"][0];
+        if row["state"] == "connected" {
+            break row.clone();
+        }
+        assert!(Instant::now() < deadline, "never connected: {list}");
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(first["id"], "managed-demo");
+    assert_eq!(first["managed"], true);
+    let doctor = panel.call(json!({"op": "doctor"}));
+    let check = doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "extensions")
+        .unwrap();
+    assert_eq!(check["status"], "OK");
+    assert!(check["detail"].as_str().unwrap().starts_with("1 connected"));
+    // Restart: a new process registers again.
+    let pids = d.socket.with_extension("sock.pid");
+    let before = fs::read_to_string(&pids).unwrap().lines().count();
+    assert_eq!(
+        panel.call(json!({"op": "ext_restart", "ext": "managed-demo"}))["ok"],
+        true
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::read_to_string(&pids).unwrap().lines().count() == before {
+        assert!(Instant::now() < deadline, "not restarted");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        panel.call(json!({"op": "ext_restart", "ext": "nope-nope"}))["error"]["code"],
+        "not_found"
+    );
+    // Switched off in Settings: refused, and restarting is not allowed.
+    panel.call(
+        json!({"op": "config_set", "patch": {"extensions": {"managed-demo": {"enabled": false}}}}),
+    );
+    let list = panel.call(json!({"op": "ext_list"}));
+    assert_eq!(list["extensions"][0]["state"], "disabled");
+    assert_eq!(
+        panel.call(json!({"op": "ext_restart", "ext": "managed-demo"}))["error"]["code"],
+        "not_allowed"
+    );
 }

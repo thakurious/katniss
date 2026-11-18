@@ -412,6 +412,10 @@ pub enum Op {
         #[serde(default)]
         view_session: Option<u64>,
     },
+    /// A managed extension (`extensions/<id>.toml`): stop it and start it again.
+    ExtRestart {
+        ext: String,
+    },
     ExtRun {
         ext: String,
         row_id: String,
@@ -546,6 +550,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "ext_view_close",
     "ext_select",
     "ext_run",
+    "ext_restart",
 ];
 
 impl Op {
@@ -624,6 +629,7 @@ impl Op {
                 | Self::ExtViewClose { .. }
                 | Self::ExtSelect { .. }
                 | Self::ExtRun { .. }
+                | Self::ExtRestart { .. }
         )
     }
 
@@ -710,6 +716,7 @@ impl Op {
             Self::ExtViewClose { .. } => "ext_view_close",
             Self::ExtSelect { .. } => "ext_select",
             Self::ExtRun { .. } => "ext_run",
+            Self::ExtRestart { .. } => "ext_restart",
         }
     }
 }

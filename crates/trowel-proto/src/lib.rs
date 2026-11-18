@@ -10,7 +10,7 @@ pub mod path;
 pub mod results;
 pub mod status;
 
-pub use config::{ClipboardConfig, Config, UiConfig};
+pub use config::{ClipboardConfig, Config, ExtensionConfig, UiConfig};
 pub use desk::{
     IslandActivity, IslandButton, IslandState, KillSignal, ProcGroup, ProcRow, ProcSort,
     ProcTotals, Snippet, SystemCommand, Timer, TimerSpec, TimerState,
@@ -149,6 +149,7 @@ mod tests {
             r#"{"id":1,"op":"ext_view_close","view_session":2}"#,
             r#"{"id":1,"op":"ext_select","ext":"demo","row_id":"r"}"#,
             r#"{"id":1,"op":"ext_run","ext":"demo","row_id":"r","action_id":"a"}"#,
+            r#"{"id":1,"op":"ext_restart","ext":"demo"}"#,
         ];
         let mut seen = std::collections::HashSet::new();
         for raw in samples {

@@ -446,6 +446,21 @@ AWS key ids, private-key blocks, JWTs, `password = <random-looking value>`) are 
 captured earlier is scanned; if it holds cards or secrets, the Island asks **Remove / Keep** and the
 answer is remembered (`state.sqlite` `meta`). Logs name the class only, never the content.
 
+## D39. **Extensions** (human, 2026-11-18; plan `PHASE11-PLAN.md` Phase 12)
+
+Trowel stays standalone and AI-free; other programs add to it through the socket. **Protocol v4**: an
+extension connects, says `hello` with `client:"extension"`, registers commands (rows in the main list),
+sources (a prefix, or global for 3+ characters, each with a deadline) and views (list + preview with
+chips); the daemon fans the main field out, drops late answers, ends a view's session when either side
+closes, and removes everything when the connection does. Previews: markdown, streamed text, forms
+(text, multiline, date, choice), images. `embed_texts` lends the on-device embedder (EmbeddingGemma,
+Trowel's task prefixes) so an extension never loads a second model. Managed extensions
+(`~/.config/trowel/extensions/<id>.toml`) are started by the daemon and restarted after 1 s, 5 s, 30 s.
+Switches live in `[extensions.<id>] enabled`; the Extensions command (shown once any extension is known)
+lists state, toggles and restarts. Plan deviations: the extension's id is `ext` (an `id` field collides
+with the envelope); the Extensions screen is its own command rather than a Settings section (Settings
+entries are static); views are flat `Trowel/*View.qml` files.
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

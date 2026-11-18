@@ -254,4 +254,12 @@ test("home: nothing to show is no rows", () => {
   assert.equal(L.home([], [], {}, [], cmds).length, 0);
 });
 
+test("extension sections sit before files and under the launcher sections", () => {
+  const ext = [{ rowType: "header", rowId: "hdr:x:demo:all" }, { rowType: "extrow", rowId: "x:demo:a" }];
+  const rows = L.merge(files, [firefox], "fire", { ext });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", "hdr:x:demo:all", "x:demo:a", ...ids(files)]);
+  assert.equal(L.defaultSelection(rows, false), "app:firefox");
+  assert.ok(L.selectable(rows, false).includes("x:demo:a"));
+});
+
 console.log(`listmerge: ${n} tests passed`);

@@ -311,7 +311,7 @@ function merge(files, apps, query, opts) {
       if (rest[f].rowType === "row")
         fileRows.push(rest[f])
     if (fileRows.length <= cap)
-      return sn.concat(top, bottom, rest)
+      return sn.concat(top, bottom, opts.ext || [], rest)
     var capped = [{
       rowType: "header",
       rowId: "hdr:files",
@@ -326,9 +326,9 @@ function merge(files, apps, query, opts) {
       count: fileRows.length,
       expanded: false
     })
-    return sn.concat(top, bottom, capped)
+    return sn.concat(top, bottom, opts.ext || [], capped)
   }
-  return sn.concat(top, rest.slice(0, fold), bottom, rest.slice(fold))
+  return sn.concat(top, opts.ext || [], rest.slice(0, fold), bottom, rest.slice(fold))
 }
 
 // Home: what an empty Super+D shows (D37). pins: home_get's [{item_id, app?}]; apps: apps_query("")
@@ -413,7 +413,7 @@ function home(pins, apps, signals, running, commands, opts) {
 var MORE_FILES = "\u0000more-files"
 
 // Row types ↑/↓ can land on (headers and the like are skipped).
-var SELECTABLE = ["row", "fold", "app", "clip", "command", "setting", "duration", "timer-new", "timer", "proc", "snippet", "script", "theme", "menu"]
+var SELECTABLE = ["row", "fold", "app", "clip", "command", "setting", "duration", "timer-new", "timer", "proc", "snippet", "script", "theme", "menu", "extrow", "extension"]
 
 // Clipboard view rows: pinned first, as the daemon returns them; a "Pinned" header when any.
 // `headers: false` for the Images grid, whose cells are all thumbnails.

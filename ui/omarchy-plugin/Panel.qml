@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Ui
 import "Trowel"
 import "Trowel/ListMerge.js" as ListMerge
+import "Trowel/ExtModel.js" as ExtModel
 
 // UI-DESIGN §3 quick panel. Production plugin id (DECISIONS D12/D17). The panel is a shell: the
 // layer surface, the field, the footer, the selection and the way back. Each screen is a view
@@ -40,7 +41,9 @@ Item {
       "snippet-edit": snippetEditView,
       "omarchy": omarchyView,
       "themes": themesView,
-      "menu": menuView
+      "menu": menuView,
+      "ext": extView,
+      "extensions": extensionsView
     })
   readonly property var current: root.views[root.view]
   readonly property alias search: searchView
@@ -404,6 +407,10 @@ Item {
   function runCommand(id) {
     if (id === "clipboard" || id === "settings" || id === "timers" || id === "procs" || id === "snippets" || id === "omarchy" || id === "themes")
       root.navigate(id, {}, "push")
+    else if (id === "extensions")
+      root.navigate("extensions", {}, "push")
+    else if (id.indexOf("ext:") === 0)
+      root.runExtCommand(id)
     else if (id === "lock-keyboard")
       root.navigate("keylock", {}, "push")
     else if (id === "menu")
@@ -425,6 +432,25 @@ Item {
     } else if (id === "pause-clipboard" || id === "resume-clipboard") {
       client.clipPause(id === "pause-clipboard" ? 30 : 0)
       root.closeWithToast(id === "pause-clipboard" ? "Clipboard history paused for 30 minutes" : "Clipboard history is recording again")
+    }
+  }
+
+  // A command an extension registered: its view opens, or its action runs.
+  function runExtCommand(id) {
+    var cmds = ExtModel.commands(client.extensions)
+    for (var i = 0; i < cmds.length; i++) {
+      if (cmds[i].id !== id)
+        continue
+      if (cmds[i].opensView.length)
+        root.navigate("ext", {
+          "ext": cmds[i].ext,
+          "view_id": cmds[i].opensView
+        }, "push")
+      else {
+        client.extRun(cmds[i].ext, "cmd:" + cmds[i].commandKey, cmds[i].action || cmds[i].commandKey, null, null)
+        root.dismiss()
+      }
+      return
     }
   }
 
@@ -528,6 +554,10 @@ Item {
         Qt.callLater(function () {
           root.queryEdited()
         })
+    }
+    onExtToast: function (msg) {
+      if (root.opened)
+        toast.show(msg.text)
     }
     // What no single view owns: the views listen for the rest.
     onOpFailed: function (op, error) {
@@ -760,13 +790,13 @@ Item {
           Item {
             width: parent.width
             height: visible ? 34 : 0
-            visible: root.phase !== "empty" && root.current.toolbar !== null
+            visible: root.phase !== "empty" && root.current.toolbar !== null && root.current.toolbarShown
             Item {
               id: toolbarHost
               anchors.fill: parent
             }
             Row {
-              visible: root.current.tabHint.length > 0
+              visible: root.current.tabHint.length > 0 && root.current.toolbarShown
               anchors.right: parent.right
               anchors.rightMargin: 16
               anchors.verticalCenter: parent.verticalCenter
@@ -842,6 +872,14 @@ Item {
           }
           MenuView {
             id: menuView
+            panel: root
+          }
+          ExtensionView {
+            id: extView
+            panel: root
+          }
+          ExtensionsView {
+            id: extensionsView
             panel: root
           }
         }

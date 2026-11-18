@@ -1,4 +1,4 @@
-# `troweld` socket protocol (v3)
+# `troweld` socket protocol (v4)
 
 The contract between the daemon and every UI surface (Omarchy panel plugin, `trowel-app`, bar widget,
 `trowel` CLI, test clients). **Freeze it at the end of Phase 1** so UI work can proceed against a mock
@@ -226,6 +226,35 @@ wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, 
 
 Topic for `subscribe`: `island` (snapshot on subscribe, then the whole list on every change).
 Golden transcript: `tests/proto/v3-desk.jsonl`.
+
+### Extensions (v4, Phase 12, D39; the contract for authors is `EXTENSIONS.md`)
+
+An extension is a connection that says `hello` with `client:"extension"` and registers. `capabilities`
+gains `extensions`; a v2 or v3 `hello` is still accepted. The extension's own id is `ext` (a bare `id`
+would collide with the envelope). The daemon routes and never interprets rows.
+
+| Op | From | Notes |
+|---|---|---|
+| `ext_register` `{ext, name, version?, icon?, commands?, sources?, views?}` | extension | `ext` matches `[a-z0-9][a-z0-9.-]{2,63}`; a prefix has one owner (`busy`); a switched-off extension gets `not_allowed` |
+| `ext_update` `{commands?, sources?, views?}` | extension | partial replace |
+| `ext_rows` `{request_id, rows, done}` | extension | answer to `ext_query`; dropped after the source's `deadline_ms` or when superseded (`{dropped:true}`) |
+| `ext_view_rows` `{view_session, rows, status?}` | extension | replaces a view's list |
+| `ext_preview` `{request_id, preview}` | extension | `markdown`, `text` (streamed), `form`, `image` |
+| `ext_text` `{stream_id, delta?, replace?, done?, error?}` | extension | broadcast to panels |
+| `ext_toast` `{text, ttl_ms?}` | extension | shown if the panel is open |
+| `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
+| `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
+| `ext_query_main` `{text, gen}` | panel | fans out to the matching sources; reply `{gen, matched:[{ext,source}]}`; answers arrive as `ext_rows` events |
+| `ext_view_open` `{ext, view_id, params?}` | panel | `{view_session, view}` |
+| `ext_view_query` `{view_session, text, filter?}` · `ext_view_close` `{view_session}` | panel | |
+| `ext_select` `{ext, row_id, view_session?}` | panel | asks for a preview; `{request_id}` |
+| `ext_run` `{ext, row_id, action_id, view_session?, form?}` | panel | forwarded as `ext_action` |
+| `ext_restart` `{ext}` | panel | managed extensions only |
+
+Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_query`, `ext_view_close`,
+`ext_preview_request`, `ext_action`. Events to a panel: `ext_changed`, `ext_rows` (with `gen`, `ext`,
+`source`), `ext_view_rows`, `ext_view_closed`, `ext_preview`, `ext_text`, `ext_toast`. Config adds
+`[extensions.<id>] enabled`.
 
 ### `status` event
 

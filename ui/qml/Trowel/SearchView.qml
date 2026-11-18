@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "ListMerge.js" as ListMerge
+import "ExtModel.js" as ExtModel
 
 // The main search (UI-DESIGN §3): apps, commands, snippets, a calculator and files in one list;
 // Home when the field is empty (D37). Kind tabs (Tab, Ctrl+1…7) filter it to files.
@@ -14,6 +15,8 @@ ViewBase {
   topInset: calc.visible ? calc.height + 10 : 0
   calcShown: view.showCalc
   tabHint: "Type"
+  // A source's prefix makes the kind tabs meaningless.
+  toolbarShown: !view.client.extPrefix
   readonly property alias tabs: tabs
   property bool codeMode: false
   property bool showWeaker: false
@@ -27,7 +30,9 @@ ViewBase {
   // Launcher sources join the All tab only; a kind tab or code search is files alone.
   readonly property bool launcherOn: view.active && tabs.current === "all" && !view.codeMode
   readonly property bool showCalc: view.launcherOn && view.panel.phase !== "empty" && view.client.calcResult !== null
-  placeholder: view.codeMode ? "Search your code" : (tabs.current === "all" ? "Search apps, commands and files…" : "Describe it: “payment error screenshot”, “zebra in a video”…")
+  // A source's prefix (`! hello`) makes the field that source's: its name in the crumb, its hint.
+  crumb: view.client.extPrefix ? view.client.extPrefix.name : ""
+  placeholder: view.client.extPrefix && view.client.extPrefix.placeholder.length ? view.client.extPrefix.placeholder : view.codeMode ? "Search your code" : (tabs.current === "all" ? "Search apps, commands and files…" : "Describe it: “payment error screenshot”, “zebra in a video”…")
 
   emptyTitle: {
     var phase = view.panel.phase
@@ -37,6 +42,8 @@ ViewBase {
       return "Search your code"
     if (phase === "codeOff")
       return "Code search is off"
+    if (phase === "ext")
+      return view.client.extPrefix && view.client.extMatched.length ? "Nothing from " + view.client.extPrefix.name : "Searching…"
     if (phase === "words")
       return "Searching…"
     if (view.codeMode)
@@ -47,7 +54,7 @@ ViewBase {
     var phase = view.panel.phase
     if (phase === "home")
       return "Apps you open show up here. Ctrl+K on any app or command pins it."
-    if (phase === "words")
+    if (phase === "words" || phase === "ext")
       return ""
     if (view.codeMode)
       return "Try saying what the code does, or a name that's in it."
@@ -64,7 +71,7 @@ ViewBase {
       var st = view.client.status || {}
       return st.worker === "starting" ? "Matching words; meaning search is warming up…" : "Matching words…"
     }
-    if (phase === "empty" || phase === "home")
+    if (phase === "empty" || phase === "home" || phase === "ext")
       return ""
     var code = view.codeMode || view.client.lastSearchCode
     var prog = (view.client.status && view.client.status.code) ? view.client.status.code : null
@@ -94,6 +101,9 @@ ViewBase {
       return [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl K", "Actions"]]
     case "row":
       return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["space", "Quick Look"], ["ctrl K", "Actions"]]
+    case "extrow":
+      var acts = (r && r.actions) || []
+      return (acts.length ? [["↵", acts[0].label]] : []).concat(acts.length > 1 ? [["ctrl K", "Actions"]] : [])
     default:
       return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["space", "Quick Look"], ["ctrl C", "Copy"]]
     }
@@ -152,6 +162,7 @@ ViewBase {
     var text = prefixed ? trimmed.replace(/^code:\s*/, "") : trimmed
     client.kinds = tabs.kindsFor(tabs.current)
     if (trimmed.length === 0) {
+      client.extClear()
       panel.phase = "empty"
       client.counts = ({})
       client.countsText = ""
@@ -172,7 +183,23 @@ ViewBase {
       return
     }
     client.homeMode = false
+    // A source's prefix claims the whole query: no apps, no files, no calculator.
+    if (view.launcherOn && ExtModel.prefixSource(client.extensions, trimmed)) {
+      client.launcherQuery = ""
+      client.clearApps()
+      client.clearCalc()
+      hybridTimer.stop()
+      panel.phase = "ext"
+      client.extQuery(trimmed)
+      client.syncModel()
+      panel.settle()
+      return
+    }
     view.askLauncher(text)
+    if (view.launcherOn)
+      client.extQuery(trimmed)
+    else
+      client.extClear()
     if (view.codeMode && text.length === 0) {
       panel.phase = "codeHint"
       client.groups = []
@@ -283,7 +310,7 @@ ViewBase {
       return
     }
     var app = client.rowIndex[panel.selection]
-    if (app && (app.rowType === "app" || app.rowType === "command" || app.rowType === "snippet")) {
+    if (app && (app.rowType === "app" || app.rowType === "command" || app.rowType === "snippet" || app.rowType === "extrow")) {
       panel.selectedRow = app
       return
     }
@@ -374,6 +401,10 @@ ViewBase {
       snippetOps.paste(panel.selectedRow, "paste")
       return
     }
+    if (t === "extrow") {
+      view.runExt("enter")
+      return
+    }
     if (panel.selection === client.weakerId) {
       client.showWeaker = !client.showWeaker
       view.showWeaker = client.showWeaker
@@ -399,11 +430,25 @@ ViewBase {
       snippetOps.paste(panel.selectedRow, "copy")
       return
     }
+    if (t === "extrow") {
+      view.runExt("ctrl+enter")
+      return
+    }
     if (t === "app")
       return
     if (panel.selectedRow)
       view.client.revealRow(panel.selectedRow)
     panel.dismiss()
+  }
+
+  // A row from an extension: the action its key names runs, then the panel closes.
+  function runExt(name) {
+    var r = view.panel.selectedRow
+    var a = ExtModel.actionForKey(r, name)
+    if (!a)
+      return
+    view.client.extRun(r.extId, r.itemId, a.id, null, null)
+    view.panel.dismiss()
   }
 
   function copyKey() {
@@ -554,6 +599,8 @@ ViewBase {
       })
       return acts
     }
+    if (t === "extrow")
+      return ExtModel.panelActions(r)
     if (t === "row")
       return [{
           "id": "open",
@@ -610,6 +657,9 @@ ViewBase {
       }
     } else if (t === "snippet") {
       snippetOps.run(id)
+    } else if (t === "extrow") {
+      client.extRun(r.extId, r.itemId, id, null, null)
+      panel.dismiss()
     } else if (t === "row") {
       if (id === "open")
         view.primary()
@@ -639,6 +689,13 @@ ViewBase {
     if (snippet && ctrl && event.key === Qt.Key_Delete) {
       snippetOps.remove()
       return true
+    }
+    if (panel.selectedType === "extrow") {
+      var name = ExtModel.keyName(event.key, ctrl, shift)
+      if (name.length && name !== "enter" && name !== "ctrl+enter" && name !== "shift+enter" && name !== "space" && ExtModel.actionForKey(panel.selectedRow, name)) {
+        view.runExt(name)
+        return true
+      }
     }
     if (ctrl && shift && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
       return view.movePinned(event.key === Qt.Key_Up ? -1 : 1)
@@ -672,6 +729,10 @@ ViewBase {
       else if (meaning === "unavailable")
         view.panel.phase = "wordsOnly"
       view.panel.settle()
+    }
+    function onExtRowsArrived() {
+      if (view.active)
+        view.panel.settle()
     }
     function onHomeArrived() {
       if (view.active && view.client.homeMode)
@@ -794,6 +855,19 @@ ViewBase {
           onClicked: view.panel.choose(rowId, false)
           onOpened: view.panel.openSelected()
         }
+        ListRow {
+          readonly property var item: rowType === "extrow" ? (view.client.rowIndex[rowId] || ({})) : ({})
+          visible: rowType === "extrow"
+          width: parent.width
+          glyph: item.glyph || "doc"
+          title: item.title || ""
+          subtitle: item.subtitle || ""
+          accessory: item.accessory || ""
+          accent: item.tone === "ok" || item.tone === "warn"
+          selected: view.panel.selection === rowId
+          onClicked: view.panel.choose(rowId, false)
+          onOpened: view.panel.openSelected()
+        }
         ResultRow {
           visible: rowType === "row"
           width: parent.width
@@ -818,6 +892,13 @@ ViewBase {
     visible: view.panel.selectedType === "app" || view.panel.selectedType === "command"
     row: (view.panel.selectedType === "app" || view.panel.selectedType === "command") ? view.panel.selectedRow : ({})
     now: view.panel.now
+  }
+  ExtPane {
+    anchors.fill: parent
+    visible: view.panel.selectedType === "extrow"
+    client: view.client
+    row: view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
+    onEscaped: view.query.forceActiveFocus()
   }
   SnippetPane {
     id: snippetPane

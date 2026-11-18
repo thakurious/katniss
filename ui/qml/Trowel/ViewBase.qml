@@ -27,6 +27,7 @@ Item {
   property bool hasList: true
   // The strip under the field: an Item the view parents into the shell; `tabHint` labels Tab.
   property Item toolbar: null
+  property bool toolbarShown: true
   property string tabHint: ""
   // What the shell's debugState/harness read.
   property var listView: null

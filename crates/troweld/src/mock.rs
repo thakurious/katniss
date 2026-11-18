@@ -671,6 +671,7 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
         Op::ConfigSet { patch } => {
             let mut cfg = state.config.lock().expect("config");
             merge_config(&mut cfg, &patch);
+            state.ext.set_disabled(cfg.disabled_extensions());
             reply_ok(conn, id, serde_json::to_value(&*cfg).unwrap_or(json!({})));
         }
         Op::Estimate { paths, .. } => {
@@ -700,6 +701,12 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
         Op::ModelDownload { .. } => reply_ok(conn, id, json!({})),
         Op::Doctor => reply_ok(conn, id, json!({"ok": true, "checks": []})),
         Op::SetHotkey { .. } => reply_ok(conn, id, json!({})),
+        Op::ExtRestart { .. } => reply_error(
+            conn,
+            Some(id),
+            ErrorCode::NotFound,
+            "the mock manages no extensions",
+        ),
         Op::EmbedTexts { .. } => reply_error(
             conn,
             Some(id),

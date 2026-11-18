@@ -123,6 +123,7 @@ struct Engine {
     desk: std::sync::OnceLock<Arc<crate::desk::Desk>>,
     /// Phase 12: what connected extensions registered, and the routing between them and panels.
     ext: crate::ext::Registry,
+    managed: Arc<crate::ext_managed::Supervisor>,
 }
 
 /// The desk's view of the real daemon.
@@ -388,7 +389,15 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         clip_sensitive_found: Mutex::new(Vec::new()),
         desk: std::sync::OnceLock::new(),
         ext: crate::ext::Registry::new(),
+        managed: Arc::new(crate::ext_managed::Supervisor::new(
+            socket.clone(),
+            &crate::ext_managed::BACKOFF,
+        )),
     });
+    engine
+        .ext
+        .set_disabled(engine.config.lock().expect("config").disabled_extensions());
+    start_managed_extensions(&engine);
     let _ = engine.desk.set(crate::desk::Desk::new(Arc::new(EngineHost(
         Arc::downgrade(&engine),
     ))));
@@ -875,6 +884,7 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
             if let Some((prev, next)) = applied {
                 reply_ok(conn, id, serde_json::to_value(&next).unwrap_or(json!({})));
                 engine.clip_watch.set_env(clip_env(&next));
+                engine.ext.set_disabled(next.disabled_extensions());
                 // What the helper reads changed: restart it and sync, so a new skip drops its
                 // files and a removed one brings them back.
                 let folders_changed = next.roots != prev.roots
@@ -904,6 +914,7 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
         Op::Doctor => {
             let mut report = doctor::run(Some(&engine.index_dir), Some(&engine.socket));
             report.checks.push(engine.clip_doctor());
+            report.checks.push(engine.ext_doctor());
             report.ok = report.checks.iter().all(|c| c.status != "FAIL");
             reply_ok(conn, id, doctor::json_report(&report));
         }
@@ -1345,6 +1356,31 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
                 Err(err) => reply_error(conn, Some(id), ErrorCode::Io, err),
             }
         }
+        Op::ExtRestart { ext } => {
+            let off = engine
+                .config
+                .lock()
+                .expect("config")
+                .disabled_extensions()
+                .contains(&ext);
+            if off {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::NotAllowed,
+                    format!("{ext} is turned off"),
+                );
+            } else if engine.managed.restart(&ext) {
+                reply_ok(conn, id, json!({}));
+            } else {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::NotFound,
+                    format!("{ext} is not a managed extension"),
+                );
+            }
+        }
         Op::EmbedTexts { texts, purpose } => match embed_texts(engine, &texts, purpose) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
@@ -1595,6 +1631,37 @@ fn query_vector(engine: &Engine, text: &str, code: bool) -> Option<Vec<f32>> {
         engine.query_cache.insert(key, values.clone());
     }
     vector
+}
+
+/// Starts the extensions in `<config dir>/extensions/*.toml` and lets the registry report them.
+fn start_managed_extensions(engine: &Arc<Engine>) {
+    let dir = engine
+        .config_path
+        .parent()
+        .map(|p| p.join("extensions"))
+        .unwrap_or_default();
+    let (specs, problems) = crate::ext_managed::load_specs(&dir);
+    for problem in problems {
+        eprintln!("troweld: extension {problem}");
+    }
+    let disabled = engine.config.lock().expect("config").disabled_extensions();
+    engine.managed.start(specs, &disabled);
+    let sup = Arc::clone(&engine.managed);
+    engine.ext.set_managed(move || {
+        sup.ids()
+            .into_iter()
+            .filter_map(|id| {
+                let (state, reason) = match sup.state(&id)? {
+                    crate::ext_managed::State::Starting | crate::ext_managed::State::Running => {
+                        ("starting", String::new())
+                    }
+                    crate::ext_managed::State::Waiting(_) => ("restarting", String::new()),
+                    crate::ext_managed::State::Failed(why) => ("failed", why),
+                };
+                Some(crate::ext::ManagedRow { id, state, reason })
+            })
+            .collect()
+    });
 }
 
 /// `embed_texts` (v4): the on-device embedder for an extension, so none loads a second model. The
@@ -2403,6 +2470,48 @@ impl Engine {
         )
     }
 
+    /// `doctor`'s "Extensions" line: who is connected, and a warning for any that failed.
+    fn ext_doctor(&self) -> doctor::Check {
+        let list = self.ext.list();
+        let rows = list["extensions"].as_array().cloned().unwrap_or_default();
+        let count = |state: &str| rows.iter().filter(|r| r["state"] == state).count();
+        let failed: Vec<String> = rows
+            .iter()
+            .filter(|r| r["state"] == "failed")
+            .map(|r| {
+                format!(
+                    "{} ({})",
+                    r["id"].as_str().unwrap_or("?"),
+                    r["reason"].as_str().unwrap_or("")
+                )
+            })
+            .collect();
+        let detail = format!(
+            "{} connected, {} not running, {} off",
+            count("connected"),
+            count("not_running") + count("starting") + count("restarting"),
+            count("disabled")
+        );
+        if failed.is_empty() {
+            doctor::Check {
+                name: "extensions".into(),
+                status: "OK",
+                detail,
+                fix: None,
+            }
+        } else {
+            doctor::Check {
+                name: "extensions".into(),
+                status: "WARN",
+                detail: format!("{detail}; failed: {}", failed.join(", ")),
+                fix: Some(
+                    "run the extension by hand to see why it exits, then Restart it in Extensions"
+                        .into(),
+                ),
+            }
+        }
+    }
+
     fn desk(&self) -> &Arc<crate::desk::Desk> {
         self.desk.get().expect("desk set at start")
     }
@@ -2786,6 +2895,7 @@ impl Engine {
         match config_file::load(&self.config_path) {
             Ok(next) => {
                 self.clip_watch.set_env(clip_env(&next));
+                self.ext.set_disabled(next.disabled_extensions());
                 *self.config.lock().expect("config") = next;
             }
             Err(err) => {

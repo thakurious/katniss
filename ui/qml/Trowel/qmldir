@@ -62,3 +62,7 @@ SnippetEditView 1.0 SnippetEditView.qml
 OmarchyView 1.0 OmarchyView.qml
 ThemesView 1.0 ThemesView.qml
 MenuView 1.0 MenuView.qml
+ExtForm 1.0 ExtForm.qml
+ExtPane 1.0 ExtPane.qml
+ExtensionView 1.0 ExtensionView.qml
+ExtensionsView 1.0 ExtensionsView.qml

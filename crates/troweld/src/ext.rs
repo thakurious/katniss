@@ -71,9 +71,19 @@ struct Inner {
     next: u64,
 }
 
+/// A managed extension as the supervisor sees it (`ext_managed`), for `list`.
+pub struct ManagedRow {
+    pub id: String,
+    pub state: &'static str,
+    pub reason: String,
+}
+
+type ManagedSource = Box<dyn Fn() -> Vec<ManagedRow> + Send + Sync>;
+
 #[derive(Default)]
 pub struct Registry {
     inner: Mutex<Inner>,
+    managed: Mutex<Option<ManagedSource>>,
 }
 
 fn bad(msg: impl Into<String>) -> (ErrorCode, String) {
@@ -185,6 +195,10 @@ impl Registry {
         Self::default()
     }
 
+    pub fn set_managed(&self, source: impl Fn() -> Vec<ManagedRow> + Send + Sync + 'static) {
+        *self.managed.lock().expect("managed") = Some(Box::new(source));
+    }
+
     /// Extensions switched off in Settings: their `ext_register` is refused.
     pub fn set_disabled(&self, ids: HashSet<String>) {
         let mut inner = self.inner.lock().expect("ext");
@@ -294,26 +308,57 @@ impl Registry {
     }
 
     /// For Settings and the main list: connected extensions with what they registered, then the
-    /// ones seen earlier that are gone, then disabled ones.
+    /// managed ones that are starting or failed, then ones seen earlier that are gone.
     pub fn list(&self) -> Value {
+        let managed: Vec<ManagedRow> = self
+            .managed
+            .lock()
+            .expect("managed")
+            .as_ref()
+            .map(|f| f())
+            .unwrap_or_default();
         let inner = self.inner.lock().expect("ext");
+        let is_managed = |id: &str| managed.iter().any(|m| m.id == id);
         let mut rows: Vec<Value> = inner
             .exts
             .iter()
-            .map(|(id, e)| Self::describe(id, e))
+            .map(|(id, e)| {
+                let mut row = Self::describe(id, e);
+                row["managed"] = json!(is_managed(id));
+                row
+            })
             .collect();
         rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-        let mut gone: Vec<_> = inner.gone.iter().collect();
-        gone.sort();
-        for (id, (name, version)) in gone {
-            let state = if inner.disabled.contains(id) {
+        let mut absent: Vec<(String, String, String, String)> = Vec::new();
+        for m in &managed {
+            if !inner.exts.contains_key(&m.id) {
+                let (name, version) = inner
+                    .gone
+                    .get(&m.id)
+                    .cloned()
+                    .unwrap_or((m.id.clone(), String::new()));
+                absent.push((m.id.clone(), name, version, m.reason.clone()));
+            }
+        }
+        for (id, (name, version)) in &inner.gone {
+            if !is_managed(id) {
+                absent.push((id.clone(), name.clone(), version.clone(), String::new()));
+            }
+        }
+        absent.sort();
+        for (id, name, version, reason) in absent {
+            let state = if inner.disabled.contains(&id) {
                 "disabled"
             } else {
-                "not_running"
+                managed
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or("not_running", |m| m.state)
             };
             rows.push(json!({
                 "id": id, "name": name, "version": version, "icon": null,
                 "commands": [], "sources": [], "views": [], "state": state,
+                "managed": is_managed(&id), "reason": reason,
             }));
         }
         json!({"extensions": rows})

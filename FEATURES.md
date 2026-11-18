@@ -85,6 +85,12 @@ Snippets don't expand while typing in other apps (that would need an fcitx5 addo
 
 Only a fixed allow-list runs; the panel sends ids, never command lines.
 
+## Extensions (D39)
+
+Other programs add commands, a `!`-style prefix source, full views with chips and previews (markdown, a
+streamed answer, a form, an image) and toasts. Type `extensions` to see who is connected, turn one off
+or restart a managed one. `EXTENSIONS.md` is the contract; `tests/ext-demo/demo.py` a runnable demo.
+
 ## The Island (D29)
 
 A small near-black pill that grows out of the bar's bottom edge, centered on the focused monitor,

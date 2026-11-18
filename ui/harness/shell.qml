@@ -64,6 +64,8 @@ ShellRoot {
         panel.harnessCall(s.target || "panel", s.fn, s.args || [])
       else if (s.do === "log")
         console.log("HARNESS " + s.what + " " + panel.harnessState())
+      else if (s.do === "logext")
+        console.log("HARNESS " + s.what + " " + panel.harnessExtState())
       else if (s.do === "shot")
         panel.harnessShot(shell.out + "/" + s.name + ".png")
       timer.interval = wait

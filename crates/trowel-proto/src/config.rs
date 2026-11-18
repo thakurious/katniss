@@ -29,6 +29,26 @@ pub struct Config {
     /// `[clipboard]` (Phase 8 L3). Absent in older files, so it defaults.
     #[serde(default)]
     pub clipboard: ClipboardConfig,
+    /// `[extensions.<id>]` (Phase 12): per-extension switches. An extension not listed is on.
+    #[serde(default)]
+    pub extensions: std::collections::BTreeMap<String, ExtensionConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExtensionConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Config {
+    /// The extensions switched off, for `Registry::set_disabled`.
+    pub fn disabled_extensions(&self) -> std::collections::HashSet<String> {
+        self.extensions
+            .iter()
+            .filter(|(_, e)| !e.enabled)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +137,7 @@ impl Default for Config {
                 pop_to_root_seconds: default_pop_to_root_seconds(),
             },
             clipboard: ClipboardConfig::default(),
+            extensions: Default::default(),
         }
     }
 }
