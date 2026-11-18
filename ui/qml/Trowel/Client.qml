@@ -97,6 +97,9 @@ QtObject {
   // A short launch-like text caps the files under the launcher; "Show all N files" lifts the cap
   // until the text changes (ListMerge.merge `capFiles`).
   property bool filesExpanded: false
+  // Home (D37): an empty field on the All tab shows pinned, running and recent items.
+  property bool homeMode: false
+  property var homePins: []
   // The last gen whose reply landed (or that needs none): ↵ waits while the launcher answer for
   // the text on screen is still out (PHASE11-PLAN 11.4).
   property int appsAnswered: 0
@@ -169,6 +172,7 @@ QtObject {
   signal previewArrived(var msg)
   signal configArrived(var cfg)
   signal appsArrived
+  signal homeArrived
   signal calcArrived
   signal clipsArrived
   signal clipContentArrived(var msg)
@@ -411,8 +415,15 @@ QtObject {
       root.themes = msg.themes || []
       root.currentTheme = msg.current_theme || ""
       root.opDone(op, msg)
+    } else if (op === "home_get") {
+      root.homePins = msg.pins || []
+      if (root.homeMode)
+        syncModel()
+      root.homeArrived()
     } else if (op === "timer_list") {
       root.timers = msg.timers || []
+      if (root.homeMode)
+        syncModel()
       root.timersArrived()
     } else if (op === "timer_parse") {
       if (msg.gen === "main") {
@@ -761,7 +772,58 @@ QtObject {
   }
 
   // File groups, then the launcher sources merged in (ListMerge.js).
+  // Running timers as Home rows: ↵ opens the Timer view.
+  function runningItems() {
+    var now = Date.now() / 1000
+    var out = []
+    var ts = root.timers || []
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i]
+      if (t.state !== "running" && t.state !== "paused")
+        continue
+      out.push({
+        id: "timers",
+        rowId: "cmd:running:" + t.id,
+        name: t.label || "Timer",
+        subtitle: t.state === "paused" ? "Paused timer" : "Timer",
+        accessory: DeskModel.clock(DeskModel.timerLeft(t, now)),
+        glyph: "timer"
+      })
+    }
+    return out
+  }
+
+  function isPinned(itemId) {
+    for (var i = 0; i < root.homePins.length; i++)
+      if (root.homePins[i].item_id === itemId)
+        return true
+    return false
+  }
+
+  // Asks for everything Home shows; replies redraw it.
+  function homeQuery() {
+    root.homeMode = true
+    root.launcherQuery = ""
+    sendRouted("home_get", {})
+    timerList()
+    appsQuery("")
+    syncModel()
+  }
+
+  function homePin(itemId, pinned, position) {
+    var req = {
+      item_id: String(itemId),
+      pinned: !!pinned
+    }
+    if (position !== undefined)
+      req.position = position
+    sendRouted("home_pin", req)
+    sendRouted("home_get", {})
+  }
+
   function flatten() {
+    if (root.homeMode)
+      return ListMerge.home(root.homePins, root.appsText === "" ? root.apps : [], root.commandSignals, runningItems(), root.allCommands)
     var q = root.launcherQuery
     var current = root.appsText === q
     var timer = DeskModel.timerCommand(root.mainTimerSpec)

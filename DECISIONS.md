@@ -424,6 +424,15 @@ a session only for the same entry point. Super+D after a direct summon opens a b
 the same direct summon within the window restores its view; a view reached from the main search
 (Clipboard History via the command) is still restored by Super+D, with Esc leading back to the search.
 
+## D37. **Home on an empty query** (human, 2026-11-18)
+
+Resolves open question 6(b). An empty field on the All tab shows **Pinned** (apps and built-in
+commands the user pinned with Ctrl+K → Pin to Home or Ctrl+Shift+P; Ctrl+Shift+↑/↓ reorders),
+**Running** (timers; ↵ opens the Timer view) and **Recent** (up to 8 apps from `apps_query ""`'s
+frecency order plus commands run before, pinned ones left out). No files: the index has no recent-files
+notion worth showing. The first row is selected, so Super+D ↵ reopens the first pin. Pins live in
+`state.sqlite` (`home_pins`, schema v6) behind `home_get` / `home_pin` (PROTOCOL §4 Launcher).
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

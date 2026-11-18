@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use trowel_core::{Embedder, FakeEmbedder, FileKind, IndexStore, Prompts, Rules, Searcher};
 use trowel_proto::ops::KNOWN_OPS;
 use trowel_proto::{
-    CalcReply, Config, ErrorBody, ErrorCode, Meaning, Op, PasteMode, Request, SearchMode, Status,
-    MAX_LINE_BYTES, OLDEST_PROTOCOL, PROTOCOL_VERSION,
+    CalcReply, Config, ErrorBody, ErrorCode, HomePin, HomeResult, Meaning, Op, PasteMode, Request,
+    SearchMode, Status, MAX_LINE_BYTES, OLDEST_PROTOCOL, PROTOCOL_VERSION,
 };
 
 use crate::actions;
@@ -1015,6 +1015,48 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
                     commands: crate::learn::command_signals(&commands, &learned, &text, now),
                 }),
             );
+        }
+        Op::HomeGet => {
+            let ids = match engine.with_state(|s| s.home_pins()) {
+                Ok(ids) => ids,
+                Err(err) => {
+                    reply_error(conn, Some(id), ErrorCode::Io, err.to_string());
+                    return;
+                }
+            };
+            let launches = engine.app_launches();
+            let apps = engine.apps.read().expect("apps");
+            let pins = ids
+                .into_iter()
+                .filter_map(|item_id| match item_id.strip_prefix("app:") {
+                    // An uninstalled app drops out of the reply and comes back if reinstalled.
+                    Some(app) => apps.row_for(app, &launches).map(|row| HomePin {
+                        item_id: item_id.clone(),
+                        app: Some(row),
+                    }),
+                    None => Some(HomePin { item_id, app: None }),
+                })
+                .collect();
+            reply_ok(conn, id, json!(HomeResult { pins }));
+        }
+        Op::HomePin {
+            item_id,
+            pinned,
+            position,
+        } => {
+            if !(item_id.starts_with("app:") || item_id.starts_with("cmd:")) {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::BadRequest,
+                    "item_id is app:<id> or cmd:<id>",
+                );
+                return;
+            }
+            match engine.with_state(|s| s.set_home_pin(&item_id, pinned, position, unix_now())) {
+                Ok(()) => reply_ok(conn, id, json!({})),
+                Err(err) => reply_error(conn, Some(id), ErrorCode::Io, err.to_string()),
+            }
         }
         Op::CommandRun { command_id, query } => {
             engine.learn(&format!("cmd:{command_id}"), query.as_deref().unwrap_or(""));

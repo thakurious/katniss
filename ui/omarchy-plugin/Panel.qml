@@ -132,7 +132,7 @@ Item {
       var st = client.status || {}
       return st.worker === "starting" ? "Matching words; meaning search is warming up…" : "Matching words…"
     }
-    if (root.phase === "empty")
+    if (root.phase === "empty" || root.phase === "home")
       return ""
     var code = root.codeMode || client.lastSearchCode
     var prog = (client.status && client.status.code) ? client.status.code : null
@@ -191,12 +191,17 @@ Item {
         })
       return out
     }
-    if (t === "command")
-      return [{
+    if (t === "command") {
+      var co = [{
           "id": "open",
           "label": (r.confirm ? "Run " : "Open ") + r.name,
           "keys": "↵"
         }]
+      // Home (D37): built-in commands can be pinned; running timers and menu rows can't.
+      if (root.pinnable(r))
+        co.push(root.pinAction("cmd:" + r.commandId))
+      return co
+    }
     if (t === "timer") {
       var ta = []
       if (r.state === "running")
@@ -292,6 +297,7 @@ Item {
           "id": "action:" + desk[j].id,
           "label": desk[j].name || desk[j].id
         })
+      acts.push(root.pinAction("app:" + r.appId))
       acts.push({
         "id": "hide",
         "label": "Hide from the launcher"
@@ -362,6 +368,43 @@ Item {
     return []
   }
 
+  function pinnable(r) {
+    return !!r && r.rowType === "command" && r.rowId === "cmd:" + r.commandId && !(r.raw && (r.raw.menu || r.raw.system))
+  }
+
+  function pinAction(itemId) {
+    return {
+      "id": "pin",
+      "label": client.isPinned(itemId) ? "Unpin from Home" : "Pin to Home",
+      "keys": "ctrl shift P"
+    }
+  }
+
+  // Pin or unpin, then redraw Home if it's on screen.
+  function togglePinned(itemId, name) {
+    var pinned = client.isPinned(itemId)
+    client.homePin(itemId, !pinned)
+    toast.show(pinned ? name + " unpinned" : name + " pinned to Home")
+  }
+
+  // Ctrl+Shift+↑/↓ on a pinned Home row moves it.
+  function movePinned(step) {
+    if (!client.homeMode || !root.selectedRow)
+      return false
+    var r = root.selectedRow
+    var itemId = r.rowType === "app" ? "app:" + r.appId : (r.rowType === "command" ? "cmd:" + r.commandId : "")
+    var pins = client.homePins
+    for (var i = 0; i < pins.length; i++)
+      if (pins[i].item_id === itemId) {
+        var to = Math.max(0, Math.min(pins.length - 1, i + step))
+        if (to !== i)
+          client.homePin(itemId, true, to)
+        root.navigated = true
+        return true
+      }
+    return false
+  }
+
   function runAction(id) {
     var t = root.selectedType
     var r = root.selectedRow
@@ -378,12 +421,16 @@ Item {
     } else if (t === "command") {
       if (id === "open")
         openSelected()
+      else if (id === "pin")
+        root.togglePinned("cmd:" + r.commandId, r.name)
     } else if (t === "app") {
       if (id === "open")
         openSelected()
       else if (id.indexOf("action:") === 0) {
         client.appLaunch(r.appId, id.slice(7), client.launcherQuery)
         dismiss()
+      } else if (id === "pin") {
+        root.togglePinned("app:" + r.appId, r.name)
       } else if (id === "hide") {
         client.appHide(r.appId, true)
         toast.show(r.name + " is hidden from the launcher")
@@ -1029,10 +1076,19 @@ Item {
       client.weaker = []
       client.clearApps()
       client.clearCalc()
-      client.syncModel()
       hybridTimer.stop()
+      // Home (D37): pinned, running and recent on the All tab.
+      if (tabs.current === "all" && !root.codeMode && client.hasApps) {
+        root.phase = "home"
+        client.homeQuery()
+        root.settleSelection()
+        return
+      }
+      client.homeMode = false
+      client.syncModel()
       return
     }
+    client.homeMode = false
     root.askLauncher(text)
     if (root.codeMode && text.length === 0) {
       root.phase = "codeHint"
@@ -1495,6 +1551,11 @@ Item {
   }
 
   function togglePin() {
+    var r = root.selectedRow
+    if (root.selectedType === "app")
+      return root.togglePinned("app:" + r.appId, r.name)
+    if (root.selectedType === "command" && root.pinnable(r))
+      return root.togglePinned("cmd:" + r.commandId, r.name)
     if (root.selectedType !== "clip")
       return
     var pinned = !(root.selectedRow.pinned === true)
@@ -1654,6 +1715,10 @@ Item {
       else if (meaning === "unavailable")
         root.phase = "wordsOnly"
       root.settleSelection()
+    }
+    onHomeArrived: {
+      if (root.view === "search" && client.homeMode)
+        root.settleSelection()
     }
     onAppsArrived: {
       if (root.view === "search") {
@@ -2001,6 +2066,8 @@ Item {
               } else if (ctrl && event.key === Qt.Key_Delete) {
                 root.deleteSelected()
                 event.accepted = true
+              } else if (ctrl && shift && (event.key === Qt.Key_Up || event.key === Qt.Key_Down) && root.movePinned(event.key === Qt.Key_Up ? -1 : 1)) {
+                event.accepted = true
               } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
                 root.moveSelection(root.gridMode ? 3 : 1)
                 event.accepted = true
@@ -2212,6 +2279,8 @@ Item {
                 return "No settings match"
               if (root.view === "clipboard")
                 return query.text.length ? "No matches in your clipboard history" : "Nothing copied yet"
+              if (root.phase === "home")
+                return "Type to search apps, commands and files"
               if (root.phase === "codeHint")
                 return "Search your code"
               if (root.phase === "codeOff")
@@ -2223,6 +2292,8 @@ Item {
               return "No good matches"
             }
             detail: {
+              if (root.phase === "home")
+                return "Apps you open show up here. Ctrl+K on any app or command pins it."
               if (root.view === "timers")
                 return "Try 25m, 1h 30m, 90s, at 15:30, or 10 tea."
               if (root.view === "snippets")

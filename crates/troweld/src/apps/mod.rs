@@ -189,6 +189,11 @@ impl AppIndex {
             .collect()
     }
 
+    /// The row for one app (Home's pins), or `None` when it isn't installed (or is hidden).
+    pub fn row_for(&self, id: &str, launches: &HashMap<String, Launches>) -> Option<AppRow> {
+        self.get(id).map(|e| self.row(e, "", launches.get(id)))
+    }
+
     fn row(&self, e: &DesktopEntry, text: &str, launches: Option<&Launches>) -> AppRow {
         let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
         AppRow {

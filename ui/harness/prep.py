@@ -37,7 +37,7 @@ hooks = """
     return JSON.stringify({view: root.view, phase: root.phase, selection: root.selection, type: root.selectedType,
       rows: root.shownRows().map(function (r) { return r.rowId }), calc: client.calcResult ? client.calcResult.display : null,
       caps: client.capabilities, err: client.lastError, grid: root.gridMode, fromSearch: root.clipFromSearch, query: query.text, tab: tabs.current, codeMode: root.codeMode, pop: root.popToRootSeconds, closedAgo: root.closedAt ? Date.now() / 1000 - root.closedAt : -1,
-      drawn: JSON.parse(ipc.debugState()).delegates.map(function (d) { return d.replace(/^\\d+:/, "") }),
+      drawn: JSON.parse(ipc.debugState()).delegates.sort(function (a, b) { return parseInt(a) - parseInt(b) }).map(function (d) { return d.replace(/^\\d+:/, "") }),
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       setting: root.selectedSetting ? root.selectedSetting.id : null, detailFocus: settingDetail.activeFocus, cursor: settingDetail.cursor,
       completions: settingDetail.completions, items: settingDetail.items.map(function (i) { return i.kind + (i.label ? ":" + i.label : "") }), cfg: client.config,

@@ -18,8 +18,8 @@ pub use desk::{
 pub use error::{ErrorBody, ErrorCode};
 pub use launcher::{
     AppAction, AppRow, AppsResult, CalcAlt, CalcHistoryRow, CalcKind, CalcReply, CalcResult,
-    ClipContent, ClipImage, ClipKind, ClipOffer, ClipQueryResult, ClipRow, CommandSignal,
-    LearnedSignal, PasteMode,
+    ClipContent, ClipImage, ClipKind, ClipOffer, ClipQueryResult, ClipRow, CommandSignal, HomePin,
+    HomeResult, LearnedSignal, PasteMode,
 };
 pub use ops::{HelloOk, Op, Request};
 pub use path::PathValue;

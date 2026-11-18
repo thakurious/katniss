@@ -18,7 +18,13 @@ One field, several sources, merged in one list (D18):
 | **Typed timer** | `25m tea`, `1h 30m`, `at 15:30` | Start it | "Start Timer · 25:00 tea" leads the list |
 | **Snippet keyword** | `;sig` | Paste the snippet | Exact keyword match puts it first |
 
-The panel reopens where you left it within 90 s (Raycast's pop to root; set in Settings).
+**Home** (an empty field, D37): Pinned, Running timers and Recent apps and commands. Ctrl+K → Pin to
+Home (or Ctrl+Shift+P) on any app or command; Ctrl+Shift+↑/↓ reorders pins; ↵ on an empty field opens
+the first one. Short texts that name an app (`fire`, `sl`) keep files below it, three at most, with
+"Show all N files".
+
+The panel reopens where you left it within 90 s (Raycast's pop to root; set in Settings), but only
+for the way it was opened: Super+D after `omarchy-shell trowel clipboard` is a fresh search (D36).
 
 ## Commands (views inside the panel)
 

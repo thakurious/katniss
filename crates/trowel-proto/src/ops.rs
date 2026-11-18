@@ -143,6 +143,15 @@ pub enum Op {
         app_id: String,
         hidden: bool,
     },
+    /// Home (an empty Super+D, D37): the pinned apps and commands, in order.
+    HomeGet,
+    /// Pin (`position` = where, default last) or unpin an `app:<id>` / `cmd:<id>` item.
+    HomePin {
+        item_id: String,
+        pinned: bool,
+        #[serde(default)]
+        position: Option<u32>,
+    },
     ClipQuery {
         #[serde(default)]
         text: String,
@@ -369,6 +378,8 @@ pub const KNOWN_OPS: &[&str] = &[
     "apps_query",
     "app_launch",
     "app_hide",
+    "home_get",
+    "home_pin",
     "command_run",
     "clip_query",
     "clip_get",
@@ -416,6 +427,8 @@ impl Op {
             Self::AppsQuery { .. }
                 | Self::AppLaunch { .. }
                 | Self::AppHide { .. }
+                | Self::HomeGet
+                | Self::HomePin { .. }
                 | Self::CommandRun { .. }
                 | Self::ClipQuery { .. }
                 | Self::ClipGet { .. }
@@ -492,6 +505,8 @@ impl Op {
             Self::AppsQuery { .. } => "apps_query",
             Self::AppLaunch { .. } => "app_launch",
             Self::AppHide { .. } => "app_hide",
+            Self::HomeGet => "home_get",
+            Self::HomePin { .. } => "home_pin",
             Self::CommandRun { .. } => "command_run",
             Self::ClipQuery { .. } => "clip_query",
             Self::ClipGet { .. } => "clip_get",
