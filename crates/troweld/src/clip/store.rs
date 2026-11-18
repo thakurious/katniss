@@ -33,6 +33,8 @@ pub struct NewEntry {
     pub domain: Option<String>,
     pub source_app: Option<String>,
     pub at: i64,
+    /// A one-time code's deadline (D38); re-copying it moves the deadline.
+    pub expires_at: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,7 +77,7 @@ pub struct GcReport {
 }
 
 const COLUMNS: &str = "id, kind, preview, mimes, bytes, files, color, domain, source_app, \
-                       created, last_used, uses, pinned, body, html, blob, width, height";
+                       created, last_used, uses, pinned, body, html, blob, width, height, expires_at";
 
 fn kind_of(text: &str) -> ClipKind {
     ClipKind::parse(text).unwrap_or(ClipKind::Text)
@@ -111,6 +113,7 @@ fn read_stored(row: &trowel_core::database::QueryRow<'_>, blob_dir: &Path) -> St
             last_used: row.int(10),
             uses: row.int(11).max(0) as u32,
             pinned: row.int(12) != 0,
+            expires_at: (!row.is_null(18)).then(|| row.int(18)),
         },
         body: row.text(13),
         html: row.text(14),
@@ -177,12 +180,13 @@ impl StateDb {
             if let Some(id) = existing {
                 self.db.run(
                     "UPDATE clip_entries SET last_used = max(last_used, ?2), uses = uses + 1,
-                        source_app = coalesce(?3, source_app),
+                        source_app = coalesce(?3, source_app), expires_at = ?4,
                         seq = (SELECT coalesce(max(seq), 0) + 1 FROM clip_entries) WHERE id = ?1",
                     &[
                         SqlValue::Int(id),
                         SqlValue::Int(entry.at),
                         SqlValue::optional_text(entry.source_app.clone()),
+                        entry.expires_at.map_or(SqlValue::Null, SqlValue::Int),
                     ],
                 )?;
                 let row = self.clip_stored_in(id, &blob_dir)?.map(|s| s.row);
@@ -217,9 +221,10 @@ impl StateDb {
                 .map(|f| serde_json::to_string(f).unwrap_or_else(|_| "[]".into()));
             self.db.run(
                 "INSERT INTO clip_entries(hash, kind, preview, mimes, bytes, body, html, files, blob,
-                    width, height, color, domain, source_app, created, last_used, uses, pinned, seq)
+                    width, height, color, domain, source_app, created, last_used, uses, pinned, seq,
+                    expires_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, 1, 0,
-                    (SELECT coalesce(max(seq), 0) + 1 FROM clip_entries))",
+                    (SELECT coalesce(max(seq), 0) + 1 FROM clip_entries), ?16)",
                 &[
                     SqlValue::Text(entry.hash.clone()),
                     SqlValue::Text(kind.as_str().into()),
@@ -240,6 +245,7 @@ impl StateDb {
                     SqlValue::optional_text(entry.domain.clone()),
                     SqlValue::optional_text(entry.source_app.clone()),
                     SqlValue::Int(entry.at),
+                    entry.expires_at.map_or(SqlValue::Null, SqlValue::Int),
                 ],
             )?;
             let id = self.db.last_insert_id();
@@ -260,6 +266,45 @@ impl StateDb {
             },
         )?;
         Ok(out)
+    }
+
+    /// Unpinned or pinned entries whose text is a card number or a credential (D38's one-time
+    /// sweep of history captured before the filter existed).
+    pub fn clip_sensitive_ids(&self) -> Result<Vec<i64>, DbError> {
+        let mut out = Vec::new();
+        self.db.query(
+            "SELECT id, body FROM clip_entries WHERE body IS NOT NULL",
+            &[],
+            |row| {
+                if let Some(body) = row.text(1) {
+                    if matches!(
+                        trowel_core::sensitive::classify(&body),
+                        Some(
+                            trowel_core::sensitive::Class::Card
+                                | trowel_core::sensitive::Class::Secret
+                        )
+                    ) {
+                        out.push(row.int(0));
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        Ok(out)
+    }
+
+    /// Whether any entry is waiting to expire (the expiry ticker sleeps otherwise).
+    pub fn clip_has_expiring(&self) -> Result<bool, DbError> {
+        let mut any = false;
+        self.db.query(
+            "SELECT 1 FROM clip_entries WHERE expires_at IS NOT NULL AND pinned = 0 LIMIT 1",
+            &[],
+            |_| {
+                any = true;
+                Ok(())
+            },
+        )?;
+        Ok(any)
     }
 
     pub fn clip_has(&self, hash: &str) -> Result<bool, DbError> {
@@ -443,9 +488,11 @@ impl StateDb {
     /// Age, count and blob-size caps. Pinned entries are never evicted. Returns removed ids.
     pub fn clip_enforce(&self, limits: Limits, now: i64) -> Result<Vec<i64>, DbError> {
         let cutoff = now - i64::from(limits.max_age_days) * 86_400;
+        // One-time codes past their deadline go first (D38); pinning one keeps it.
         let mut doomed = self.ids(
-            "SELECT id FROM clip_entries WHERE pinned = 0 AND last_used < ?1",
-            &[SqlValue::Int(cutoff)],
+            "SELECT id FROM clip_entries WHERE pinned = 0
+               AND (last_used < ?1 OR (expires_at IS NOT NULL AND expires_at <= ?2))",
+            &[SqlValue::Int(cutoff), SqlValue::Int(now)],
         )?;
         let mut pinned = 0i64;
         self.db.query(
@@ -716,6 +763,52 @@ mod tests {
         assert_eq!(rows[0].id, pinned_old.id);
         assert_eq!(rows[1].preview, "n4");
         assert_eq!(rows[3].preview, "n2");
+    }
+
+    #[test]
+    fn one_time_codes_expire_unless_pinned() {
+        let s = state();
+        let limits = Limits {
+            max_entries: 100,
+            max_age_days: 30,
+            max_blob_bytes: u64::MAX,
+        };
+        let code = |t: &str, at: i64| NewEntry {
+            expires_at: Some(at + 120),
+            ..text(t, at)
+        };
+        let (a, _) = s.clip_upsert(&code("482913", 1000)).unwrap();
+        let (b, _) = s.clip_upsert(&code("771204", 1000)).unwrap();
+        let (keep, _) = s.clip_upsert(&text("ordinary", 1000)).unwrap();
+        s.clip_pin(b.id, true).unwrap();
+        assert_eq!(a.expires_at, Some(1120));
+        assert!(s.clip_has_expiring().unwrap());
+        assert!(s.clip_enforce(limits, 1119).unwrap().is_empty());
+        assert_eq!(s.clip_enforce(limits, 1120).unwrap(), vec![a.id]);
+        let (rows, _) = s.clip_query("", None, 50, 0).unwrap();
+        assert_eq!(
+            ids(&rows),
+            vec![b.id, keep.id],
+            "the pinned code and the text stay"
+        );
+        assert!(
+            !s.clip_has_expiring().unwrap(),
+            "a pinned code no longer counts"
+        );
+    }
+
+    #[test]
+    fn sensitive_sweep_finds_cards_and_keys_only() {
+        let s = state();
+        let (card, _) = s.clip_upsert(&text("4012 8888 8888 1881", 1)).unwrap();
+        let (key, _) = s
+            .clip_upsert(&text("ghp_abcdefghijklmnopqrstuvwxyz0123456789", 2))
+            .unwrap();
+        s.clip_upsert(&text("482913", 3)).unwrap();
+        s.clip_upsert(&text("hello", 4)).unwrap();
+        let mut found = s.clip_sensitive_ids().unwrap();
+        found.sort();
+        assert_eq!(found, vec![card.id, key.id]);
     }
 
     #[test]

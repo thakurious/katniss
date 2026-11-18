@@ -433,6 +433,19 @@ frecency order plus commands run before, pinned ones left out). No files: the in
 notion worth showing. The first row is selected, so Super+D ↵ reopens the first pin. Pins live in
 `state.sqlite` (`home_pins`, schema v6) behind `home_get` / `home_pin` (PROTOCOL §4 Launcher).
 
+## D38. **Sensitive clipboard filter** (human, 2026-11-18)
+
+Found live: history held a Luhn-valid card number copied from Slack. `trowel_core::sensitive`
+(dependency-free, shared with `trowel sensitive-check`) classifies each copy's text:
+**card** (13–19 digits in the usual groupings, or alone; issuer prefix; Luhn) and **secret** (GitHub,
+GitLab, Anthropic, OpenAI, Stripe, Slack, Google, npm, PyPI, Hugging Face, DigitalOcean token shapes,
+AWS key ids, private-key blocks, JWTs, `password = <random-looking value>`) are never stored; an
+**otp** (a bare 6-digit code, or 4–8 digits next to "code"/"OTP"/"verification") is stored with
+`expires_at` = +120 s and removed by a 10 s ticker (pinning one keeps it). On by default
+(`clipboard.protect_sensitive`, Settings → Protect Sensitive Copies). Once after upgrade, history
+captured earlier is scanned; if it holds cards or secrets, the Island asks **Remove / Keep** and the
+answer is remembered (`state.sqlite` `meta`). Logs name the class only, never the content.
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

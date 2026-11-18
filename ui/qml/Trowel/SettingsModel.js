@@ -181,6 +181,15 @@ var CATALOG = [{
     detail: "Keeps the text, links, colors, images and files you copy on this computer, searchable from the Clipboard History command. Copies an app marks as a password are never kept.",
     keywords: ["clipboard", "history", "copy", "capture", "paste"]
   }, {
+    id: "protect_sensitive",
+    section: "Clipboard",
+    type: "toggle",
+    key: "clipboard.protect_sensitive",
+    title: "Protect Sensitive Copies",
+    glyph: "",
+    detail: "Card numbers, API keys, tokens and private keys are never kept. One-time codes are kept for two minutes, then removed.",
+    keywords: ["sensitive", "password", "card", "credit", "otp", "code", "token", "secret", "key", "privacy"]
+  }, {
     id: "max_entries",
     section: "Clipboard",
     type: "choice",
@@ -402,6 +411,7 @@ function patchFor(path, value) {
 
 var DEFAULTS = {
   "clipboard.capture": true,
+  "clipboard.protect_sensitive": true,
   "clipboard.max_entries": 1000,
   "clipboard.max_age_days": 30,
   "clipboard.max_blob_mb": 512,

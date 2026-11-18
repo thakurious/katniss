@@ -32,8 +32,8 @@ for the way it was opened: Super+D after `omarchy-shell trowel clipboard` is a f
 Text, links, colors, code, formatted text, images and files you copied, searchable, with pins.
 ↵ pastes into the app you were in, `Ctrl+Enter` copies, `Shift+Enter` pastes as plain text,
 `Ctrl+Delete` removes, `Ctrl+Shift+P` pins, `Tab` cycles All · Text · Images · Files · Links ·
-Colors. `Ctrl+K` → Save as snippet, Clear, Pause capturing. Password managers' copies and excluded
-apps are never recorded. Direct: `omarchy-shell trowel clipboard`.
+Colors. `Ctrl+K` → Save as snippet, Clear, Pause capturing. Password managers' copies, excluded
+apps, card numbers and keys or tokens are never recorded; one-time codes leave after two minutes (D38). Direct: `omarchy-shell trowel clipboard`.
 
 ### Trowel Settings (D26) — `Ctrl+,`
 Folders, code folders, the shortcut, clipboard limits and excluded apps, hidden apps, index speed

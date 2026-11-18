@@ -154,6 +154,9 @@ pub struct ClipRow {
     pub uses: u32,
     #[serde(default)]
     pub pinned: bool,
+    /// Unix seconds when this entry deletes itself (a one-time code, D38). Absent = kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

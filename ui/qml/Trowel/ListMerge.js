@@ -194,6 +194,7 @@ function clipItem(c) {
     sourceApp: c.source_app || "",
     files: c.files || 0,
     lastUsed: c.last_used || 0,
+    expiresAt: c.expires_at || 0,
     pinned: !!c.pinned,
     raw: c
   }

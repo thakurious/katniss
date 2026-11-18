@@ -245,6 +245,7 @@ mod tests {
             last_used: 0,
             uses: 1,
             pinned: false,
+            expires_at: None,
         }
     }
 

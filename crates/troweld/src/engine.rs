@@ -105,6 +105,10 @@ struct Engine {
     clip_events: clip::Events,
     /// Captures are ignored until then: the daemon's own `wl-copy` from a `clip_paste`.
     clip_suppress: Mutex<Option<Instant>>,
+    /// Some entry may be waiting to expire (a one-time code, D38); the ticker checks while true.
+    clip_expiring: AtomicBool,
+    /// Entries D38's one-time sweep found, waiting for the Island's Remove / Keep.
+    clip_sensitive_found: Mutex<Vec<i64>>,
     /// Phase 9 (island, processes, system commands, timers, snippets). Set right after the
     /// engine is built, since its host holds a weak reference back.
     desk: std::sync::OnceLock<Arc<crate::desk::Desk>>,
@@ -169,6 +173,15 @@ impl crate::desk::Host for EngineHost {
 
     fn uwsm(&self) -> bool {
         apps::uwsm_available()
+    }
+
+    fn island_button(&self, activity_id: &str, action: &str) -> bool {
+        match self.0.upgrade() {
+            Some(engine) if activity_id == SENSITIVE_ACTIVITY => {
+                engine.clip_sensitive_answer(action)
+            }
+            _ => false,
+        }
     }
 
     fn keylock_state(&self) -> Option<Value> {
@@ -360,6 +373,8 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         clip_subscribers,
         clip_events,
         clip_suppress: Mutex::new(None),
+        clip_expiring: AtomicBool::new(true),
+        clip_sensitive_found: Mutex::new(Vec::new()),
         desk: std::sync::OnceLock::new(),
     });
     let _ = engine.desk.set(crate::desk::Desk::new(Arc::new(EngineHost(
@@ -1348,13 +1363,28 @@ fn start_clip_gc(engine: &Arc<Engine>) {
         .name("troweld-clip-gc".into())
         .spawn(move || {
             thread::sleep(Duration::from_secs(30));
+            eng.clip_sensitive_sweep();
             loop {
                 eng.clip_sweep();
                 thread::sleep(Duration::from_secs(3600));
             }
         })
         .ok();
+    // One-time codes leave within ~10 s of their deadline (D38).
+    let eng = Arc::clone(engine);
+    thread::Builder::new()
+        .name("troweld-clip-expiry".into())
+        .spawn(move || loop {
+            thread::sleep(Duration::from_secs(10));
+            if eng.clip_expiring.load(Ordering::Relaxed) {
+                eng.clip_expire();
+            }
+        })
+        .ok();
 }
+
+/// The Island activity that asks about sensitive items already in history (D38).
+const SENSITIVE_ACTIVITY: &str = "clip-sensitive";
 
 #[allow(clippy::too_many_arguments)]
 fn start_search(
@@ -2092,10 +2122,34 @@ impl Engine {
                 None => {}
             }
         }
-        let Some(entry) = clip::ingest::build(offers, source_app, unix_now(), env.max_bytes)?
+        let Some(mut entry) = clip::ingest::build(offers, source_app, unix_now(), env.max_bytes)?
         else {
             return Ok(None);
         };
+        // D38: card numbers and credentials are never stored; one-time codes leave after 2 min.
+        let protect = self
+            .config
+            .lock()
+            .expect("config")
+            .clipboard
+            .protect_sensitive;
+        if protect {
+            use trowel_core::sensitive::{classify, Class, OTP_TTL_SECONDS};
+            match entry.body.as_deref().and_then(classify) {
+                Some(class @ (Class::Card | Class::Secret)) => {
+                    eprintln!(
+                        "troweld: clipboard skipped a sensitive copy ({})",
+                        class.as_str()
+                    );
+                    return Ok(None);
+                }
+                Some(Class::Otp) => {
+                    entry.expires_at = Some(entry.at + OTP_TTL_SECONDS);
+                    self.clip_expiring.store(true, Ordering::Relaxed);
+                }
+                None => {}
+            }
+        }
         let limits = self.clip_limits();
         let (row, new, removed, blob_dir) = self.with_state(|s| {
             let (row, new) = s.clip_upsert(&entry)?;
@@ -2148,6 +2202,93 @@ impl Engine {
             self.clip_events.added(clip::with_thumb(row));
         }
         Ok((imported, skipped))
+    }
+
+    /// Removes expired one-time codes; the ticker stops checking once none are left.
+    fn clip_expire(&self) {
+        if !self.state_exists() {
+            self.clip_expiring.store(false, Ordering::Relaxed);
+            return;
+        }
+        let limits = self.clip_limits();
+        match self.with_state(|s| Ok((s.clip_enforce(limits, unix_now())?, s.clip_has_expiring()?)))
+        {
+            Ok((removed, left)) => {
+                self.clip_removed(&removed);
+                self.clip_expiring.store(left, Ordering::Relaxed);
+            }
+            Err(err) => eprintln!("troweld: clipboard expiry: {err}"),
+        }
+    }
+
+    /// Once, after the filter arrives: if history already holds card numbers or credentials, ask
+    /// on the Island whether to remove them. The answer is remembered either way.
+    fn clip_sensitive_sweep(&self) {
+        let protect = self
+            .config
+            .lock()
+            .expect("config")
+            .clipboard
+            .protect_sensitive;
+        if !protect || !self.state_exists() {
+            return;
+        }
+        let found = self.with_state(|s| {
+            if s.meta("clip_sensitive_sweep")?.is_some() {
+                return Ok(Vec::new());
+            }
+            let ids = s.clip_sensitive_ids()?;
+            if ids.is_empty() {
+                s.set_meta("clip_sensitive_sweep", "clean")?;
+            }
+            Ok(ids)
+        });
+        let ids = match found {
+            Ok(ids) if !ids.is_empty() => ids,
+            Ok(_) => return,
+            Err(err) => {
+                eprintln!("troweld: clipboard sensitive sweep: {err}");
+                return;
+            }
+        };
+        let n = ids.len();
+        *self.clip_sensitive_found.lock().expect("sensitive") = ids;
+        let activity = serde_json::from_value(json!({
+            "id": SENSITIVE_ACTIVITY, "icon": "lock",
+            "title": format!("{n} sensitive item{} in clipboard history", if n == 1 { "" } else { "s" }),
+            "subtitle": "Card numbers or keys copied before Trowel filtered them",
+            "priority": 60,
+            "actions": [{"id": "remove", "label": "Remove", "danger": true}, {"id": "keep", "label": "Keep"}],
+        }))
+        .expect("sensitive activity");
+        self.desk().island.post(activity);
+    }
+
+    /// The Island's Remove / Keep (or Dismiss) for [`Self::clip_sensitive_sweep`].
+    fn clip_sensitive_answer(&self, action: &str) -> bool {
+        let ids = std::mem::take(&mut *self.clip_sensitive_found.lock().expect("sensitive"));
+        let answer = match action {
+            "remove" => "removed",
+            "keep" | "dismiss" => "kept",
+            _ => return false,
+        };
+        let result = self.with_state(|s| {
+            let mut removed = Vec::new();
+            if answer == "removed" {
+                for id in &ids {
+                    if s.clip_delete(*id)? {
+                        removed.push(*id);
+                    }
+                }
+            }
+            s.set_meta("clip_sensitive_sweep", answer)?;
+            Ok(removed)
+        });
+        match result {
+            Ok(removed) => self.clip_removed(&removed),
+            Err(err) => eprintln!("troweld: clipboard sensitive sweep: {err}"),
+        }
+        true
     }
 
     /// Hourly: retention, GC, thumbnail sweep. Never creates `state.sqlite`.

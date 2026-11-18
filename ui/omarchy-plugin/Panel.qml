@@ -1682,7 +1682,10 @@ Item {
   }
 
   Timer {
-    interval: 30000
+    // Every second while a one-time code counts down in the clipboard view (D38).
+    interval: root.view === "clipboard" && client.clips.some(function (c) {
+      return !!c.expires_at
+    }) ? 1000 : 30000
     repeat: true
     running: root.opened
     onTriggered: root.now = Date.now() / 1000

@@ -65,6 +65,8 @@ pub struct ClipboardConfig {
     pub max_entry_mb: u64,
     /// Hyprland window classes never captured (case-insensitive).
     pub excluded_apps: Vec<String>,
+    /// Skip card numbers and credentials; keep one-time codes only briefly (D38).
+    pub protect_sensitive: bool,
 }
 
 impl Default for ClipboardConfig {
@@ -82,6 +84,7 @@ impl Default for ClipboardConfig {
                 "keepassxc".into(),
                 "org.keepassxc.keepassxc".into(),
             ],
+            protect_sensitive: true,
         }
     }
 }
