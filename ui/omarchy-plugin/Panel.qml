@@ -65,6 +65,10 @@ Item {
       client.procUnsubscribe()
   }
   property string savedQuery: ""
+  // The entry point that opened what's on screen (P-D36): "search" for Super+D, else the view a
+  // direct summon named ("clipboard", "settings", a desk view). Pop to root restores a session only
+  // for the same entry point, so Super+D never lands in a view that was opened directly.
+  property string entry: "search"
   // Pop to root (Raycast, oma-cast `LauncherWindow.qml`): reopening within this many seconds of
   // closing keeps the view, query and selection; after it, the panel opens blank. 0 = always blank.
   readonly property int popToRootSeconds: (client.config && client.config.ui && client.config.ui.pop_to_root_seconds !== undefined) ? client.config.ui.pop_to_root_seconds : 90
@@ -473,8 +477,10 @@ Item {
       if (JSON.parse(payloadJson || "{}").view === "settings") {
         if (keep && root.view === "settings")
           reopen()
-        else
+        else {
+          root.entry = "settings"
           openSettings(false)
+        }
         return
       }
       var wanted = JSON.parse(payloadJson || "{}").view
@@ -483,6 +489,7 @@ Item {
           reopen()
         else {
           unmapTimer.stop()
+          root.entry = wanted
           root.mapped = true
           root.opened = true
           root.openDesk(wanted, false)
@@ -492,16 +499,19 @@ Item {
       if (JSON.parse(payloadJson || "{}").view === "clipboard") {
         if (keep && root.view === "clipboard")
           reopen()
-        else
+        else {
+          root.entry = "clipboard"
           openClipboard()
+        }
         return
       }
     } catch (e) {}
-    if (keep) {
+    if (keep && root.entry === "search") {
       reopen()
       return
     }
     unmapTimer.stop()
+    root.entry = "search"
     actions.visible = false
     root.view = "search"
     root.clipFromSearch = false

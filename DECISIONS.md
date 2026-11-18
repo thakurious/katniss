@@ -415,6 +415,15 @@ inline package search may come later. Search in the menu view is `MenuModel.js`'
 characters, rows a curated command already covers (`dup_of`) are dropped, and only a submenu named
 exactly what was typed may lead (`install⏎` opens Install; `fire⏎` still launches Firefox).
 
+## D36. **Pop to root per entry point** (human, 2026-11-18)
+
+Found live: `omarchy-shell trowel clipboard`, close, Super+D within 90 s reopened Clipboard History,
+so typing an app name searched the clipboard. The panel now remembers which entry point opened what's
+on screen (`entry`: `search` for Super+D, or the view a direct summon named) and pop to root restores
+a session only for the same entry point. Super+D after a direct summon opens a blank main search;
+the same direct summon within the window restores its view; a view reached from the main search
+(Clipboard History via the command) is still restored by Super+D, with Esc leading back to the search.
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

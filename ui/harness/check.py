@@ -96,6 +96,13 @@ steps = [
     {"do": "command", "id": "menu", "wait": 800}, {"do": "log", "what": "menu-cmd"},
     {"do": "type", "text": "omarchy pkg", "wait": 300}, {"do": "type", "text": "package", "wait": 300}, {"do": "enter", "wait": 600}, {"do": "log", "what": "menu-ran"},
     {"do": "open", "wait": 400}, {"do": "log", "what": "island-state"},
+    # P-D36: a view summoned directly is remembered for that summon only; Super+D lands on search.
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "clipboard"}, "wait": 600},
+    {"do": "down", "wait": 200}, {"do": "log", "what": "direct-clip"},
+    {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-then-super"},
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600},
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600}, {"do": "log", "what": "direct-again"},
+    {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-again-super"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
 states = {}
@@ -171,6 +178,10 @@ checks = [
     ("an action is offered in the main list, never leading", lambda s: "cmd:menu:install.aur" in s["menu-aur"]["rows"]),
     ("Omarchy Menu opens the top", lambda s: s["menu-cmd"]["view"] == "menu" and s["menu-cmd"]["menuNode"] == "root"),
     ("↵ on an action runs it and closes", lambda s: s["menu-ran"]["opened"] is False),
+    ("a directly summoned view opens", lambda s: s["direct-clip"]["view"] == "clipboard"),
+    ("Super+D after a direct summon: the main search, blank", lambda s: s["direct-then-super"]["view"] == "search" and s["direct-then-super"]["query"] == "" and s["direct-then-super"]["rows"] == []),
+    ("the same direct summon within 90 s: that view again", lambda s: s["direct-again"]["view"] == "settings"),
+    ("…and Super+D still lands on search", lambda s: s["direct-again-super"]["view"] == "search"),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0
