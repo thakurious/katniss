@@ -245,6 +245,11 @@ test("home: commands run before join Recent by frecency; never-run ones don't", 
   const rows = L.home([], [chromium], { procs: { frecency: 9 }, timers: { frecency: 0 } }, [], cmds);
   assert.deepEqual(ids(rows), ["hdr:recent", "cmd:procs", "app:chromium"]);
 });
+test("home: session commands that confirm stay out of Recent", () => {
+  const withShut = [...cmds, { id: "sys:shut-down", name: "Shut Down", confirm: true }];
+  const rows = L.home([], [], { "sys:shut-down": { frecency: 50 }, procs: { frecency: 2 } }, [], withShut);
+  assert.deepEqual(ids(rows), ["hdr:recent", "cmd:procs"]);
+});
 test("home: nothing to show is no rows", () => {
   assert.equal(L.home([], [], {}, [], cmds).length, 0);
 });

@@ -388,7 +388,8 @@ function home(pins, apps, signals, running, commands, opts) {
       })
   var sigs = signals || {}
   for (var s in sigs) {
-    if (!byId[s] || pinned["cmd:" + s] || !(sigs[s] && sigs[s].frecency > 0))
+    // Log Out, Restart and Shut Down never sit one key away on Home.
+    if (!byId[s] || byId[s].confirm || pinned["cmd:" + s] || !(sigs[s] && sigs[s].frecency > 0))
       continue
     recent.push({
       item: commandItem(byId[s]),

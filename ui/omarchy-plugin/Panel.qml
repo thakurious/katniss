@@ -2713,15 +2713,26 @@ Item {
               }
             }
 
-            Rectangle {
+            Item {
               width: root.view === "snippet-edit" ? 0 : 1
               height: parent.height
-              color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.14)
             }
 
             Item {
               width: root.view === "snippet-edit" ? parent.width : parent.width - root.listWidth - 1
               height: parent.height
+
+              // The preview's card (Phase 13): the pane sits on its own surface instead of a rule.
+              Rectangle {
+                visible: root.view !== "snippet-edit"
+                anchors.fill: parent
+                anchors.margins: 6
+                anchors.leftMargin: 4
+                radius: Theme.innerRadius(Theme.panelRadius()) + 2
+                color: Theme.surface
+                border.width: 1
+                border.color: Theme.alpha(Theme.foreground, 0.05)
+              }
 
               TimerPane {
                 anchors.fill: parent

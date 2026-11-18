@@ -14,6 +14,10 @@ Rectangle {
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
 
+  SelectBar {
+    on: root.selected
+  }
+
   Rectangle {
     id: tile
     anchors.left: parent.left

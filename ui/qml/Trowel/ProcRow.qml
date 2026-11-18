@@ -15,6 +15,10 @@ Rectangle {
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
 
+  SelectBar {
+    on: root.selected
+  }
+
   readonly property var others: DeskModel.SORTS.filter(function (s) {
     return s !== root.sort
   })
@@ -54,8 +58,8 @@ Rectangle {
     Text {
       width: parent.width
       text: root.others.map(function (s) {
-        return DeskModel.SORT_LABELS[s].charAt(0) + " " + DeskModel.metric(root.row, s)
-      }).join("  ")
+        return (s === "ram" ? "Mem" : DeskModel.SORT_LABELS[s]) + " " + DeskModel.metric(root.row, s)
+      }).join(" · ")
       elide: Text.ElideRight
       color: Theme.secondary
       font.family: Theme.monoFamily

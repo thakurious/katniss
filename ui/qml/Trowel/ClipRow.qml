@@ -16,6 +16,10 @@ Rectangle {
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : "transparent"
 
+  SelectBar {
+    on: root.selected
+  }
+
   readonly property string kind: (row && row.kind) ? row.kind : "text"
   readonly property string thumb: (row && row.thumb) ? String(row.thumb) : ""
 

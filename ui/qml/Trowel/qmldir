@@ -45,3 +45,4 @@ Sparkline 1.0 Sparkline.qml
 TimerPane 1.0 TimerPane.qml
 SnippetPane 1.0 SnippetPane.qml
 SnippetEditor 1.0 SnippetEditor.qml
+SelectBar 1.0 SelectBar.qml

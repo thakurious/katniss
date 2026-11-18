@@ -12,6 +12,10 @@ Rectangle {
   implicitWidth: 314
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : "transparent"
+
+  SelectBar {
+    on: root.selected
+  }
   opacity: row && row.weak ? 0.85 : 1
 
   Row {

@@ -14,6 +14,10 @@ Rectangle {
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : "transparent"
 
+  SelectBar {
+    on: root.selected
+  }
+
   // The daemon resolves the icon file; the theme lookup is the fallback for an Icon= it missed.
   readonly property string iconSource: {
     var r = root.row || {}
