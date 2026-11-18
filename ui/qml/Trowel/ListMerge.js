@@ -387,7 +387,7 @@ function home(pins, apps, signals, running, commands, opts) {
       })
   var sigs = signals || {}
   for (var s in sigs) {
-    if (!byId[s] || pinned["cmd:" + s] || !(frecency(sigs[s]) > 0))
+    if (!byId[s] || pinned["cmd:" + s] || !(sigs[s] && sigs[s].frecency > 0))
       continue
     recent.push({
       item: commandItem(byId[s]),

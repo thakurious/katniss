@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ListMerge.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { MORE_FILES, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
+vm.runInNewContext(src + "\nthis.M = { MORE_FILES, home, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
 const L = M.M;
 
 const files = [
@@ -229,6 +229,24 @@ test("few files: kept as they are, below the launcher", () => {
 test("capFiles 0 (expanded): the usual merge", () => {
   const rows = L.merge(many, [firefox], "fire", { capFiles: 0 });
   assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", ...ids(many)]);
+});
+
+// D37 Home.
+const cmds = [{ id: "clipboard", name: "Clipboard History" }, { id: "timers", name: "Timer" }, { id: "procs", name: "Process Monitor" }];
+test("home: pinned in order, running, recent without pinned apps", () => {
+  const pins = [{ item_id: "cmd:clipboard" }, { item_id: "app:firefox", app: firefox }, { item_id: "app:gone" }, { item_id: "cmd:nope" }];
+  const running = [{ id: "timers", rowId: "cmd:running:4", name: "Tea", accessory: "12:00" }];
+  const rows = L.home(pins, [firefox, chromium], {}, running, cmds);
+  assert.deepEqual(ids(rows), ["hdr:pinned", "cmd:clipboard", "app:firefox", "hdr:running", "cmd:running:4", "hdr:recent", "app:chromium"]);
+  assert.equal(rows[4].commandId, "timers");
+  assert.equal(L.defaultSelection(rows, false), "cmd:clipboard");
+});
+test("home: commands run before join Recent by frecency; never-run ones don't", () => {
+  const rows = L.home([], [chromium], { procs: { frecency: 9 }, timers: { frecency: 0 } }, [], cmds);
+  assert.deepEqual(ids(rows), ["hdr:recent", "cmd:procs", "app:chromium"]);
+});
+test("home: nothing to show is no rows", () => {
+  assert.equal(L.home([], [], {}, [], cmds).length, 0);
 });
 
 console.log(`listmerge: ${n} tests passed`);
