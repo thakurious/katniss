@@ -45,7 +45,7 @@ Theme, Process Monitor, Lock Keyboard, Onboarding, the Island, Quick Look in `tr
 
 ## Phase 11: UX fixes and the panel split (`phase-11-ux`)
 
-### 11.1 Split `Panel.qml` into views (behaviour-preserving)
+### 11.1 Split `Panel.qml` into views (behaviour-preserving) — DONE in source 2026-11-18 (files are flat `Trowel/*View.qml`, see PROGRESS.md)
 
 **Goal:** each view is one QML file implementing one interface; `Panel.qml` becomes the shell (layer
 surface, field, footer, action panel, toast, routing). No user-visible change.

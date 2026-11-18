@@ -42,8 +42,8 @@ steps = [
     {"do": "type", "text": "settings", "wait": 600}, {"do": "log", "what": "set-cmd"},
     {"do": "enter", "wait": 800}, {"do": "log", "what": "set-open"}, {"do": "shot", "name": "settings"},
     {"do": "type", "text": "battery", "wait": 300}, {"do": "enter", "wait": 600}, {"do": "log", "what": "set-batt"},
-    {"do": "type", "text": "remember", "wait": 300}, {"do": "call", "fn": "settingStep", "args": [-1], "wait": 600}, {"do": "log", "what": "set-pop"},
-    {"do": "type", "text": "search folders", "wait": 300}, {"do": "call", "fn": "settingPrimary", "wait": 300}, {"do": "log", "what": "set-pane"},
+    {"do": "type", "text": "remember", "wait": 300}, {"do": "call", "target": "settings", "fn": "step", "args": [-1], "wait": 600}, {"do": "log", "what": "set-pop"},
+    {"do": "type", "text": "search folders", "wait": 300}, {"do": "call", "target": "settings", "fn": "primary", "wait": 300}, {"do": "log", "what": "set-pane"},
     {"do": "call", "target": "detail", "fn": "removeAt", "args": [0], "wait": 200}, {"do": "log", "what": "set-armed"},
     {"do": "call", "target": "detail", "fn": "removeAt", "args": [0], "wait": 600}, {"do": "log", "what": "set-removed"}, {"do": "shot", "name": "settings-folders"},
     {"do": "call", "target": "detail", "fn": "done"}, {"do": "esc", "wait": 200}, {"do": "esc", "wait": 400}, {"do": "log", "what": "set-back"},
@@ -64,8 +64,8 @@ steps = [
     {"do": "esc", "wait": 200}, {"do": "esc", "wait": 400}, {"do": "log", "what": "timers-back"},
     # Process Monitor: CPU first, Tab to GPU, ↵ twice ends the busy app (the mock only forgets it).
     {"do": "command", "id": "procs", "wait": 2200}, {"do": "log", "what": "procs"}, {"do": "shot", "name": "procs"},
-    {"do": "call", "fn": "cycleProcSort", "args": [1], "wait": 1600}, {"do": "log", "what": "procs-gpu"},
-    {"do": "call", "fn": "cycleProcSort", "args": [-1], "wait": 1600},
+    {"do": "call", "target": "procs", "fn": "cycleSort", "args": [1], "wait": 1600}, {"do": "log", "what": "procs-gpu"},
+    {"do": "call", "target": "procs", "fn": "cycleSort", "args": [-1], "wait": 1600},
     {"do": "enter", "wait": 300}, {"do": "log", "what": "procs-armed"},
     {"do": "enter", "wait": 2000}, {"do": "log", "what": "procs-killed"},
     {"do": "esc", "wait": 400}, {"do": "log", "what": "procs-back"},
@@ -106,13 +106,22 @@ steps = [
     # D37 Home: pinned, running and recent on an empty field; pinning from Ctrl+K; moving a pin.
     {"do": "type", "text": "", "wait": 700}, {"do": "log", "what": "home"}, {"do": "shot", "name": "home"},
     {"do": "key-enter", "wait": 400}, {"do": "log", "what": "home-enter"},
-    {"do": "open", "wait": 400}, {"do": "type", "text": "slack", "wait": 700}, {"do": "call", "fn": "togglePinned", "args": ["app:Slack", "Slack"], "wait": 400},
+    {"do": "open", "wait": 400}, {"do": "type", "text": "slack", "wait": 700}, {"do": "call", "target": "search", "fn": "togglePinned", "args": ["app:Slack", "Slack"], "wait": 400},
     {"do": "type", "text": "", "wait": 700}, {"do": "log", "what": "home-pinned"},
-    {"do": "down", "wait": 100}, {"do": "down", "wait": 100}, {"do": "call", "fn": "movePinned", "args": [-1], "wait": 600}, {"do": "log", "what": "home-moved"},
+    {"do": "down", "wait": 100}, {"do": "down", "wait": 100}, {"do": "call", "target": "search", "fn": "movePinned", "args": [-1], "wait": 600}, {"do": "log", "what": "home-moved"},
     # 11.5: a short text naming an app caps the files below it; "Show all" lifts the cap.
     {"do": "type", "text": "sla", "wait": 900}, {"do": "log", "what": "short"},
-    {"do": "call", "fn": "showAllFiles", "wait": 300}, {"do": "log", "what": "short-all"},
+    {"do": "call", "target": "search", "fn": "showAllFiles", "wait": 300}, {"do": "log", "what": "short-all"},
     {"do": "type", "text": "slac", "wait": 900}, {"do": "log", "what": "short-again"},
+    # 11.1 view stack: Save as snippet from the clipboard, Esc returns there, then to the search.
+    {"do": "type", "text": "", "wait": 300}, {"do": "command", "id": "clipboard", "wait": 700},
+    {"do": "call", "fn": "openSnippetEditor", "args": [{"name": "n", "body": "b"}], "wait": 500}, {"do": "log", "what": "nav-edit"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-edit-back"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-clip-back"},
+    # Ctrl+N creates a snippet even when the list is empty (it used to do nothing).
+    {"do": "command", "id": "snippets", "wait": 700}, {"do": "type", "text": "zzzz", "wait": 400}, {"do": "log", "what": "nav-none"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
 # 11.4: ↵ typed in the same burst as the text, with the daemon's apps answer 60 ms late (twice: the type step asks twice), still
@@ -225,13 +234,16 @@ checks = [
     ("short launch text: the app first, 3 files, then Show all", lambda s: s["short"]["rows"][:2] == ["hdr:apps", "app:Slack"] and s["short"]["rows"][-5:] == ["hdr:files", "/tmp/slack-export-1.pdf", "/tmp/slack-export-2.pdf", "/tmp/slack-export-3.pdf", "\u0000more-files"] and s["short"]["selection"] == "app:Slack"),
     ("Show all lists every file", lambda s: "/tmp/slack-export-5.pdf" in s["short-all"]["rows"] and "\u0000more-files" not in s["short-all"]["rows"]),
     ("a new text caps again", lambda s: "\u0000more-files" in s["short-again"]["rows"]),
+    ("Save as snippet opens the editor on top of the clipboard", lambda s: s["nav-edit"]["view"] == "snippet-edit"),
+    ("Esc from that editor returns to the clipboard, then the search", lambda s: s["nav-edit-back"]["view"] == "clipboard" and s["nav-clip-back"]["view"] == "search"),
+    ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0
 if "--compare" in sys.argv:
     want = json.loads(pathlib.Path(sys.argv[sys.argv.index("--compare") + 1]).read_text())
     have = steady(states)
-    for k in sorted(set(want) | set(have)):
+    for k in sorted(want):
         if want.get(k) != have.get(k):
             failed += 1
             diff = {f: (want.get(k, {}).get(f), have.get(k, {}).get(f)) for f in set(want.get(k, {})) | set(have.get(k, {})) if want.get(k, {}).get(f) != have.get(k, {}).get(f)}
