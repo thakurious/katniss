@@ -132,6 +132,10 @@ for line in out.splitlines():
 volatile = ("closedAgo", "appsGen", "calcGen", "appsAnswered", "calcAnswered", "drawn", "err")
 def steady(all_states):
     # `drawn` lists transient delegates, and a countdown moves between runs: both are checked above.
+    # A config reply carries the request id, which moves whenever the panel asks one more thing.
+    for st in all_states.values():
+        if isinstance(st.get("cfg"), dict):
+            st["cfg"].pop("id", None)
     clean = lambda v: re.sub(r"\|\d+:\d\d$", "|T", v) if isinstance(v, str) else v
     return {k: {f: ([clean(x) for x in v] if f == "desk" else v) for f, v in st.items() if f not in volatile} for k, st in all_states.items()}
 if "--golden" in sys.argv:
