@@ -98,6 +98,16 @@ Item {
     id: viewStack
   }
 
+  // Settings → Panel Background.
+  Binding {
+    target: Theme
+    property: "panelAlpha"
+    value: ({
+        "solid": 0.98,
+        "clear": 0.80
+      })[client.config && client.config.ui ? client.config.ui.panel_background : ""] || 0.94
+  }
+
   // ---- Selection. ----
   // {rowType, rowId} of the list on screen, for ListMerge's selection rules.
   function shownRows() {
@@ -645,7 +655,7 @@ Item {
         }
       }
 
-      scale: root.opened ? 1 : 0.985
+      scale: root.opened ? 1 : 0.98
       opacity: root.opened ? 1 : 0
       transformOrigin: Item.Top
       Behavior on opacity {
@@ -904,8 +914,9 @@ Item {
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
+            // At most four hints: the rest are in Ctrl+K; the last one (Esc) stays.
             Repeater {
-              model: root.current.footerKeys
+              model: root.current.footerKeys.length > 4 ? root.current.footerKeys.slice(0, 3).concat([root.current.footerKeys[root.current.footerKeys.length - 1]]) : root.current.footerKeys
               delegate: Row {
                 spacing: 4
                 anchors.verticalCenter: parent ? parent.verticalCenter : undefined

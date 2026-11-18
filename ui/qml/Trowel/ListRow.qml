@@ -12,6 +12,8 @@ Rectangle {
   property string subtitle: ""
   property string accessory: ""
   property bool accent: false
+  // ok, warn, danger or muted (an extension row's accessory tone).
+  property string tone: ""
   property bool mono: false
   property bool selected: false
   signal clicked
@@ -19,7 +21,7 @@ Rectangle {
   implicitHeight: 46
   implicitWidth: 314
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
+  color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.hoverFill : "transparent")
 
   SelectBar {
     on: root.selected
@@ -86,7 +88,7 @@ Rectangle {
     horizontalAlignment: Text.AlignRight
     text: root.accessory
     elide: Text.ElideLeft
-    color: root.accent ? Theme.accentText : Theme.secondary
+    color: root.tone.length ? Theme.tone(root.tone) : (root.accent ? Theme.accentText : Theme.secondary)
     font.family: root.mono ? Theme.monoFamily : Theme.fontFamily
     font.pixelSize: Theme.captionSize
     font.features: {

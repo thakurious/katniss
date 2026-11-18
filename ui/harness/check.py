@@ -151,6 +151,10 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "call", "target": "extform", "fn": "send", "wait": 900}, {"do": "logext", "what": "x-saved"},
        {"do": "type", "text": "", "wait": 500}, {"do": "esc", "wait": 400}, {"do": "logext", "what": "x-back"},
        # Extensions: listed with their state, ↵ switches one off (the daemon drops it).
+       # Settings → Panel Background changes the surface's opacity, and back.
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "solid"}}], "wait": 500}, {"do": "logext", "what": "x-solid"},
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "clear"}}], "wait": 500}, {"do": "logext", "what": "x-clear"},
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "frosted"}}], "wait": 500}, {"do": "logext", "what": "x-frosted"},
        {"do": "type", "text": "extens", "wait": 700}, {"do": "enter", "wait": 800}, {"do": "logext", "what": "x-list"},
        {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
@@ -170,6 +174,8 @@ def steady(all_states):
         if isinstance(st.get("cfg"), dict):
             st["cfg"].pop("id", None)
             st["cfg"].pop("extensions", None)
+            if isinstance(st["cfg"].get("ui"), dict):
+                st["cfg"]["ui"].pop("panel_background", None)
     clean = lambda v: re.sub(r"\|\d+:\d\d$", "|T", v) if isinstance(v, str) else v
     return {k: {f: ([clean(x) for x in v] if f == "desk" else v) for f, v in st.items() if f not in volatile} for k, st in all_states.items()}
 if "--golden" in sys.argv:
@@ -274,6 +280,7 @@ checks = [
     ("the first row opens a form", lambda s: s["x-form"]["selection"] == "x:demo:new" and s["x-form"]["preview"] == "form"),
     ("submitting the form saves: and a toast", lambda s: s["x-saved"]["toast"] == "Saved Write tests"),
     ("Esc leaves the extension's view", lambda s: s["x-back"]["view"] == "search"),
+    ("Panel Background: solid 0.98, clear 0.80, frosted 0.94", lambda s: (s["x-solid"]["panelAlpha"], s["x-clear"]["panelAlpha"], s["x-frosted"]["panelAlpha"]) == (0.98, 0.8, 0.94)),
     ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
     ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),

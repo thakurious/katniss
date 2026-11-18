@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WCAG AA contrast of Trowel's text tokens on its panel, for every Omarchy theme.
 
-    python3 -I scripts/contrast-check.py [--themes DIR ...] [--legacy]
+    python3 -I scripts/contrast-check.py [--themes DIR ...] [--legacy] [--panel-alpha A]
 
 Reads each theme's `colors.toml` (foreground, background, accent, red) the way `Theme.qml` does and
 composites the panel the way the panel draws it: background at 0.94 over a worst-case backdrop
@@ -21,7 +21,7 @@ selection fills over a white backdrop).
 """
 import pathlib, re, sys
 
-PANEL_ALPHA = 0.94
+PANEL_ALPHA = 0.94  # frosted; --panel-alpha 0.80 checks "clear", 0.98 "solid"
 SELECTED_ALPHA = 0.18
 AA = 4.5
 
@@ -107,6 +107,9 @@ def main():
     if "--themes" in args:
         i = args.index("--themes")
         dirs = [pathlib.Path(a) for a in args[i + 1:] if not a.startswith("--")]
+    global PANEL_ALPHA
+    if "--panel-alpha" in args:
+        PANEL_ALPHA = float(args[args.index("--panel-alpha") + 1])
     legacy = "--legacy" in args
     failed = 0
     seen = 0

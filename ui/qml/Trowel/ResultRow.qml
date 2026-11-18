@@ -11,7 +11,7 @@ Rectangle {
   implicitHeight: 46
   implicitWidth: 314
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : "transparent"
+  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
 
   SelectBar {
     on: root.selected
@@ -101,7 +101,9 @@ Rectangle {
   }
 
   MouseArea {
+    id: rowMouse
     anchors.fill: parent
+    hoverEnabled: true
     onClicked: root.clicked()
     onDoubleClicked: root.opened()
   }

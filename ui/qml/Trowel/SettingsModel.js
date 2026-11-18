@@ -152,6 +152,25 @@ var CATALOG = [{
       }
     })
   }, {
+    id: "surface",
+    section: "Launcher",
+    type: "choice",
+    key: "ui.panel_background",
+    title: "Panel Background",
+    glyph: "",
+    detail: "Solid is the easiest to read, Frosted lets a little of the desktop through, Clear lets the most through. Text colours adjust to stay readable, though on a bright desktop some themes can't reach full contrast.",
+    keywords: ["background", "transparent", "transparency", "blur", "frosted", "glass", "opacity", "solid"],
+    options: [{
+        label: "Solid",
+        value: "solid"
+      }, {
+        label: "Frosted",
+        value: "frosted"
+      }, {
+        label: "Clear",
+        value: "clear"
+      }]
+  }, {
     id: "hidden",
     section: "Launcher",
     type: "list",
@@ -417,6 +436,7 @@ var DEFAULTS = {
   "clipboard.max_blob_mb": 512,
   "ui.pop_to_root_seconds": 90,
   "ui.reduce_motion": false,
+  "ui.panel_background": "frosted",
   "code_quiet_seconds": 2,
   "index_speed": "gentle",
   "timer_sound": true,

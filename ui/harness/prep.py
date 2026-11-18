@@ -31,7 +31,7 @@ hooks = """
   function harnessType(t) { query.text = t; root.queryEdited() }
   function harnessTab(id) { if (root.view === "clipboard") root.views.clipboard.chips.pick(id); else root.search.tabs.pick(id) }
   function harnessActions() { actions.actions = root.actionsFor(); actions.open() }
-  function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "ext": root.views.ext, "extform": root.views.ext.pane.form, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
+  function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
   function harnessExtState() {
     var v = root.views.ext, mainPane = null
     return JSON.stringify({view: root.view, phase: root.phase, selection: root.selection, type: root.selectedType,
@@ -40,7 +40,7 @@ hooks = """
       session: v.session, closed: v.closed, filter: v.filter, held: v.held.length,
       preview: v.pane.preview ? v.pane.preview.type : null, stream: v.pane.streamText, streaming: v.pane.streaming,
       searchPreview: root.search.children.length ? true : false,
-      exts: client.extensions.map(function (e) { return e.id + ":" + e.state }),
+      panelAlpha: Theme.panelAlpha, exts: client.extensions.map(function (e) { return e.id + ":" + e.state }),
       toast: toast.visible ? toast.text : "", opened: root.opened,
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       desk: root.current.isDesk ? root.shownRows().map(function (r) { var d = root.current.index[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})

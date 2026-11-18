@@ -110,7 +110,8 @@ ViewBase {
           title: deskCell.item.title || ""
           subtitle: deskCell.item.subtitle || ""
           accessory: deskCell.item.accessory || ""
-          accent: deskCell.rowType === "timer" && deskCell.item.state === "running" || deskCell.item.accessory === "Current" || deskCell.item.tone === "ok" || deskCell.item.tone === "warn"
+          accent: deskCell.rowType === "timer" && deskCell.item.state === "running" || deskCell.item.accessory === "Current"
+          tone: deskCell.item.tone || ""
           mono: deskCell.rowType === "timer" || deskCell.rowType === "snippet"
           selected: desk.panel.selection === deskCell.rowId
           onClicked: desk.panel.choose(deskCell.rowId, true)

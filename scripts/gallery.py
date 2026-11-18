@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Visual QA (PHASE11-PLAN 13.3): renders the panel's views offscreen in several Omarchy themes.
 
-    python3 -I scripts/gallery.py [--themes a,b,c] [--update] [--tolerance PCT]
+    python3 -I scripts/gallery.py [--themes a,b,c] [--scale 1.25] [--update] [--tolerance PCT]
 
 For each theme it runs the offscreen harness against `troweld --mock` with TROWEL_THEME_DIR pointing at
 that theme (the live theme is never touched), saving `target/gallery/<theme>/<view>.png`. Then it
@@ -41,8 +41,10 @@ steps = [
 ]
 
 
-def render(theme, out):
+def render(theme, out, scale):
     env = dict(os.environ, TROWEL_THEME_DIR=str(themes_dir / theme))
+    if scale != "1":
+        env["QT_SCALE_FACTOR"] = scale
     shutil.rmtree(out, ignore_errors=True)
     subprocess.run([str(harness / "run.sh"), json.dumps(steps), str(out)], env=env, capture_output=True, text=True)
     return sorted(out.glob("*.png"))
@@ -64,15 +66,17 @@ def main():
     args = sys.argv[1:]
     names = args[args.index("--themes") + 1].split(",") if "--themes" in args else ["catppuccin", "tokyo-night", "catppuccin-latte", "rose-pine"]
     tolerance = float(args[args.index("--tolerance") + 1]) if "--tolerance" in args else 0.2
+    scale = args[args.index("--scale") + 1] if "--scale" in args else "1"
+    suffix = "" if scale == "1" else f"@{scale}"
     update = "--update" in args
     failed = 0
     for theme in names:
         if not (themes_dir / theme / "colors.toml").is_file():
             print(f"skip {theme}: no colors.toml under {themes_dir}")
             continue
-        out = root / "target" / "gallery" / theme
-        shots = render(theme, out)
-        base = root / "tests" / "gallery-baseline" / theme
+        out = root / "target" / "gallery" / (theme + suffix)
+        shots = render(theme, out, scale)
+        base = root / "tests" / "gallery-baseline" / (theme + suffix)
         if not shots:
             print(f"FAIL {theme}: nothing rendered")
             failed += 1

@@ -58,6 +58,14 @@ pub struct UiConfig {
     /// (Raycast's "pop to root"; 0 = always blank). Absent in older files, so it defaults.
     #[serde(default = "default_pop_to_root_seconds")]
     pub pop_to_root_seconds: u32,
+    /// The panel's surface: "solid" (0.98), "frosted" (0.94, the default) or "clear" (0.80).
+    /// Absent in older files, so it defaults; an unknown value reads as frosted.
+    #[serde(default = "default_panel_background")]
+    pub panel_background: String,
+}
+
+fn default_panel_background() -> String {
+    "frosted".into()
 }
 
 fn default_pop_to_root_seconds() -> u32 {
@@ -135,6 +143,7 @@ impl Default for Config {
             ui: UiConfig {
                 reduce_motion: false,
                 pop_to_root_seconds: default_pop_to_root_seconds(),
+                panel_background: default_panel_background(),
             },
             clipboard: ClipboardConfig::default(),
             extensions: Default::default(),

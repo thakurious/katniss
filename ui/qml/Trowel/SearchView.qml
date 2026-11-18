@@ -863,7 +863,7 @@ ViewBase {
           title: item.title || ""
           subtitle: item.subtitle || ""
           accessory: item.accessory || ""
-          accent: item.tone === "ok" || item.tone === "warn"
+          tone: item.tone || ""
           selected: view.panel.selection === rowId
           onClicked: view.panel.choose(rowId, false)
           onOpened: view.panel.openSelected()
@@ -872,6 +872,9 @@ ViewBase {
           visible: rowType === "row"
           width: parent.width
           row: model
+          thumbFile: (rowType === "row" && model.segment_id && view.client.thumbs[model.segment_id]) || ""
+          Component.onCompleted: if (rowType === "row")
+            view.client.thumbFor(model.segment_id, model.kind)
           selected: view.panel.selection === rowId
           onClicked: view.panel.choose(rowId, false)
           onOpened: view.panel.openSelected()

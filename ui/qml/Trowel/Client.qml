@@ -459,6 +459,14 @@ QtObject {
     } else if (op === "snippet_query") {
       root.snippets = msg.rows || []
       root.snippetsArrived()
+    } else if (op === "thumbnail") {
+      var seg = root.thumbIds[msg.id]
+      delete root.thumbIds[msg.id]
+      if (seg && msg.file) {
+        var next = Object.assign({}, root.thumbs)
+        next[seg] = msg.file
+        root.thumbs = next
+      }
     } else if (op === "ext_list") {
       root.extensions = msg.extensions || []
       root.extPrefix = ExtModel.prefixSource(root.extensions, root.launcherQuery)
@@ -785,6 +793,25 @@ QtObject {
       width: width || 450,
       code: root.lastSearchCode
     })
+  }
+
+  // Thumbnails for picture and PDF rows, asked once per file as its row appears (the daemon caches
+  // them on disk): segment id → file path.
+  property var thumbs: ({})
+  property var thumbAsked: ({})
+  property var thumbIds: ({})
+
+  function thumbFor(segmentId, kind) {
+    if (!segmentId || ["image", "screenshot", "pdf"].indexOf(kind) < 0 || root.thumbAsked[segmentId])
+      return
+    root.thumbAsked[segmentId] = true
+    var id = sendRouted("thumbnail", {
+      segment_id: segmentId,
+      size: 64,
+      code: root.lastSearchCode
+    })
+    if (id)
+      root.thumbIds[id] = segmentId
   }
 
   function thumbnail(segmentId, size) {

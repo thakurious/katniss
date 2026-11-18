@@ -2,17 +2,17 @@ pragma Singleton
 import QtQuick
 import Quickshell.Io
 
-// UI-DESIGN §4. Every duration becomes 0 when reduce_motion is on.
+// UI-DESIGN §4, reviewed in Phase 13 (open 120, highlight 80, preview cross-fade 90). Every duration becomes 0 when reduce_motion is on.
 QtObject {
   id: root
 
   property bool reduceMotion: false
-  readonly property int openMs: ms(140)
+  readonly property int openMs: ms(120)
   readonly property int closeMs: ms(90)
   readonly property int heightMs: ms(160)
-  readonly property int highlightMs: ms(90)
+  readonly property int highlightMs: ms(80)
   readonly property int swapMs: ms(80)
-  readonly property int previewMs: ms(120)
+  readonly property int previewMs: ms(90)
   readonly property int thumbMs: ms(100)
   readonly property int foldMs: ms(160)
   readonly property int hairlineLoopMs: ms(900)
