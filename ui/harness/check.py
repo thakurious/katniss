@@ -127,6 +127,19 @@ for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
     if m:
         states[m.group(1)] = json.loads(m.group(2))
+# `--golden FILE` records every state the steps logged; `--compare FILE` diffs against a recording
+# (the panel split, PHASE11-PLAN 11.1, must leave every state byte-identical).
+volatile = ("closedAgo", "appsGen", "calcGen", "appsAnswered", "calcAnswered", "drawn", "err")
+def steady(all_states):
+    # `drawn` lists transient delegates, and a countdown moves between runs: both are checked above.
+    clean = lambda v: re.sub(r"\|\d+:\d\d$", "|T", v) if isinstance(v, str) else v
+    return {k: {f: ([clean(x) for x in v] if f == "desk" else v) for f, v in st.items() if f not in volatile} for k, st in all_states.items()}
+if "--golden" in sys.argv:
+    path = pathlib.Path(sys.argv[sys.argv.index("--golden") + 1])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(steady(states), indent=1, sort_keys=True) + "\n")
+    print(f"recorded {len(states)} states in {path}")
+    sys.exit(0)
 noise = [l for l in out.splitlines() if "HARNESS" not in l and not re.search(r"Cannot open: file:///tmp/trowel-mock|undefined member", l)]
 
 checks = [
@@ -211,6 +224,14 @@ checks = [
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0
+if "--compare" in sys.argv:
+    want = json.loads(pathlib.Path(sys.argv[sys.argv.index("--compare") + 1]).read_text())
+    have = steady(states)
+    for k in sorted(set(want) | set(have)):
+        if want.get(k) != have.get(k):
+            failed += 1
+            diff = {f: (want.get(k, {}).get(f), have.get(k, {}).get(f)) for f in set(want.get(k, {})) | set(have.get(k, {})) if want.get(k, {}).get(f) != have.get(k, {}).get(f)}
+            print("GOLDEN DIFF " + k + " " + json.dumps(diff))
 for name, check in checks:
     try:
         ok = check(states)
