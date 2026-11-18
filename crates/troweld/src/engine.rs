@@ -388,6 +388,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
     let sleep_eng = Arc::clone(&engine);
     logind::start(move |going| {
         sleep_eng.sleeping.store(going, Ordering::SeqCst);
+        watchdog_for_sleep(going);
     });
     start_config_watch(&engine);
     if cfg.onboarded {
@@ -2883,6 +2884,33 @@ fn spawn_idle_reaper(engine: Arc<Engine>) {
     });
 }
 
+/// systemd counts time spent suspended against `WatchdogSec`, so every resume after more than 30 s
+/// of sleep killed troweld (6 times between 2026-10-17 and 11-07, each in the second the laptop
+/// woke). Before sleep the limit is raised to a year and pinged; after resume it is pinged and put
+/// back. `logind::start` holds a delay lock so the first half runs before the system sleeps.
+fn watchdog_for_sleep(going: bool) {
+    for msg in watchdog_messages(going, std::env::var("WATCHDOG_USEC").ok().as_deref()) {
+        sd_notify(&msg);
+    }
+    if going {
+        // Let the manager read the datagrams before the delay lock goes.
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The notify messages for [`watchdog_for_sleep`]; `usec` is the unit's own `WATCHDOG_USEC`.
+fn watchdog_messages(going: bool, usec: Option<&str>) -> Vec<String> {
+    let Some(usec) = usec.and_then(|u| u.parse::<u64>().ok()).filter(|u| *u > 0) else {
+        return Vec::new();
+    };
+    if going {
+        let year = 365 * 24 * 3600 * 1_000_000u64;
+        vec![format!("WATCHDOG_USEC={year}"), "WATCHDOG=1".into()]
+    } else {
+        vec!["WATCHDOG=1".into(), format!("WATCHDOG_USEC={usec}")]
+    }
+}
+
 fn spawn_watchdog(engine: Arc<Engine>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
@@ -2978,6 +3006,23 @@ mod tests {
         assert!(!listen_fds_are_ours(Some("0"), Some("42"), 42));
         assert!(!listen_fds_are_ours(Some("x"), Some("42"), 42));
         assert!(!listen_fds_are_ours(None, Some("42"), 42));
+    }
+
+    #[test]
+    fn sleep_raises_the_watchdog_and_resume_restores_it() {
+        assert_eq!(
+            watchdog_messages(true, Some("30000000")),
+            ["WATCHDOG_USEC=31536000000000", "WATCHDOG=1"]
+        );
+        assert_eq!(
+            watchdog_messages(false, Some("30000000")),
+            ["WATCHDOG=1", "WATCHDOG_USEC=30000000"]
+        );
+        assert!(
+            watchdog_messages(true, None).is_empty(),
+            "no watchdog: nothing to do"
+        );
+        assert!(watchdog_messages(true, Some("0")).is_empty());
     }
 
     #[test]
