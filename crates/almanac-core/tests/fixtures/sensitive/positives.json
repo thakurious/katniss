@@ -1,0 +1,352 @@
+[
+ {
+  "text": "4012-8888-8888-1881",
+  "gone": [
+   "4012-8888-8888-1881"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "4111 1111 1111 1111",
+  "gone": [
+   "4111 1111 1111 1111"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "4111111111111111",
+  "gone": [
+   "4111111111111111"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "5555 5555 5555 4444",
+  "gone": [
+   "5555 5555 5555 4444"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "3782 822463 10005",
+  "gone": [
+   "3782 822463 10005"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "6011 1111 1111 1117",
+  "gone": [
+   "6011 1111 1111 1117"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "2223 0031 2200 3222",
+  "gone": [
+   "2223 0031 2200 3222"
+  ],
+  "kept": [],
+  "class": "card"
+ },
+ {
+  "text": "pay with 4111 1111 1111 1111 exp 12/27",
+  "gone": [
+   "4111 1111 1111 1111"
+  ],
+  "kept": [
+   "pay with",
+   "exp 12/27"
+  ],
+  "class": "card"
+ },
+ {
+  "text": "user said:\n5555555555554444\nthanks",
+  "gone": [
+   "5555555555554444"
+  ],
+  "kept": [
+   "user said:",
+   "thanks"
+  ],
+  "class": "card"
+ },
+ {
+  "text": "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+  "gone": [
+   "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+  "gone": [
+   "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+  "gone": [
+   "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "AKIAIOSFODNN7EXAMPLE",
+  "gone": [
+   "AKIAIOSFODNN7EXAMPLE"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "xoxb-1234567890-0987654321-AbCdEfGhIjKlMnOpQrSt",
+  "gone": [
+   "xoxb-1234567890-0987654321-AbCdEfGhIjKlMnOpQrSt"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "glpat-abcdefghij0123456789",
+  "gone": [
+   "glpat-abcdefghij0123456789"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+  "gone": [
+   "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "hf_abcdefghijklmnopqrstuvwxyzABCDEF12",
+  "gone": [
+   "hf_abcdefghijklmnopqrstuvwxyzABCDEF12"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+  "gone": [
+   "npm_abcdefghijklmnopqrstuvwxyz0123456789"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
+  "gone": [
+   "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz012345",
+  "gone": [
+   "sk-proj-abcdefghijklmnopqrstuvwxyz012345"
+  ],
+  "kept": [
+   "export OPENAI_API_KEY="
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
+  "gone": [
+   "b3BlbnNzaC1rZXktdjEAAAAA",
+   "PRIVATE KEY"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "key file:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA7x\nQ2FzZSBjdXQgb2Zm",
+  "gone": [
+   "MIIEowIBAAKCAQEA7x"
+  ],
+  "kept": [
+   "key file:"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U expired",
+  "gone": [
+   "eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+  ],
+  "kept": [
+   "token ",
+   "expired"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "password = Xk9#mQ2vL!pR7wZ4",
+  "gone": [
+   "Xk9#mQ2vL!pR7wZ4"
+  ],
+  "kept": [
+   "password = "
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "DB_PASSWORD: \"t7Gq!9zLw2#Rk5Pv\"",
+  "gone": [
+   "t7Gq!9zLw2#Rk5Pv"
+  ],
+  "kept": [
+   "DB_PASSWORD:"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "{\"client_secret\": \"9fK2mXq7LpR4vZ8wT1nB\", \"client_id\": \"abc\"}",
+  "gone": [
+   "9fK2mXq7LpR4vZ8wT1nB"
+  ],
+  "kept": [
+   "\"client_id\": \"abc\""
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "  stripe.api_key = 'pk9Xm2Lq7Rv4Zw8T'",
+  "gone": [
+   "pk9Xm2Lq7Rv4Zw8T"
+  ],
+  "kept": [
+   "stripe.api_key"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "SESSION_SIGNING=Zq8vN2kLm4Xp9Rt6Wy3B",
+  "gone": [
+   "Zq8vN2kLm4Xp9Rt6Wy3B"
+  ],
+  "kept": [
+   "SESSION_SIGNING="
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "export JWT_SIGNING_MATERIAL=q9Z/kX2+mL7vR4pT8wN1bY6c",
+  "gone": [
+   "q9Z/kX2+mL7vR4pT8wN1bY6c"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "DATABASE_URL=postgres://app:S3cr3t-pass@db.internal:5432/app",
+  "gone": [
+   "S3cr3t-pass"
+  ],
+  "kept": [
+   "postgres://app:",
+   "@db.internal:5432/app"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "mongodb+srv://admin:hunter2hunter2@cluster0.x.mongodb.net/db",
+  "gone": [
+   "hunter2hunter2"
+  ],
+  "kept": [
+   "cluster0.x.mongodb.net"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "redis://default:pa55word@cache:6379",
+  "gone": [
+   "pa55word"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "amqp://guest:Gu3st!Pass@rabbit/",
+  "gone": [
+   "Gu3st!Pass"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "curl -H 'Authorization: Bearer abcdefghijklmnop1234' https://api.x",
+  "gone": [
+   "abcdefghijklmnop1234"
+  ],
+  "kept": [
+   "https://api.x"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==",
+  "gone": [
+   "dXNlcjpwYXNzd29yZDEyMw=="
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "headers = {'Authorization': 'Token 9a8b7c6d5e4f3a2b1c0d'}",
+  "gone": [
+   "9a8b7c6d5e4f3a2b1c0d"
+  ],
+  "kept": [],
+  "class": "secret"
+ },
+ {
+  "text": "then send bearer ya29.a0AfH6SMBx-Long_Token-Value123 to the API",
+  "gone": [
+   "ya29.a0AfH6SMBx-Long_Token-Value123"
+  ],
+  "kept": [
+   "to the API"
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "ghp_abcdefghijklmnopqrstuvwxyz0123456789 and AKIAIOSFODNN7EXAMPLE",
+  "gone": [
+   "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+   "AKIAIOSFODNN7EXAMPLE"
+  ],
+  "kept": [
+   " and "
+  ],
+  "class": "secret"
+ },
+ {
+  "text": "git remote set-url origin https://x-access-token:ghs_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r.git",
+  "gone": [
+   "ghs_abcdefghijklmnopqrstuvwxyz0123456789"
+  ],
+  "kept": [
+   "github.com/o/r.git"
+  ],
+  "class": "secret"
+ }
+]

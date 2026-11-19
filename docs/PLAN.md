@@ -7,7 +7,7 @@ an Obsidian knowledge map, a daily Daybook, todos, and proactive help. Claude (S
 backbone, Haiku 5.5 for bulk work) does the understanding; everything else runs locally. It uses the Claude **subscription** (Claude Code headless), with Grok 4.7 on
 Acme LiteLLM as a fallback only when less than 10 % of the subscription window is left.
 
-Status: **planned 2026-11-18, nothing built.** Read `../CLAUDE.md` first, then `../PROGRESS.md`, then
+Status: **planned 2026-11-18; A0 spikes and A1 core built 2026-11-19** (details in `../PROGRESS.md`). Read `../CLAUDE.md` first, then `../PROGRESS.md`, then
 the section of this file for the current phase. Decisions are in `DECISIONS.md` (D1…); proposals not
 yet approved are marked P-D.
 
@@ -115,7 +115,8 @@ Phases A0–A4 don't need Trowel 12 (they use a mock for `embed_texts` and run w
 
 Socket: `$XDG_RUNTIME_DIR/almanac/almanacd.sock`, newline-delimited JSON, same envelope and peer-uid
 check as Trowel's PROTOCOL §1–2 (copy those rules; don't invent new ones). Socket activation via
-`almanacd.socket`.
+`almanacd.socket`. Taking the activated fd needs one `from_raw_fd`, so the workspace lint is `unsafe_code = "deny"`
+(not `forbid`) with a single audited `#[allow]` in `almanacd/src/systemd.rs`, as Trowel does (A1).
 
 ### 1.2 Paths
 
@@ -158,14 +159,17 @@ check as Trowel's PROTOCOL §1–2 (copy those rules; don't invent new ones). So
 
 ### 1.4 Job queue
 
-Table `jobs(id, kind, key UNIQUE, payload JSON, state queued|running|done|failed|dead, priority, attempts,
-next_at, needs JSON {network, ac_or_battery_pct, idle, trowel}, created_at, updated_at, error)`.
+Table `jobs(id, kind, key UNIQUE, payload JSON, lane llm|cpu|io, state queued|running|done|failed|dead|cancelled,
+priority, attempts, next_at, needs JSON {network, ac_or_battery_pct, idle, trowel}, created_at, updated_at, error)`
+(`lane` and `cancelled` added in A1: the runner claims per lane, and `almanac jobs cancel` needs a state).
 
 - `key` deduplicates (e.g. `summarize-session:claude:<uuid>:<upto>`); enqueueing an existing queued
   key is a no-op.
 - Runner: one LLM lane (concurrency 3 for Haiku, 1 for Sonnet), one CPU lane (concurrency 1:
   transcription, embedding batches), one I/O lane (collectors, vault writes).
 - Backoff: 30 s, 2 min, 10 min, 1 h, then `dead` with an Inbox item.
+- Crash recovery: at start, jobs left `running` are queued again; the interrupted attempt counts, so a job
+  that crashes the daemon every time ends `dead` instead of looping.
 - Conditions are re-checked when power, network, or idle state changes and every 60 s.
 - On `PrepareForSleep(true)`: stop starting jobs; let running LLM calls finish or abort at 3 s and
   requeue them (they're idempotent).
@@ -393,12 +397,15 @@ Almanac must not eat the user's interactive budget.
 - Dependencies allowed without asking: `serde`, `serde_json`, `toml`, `rusqlite`, `tokio`, `reqwest`
   (rustls), `zbus` (logind, NetworkManager, secrets), `notify`, `walkdir`, `chrono`, `chrono-tz`, `clap`,
   `thiserror`, `anyhow` (bins only), `tracing`, `regex`, `sha2`, `half`, `base64`, `hound` (WAV),
-  `uuid`. Anything else: ask the human (record in DECISIONS).
+  `uuid`; approved later: `wayland-client`, `wayland-protocols` (D15). Anything else: ask the human (record in DECISIONS).
 - CI: GitHub Actions `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`; no
   network in tests (LLM client tested against a local fake server fixture).
 - Systemd units in `packaging/`: `almanacd.service`, `almanacd.socket`. PKGBUILD later (A11).
 
 ### A0.2 Spike: audio capture (gate for A6)
+
+**Decided 2026-11-19 (D12, human):** restart-and-stitch with two `pw-record` streams, no echo-cancel; the headset
+switch and suspend cases get verified on a real call instead of a spike.
 
 Prove with a 30-line Rust program or shell script, record results in PROGRESS:
 1. `pw-record --rate 16000 --channels 1 --format s16 -P stream.capture.sink=true -` follows the
@@ -584,9 +591,8 @@ CREATE TABLE canvas_layout(project_id INTEGER, node_id TEXT, x INTEGER, y INTEGE
 
 - `zbus` subscriptions: logind `PrepareForSleep`, session `Lock`/`Unlock`, `IdleHint` (logind's
   `IdleHint` needs an idle source; Hyprland doesn't set it without hypridle, so implement idle with the
-  Wayland `ext-idle-notify-v1` protocol from a tiny helper thread using `wayland-client`, or poll
-  `hyprctl` activity… **decide in A1**: prefer `ext-idle-notify-v1` (ask before adding
-  `wayland-client`)).
+  Wayland `ext-idle-notify-v1` protocol from a tiny helper thread using `wayland-client` +
+  `wayland-protocols` (feature `staging`). **Decided: D15** (human, 2026-11-19)).
 - UPower over D-Bus for `OnBattery` and battery percentage.
 - Inhibitor: take a `delay` lock for `sleep`; release after flush.
 - Timers: tokio intervals computed from `CLOCK_BOOTTIME`-safe instants; after resume, recompute.
@@ -625,6 +631,11 @@ and protocol ≥ 4, whisper model present, PipeWire reachable, disk free ≥ 2 G
 
 As §1.6. Copy Trowel's fixture corpus into `crates/almanac-core/tests/fixtures/sensitive/` and add
 session/code cases.
+
+**Built 2026-11-19 (A1):** socket ops `hello`, `status`, `jobs_list`, `jobs_retry`, `jobs_cancel`; CLI `status`, `doctor`,
+`config check|path`, `jobs list|retry|cancel`. The other ops and commands above arrive with the phase that owns their
+data (search/ask A3–A5, todo A7, meeting A6, inbox/subscribe A5, day_close A4, ingest A8, projects/backfill A2,
+usage/llm test A3). Idle detection (D15, approved) is still to build.
 
 ### A1 acceptance
 
