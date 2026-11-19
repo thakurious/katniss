@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ListMerge.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
+vm.runInNewContext(src + "\nthis.M = { MORE_FILES, home, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
 const L = M.M;
 
 const files = [
@@ -200,4 +200,66 @@ test("Omarchy menu matches", () => {
   const after = L.merge(files, [], "clip", { commands: [clip], menu: [{ ...ffx, id: "menu:x", strong: false }] });
   assert.deepEqual(ids(after).slice(0, 3), ["hdr:commands", "cmd:clipboard", "cmd:menu:x"]);
 });
+// PHASE11-PLAN 11.5: a short launch-like text caps the files below the launcher.
+const many = [
+  { rowType: "header", rowId: "hdr:documents" },
+  ...[1, 2, 3, 4, 5].map((i) => ({ rowType: "row", rowId: "/d/f" + i })),
+  { rowType: "header", rowId: "hdr:images" },
+  { rowType: "row", rowId: "/i/1.png" },
+  { rowType: "fold", rowId: "\u0000weaker" },
+];
+test("short launch text: launcher first, 3 files under one header, then show all", () => {
+  const rows = L.merge(many, [firefox], "fire", { capFiles: 3 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", "hdr:files", "/d/f1", "/d/f2", "/d/f3", L.MORE_FILES]);
+  assert.equal(rows[rows.length - 1].title, "Show all 6 files");
+  assert.equal(L.defaultSelection(rows, false), "app:firefox");
+});
+test("short text with no strong launcher match: files uncapped", () => {
+  const rows = L.merge(many, [chromium], "inv", { capFiles: 3 });
+  assert.deepEqual(ids(rows).slice(0, 7), ids(many).slice(0, 7));
+});
+test("longer text: no cap", () => {
+  const rows = L.merge(many, [firefox], "firefox", { capFiles: 3 });
+  assert.ok(ids(rows).includes("/d/f5") && !ids(rows).includes(L.MORE_FILES));
+});
+test("few files: kept as they are, below the launcher", () => {
+  const rows = L.merge(files, [firefox], "fire", { capFiles: 3 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", ...ids(files)]);
+});
+test("capFiles 0 (expanded): the usual merge", () => {
+  const rows = L.merge(many, [firefox], "fire", { capFiles: 0 });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", ...ids(many)]);
+});
+
+// D37 Home.
+const cmds = [{ id: "clipboard", name: "Clipboard History" }, { id: "timers", name: "Timer" }, { id: "procs", name: "Process Monitor" }];
+test("home: pinned in order, running, recent without pinned apps", () => {
+  const pins = [{ item_id: "cmd:clipboard" }, { item_id: "app:firefox", app: firefox }, { item_id: "app:gone" }, { item_id: "cmd:nope" }];
+  const running = [{ id: "timers", rowId: "cmd:running:4", name: "Tea", accessory: "12:00" }];
+  const rows = L.home(pins, [firefox, chromium], {}, running, cmds);
+  assert.deepEqual(ids(rows), ["hdr:pinned", "cmd:clipboard", "app:firefox", "hdr:running", "cmd:running:4", "hdr:recent", "app:chromium"]);
+  assert.equal(rows[4].commandId, "timers");
+  assert.equal(L.defaultSelection(rows, false), "cmd:clipboard");
+});
+test("home: commands run before join Recent by frecency; never-run ones don't", () => {
+  const rows = L.home([], [chromium], { procs: { frecency: 9 }, timers: { frecency: 0 } }, [], cmds);
+  assert.deepEqual(ids(rows), ["hdr:recent", "cmd:procs", "app:chromium"]);
+});
+test("home: session commands that confirm stay out of Recent", () => {
+  const withShut = [...cmds, { id: "sys:shut-down", name: "Shut Down", confirm: true }];
+  const rows = L.home([], [], { "sys:shut-down": { frecency: 50 }, procs: { frecency: 2 } }, [], withShut);
+  assert.deepEqual(ids(rows), ["hdr:recent", "cmd:procs"]);
+});
+test("home: nothing to show is no rows", () => {
+  assert.equal(L.home([], [], {}, [], cmds).length, 0);
+});
+
+test("extension sections sit before files and under the launcher sections", () => {
+  const ext = [{ rowType: "header", rowId: "hdr:x:demo:all" }, { rowType: "extrow", rowId: "x:demo:a" }];
+  const rows = L.merge(files, [firefox], "fire", { ext });
+  assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", "hdr:x:demo:all", "x:demo:a", ...ids(files)]);
+  assert.equal(L.defaultSelection(rows, false), "app:firefox");
+  assert.ok(L.selectable(rows, false).includes("x:demo:a"));
+});
+
 console.log(`listmerge: ${n} tests passed`);

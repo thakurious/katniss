@@ -2,9 +2,9 @@
 //! Tests inject overflow (SIGUSR1) and sleep toggle (SIGUSR2).
 
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -36,10 +36,47 @@ pub fn bind_signals(overflow: &Arc<AtomicBool>, sleeping: &Arc<AtomicBool>) {
     }
 }
 
-/// `on_sleep(true)` before sleep, `on_sleep(false)` after resume.
+/// A `systemd-inhibit --mode=delay` child holding a sleep delay lock, so logind waits (up to
+/// `InhibitDelayMaxSec`, 5 s by default) for `on_sleep(true)` to finish before suspending.
+static DELAY_LOCK: Mutex<Option<Child>> = Mutex::new(None);
+
+fn take_delay_lock() {
+    let mut slot = DELAY_LOCK.lock().expect("delay lock");
+    if let Some(child) = slot.as_mut() {
+        if matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+    }
+    *slot = Command::new("systemd-inhibit")
+        .args([
+            "--what=sleep",
+            "--mode=delay",
+            "--who=troweld",
+            "--why=Pause its watchdog for sleep",
+            "sleep",
+            "infinity",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok();
+}
+
+fn release_delay_lock() {
+    if let Some(mut child) = DELAY_LOCK.lock().expect("delay lock").take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// `on_sleep(true)` before sleep, `on_sleep(false)` after resume. A sleep delay lock is held
+/// while awake, so `on_sleep(true)` runs before the system suspends; the lock is released once it
+/// returns and taken again on resume.
 pub fn start(on_sleep: impl Fn(bool) + Send + Sync + 'static) {
     let on_sleep = Arc::new(on_sleep);
     let gdbus = Arc::clone(&on_sleep);
+    take_delay_lock();
     thread::spawn(move || {
         let Ok(mut child) = Command::new("gdbus")
             .args(["monitor", "--system", "--dest", "org.freedesktop.login1"])
@@ -59,6 +96,11 @@ pub fn start(on_sleep: impl Fn(bool) + Send + Sync + 'static) {
             }
             let going = line.contains("true") || line.contains("True");
             gdbus(going);
+            if going {
+                release_delay_lock();
+            } else {
+                take_delay_lock();
+            }
         }
     });
     let sys = Arc::clone(&on_sleep);

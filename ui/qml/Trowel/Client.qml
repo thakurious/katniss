@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "ListMerge.js" as ListMerge
 import "DeskModel.js" as DeskModel
+import "ExtModel.js" as ExtModel
 
 // PROTOCOL v2 client. UI-DESIGN §5: gen-based stale dropping; ListModel
 // insert/remove/move, never clear()+append() of the whole set. Launcher sources (apps, calc,
@@ -94,6 +95,17 @@ QtObject {
   // code search). Commands are local, so they show on the keystroke.
   property string launcherQuery: ""
   property int appsGen: 0
+  // A short launch-like text caps the files under the launcher; "Show all N files" lifts the cap
+  // until the text changes (ListMerge.merge `capFiles`).
+  property bool filesExpanded: false
+  // Home (D37): an empty field on the All tab shows pinned, running and recent items.
+  property bool homeMode: false
+  property var homePins: []
+  // The last gen whose reply landed (or that needs none): ↵ waits while the launcher answer for
+  // the text on screen is still out (PHASE11-PLAN 11.4).
+  property int appsAnswered: 0
+  property int calcAnswered: 0
+  readonly property bool launcherPending: root.launcherQuery !== "" && (root.appsAnswered < root.appsGen || root.calcAnswered < root.calcGen)
   property var calcResult: null
   property string calcError: ""
   property int calcGen: 0
@@ -132,20 +144,35 @@ QtObject {
   property var procRows: []
   property var procTotals: ({})
   property var procDetail: ({})
-  // The protocol `hello` asked for: 3, or 2 against a daemon that predates Phase 9.
-  property int helloProtocol: 3
+  // Phase 12 (protocol v4): extensions. `extensions` is ext_list's reply; `extAnswers` holds the
+  // sources' rows for the main field (`ext/source` → {ext, source, title, rows, gen}).
+  property var extensions: []
+  property var extAnswers: ({})
+  property var extMatched: []
+  property int extGen: 0
+  // The source whose prefix the main field starts with (ExtModel.prefixSource), or null.
+  property var extPrefix: null
+  // The protocol `hello` asked for: 4, or one lower against a daemon that predates it.
+  property int helloProtocol: 4
   property int helloId: 0
   readonly property bool hasApps: (root.capabilities || []).indexOf("apps") >= 0
   readonly property bool hasClipboard: (root.capabilities || []).indexOf("clipboard") >= 0
   readonly property bool hasCalc: (root.capabilities || []).indexOf("calc") >= 0
   readonly property bool hasIsland: (root.capabilities || []).indexOf("island") >= 0
   readonly property bool hasDesk: (root.capabilities || []).indexOf("timers") >= 0
+  readonly property bool hasExt: (root.capabilities || []).indexOf("extensions") >= 0
   // Everything the main list matches as a command: the panel's own, the ones that follow state,
   // and the daemon's system commands.
   readonly property var allCommands: ListMerge.COMMANDS.concat(DeskModel.stateCommands({
       "indexingPaused": root.paused,
       "clipPaused": root.clipPausedAt(Date.now() / 1000)
-    }), DeskModel.systemCommands(root.systemList))
+    }), DeskModel.systemCommands(root.systemList), ExtModel.commands(root.extensions), root.extensions.length ? [{
+        "id": "extensions",
+        "name": "Extensions",
+        "subtitle": "Programs that add commands and views to Trowel",
+        "keywords": ["extensions", "plugins", "add-ons", "integrations"],
+        "glyph": "app"
+      }] : [])
 
   readonly property string weakerId: "\u0000weaker"
   readonly property string bannerText: {
@@ -161,6 +188,7 @@ QtObject {
   signal previewArrived(var msg)
   signal configArrived(var cfg)
   signal appsArrived
+  signal homeArrived
   signal calcArrived
   signal clipsArrived
   signal clipContentArrived(var msg)
@@ -171,6 +199,12 @@ QtObject {
   signal procArrived
   signal timersArrived
   signal snippetsArrived
+  signal extRowsArrived
+  signal extViewRows(var msg)
+  signal extViewClosed(int session)
+  signal extPreview(var msg)
+  signal extText(var msg)
+  signal extToast(var msg)
 
   property ListModel rows: ListModel {}
   property ListModel clipModel: ListModel {}
@@ -212,6 +246,7 @@ QtObject {
 
   function clearApps() {
     root.appsGen += 1
+    root.appsAnswered = root.appsGen
     root.apps = []
     root.commandSignals = ({})
     root.appsText = ""
@@ -229,6 +264,7 @@ QtObject {
 
   function clearCalc() {
     root.calcGen += 1
+    root.calcAnswered = root.calcGen
     root.calcResult = null
     root.calcError = ""
   }
@@ -351,12 +387,17 @@ QtObject {
   // A routed reply: true when handled.
   function onRouted(op, msg) {
     if (msg.ok === false) {
+      if (op === "apps_query")
+        root.appsAnswered = root.appsGen
+      else if (op === "calc")
+        root.calcAnswered = root.calcGen
       root.opFailed(op, msg.error || {})
       return true
     }
     if (op === "apps_query") {
       if (msg.gen < root.appsGen)
         return true
+      root.appsAnswered = msg.gen
       root.apps = msg.rows || []
       var sigs = {}
       var cs = msg.commands || []
@@ -368,6 +409,7 @@ QtObject {
     } else if (op === "calc") {
       if (msg.gen < root.calcGen)
         return true
+      root.calcAnswered = msg.gen
       root.calcResult = msg.result || null
       root.calcError = msg.error || ""
       root.calcArrived()
@@ -395,8 +437,15 @@ QtObject {
       root.themes = msg.themes || []
       root.currentTheme = msg.current_theme || ""
       root.opDone(op, msg)
+    } else if (op === "home_get") {
+      root.homePins = msg.pins || []
+      if (root.homeMode)
+        syncModel()
+      root.homeArrived()
     } else if (op === "timer_list") {
       root.timers = msg.timers || []
+      if (root.homeMode)
+        syncModel()
       root.timersArrived()
     } else if (op === "timer_parse") {
       if (msg.gen === "main") {
@@ -410,6 +459,33 @@ QtObject {
     } else if (op === "snippet_query") {
       root.snippets = msg.rows || []
       root.snippetsArrived()
+    } else if (op === "thumbnail") {
+      var seg = root.thumbIds[msg.id]
+      delete root.thumbIds[msg.id]
+      if (seg && msg.file) {
+        var next = Object.assign({}, root.thumbs)
+        next[seg] = msg.file
+        root.thumbs = next
+      }
+    } else if (op === "ext_list") {
+      root.extensions = msg.extensions || []
+      root.extPrefix = ExtModel.prefixSource(root.extensions, root.launcherQuery)
+      syncModel()
+      root.opDone(op, msg)
+    } else if (op === "ext_query_main") {
+      if (msg.gen < root.extGen)
+        return true
+      // Sources that don't answer this text leave the list now.
+      var keep = ({})
+      var asked = msg.matched || []
+      for (var mi = 0; mi < asked.length; mi++) {
+        var key = asked[mi].ext + "/" + asked[mi].source
+        if (root.extAnswers[key])
+          keep[key] = root.extAnswers[key]
+      }
+      root.extAnswers = keep
+      root.extMatched = asked
+      syncModel()
     } else if (op === "proc_detail") {
       root.procDetail = msg
       root.opDone(op, msg)
@@ -421,7 +497,7 @@ QtObject {
 
   function hello(protocol) {
     root.helloOk = false
-    root.helloProtocol = protocol || 3
+    root.helloProtocol = protocol || 4
     root.helloId = send({
       op: "hello",
       protocol: root.helloProtocol,
@@ -719,6 +795,25 @@ QtObject {
     })
   }
 
+  // Thumbnails for picture and PDF rows, asked once per file as its row appears (the daemon caches
+  // them on disk): segment id → file path.
+  property var thumbs: ({})
+  property var thumbAsked: ({})
+  property var thumbIds: ({})
+
+  function thumbFor(segmentId, kind) {
+    if (!segmentId || ["image", "screenshot", "pdf"].indexOf(kind) < 0 || root.thumbAsked[segmentId])
+      return
+    root.thumbAsked[segmentId] = true
+    var id = sendRouted("thumbnail", {
+      segment_id: segmentId,
+      size: 64,
+      code: root.lastSearchCode
+    })
+    if (id)
+      root.thumbIds[id] = segmentId
+  }
+
   function thumbnail(segmentId, size) {
     send({
       op: "thumbnail",
@@ -745,7 +840,183 @@ QtObject {
   }
 
   // File groups, then the launcher sources merged in (ListMerge.js).
+  // Running timers as Home rows: ↵ opens the Timer view.
+  function runningItems() {
+    var now = Date.now() / 1000
+    var out = []
+    var ts = root.timers || []
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i]
+      if (t.state !== "running" && t.state !== "paused")
+        continue
+      out.push({
+        id: "timers",
+        rowId: "cmd:running:" + t.id,
+        name: t.label || "Timer",
+        subtitle: t.state === "paused" ? "Paused timer" : "Timer",
+        accessory: DeskModel.clock(DeskModel.timerLeft(t, now)),
+        glyph: "timer"
+      })
+    }
+    return out
+  }
+
+  function isPinned(itemId) {
+    for (var i = 0; i < root.homePins.length; i++)
+      if (root.homePins[i].item_id === itemId)
+        return true
+    return false
+  }
+
+  // ---- Phase 12 (v4): extensions ----
+
+  function extList() {
+    if (root.hasExt)
+      sendRouted("ext_list", {})
+  }
+
+  // The main field's text, for the sources that answer it (a prefix claims the whole query).
+  function extQuery(text) {
+    root.extPrefix = ExtModel.prefixSource(root.extensions, text)
+    if (!root.hasExt || !ExtModel.hasSources(root.extensions)) {
+      root.extAnswers = ({})
+      return
+    }
+    root.extGen += 1
+    sendRouted("ext_query_main", {
+      text: String(text),
+      gen: root.extGen
+    })
+  }
+
+  function extClear() {
+    root.extGen += 1
+    root.extPrefix = null
+    root.extAnswers = ({})
+    root.extMatched = []
+  }
+
+  function onExtRows(msg) {
+    if (msg.gen !== root.extGen)
+      return
+    var key = msg.ext + "/" + msg.source
+    var old = root.extAnswers[key]
+    var rows = msg.rows || []
+    // Later answers to the same question add to the earlier ones (a source that streams).
+    if (old && old.gen === msg.gen)
+      rows = old.rows.concat(rows)
+    var next = root.extAnswers
+    next[key] = {
+      ext: msg.ext,
+      source: msg.source,
+      title: root.extSourceName(msg.ext, msg.source),
+      rows: rows,
+      gen: msg.gen
+    }
+    root.extAnswers = next
+    syncModel()
+    root.extRowsArrived()
+  }
+
+  function extSourceName(ext, source) {
+    for (var i = 0; i < root.extensions.length; i++) {
+      if (root.extensions[i].id !== ext)
+        continue
+      var ss = root.extensions[i].sources || []
+      for (var j = 0; j < ss.length; j++)
+        if (ss[j].id === source)
+          return ss[j].name
+    }
+    return source
+  }
+
+  function extRestart(ext) {
+    return sendRouted("ext_restart", {
+      ext: ext
+    })
+  }
+
+  function extViewOpen(ext, viewId, params) {
+    return sendRouted("ext_view_open", {
+      ext: ext,
+      view_id: viewId,
+      params: params || ({})
+    })
+  }
+
+  function extViewQuery(session, text, filter) {
+    return sendRouted("ext_view_query", {
+      view_session: session,
+      text: String(text),
+      filter: filter || null
+    })
+  }
+
+  function extViewClose(session) {
+    return sendRouted("ext_view_close", {
+      view_session: session
+    })
+  }
+
+  function extSelect(ext, rowId, session) {
+    return sendRouted("ext_select", {
+      ext: ext,
+      row_id: rowId,
+      view_session: session || null
+    })
+  }
+
+  function extRun(ext, rowId, actionId, session, form) {
+    return sendRouted("ext_run", {
+      ext: ext,
+      row_id: rowId,
+      action_id: actionId,
+      view_session: session || null,
+      form: form || null
+    })
+  }
+
+  // The main list's extension rows: in prefix mode only the addressed source, else every answer.
+  function extSections() {
+    var out = []
+    var prefix = root.extPrefix
+    var keys = Object.keys(root.extAnswers)
+    for (var i = 0; i < keys.length; i++) {
+      var a = root.extAnswers[keys[i]]
+      if (prefix && (a.ext !== prefix.ext || a.source !== prefix.source))
+        continue
+      out.push(a)
+    }
+    return ExtModel.mainSections(out)
+  }
+
+  // Asks for everything Home shows; replies redraw it.
+  function homeQuery() {
+    root.homeMode = true
+    root.launcherQuery = ""
+    sendRouted("home_get", {})
+    timerList()
+    appsQuery("")
+    syncModel()
+  }
+
+  function homePin(itemId, pinned, position) {
+    var req = {
+      item_id: String(itemId),
+      pinned: !!pinned
+    }
+    if (position !== undefined)
+      req.position = position
+    sendRouted("home_pin", req)
+    sendRouted("home_get", {})
+  }
+
   function flatten() {
+    // A source's prefix (`! hello`) turns the field into that source's: nothing else is asked.
+    if (root.extPrefix)
+      return root.extSections()
+    if (root.homeMode)
+      return ListMerge.home(root.homePins, root.appsText === "" ? root.apps : [], root.commandSignals, runningItems(), root.allCommands)
     var q = root.launcherQuery
     var current = root.appsText === q
     var timer = DeskModel.timerCommand(root.mainTimerSpec)
@@ -754,7 +1025,9 @@ QtObject {
       commands: root.allCommands,
       lead: (q.length && timer) ? [timer] : [],
       menu: DeskModel.menuCommands(root.omarchyMenu, q, 4),
-      snippets: q.length ? DeskModel.keywordHits(root.keywordSnippets, q) : []
+      snippets: q.length ? DeskModel.keywordHits(root.keywordSnippets, q) : [],
+      capFiles: root.filesExpanded ? 0 : 3,
+      ext: root.extSections()
     })
   }
 
@@ -915,6 +1188,20 @@ QtObject {
         root.clipboardChanged(msg)
       else if (msg.event === "island")
         root.island = msg.activities || []
+      else if (msg.event === "ext_changed")
+        root.extList()
+      else if (msg.event === "ext_rows")
+        root.onExtRows(msg)
+      else if (msg.event === "ext_view_rows")
+        root.extViewRows(msg)
+      else if (msg.event === "ext_view_closed")
+        root.extViewClosed(msg.view_session)
+      else if (msg.event === "ext_preview")
+        root.extPreview(msg)
+      else if (msg.event === "ext_text")
+        root.extText(msg)
+      else if (msg.event === "ext_toast")
+        root.extToast(msg)
       else if (msg.event === "proc") {
         root.procRows = msg.rows || []
         root.procTotals = msg.totals || ({})
@@ -945,8 +1232,8 @@ QtObject {
     }
     if (msg.ok === false && msg.error) {
       // A daemon from before Phase 9 refuses protocol 3: speak 2 to it (no island, no desk).
-      if (msg.id === root.helloId && root.helloProtocol === 3) {
-        hello(2)
+      if (msg.id === root.helloId && root.helloProtocol > 2) {
+        hello(root.helloProtocol - 1)
         return
       }
       root.lastError = (msg.error.code || "") + ": " + (msg.error.message || "")
@@ -962,6 +1249,8 @@ QtObject {
         configGet()
         systemCommands()
         timerList()
+        if (root.hasExt)
+          extList()
       }
       return
     }

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/DeskModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { clock, duration, bytes, rate, pct, systemCommands, stateCommands, timerCommand, keywordHits, timerRows, metric, procRows, scriptRows, themeRows, snippetRows, parts, SORTS, menuSearch, menuRows, menuCommands, menuTitle, menuScore };", M);
+vm.runInNewContext(src + "\nthis.M = { endsAt, clock, duration, bytes, rate, pct, systemCommands, stateCommands, timerCommand, keywordHits, timerRows, metric, procRows, scriptRows, themeRows, snippetRows, parts, SORTS, menuSearch, menuRows, menuCommands, menuTitle, menuScore };", M);
 const D = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -145,6 +145,14 @@ test("menu search matches MenuModel.js", () => {
   assert.equal(D.menuCommands(rows, "aur")[0].strong, false, "actions never lead");
   const dup = rows.map((r) => r.id === "system.lock" ? { ...r, dup_of: "lock-screen" } : r);
   assert.ok(!D.menuCommands(dup, "lock").some((c) => c.menu === "system.lock"));
+});
+
+test("a clock time that rolled to tomorrow says so", () => {
+  const at = (h, m, d = 0) => new Date(2026, 10, 18 + d, h, m).getTime() / 1000;
+  assert.equal(D.endsAt(at(15, 31), at(15, 30, 1) - at(15, 31)), "Ends at 15:30 tomorrow");
+  assert.equal(D.endsAt(at(15, 31), at(17, 0) - at(15, 31)), "Ends at 17:00");
+  const row = plain(D.timerRows("at 9:00", { seconds: 23 * 3600, at: 1 }, [], at(10, 0)))[0];
+  assert.equal(row.subtitle, "Ends at 09:00 tomorrow");
 });
 
 console.log(`deskmodel: ${n} tests passed`);

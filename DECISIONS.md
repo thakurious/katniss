@@ -415,6 +415,59 @@ inline package search may come later. Search in the menu view is `MenuModel.js`'
 characters, rows a curated command already covers (`dup_of`) are dropped, and only a submenu named
 exactly what was typed may lead (`install⏎` opens Install; `fire⏎` still launches Firefox).
 
+## D36. **Pop to root per entry point** (human, 2026-11-18)
+
+Found live: `omarchy-shell trowel clipboard`, close, Super+D within 90 s reopened Clipboard History,
+so typing an app name searched the clipboard. The panel now remembers which entry point opened what's
+on screen (`entry`: `search` for Super+D, or the view a direct summon named) and pop to root restores
+a session only for the same entry point. Super+D after a direct summon opens a blank main search;
+the same direct summon within the window restores its view; a view reached from the main search
+(Clipboard History via the command) is still restored by Super+D, with Esc leading back to the search.
+
+## D37. **Home on an empty query** (human, 2026-11-18)
+
+Resolves open question 6(b). An empty field on the All tab shows **Pinned** (apps and built-in
+commands the user pinned with Ctrl+K → Pin to Home or Ctrl+Shift+P; Ctrl+Shift+↑/↓ reorders),
+**Running** (timers; ↵ opens the Timer view) and **Recent** (up to 8 apps from `apps_query ""`'s
+frecency order plus commands run before, pinned ones left out). No files: the index has no recent-files
+notion worth showing. The first row is selected, so Super+D ↵ reopens the first pin. Pins live in
+`state.sqlite` (`home_pins`, schema v6) behind `home_get` / `home_pin` (PROTOCOL §4 Launcher).
+
+## D38. **Sensitive clipboard filter** (human, 2026-11-18)
+
+Found live: history held a Luhn-valid card number copied from Slack. `trowel_core::sensitive`
+(dependency-free, shared with `trowel sensitive-check`) classifies each copy's text:
+**card** (13–19 digits in the usual groupings, or alone; issuer prefix; Luhn) and **secret** (GitHub,
+GitLab, Anthropic, OpenAI, Stripe, Slack, Google, npm, PyPI, Hugging Face, DigitalOcean token shapes,
+AWS key ids, private-key blocks, JWTs, `password = <random-looking value>`) are never stored; an
+**otp** (a bare 6-digit code, or 4–8 digits next to "code"/"OTP"/"verification") is stored with
+`expires_at` = +120 s and removed by a 10 s ticker (pinning one keeps it). On by default
+(`clipboard.protect_sensitive`, Settings → Protect Sensitive Copies). Once after upgrade, history
+captured earlier is scanned; if it holds cards or secrets, the Island asks **Remove / Keep** and the
+answer is remembered (`state.sqlite` `meta`). Logs name the class only, never the content.
+
+## D39. **Extensions** (human, 2026-11-18; plan `PHASE11-PLAN.md` Phase 12)
+
+Trowel stays standalone and AI-free; other programs add to it through the socket. **Protocol v4**: an
+extension connects, says `hello` with `client:"extension"`, registers commands (rows in the main list),
+sources (a prefix, or global for 3+ characters, each with a deadline) and views (list + preview with
+chips); the daemon fans the main field out, drops late answers, ends a view's session when either side
+closes, and removes everything when the connection does. Previews: markdown, streamed text, forms
+(text, multiline, date, choice), images. `embed_texts` lends the on-device embedder (EmbeddingGemma,
+Trowel's task prefixes) so an extension never loads a second model. Managed extensions
+(`~/.config/trowel/extensions/<id>.toml`) are started by the daemon and restarted after 1 s, 5 s, 30 s.
+Switches live in `[extensions.<id>] enabled`; the Extensions command (shown once any extension is known)
+lists state, toggles and restarts. Plan deviations: the extension's id is `ext` (an `id` field collides
+with the envelope); the Extensions screen is its own command rather than a Settings section (Settings
+entries are static); views are flat `Trowel/*View.qml` files.
+
+## D40. **Visual direction and panel background** (agent's pick, human delegated, 2026-11-18)
+
+No mockups were made: the direction is a refinement of the current look (calm near-solid surface, one hairline, accent only for
+selection and focus, a card for the preview pane), with the Phase 13 work on legibility: captions, accent text and error text are
+derived per theme to WCAG AA (`Theme.secondaryAlpha/accentText/urgentText`; `scripts/contrast-check.py`), and Settings → Panel
+Background chooses Solid (0.98), Frosted (0.94, default) or Clear (0.80). Unapproved by the human until they sign off the gallery.
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

@@ -21,6 +21,8 @@ Item {
   property string alertId: ""
   property var alerted: ({})
   signal action(string activityId, string actionId)
+  // The expanded card's buttons (the click harness presses them).
+  readonly property alias actionChips: actionRepeater
 
   readonly property var primary: activities.length ? activities[0] : null
   readonly property var second: activities.length > 1 ? activities[1] : null
@@ -359,6 +361,7 @@ Item {
         spacing: 8
         visible: !!(root.primary && root.primary.actions && root.primary.actions.length > 0)
         Repeater {
+          id: actionRepeater
           model: (root.primary && root.primary.actions) ? root.primary.actions : []
           delegate: Rectangle {
             id: chip

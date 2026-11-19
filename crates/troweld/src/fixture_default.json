@@ -26,6 +26,25 @@
   },
   "searches": [
     {
+      "match": "sla",
+      "meaning": "skipped",
+      "groups": [
+        {
+          "kind": "documents",
+          "title": "Documents",
+          "total": 5,
+          "rows": [
+            {"id": "/tmp/slack-export-1.pdf", "name": "slack-export-1.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 901, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-2.pdf", "name": "slack-export-2.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 902, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-3.pdf", "name": "slack-export-3.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 903, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-4.pdf", "name": "slack-export-4.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 904, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-5.pdf", "name": "slack-export-5.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 905, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}}
+          ]
+        }
+      ],
+      "weaker": []
+    },
+    {
       "match": "refund",
       "meaning": "skipped",
       "groups": [

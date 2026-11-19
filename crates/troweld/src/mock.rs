@@ -25,12 +25,23 @@ const QUEUE_CAP: usize = 256;
 const DEFAULT_FIXTURE: &str = include_str!("fixture_default.json");
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v2 adds `apps` and `clipboard` (D22); the mock serves both from `fixture_launcher.json`.
-const CAPABILITIES: &[&str] = &["code", "audio", "video", "ocr", "apps", "clipboard", "calc"];
+const CAPABILITIES: &[&str] = &[
+    "code",
+    "audio",
+    "video",
+    "ocr",
+    "apps",
+    "clipboard",
+    "calc",
+    "extensions",
+];
 
 pub struct MockOpts {
     pub socket: Option<PathBuf>,
     pub fixture: Option<PathBuf>,
     pub latency_ms: u64,
+    /// Artificial `apps_query` latency (the panel's ↵-waits-for-the-launcher check, 11.4).
+    pub apps_latency_ms: u64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -89,11 +100,13 @@ fn ready() -> String {
 struct MockState {
     fixture: FixtureFile,
     latency: Duration,
+    apps_latency: Duration,
     config: Mutex<Config>,
     status: Mutex<Status>,
     launcher: LauncherMock,
     /// Phase 9, the real code over a throwaway `state.sqlite` ([`MockHost`]).
     desk: Arc<crate::desk::Desk>,
+    ext: crate::ext::Registry,
 }
 
 /// The mock's desk host: a private state dir, and paste/spawn only recorded (never run), so a
@@ -365,11 +378,13 @@ pub fn run(opts: MockOpts) -> io::Result<()> {
     seed_desk(&desk);
     let state = Arc::new(MockState {
         desk,
+        ext: crate::ext::Registry::new(),
         launcher,
         status: Mutex::new(fixture.status.clone()),
         config: Mutex::new(Config::default()),
         fixture,
         latency: Duration::from_millis(opts.latency_ms),
+        apps_latency: Duration::from_millis(opts.apps_latency_ms),
     });
 
     // Bind only once the state is built: a client that connects early would otherwise wait out
@@ -445,6 +460,7 @@ fn handle_conn(stream: UnixStream, state: Arc<MockState>) -> io::Result<()> {
     }
     out.close();
     state.desk.forget(&conn.sink);
+    state.ext.disconnect(&conn.sink);
     let _ = write_thread.join();
     Ok(())
 }
@@ -655,6 +671,7 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
         Op::ConfigSet { patch } => {
             let mut cfg = state.config.lock().expect("config");
             merge_config(&mut cfg, &patch);
+            state.ext.set_disabled(cfg.disabled_extensions());
             reply_ok(conn, id, serde_json::to_value(&*cfg).unwrap_or(json!({})));
         }
         Op::Estimate { paths, .. } => {
@@ -684,14 +701,37 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
         Op::ModelDownload { .. } => reply_ok(conn, id, json!({})),
         Op::Doctor => reply_ok(conn, id, json!({"ok": true, "checks": []})),
         Op::SetHotkey { .. } => reply_ok(conn, id, json!({})),
+        Op::ExtRestart { .. } => reply_error(
+            conn,
+            Some(id),
+            ErrorCode::NotFound,
+            "the mock manages no extensions",
+        ),
+        Op::EmbedTexts { .. } => reply_error(
+            conn,
+            Some(id),
+            ErrorCode::NotReady,
+            "the mock has no embedder",
+        ),
+        op if op.is_v4() => match state.ext.handle(op, &conn.sink) {
+            Some(Ok(body)) => reply_ok(conn, id, body),
+            Some(Err((code, message))) => reply_error(conn, Some(id), code, message),
+            None => reply_error(conn, Some(id), ErrorCode::Internal, "unrouted op"),
+        },
         op if op.is_v3() => match state.desk.handle(op, conn.sink.clone()) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
         },
-        op => match state.launcher.handle(op) {
-            Ok(body) => reply_ok(conn, id, body),
-            Err((code, message)) => reply_error(conn, Some(id), code, message),
-        },
+        op => {
+            // Blocks this connection like a slow daemon would delay the answer.
+            if matches!(op, Op::AppsQuery { .. }) && !state.apps_latency.is_zero() {
+                std::thread::sleep(state.apps_latency);
+            }
+            match state.launcher.handle(op) {
+                Ok(body) => reply_ok(conn, id, body),
+                Err((code, message)) => reply_error(conn, Some(id), code, message),
+            }
+        }
     }
 }
 

@@ -152,6 +152,25 @@ var CATALOG = [{
       }
     })
   }, {
+    id: "surface",
+    section: "Launcher",
+    type: "choice",
+    key: "ui.panel_background",
+    title: "Panel Background",
+    glyph: "",
+    detail: "Solid is the easiest to read, Frosted lets a little of the desktop through, Clear lets the most through. Text colours adjust to stay readable, though on a bright desktop some themes can't reach full contrast.",
+    keywords: ["background", "transparent", "transparency", "blur", "frosted", "glass", "opacity", "solid"],
+    options: [{
+        label: "Solid",
+        value: "solid"
+      }, {
+        label: "Frosted",
+        value: "frosted"
+      }, {
+        label: "Clear",
+        value: "clear"
+      }]
+  }, {
     id: "hidden",
     section: "Launcher",
     type: "list",
@@ -180,6 +199,15 @@ var CATALOG = [{
     glyph: "",
     detail: "Keeps the text, links, colors, images and files you copy on this computer, searchable from the Clipboard History command. Copies an app marks as a password are never kept.",
     keywords: ["clipboard", "history", "copy", "capture", "paste"]
+  }, {
+    id: "protect_sensitive",
+    section: "Clipboard",
+    type: "toggle",
+    key: "clipboard.protect_sensitive",
+    title: "Protect Sensitive Copies",
+    glyph: "",
+    detail: "Card numbers, API keys, tokens and private keys are never kept. One-time codes are kept for two minutes, then removed.",
+    keywords: ["sensitive", "password", "card", "credit", "otp", "code", "token", "secret", "key", "privacy"]
   }, {
     id: "max_entries",
     section: "Clipboard",
@@ -402,11 +430,13 @@ function patchFor(path, value) {
 
 var DEFAULTS = {
   "clipboard.capture": true,
+  "clipboard.protect_sensitive": true,
   "clipboard.max_entries": 1000,
   "clipboard.max_age_days": 30,
   "clipboard.max_blob_mb": 512,
   "ui.pop_to_root_seconds": 90,
   "ui.reduce_motion": false,
+  "ui.panel_background": "frosted",
   "code_quiet_seconds": 2,
   "index_speed": "gentle",
   "timer_sound": true,

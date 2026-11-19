@@ -268,6 +268,8 @@ enum Commands {
         #[arg(long)]
         no_enable: bool,
     },
+    /// Classify stdin the way clipboard history does (D38): prints {"class":"card"|"secret"|"otp"|null}
+    SensitiveCheck,
     /// Remove the user plugin and units. `--purge` also deletes the index.
     Uninstall {
         #[arg(long)]
@@ -832,6 +834,15 @@ fn main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
+        }
+        Commands::SensitiveCheck => {
+            let mut text = String::new();
+            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text) {
+                eprintln!("trowel sensitive-check: {e}");
+                std::process::exit(1);
+            }
+            let class = trowel_core::sensitive::classify(&text).map(|c| c.as_str());
+            println!("{}", serde_json::json!({ "class": class }));
         }
         Commands::Uninstall { purge, no_enable } => {
             let mut dirs = setup::SetupDirs::from_env();

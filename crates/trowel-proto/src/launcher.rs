@@ -73,6 +73,20 @@ pub struct AppsResult {
     pub commands: Vec<CommandSignal>,
 }
 
+/// One pinned Home item (D37). `app` is filled for `app:<id>` items whose app is installed; a
+/// pinned app that was uninstalled is left out of the reply (and kept in the table).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomePin {
+    pub item_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomeResult {
+    pub pins: Vec<HomePin>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipKind {
@@ -140,6 +154,9 @@ pub struct ClipRow {
     pub uses: u32,
     #[serde(default)]
     pub pinned: bool,
+    /// Unix seconds when this entry deletes itself (a one-time code, D38). Absent = kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

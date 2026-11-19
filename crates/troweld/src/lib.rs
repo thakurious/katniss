@@ -11,6 +11,8 @@ pub mod disk;
 pub mod doctor;
 pub mod encoder;
 pub mod engine;
+pub mod ext;
+pub mod ext_managed;
 pub mod fs_kind;
 pub mod helper;
 pub mod hotkey;

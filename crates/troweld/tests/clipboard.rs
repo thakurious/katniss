@@ -606,3 +606,32 @@ fn capture_off_runs_no_watcher_and_import_copies_omarchy_history() {
     let bad = c.call(json!({"op":"clip_import","source":"klipper"}));
     assert_eq!(bad["error"]["code"], "bad_request");
 }
+
+/// D38: a card number or a key is never stored; a one-time code is stored with a deadline.
+#[test]
+fn sensitive_copies_are_skipped_or_expire() {
+    let root = temp();
+    let stub = stubs(&root);
+    let d = start(root.clone(), None);
+    let mut c = Client::new(&d);
+    wait_watcher(&mut c);
+    text(&stub, 1, "4012 8888 8888 1881", "Slack");
+    text(
+        &stub,
+        2,
+        "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "com.mitchellh.ghostty",
+    );
+    text(&stub, 3, "482913", "Slack");
+    text(&stub, 4, "see you at 15:30", "Slack");
+    let rows = c.rows();
+    let previews: Vec<&str> = rows
+        .iter()
+        .map(|r| r["preview"].as_str().unwrap())
+        .collect();
+    assert_eq!(previews, ["see you at 15:30", "482913"], "{rows:?}");
+    let code = &rows[1];
+    let left = code["expires_at"].as_i64().unwrap() - code["created"].as_i64().unwrap();
+    assert_eq!(left, trowel_core::sensitive::OTP_TTL_SECONDS);
+    assert!(rows[0].get("expires_at").is_none());
+}

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use trowel_proto::{
     AppRow, AppsResult, CalcHistoryRow, CalcReply, CalcResult, ClipContent, ClipImage,
-    ClipQueryResult, ClipRow, ErrorCode, Op, PathValue,
+    ClipQueryResult, ClipRow, ErrorCode, HomePin, HomeResult, Op, PathValue,
 };
 
 use crate::learn;
@@ -51,6 +51,8 @@ impl LauncherFixture {
 pub struct LauncherMock {
     apps: Vec<AppRow>,
     hidden: Mutex<HashSet<String>>,
+    /// Home's pins (D37), in order; starts with Firefox and Clipboard History.
+    pins: Mutex<Vec<String>>,
     clips: Mutex<Vec<ClipRow>>,
     content: BTreeMap<String, ClipFixtureContent>,
     calcs: Vec<CalcResult>,
@@ -67,6 +69,7 @@ impl LauncherMock {
         Self {
             apps: fixture.apps,
             hidden: Mutex::new(HashSet::new()),
+            pins: Mutex::new(vec!["app:firefox".into(), "cmd:clipboard".into()]),
             clips: Mutex::new(fixture.clips),
             content: fixture.clip_content,
             calcs: fixture.calcs,
@@ -122,6 +125,43 @@ impl LauncherMock {
             }
             Op::CommandRun { command_id, query } => {
                 self.learn(&format!("cmd:{command_id}"), query.as_deref());
+                Ok(json!({}))
+            }
+            Op::HomeGet => {
+                let hidden = self.hidden.lock().expect("hidden");
+                let pins = self
+                    .pins
+                    .lock()
+                    .expect("pins")
+                    .iter()
+                    .filter_map(|item_id| match item_id.strip_prefix("app:") {
+                        Some(app) => self
+                            .apps
+                            .iter()
+                            .find(|a| a.id == app && !hidden.contains(app))
+                            .map(|row| HomePin {
+                                item_id: item_id.clone(),
+                                app: Some(row.clone()),
+                            }),
+                        None => Some(HomePin {
+                            item_id: item_id.clone(),
+                            app: None,
+                        }),
+                    })
+                    .collect();
+                Ok(json!(HomeResult { pins }))
+            }
+            Op::HomePin {
+                item_id,
+                pinned,
+                position,
+            } => {
+                let mut pins = self.pins.lock().expect("pins");
+                pins.retain(|i| i != &item_id);
+                if pinned {
+                    let at = position.map_or(pins.len(), |p| (p as usize).min(pins.len()));
+                    pins.insert(at, item_id);
+                }
                 Ok(json!({}))
             }
             Op::AppHide { app_id, hidden } => {

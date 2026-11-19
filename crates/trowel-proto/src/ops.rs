@@ -143,6 +143,15 @@ pub enum Op {
         app_id: String,
         hidden: bool,
     },
+    /// Home (an empty Super+D, D37): the pinned apps and commands, in order.
+    HomeGet,
+    /// Pin (`position` = where, default last) or unpin an `app:<id>` / `cmd:<id>` item.
+    HomePin {
+        item_id: String,
+        pinned: bool,
+        #[serde(default)]
+        position: Option<u32>,
+    },
     ClipQuery {
         #[serde(default)]
         text: String,
@@ -306,6 +315,124 @@ pub enum Op {
     SnippetExport {
         path: String,
     },
+    // ---- v4 (Phase 12): extensions. An extension connects like any client, says hello with
+    // `client: "extension"`, then registers. Shapes (Command, Source, ViewDecl, ExtRow, Preview)
+    // are validated by the daemon; see EXTENSIONS.md. ----
+    /// `ext` is the extension's id (`[a-z0-9][a-z0-9.-]{2,63}`); `id` is the request envelope's.
+    ExtRegister {
+        ext: String,
+        name: String,
+        #[serde(default)]
+        version: String,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        commands: Vec<Value>,
+        #[serde(default)]
+        sources: Vec<Value>,
+        #[serde(default)]
+        views: Vec<Value>,
+    },
+    ExtUpdate {
+        #[serde(default)]
+        commands: Option<Vec<Value>>,
+        #[serde(default)]
+        sources: Option<Vec<Value>>,
+        #[serde(default)]
+        views: Option<Vec<Value>>,
+    },
+    /// Answer to a daemon `ext_query`; may repeat (streaming), the last carries `done: true`.
+    ExtRows {
+        request_id: u64,
+        rows: Vec<Value>,
+        #[serde(default)]
+        done: bool,
+    },
+    ExtViewRows {
+        view_session: u64,
+        rows: Vec<Value>,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        done: bool,
+    },
+    ExtPreview {
+        request_id: u64,
+        preview: Value,
+    },
+    ExtText {
+        stream_id: String,
+        #[serde(default)]
+        delta: Option<String>,
+        #[serde(default)]
+        replace: Option<String>,
+        #[serde(default)]
+        done: bool,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    ExtToast {
+        text: String,
+        #[serde(default)]
+        ttl_ms: Option<u32>,
+    },
+    /// Up to 64 texts of at most 8 KiB each; `purpose` picks EmbeddingGemma's task prefix.
+    EmbedTexts {
+        texts: Vec<String>,
+        #[serde(default)]
+        purpose: EmbedPurpose,
+    },
+    // UI -> daemon.
+    ExtList,
+    /// The main field changed: fan out to the matching sources. Answers arrive as `ext_rows` events.
+    ExtQueryMain {
+        text: String,
+        gen: u64,
+    },
+    ExtViewOpen {
+        ext: String,
+        view_id: String,
+        #[serde(default)]
+        params: Value,
+    },
+    ExtViewQuery {
+        view_session: u64,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        filter: Option<String>,
+    },
+    ExtViewClose {
+        view_session: u64,
+    },
+    /// The selection changed: ask the extension for its preview.
+    ExtSelect {
+        ext: String,
+        row_id: String,
+        #[serde(default)]
+        view_session: Option<u64>,
+    },
+    /// A managed extension (`extensions/<id>.toml`): stop it and start it again.
+    ExtRestart {
+        ext: String,
+    },
+    ExtRun {
+        ext: String,
+        row_id: String,
+        action_id: String,
+        #[serde(default)]
+        view_session: Option<u64>,
+        #[serde(default)]
+        form: Option<Value>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbedPurpose {
+    #[default]
+    Document,
+    Query,
 }
 
 fn default_proc_interval() -> u32 {
@@ -340,7 +467,7 @@ fn yes() -> bool {
     true
 }
 
-/// Closed set of `op` names (v3). Anything else is `unknown_op`.
+/// Closed set of `op` names (v4). Anything else is `unknown_op`.
 pub const KNOWN_OPS: &[&str] = &[
     "hello",
     "panel_opened",
@@ -369,6 +496,8 @@ pub const KNOWN_OPS: &[&str] = &[
     "apps_query",
     "app_launch",
     "app_hide",
+    "home_get",
+    "home_pin",
     "command_run",
     "clip_query",
     "clip_get",
@@ -406,6 +535,22 @@ pub const KNOWN_OPS: &[&str] = &[
     "snippet_paste",
     "snippet_import",
     "snippet_export",
+    "ext_register",
+    "ext_update",
+    "ext_rows",
+    "ext_view_rows",
+    "ext_preview",
+    "ext_text",
+    "ext_toast",
+    "embed_texts",
+    "ext_list",
+    "ext_query_main",
+    "ext_view_open",
+    "ext_view_query",
+    "ext_view_close",
+    "ext_select",
+    "ext_run",
+    "ext_restart",
 ];
 
 impl Op {
@@ -416,6 +561,8 @@ impl Op {
             Self::AppsQuery { .. }
                 | Self::AppLaunch { .. }
                 | Self::AppHide { .. }
+                | Self::HomeGet
+                | Self::HomePin { .. }
                 | Self::CommandRun { .. }
                 | Self::ClipQuery { .. }
                 | Self::ClipGet { .. }
@@ -463,6 +610,29 @@ impl Op {
         )
     }
 
+    /// Ops added in protocol v4 (Phase 12).
+    pub fn is_v4(&self) -> bool {
+        matches!(
+            self,
+            Self::ExtRegister { .. }
+                | Self::ExtUpdate { .. }
+                | Self::ExtRows { .. }
+                | Self::ExtViewRows { .. }
+                | Self::ExtPreview { .. }
+                | Self::ExtText { .. }
+                | Self::ExtToast { .. }
+                | Self::EmbedTexts { .. }
+                | Self::ExtList
+                | Self::ExtQueryMain { .. }
+                | Self::ExtViewOpen { .. }
+                | Self::ExtViewQuery { .. }
+                | Self::ExtViewClose { .. }
+                | Self::ExtSelect { .. }
+                | Self::ExtRun { .. }
+                | Self::ExtRestart { .. }
+        )
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Hello { .. } => "hello",
@@ -492,6 +662,8 @@ impl Op {
             Self::AppsQuery { .. } => "apps_query",
             Self::AppLaunch { .. } => "app_launch",
             Self::AppHide { .. } => "app_hide",
+            Self::HomeGet => "home_get",
+            Self::HomePin { .. } => "home_pin",
             Self::CommandRun { .. } => "command_run",
             Self::ClipQuery { .. } => "clip_query",
             Self::ClipGet { .. } => "clip_get",
@@ -529,6 +701,22 @@ impl Op {
             Self::SnippetPaste { .. } => "snippet_paste",
             Self::SnippetImport { .. } => "snippet_import",
             Self::SnippetExport { .. } => "snippet_export",
+            Self::ExtRegister { .. } => "ext_register",
+            Self::ExtUpdate { .. } => "ext_update",
+            Self::ExtRows { .. } => "ext_rows",
+            Self::ExtViewRows { .. } => "ext_view_rows",
+            Self::ExtPreview { .. } => "ext_preview",
+            Self::ExtText { .. } => "ext_text",
+            Self::ExtToast { .. } => "ext_toast",
+            Self::EmbedTexts { .. } => "embed_texts",
+            Self::ExtList => "ext_list",
+            Self::ExtQueryMain { .. } => "ext_query_main",
+            Self::ExtViewOpen { .. } => "ext_view_open",
+            Self::ExtViewQuery { .. } => "ext_view_query",
+            Self::ExtViewClose { .. } => "ext_view_close",
+            Self::ExtSelect { .. } => "ext_select",
+            Self::ExtRun { .. } => "ext_run",
+            Self::ExtRestart { .. } => "ext_restart",
         }
     }
 }

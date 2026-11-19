@@ -89,6 +89,11 @@ pub trait Host: Send + Sync {
     /// Whether menu actions start inside `uwsm-app` (their own scope, not troweld's cgroup with
     /// its `MemoryHigh` and stop-kills-children).
     fn uwsm(&self) -> bool;
+    /// A button on an activity the daemon itself posted outside the desk (the clipboard's
+    /// sensitive-items question, D38). True when handled.
+    fn island_button(&self, _activity_id: &str, _action: &str) -> bool {
+        false
+    }
 }
 
 /// Runs `f` on the state DB with a typed result (the host's interface speaks `Value`).
@@ -613,6 +618,10 @@ impl Desk {
         self.island.notify(json!({
             "event": "island_action", "activity_id": activity_id, "action": action,
         }));
+        if self.host.island_button(activity_id, action) {
+            self.island.dismiss(activity_id);
+            return Ok(json!({}));
+        }
         if activity_id == "keylock" && action == "unlock" {
             self.host
                 .spawn(&[self.host.trowel_exe(), "keyboard".into(), "unlock".into()])

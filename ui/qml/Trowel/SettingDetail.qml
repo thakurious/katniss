@@ -550,7 +550,7 @@ FocusScope {
                 width: 7
                 height: 7
                 radius: 3.5
-                color: line.modelData.level === "OK" ? Theme.brandLeaf : (line.modelData.level === "WARN" ? Theme.brandAmber : Theme.urgent)
+                color: line.modelData.level === "OK" ? Theme.brandLeaf : (line.modelData.level === "WARN" ? Theme.brandAmber : Theme.urgentText)
               }
               Text {
                 text: line.modelData.label
@@ -703,7 +703,7 @@ FocusScope {
                   return "A window class, or ↓ for an app that's open · Esc cancels"
                 return "An extension, like log · Esc cancels"
               }
-              color: root.error.length ? Theme.urgent : Theme.secondary
+              color: root.error.length ? Theme.urgentText : Theme.secondary
               font.family: Theme.fontFamily
               font.pixelSize: Theme.captionSize
             }
@@ -811,7 +811,7 @@ FocusScope {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         text: root.recording ? "Press a key (Super is added)…" : "Shortcut"
-        color: root.recording ? Theme.accent : Theme.secondary
+        color: root.recording ? Theme.accentText : Theme.secondary
         font.family: Theme.fontFamily
         font.pixelSize: Theme.rowTitleSize
       }
@@ -860,7 +860,7 @@ FocusScope {
             return "\uf15b"
           return "\uf2d0"
         }
-        color: cell.modelData.kind === "add" || (cell.modelData.kind === "button" && !cell.modelData.danger) ? Theme.accent : (cell.modelData.danger ? Theme.urgent : Theme.secondary)
+        color: cell.modelData.kind === "add" || (cell.modelData.kind === "button" && !cell.modelData.danger) ? Theme.accentText : (cell.modelData.danger ? Theme.urgentText : Theme.secondary)
         font.family: Theme.monoFamily
         font.pixelSize: Theme.captionSize + 1
       }
@@ -878,7 +878,7 @@ FocusScope {
               return "Press ↵ again to " + cell.modelData.label.toLowerCase()
             return cell.modelData.label || ""
           }
-          color: cell.modelData.kind === "button" && root.armed === cell.modelData.id ? Theme.urgent : (cell.modelData.kind === "suggest" ? Theme.secondary : Theme.foreground)
+          color: cell.modelData.kind === "button" && root.armed === cell.modelData.id ? Theme.urgentText : (cell.modelData.kind === "suggest" ? Theme.secondary : Theme.foreground)
           font.family: cell.modelData.kind === "entry" && root.entry && root.entry.mode !== "folder" ? Theme.monoFamily : Theme.fontFamily
           font.pixelSize: Theme.rowTitleSize
           font.weight: cell.modelData.kind === "button" ? Font.Medium : Font.Normal
@@ -888,7 +888,7 @@ FocusScope {
           width: parent.width
           elide: Text.ElideRight
           text: cell.arming ? "Press ⌫ again to remove" : (cell.modelData.problem || "")
-          color: Theme.urgent
+          color: Theme.urgentText
           font.family: Theme.fontFamily
           font.pixelSize: Theme.captionSize
         }

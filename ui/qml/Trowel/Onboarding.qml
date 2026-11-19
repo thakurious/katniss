@@ -1089,6 +1089,7 @@ Item {
     }
 
     Text {
+      id: stateLabel
       visible: root.step > 0
       anchors.verticalCenter: parent.verticalCenter
       anchors.left: parent.left
@@ -1097,7 +1098,24 @@ Item {
       color: Theme.secondary
       font.pixelSize: 12
       elide: Text.ElideRight
-      width: Math.max(80, footer.width - 280)
+      width: Math.max(80, footer.width - 280 - (retry.visible ? retry.width + 8 : 0))
+    }
+
+    // The download failed (no network, a full disk): say so, and let it be tried again.
+    Text {
+      id: retry
+      visible: root.step > 0 && root.step !== 1 && !!modelInfo.error && !modelInfo.downloading
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: stateLabel.left
+      anchors.leftMargin: stateLabel.contentWidth + 8
+      text: "Try again"
+      color: Theme.accentText
+      font.pixelSize: 12
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: client.modelDownload("start")
+      }
     }
 
     Row {

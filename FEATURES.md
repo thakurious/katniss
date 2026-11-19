@@ -18,7 +18,13 @@ One field, several sources, merged in one list (D18):
 | **Typed timer** | `25m tea`, `1h 30m`, `at 15:30` | Start it | "Start Timer · 25:00 tea" leads the list |
 | **Snippet keyword** | `;sig` | Paste the snippet | Exact keyword match puts it first |
 
-The panel reopens where you left it within 90 s (Raycast's pop to root; set in Settings).
+**Home** (an empty field, D37): Pinned, Running timers and Recent apps and commands. Ctrl+K → Pin to
+Home (or Ctrl+Shift+P) on any app or command; Ctrl+Shift+↑/↓ reorders pins; ↵ on an empty field opens
+the first one. Short texts that name an app (`fire`, `sl`) keep files below it, three at most, with
+"Show all N files".
+
+The panel reopens where you left it within 90 s (Raycast's pop to root; set in Settings), but only
+for the way it was opened: Super+D after `omarchy-shell trowel clipboard` is a fresh search (D36).
 
 ## Commands (views inside the panel)
 
@@ -26,8 +32,8 @@ The panel reopens where you left it within 90 s (Raycast's pop to root; set in S
 Text, links, colors, code, formatted text, images and files you copied, searchable, with pins.
 ↵ pastes into the app you were in, `Ctrl+Enter` copies, `Shift+Enter` pastes as plain text,
 `Ctrl+Delete` removes, `Ctrl+Shift+P` pins, `Tab` cycles All · Text · Images · Files · Links ·
-Colors. `Ctrl+K` → Save as snippet, Clear, Pause capturing. Password managers' copies and excluded
-apps are never recorded. Direct: `omarchy-shell trowel clipboard`.
+Colors. `Ctrl+K` → Save as snippet, Clear, Pause capturing. Password managers' copies, excluded
+apps, card numbers and keys or tokens are never recorded; one-time codes leave after two minutes (D38). Direct: `omarchy-shell trowel clipboard`.
 
 ### Trowel Settings (D26) — `Ctrl+,`
 Folders, code folders, the shortcut, clipboard limits and excluded apps, hidden apps, index speed
@@ -78,6 +84,17 @@ Snippets don't expand while typing in other apps (that would need an fcitx5 addo
 - **Trowel:** Pause / Resume Indexing, Pause / Resume Clipboard History.
 
 Only a fixed allow-list runs; the panel sends ids, never command lines.
+
+## Panel Background (D40)
+
+Settings → Panel Background: Solid, Frosted (default) or Clear. Captions and accent/error text adjust per theme so they stay
+readable (WCAG AA); Clear on a bright desktop can fall short for a few themes.
+
+## Extensions (D39)
+
+Other programs add commands, a `!`-style prefix source, full views with chips and previews (markdown, a
+streamed answer, a form, an image) and toasts. Type `extensions` to see who is connected, turn one off
+or restart a managed one. `EXTENSIONS.md` is the contract; `tests/ext-demo/demo.py` a runnable demo.
 
 ## The Island (D29)
 

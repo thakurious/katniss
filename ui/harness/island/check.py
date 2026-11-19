@@ -12,7 +12,9 @@ for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
     if m:
         st[m.group(1)] = json.loads(m.group(2))
-noise = [l for l in out.splitlines() if "HARNESS" not in l]
+actions = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS action (\{.*\})", out)]
+chips = {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"HARNESS (\S+)-chip (\{.*\})", out)}
+noise = [l for l in out.splitlines() if "HARNESS" not in l and "Totals" not in l and "PASS" not in l and "Start testing" not in l and "Config:" not in l and "tst_" not in l]
 
 def centered(s):
     total = s["w"] + (s["bubble"] + 6 if s["bubble"] else 0)
@@ -28,6 +30,8 @@ checks = [
     ("and settles back to compact after 4 s", lambda s: s["alert-settled"]["mode"] == "compact" and s["alert-settled"]["alert"] == ""),
     ("more than two: still split (the rest counted)", lambda s: s["more"]["mode"] == "split"),
     ("the last one gone: it shrinks away and unmaps", lambda s: s["gone"]["mapped"] is False and s["gone"]["h"] == 0),
+    ("a real click on Unlock reaches the action", lambda s: {"activity": "keylock", "action": "unlock"} in actions and chips["unlock"]["found"]),
+    ("a real click on Pause, +1 min and Cancel reach it too", lambda s: [{"activity": "timer:7", "action": a} for a in ("pause", "add60", "cancel")] == [a for a in actions if a["activity"] == "timer:7"]),
     ("reduce motion: the final size at once", lambda s: s["reduced"]["h"] == 30 and s["reduced"]["mode"] == "compact"),
 ]
 failed = 0

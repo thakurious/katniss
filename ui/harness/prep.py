@@ -28,24 +28,39 @@ i_end = src.index("\n  }\n", i_start) + len("\n  }\n")
 src = src[:i_start] + src[i_end:]
 hooks = """
   function harnessSkipOnboarding() { root.wizardOpen = false; root.configKnown = false; client.configSet({"onboarded": true}) }
-  function harnessType(t) { query.text = t; root.onQueryEdited() }
-  function harnessTab(id) { if (root.view === "clipboard") chips.pick(id); else tabs.pick(id) }
+  function harnessType(t) { query.text = t; root.queryEdited() }
+  function harnessTab(id) { if (root.view === "clipboard") root.views.clipboard.chips.pick(id); else root.search.tabs.pick(id) }
   function harnessActions() { actions.actions = root.actionsFor(); actions.open() }
-  function harnessCall(target, fn, args) { var o = ({"detail": settingDetail, "editor": snippetEditor, "snippet": snippetPane, "proc": procPane})[target] || root; o[fn].apply(o, args) }
+  function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
+  function harnessExtState() {
+    var v = root.views.ext, mainPane = null
+    return JSON.stringify({view: root.view, phase: root.phase, selection: root.selection, type: root.selectedType,
+      rows: root.shownRows().map(function (r) { return r.rowId }), crumb: root.current.crumb, placeholder: root.current.placeholder,
+      status: root.current.statusText, footer: root.current.footerKeys.map(function (k) { return k.join(" ") }),
+      session: v.session, closed: v.closed, filter: v.filter, held: v.held.length,
+      preview: v.pane.preview ? v.pane.preview.type : null, stream: v.pane.streamText, streaming: v.pane.streaming,
+      searchPreview: root.search.children.length ? true : false,
+      panelAlpha: Theme.panelAlpha, exts: client.extensions.map(function (e) { return e.id + ":" + e.state }),
+      toast: toast.visible ? toast.text : "", opened: root.opened,
+      actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
+      desk: root.current.isDesk ? root.shownRows().map(function (r) { var d = root.current.index[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})
+  }
+  function harnessWindowItem() { return panel.contentItem }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
+    var st = root.views.settings, pr = root.views.procs, mn = root.views.menu
     return JSON.stringify({view: root.view, phase: root.phase, selection: root.selection, type: root.selectedType,
       rows: root.shownRows().map(function (r) { return r.rowId }), calc: client.calcResult ? client.calcResult.display : null,
-      caps: client.capabilities, err: client.lastError, grid: root.gridMode, fromSearch: root.clipFromSearch, query: query.text, tab: tabs.current, codeMode: root.codeMode, pop: root.popToRootSeconds, closedAgo: root.closedAt ? Date.now() / 1000 - root.closedAt : -1,
-      drawn: JSON.parse(ipc.debugState()).delegates.map(function (d) { return d.replace(/^\\d+:/, "") }),
+      caps: client.capabilities, err: client.lastError, grid: root.views.clipboard.gridMode, fromSearch: root.view === "clipboard" && root.stack.depth > 0, query: query.text, tab: root.search.tabs.current, codeMode: root.search.codeMode, pop: root.popToRootSeconds, closedAgo: root.closedAt ? Date.now() / 1000 - root.closedAt : -1,
+      drawn: JSON.parse(ipc.debugState()).delegates.sort(function (a, b) { return parseInt(a) - parseInt(b) }).map(function (d) { return d.replace(/^\\d+:/, "") }),
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
-      setting: root.selectedSetting ? root.selectedSetting.id : null, detailFocus: settingDetail.activeFocus, cursor: settingDetail.cursor,
-      completions: settingDetail.completions, items: settingDetail.items.map(function (i) { return i.kind + (i.label ? ":" + i.label : "") }), cfg: client.config,
-      opened: root.opened, armed: root.armedCommand, procSort: root.procSort, procArmed: root.procArmed, procNotice: root.procNotice,
+      setting: st.selected ? st.selected.id : null, detailFocus: st.detail.activeFocus, cursor: st.detail.cursor,
+      completions: st.detail.completions, items: st.detail.items.map(function (i) { return i.kind + (i.label ? ":" + i.label : "") }), cfg: client.config,
+      opened: root.opened, lastOpened: root.lastOpened, pending: client.launcherPending, appsGen: client.appsGen, appsAnswered: client.appsAnswered, calcGen: client.calcGen, calcAnswered: client.calcAnswered, armed: root.search.armedCommand, procSort: pr.sort, procArmed: pr.armed, procNotice: pr.notice,
       accessory: root.selectedRow && root.selectedRow.accessory !== undefined ? root.selectedRow.accessory : null,
       title: root.selectedRow && root.selectedRow.title !== undefined ? root.selectedRow.title : null,
-      snippetEditing: snippetPane.editing, menuNode: root.menuNode, menuStack: root.menuStack, island: client.island.map(function (a) { return a.id }),
-      desk: root.inDesk ? root.shownRows().map(function (r) { var d = root.deskIndex[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})
+      snippetEditing: root.views.snippets.pane.editing, menuNode: mn.node, menuStack: mn.trail, island: client.island.map(function (a) { return a.id }),
+      desk: root.current.isDesk ? root.shownRows().map(function (r) { var d = root.current.index[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})
   }
 """
 i = src.rstrip().rfind("}")

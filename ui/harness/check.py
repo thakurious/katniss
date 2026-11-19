@@ -42,8 +42,8 @@ steps = [
     {"do": "type", "text": "settings", "wait": 600}, {"do": "log", "what": "set-cmd"},
     {"do": "enter", "wait": 800}, {"do": "log", "what": "set-open"}, {"do": "shot", "name": "settings"},
     {"do": "type", "text": "battery", "wait": 300}, {"do": "enter", "wait": 600}, {"do": "log", "what": "set-batt"},
-    {"do": "type", "text": "remember", "wait": 300}, {"do": "call", "fn": "settingStep", "args": [-1], "wait": 600}, {"do": "log", "what": "set-pop"},
-    {"do": "type", "text": "search folders", "wait": 300}, {"do": "call", "fn": "settingPrimary", "wait": 300}, {"do": "log", "what": "set-pane"},
+    {"do": "type", "text": "remember", "wait": 300}, {"do": "call", "target": "settings", "fn": "step", "args": [-1], "wait": 600}, {"do": "log", "what": "set-pop"},
+    {"do": "type", "text": "search folders", "wait": 300}, {"do": "call", "target": "settings", "fn": "primary", "wait": 300}, {"do": "log", "what": "set-pane"},
     {"do": "call", "target": "detail", "fn": "removeAt", "args": [0], "wait": 200}, {"do": "log", "what": "set-armed"},
     {"do": "call", "target": "detail", "fn": "removeAt", "args": [0], "wait": 600}, {"do": "log", "what": "set-removed"}, {"do": "shot", "name": "settings-folders"},
     {"do": "call", "target": "detail", "fn": "done"}, {"do": "esc", "wait": 200}, {"do": "esc", "wait": 400}, {"do": "log", "what": "set-back"},
@@ -64,8 +64,8 @@ steps = [
     {"do": "esc", "wait": 200}, {"do": "esc", "wait": 400}, {"do": "log", "what": "timers-back"},
     # Process Monitor: CPU first, Tab to GPU, ↵ twice ends the busy app (the mock only forgets it).
     {"do": "command", "id": "procs", "wait": 2200}, {"do": "log", "what": "procs"}, {"do": "shot", "name": "procs"},
-    {"do": "call", "fn": "cycleProcSort", "args": [1], "wait": 1600}, {"do": "log", "what": "procs-gpu"},
-    {"do": "call", "fn": "cycleProcSort", "args": [-1], "wait": 1600},
+    {"do": "call", "target": "procs", "fn": "cycleSort", "args": [1], "wait": 1600}, {"do": "log", "what": "procs-gpu"},
+    {"do": "call", "target": "procs", "fn": "cycleSort", "args": [-1], "wait": 1600},
     {"do": "enter", "wait": 300}, {"do": "log", "what": "procs-armed"},
     {"do": "enter", "wait": 2000}, {"do": "log", "what": "procs-killed"},
     {"do": "esc", "wait": 400}, {"do": "log", "what": "procs-back"},
@@ -96,13 +96,102 @@ steps = [
     {"do": "command", "id": "menu", "wait": 800}, {"do": "log", "what": "menu-cmd"},
     {"do": "type", "text": "omarchy pkg", "wait": 300}, {"do": "type", "text": "package", "wait": 300}, {"do": "enter", "wait": 600}, {"do": "log", "what": "menu-ran"},
     {"do": "open", "wait": 400}, {"do": "log", "what": "island-state"},
+    # P-D36: a view summoned directly is remembered for that summon only; Super+D lands on search.
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "clipboard"}, "wait": 600},
+    {"do": "down", "wait": 200}, {"do": "log", "what": "direct-clip"},
+    {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-then-super"},
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600},
+    {"do": "close", "wait": 300}, {"do": "open", "payload": {"view": "settings"}, "wait": 600}, {"do": "log", "what": "direct-again"},
+    {"do": "close", "wait": 300}, {"do": "open", "wait": 700}, {"do": "log", "what": "direct-again-super"},
+    # D37 Home: pinned, running and recent on an empty field; pinning from Ctrl+K; moving a pin.
+    {"do": "type", "text": "", "wait": 700}, {"do": "log", "what": "home"}, {"do": "shot", "name": "home"},
+    {"do": "key-enter", "wait": 400}, {"do": "log", "what": "home-enter"},
+    {"do": "open", "wait": 400}, {"do": "type", "text": "slack", "wait": 700}, {"do": "call", "target": "search", "fn": "togglePinned", "args": ["app:Slack", "Slack"], "wait": 400},
+    {"do": "type", "text": "", "wait": 700}, {"do": "log", "what": "home-pinned"},
+    {"do": "down", "wait": 100}, {"do": "down", "wait": 100}, {"do": "call", "target": "search", "fn": "movePinned", "args": [-1], "wait": 600}, {"do": "log", "what": "home-moved"},
+    # 11.5: a short text naming an app caps the files below it; "Show all" lifts the cap.
+    {"do": "type", "text": "sla", "wait": 900}, {"do": "log", "what": "short"},
+    {"do": "call", "target": "search", "fn": "showAllFiles", "wait": 300}, {"do": "log", "what": "short-all"},
+    {"do": "type", "text": "slac", "wait": 900}, {"do": "log", "what": "short-again"},
+    # 11.1 view stack: Save as snippet from the clipboard, Esc returns there, then to the search.
+    {"do": "type", "text": "", "wait": 300}, {"do": "command", "id": "clipboard", "wait": 700},
+    {"do": "call", "fn": "openSnippetEditor", "args": [{"name": "n", "body": "b"}], "wait": 500}, {"do": "log", "what": "nav-edit"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-edit-back"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-clip-back"},
+    # Ctrl+N creates a snippet even when the list is empty (it used to do nothing).
+    {"do": "command", "id": "snippets", "wait": 700}, {"do": "type", "text": "zzzz", "wait": 400}, {"do": "log", "what": "nav-none"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
+    {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
+# 11.4: ↵ typed in the same burst as the text, with the daemon's apps answer 60 ms late (twice: the type step asks twice), still
+# launches the app the answer brings (not whatever was on screen).
+slow = [{"do": "ready"}, {"do": "open"}, {"do": "type", "text": "notes", "wait": 700},
+        {"do": "type", "text": "fire", "wait": 5}, {"do": "key-enter", "wait": 900}, {"do": "log", "what": "slow-enter"}]
+import os
+out += subprocess.run([str(here / "run.sh"), json.dumps(slow), str(here / "out-slow")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_APPS_LATENCY_MS="60")).stdout
+# Phase 12: the demo extension (tests/ext-demo/demo.py) against the mock: a prefix source, a view
+# with chips, previews of each kind, a form, a stream, and the extension going away.
+ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x-connected"},
+       {"do": "type", "text": "tasks", "wait": 800}, {"do": "logext", "what": "x-command"},
+       {"do": "type", "text": "!hi there", "wait": 900}, {"do": "logext", "what": "x-prefix"}, {"do": "shot", "name": "x-prefix"},
+       {"do": "type", "text": "", "wait": 300},
+       {"do": "command", "id": "ext:demo:todos", "wait": 1000}, {"do": "logext", "what": "x-view"}, {"do": "shot", "name": "x-view"},
+       {"do": "call", "target": "ext", "fn": "pickChip", "args": ["done"], "wait": 600}, {"do": "logext", "what": "x-chip-done"},
+       {"do": "call", "target": "ext", "fn": "pickChip", "args": [""], "wait": 500},
+       {"do": "type", "text": "finance", "wait": 1200}, {"do": "logext", "what": "x-filter"}, {"do": "shot", "name": "x-stream"},
+       {"do": "type", "text": "", "wait": 500}, {"do": "logext", "what": "x-all"},
+       {"do": "actions", "wait": 300}, {"do": "logext", "what": "x-actions"},
+       {"do": "enter", "wait": 700}, {"do": "logext", "what": "x-done"},
+       # The form preview: the first row is "New todo".
+       {"do": "type", "text": "new", "wait": 1000}, {"do": "logext", "what": "x-form"}, {"do": "shot", "name": "x-form"},
+       {"do": "call", "target": "extform", "fn": "set", "args": ["text", "Write tests"], "wait": 100},
+       {"do": "call", "target": "extform", "fn": "set", "args": ["due", "tomorrow"], "wait": 100},
+       {"do": "call", "target": "extform", "fn": "send", "wait": 900}, {"do": "logext", "what": "x-saved"},
+       {"do": "type", "text": "", "wait": 500}, {"do": "esc", "wait": 400}, {"do": "logext", "what": "x-back"},
+       # Extensions: listed with their state, ↵ switches one off (the daemon drops it).
+       # Settings → Panel Background changes the surface's opacity, and back.
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "solid"}}], "wait": 500}, {"do": "logext", "what": "x-solid"},
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "clear"}}], "wait": 500}, {"do": "logext", "what": "x-clear"},
+       {"do": "call", "target": "client", "fn": "configSet", "args": [{"ui": {"panel_background": "frosted"}}], "wait": 500}, {"do": "logext", "what": "x-frosted"},
+       {"do": "type", "text": "extens", "wait": 700}, {"do": "enter", "wait": 800}, {"do": "logext", "what": "x-list"},
+       {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
+# 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
+grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
+       {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
+       {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-back"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(grp), str(here / "out-grp")], capture_output=True, text=True).stdout
+# 11.12 mouse: real pointer events through QtTest: click selects, double click runs, outside closes.
+out += subprocess.run([str(here / "run.sh"), "[]", str(here / "out-mouse")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_CLICKS="1")).stdout
 states = {}
 for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
     if m:
         states[m.group(1)] = json.loads(m.group(2))
+# `--golden FILE` records every state the steps logged; `--compare FILE` diffs against a recording
+# (the panel split, PHASE11-PLAN 11.1, must leave every state byte-identical).
+volatile = ("closedAgo", "appsGen", "calcGen", "appsAnswered", "calcAnswered", "drawn", "err", "caps")
+def steady(all_states):
+    # `drawn` lists transient delegates, and a countdown moves between runs: both are checked above.
+    # A config reply carries the request id, which moves whenever the panel asks one more thing.
+    for st in all_states.values():
+        if isinstance(st.get("cfg"), dict):
+            st["cfg"].pop("id", None)
+            st["cfg"].pop("extensions", None)
+            if isinstance(st["cfg"].get("ui"), dict):
+                st["cfg"]["ui"].pop("panel_background", None)
+    clean = lambda v: re.sub(r"\|\d+:\d\d$", "|T", v) if isinstance(v, str) else v
+    return {k: {f: ([clean(x) for x in v] if f == "desk" else v) for f, v in st.items() if f not in volatile} for k, st in all_states.items()}
+if "--golden" in sys.argv:
+    path = pathlib.Path(sys.argv[sys.argv.index("--golden") + 1])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(steady(states), indent=1, sort_keys=True) + "\n")
+    print(f"recorded {len(states)} states in {path}")
+    sys.exit(0)
 noise = [l for l in out.splitlines() if "HARNESS" not in l and not re.search(r"Cannot open: file:///tmp/trowel-mock|undefined member", l)]
 
 checks = [
@@ -113,7 +202,7 @@ checks = [
     ("a kind tab drops the launcher sources", lambda s: s["doc-tab"]["calc"] is None and not any(r.startswith("app:") for r in s["doc-tab"]["rows"])),
     ("clipboard view: pinned first, first item selected", lambda s: s["clip"]["view"] == "clipboard" and s["clip"]["rows"][:2] == ["hdr:pinned", "clip:808"] and s["clip"]["selection"] == "clip:808"),
     ("↓ skips headers", lambda s: s["color"]["selection"] == "clip:810"),
-    ("app actions: open, desktop actions, hide", lambda s: s["app-actions"]["actions"] == ["open", "action:new-window", "action:new-private-window", "hide"]),
+    ("app actions: open, desktop actions, pin, hide", lambda s: s["app-actions"]["actions"] == ["open", "action:new-window", "action:new-private-window", "pin", "hide"]),
     ("clip actions for a color", lambda s: s["clip-actions"]["actions"] == ["paste", "copy", "pin", "delete", "clear", "pause"]),
     ("Images chip: a grid without headers", lambda s: s["images"]["grid"] is True and s["images"]["rows"] == ["clip:808"] and s["images"]["selection"] == "clip:808"),
     ("Links chip filters", lambda s: s["links"]["rows"] == ["clip:811"] and s["links"]["selection"] == "clip:811"),
@@ -129,7 +218,7 @@ checks = [
     ("Esc clears the query first, staying on Code", lambda s: s["code-esc1"]["query"] == "" and s["code-esc1"]["tab"] == "code"),
     ("Esc again returns to All", lambda s: s["code-esc2"]["tab"] == "all" and s["code-esc2"]["codeMode"] is False),
     ("Esc closes; reopening soon is All, not Code", lambda s: s["code-reopen"]["tab"] == "all" and s["code-reopen"]["codeMode"] is False),
-    ("reopened after 90 s: a blank search", lambda s: s["popped"]["view"] == "search" and s["popped"]["query"] == "" and s["popped"]["rows"] == []),
+    ("reopened after 90 s: a blank search (Home)", lambda s: s["popped"]["view"] == "search" and s["popped"]["query"] == "" and s["popped"]["phase"] == "home"),
     ("the summon payload opens the clipboard view", lambda s: s["bar-summon"]["view"] == "clipboard" and s["bar-summon"]["selection"] == "clip:808"),
     ("'settings' finds the Trowel Settings command", lambda s: s["set-cmd"]["selection"] == "cmd:settings"),
     ("Enter on it opens Settings: every section, the shortcut first", lambda s: s["set-open"]["view"] == "settings" and s["set-open"]["selection"] == "set:hotkey" and "hdr:Index & Storage" in s["set-open"]["rows"]),
@@ -171,9 +260,52 @@ checks = [
     ("an action is offered in the main list, never leading", lambda s: "cmd:menu:install.aur" in s["menu-aur"]["rows"]),
     ("Omarchy Menu opens the top", lambda s: s["menu-cmd"]["view"] == "menu" and s["menu-cmd"]["menuNode"] == "root"),
     ("↵ on an action runs it and closes", lambda s: s["menu-ran"]["opened"] is False),
+    ("↵ waits for a late apps answer, then launches it", lambda s: s["slow-enter"]["opened"] is False and s["slow-enter"]["lastOpened"] == "app:firefox"),
+    ("a directly summoned view opens", lambda s: s["direct-clip"]["view"] == "clipboard"),
+    ("Super+D after a direct summon: the main search, blank", lambda s: s["direct-then-super"]["view"] == "search" and s["direct-then-super"]["query"] == "" and s["direct-then-super"]["phase"] == "home"),
+    ("the same direct summon within 90 s: that view again", lambda s: s["direct-again"]["view"] == "settings"),
+    ("…and Super+D still lands on search", lambda s: s["direct-again-super"]["view"] == "search"),
+    ("Home: Pinned, Running, Recent; the first pin selected", lambda s: s["home"]["phase"] == "home" and s["home"]["rows"][:3] == ["hdr:pinned", "app:firefox", "cmd:clipboard"] and "hdr:running" in s["home"]["rows"] and "hdr:recent" in s["home"]["rows"] and s["home"]["selection"] == "app:firefox"),
+    ("Home: Recent leaves out pinned apps", lambda s: s["home"]["rows"].count("app:firefox") == 1),
+    ("Home: ↵ on an empty field launches the first pin", lambda s: s["home-enter"]["lastOpened"] == "app:firefox" and s["home-enter"]["opened"] is False),
+    ("Home: Pin to Home adds it last", lambda s: s["home-pinned"]["rows"][:4] == ["hdr:pinned", "app:firefox", "cmd:clipboard", "app:Slack"]),
+    ("Home: Ctrl+Shift+↑ moves a pin up", lambda s: s["home-moved"]["rows"][:4] == ["hdr:pinned", "app:firefox", "app:Slack", "cmd:clipboard"]),
+    ("short launch text: the app first, 3 files, then Show all", lambda s: s["short"]["rows"][:2] == ["hdr:apps", "app:Slack"] and s["short"]["rows"][-5:] == ["hdr:files", "/tmp/slack-export-1.pdf", "/tmp/slack-export-2.pdf", "/tmp/slack-export-3.pdf", "\u0000more-files"] and s["short"]["selection"] == "app:Slack"),
+    ("Show all lists every file", lambda s: "/tmp/slack-export-5.pdf" in s["short-all"]["rows"] and "\u0000more-files" not in s["short-all"]["rows"]),
+    ("a new text caps again", lambda s: "\u0000more-files" in s["short-again"]["rows"]),
+    ("Save as snippet opens the editor on top of the clipboard", lambda s: s["nav-edit"]["view"] == "snippet-edit"),
+    ("Esc from that editor returns to the clipboard, then the search", lambda s: s["nav-edit-back"]["view"] == "clipboard" and s["nav-clip-back"]["view"] == "search"),
+    ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
+    ("an extension's command is in the main list and its source is known", lambda s: "demo:connected" in s["x-connected"]["exts"] and "cmd:ext:demo:todos" in s["x-command"]["rows"]),
+    ("a prefix makes the field that source's, with only its rows", lambda s: s["x-prefix"]["phase"] == "ext" and s["x-prefix"]["crumb"] == "Echo" and s["x-prefix"]["placeholder"] == "Say something" and s["x-prefix"]["rows"] == ["hdr:x:demo:echo", "x:demo:e1", "x:demo:e2"]),
+    ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),
+    ("a chip filters in the extension", lambda s: s["x-chip-done"]["rows"] == ["xh:Done", "x:demo:t3"] and s["x-chip-done"]["filter"] == "done"),
+    ("typing in the view goes to the extension", lambda s: s["x-filter"]["rows"] == ["xh:Open", "x:demo:t2"]),
+    ("Ctrl+K lists the row's actions", lambda s: s["x-actions"]["actions"] == ["done", "snooze"]),
+    ("↵ runs the first action: the row moves to Done", lambda s: s["x-done"]["status"] == "1 open" and s["x-done"]["rows"] == ["xh:Open", "x:demo:t2", "xh:Done", "x:demo:t1", "x:demo:t3"]),
+    ("a markdown preview arrives for the selection", lambda s: s["x-view"]["preview"] == "markdown"),
+    ("a text preview streams and finishes", lambda s: s["x-filter"]["preview"] == "text" and "Friday." in s["x-filter"]["stream"] and s["x-filter"]["streaming"] is False),
+    ("the first row opens a form", lambda s: s["x-form"]["selection"] == "x:demo:new" and s["x-form"]["preview"] == "form"),
+    ("submitting the form saves: and a toast", lambda s: s["x-saved"]["toast"] == "Saved Write tests"),
+    ("Esc leaves the extension's view", lambda s: s["x-back"]["view"] == "search"),
+    ("Panel Background: solid 0.98, clear 0.80, frosted 0.94", lambda s: (s["x-solid"]["panelAlpha"], s["x-clear"]["panelAlpha"], s["x-frosted"]["panelAlpha"]) == (0.98, 0.8, 0.94)),
+    ("Ctrl+G keeps the process selected under the other grouping, and back", lambda s: s["grp-before"]["title"] == s["grp-after"]["title"] == s["grp-back"]["title"] and s["grp-after"]["selection"] != s["grp-before"]["selection"] and s["grp-back"]["selection"] == s["grp-before"]["selection"] and bool(s["grp-before"]["title"])),
+    ("a click selects the row under the pointer and doesn't run it", lambda s: s["click"]["after"] != s["click"]["before"] and s["click"]["opened"] is True and s["click"]["after"] != ""),
+    ("a double click runs it and closes the panel", lambda s: s["dblclick"]["opened"] is False and s["dblclick"]["lastOpened"] == s["dblclick"]["picked"]),
+    ("a click outside the card closes the panel", lambda s: s["outside"]["opened"] is False),
+    ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
+    ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0
+if "--compare" in sys.argv:
+    want = json.loads(pathlib.Path(sys.argv[sys.argv.index("--compare") + 1]).read_text())
+    have = steady(states)
+    for k in sorted(want):
+        if want.get(k) != have.get(k):
+            failed += 1
+            diff = {f: (want.get(k, {}).get(f), have.get(k, {}).get(f)) for f in set(want.get(k, {})) | set(have.get(k, {})) if want.get(k, {}).get(f) != have.get(k, {}).get(f)}
+            print("GOLDEN DIFF " + k + " " + json.dumps(diff))
 for name, check in checks:
     try:
         ok = check(states)

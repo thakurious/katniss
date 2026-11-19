@@ -19,6 +19,9 @@ struct Args {
     /// Artificial search latency, for superseded/cancel goldens.
     #[arg(long, default_value_t = 0)]
     latency_ms: u64,
+    /// Artificial `apps_query` latency (mock only).
+    #[arg(long, default_value_t = 0)]
+    apps_latency_ms: u64,
     /// Index directory (`index.sqlite`). Default from config.toml.
     #[arg(long)]
     index: Option<PathBuf>,
@@ -40,6 +43,7 @@ fn main() -> ExitCode {
             socket: args.socket,
             fixture: args.fixture,
             latency_ms: args.latency_ms,
+            apps_latency_ms: args.apps_latency_ms,
         };
         if let Err(err) = mock::run(opts) {
             eprintln!("troweld --mock: {err}");

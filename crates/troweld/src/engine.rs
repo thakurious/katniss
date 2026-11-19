@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use trowel_core::{Embedder, FakeEmbedder, FileKind, IndexStore, Prompts, Rules, Searcher};
 use trowel_proto::ops::KNOWN_OPS;
 use trowel_proto::{
-    CalcReply, Config, ErrorBody, ErrorCode, Meaning, Op, PasteMode, Request, SearchMode, Status,
-    MAX_LINE_BYTES, OLDEST_PROTOCOL, PROTOCOL_VERSION,
+    CalcReply, Config, ErrorBody, ErrorCode, HomePin, HomeResult, Meaning, Op, PasteMode, Request,
+    SearchMode, Status, MAX_LINE_BYTES, OLDEST_PROTOCOL, PROTOCOL_VERSION,
 };
 
 use crate::actions;
@@ -47,7 +47,16 @@ use crate::watcher::{FolderWatch, CODE_LONGEST_WAIT, CODE_QUIET, DEBOUNCE};
 const QUEUE_CAP: usize = 256;
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v2: `apps` since L2, `clipboard` since L3; `calc` (D22) has been served since L2c.
-const CAPABILITIES: &[&str] = &["code", "audio", "video", "ocr", "apps", "clipboard", "calc"];
+const CAPABILITIES: &[&str] = &[
+    "code",
+    "audio",
+    "video",
+    "ocr",
+    "apps",
+    "clipboard",
+    "calc",
+    "extensions",
+];
 const SEARCHER_REFRESH: Duration = Duration::from_secs(2);
 
 pub struct EngineOpts {
@@ -105,9 +114,16 @@ struct Engine {
     clip_events: clip::Events,
     /// Captures are ignored until then: the daemon's own `wl-copy` from a `clip_paste`.
     clip_suppress: Mutex<Option<Instant>>,
+    /// Some entry may be waiting to expire (a one-time code, D38); the ticker checks while true.
+    clip_expiring: AtomicBool,
+    /// Entries D38's one-time sweep found, waiting for the Island's Remove / Keep.
+    clip_sensitive_found: Mutex<Vec<i64>>,
     /// Phase 9 (island, processes, system commands, timers, snippets). Set right after the
     /// engine is built, since its host holds a weak reference back.
     desk: std::sync::OnceLock<Arc<crate::desk::Desk>>,
+    /// Phase 12: what connected extensions registered, and the routing between them and panels.
+    ext: crate::ext::Registry,
+    managed: Arc<crate::ext_managed::Supervisor>,
 }
 
 /// The desk's view of the real daemon.
@@ -169,6 +185,15 @@ impl crate::desk::Host for EngineHost {
 
     fn uwsm(&self) -> bool {
         apps::uwsm_available()
+    }
+
+    fn island_button(&self, activity_id: &str, action: &str) -> bool {
+        match self.0.upgrade() {
+            Some(engine) if activity_id == SENSITIVE_ACTIVITY => {
+                engine.clip_sensitive_answer(action)
+            }
+            _ => false,
+        }
     }
 
     fn keylock_state(&self) -> Option<Value> {
@@ -282,6 +307,9 @@ struct Conn {
 }
 
 pub fn run(opts: EngineOpts) -> io::Result<()> {
+    // First thing, while the process is still single-threaded: `take_systemd_listener` edits the
+    // environment, and everything spawned later (apps, helpers) inherits it.
+    let activated = take_systemd_listener();
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
@@ -298,7 +326,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
     let store = IndexStore::open(&index_dir).map_err(io_err)?;
     let searcher = Searcher::new(store, true).map_err(io_err)?;
     let socket = opts.socket.unwrap_or_else(|| dir.join("troweld.sock"));
-    let listener = bind_listener(&socket)?;
+    let listener = bind_listener(&socket, activated)?;
 
     let status = Status {
         vectors_loaded: searcher.vectors_loaded,
@@ -357,8 +385,19 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         clip_subscribers,
         clip_events,
         clip_suppress: Mutex::new(None),
+        clip_expiring: AtomicBool::new(true),
+        clip_sensitive_found: Mutex::new(Vec::new()),
         desk: std::sync::OnceLock::new(),
+        ext: crate::ext::Registry::new(),
+        managed: Arc::new(crate::ext_managed::Supervisor::new(
+            socket.clone(),
+            &crate::ext_managed::BACKOFF,
+        )),
     });
+    engine
+        .ext
+        .set_disabled(engine.config.lock().expect("config").disabled_extensions());
+    start_managed_extensions(&engine);
     let _ = engine.desk.set(crate::desk::Desk::new(Arc::new(EngineHost(
         Arc::downgrade(&engine),
     ))));
@@ -370,6 +409,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
     let sleep_eng = Arc::clone(&engine);
     logind::start(move |going| {
         sleep_eng.sleeping.store(going, Ordering::SeqCst);
+        watchdog_for_sleep(going);
     });
     start_config_watch(&engine);
     if cfg.onboarded {
@@ -436,9 +476,10 @@ fn reject_foreign_uid(stream: &UnixStream) -> io::Result<u32> {
     Ok(cred.pid.max(0) as u32)
 }
 
-/// systemd socket activation (`LISTEN_FDS`) or bind `$XDG_RUNTIME_DIR/trowel/troweld.sock`.
-fn bind_listener(socket: &Path) -> io::Result<UnixListener> {
-    if let Some(listener) = take_systemd_listener() {
+/// The socket systemd activated us with (`activated`), or bind
+/// `$XDG_RUNTIME_DIR/trowel/troweld.sock`.
+fn bind_listener(socket: &Path, activated: Option<UnixListener>) -> io::Result<UnixListener> {
+    if let Some(listener) = activated {
         return Ok(listener);
     }
     if let Some(parent) = socket.parent() {
@@ -457,20 +498,51 @@ fn bind_listener(socket: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// `sd_listen_fds(1)`'s environment variables.
+const LISTEN_VARS: [&str; 4] = [
+    "LISTEN_FDS",
+    "LISTEN_PID",
+    "LISTEN_PIDFDID",
+    "LISTEN_FDNAMES",
+];
+
+/// Claims the socket systemd passed as fd 3. The variables are always removed, claimed or not:
+/// they describe *this* process's descriptors, and a child that inherits them (an app started
+/// through `gtk-launch`, `wl-paste`, the helper) believes it was socket-activated too. T3 Code's
+/// `cloudflared` did exactly that and died on "error inheriting socket fd 3". The fd gets
+/// `FD_CLOEXEC` for the same reason: no child should hold the listening socket open.
 fn take_systemd_listener() -> Option<UnixListener> {
-    let fds: u32 = std::env::var("LISTEN_FDS").ok()?.parse().ok()?;
-    if fds == 0 {
-        return None;
+    let ours = listen_fds_are_ours(
+        std::env::var("LISTEN_FDS").ok().as_deref(),
+        std::env::var("LISTEN_PID").ok().as_deref(),
+        std::process::id(),
+    );
+    for var in LISTEN_VARS {
+        std::env::remove_var(var);
     }
-    if let Ok(pid) = std::env::var("LISTEN_PID") {
-        let pid: u32 = pid.parse().ok()?;
-        if pid != std::process::id() {
-            return None;
-        }
+    if !ours {
+        return None;
     }
     // SD_LISTEN_FDS_START == 3
     let fd = 3i32;
-    unsafe { Some(UnixListener::from_raw_fd(fd)) }
+    // SAFETY: systemd handed us `fd` for this process (`LISTEN_PID` matched); fcntl on it is
+    // harmless, and nothing else owns it.
+    unsafe {
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        Some(UnixListener::from_raw_fd(fd))
+    }
+}
+
+/// Whether `LISTEN_FDS` / `LISTEN_PID` say systemd passed descriptors to process `me`. A missing
+/// `LISTEN_PID` is accepted (hand-rolled launchers); a present one must match.
+fn listen_fds_are_ours(fds: Option<&str>, pid: Option<&str>, me: u32) -> bool {
+    let Some(fds) = fds.and_then(|v| v.parse::<u32>().ok()) else {
+        return false;
+    };
+    if fds == 0 {
+        return false;
+    }
+    pid.is_none_or(|p| p.parse::<u32>().is_ok_and(|p| p == me))
 }
 
 fn sd_notify(msg: &str) {
@@ -551,6 +623,7 @@ fn handle_conn(stream: UnixStream, engine: Arc<Engine>, peer_pid: u32) -> io::Re
     }
     out.close();
     engine.desk().forget(&conn.sink);
+    engine.ext.disconnect(&conn.sink);
     let _ = write_thread.join();
     Ok(())
 }
@@ -811,6 +884,7 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
             if let Some((prev, next)) = applied {
                 reply_ok(conn, id, serde_json::to_value(&next).unwrap_or(json!({})));
                 engine.clip_watch.set_env(clip_env(&next));
+                engine.ext.set_disabled(next.disabled_extensions());
                 // What the helper reads changed: restart it and sync, so a new skip drops its
                 // files and a removed one brings them back.
                 let folders_changed = next.roots != prev.roots
@@ -840,6 +914,7 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
         Op::Doctor => {
             let mut report = doctor::run(Some(&engine.index_dir), Some(&engine.socket));
             report.checks.push(engine.clip_doctor());
+            report.checks.push(engine.ext_doctor());
             report.ok = report.checks.iter().all(|c| c.status != "FAIL");
             reply_ok(conn, id, doctor::json_report(&report));
         }
@@ -980,6 +1055,48 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
                     commands: crate::learn::command_signals(&commands, &learned, &text, now),
                 }),
             );
+        }
+        Op::HomeGet => {
+            let ids = match engine.with_state(|s| s.home_pins()) {
+                Ok(ids) => ids,
+                Err(err) => {
+                    reply_error(conn, Some(id), ErrorCode::Io, err.to_string());
+                    return;
+                }
+            };
+            let launches = engine.app_launches();
+            let apps = engine.apps.read().expect("apps");
+            let pins = ids
+                .into_iter()
+                .filter_map(|item_id| match item_id.strip_prefix("app:") {
+                    // An uninstalled app drops out of the reply and comes back if reinstalled.
+                    Some(app) => apps.row_for(app, &launches).map(|row| HomePin {
+                        item_id: item_id.clone(),
+                        app: Some(row),
+                    }),
+                    None => Some(HomePin { item_id, app: None }),
+                })
+                .collect();
+            reply_ok(conn, id, json!(HomeResult { pins }));
+        }
+        Op::HomePin {
+            item_id,
+            pinned,
+            position,
+        } => {
+            if !(item_id.starts_with("app:") || item_id.starts_with("cmd:")) {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::BadRequest,
+                    "item_id is app:<id> or cmd:<id>",
+                );
+                return;
+            }
+            match engine.with_state(|s| s.set_home_pin(&item_id, pinned, position, unix_now())) {
+                Ok(()) => reply_ok(conn, id, json!({})),
+                Err(err) => reply_error(conn, Some(id), ErrorCode::Io, err.to_string()),
+            }
         }
         Op::CommandRun { command_id, query } => {
             engine.learn(&format!("cmd:{command_id}"), query.as_deref().unwrap_or(""));
@@ -1239,6 +1356,40 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
                 Err(err) => reply_error(conn, Some(id), ErrorCode::Io, err),
             }
         }
+        Op::ExtRestart { ext } => {
+            let off = engine
+                .config
+                .lock()
+                .expect("config")
+                .disabled_extensions()
+                .contains(&ext);
+            if off {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::NotAllowed,
+                    format!("{ext} is turned off"),
+                );
+            } else if engine.managed.restart(&ext) {
+                reply_ok(conn, id, json!({}));
+            } else {
+                reply_error(
+                    conn,
+                    Some(id),
+                    ErrorCode::NotFound,
+                    format!("{ext} is not a managed extension"),
+                );
+            }
+        }
+        Op::EmbedTexts { texts, purpose } => match embed_texts(engine, &texts, purpose) {
+            Ok(body) => reply_ok(conn, id, body),
+            Err((code, message)) => reply_error(conn, Some(id), code, message),
+        },
+        op if op.is_v4() => match engine.ext.handle(op, &conn.sink) {
+            Some(Ok(body)) => reply_ok(conn, id, body),
+            Some(Err((code, message))) => reply_error(conn, Some(id), code, message),
+            None => reply_error(conn, Some(id), ErrorCode::Internal, "unrouted op"),
+        },
         op => match engine.desk().handle(op, conn.sink.clone()) {
             Ok(body) => reply_ok(conn, id, body),
             Err((code, message)) => reply_error(conn, Some(id), code, message),
@@ -1271,13 +1422,28 @@ fn start_clip_gc(engine: &Arc<Engine>) {
         .name("troweld-clip-gc".into())
         .spawn(move || {
             thread::sleep(Duration::from_secs(30));
+            eng.clip_sensitive_sweep();
             loop {
                 eng.clip_sweep();
                 thread::sleep(Duration::from_secs(3600));
             }
         })
         .ok();
+    // One-time codes leave within ~10 s of their deadline (D38).
+    let eng = Arc::clone(engine);
+    thread::Builder::new()
+        .name("troweld-clip-expiry".into())
+        .spawn(move || loop {
+            thread::sleep(Duration::from_secs(10));
+            if eng.clip_expiring.load(Ordering::Relaxed) {
+                eng.clip_expire();
+            }
+        })
+        .ok();
 }
+
+/// The Island activity that asks about sensitive items already in history (D38).
+const SENSITIVE_ACTIVITY: &str = "clip-sensitive";
 
 #[allow(clippy::too_many_arguments)]
 fn start_search(
@@ -1465,6 +1631,80 @@ fn query_vector(engine: &Engine, text: &str, code: bool) -> Option<Vec<f32>> {
         engine.query_cache.insert(key, values.clone());
     }
     vector
+}
+
+/// Starts the extensions in `<config dir>/extensions/*.toml` and lets the registry report them.
+fn start_managed_extensions(engine: &Arc<Engine>) {
+    let dir = engine
+        .config_path
+        .parent()
+        .map(|p| p.join("extensions"))
+        .unwrap_or_default();
+    let (specs, problems) = crate::ext_managed::load_specs(&dir);
+    for problem in problems {
+        eprintln!("troweld: extension {problem}");
+    }
+    let disabled = engine.config.lock().expect("config").disabled_extensions();
+    engine.managed.start(specs, &disabled);
+    let sup = Arc::clone(&engine.managed);
+    engine.ext.set_managed(move || {
+        sup.ids()
+            .into_iter()
+            .filter_map(|id| {
+                let (state, reason) = match sup.state(&id)? {
+                    crate::ext_managed::State::Starting | crate::ext_managed::State::Running => {
+                        ("starting", String::new())
+                    }
+                    crate::ext_managed::State::Waiting(_) => ("restarting", String::new()),
+                    crate::ext_managed::State::Failed(why) => ("failed", why),
+                };
+                Some(crate::ext::ManagedRow { id, state, reason })
+            })
+            .collect()
+    });
+}
+
+/// `embed_texts` (v4): the on-device embedder for an extension, so none loads a second model. The
+/// worker starts on demand (`not_ready` if it can't; the caller retries) and idles out like any
+/// other use of it.
+fn embed_texts(
+    engine: &Engine,
+    texts: &[String],
+    purpose: trowel_proto::EmbedPurpose,
+) -> Result<Value, (ErrorCode, String)> {
+    use base64::Engine as _;
+    if texts.is_empty() || texts.len() > 64 {
+        return Err((ErrorCode::BadRequest, "send 1 to 64 texts".into()));
+    }
+    if texts.iter().any(|t| t.len() > 8 * 1024) {
+        return Err((ErrorCode::BadRequest, "a text is at most 8 KiB".into()));
+    }
+    let prompts: Vec<String> = texts
+        .iter()
+        .map(|t| match purpose {
+            trowel_proto::EmbedPurpose::Query => Prompts::query(t),
+            trowel_proto::EmbedPurpose::Document => Prompts::document(None, t),
+        })
+        .collect();
+    engine.touch();
+    let vectors = if engine.fake {
+        FakeEmbedder::new().embed_texts(&prompts)
+    } else {
+        let mut slot = engine.encoder.lock().expect("encoder");
+        if !start_encoder(engine, &mut slot) {
+            return Err((ErrorCode::NotReady, "the embedder is not ready".into()));
+        }
+        slot.as_mut()
+            .ok_or((ErrorCode::NotReady, "no embedder".into()))?
+            .embed_texts(&prompts)
+    }
+    .map_err(|e| (ErrorCode::Internal, e))?;
+    let dim = vectors.first().map_or(0, Vec::len);
+    let encoded: Vec<String> = vectors
+        .iter()
+        .map(|v| base64::engine::general_purpose::STANDARD.encode(trowel_core::Vectors::half(v)))
+        .collect();
+    Ok(json!({"vectors": encoded, "dim": dim, "model": "embeddinggemma-2"}))
 }
 
 /// `(embed_query, fts_prefix_last)`. Hybrid without document vectors must not
@@ -2015,10 +2255,34 @@ impl Engine {
                 None => {}
             }
         }
-        let Some(entry) = clip::ingest::build(offers, source_app, unix_now(), env.max_bytes)?
+        let Some(mut entry) = clip::ingest::build(offers, source_app, unix_now(), env.max_bytes)?
         else {
             return Ok(None);
         };
+        // D38: card numbers and credentials are never stored; one-time codes leave after 2 min.
+        let protect = self
+            .config
+            .lock()
+            .expect("config")
+            .clipboard
+            .protect_sensitive;
+        if protect {
+            use trowel_core::sensitive::{classify, Class, OTP_TTL_SECONDS};
+            match entry.body.as_deref().and_then(classify) {
+                Some(class @ (Class::Card | Class::Secret)) => {
+                    eprintln!(
+                        "troweld: clipboard skipped a sensitive copy ({})",
+                        class.as_str()
+                    );
+                    return Ok(None);
+                }
+                Some(Class::Otp) => {
+                    entry.expires_at = Some(entry.at + OTP_TTL_SECONDS);
+                    self.clip_expiring.store(true, Ordering::Relaxed);
+                }
+                None => {}
+            }
+        }
         let limits = self.clip_limits();
         let (row, new, removed, blob_dir) = self.with_state(|s| {
             let (row, new) = s.clip_upsert(&entry)?;
@@ -2073,6 +2337,93 @@ impl Engine {
         Ok((imported, skipped))
     }
 
+    /// Removes expired one-time codes; the ticker stops checking once none are left.
+    fn clip_expire(&self) {
+        if !self.state_exists() {
+            self.clip_expiring.store(false, Ordering::Relaxed);
+            return;
+        }
+        let limits = self.clip_limits();
+        match self.with_state(|s| Ok((s.clip_enforce(limits, unix_now())?, s.clip_has_expiring()?)))
+        {
+            Ok((removed, left)) => {
+                self.clip_removed(&removed);
+                self.clip_expiring.store(left, Ordering::Relaxed);
+            }
+            Err(err) => eprintln!("troweld: clipboard expiry: {err}"),
+        }
+    }
+
+    /// Once, after the filter arrives: if history already holds card numbers or credentials, ask
+    /// on the Island whether to remove them. The answer is remembered either way.
+    fn clip_sensitive_sweep(&self) {
+        let protect = self
+            .config
+            .lock()
+            .expect("config")
+            .clipboard
+            .protect_sensitive;
+        if !protect || !self.state_exists() {
+            return;
+        }
+        let found = self.with_state(|s| {
+            if s.meta("clip_sensitive_sweep")?.is_some() {
+                return Ok(Vec::new());
+            }
+            let ids = s.clip_sensitive_ids()?;
+            if ids.is_empty() {
+                s.set_meta("clip_sensitive_sweep", "clean")?;
+            }
+            Ok(ids)
+        });
+        let ids = match found {
+            Ok(ids) if !ids.is_empty() => ids,
+            Ok(_) => return,
+            Err(err) => {
+                eprintln!("troweld: clipboard sensitive sweep: {err}");
+                return;
+            }
+        };
+        let n = ids.len();
+        *self.clip_sensitive_found.lock().expect("sensitive") = ids;
+        let activity = serde_json::from_value(json!({
+            "id": SENSITIVE_ACTIVITY, "icon": "lock",
+            "title": format!("{n} sensitive item{} in clipboard history", if n == 1 { "" } else { "s" }),
+            "subtitle": "Card numbers or keys copied before Trowel filtered them",
+            "priority": 60,
+            "actions": [{"id": "remove", "label": "Remove", "danger": true}, {"id": "keep", "label": "Keep"}],
+        }))
+        .expect("sensitive activity");
+        self.desk().island.post(activity);
+    }
+
+    /// The Island's Remove / Keep (or Dismiss) for [`Self::clip_sensitive_sweep`].
+    fn clip_sensitive_answer(&self, action: &str) -> bool {
+        let ids = std::mem::take(&mut *self.clip_sensitive_found.lock().expect("sensitive"));
+        let answer = match action {
+            "remove" => "removed",
+            "keep" | "dismiss" => "kept",
+            _ => return false,
+        };
+        let result = self.with_state(|s| {
+            let mut removed = Vec::new();
+            if answer == "removed" {
+                for id in &ids {
+                    if s.clip_delete(*id)? {
+                        removed.push(*id);
+                    }
+                }
+            }
+            s.set_meta("clip_sensitive_sweep", answer)?;
+            Ok(removed)
+        });
+        match result {
+            Ok(removed) => self.clip_removed(&removed),
+            Err(err) => eprintln!("troweld: clipboard sensitive sweep: {err}"),
+        }
+        true
+    }
+
     /// Hourly: retention, GC, thumbnail sweep. Never creates `state.sqlite`.
     fn clip_sweep(&self) {
         if !self.state_exists() {
@@ -2117,6 +2468,48 @@ impl Engine {
                 .clone(),
             stats,
         )
+    }
+
+    /// `doctor`'s "Extensions" line: who is connected, and a warning for any that failed.
+    fn ext_doctor(&self) -> doctor::Check {
+        let list = self.ext.list();
+        let rows = list["extensions"].as_array().cloned().unwrap_or_default();
+        let count = |state: &str| rows.iter().filter(|r| r["state"] == state).count();
+        let failed: Vec<String> = rows
+            .iter()
+            .filter(|r| r["state"] == "failed")
+            .map(|r| {
+                format!(
+                    "{} ({})",
+                    r["id"].as_str().unwrap_or("?"),
+                    r["reason"].as_str().unwrap_or("")
+                )
+            })
+            .collect();
+        let detail = format!(
+            "{} connected, {} not running, {} off",
+            count("connected"),
+            count("not_running") + count("starting") + count("restarting"),
+            count("disabled")
+        );
+        if failed.is_empty() {
+            doctor::Check {
+                name: "extensions".into(),
+                status: "OK",
+                detail,
+                fix: None,
+            }
+        } else {
+            doctor::Check {
+                name: "extensions".into(),
+                status: "WARN",
+                detail: format!("{detail}; failed: {}", failed.join(", ")),
+                fix: Some(
+                    "run the extension by hand to see why it exits, then Restart it in Extensions"
+                        .into(),
+                ),
+            }
+        }
     }
 
     fn desk(&self) -> &Arc<crate::desk::Desk> {
@@ -2502,6 +2895,7 @@ impl Engine {
         match config_file::load(&self.config_path) {
             Ok(next) => {
                 self.clip_watch.set_env(clip_env(&next));
+                self.ext.set_disabled(next.disabled_extensions());
                 *self.config.lock().expect("config") = next;
             }
             Err(err) => {
@@ -2665,6 +3059,33 @@ fn spawn_idle_reaper(engine: Arc<Engine>) {
     });
 }
 
+/// systemd counts time spent suspended against `WatchdogSec`, so every resume after more than 30 s
+/// of sleep killed troweld (6 times between 2026-10-17 and 11-07, each in the second the laptop
+/// woke). Before sleep the limit is raised to a year and pinged; after resume it is pinged and put
+/// back. `logind::start` holds a delay lock so the first half runs before the system sleeps.
+fn watchdog_for_sleep(going: bool) {
+    for msg in watchdog_messages(going, std::env::var("WATCHDOG_USEC").ok().as_deref()) {
+        sd_notify(&msg);
+    }
+    if going {
+        // Let the manager read the datagrams before the delay lock goes.
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The notify messages for [`watchdog_for_sleep`]; `usec` is the unit's own `WATCHDOG_USEC`.
+fn watchdog_messages(going: bool, usec: Option<&str>) -> Vec<String> {
+    let Some(usec) = usec.and_then(|u| u.parse::<u64>().ok()).filter(|u| *u > 0) else {
+        return Vec::new();
+    };
+    if going {
+        let year = 365 * 24 * 3600 * 1_000_000u64;
+        vec![format!("WATCHDOG_USEC={year}"), "WATCHDOG=1".into()]
+    } else {
+        vec!["WATCHDOG=1".into(), format!("WATCHDOG_USEC={usec}")]
+    }
+}
+
 fn spawn_watchdog(engine: Arc<Engine>) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
@@ -2740,6 +3161,43 @@ mod tests {
         assert_eq!(search_plan(SearchMode::Hybrid, false, false), (false, true));
         assert_eq!(search_plan(SearchMode::Hybrid, false, true), (true, false));
         assert_eq!(search_plan(SearchMode::Hybrid, true, true), (true, true));
+    }
+
+    #[test]
+    fn listen_fds_are_ours_follows_sd_listen_fds() {
+        assert!(listen_fds_are_ours(Some("1"), Some("42"), 42));
+        assert!(
+            listen_fds_are_ours(Some("2"), None, 42),
+            "no LISTEN_PID: accepted"
+        );
+        assert!(
+            !listen_fds_are_ours(Some("1"), Some("41"), 42),
+            "another process's"
+        );
+        assert!(
+            !listen_fds_are_ours(Some("1"), Some("x"), 42),
+            "unparseable pid"
+        );
+        assert!(!listen_fds_are_ours(Some("0"), Some("42"), 42));
+        assert!(!listen_fds_are_ours(Some("x"), Some("42"), 42));
+        assert!(!listen_fds_are_ours(None, Some("42"), 42));
+    }
+
+    #[test]
+    fn sleep_raises_the_watchdog_and_resume_restores_it() {
+        assert_eq!(
+            watchdog_messages(true, Some("30000000")),
+            ["WATCHDOG_USEC=31536000000000", "WATCHDOG=1"]
+        );
+        assert_eq!(
+            watchdog_messages(false, Some("30000000")),
+            ["WATCHDOG=1", "WATCHDOG_USEC=30000000"]
+        );
+        assert!(
+            watchdog_messages(true, None).is_empty(),
+            "no watchdog: nothing to do"
+        );
+        assert!(watchdog_messages(true, Some("0")).is_empty());
     }
 
     #[test]

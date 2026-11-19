@@ -37,7 +37,7 @@ Column {
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
     text: root.action
-    color: Theme.accent
+    color: Theme.accentText
     font.family: Theme.fontFamily
     font.pixelSize: Theme.captionSize
     font.weight: Font.Medium

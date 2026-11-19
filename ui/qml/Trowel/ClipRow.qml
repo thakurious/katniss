@@ -14,7 +14,11 @@ Rectangle {
   implicitHeight: 46
   implicitWidth: 314
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : "transparent"
+  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
+
+  SelectBar {
+    on: root.selected
+  }
 
   readonly property string kind: (row && row.kind) ? row.kind : "text"
   readonly property string thumb: (row && row.thumb) ? String(row.thumb) : ""
@@ -71,6 +75,8 @@ Rectangle {
       Text {
         width: parent.width
         text: (root.row && root.row.title) ? root.row.title : ""
+        // A right-to-left title stays flush left like its neighbours.
+        horizontalAlignment: Text.AlignLeft
         color: Theme.foreground
         font.family: root.kind === "code" ? Theme.monoFamily : Theme.fontFamily
         font.pixelSize: Theme.rowTitleSize
@@ -85,10 +91,15 @@ Rectangle {
         text: {
           var r = root.row || {}
           var parts = []
+          var left = Math.max(0, Math.round((r.expiresAt || 0) - root.now))
           if (r.kind === "link" && r.domain)
             parts.push(r.domain)
           else if (r.kind === "files" && r.files > 1)
             parts.push(r.files + " files")
+          if (r.expiresAt) {
+            // A one-time code (D38): it leaves history by itself.
+            return "One-time code · expires in " + Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + (left % 60)
+          }
           if (r.sourceApp)
             parts.push(r.sourceApp)
           if (r.lastUsed)
@@ -113,7 +124,9 @@ Rectangle {
   }
 
   MouseArea {
+    id: rowMouse
     anchors.fill: parent
+    hoverEnabled: true
     onClicked: root.clicked()
     onDoubleClicked: root.opened()
   }

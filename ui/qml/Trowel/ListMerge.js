@@ -194,6 +194,7 @@ function clipItem(c) {
     sourceApp: c.source_app || "",
     files: c.files || 0,
     lastUsed: c.last_used || 0,
+    expiresAt: c.expires_at || 0,
     pinned: !!c.pinned,
     raw: c
   }
@@ -300,11 +301,119 @@ function merge(files, apps, query, opts) {
     for (var h = 0; h < hits.length; h++)
       sn.push(snippetItem(hits[h]))
   }
-  return sn.concat(top, rest.slice(0, fold), bottom, rest.slice(fold))
+  // A short text that names an app or command (`fire`, `sl`, `clip`) is a launch: files go below
+  // the launcher sections, at most opts.capFiles of them under one header, with a row that shows the
+  // rest (PHASE11-PLAN 11.5). opts.capFiles 0 = never cap.
+  var cap = opts.capFiles || 0
+  if (cap > 0 && (cmdTop || appTop) && String(query).replace(/^\s+|\s+$/g, "").length <= 4) {
+    var fileRows = []
+    for (var f = 0; f < fold; f++)
+      if (rest[f].rowType === "row")
+        fileRows.push(rest[f])
+    if (fileRows.length <= cap)
+      return sn.concat(top, bottom, opts.ext || [], rest)
+    var capped = [{
+      rowType: "header",
+      rowId: "hdr:files",
+      title: "Files",
+      kind: "files",
+      count: fileRows.length
+    }].concat(fileRows.slice(0, cap))
+    capped.push({
+      rowType: "fold",
+      rowId: MORE_FILES,
+      title: "Show all " + fileRows.length + " files",
+      count: fileRows.length,
+      expanded: false
+    })
+    return sn.concat(top, bottom, opts.ext || [], capped)
+  }
+  return sn.concat(top, opts.ext || [], rest.slice(0, fold), bottom, rest.slice(fold))
 }
 
+// Home: what an empty Super+D shows (D37). pins: home_get's [{item_id, app?}]; apps: apps_query("")
+// in frecency order; signals: its command signals; running: command-like items for running timers
+// (Client builds them, rowId "cmd:running:<id>"); commands: the command list. Pinned items leave
+// Recent, which holds at most `opts.recent` (default 8) apps and run-before commands by frecency.
+function home(pins, apps, signals, running, commands, opts) {
+  opts = opts || {}
+  var max = opts.recent === undefined ? 8 : opts.recent
+  var cmds = commands || COMMANDS
+  var byId = {}
+  for (var c = 0; c < cmds.length; c++)
+    byId[cmds[c].id] = cmds[c]
+  var out = []
+  var pinned = {}
+  var pinRows = []
+  var ps = pins || []
+  for (var i = 0; i < ps.length; i++) {
+    var id = String(ps[i].item_id || "")
+    if (id.indexOf("app:") === 0 && ps[i].app)
+      pinRows.push(appItem(ps[i].app))
+    else if (id.indexOf("cmd:") === 0 && byId[id.slice(4)])
+      pinRows.push(commandItem(byId[id.slice(4)]))
+    else
+      continue
+    pinned[id] = true
+  }
+  var section = function (rowId, title, rows) {
+    if (!rows.length)
+      return
+    out.push({
+      rowType: "header",
+      rowId: rowId,
+      title: title,
+      kind: rowId.slice(4),
+      count: rows.length
+    })
+    for (var r = 0; r < rows.length; r++)
+      out.push(rows[r])
+  }
+  section("hdr:pinned", "Pinned", pinRows)
+  var run = []
+  for (var k = 0; k < (running || []).length; k++) {
+    var item = commandItem(running[k])
+    item.rowId = running[k].rowId
+    run.push(item)
+  }
+  section("hdr:running", "Running", run)
+  var recent = []
+  var as = apps || []
+  for (var a = 0; a < as.length; a++)
+    if (!pinned["app:" + as[a].id])
+      recent.push({
+        item: appItem(as[a]),
+        f: frecency(as[a].learned),
+        order: a
+      })
+  var sigs = signals || {}
+  for (var s in sigs) {
+    // Log Out, Restart and Shut Down never sit one key away on Home.
+    if (!byId[s] || byId[s].confirm || pinned["cmd:" + s] || !(sigs[s] && sigs[s].frecency > 0))
+      continue
+    recent.push({
+      item: commandItem(byId[s]),
+      f: frecency(sigs[s]),
+      order: 1000
+    })
+  }
+  // Apps keep the daemon's order among themselves; a command joins where its frecency puts it.
+  recent.sort(function (x, y) {
+    if (x.order < 1000 && y.order < 1000)
+      return x.order - y.order
+    return y.f - x.f || x.order - y.order
+  })
+  section("hdr:recent", "Recent", recent.slice(0, max).map(function (x) {
+    return x.item
+  }))
+  return out
+}
+
+// The row under capped files that shows them all.
+var MORE_FILES = "\u0000more-files"
+
 // Row types ↑/↓ can land on (headers and the like are skipped).
-var SELECTABLE = ["row", "fold", "app", "clip", "command", "setting", "duration", "timer-new", "timer", "proc", "snippet", "script", "theme", "menu"]
+var SELECTABLE = ["row", "fold", "app", "clip", "command", "setting", "duration", "timer-new", "timer", "proc", "snippet", "script", "theme", "menu", "extrow", "extension"]
 
 // Clipboard view rows: pinned first, as the daemon returns them; a "Pinned" header when any.
 // `headers: false` for the Images grid, whose cells are all thumbnails.

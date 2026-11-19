@@ -1,0 +1,166 @@
+# Writing a Trowel extension (protocol v4)
+
+An extension is any program, running as you, that connects to Trowel's socket and says what it
+adds. Trowel does not know what the rows mean: it draws them, sends the user's typing and keys back,
+and removes everything the moment the connection closes. No SDK is needed; the wire is
+newline-delimited JSON (see `PROTOCOL.md` §1–2 for the envelope).
+
+Trowel itself stays free of AI and of any particular extension. `embed_texts` (below) lets an
+extension reuse the embedder Trowel already loads, so none has to load a second model.
+
+## Connecting
+
+1. Connect to `$TROWEL_SOCKET`, else `$XDG_RUNTIME_DIR/trowel/troweld.sock`.
+2. `{"id":1,"op":"hello","protocol":4,"client":"extension","pid":<pid>}`.
+3. `{"id":2,"op":"ext_register", ...}` (below). Registering again replaces what you registered.
+   `ext_update` replaces only the parts you send.
+4. Stay connected and answer the daemon's events. If you disconnect, your commands, sources and
+   views vanish at once; reconnect and register again.
+
+Every request has a positive integer `id` that you choose; replies echo it. Events from the daemon
+have no `id` and an `event` name. **Name your own request fields carefully**: `id` is the envelope's, so
+the extension's id is called `ext`.
+
+`ext_register` fields: `ext` (`[a-z0-9][a-z0-9.-]{2,63}`), `name`, `version`, `icon`, `commands`,
+`sources`, `views`. A switched-off extension (Extensions → ↵, or `[extensions.<id>] enabled = false` in
+`config.toml`) is answered `not_allowed`.
+
+## What you can add
+
+**Command**: a row in the main list, matched like the built-in commands (name and keywords, ranked by
+what the user runs).
+
+```json
+{"id":"todos","name":"Todos","subtitle":"Action items from meetings","keywords":["tasks"],
+ "icon":"text","opens_view":"todos"}
+```
+`opens_view` opens one of your views; without it, ↵ sends you an `ext_action` with
+`row_id:"cmd:<id>"` and `action_id` = the command's `action` (or its id).
+
+**Source**: answers the main field. With a `prefix` (1–3 characters, no spaces; one owner each) the
+field becomes yours when the text starts with it: the crumb shows your source's name, the placeholder
+is yours, and only your rows are shown. With `"global": true` you get every text of at least 3
+characters and your rows appear under your header between Applications and Files.
+
+```json
+{"id":"echo","name":"Echo","prefix":"!","placeholder":"Say something","deadline_ms":150}
+```
+`deadline_ms` (default 150, at most 1000): answers after it are dropped.
+
+**View**: a full screen, list plus preview.
+
+```json
+{"id":"todos","title":"Todos","placeholder":"Filter todos","layout":"list-preview",
+ "chips":[{"id":"open","label":"Open"},{"id":"done","label":"Done"}],
+ "empty":{"title":"Nothing to do","subtitle":"Action items land here"}}
+```
+
+## Events from the daemon
+
+| Event | Payload | Answer |
+|---|---|---|
+| `ext_query` | `request_id, source_id, text, deadline_ms` | one or more `ext_rows` with that `request_id`; the last has `"done":true`. Later answers add rows. |
+| `ext_cancel` | `request_id` | a newer keystroke replaced it; stop work |
+| `ext_view_open` | `view_session, view_id, params` | push `ext_view_rows` |
+| `ext_view_query` | `view_session, text, filter` | push `ext_view_rows` (replaces the list) |
+| `ext_view_close` | `view_session` | forget the session |
+| `ext_preview_request` | `request_id, row_id, view_session?` | `ext_preview` (debounced 60 ms) |
+| `ext_action` | `row_id, action_id, view_session?, form?` | do it; push new rows if the list changed |
+
+## Ops you send
+
+| Op | Fields |
+|---|---|
+| `ext_rows` | `request_id, rows, done` |
+| `ext_view_rows` | `view_session, rows, status?` (replaces the list; `status` is the footer text) |
+| `ext_preview` | `request_id, preview` |
+| `ext_text` | `stream_id, delta?` or `replace?`, `done?`, `error?` |
+| `ext_toast` | `text, ttl_ms?` |
+| `embed_texts` | `texts` (1–64, each ≤ 8 KiB), `purpose` `"document"` or `"query"` |
+
+### Rows
+
+```json
+{"id":"t812","title":"Send revised mapping to Ronan","subtitle":"from Weekly sync · due Fri",
+ "icon":"text","accessory":{"text":"Fri","tone":"warn"},"group":"Today",
+ "actions":[{"id":"done","label":"Mark done","keys":"enter"},
+            {"id":"open-source","label":"Open meeting note","keys":"ctrl+enter"},
+            {"id":"snooze","label":"Snooze to tomorrow"}]}
+```
+`id` and `title` are required. `icon` is one of Trowel's glyphs (`doc text folder image link timer
+snippet terminal lock app code video audio pdf files clipboard pin settings keyboard process palette
+power`); anything else draws as a document. `group` puts a header before the first row of each
+consecutive group. `tone` is `ok`, `warn` or `muted`. Up to 200 rows per answer, 12 actions per row.
+`keys` is one of `enter`, `ctrl+enter`, `shift+enter`, `ctrl+delete`, `ctrl+e`, `ctrl+n`, `ctrl+d`,
+`space` (space only in a view, and only while the field is empty); anything else is dropped. ↵ runs the
+action named `enter`, else the first; Ctrl+K lists them all.
+
+### Previews
+
+```json
+{"type":"markdown","markdown":"## Title\n\nText","footer":"Weekly sync · 14 Nov"}     // ≤ 64 KiB
+{"type":"text","stream_id":"s-91","initial":"Thinking…"}                             // fed by ext_text
+{"type":"form","fields":[{"id":"text","label":"Todo","kind":"text","required":true},
+   {"id":"due","label":"Due","kind":"date"},{"id":"note","label":"Note","kind":"multiline"},
+   {"id":"project","label":"Project","kind":"choice","value":"a",
+    "options":[{"id":"a","label":"Almanac"},{"id":"b","label":"Trowel"}]}],
+ "submit":{"id":"save","label":"Save"}}
+{"type":"image","file":"/abs/path.png"}
+```
+A `text` preview is a streamed answer: append `ext_text` deltas (or `replace` the whole text); `done`
+removes the caret; `error` shows the message with a Retry link that sends you
+`ext_action {action_id:"retry"}`. A form's date field takes `fri`, `tomorrow`, `+3d` or `2026-11-21`
+and you receive it as `YYYY-MM-DD`; Ctrl+↵ submits and you get `ext_action` with
+`action_id` = the submit's id and `form` = `{field: value}`.
+
+### Embeddings
+
+`embed_texts` returns `{"vectors":[base64 …],"dim":768,"model":"embeddinggemma-2"}`: little-endian
+fp16, one per text, using Trowel's own task prefixes (`document` or `query`). It answers `not_ready`
+while the worker is down: retry after a second. The worker starts on demand and unloads when idle
+like for any other use, so keep batches to 64 texts.
+
+## Managed extensions
+
+Put `~/.config/trowel/extensions/<id>.toml` beside `config.toml`:
+
+```toml
+exec = ["almanac", "trowel-ext"]
+autostart = true
+```
+Trowel starts it with `TROWEL_SOCKET` and `TROWEL_EXTENSION` (the file's stem) set, restarts it when
+it exits (after 1 s, 5 s, 30 s), then gives up: Extensions shows it as **Failed** with the reason,
+and Ctrl+K → Restart tries again. `trowel doctor` has an `extensions` line.
+
+## Example (Python, stdlib only)
+
+`tests/ext-demo/demo.py` is the full demo; this is the smallest useful one.
+
+```python
+import json, os, socket
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ.get("TROWEL_SOCKET") or os.environ["XDG_RUNTIME_DIR"] + "/trowel/troweld.sock")
+n = 0
+def send(**o):
+    global n; n += 1; o["id"] = n; s.sendall((json.dumps(o) + "\n").encode())
+send(op="hello", protocol=4, client="extension", pid=os.getpid())
+send(op="ext_register", ext="hello-demo", name="Hello", version="1",
+     sources=[{"id": "hi", "name": "Hello", "prefix": ">", "placeholder": "Say hi"}])
+for line in s.makefile():
+    m = json.loads(line)
+    if m.get("event") == "ext_query":
+        send(op="ext_rows", request_id=m["request_id"], done=True,
+             rows=[{"id": "greeting", "title": "Hello, " + (m["text"] or "world")}])
+```
+
+Type `> Ana` in Trowel and a row "Hello, Ana" appears under **Hello**.
+
+## Limits and guarantees
+
+- Same user only: the daemon refuses another uid.
+- Replies to your requests carry `ok:false` with a `code` (`bad_request`, `not_found`, `not_allowed`,
+  `busy` for a prefix someone else owns, `not_ready`).
+- A row or preview that breaks the rules is refused as a whole (`bad_request`); nothing partial is drawn.
+- Rows only go to the panel that asked; sessions end when that panel closes.
+- Nothing here can reach the user's files or run commands: an extension's code runs in its own
+  process, with your permissions, as any program you start.

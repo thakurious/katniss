@@ -15,6 +15,7 @@ pub mod prompts;
 pub mod rules;
 pub mod search_text;
 pub mod searcher;
+pub mod sensitive;
 pub mod vectors;
 
 pub use crawler::{CrawlReport, Crawler};

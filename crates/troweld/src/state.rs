@@ -20,7 +20,7 @@ pub const STATE_FILE: &str = "state.sqlite";
 /// recency order (`last_used` is whole seconds, so copies within a second would tie; L3).
 /// 4: `learned`, Raycast-style frecency and search terms for apps and commands (D19 amended).
 /// 5: `timers` and `snippets` (+ `snippets_fts`), Phase 9 (PHASE9-PLAN §3).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 pub struct StateDb {
     pub(crate) db: Database,
@@ -140,7 +140,8 @@ impl StateDb {
                 last_used INTEGER NOT NULL,
                 uses INTEGER NOT NULL DEFAULT 1,
                 pinned INTEGER NOT NULL DEFAULT 0,
-                seq INTEGER NOT NULL DEFAULT 0);
+                seq INTEGER NOT NULL DEFAULT 0,
+                expires_at INTEGER);
             CREATE VIRTUAL TABLE IF NOT EXISTS clip_fts USING fts5(
                 preview, body, content = 'clip_entries', content_rowid = 'id',
                 tokenize = '{tokenizer}');
@@ -161,6 +162,13 @@ impl StateDb {
                 anchor REAL NOT NULL,
                 opened_at INTEGER NOT NULL,
                 terms TEXT NOT NULL DEFAULT '[]');
+            CREATE TABLE IF NOT EXISTS meta(
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS home_pins(
+                item_id TEXT PRIMARY KEY,
+                position INTEGER NOT NULL,
+                pinned_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS calc_history(
                 id INTEGER PRIMARY KEY,
                 expr TEXT NOT NULL,
@@ -216,6 +224,20 @@ impl StateDb {
         if version < 4 {
             self.seed_learned()?;
         }
+        let mut has_expiry = false;
+        self.db.query(
+            "SELECT 1 FROM pragma_table_info('clip_entries') WHERE name = 'expires_at'",
+            &[],
+            |_| {
+                has_expiry = true;
+                Ok(())
+            },
+        )?;
+        let add_expiry = if has_expiry {
+            ""
+        } else {
+            "ALTER TABLE clip_entries ADD COLUMN expires_at INTEGER;"
+        };
         let add_seq = if has_seq {
             ""
         } else {
@@ -225,11 +247,81 @@ impl StateDb {
         self.db.execute(&format!(
             "BEGIN;
             {add_seq}
+            {add_expiry}
             DROP INDEX IF EXISTS clip_entries_order;
             CREATE INDEX IF NOT EXISTS clip_entries_recent ON clip_entries(pinned DESC, seq DESC);
             PRAGMA user_version = {SCHEMA_VERSION};
             COMMIT;"
         ))
+    }
+
+    /// A small key/value store for one-off facts (the sensitive-items sweep was answered).
+    pub fn meta(&self, key: &str) -> Result<Option<String>, DbError> {
+        let mut out = None;
+        self.db.query(
+            "SELECT value FROM meta WHERE key = ?1",
+            &[SqlValue::Text(key.into())],
+            |row| {
+                out = row.text(0);
+                Ok(())
+            },
+        )?;
+        Ok(out)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<(), DbError> {
+        self.db.run(
+            "INSERT INTO meta(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            &[SqlValue::Text(key.into()), SqlValue::Text(value.into())],
+        )
+    }
+
+    /// Home's pinned items (D37), in order.
+    pub fn home_pins(&self) -> Result<Vec<String>, DbError> {
+        let mut out = Vec::new();
+        self.db.query(
+            "SELECT item_id FROM home_pins ORDER BY position, pinned_at",
+            &[],
+            |row| {
+                out.extend(row.text(0));
+                Ok(())
+            },
+        )?;
+        Ok(out)
+    }
+
+    /// Pins `item` at `position` (clamped; `None` = last) or unpins it. Positions stay 0..n.
+    pub fn set_home_pin(
+        &self,
+        item: &str,
+        pinned: bool,
+        position: Option<u32>,
+        at: i64,
+    ) -> Result<(), DbError> {
+        self.db.transaction(|| {
+            let mut order: Vec<String> = self
+                .home_pins()?
+                .into_iter()
+                .filter(|i| i != item)
+                .collect();
+            if pinned {
+                let at_index = position.map_or(order.len(), |p| (p as usize).min(order.len()));
+                order.insert(at_index, item.to_string());
+            }
+            self.db.run("DELETE FROM home_pins", &[])?;
+            for (i, id) in order.iter().enumerate() {
+                self.db.run(
+                    "INSERT INTO home_pins(item_id, position, pinned_at) VALUES (?1, ?2, ?3)",
+                    &[
+                        SqlValue::Text(id.clone()),
+                        SqlValue::Int(i as i64),
+                        SqlValue::Int(at),
+                    ],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Counts a launch (`app_launch`). `score` stays Σ 0.5^(age/14 d) over every launch: the old
@@ -543,6 +635,22 @@ mod tests {
     }
 
     #[test]
+    fn home_pins_keep_order_and_move() {
+        let state = StateDb::open(temp()).unwrap();
+        state.set_home_pin("app:a", true, None, 1).unwrap();
+        state.set_home_pin("cmd:clipboard", true, None, 2).unwrap();
+        state.set_home_pin("app:b", true, Some(0), 3).unwrap();
+        assert_eq!(
+            state.home_pins().unwrap(),
+            ["app:b", "app:a", "cmd:clipboard"]
+        );
+        // Pinning again moves it; unpinning closes the gap; positions past the end clamp.
+        state.set_home_pin("app:b", true, Some(99), 4).unwrap();
+        state.set_home_pin("app:a", false, None, 5).unwrap();
+        assert_eq!(state.home_pins().unwrap(), ["cmd:clipboard", "app:b"]);
+    }
+
+    #[test]
     fn v4_files_get_timers_and_snippets_and_keep_their_rows() {
         let dir = temp();
         let state = StateDb::open(&dir).unwrap();
@@ -556,7 +664,7 @@ mod tests {
             .unwrap();
         drop(state);
         let state = StateDb::open(&dir).unwrap();
-        assert_eq!(state.db.user_version().unwrap(), 5);
+        assert_eq!(state.db.user_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(state.calc_history(10).unwrap().len(), 1);
         state
             .db

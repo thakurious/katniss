@@ -147,6 +147,17 @@ function timerLeft(t, now) {
 }
 
 // The view's rows: what the query would start (or the presets), then the timers there are.
+// "Ends at 09:00 tomorrow": when a timer typed as a clock time lands (the daemon rolls a time that
+// has passed today over to tomorrow, and the row says so).
+function endsAt(now, seconds) {
+  var end = new Date((now + seconds) * 1000)
+  var today = new Date(now * 1000)
+  var two = function (n) {
+    return (n < 10 ? "0" : "") + n
+  }
+  return "Ends at " + two(end.getHours()) + ":" + two(end.getMinutes()) + (end.getDate() !== today.getDate() ? " tomorrow" : "")
+}
+
 function timerRows(query, spec, timers, now) {
   var out = []
   var q = String(query || "").replace(/^\s+|\s+$/g, "")
@@ -156,7 +167,7 @@ function timerRows(query, spec, timers, now) {
         rowType: "timer-new",
         rowId: "tnew:typed",
         title: "Start " + clock(spec.seconds) + (spec.label ? " · " + spec.label : ""),
-        subtitle: spec.at ? "Ends at the time you typed" : duration(spec.seconds),
+        subtitle: spec.at ? endsAt(now, spec.seconds) : duration(spec.seconds),
         seconds: spec.seconds,
         label: spec.label || "",
         accessory: "Typed"

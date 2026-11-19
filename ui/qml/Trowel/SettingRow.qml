@@ -14,6 +14,10 @@ Rectangle {
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
   color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
 
+  SelectBar {
+    on: root.selected
+  }
+
   Rectangle {
     id: tile
     anchors.left: parent.left
@@ -26,7 +30,7 @@ Rectangle {
     Text {
       anchors.centerIn: parent
       text: root.entry ? root.entry.glyph : ""
-      color: root.selected ? Theme.accent : Theme.secondary
+      color: root.selected ? Theme.accentText : Theme.secondary
       font.family: Theme.monoFamily
       font.pixelSize: 13
     }
@@ -55,7 +59,7 @@ Rectangle {
     horizontalAlignment: Text.AlignRight
     text: root.accessory
     elide: Text.ElideLeft
-    color: root.accessory === "On" ? Theme.accent : Theme.secondary
+    color: root.accessory === "On" ? Theme.accentText : Theme.secondary
     font.family: Theme.fontFamily
     font.pixelSize: Theme.captionSize
   }

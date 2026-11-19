@@ -11,7 +11,11 @@ Rectangle {
   implicitHeight: 46
   implicitWidth: 314
   radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : "transparent"
+  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
+
+  SelectBar {
+    on: root.selected
+  }
   opacity: row && row.weak ? 0.85 : 1
 
   Row {
@@ -66,6 +70,7 @@ Rectangle {
         Text {
           width: Math.min(implicitWidth, parent.width - (place.visible ? place.implicitWidth + 6 : 0))
           text: (root.row && (root.row.title || root.row.name)) ? (root.row.title || root.row.name) : ""
+          horizontalAlignment: Text.AlignLeft
           color: Theme.foreground
           font.family: Theme.fontFamily
           font.pixelSize: Theme.rowTitleSize
@@ -97,7 +102,9 @@ Rectangle {
   }
 
   MouseArea {
+    id: rowMouse
     anchors.fill: parent
+    hoverEnabled: true
     onClicked: root.clicked()
     onDoubleClicked: root.opened()
   }

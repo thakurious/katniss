@@ -29,6 +29,26 @@ pub struct Config {
     /// `[clipboard]` (Phase 8 L3). Absent in older files, so it defaults.
     #[serde(default)]
     pub clipboard: ClipboardConfig,
+    /// `[extensions.<id>]` (Phase 12): per-extension switches. An extension not listed is on.
+    #[serde(default)]
+    pub extensions: std::collections::BTreeMap<String, ExtensionConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExtensionConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Config {
+    /// The extensions switched off, for `Registry::set_disabled`.
+    pub fn disabled_extensions(&self) -> std::collections::HashSet<String> {
+        self.extensions
+            .iter()
+            .filter(|(_, e)| !e.enabled)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,6 +58,14 @@ pub struct UiConfig {
     /// (Raycast's "pop to root"; 0 = always blank). Absent in older files, so it defaults.
     #[serde(default = "default_pop_to_root_seconds")]
     pub pop_to_root_seconds: u32,
+    /// The panel's surface: "solid" (0.98), "frosted" (0.94, the default) or "clear" (0.80).
+    /// Absent in older files, so it defaults; an unknown value reads as frosted.
+    #[serde(default = "default_panel_background")]
+    pub panel_background: String,
+}
+
+fn default_panel_background() -> String {
+    "frosted".into()
 }
 
 fn default_pop_to_root_seconds() -> u32 {
@@ -65,6 +93,8 @@ pub struct ClipboardConfig {
     pub max_entry_mb: u64,
     /// Hyprland window classes never captured (case-insensitive).
     pub excluded_apps: Vec<String>,
+    /// Skip card numbers and credentials; keep one-time codes only briefly (D38).
+    pub protect_sensitive: bool,
 }
 
 impl Default for ClipboardConfig {
@@ -82,6 +112,7 @@ impl Default for ClipboardConfig {
                 "keepassxc".into(),
                 "org.keepassxc.keepassxc".into(),
             ],
+            protect_sensitive: true,
         }
     }
 }
@@ -112,8 +143,10 @@ impl Default for Config {
             ui: UiConfig {
                 reduce_motion: false,
                 pop_to_root_seconds: default_pop_to_root_seconds(),
+                panel_background: default_panel_background(),
             },
             clipboard: ClipboardConfig::default(),
+            extensions: Default::default(),
         }
     }
 }

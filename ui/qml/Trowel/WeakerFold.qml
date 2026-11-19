@@ -6,6 +6,8 @@ Rectangle {
   property int count: 0
   property bool expanded: false
   property bool selected: false
+  // Set for other folds ("Show all 12 files"); empty shows the weaker-matches wording.
+  property string label: ""
   signal toggled
   implicitHeight: 26
   implicitWidth: 300
@@ -35,7 +37,7 @@ Rectangle {
 
     Text {
       anchors.verticalCenter: parent.verticalCenter
-      text: root.expanded ? "Weaker matches" : (root.count + " weaker " + (root.count === 1 ? "match" : "matches"))
+      text: root.label.length ? root.label : (root.expanded ? "Weaker matches" : (root.count + " weaker " + (root.count === 1 ? "match" : "matches")))
       color: Theme.secondary
       font.family: Theme.fontFamily
       font.pixelSize: Math.round(Theme.fontBase * 0.96)

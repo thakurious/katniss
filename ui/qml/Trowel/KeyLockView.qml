@@ -1,0 +1,100 @@
+import QtQuick
+import Quickshell.Io
+import Quickshell
+import "KeyLockModel.js" as KeyLockModel
+
+// Lock Keyboard: pick how long in the list (or type it), ↵ locks and the panel closes.
+ViewBase {
+  id: view
+  viewId: "keylock"
+  crumb: "Lock Keyboard"
+  placeholder: "How long? Pick one, or type 45 or 3m"
+  emptyTitle: "Type a duration, like 45 or 3m"
+  emptyDetail: "Up to 30 minutes."
+  statusText: "Locks every keyboard; the mouse keeps working"
+  footerKeys: [["↵", "Lock"], ["esc", view.panel.backKey[1]]]
+  model: lockRows
+  listView: lockList
+
+  ListModel {
+    id: lockRows
+  }
+
+  function enter(params) {
+    view.sync()
+  }
+
+  function queryEdited() {
+    view.sync()
+  }
+
+  function sync() {
+    var rows = KeyLockModel.rows(view.query.text)
+    lockRows.clear()
+    for (var i = 0; i < rows.length; i++)
+      lockRows.append(rows[i])
+    // A typed duration is what the user meant: select it even after moving.
+    if (rows.length && rows[0].custom)
+      view.panel.navigated = false
+    view.panel.settle()
+  }
+
+  function pick() {
+    view.panel.selectedRow = null
+    for (var k = 0; k < lockRows.count; k++)
+      if (lockRows.get(k).rowId === view.panel.selection)
+        view.panel.selectedRow = {
+          "rowType": "duration",
+          "rowId": view.panel.selection,
+          "seconds": lockRows.get(k).seconds
+        }
+  }
+
+  function primary() {
+    if (view.panel.selectedType !== "duration")
+      return
+    view.panel.dismiss()
+    lockProc.command = ["trowel", "keyboard", "lock", String(view.panel.selectedRow.seconds)]
+    lockProc.running = true
+  }
+
+  Process {
+    id: lockProc
+    stderr: StdioCollector {
+      id: lockErr
+    }
+    onExited: function (code) {
+      if (code !== 0)
+        Quickshell.execDetached(["notify-send", "-a", "Trowel", "Couldn't lock the keyboard", String(lockErr.text || "").trim()])
+    }
+  }
+
+  listData: [
+    SelectList {
+      id: lockList
+      anchors.fill: parent
+      panel: view.panel
+      model: lockRows
+      delegate: SettingRow {
+        id: lockCell
+        required property string rowId
+        required property string title
+        required property bool custom
+        width: lockList.width
+        entry: ({
+            "glyph": "",
+            "title": lockCell.title
+          })
+        accessory: lockCell.custom ? "Typed" : ""
+        selected: view.panel.selection === lockCell.rowId
+        onClicked: view.panel.choose(lockCell.rowId, true)
+        onOpened: view.panel.openSelected()
+      }
+    }
+  ]
+
+  KeyLockPane {
+    anchors.fill: parent
+    row: view.panel.selectedType === "duration" ? view.panel.selectedRow : null
+  }
+}

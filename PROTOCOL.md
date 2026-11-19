@@ -1,4 +1,4 @@
-# `troweld` socket protocol (v3)
+# `troweld` socket protocol (v4)
 
 The contract between the daemon and every UI surface (Omarchy panel plugin, `trowel-app`, bar widget,
 `trowel` CLI, test clients). **Freeze it at the end of Phase 1** so UI work can proceed against a mock
@@ -149,7 +149,10 @@ request `id` (the op's params are flattened into the envelope).
 | `app_launch` | `{app_id, action?, query?}` | `{}`. Runs `uwsm-app -- gtk-launch <id>.desktop` (actions: their `Exec`, split like Quickshell), records a launch, and learns `query` (what was typed when the app was picked) as a search term. `not_found` for an unknown app or action, `io` when the launcher can't start. |
 | `command_run` | `{command_id, query?}` | `{}`. A built-in command ran from the search: learned like an app launch (`cmd:<id>`). Any id is accepted. |
 | `app_hide` | `{app_id, hidden}` | `{}`. Writes `~/.config/trowel/launcher.hides`. |
+| `home_get` | `{}` | `{pins:[{item_id, app?:AppRow}]}`: Home's pinned items in order (D37). `item_id` is `app:<desktop id>` or `cmd:<command id>`; an app item carries its row, and a pinned app that isn't installed (or is hidden) is left out until it's back. Added 2026-11-18 (additive, D34 rule). |
+| `home_pin` | `{item_id, pinned, position?}` | `{}`. Pins at `position` (clamped, default last) or unpins; pinning a pinned item moves it. `bad_request` for other id shapes. Stored in `state.sqlite` `home_pins` (schema v6). |
 | `clip_query` | `{text="", kinds?:[ClipKind], limit=50, offset=0, gen}` | `{gen, rows:[ClipRow], total}`, pinned first, then most recently copied or pasted. `text`: every word must match, as a case-insensitive substring of the preview or the first 2 KiB of the content (`creation` finds `AccountCreation`, `#F2A`, `://`), or as a word prefix anywhere (FTS, the index's tokenizer). An unknown kind is `bad_request`. `limit` ≤ 500. |
+| *(ClipRow)* | — | Gains `expires_at` (Unix seconds) on one-time codes (D38); absent otherwise. `config.clipboard.protect_sensitive` (default true) turns the filter on. |
 | `clip_get` | `{clip_id}` | `{row, text?, html?, files?:[path], image?:{file,w,h}, truncated?}`. Text and HTML are capped at 256 KiB. `not_found` for an unknown id. |
 | `clip_paste` | `{clip_id, mode="paste"\|"copy"\|"plain"}` | `{}`. The UI hides the panel first (D21). Restores the stored type: text as `text/plain`, HTML as `text/html` (`plain`: its text), an image with its MIME, files as one `text/uri-list` (`plain`: the paths as text). `paste`/`plain` then send Shift+Insert after 150 ms. Moves the entry to the top. `not_found` for an unknown id or when the image or every file is gone, `io` when `wl-copy` fails. The daemon ignores captures for 1 s after it, so its own copy is not stored again. |
 | `clip_pin` | `{clip_id, pinned}` | `{}`, or `not_found`. |
@@ -223,6 +226,35 @@ wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, 
 
 Topic for `subscribe`: `island` (snapshot on subscribe, then the whole list on every change).
 Golden transcript: `tests/proto/v3-desk.jsonl`.
+
+### Extensions (v4, Phase 12, D39; the contract for authors is `EXTENSIONS.md`)
+
+An extension is a connection that says `hello` with `client:"extension"` and registers. `capabilities`
+gains `extensions`; a v2 or v3 `hello` is still accepted. The extension's own id is `ext` (a bare `id`
+would collide with the envelope). The daemon routes and never interprets rows.
+
+| Op | From | Notes |
+|---|---|---|
+| `ext_register` `{ext, name, version?, icon?, commands?, sources?, views?}` | extension | `ext` matches `[a-z0-9][a-z0-9.-]{2,63}`; a prefix has one owner (`busy`); a switched-off extension gets `not_allowed` |
+| `ext_update` `{commands?, sources?, views?}` | extension | partial replace |
+| `ext_rows` `{request_id, rows, done}` | extension | answer to `ext_query`; dropped after the source's `deadline_ms` or when superseded (`{dropped:true}`) |
+| `ext_view_rows` `{view_session, rows, status?}` | extension | replaces a view's list |
+| `ext_preview` `{request_id, preview}` | extension | `markdown`, `text` (streamed), `form`, `image` |
+| `ext_text` `{stream_id, delta?, replace?, done?, error?}` | extension | broadcast to panels |
+| `ext_toast` `{text, ttl_ms?}` | extension | shown if the panel is open |
+| `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
+| `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
+| `ext_query_main` `{text, gen}` | panel | fans out to the matching sources; reply `{gen, matched:[{ext,source}]}`; answers arrive as `ext_rows` events |
+| `ext_view_open` `{ext, view_id, params?}` | panel | `{view_session, view}` |
+| `ext_view_query` `{view_session, text, filter?}` · `ext_view_close` `{view_session}` | panel | |
+| `ext_select` `{ext, row_id, view_session?}` | panel | asks for a preview; `{request_id}` |
+| `ext_run` `{ext, row_id, action_id, view_session?, form?}` | panel | forwarded as `ext_action` |
+| `ext_restart` `{ext}` | panel | managed extensions only |
+
+Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_query`, `ext_view_close`,
+`ext_preview_request`, `ext_action`. Events to a panel: `ext_changed`, `ext_rows` (with `gen`, `ext`,
+`source`), `ext_view_rows`, `ext_view_closed`, `ext_preview`, `ext_text`, `ext_toast`. Config adds
+`[extensions.<id>] enabled`.
 
 ### `status` event
 
