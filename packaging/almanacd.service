@@ -1,0 +1,16 @@
+[Unit]
+Description=Almanac daemon
+Documentation=file://%h/Projects/almanac/docs/PLAN.md
+Requires=almanacd.socket
+After=almanacd.socket
+
+[Service]
+Type=notify
+ExecStart=%h/.local/bin/almanacd
+Restart=on-failure
+# almanacd must send WATCHDOG=1 at least every 30 s (A1.3); do not install this unit before it does.
+WatchdogSec=60
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

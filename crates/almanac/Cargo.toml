@@ -1,0 +1,13 @@
+[package]
+name = "almanac"
+description = "The Almanac CLI (also hosts the mcp and transcribe subcommands)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+almanac-core = { path = "../almanac-core" }
+
+[lints]
+workspace = true

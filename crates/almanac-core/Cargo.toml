@@ -1,0 +1,10 @@
+[package]
+name = "almanac-core"
+description = "Config, database and migrations, models, redaction, project resolution and day logic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
