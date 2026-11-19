@@ -47,6 +47,8 @@ use crate::watcher::{FolderWatch, CODE_LONGEST_WAIT, CODE_QUIET, DEBOUNCE};
 const QUEUE_CAP: usize = 256;
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v2: `apps` since L2, `clipboard` since L3; `calc` (D22) has been served since L2c.
+/// How long after a wake from suspend the catch-up sync of the folders waits.
+const WAKE_SYNC_DELAY: Duration = Duration::from_secs(30);
 const CAPABILITIES: &[&str] = &[
     "code",
     "audio",
@@ -2887,7 +2889,15 @@ impl Engine {
     fn leave_sleep(self: &Arc<Self>) {
         if self.onboarded() {
             start_watch(self);
-            self.request_sync();
+            // The whole machine is waking at once (network, shell, GPU): the catch-up scan of the
+            // folders waits half a minute instead of adding a CPU-bound walk to that moment.
+            let eng = Arc::clone(self);
+            thread::spawn(move || {
+                thread::sleep(WAKE_SYNC_DELAY);
+                if !eng.sleeping.load(Ordering::SeqCst) {
+                    eng.request_sync();
+                }
+            });
         }
     }
 
