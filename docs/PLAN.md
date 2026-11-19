@@ -78,10 +78,11 @@ Phases A0–A4 don't need Trowel 12 (they use a mock for `embed_texts` and run w
 | Obsidian vault | `~/Documents/Obsidian Vault` (no community plugins; has `Daybook/2026/*.md` from Maestro and `Untitled.base`) |
 | Existing Daybook | Maestro wrote `Daybook/YYYY/YYYY-MM-DD.md` with `<!-- maestro-daybook:DATE:start/end -->`; last entry 2026-09-22; `maestro-daybook.timer` is disabled and its service points at a stale AppImage mount. Almanac replaces it (D9) |
 | Prior art (reference only, outdated and possibly buggy; don't port code wholesale, and both may be removed, see A4.6 / A6.11) | `~/Projects/meetnotes` (Python: ffmpeg/Pulse capture, faster-whisper, Google Calendar OAuth with its own client, Jira); `~/Projects/maestro/docs/DAYBOOK_FEATURE_PLAN.md` (Slack/Jira evidence rules; its Daybook output was **too short to understand** — see A4.3 depth rules); the installed `jankeesvw.meeting-recorder` bar widget (waveform UI reference); `io.github.thakurious.madwatch` (this user's own bar widget, structure reference) |
-| Claude Code config dirs | `~/.claude`, `~/.claude_personal`, `~/.local/state/omarchy/agents/accounts/claude/<account>/` (used by T3 Code); sessions are `projects/<cwd-slug>/<uuid>.jsonl` in each |
-| Codex | `~/.codex/state_5.sqlite` table `threads` (`cwd`, `title`, `git_branch`, `git_origin_url`, `rollout_path` → JSONL, `first_user_message`, `tokens_used`, timestamps) |
-| opencode | `~/.local/share/opencode/opencode.db` tables `session` (`directory`, `title`, `summary_*`, tokens, cost), `message`, `part` (JSON `data`) |
-| Cursor | `cursor-agent` CLI: `~/.cursor/chats/<hash>/<uuid>/` (format to verify in A0.3); Cursor IDE `~/.config/Cursor/User/workspaceStorage` currently empty |
+| Claude Code config dirs | `~/.claude` holds the sessions (`projects/<cwd-slug>/<uuid>.jsonl`); the omarchy account dir's `projects` is a **symlink to it**; `~/.claude_personal` has none. Files are pruned after 30 days (oldest 2026-10-26). T3 Code's Claude threads are the same files (`entrypoint:"t3-code"`). Details: `docs/SOURCES.md` (A0.4) |
+| Codex | `~/.codex/state_5.sqlite` table `threads` has the expected columns but **0 rows** here (2026-11-19), no `sessions/` dir: nothing to collect, rollout format unverified |
+| opencode | `~/.local/share/opencode/opencode.db`: use **`session_v2` + `session_message`** (JSON `data`; 93 sessions to 2026-11-18). The v1 `session`/`message`/`part` tables (63 sessions) end 2026-10-16 and are a subset |
+| Cursor | `cursor-agent`: `~/.cursor/chats/<hash>/<uuid>/{meta.json,store.db}` (JSON message blobs + binary tree, last write 2026-09-28); T3's Cursor threads are in T3's DB; Cursor IDE `workspaceStorage` empty |
+| T3 Code | `~/.t3/userdata/statev2.sqlite` (titles, projects, PR links, `nativeThreadRef.nativeId` = Claude session id); `state.sqlite` is the frozen v1 store |
 | Code roots | `~/Projects`, `~/Work` (Trowel's `code_roots`), plus worktrees in `~/.t3/worktrees`, `~/Projects/*.worktrees` |
 | Screenshots | `~/Pictures/` (`screenshot-YYYY-MM-DD_HH-MM-SS.png`) |
 | GitHub | `gh` authenticated (verify `gh auth status` in A0) |
@@ -304,6 +305,8 @@ Almanac must not eat the user's interactive budget.
   (invalid ones are stripped and the answer marked "unverified" if none remain).
 - Prompts start with a stable system prompt. Claude Code's own prompt caching applies; nothing else to
   manage.
+- **Backfill reach (A0.4):** Claude Code session files exist only for the last ~30 days; older days rely on git, `history.jsonl` prompts,
+  T3's DB, opencode and Cursor (`docs/SOURCES.md`). The dry run must say so.
 - **Backfill pacing:** the default depth is **120 days** (D17) ≈ 400 sessions + 1 600 commits ≈ 80 batched calls. The usage guard
   spreads them over idle time while `u < 60 %`. `almanac backfill --dry-run` shows the call count and an
   estimated duration instead of dollars.
@@ -680,7 +683,10 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 - Config dirs: `auto` = `~/.claude`, `~/.claude_*`, `~/.local/state/omarchy/agents/accounts/*/*`
   that contain `projects/`, plus `$CLAUDE_CONFIG_DIR` if set. `account` = the dir's label.
-- Watch `projects/*/` (inotify), read new JSONL lines from the byte watermark per file.
+- Watch `projects/*/` (inotify), read new JSONL lines from the byte watermark per file (key: real path + inode + offset; dedupe
+  by record `uuid`). Resolve symlinks first: the omarchy account dir points at the same `projects/`. The first line of a file is
+  often `custom-title`/`mode`/`last-prompt`, not a message. Record shapes, prompt/final-answer rules, `pr-link` and `ai-title`/`custom-title`
+  records: `docs/SOURCES.md`.
 - Per session (file = session uuid): `cwd` (from records), git branch (records carry `gitBranch`), start/last ts,
   user prompts (role user, text content, not tool results), assistant text (final text blocks),
   tools used (`Edit`/`Write`/`MultiEdit`/`NotebookEdit` file paths → files touched; `Bash` commands
@@ -688,10 +694,14 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 - Ignore: thinking blocks, tool results bodies (except exit codes), system reminders, subagent
   internals (summarize subagent sessions into their parent when linkable via `parentUuid`/sidechain flags).
 - `settled` after 30 min with no new lines.
-- T3 Code: covered by the omarchy agents account dir; if A0.4 found T3 thread titles, use them as titles.
+- T3 Code: its Claude threads are the same JSONL (`entrypoint:"t3-code"`). Read `~/.t3/userdata/statev2.sqlite` read-only for titles,
+  project and PR links, joined via `orchestration_v2_projection_provider_threads.payload_json → $.nativeThreadRef.nativeId`. T3's
+  Cursor and opencode threads are also read from there when the native store lacks them.
+- Claude Code prunes sessions after 30 days (`cleanupPeriodDays`): collect continuously; changing that setting needs the human's OK.
 
 ### A2.4 Codex
 
+- **No Codex sessions exist on this machine (A0.4); build from the schema with a synthetic fixture, mark unverified.**
 - Read `~/.codex/state_5.sqlite` (open read-only with `?mode=ro&immutable=0`, copy to a temp file if
   locked) `threads` where `updated_at_ms > watermark`; then parse the `rollout_path` JSONL for prompts,
   final answers, file edits (apply_patch), commands.
@@ -701,13 +711,16 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 ### A2.5 opencode
 
-- `~/.local/share/opencode/opencode.db` (read-only, copy-on-lock): `session` rows by `time_updated`,
-  then `message` + `part` JSON (`data`) for text, tool calls (`edit`, `write`, `bash`), and use
-  `summary_additions/deletions/files` when present.
+- `~/.local/share/opencode/opencode.db` (read-only, copy-on-lock): **`session_v2`** rows by `time_updated` (epoch ms), then
+  `session_message` (`type` user/assistant/compaction…, JSON `data`; assistant `content[]` has `text`, `reasoning`, `tool{name,state}`)
+  for text and tool calls (`edit`, `write`, `bash`, `shell`, `execute`); use `summary_additions/deletions/files` when present.
+  v1 tables are a subset: ignore. `parent_id` marks subagent sessions.
 
 ### A2.6 Cursor
 
-- `cursor-agent` chats per A0.4 findings. Cursor IDE composer data from
+- `cursor-agent` chats (A0.4): `meta.json` + `store.db` (`meta.value` is hex JSON; never read `blobEncryptionKey`; JSON blobs
+  `{role,content}` are readable, the binary tree is not decoded, so sessions are marked `partial`). Nothing written since 2026-09-28,
+  so this is low priority. Cursor IDE composer data from
   `~/.config/Cursor/User/globalStorage/state.vscdb` (`cursorDiskKV` keys `composerData:*`) when present;
   the IDE dir is empty today, so implement only if A0.4 finds data, else leave a stub that reports "no
   data" in doctor.
