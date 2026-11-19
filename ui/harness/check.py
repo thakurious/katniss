@@ -164,6 +164,9 @@ grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait":
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-back"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(grp), str(here / "out-grp")], capture_output=True, text=True).stdout
+# 11.12 mouse: real pointer events through QtTest: click selects, double click runs, outside closes.
+out += subprocess.run([str(here / "run.sh"), "[]", str(here / "out-mouse")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_CLICKS="1")).stdout
 states = {}
 for line in out.splitlines():
     m = re.search(r"HARNESS (\S+) (\{.*\})", line)
@@ -287,6 +290,9 @@ checks = [
     ("Esc leaves the extension's view", lambda s: s["x-back"]["view"] == "search"),
     ("Panel Background: solid 0.98, clear 0.80, frosted 0.94", lambda s: (s["x-solid"]["panelAlpha"], s["x-clear"]["panelAlpha"], s["x-frosted"]["panelAlpha"]) == (0.98, 0.8, 0.94)),
     ("Ctrl+G keeps the process selected under the other grouping, and back", lambda s: s["grp-before"]["title"] == s["grp-after"]["title"] == s["grp-back"]["title"] and s["grp-after"]["selection"] != s["grp-before"]["selection"] and s["grp-back"]["selection"] == s["grp-before"]["selection"] and bool(s["grp-before"]["title"])),
+    ("a click selects the row under the pointer and doesn't run it", lambda s: s["click"]["after"] != s["click"]["before"] and s["click"]["opened"] is True and s["click"]["after"] != ""),
+    ("a double click runs it and closes the panel", lambda s: s["dblclick"]["opened"] is False and s["dblclick"]["lastOpened"] == s["dblclick"]["picked"]),
+    ("a click outside the card closes the panel", lambda s: s["outside"]["opened"] is False),
     ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
     ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),

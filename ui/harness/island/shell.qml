@@ -1,4 +1,5 @@
 import QtQuick
+import QtTest
 import Quickshell
 import "Trowel"
 
@@ -7,6 +8,8 @@ import "Trowel"
 ShellRoot {
   id: shell
   property int step: 0
+  // The state walk is over: the click test (QtTest, real pointer events) runs, then the app ends.
+  property bool walked: false
   readonly property string out: Quickshell.env("HARNESS_OUT")
   readonly property real t0: Date.now() / 1000
   property var steps: [
@@ -28,6 +31,30 @@ ShellRoot {
   function timer(done) {
     return done ? {"id": "timer:7", "icon": "timer", "title": "Tea", "subtitle": "Time's up", "value": "Done", "priority": 90, "alert": true, "actions": [{"id": "add300", "label": "+5 min"}, {"id": "dismiss", "label": "Dismiss"}]}
       : {"id": "timer:7", "icon": "timer", "title": "Tea", "subtitle": "25:00 timer", "ends_at": shell.t0 + 1500, "total": 1500, "priority": 50, "actions": [{"id": "pause", "label": "Pause"}, {"id": "add60", "label": "+1 min"}, {"id": "cancel", "label": "Cancel", "danger": true}]}
+  }
+
+  // Each expanded button, pressed with a real pointer click: the action must reach `onAction`.
+  TestCase {
+    id: tc
+    name: "island"
+    when: shell.walked && win.visible
+    function press(name, acts, chip) {
+      view.reduceMotion = true
+      view.expandedByUser = true
+      view.activities = acts
+      tc.wait(500)
+      var item = view.actionChips.itemAt(chip)
+      console.log("HARNESS " + name + "-chip " + JSON.stringify({"found": !!item, "w": item ? Math.round(item.width) : 0, "h": item ? Math.round(item.height) : 0}))
+      if (item)
+        tc.mouseClick(item)
+      tc.wait(200)
+    }
+    function test_clicks() {
+      tc.press("unlock", [shell.keylock()], 0)
+      tc.press("pause", [shell.timer(false)], 0)
+      tc.press("add", [shell.timer(false)], 1)
+      tc.press("cancel", [shell.timer(false)], 2)
+    }
   }
 
   FloatingWindow {
@@ -87,7 +114,7 @@ ShellRoot {
         return
       }
       if (shell.step >= shell.steps.length) {
-        Qt.quit()
+        shell.walked = true
         return
       }
       var st = shell.steps[shell.step++]

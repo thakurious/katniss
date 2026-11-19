@@ -45,6 +45,7 @@ hooks = """
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       desk: root.current.isDesk ? root.shownRows().map(function (r) { var d = root.current.index[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})
   }
+  function harnessWindowItem() { return panel.contentItem }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
     var st = root.views.settings, pr = root.views.procs, mn = root.views.menu

@@ -24,5 +24,5 @@ if [ -n "$HARNESS_EXT" ]; then
 fi
 HARNESS_OUT=$OUT HARNESS_SCRIPT="$1" TROWEL_SOCKET=$R/troweld.sock WAYLAND_DISPLAY= \
   QT_QPA_PLATFORM="offscreen:configfile=$H/screens.json" timeout ${HARNESS_TIMEOUT:-150} quickshell -p "$H" 2>&1 |
-  grep -E "HARNESS|ERROR|WARN|TypeError|ReferenceError" |
+  grep -E "HARNESS|ERROR|WARN|TypeError|ReferenceError|FAIL|PASS|Error" |
   grep -v "window masks" || true

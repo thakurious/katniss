@@ -1,4 +1,5 @@
 import QtQuick
+import QtTest
 import Quickshell
 
 // Offscreen harness: drives Panel through a scripted session against `troweld --mock` and
@@ -6,11 +7,56 @@ import Quickshell
 ShellRoot {
   id: shell
   property int step: 0
+  property bool walked: false
   property var steps: []
   readonly property string out: Quickshell.env("HARNESS_OUT")
 
   Panel {
     id: panel
+  }
+
+  // Real pointer events (QtTest): a click selects a row, a double click runs it, a click outside closes.
+  TestCase {
+    id: tc
+    name: "panel"
+    when: shell.walked
+    // The y of a row in the list on screen, from the model (pooled delegates can be stale).
+    function rowY(rowId) {
+      var m = panel.current.model
+      var y = 0
+      for (var i = 0; i < m.count; i++) {
+        var t = m.get(i).rowType
+        if (m.get(i).rowId === rowId)
+          return y
+        y += t === "header" ? 28 : (t === "fold" ? 26 : 46)
+      }
+      return -1
+    }
+    function test_pointer() {
+      panel.harnessSkipOnboarding()
+      tc.wait(600)
+      panel.open("{}")
+      tc.wait(400)
+      panel.harnessType("notes")
+      tc.wait(900)
+      var before = panel.selection
+      var lv = panel.current.listView
+      var y = rowY("app:obsidian") + 20
+      tc.mouseMove(lv, 100, y)
+      tc.wait(100)
+      tc.mouseClick(lv, 100, y)
+      tc.wait(200)
+      console.log("HARNESS click " + JSON.stringify({"before": before, "after": panel.selection, "opened": panel.opened, "type": panel.selectedType}))
+      var picked = panel.selection
+      tc.mouseDoubleClickSequence(lv, 100, y)
+      tc.wait(400)
+      console.log("HARNESS dblclick " + JSON.stringify({"opened": panel.opened, "lastOpened": panel.lastOpened, "picked": picked}))
+      panel.open("{}")
+      tc.wait(500)
+      tc.mouseClick(panel.harnessWindowItem(), 4, 4)
+      tc.wait(400)
+      console.log("HARNESS outside " + JSON.stringify({"opened": panel.opened}))
+    }
   }
 
   Component.onCompleted: {
@@ -24,7 +70,11 @@ ShellRoot {
     interval: 400
     onTriggered: {
       if (shell.step >= shell.steps.length) {
-        Qt.quit()
+        // HARNESS_CLICKS: the pointer test below runs (and ends the app) instead of quitting.
+        if (Quickshell.env("HARNESS_CLICKS"))
+          shell.walked = true
+        else
+          Qt.quit()
         return
       }
       var s = shell.steps[shell.step++]
