@@ -333,3 +333,64 @@ fn a_managed_extension_starts_registers_restarts_and_shows_in_doctor() {
         "not_allowed"
     );
 }
+
+/// The sleep delay lock and the logind monitor are children of the daemon: killing the daemon
+/// outright (SIGKILL, as tests and a crash do) must not leave them (or their `cat`) behind.
+#[test]
+fn a_killed_daemon_leaves_no_inhibitor_or_monitor_behind() {
+    fn children_of(pid: u32) -> Vec<(u32, String)> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir("/proc").unwrap().flatten() {
+            let Some(p) = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let Ok(stat) = fs::read_to_string(format!("/proc/{p}/stat")) else {
+                continue;
+            };
+            let after = &stat[stat.rfind(')').unwrap_or(0) + 2..];
+            let ppid: u32 = after
+                .split(' ')
+                .nth(1)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if ppid == pid {
+                let cmd = fs::read_to_string(format!("/proc/{p}/cmdline")).unwrap_or_default();
+                out.push((p, cmd.replace('\0', " ")));
+            }
+        }
+        out
+    }
+    fn alive(pid: u32) -> bool {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|s| !s.contains(") Z "))
+            .unwrap_or(false)
+    }
+    let mut d = start();
+    let pid = d.child.id();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut kids = children_of(pid);
+    while kids.is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+        kids = children_of(pid);
+    }
+    if kids.is_empty() {
+        return; // no systemd-inhibit or gdbus here (CI): nothing to leak
+    }
+    // Their own children too (`cat` under systemd-inhibit).
+    let mut all: Vec<u32> = kids.iter().map(|k| k.0).collect();
+    for (k, _) in &kids {
+        all.extend(children_of(*k).into_iter().map(|c| c.0));
+    }
+    let _ = d.child.kill(); // SIGKILL
+    let _ = d.child.wait();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while all.iter().any(|p| alive(*p)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let left: Vec<u32> = all.into_iter().filter(|p| alive(*p)).collect();
+    assert!(left.is_empty(), "left behind: {left:?}");
+}

@@ -38,6 +38,11 @@ pub fn bind_signals(overflow: &Arc<AtomicBool>, sleeping: &Arc<AtomicBool>) {
 
 /// A `systemd-inhibit --mode=delay` child holding a sleep delay lock, so logind waits (up to
 /// `InhibitDelayMaxSec`, 5 s by default) for `on_sleep(true)` to finish before suspending.
+///
+/// The inhibited command is `cat` on a pipe we hold the write end of: when troweld exits in any
+/// way (SIGKILL, a crash, a test harness), the pipe closes, `cat` ends, `systemd-inhibit` ends and
+/// the lock goes. (`sleep infinity` outlived a killed troweld: every one of them kept a delay lock
+/// and ~5 MB, and `PR_SET_PDEATHSIG` doesn't reach the grandchild.)
 static DELAY_LOCK: Mutex<Option<Child>> = Mutex::new(None);
 
 fn take_delay_lock() {
@@ -53,10 +58,9 @@ fn take_delay_lock() {
             "--mode=delay",
             "--who=troweld",
             "--why=Pause its watchdog for sleep",
-            "sleep",
-            "infinity",
+            "cat",
         ])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -65,6 +69,8 @@ fn take_delay_lock() {
 
 fn release_delay_lock() {
     if let Some(mut child) = DELAY_LOCK.lock().expect("delay lock").take() {
+        // Closing the pipe ends `cat` (and with it the lock) even if the kill misses it.
+        drop(child.stdin.take());
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -78,13 +84,21 @@ pub fn start(on_sleep: impl Fn(bool) + Send + Sync + 'static) {
     let gdbus = Arc::clone(&on_sleep);
     take_delay_lock();
     thread::spawn(move || {
-        let Ok(mut child) = Command::new("gdbus")
-            .args(["monitor", "--system", "--dest", "org.freedesktop.login1"])
+        let mut cmd = Command::new("gdbus");
+        cmd.args(["monitor", "--system", "--dest", "org.freedesktop.login1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+            .stderr(Stdio::null());
+        // SAFETY: only prctl, which is async-signal-safe. This thread lives as long as the process
+        // (it is the one that reads the monitor), so the death signal fires when troweld exits.
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0);
+                Ok(())
+            });
+        }
+        let Ok(mut child) = cmd.spawn() else {
             return;
         };
         let Some(stdout) = child.stdout.take() else {
