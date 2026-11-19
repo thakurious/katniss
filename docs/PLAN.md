@@ -397,12 +397,15 @@ Almanac must not eat the user's interactive budget.
 - Dependencies allowed without asking: `serde`, `serde_json`, `toml`, `rusqlite`, `tokio`, `reqwest`
   (rustls), `zbus` (logind, NetworkManager, secrets), `notify`, `walkdir`, `chrono`, `chrono-tz`, `clap`,
   `thiserror`, `anyhow` (bins only), `tracing`, `regex`, `sha2`, `half`, `base64`, `hound` (WAV),
-  `uuid`. Anything else: ask the human (record in DECISIONS).
+  `uuid`; approved later: `wayland-client`, `wayland-protocols` (D15). Anything else: ask the human (record in DECISIONS).
 - CI: GitHub Actions `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace`; no
   network in tests (LLM client tested against a local fake server fixture).
 - Systemd units in `packaging/`: `almanacd.service`, `almanacd.socket`. PKGBUILD later (A11).
 
 ### A0.2 Spike: audio capture (gate for A6)
+
+**Decided 2026-11-19 (D12, human):** restart-and-stitch with two `pw-record` streams, no echo-cancel; the headset
+switch and suspend cases get verified on a real call instead of a spike.
 
 Prove with a 30-line Rust program or shell script, record results in PROGRESS:
 1. `pw-record --rate 16000 --channels 1 --format s16 -P stream.capture.sink=true -` follows the
@@ -588,9 +591,8 @@ CREATE TABLE canvas_layout(project_id INTEGER, node_id TEXT, x INTEGER, y INTEGE
 
 - `zbus` subscriptions: logind `PrepareForSleep`, session `Lock`/`Unlock`, `IdleHint` (logind's
   `IdleHint` needs an idle source; Hyprland doesn't set it without hypridle, so implement idle with the
-  Wayland `ext-idle-notify-v1` protocol from a tiny helper thread using `wayland-client`, or poll
-  `hyprctl` activity… **decide in A1**: prefer `ext-idle-notify-v1` (ask before adding
-  `wayland-client`)).
+  Wayland `ext-idle-notify-v1` protocol from a tiny helper thread using `wayland-client` +
+  `wayland-protocols` (feature `staging`). **Decided: D15** (human, 2026-11-19)).
 - UPower over D-Bus for `OnBattery` and battery percentage.
 - Inhibitor: take a `delay` lock for `sleep`; release after flush.
 - Timers: tokio intervals computed from `CLOCK_BOOTTIME`-safe instants; after resume, recompute.
@@ -633,7 +635,7 @@ session/code cases.
 **Built 2026-11-19 (A1):** socket ops `hello`, `status`, `jobs_list`, `jobs_retry`, `jobs_cancel`; CLI `status`, `doctor`,
 `config check|path`, `jobs list|retry|cancel`. The other ops and commands above arrive with the phase that owns their
 data (search/ask A3–A5, todo A7, meeting A6, inbox/subscribe A5, day_close A4, ingest A8, projects/backfill A2,
-usage/llm test A3). Idle detection waits for P-D15.
+usage/llm test A3). Idle detection (D15, approved) is still to build.
 
 ### A1 acceptance
 

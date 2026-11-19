@@ -64,10 +64,19 @@ large-v3 (RTF 0.68), CPU-only turbo (RTF 0.89). **Deferred by the human:** WER/C
 a Hinglish fine-tune, OpenVINO on the NPU. Revisit if real meeting notes come out poor; the model path is config
 (`meetings.model`), so swapping it needs no code change.
 
+## D12. Capture: two `pw-record` streams, restart-and-stitch, no echo-cancel (human, 2026-11-19)
+Mic = default source, speakers = default sink monitor, each a `pw-record` stream; when the default device changes or a
+recorder dies, that track is restarted and its segments stitched by wall-clock name (what `scripts/almanac-rec`, D18, does).
+No `libpipewire-module-echo-cancel`; a headset is recommended for clean tracks, and A6.5's echo removal drops `me` copies of
+remote speech. Still to verify on a real call: Bluetooth A2DP→HFP switch and suspend mid-recording (gap measured and logged
+in PROGRESS the first time it happens; no separate spike).
+
+## D15. Idle detection via Wayland `ext-idle-notify-v1` (human, 2026-11-19)
+New dependencies approved for this: `wayland-client`, and `wayland-protocols` (feature `staging`), which carries the
+generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A helper thread in `almanacd` reports
+`IdleStart`/`IdleEnd` (A1.3); logind's `IdleHint` isn't used (Hyprland doesn't set it without hypridle).
+
 ## Proposed
 
-- **P-D12 Capture method**: outcome of spike A0.2 (`pw-record` following defaults vs restart-and-stitch;
-  echo-cancel module or not).
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
-- **P-D15 Idle detection via `ext-idle-notify-v1`** (`wayland-client` dependency) (A1.3).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
