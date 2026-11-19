@@ -1,0 +1,55 @@
+# Decisions
+
+Approved decisions are `D<n>`. Proposals waiting for the human are `P-D<n>`; an agent must not build on a
+P-D until it is approved (then rename it D<n> with the date and "(human, YYYY-MM-DD)").
+
+## D1. Separate repo and daemon, Trowel stays standalone (human, 2026-11-18)
+Almanac is its own project. It talks to Trowel only through Trowel's public socket protocol (v4
+extensions, Trowel PHASE11-PLAN §Phase 12). Trowel never names Almanac.
+
+## D2. Projects are the only partition (human, 2026-11-18)
+No work/personal split. Project = normalized git remote URL, else `local:<path>` (PLAN §1.5).
+
+## D3. Nothing depends on the night (human, 2026-11-18)
+Days close on wake/login/unlock after the day boundary, with evening-idle drafts and manual close
+(PLAN §1.3). No cron-style night jobs.
+
+## D4. Local transcription, model unloaded after use (human, 2026-11-18)
+Speech recognition runs in a process spawned per job that exits when done (PLAN A6.5).
+
+## D5. Claude subscription as the backbone, LiteLLM Grok as fallback (human, 2026-11-18)
+No API key. Sonnet for synthesis, Haiku for bulk, run through `claude -p` on the user's subscription.
+Fallback: Grok 4.7 on Acme LiteLLM (config and key read live from opencode's config), only when
+Claude usage has < 10 % left or Claude is unavailable. Bulk work also pauses above 60 % so Almanac
+doesn't starve interactive use (PLAN §1.7).
+
+## D11. Maestro Daybook and meetnotes are reference only (human, 2026-11-18)
+Both are outdated and may have bugs; the Maestro Daybook was too short. Almanac doesn't port their
+code; it retires them after its own replacements pass (PLAN A4.6, A6.11) and follows the Daybook
+depth rules (PLAN A4.3).
+
+## D6. Rust daemon + CLI (agent, 2026-11-18; matches Trowel)
+`almanacd` and `almanac` in Rust; the bar widget in QML (omarchy-shell plugin).
+
+## D7. Git activity from reflogs, not hooks (agent, 2026-11-18)
+A global `core.hooksPath` would disable repo hooks and is overridden by husky-style repos. Reflogs +
+inotify + periodic sweeps see everything (PLAN A2.1).
+
+## D8. Obsidian is a generated view; the DB is the source of truth (agent, 2026-11-18)
+Almanac writes only inside marked regions; user text is never touched (PLAN §1.9).
+
+## D9. Almanac replaces the Maestro Daybook (agent, 2026-11-18)
+Same file path (`Daybook/YYYY/YYYY-MM-DD.md`); existing Maestro regions are preserved.
+
+## D10. Embeddings come from Trowel's `embed_texts` (agent, 2026-11-18)
+One embedding model in RAM (EmbeddingGemma 2, multilingual, on the GPU). Without Trowel, search is
+keyword-only (PLAN §1.8).
+
+## Proposed
+
+- **P-D12 Capture method**: outcome of spike A0.2 (`pw-record` following defaults vs restart-and-stitch;
+  echo-cancel module or not).
+- **P-D13 Speech engine and model**: outcome of spike A0.3.
+- **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
+- **P-D15 Idle detection via `ext-idle-notify-v1`** (`wayland-client` dependency) (A1.3).
+- **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
