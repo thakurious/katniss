@@ -78,10 +78,11 @@ Phases A0–A4 don't need Trowel 12 (they use a mock for `embed_texts` and run w
 | Obsidian vault | `~/Documents/Obsidian Vault` (no community plugins; has `Daybook/2026/*.md` from Maestro and `Untitled.base`) |
 | Existing Daybook | Maestro wrote `Daybook/YYYY/YYYY-MM-DD.md` with `<!-- maestro-daybook:DATE:start/end -->`; last entry 2026-09-22; `maestro-daybook.timer` is disabled and its service points at a stale AppImage mount. Almanac replaces it (D9) |
 | Prior art (reference only, outdated and possibly buggy; don't port code wholesale, and both may be removed, see A4.6 / A6.11) | `~/Projects/meetnotes` (Python: ffmpeg/Pulse capture, faster-whisper, Google Calendar OAuth with its own client, Jira); `~/Projects/maestro/docs/DAYBOOK_FEATURE_PLAN.md` (Slack/Jira evidence rules; its Daybook output was **too short to understand** — see A4.3 depth rules); the installed `jankeesvw.meeting-recorder` bar widget (waveform UI reference); `io.github.thakurious.madwatch` (this user's own bar widget, structure reference) |
-| Claude Code config dirs | `~/.claude`, `~/.claude_personal`, `~/.local/state/omarchy/agents/accounts/claude/<account>/` (used by T3 Code); sessions are `projects/<cwd-slug>/<uuid>.jsonl` in each |
-| Codex | `~/.codex/state_5.sqlite` table `threads` (`cwd`, `title`, `git_branch`, `git_origin_url`, `rollout_path` → JSONL, `first_user_message`, `tokens_used`, timestamps) |
-| opencode | `~/.local/share/opencode/opencode.db` tables `session` (`directory`, `title`, `summary_*`, tokens, cost), `message`, `part` (JSON `data`) |
-| Cursor | `cursor-agent` CLI: `~/.cursor/chats/<hash>/<uuid>/` (format to verify in A0.3); Cursor IDE `~/.config/Cursor/User/workspaceStorage` currently empty |
+| Claude Code config dirs | `~/.claude` holds the sessions (`projects/<cwd-slug>/<uuid>.jsonl`); the omarchy account dir's `projects` is a **symlink to it**; `~/.claude_personal` has none. Files are pruned after 30 days (oldest 2026-10-26). T3 Code's Claude threads are the same files (`entrypoint:"t3-code"`). Details: `docs/SOURCES.md` (A0.4) |
+| Codex | `~/.codex/state_5.sqlite` table `threads` has the expected columns but **0 rows** here (2026-11-19), no `sessions/` dir: nothing to collect, rollout format unverified |
+| opencode | `~/.local/share/opencode/opencode.db`: use **`session_v2` + `session_message`** (JSON `data`; 93 sessions to 2026-11-18). The v1 `session`/`message`/`part` tables (63 sessions) end 2026-10-16 and are a subset |
+| Cursor | `cursor-agent`: `~/.cursor/chats/<hash>/<uuid>/{meta.json,store.db}` (JSON message blobs + binary tree, last write 2026-09-28); T3's Cursor threads are in T3's DB; Cursor IDE `workspaceStorage` empty |
+| T3 Code | `~/.t3/userdata/statev2.sqlite` (titles, projects, PR links, `nativeThreadRef.nativeId` = Claude session id); `state.sqlite` is the frozen v1 store |
 | Code roots | `~/Projects`, `~/Work` (Trowel's `code_roots`), plus worktrees in `~/.t3/worktrees`, `~/Projects/*.worktrees` |
 | Screenshots | `~/Pictures/` (`screenshot-YYYY-MM-DD_HH-MM-SS.png`) |
 | GitHub | `gh` authenticated (verify `gh auth status` in A0) |
@@ -210,14 +211,17 @@ usage is nearly gone or Claude is unavailable (D5, human 2026-11-18).
 Each LLM job spawns one process:
 
 ```
-claude -p --bare --no-session-persistence --output-format json \
+claude -p --no-session-persistence --output-format json \
   --model <sonnet|haiku> --effort <low|medium> \
   --system-prompt-file <prompt.md> --json-schema '<schema JSON>' \
   --tools "" --strict-mcp-config --setting-sources "" < input.txt
 ```
 
-- `--bare` skips hooks, plugins and CLAUDE.md files. This matters: Almanac installs Claude Code hooks
-  (A8.3), and its own calls must not trigger them.
+- **No `--bare`** (A0.5, 2026-11-19): `--bare` never reads OAuth, so on a subscription it exits 1 with
+  "Not logged in". `--setting-sources ""` gives the isolation instead: no hooks, no CLAUDE.md, no user
+  plugins or skills (proved with a positive control, `docs/API-NOTES.md` §1). This matters: Almanac installs
+  Claude Code hooks (A8.3), and its own calls must not trigger them.
+- Success is `is_error:false`; **`subtype` is `"success"` even on errors**, so never key on it.
 - `--no-session-persistence` keeps Almanac's own calls out of `projects/*.jsonl`, so the Claude Code
   collector never ingests them. Also run with cwd `~/.local/share/almanac/llm-runs/` and make the
   collector ignore that cwd as a second guard.
@@ -226,14 +230,15 @@ claude -p --bare --no-session-persistence --output-format json \
   action tools.
 - Output: parse the JSON result envelope (`result`, `structured_output` when `--json-schema` is given,
   `usage`, `total_cost_usd`, `is_error`, `subtype`). Validate the structured output against the schema
-  again in Rust. On a validation failure, retry once, then fail the job. Record the exact envelope fields
-  in `docs/API-NOTES.md` during A0.5; this description is from `claude --help`, not yet from a real run.
+  again in Rust. On a validation failure, retry once, then fail the job. Exact envelope fields (verified on
+  a real run) are in `docs/API-NOTES.md` §1.
 - Streaming (Ask): `--output-format stream-json --include-partial-messages`, forwarding text deltas to
   Trowel.
-- **Account:** `config.llm.claude_config_dir`. This machine has several Claude Code config dirs
+- **Account:** `config.llm.claude_config_dir`, **decided: the omarchy `personal` dir** (D17). This machine has several Claude Code config dirs
   (`~/.claude`, `~/.claude_personal`, `~/.local/state/omarchy/agents/accounts/claude/personal`).
   Almanac sets `CLAUDE_CONFIG_DIR` to the chosen one. `almanac doctor` checks that it's logged in with
-  `claude auth status` (verify the subcommand in A0.5).
+  `claude auth status` (verified: prints JSON with `loggedIn`, `email`, `subscriptionType`; parse from the first
+  `{`, because a dir without `.claude.json` prints a notice first).
 - Startup costs about 1–3 s per process. Batch small items: up to 10 session summaries in one call,
   with an array schema.
 - Model names: `config.llm.models.bulk = "haiku"`, `synth = "sonnet"` (Claude Code aliases, which
@@ -244,10 +249,15 @@ claude -p --bare --no-session-persistence --output-format json \
 Almanac must not eat the user's interactive budget.
 
 - Before each job, read subscription utilization (5-hour and 7-day windows) and cache it for 60 s.
-  Source, to verify in A0.5: the OAuth usage endpoint that Claude Code's `/usage` uses (expected
-  `GET https://api.anthropic.com/api/oauth/usage` with the config dir's OAuth token and header
-  `anthropic-beta: oauth-2025-04-20`, returning `five_hour.utilization` and `seven_day.utilization`).
-  If that can't be read, fall back to rate-limit errors from `claude -p` as the only signal.
+  Two verified sources (A0.5, `docs/API-NOTES.md` §1–2); normalize both to a fraction 0..1:
+  1. Pre-flight: `GET https://api.anthropic.com/api/oauth/usage` with the config dir's OAuth access token
+     (read at call time, never refreshed by Almanac) and `anthropic-beta: oauth-2025-04-20`; returns
+     `five_hour.utilization` and `seven_day.utilization` as **percent** (17.0).
+  2. After every call: the `rate_limit_event` line of `--output-format stream-json --verbose`, with
+     `unifiedWindows.{five_hour,seven_day}.utilization` as a **fraction** (0.17) and `status`
+     `allowed | allowed_warning | rejected`. Bulk jobs therefore use `stream-json` and read the last event.
+  If neither can be read, treat utilization as unknown and rely on rate-limit errors from `claude -p`.
+  The plan here is **Pro**, so the 5-hour window is small: backfill pacing (below) matters.
 - Policy, with `u = max(five_hour, seven_day)` utilization:
 
   | `u` | Bulk jobs (summaries, grouping, cleanup, backfill) | Synthesis (Daybook, feature notes, meeting notes) | Ask, voice |
@@ -295,7 +305,9 @@ Almanac must not eat the user's interactive budget.
   (invalid ones are stripped and the answer marked "unverified" if none remain).
 - Prompts start with a stable system prompt. Claude Code's own prompt caching applies; nothing else to
   manage.
-- **Backfill pacing:** 90 days ≈ 300 sessions + 1 200 commits ≈ 60 batched calls. The usage guard
+- **Backfill reach (A0.4):** Claude Code session files exist only for the last ~30 days; older days rely on git, `history.jsonl` prompts,
+  T3's DB, opencode and Cursor (`docs/SOURCES.md`). The dry run must say so.
+- **Backfill pacing:** the default depth is **120 days** (D17) ≈ 400 sessions + 1 600 commits ≈ 80 batched calls. The usage guard
   spreads them over idle time while `u < 60 %`. `almanac backfill --dry-run` shows the call count and an
   estimated duration instead of dollars.
 
@@ -418,6 +430,9 @@ Measure: WER on English, CER on Hindi (Devanagari), WER on romanized output afte
 pass, real-time factor, peak RAM/VRAM, model load time, whether RAM is fully returned after exit. Gate:
 pick the best accuracy with RTF ≤ 0.25 (1 h of audio in ≤ 15 min) on AC. Record as P-D for human
 approval. Also test VAD (Silero via whisper.cpp `--vad` or sherpa-onnx) for time saved.
+**Decided 2026-11-19 (D13, human):** whisper.cpp large-v3-turbo q5_0 on Vulkan with Silero VAD, RTF 0.23 on a
+10-min English clip. The accuracy measurements were deferred by the human (speed now, tune with real use); the
+recording used was English, so Hindi/Hinglish quality is unmeasured. Numbers in `PROGRESS.md` (A0.3 entry).
 
 ### A0.4 Spike: session sources
 
@@ -430,9 +445,12 @@ prompt", "assistant final text", "files edited", "commands run" look like.
 
 ### A0.5 Spike: LLM path (subscription + fallback)
 
-One structured-output call to Haiku 5.5 and one streaming citations call to Sonnet 5.5 via raw HTTP
-from Rust **through `claude -p`** (subscription) and one call to Acme LiteLLM `grok-4.7` with a JSON schema. Confirm the usage endpoint and `claude auth status`. Record exact JSON (envelopes, usage fields, errors when rate-limited) in
-`docs/API-NOTES.md`.
+One structured-output call to Haiku 5.5 and one streaming citations call to Sonnet 5.5 **through
+`claude -p`** (subscription) and one call to Acme LiteLLM `grok-4.7` with a JSON schema. Confirm the
+usage endpoint and `claude auth status`. Record exact JSON (envelopes, usage fields, errors when
+rate-limited) in `docs/API-NOTES.md`.
+**Done 2026-11-19** (`docs/API-NOTES.md`). Still open: the envelope of a genuinely rate-limited call (can't be
+induced safely; capture it the first time it happens), and the Rust re-implementation of these calls (A3.1).
 
 ### A0 acceptance
 
@@ -473,7 +491,7 @@ window_tracking = true
 terminal_hook = true
 
 [llm]
-claude_config_dir = "~/.claude"   # which subscription account
+claude_config_dir = "~/.local/state/omarchy/agents/accounts/claude/personal"   # which subscription account (D17)
 bulk_max_utilization = 0.60
 fallback_at_utilization = 0.90
 [llm.models]
@@ -489,10 +507,12 @@ keep_audio_days = 14
 record_mic = true
 auto_detect = "ask"               # "ask" | "auto-calendar" | "off"
 language = "auto"                 # whisper hint
+model = "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin"   # D13
+vad_model = "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin"
 output_script = "roman"           # "roman" | "devanagari" | "as-spoken"
 
 [backfill]
-days = 90
+days = 120                         # D17
 ```
 
 Validation errors make `almanacd` refuse to start with a clear message (and `almanac doctor`
@@ -668,7 +688,10 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 - Config dirs: `auto` = `~/.claude`, `~/.claude_*`, `~/.local/state/omarchy/agents/accounts/*/*`
   that contain `projects/`, plus `$CLAUDE_CONFIG_DIR` if set. `account` = the dir's label.
-- Watch `projects/*/` (inotify), read new JSONL lines from the byte watermark per file.
+- Watch `projects/*/` (inotify), read new JSONL lines from the byte watermark per file (key: real path + inode + offset; dedupe
+  by record `uuid`). Resolve symlinks first: the omarchy account dir points at the same `projects/`. The first line of a file is
+  often `custom-title`/`mode`/`last-prompt`, not a message. Record shapes, prompt/final-answer rules, `pr-link` and `ai-title`/`custom-title`
+  records: `docs/SOURCES.md`.
 - Per session (file = session uuid): `cwd` (from records), git branch (records carry `gitBranch`), start/last ts,
   user prompts (role user, text content, not tool results), assistant text (final text blocks),
   tools used (`Edit`/`Write`/`MultiEdit`/`NotebookEdit` file paths → files touched; `Bash` commands
@@ -676,10 +699,14 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 - Ignore: thinking blocks, tool results bodies (except exit codes), system reminders, subagent
   internals (summarize subagent sessions into their parent when linkable via `parentUuid`/sidechain flags).
 - `settled` after 30 min with no new lines.
-- T3 Code: covered by the omarchy agents account dir; if A0.4 found T3 thread titles, use them as titles.
+- T3 Code: its Claude threads are the same JSONL (`entrypoint:"t3-code"`). Read `~/.t3/userdata/statev2.sqlite` read-only for titles,
+  project and PR links, joined via `orchestration_v2_projection_provider_threads.payload_json → $.nativeThreadRef.nativeId`. T3's
+  Cursor and opencode threads are also read from there when the native store lacks them.
+- Claude Code prunes sessions after 30 days (`cleanupPeriodDays`): collect continuously; changing that setting needs the human's OK.
 
 ### A2.4 Codex
 
+- **No Codex sessions exist on this machine (A0.4); build from the schema with a synthetic fixture, mark unverified.**
 - Read `~/.codex/state_5.sqlite` (open read-only with `?mode=ro&immutable=0`, copy to a temp file if
   locked) `threads` where `updated_at_ms > watermark`; then parse the `rollout_path` JSONL for prompts,
   final answers, file edits (apply_patch), commands.
@@ -689,13 +716,16 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 ### A2.5 opencode
 
-- `~/.local/share/opencode/opencode.db` (read-only, copy-on-lock): `session` rows by `time_updated`,
-  then `message` + `part` JSON (`data`) for text, tool calls (`edit`, `write`, `bash`), and use
-  `summary_additions/deletions/files` when present.
+- `~/.local/share/opencode/opencode.db` (read-only, copy-on-lock): **`session_v2`** rows by `time_updated` (epoch ms), then
+  `session_message` (`type` user/assistant/compaction…, JSON `data`; assistant `content[]` has `text`, `reasoning`, `tool{name,state}`)
+  for text and tool calls (`edit`, `write`, `bash`, `shell`, `execute`); use `summary_additions/deletions/files` when present.
+  v1 tables are a subset: ignore. `parent_id` marks subagent sessions.
 
 ### A2.6 Cursor
 
-- `cursor-agent` chats per A0.4 findings. Cursor IDE composer data from
+- `cursor-agent` chats (A0.4): `meta.json` + `store.db` (`meta.value` is hex JSON; never read `blobEncryptionKey`; JSON blobs
+  `{role,content}` are readable, the binary tree is not decoded, so sessions are marked `partial`). Nothing written since 2026-09-28,
+  so this is low priority. Cursor IDE composer data from
   `~/.config/Cursor/User/globalStorage/state.vscdb` (`cursorDiskKV` keys `composerData:*`) when present;
   the IDE dir is empty today, so implement only if A0.4 finds data, else leave a stub that reports "no
   data" in doctor.
@@ -708,10 +738,10 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 ### A2.8 Backfill
 
-- `almanac backfill --days 90 --dry-run`: counts commits, PRs, sessions, estimates tokens and cost
+- `almanac backfill --days 120 --dry-run`: counts commits, PRs, sessions, estimates tokens and cost
   calls, and expected duration under the usage guard, and prints a table.
-- Without `--dry-run`: asks for confirmation in the CLI; from Trowel's Inbox: "Import 90 days of
-  history: 1 240 commits, 310 sessions, ≈ 60 Claude calls over idle time. Import / Not now".
+- Without `--dry-run`: asks for confirmation in the CLI; from Trowel's Inbox: "Import 120 days of
+  history: 1 600 commits, 400 sessions, ≈ 80 Claude calls over idle time. Import / Not now".
 - Runs as low-priority bulk jobs under the usage guard (§1.7); applies results as they come; resumable.
 - Days older than today are closed in order once their data is in; their Daybooks are written only if
   `backfill.daybooks = true` (default true for days without an existing Maestro Daybook; never

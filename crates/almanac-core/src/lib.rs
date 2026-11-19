@@ -1,0 +1,16 @@
+//! Config, database and migrations, models, redaction, project resolution and day logic.
+
+/// Version of the workspace, shared by every binary and reported by `doctor`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_semver_shaped() {
+        let parts: Vec<&str> = VERSION.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|p| p.parse::<u32>().is_ok()));
+    }
+}

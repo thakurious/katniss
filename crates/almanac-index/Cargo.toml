@@ -1,0 +1,10 @@
+[package]
+name = "almanac-index"
+description = "Chunking, FTS5, vectors and retrieval."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

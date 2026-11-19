@@ -1,0 +1,10 @@
+[Unit]
+Description=Almanac daemon socket
+
+[Socket]
+ListenStream=%t/almanac/almanacd.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

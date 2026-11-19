@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/almanac-core",
+    "crates/almanac-collect",
+    "crates/almanac-llm",
+    "crates/almanac-index",
+    "crates/almanac-vault",
+    "crates/almanac-audio",
+    "crates/almanac-trowel",
+    "crates/almanacd",
+    "crates/almanac",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.thakurious.almanac",
+  "name": "Almanac",
+  "version": "0.1.0",
+  "author": "thakurious",
+  "license": "MIT",
+  "description": "Record calls from the bar. Stopgap recorder until almanacd's meeting capture (A6) exists.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Almanac",
+    "description": "One click records your mic and the call audio (headset or speakers) to ~/.local/share/almanac/meetings. Click again to stop.",
+    "category": "Audio",
+    "aliases": ["almanac", "record", "call", "meeting"],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

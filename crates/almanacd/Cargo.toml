@@ -1,0 +1,13 @@
+[package]
+name = "almanacd"
+description = "The Almanac daemon (collectors, jobs, LLM calls, vault writer, socket API)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+almanac-core = { path = "../almanac-core" }
+
+[lints]
+workspace = true
