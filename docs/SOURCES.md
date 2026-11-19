@@ -19,8 +19,7 @@ Cursor `meta.blobEncryptionKey`, `.credentials.json` (except in A0.5).
 **Retention is the main finding for backfill.** Claude Code deletes session files after 30 days (`cleanupPeriodDays` is unset,
 so the default applies; the oldest file here is 2026-10-26). A 120-day backfill therefore gets full Claude sessions for about
 24 days only; earlier days come from git, `history.jsonl` (prompts), T3's DB, opencode and Cursor. Every day Almanac isn't
-collecting loses another day of Claude sessions. Raising `cleanupPeriodDays` is a change to Claude Code settings, which needs the
-human's approval (CLAUDE.md); not done.
+collecting loses another day of Claude sessions. On 2026-11-19 the human approved raising `cleanupPeriodDays` to 365 (`~/.claude/settings.json`); it stops further loss from that day on.
 
 ## Claude Code JSONL
 
