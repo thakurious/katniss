@@ -7,7 +7,7 @@ an Obsidian knowledge map, a daily Daybook, todos, and proactive help. Claude (S
 backbone, Haiku 5.5 for bulk work) does the understanding; everything else runs locally. It uses the Claude **subscription** (Claude Code headless), with Grok 4.7 on
 Acme LiteLLM as a fallback only when less than 10 % of the subscription window is left.
 
-Status: **planned 2026-11-18, nothing built.** Read `../CLAUDE.md` first, then `../PROGRESS.md`, then
+Status: **planned 2026-11-18; A0 spikes and A1 core built 2026-11-19** (details in `../PROGRESS.md`). Read `../CLAUDE.md` first, then `../PROGRESS.md`, then
 the section of this file for the current phase. Decisions are in `DECISIONS.md` (D1…); proposals not
 yet approved are marked P-D.
 
@@ -115,7 +115,8 @@ Phases A0–A4 don't need Trowel 12 (they use a mock for `embed_texts` and run w
 
 Socket: `$XDG_RUNTIME_DIR/almanac/almanacd.sock`, newline-delimited JSON, same envelope and peer-uid
 check as Trowel's PROTOCOL §1–2 (copy those rules; don't invent new ones). Socket activation via
-`almanacd.socket`.
+`almanacd.socket`. Taking the activated fd needs one `from_raw_fd`, so the workspace lint is `unsafe_code = "deny"`
+(not `forbid`) with a single audited `#[allow]` in `almanacd/src/systemd.rs`, as Trowel does (A1).
 
 ### 1.2 Paths
 
@@ -628,6 +629,11 @@ and protocol ≥ 4, whisper model present, PipeWire reachable, disk free ≥ 2 G
 
 As §1.6. Copy Trowel's fixture corpus into `crates/almanac-core/tests/fixtures/sensitive/` and add
 session/code cases.
+
+**Built 2026-11-19 (A1):** socket ops `hello`, `status`, `jobs_list`, `jobs_retry`, `jobs_cancel`; CLI `status`, `doctor`,
+`config check|path`, `jobs list|retry|cancel`. The other ops and commands above arrive with the phase that owns their
+data (search/ask A3–A5, todo A7, meeting A6, inbox/subscribe A5, day_close A4, ingest A8, projects/backfill A2,
+usage/llm test A3). Idle detection waits for P-D15.
 
 ### A1 acceptance
 

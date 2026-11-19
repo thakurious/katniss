@@ -6,6 +6,7 @@ pub mod db;
 pub mod jobs;
 pub mod paths;
 pub mod project;
+pub mod proto;
 pub mod redact;
 
 /// Version of the workspace, shared by every binary and reported by `doctor`.

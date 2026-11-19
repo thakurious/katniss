@@ -1,0 +1,70 @@
+//! A blocking client for `almanacd.sock`: connect, `hello`, then one call at a time.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context};
+use serde_json::{json, Value};
+
+pub struct Client {
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+    next_id: u64,
+    pub daemon: String,
+}
+
+impl Client {
+    pub fn connect(socket: &Path) -> anyhow::Result<Self> {
+        let stream = UnixStream::connect(socket).with_context(|| {
+            format!(
+                "almanacd isn't running ({}); start it with `systemctl --user start almanacd`",
+                socket.display()
+            )
+        })?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut c = Self {
+            reader: BufReader::new(stream.try_clone()?),
+            writer: stream,
+            next_id: 1,
+            daemon: String::new(),
+        };
+        let hello = c.call(
+            "hello",
+            json!({"protocol": almanac_core::proto::PROTOCOL, "client": "almanac-cli", "pid": std::process::id()}),
+        )?;
+        c.daemon = hello["daemon"].as_str().unwrap_or("?").to_string();
+        Ok(c)
+    }
+
+    /// Sends `op` with `params` (an object) and returns the result fields of an `ok` response.
+    pub fn call(&mut self, op: &str, params: Value) -> anyhow::Result<Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut req = params;
+        req["id"] = json!(id);
+        req["op"] = json!(op);
+        let mut line = serde_json::to_vec(&req)?;
+        line.push(b'\n');
+        self.writer.write_all(&line)?;
+        let mut buf = String::new();
+        if self.reader.read_line(&mut buf)? == 0 {
+            bail!("almanacd closed the connection");
+        }
+        let mut v: Value = serde_json::from_str(&buf).context("almanacd sent a malformed reply")?;
+        if v["ok"] != json!(true) {
+            let e = &v["error"];
+            return Err(anyhow!(
+                "{} ({})",
+                e["message"].as_str().unwrap_or("request failed"),
+                e["code"].as_str().unwrap_or("?")
+            ));
+        }
+        if let Some(m) = v.as_object_mut() {
+            m.remove("id");
+            m.remove("ok");
+        }
+        Ok(v)
+    }
+}

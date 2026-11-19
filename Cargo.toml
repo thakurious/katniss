@@ -35,7 +35,8 @@ regex = "1"
 sha2 = "0.10"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`: almanacd takes its systemd socket with one audited `from_raw_fd` (systemd.rs).
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

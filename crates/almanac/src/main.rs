@@ -1,3 +1,277 @@
-fn main() {
-    println!("almanac {}", almanac_core::VERSION);
+//! `almanac`: the CLI (PLAN A1.5). Talks to `almanacd` over its socket; `doctor` and `config check`
+//! also work with the daemon down. Every command takes `--json`.
+
+mod client;
+mod doctor;
+
+use std::process::ExitCode;
+
+use almanac_core::config::Config;
+use almanac_core::paths::Paths;
+use clap::{Parser, Subcommand};
+use serde_json::{json, Value};
+
+#[derive(Parser)]
+#[command(
+    name = "almanac",
+    version,
+    about = "Almanac: your work and meetings, remembered"
+)]
+struct Cli {
+    /// Print machine-readable JSON instead of text.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// What the daemon is doing.
+    Status,
+    /// Check everything Almanac depends on.
+    Doctor,
+    /// Configuration.
+    Config {
+        #[command(subcommand)]
+        cmd: ConfigCmd,
+    },
+    /// The job queue.
+    Jobs {
+        #[command(subcommand)]
+        cmd: JobsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// Validate config.toml and print the effective configuration.
+    Check,
+    /// Print the config file's path.
+    Path,
+}
+
+#[derive(Subcommand)]
+enum JobsCmd {
+    /// Recent jobs, newest first.
+    List {
+        /// Only these states (queued, running, done, failed, dead, cancelled); repeatable.
+        #[arg(long = "state")]
+        states: Vec<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: i64,
+    },
+    /// Run a failed, dead or cancelled job again.
+    Retry { id: i64 },
+    /// Cancel a queued job.
+    Cancel { id: i64 },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let paths = Paths::from_env();
+    match run(&cli, &paths) {
+        Ok(code) => code,
+        Err(e) => {
+            if cli.json {
+                println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
+            } else {
+                eprintln!("almanac: {e:#}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn print(json_out: bool, value: &Value, text: impl FnOnce() -> String) {
+    if json_out {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        );
+    } else {
+        print!("{}", text());
+    }
+}
+
+fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
+    match &cli.cmd {
+        Cmd::Status => {
+            let mut c = client::Client::connect(&paths.socket())?;
+            let s = c.call("status", json!({}))?;
+            print(cli.json, &s, || status_text(&s));
+        }
+        Cmd::Doctor => {
+            let checks = doctor::run(paths);
+            let failed = checks.iter().any(|c| c.status == doctor::Status::Fail);
+            let v = json!(checks);
+            print(cli.json, &v, || doctor::text(&checks));
+            if failed {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        Cmd::Config {
+            cmd: ConfigCmd::Path,
+        } => {
+            let p = paths.config_file();
+            print(cli.json, &json!({"path": p}), || {
+                format!("{}\n", p.display())
+            });
+        }
+        Cmd::Config {
+            cmd: ConfigCmd::Check,
+        } => {
+            let file = paths.config_file();
+            let c = Config::load(&file)?;
+            let tz = c.timezone().map_err(anyhow::Error::msg)?;
+            let v = json!({"ok": true, "path": file, "exists": file.exists(), "timezone": tz.name(), "config": c});
+            print(cli.json, &v, || {
+                let source = if file.exists() {
+                    format!("{} is valid", file.display())
+                } else {
+                    format!("{} doesn't exist; using the defaults", file.display())
+                };
+                let body = toml_text(&c);
+                format!("{source} (time zone {}).\n\n{body}", tz.name())
+            });
+        }
+        Cmd::Jobs { cmd } => {
+            let mut c = client::Client::connect(&paths.socket())?;
+            match cmd {
+                JobsCmd::List { states, limit } => {
+                    let r = c.call("jobs_list", json!({"states": states, "limit": limit}))?;
+                    print(cli.json, &r, || jobs_text(&r["jobs"]));
+                }
+                JobsCmd::Retry { id } | JobsCmd::Cancel { id } => {
+                    let op = if matches!(cmd, JobsCmd::Retry { .. }) {
+                        "jobs_retry"
+                    } else {
+                        "jobs_cancel"
+                    };
+                    let r = c.call(op, json!({"job": id}))?;
+                    print(cli.json, &r, || {
+                        let was = r["was"].as_str().unwrap_or("?");
+                        if r["changed"] == json!(true) {
+                            format!("Job {id} ({was}): done.\n")
+                        } else {
+                            format!("Job {id} is {was}; nothing to do.\n")
+                        }
+                    });
+                }
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn toml_text(c: &Config) -> String {
+    toml::to_string_pretty(c).unwrap_or_else(|e| format!("(can't print: {e})\n"))
+}
+
+fn ago(ts: &Value) -> String {
+    let Some(ts) = ts.as_i64() else {
+        return "never".into();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let s = (now - ts).max(0);
+    match s {
+        0..=59 => format!("{s}s ago"),
+        60..=3599 => format!("{}m ago", s / 60),
+        3600..=86_399 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86_400),
+    }
+}
+
+fn status_text(s: &Value) -> String {
+    let d = &s["daemon"];
+    let sys = &s["system"];
+    let yn = |v: &Value, yes: &str, no: &str| match v.as_bool() {
+        Some(true) => yes.to_string(),
+        Some(false) => no.to_string(),
+        None => "unknown".to_string(),
+    };
+    let power = match (sys["on_battery"].as_bool(), sys["battery_pct"].as_f64()) {
+        (Some(true), Some(p)) => format!("battery {p:.0}%"),
+        (Some(false), Some(p)) => format!("AC (battery {p:.0}%)"),
+        (Some(b), None) => yn(&Value::Bool(b), "battery", "AC"),
+        _ => "unknown".into(),
+    };
+    let queue: Vec<String> = s["queue"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|q| {
+                    format!(
+                        "{} {} {}",
+                        q["lane"].as_str().unwrap_or("?"),
+                        q["count"],
+                        q["state"].as_str().unwrap_or("?")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let flush = &sys["last_flush"];
+    let flush = if flush.is_null() {
+        "none yet".to_string()
+    } else {
+        format!(
+            "{} ({} ms, {})",
+            ago(&flush["at"]),
+            flush["took_ms"],
+            flush["reason"].as_str().unwrap_or("?")
+        )
+    };
+    format!(
+        "almanacd {} · pid {} · up {}s\n\
+         Day        {} ({}, starts {} {})\n\
+         Queue      {}\n\
+         System     bus {} · {} · {} · {} · sleep inhibitor {}\n\
+         Last flush {}\n\
+         Collectors none yet (A2)\n\
+         Meetings   {}\n",
+        d["version"].as_str().unwrap_or("?"),
+        d["pid"],
+        d["uptime_s"],
+        s["day"]["today"].as_str().unwrap_or("?"),
+        s["day"]["state"].as_str().unwrap_or("?"),
+        s["day"]["starts_at"].as_str().unwrap_or("?"),
+        s["day"]["timezone"].as_str().unwrap_or("?"),
+        if queue.is_empty() {
+            "empty".into()
+        } else {
+            queue.join(", ")
+        },
+        sys["bus"].as_str().unwrap_or("?"),
+        power,
+        yn(&sys["online"], "online", "offline"),
+        yn(&sys["locked"], "locked", "unlocked"),
+        yn(&sys["inhibitor"], "held", "not held"),
+        flush,
+        s["meeting"]["why"].as_str().unwrap_or("?"),
+    )
+}
+
+fn jobs_text(jobs: &Value) -> String {
+    let Some(list) = jobs.as_array().filter(|a| !a.is_empty()) else {
+        return "No jobs.\n".into();
+    };
+    let mut out = String::new();
+    for j in list {
+        out.push_str(&format!(
+            "{:>6}  {:<9} {:<4} try {}  {}{}\n",
+            j["id"],
+            j["state"].as_str().unwrap_or("?"),
+            j["lane"].as_str().unwrap_or("?"),
+            j["attempts"],
+            j["key"].as_str().unwrap_or("?"),
+            j["error"]
+                .as_str()
+                .map(|e| format!("  ({e})"))
+                .unwrap_or_default(),
+        ));
+    }
+    out
 }

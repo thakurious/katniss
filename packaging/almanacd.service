@@ -8,7 +8,9 @@ After=almanacd.socket
 Type=notify
 ExecStart=%h/.local/bin/almanacd
 Restart=on-failure
-# almanacd must send WATCHDOG=1 at least every 30 s (A1.3); do not install this unit before it does.
+# Exit 78 (EX_CONFIG) is a bad config.toml: restarting can't fix it; `almanac doctor` explains it.
+RestartPreventExitStatus=78
+# almanacd pings WATCHDOG=1 every 30 s while its database answers.
 WatchdogSec=60
 NoNewPrivileges=yes
 

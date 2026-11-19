@@ -1,3 +1,161 @@
-fn main() {
-    println!("almanacd {}", almanac_core::VERSION);
+//! `almanacd`: the Almanac daemon (PLAN §1.1). Today it owns the database, recovers interrupted jobs,
+//! serves the socket API, follows sleep/lock/power/network over D-Bus and keeps systemd's watchdog fed.
+//! Collectors (A2), the LLM lanes (A3) and the rest attach to this skeleton.
+
+mod server;
+mod state;
+mod system;
+mod systemd;
+
+use std::os::unix::fs::PermissionsExt;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use almanac_core::config::Config;
+use almanac_core::day::DayClock;
+use almanac_core::paths::{ensure_private_dir, Paths};
+use almanac_core::{db, jobs};
+
+use crate::state::{now, Daemon};
+
+/// sysexits EX_CONFIG: the unit sets `RestartPreventExitStatus=78` so a bad config doesn't loop.
+const EX_CONFIG: u8 = 78;
+
+fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("almanacd {}", almanac_core::VERSION);
+        return ExitCode::SUCCESS;
+    }
+    // Before any thread exists: take the systemd socket and clear its variables.
+    let activated = systemd::take_listener();
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("almanacd: can't start the runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    rt.block_on(run(activated))
+}
+
+fn fail(code: u8, msg: String) -> ExitCode {
+    eprintln!("almanacd: {msg}");
+    systemd::notify(&format!("STATUS={msg}"));
+    ExitCode::from(code)
+}
+
+async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
+    let paths = Paths::from_env();
+    let config = match Config::load(&paths.config_file()) {
+        Ok(c) => c,
+        Err(e) => return fail(EX_CONFIG, format!("config error, not starting: {e}")),
+    };
+    let tz = match config.timezone() {
+        Ok(tz) => tz,
+        Err(e) => return fail(EX_CONFIG, format!("config error, not starting: {e}")),
+    };
+    let clock = DayClock::new(tz, config.day_starts_at());
+    let conn = match db::open(&paths.db_file()) {
+        Ok(c) => c,
+        Err(e) => return fail(1, format!("database {}: {e}", paths.db_file().display())),
+    };
+    match jobs::recover(&conn, now()) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("almanacd: requeued {n} job(s) interrupted by the last stop"),
+        Err(e) => return fail(1, format!("job recovery failed: {e}")),
+    }
+
+    let (listener, owned_socket) = match activated {
+        Some(l) => (l, false),
+        None => match bind(&paths) {
+            Ok(l) => (l, true),
+            Err(e) => return fail(1, e),
+        },
+    };
+    let listener = match listener
+        .set_nonblocking(true)
+        .and_then(|()| tokio::net::UnixListener::from_std(listener))
+    {
+        Ok(l) => l,
+        Err(e) => return fail(1, format!("socket: {e}")),
+    };
+
+    let d = Arc::new(Daemon::new(paths.clone(), config, clock, conn));
+    tokio::spawn(server::serve(d.clone(), listener));
+    tokio::spawn(system::run(d.clone()));
+    if let Some(every) = systemd::watchdog_interval() {
+        tokio::spawn(watchdog(d.clone(), every));
+    }
+    systemd::notify("READY=1\nSTATUS=running");
+    eprintln!(
+        "almanacd {} ready on {}",
+        almanac_core::VERSION,
+        paths.socket().display()
+    );
+
+    shutdown_signal().await;
+    systemd::notify("STOPPING=1");
+    d.flush("shutdown");
+    if owned_socket {
+        let _ = std::fs::remove_file(paths.socket());
+    }
+    ExitCode::SUCCESS
+}
+
+/// Binds the socket ourselves (no systemd activation): directory 0700, socket 0600, a stale socket
+/// replaced, a live daemon left alone.
+fn bind(paths: &Paths) -> Result<std::os::unix::net::UnixListener, String> {
+    let path = paths.socket();
+    ensure_private_dir(&paths.runtime_dir)
+        .map_err(|e| format!("{}: {e}", paths.runtime_dir.display()))?;
+    if path.exists() {
+        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            return Err(format!("another almanacd is running on {}", path.display()));
+        }
+        std::fs::remove_file(&path).map_err(|e| format!("stale {}: {e}", path.display()))?;
+    }
+    let l = std::os::unix::net::UnixListener::bind(&path)
+        .map_err(|e| format!("bind {}: {e}", path.display()))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+    Ok(l)
+}
+
+/// Pings systemd only while the database answers, so a wedged daemon gets restarted.
+async fn watchdog(d: Arc<Daemon>, every: std::time::Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        let d2 = d.clone();
+        let alive = tokio::task::spawn_blocking(move || {
+            d2.db()
+                .query_row("SELECT 1", [], |r| r.get::<_, i64>(0))
+                .is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        if alive {
+            systemd::notify("WATCHDOG=1");
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        // Without signal handlers, run until killed.
+        std::future::pending::<()>().await;
+        return;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
 }
