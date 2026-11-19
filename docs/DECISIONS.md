@@ -55,11 +55,19 @@ The human asked for a bar button to record today's calls for analysis. `scripts/
 `ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
 capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-day retention is not enforced yet).
 
+## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
+The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
+`-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
+(`ggml-silero-v5.1.2.bin`, `--vad`), language `auto`, 4 threads, each track (`me`, `them`) transcribed separately (A6.5).
+Measured (A0.3, 10-min English call clip, machine under load): RTF 0.23, 234 MB CPU-side RSS. Rejected for now:
+large-v3 (RTF 0.68), CPU-only turbo (RTF 0.89). **Deferred by the human:** WER/CER on Hindi and Hinglish, faster-whisper,
+a Hinglish fine-tune, OpenVINO on the NPU. Revisit if real meeting notes come out poor; the model path is config
+(`meetings.model`), so swapping it needs no code change.
+
 ## Proposed
 
 - **P-D12 Capture method**: outcome of spike A0.2 (`pw-record` following defaults vs restart-and-stitch;
   echo-cancel module or not).
-- **P-D13 Speech engine and model**: outcome of spike A0.3.
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D15 Idle detection via `ext-idle-notify-v1`** (`wayland-client` dependency) (A1.3).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.

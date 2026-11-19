@@ -430,6 +430,9 @@ Measure: WER on English, CER on Hindi (Devanagari), WER on romanized output afte
 pass, real-time factor, peak RAM/VRAM, model load time, whether RAM is fully returned after exit. Gate:
 pick the best accuracy with RTF ≤ 0.25 (1 h of audio in ≤ 15 min) on AC. Record as P-D for human
 approval. Also test VAD (Silero via whisper.cpp `--vad` or sherpa-onnx) for time saved.
+**Decided 2026-11-19 (D13, human):** whisper.cpp large-v3-turbo q5_0 on Vulkan with Silero VAD, RTF 0.23 on a
+10-min English clip. The accuracy measurements were deferred by the human (speed now, tune with real use); the
+recording used was English, so Hindi/Hinglish quality is unmeasured. Numbers in `PROGRESS.md` (A0.3 entry).
 
 ### A0.4 Spike: session sources
 
@@ -504,10 +507,12 @@ keep_audio_days = 14
 record_mic = true
 auto_detect = "ask"               # "ask" | "auto-calendar" | "off"
 language = "auto"                 # whisper hint
+model = "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin"   # D13
+vad_model = "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin"
 output_script = "roman"           # "roman" | "devanagari" | "as-spoken"
 
 [backfill]
-days = 90
+days = 120                         # D17
 ```
 
 Validation errors make `almanacd` refuse to start with a clear message (and `almanac doctor`
