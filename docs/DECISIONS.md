@@ -45,6 +45,16 @@ Same file path (`Daybook/YYYY/YYYY-MM-DD.md`); existing Maestro regions are pres
 One embedding model in RAM (EmbeddingGemma 2, multilingual, on the GPU). Without Trowel, search is
 keyword-only (PLAN §1.8).
 
+## D17. Claude account, backfill depth, name (human, 2026-11-19)
+Almanac uses the omarchy `personal` Claude Code account (`~/.local/state/omarchy/agents/accounts/claude/personal`,
+plan Pro) with LiteLLM Grok 4.7 as the fallback, thresholds as in D5. Backfill defaults to **120 days** (estimate
+shown before anything is spent). The name "Almanac" stays.
+
+## D18. Stopgap call recorder before A6 (agent, 2026-11-19, at the human's request)
+The human asked for a bar button to record today's calls for analysis. `scripts/almanac-rec` (bash + `pw-record` +
+`ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
+capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-day retention is not enforced yet).
+
 ## Proposed
 
 - **P-D12 Capture method**: outcome of spike A0.2 (`pw-record` following defaults vs restart-and-stitch;

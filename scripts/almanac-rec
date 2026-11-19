@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# almanac-rec: stopgap call recorder used until almanacd's meeting capture exists (A6).
+# Records two tracks, "me" (default microphone) and "them" (default speaker/headset monitor), as
+# 16 kHz mono s16 WAV segments of 30 s under ~/.local/share/almanac/meetings/<id>/{me,them}/.
+# Segment names are the wall-clock start time (YYYYmmdd-HHMMSS.wav), so tracks can be aligned and
+# gaps (device switch, suspend) are visible. Audio never leaves the machine and is not transcribed here.
+#
+#   almanac-rec start [NAME]   begin a recording
+#   almanac-rec stop           end it (finalizes the last segment)
+#   almanac-rec toggle         start or stop (what the bar widget calls)
+#   almanac-rec status [--json]
+#   almanac-rec list           recorded meetings, newest first
+set -u
+
+DATA="${ALMANAC_DATA:-$HOME/.local/share/almanac}/meetings"
+RUN="${ALMANAC_RUN:-${XDG_RUNTIME_DIR:-/tmp}/almanac/rec}"
+SEGMENT_SECONDS="${ALMANAC_REC_SEGMENT_SECONDS:-30}"
+MIN_FREE_KB=$((1024 * 1024))        # refuse to start below 1 GB free
+STOP_FREE_KB=$((300 * 1024))        # stop below 300 MB free
+
+now_ms() { date +%s%3N; }
+
+event() { # event KIND [key=value ...] -> events.jsonl in the meeting dir
+  local kind=$1; shift
+  local args=(--arg kind "$kind" --argjson t "$(now_ms)")
+  local expr='{t:$t, kind:$kind}'
+  local kv
+  for kv in "$@"; do
+    args+=(--arg "${kv%%=*}" "${kv#*=}")
+    expr+=" + {${kv%%=*}: \$${kv%%=*}}"
+  done
+  jq -nc "${args[@]}" "$expr" >>"$DIR/events.jsonl"
+}
+
+current_dir() { [ -f "$RUN/current" ] && cat "$RUN/current"; }
+
+supervisor_alive() {
+  local pid
+  pid=$(cat "$RUN/supervisor.pid" 2>/dev/null) || return 1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q 'almanac-rec' "/proc/$pid/cmdline" 2>/dev/null
+}
+
+default_of() { # default_of source|sink
+  pactl "get-default-$1" 2>/dev/null
+}
+
+has_audio() { find "$1" -name '*.wav' -size +20k 2>/dev/null | grep -q .; }
+
+free_kb() { df --output=avail -k "$DATA" | tail -1 | tr -d ' '; }
+
+run_track() { # run_track NAME source|sink   (runs inside the supervisor)
+  local name=$1 kind=$2 tag="almanacrec-$ID-$1"
+  local props="node.name=$tag"
+  [ "$kind" = sink ] && props+=" stream.capture.sink=true"
+  mkdir -p "$DIR/$name"
+  local fails=0 t0 changed
+  while [ ! -e "$DIR/.stop" ]; do
+    local dev pl
+    dev=$(default_of "$kind")
+    event track_start "track=$name" "device=$dev"
+    t0=$SECONDS; changed=0
+    (
+      pw-record --raw --rate 16000 --channels 1 --format s16 -P "$props" - 2>>"$DIR/$name.err" |
+        ffmpeg -loglevel error -f s16le -ar 16000 -ac 1 -i - \
+          -f segment -segment_time "$SEGMENT_SECONDS" -strftime 1 -segment_format_options flush_packets=1 -c:a pcm_s16le \
+          "$DIR/$name/%Y%m%d-%H%M%S.wav" 2>>"$DIR/$name.err"
+    ) &
+    pl=$!
+    while kill -0 "$pl" 2>/dev/null; do
+      sleep 2
+      [ -e "$DIR/.stop" ] && break
+      if [ "$(default_of "$kind")" != "$dev" ]; then
+        event device_change "track=$name" "from=$dev" "to=$(default_of "$kind")"
+        changed=1
+        break
+      fi
+    done
+    # SIGINT makes pw-record flush and close; ffmpeg then sees EOF and finalizes the last segment.
+    pkill -INT -f "^(/usr/bin/)?pw-record .*$tag" 2>/dev/null
+    wait "$pl" 2>/dev/null
+    event track_end "track=$name"
+    [ -e "$DIR/.stop" ] && break
+    # A recorder that exits within 4 s on its own is failing (PipeWire down, device gone), not finishing.
+    if [ "$changed" = 0 ] && [ $((SECONDS - t0)) -lt 4 ]; then
+      fails=$((fails + 1))
+      if [ "$fails" -ge 3 ]; then
+        [ -e "$DIR/.degraded-$name" ] || event track_failing "track=$name"
+        echo "$name recorder keeps exiting: $(tail -n1 "$DIR/$name.err" 2>/dev/null)" >"$DIR/.degraded-$name"
+        sleep 4
+      fi
+    else
+      fails=0; rm -f "$DIR/.degraded-$name"
+    fi
+    sleep 1   # restart in a new segment
+  done
+}
+
+supervise() { # almanac-rec _run DIR
+  DIR=$1; ID=$(basename "$DIR")
+  echo $$ >"$RUN/supervisor.pid"
+  trap 'touch "$DIR/.stop"' TERM INT HUP
+  event start
+  run_track me source &
+  run_track them sink &
+  while [ ! -e "$DIR/.stop" ]; do
+    sleep 2
+    if [ "$(free_kb)" -lt "$STOP_FREE_KB" ]; then
+      event stop_low_disk
+      touch "$DIR/.stop"
+    fi
+  done
+  wait
+  local stopped; stopped=$(date +%s)
+  local nme nthem
+  nme=$(find "$DIR/me" -name '*.wav' 2>/dev/null | wc -l)
+  nthem=$(find "$DIR/them" -name '*.wav' 2>/dev/null | wc -l)
+  jq --argjson s "$stopped" --argjson a "$nme" --argjson b "$nthem" \
+    '. + {stopped_at:$s, segments:{me:$a, them:$b}}' "$DIR/meeting.json" >"$DIR/meeting.json.tmp" &&
+    mv "$DIR/meeting.json.tmp" "$DIR/meeting.json"
+  event stop
+  rm -f "$RUN/current" "$RUN/supervisor.pid"
+}
+
+cmd_start() {
+  mkdir -p "$DATA" "$RUN"
+  chmod 700 "$HOME/.local/share/almanac" "$DATA" 2>/dev/null
+  if supervisor_alive; then echo "already recording: $(current_dir)" >&2; return 1; fi
+  for t in pw-record ffmpeg pactl jq; do
+    command -v "$t" >/dev/null || { echo "almanac-rec: $t not found" >&2; return 1; }
+  done
+  if [ "$(free_kb)" -lt "$MIN_FREE_KB" ]; then echo "almanac-rec: less than 1 GB free, not starting" >&2; return 1; fi
+  local id dir name=${1:-}
+  id=$(date +%Y%m%d-%H%M%S)
+  dir="$DATA/$id"
+  mkdir -p "$dir/me" "$dir/them"
+  jq -n --arg id "$id" --arg name "${name:-Call $(date +%H:%M)}" --argjson s "$(date +%s)" \
+    '{id:$id, name:$name, started_at:$s, format:"s16le 16000 Hz mono WAV segments"}' >"$dir/meeting.json"
+  echo "$dir" >"$RUN/current"
+  setsid -f "$0" _run "$dir" >>"$dir/supervisor.log" 2>&1 </dev/null
+  # Wait until the supervisor has registered itself, so an immediate `status` is truthful.
+  local i
+  for i in $(seq 1 30); do supervisor_alive && break; sleep 0.1; done
+  supervisor_alive || { echo "almanac-rec: failed to start, see $dir/supervisor.log" >&2; return 1; }
+  # Prove audio is arriving on both tracks before reporting success; a silent "recording" is the worst
+  # failure. ffmpeg creates the segment file before any audio, so test for real bytes (> 20 kB ~ 0.6 s).
+  for i in $(seq 1 80); do
+    has_audio "$dir/me" && has_audio "$dir/them" && break
+    sleep 0.1
+  done
+  if ! { has_audio "$dir/me" && has_audio "$dir/them"; }; then
+    echo "almanac-rec: no audio from PipeWire after 8 s ($(tail -qn1 "$dir/me.err" "$dir/them.err" 2>/dev/null | sort -u | head -n1)); stopping" >&2
+    cmd_stop >/dev/null 2>&1
+    return 1
+  fi
+  echo "recording: $dir"
+}
+
+cmd_stop() {
+  supervisor_alive || { rm -f "$RUN/current" "$RUN/supervisor.pid"; echo "not recording" >&2; return 1; }
+  local dir pid; dir=$(current_dir); pid=$(cat "$RUN/supervisor.pid")
+  touch "$dir/.stop"
+  kill -TERM "$pid" 2>/dev/null
+  local i
+  for i in $(seq 1 150); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$pid" 2>/dev/null; then echo "almanac-rec: supervisor did not exit in 15 s" >&2; return 1; fi
+  echo "stopped: $dir"
+}
+
+cmd_status() {
+  local json=${1:-}
+  if supervisor_alive && [ -n "$(current_dir)" ]; then
+    local dir started warn; dir=$(current_dir); started=$(jq -r .started_at "$dir/meeting.json")
+    warn=$(cat "$dir"/.degraded-* 2>/dev/null | head -n1)
+    if [ "$json" = --json ]; then
+      jq -nc --arg dir "$dir" --argjson s "$started" --arg name "$(jq -r .name "$dir/meeting.json")" --arg w "$warn" \
+        '{state:"recording", dir:$dir, name:$name, started_at:$s} + (if $w != "" then {warning:$w} else {} end)'
+    else
+      echo "recording $(( $(date +%s) - started )) s: $dir${warn:+ WARNING: $warn}"
+    fi
+  else
+    # A crashed supervisor leaves `current` behind; clean it so the widget does not lie.
+    [ -f "$RUN/current" ] && rm -f "$RUN/current" "$RUN/supervisor.pid"
+    if [ "$json" = --json ]; then echo '{"state":"idle"}'; else echo idle; fi
+  fi
+}
+
+cmd_list() {
+  local d
+  for d in $(ls -1d "$DATA"/*/ 2>/dev/null | sort -r); do
+    jq -r --arg d "$d" '[.id, .name, ((.stopped_at // .started_at) - .started_at | tostring) + " s", (.segments // {} | tostring)] | @tsv' "$d/meeting.json" 2>/dev/null
+  done
+}
+
+case "${1:-}" in
+  start)  shift; cmd_start "$@" ;;
+  stop)   cmd_stop ;;
+  toggle) if supervisor_alive; then cmd_stop; else cmd_start; fi ;;
+  status) shift; cmd_status "$@" ;;
+  list)   cmd_list ;;
+  _run)   shift; supervise "$@" ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

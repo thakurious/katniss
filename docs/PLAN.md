@@ -233,7 +233,7 @@ claude -p --no-session-persistence --output-format json \
   a real run) are in `docs/API-NOTES.md` §1.
 - Streaming (Ask): `--output-format stream-json --include-partial-messages`, forwarding text deltas to
   Trowel.
-- **Account:** `config.llm.claude_config_dir`. This machine has several Claude Code config dirs
+- **Account:** `config.llm.claude_config_dir`, **decided: the omarchy `personal` dir** (D17). This machine has several Claude Code config dirs
   (`~/.claude`, `~/.claude_personal`, `~/.local/state/omarchy/agents/accounts/claude/personal`).
   Almanac sets `CLAUDE_CONFIG_DIR` to the chosen one. `almanac doctor` checks that it's logged in with
   `claude auth status` (verified: prints JSON with `loggedIn`, `email`, `subscriptionType`; parse from the first
@@ -304,7 +304,7 @@ Almanac must not eat the user's interactive budget.
   (invalid ones are stripped and the answer marked "unverified" if none remain).
 - Prompts start with a stable system prompt. Claude Code's own prompt caching applies; nothing else to
   manage.
-- **Backfill pacing:** 90 days ≈ 300 sessions + 1 200 commits ≈ 60 batched calls. The usage guard
+- **Backfill pacing:** the default depth is **120 days** (D17) ≈ 400 sessions + 1 600 commits ≈ 80 batched calls. The usage guard
   spreads them over idle time while `u < 60 %`. `almanac backfill --dry-run` shows the call count and an
   estimated duration instead of dollars.
 
@@ -485,7 +485,7 @@ window_tracking = true
 terminal_hook = true
 
 [llm]
-claude_config_dir = "~/.claude"   # which subscription account
+claude_config_dir = "~/.local/state/omarchy/agents/accounts/claude/personal"   # which subscription account (D17)
 bulk_max_utilization = 0.60
 fallback_at_utilization = 0.90
 [llm.models]
@@ -720,10 +720,10 @@ lefthook set their own `core.hooksPath`, which overrides the global one. Reflogs
 
 ### A2.8 Backfill
 
-- `almanac backfill --days 90 --dry-run`: counts commits, PRs, sessions, estimates tokens and cost
+- `almanac backfill --days 120 --dry-run`: counts commits, PRs, sessions, estimates tokens and cost
   calls, and expected duration under the usage guard, and prints a table.
-- Without `--dry-run`: asks for confirmation in the CLI; from Trowel's Inbox: "Import 90 days of
-  history: 1 240 commits, 310 sessions, ≈ 60 Claude calls over idle time. Import / Not now".
+- Without `--dry-run`: asks for confirmation in the CLI; from Trowel's Inbox: "Import 120 days of
+  history: 1 600 commits, 400 sessions, ≈ 80 Claude calls over idle time. Import / Not now".
 - Runs as low-priority bulk jobs under the usage guard (§1.7); applies results as they come; resumable.
 - Days older than today are closed in order once their data is in; their Daybooks are written only if
   `backfill.daybooks = true` (default true for days without an existing Maestro Daybook; never
