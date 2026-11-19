@@ -85,6 +85,11 @@ Snippets don't expand while typing in other apps (that would need an fcitx5 addo
 
 Only a fixed allow-list runs; the panel sends ids, never command lines.
 
+## Panel Background (D40)
+
+Settings → Panel Background: Solid, Frosted (default) or Clear. Captions and accent/error text adjust per theme so they stay
+readable (WCAG AA); Clear on a bright desktop can fall short for a few themes.
+
 ## Extensions (D39)
 
 Other programs add commands, a `!`-style prefix source, full views with chips and previews (markdown, a

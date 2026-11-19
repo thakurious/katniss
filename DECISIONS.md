@@ -461,6 +461,13 @@ lists state, toggles and restarts. Plan deviations: the extension's id is `ext` 
 with the envelope); the Extensions screen is its own command rather than a Settings section (Settings
 entries are static); views are flat `Trowel/*View.qml` files.
 
+## D40. **Visual direction and panel background** (agent's pick, human delegated, 2026-11-18)
+
+No mockups were made: the direction is a refinement of the current look (calm near-solid surface, one hairline, accent only for
+selection and focus, a card for the preview pane), with the Phase 13 work on legibility: captions, accent text and error text are
+derived per theme to WCAG AA (`Theme.secondaryAlpha/accentText/urgentText`; `scripts/contrast-check.py`), and Settings → Panel
+Background chooses Solid (0.98), Frosted (0.94, default) or Clear (0.80). Unapproved by the human until they sign off the gallery.
+
 ## Related approvals (2026-10-13)
 
 - `wl-clipboard-rs` is **not** approved yet. Decide after spike L0.3 shows whether file paste needs

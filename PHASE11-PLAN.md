@@ -1,6 +1,6 @@
 # Phases 11–13: UX fixes, the extension API, and the redesign
 
-Status: **planned 2026-11-18, not started.** Written after a live UX audit of the deployed build
+Status: **implemented 2026-11-18/19 (see PROGRESS.md "Handoff"); the human's live checks and gallery sign-off remain.** Written after a live UX audit of the deployed build
 (`fix-sd-listen-env-leak` at `ca074fc`). Read `CLAUDE.md`, then `PROGRESS.md`, then this file. The
 rules in `CLAUDE.md` apply unchanged: one phase per branch, tests with each task, gates with pasted
 output, ask before changing a decision in `DECISIONS.md`.
