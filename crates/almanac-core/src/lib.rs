@@ -1,5 +1,13 @@
 //! Config, database and migrations, models, redaction, project resolution and day logic.
 
+pub mod config;
+pub mod day;
+pub mod db;
+pub mod jobs;
+pub mod paths;
+pub mod project;
+pub mod redact;
+
 /// Version of the workspace, shared by every binary and reported by `doctor`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

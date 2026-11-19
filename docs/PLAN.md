@@ -158,14 +158,17 @@ check as Trowel's PROTOCOL §1–2 (copy those rules; don't invent new ones). So
 
 ### 1.4 Job queue
 
-Table `jobs(id, kind, key UNIQUE, payload JSON, state queued|running|done|failed|dead, priority, attempts,
-next_at, needs JSON {network, ac_or_battery_pct, idle, trowel}, created_at, updated_at, error)`.
+Table `jobs(id, kind, key UNIQUE, payload JSON, lane llm|cpu|io, state queued|running|done|failed|dead|cancelled,
+priority, attempts, next_at, needs JSON {network, ac_or_battery_pct, idle, trowel}, created_at, updated_at, error)`
+(`lane` and `cancelled` added in A1: the runner claims per lane, and `almanac jobs cancel` needs a state).
 
 - `key` deduplicates (e.g. `summarize-session:claude:<uuid>:<upto>`); enqueueing an existing queued
   key is a no-op.
 - Runner: one LLM lane (concurrency 3 for Haiku, 1 for Sonnet), one CPU lane (concurrency 1:
   transcription, embedding batches), one I/O lane (collectors, vault writes).
 - Backoff: 30 s, 2 min, 10 min, 1 h, then `dead` with an Inbox item.
+- Crash recovery: at start, jobs left `running` are queued again; the interrupted attempt counts, so a job
+  that crashes the daemon every time ends `dead` instead of looping.
 - Conditions are re-checked when power, network, or idle state changes and every 60 s.
 - On `PrepareForSleep(true)`: stop starting jobs; let running LLM calls finish or abort at 3 s and
   requeue them (they're idempotent).

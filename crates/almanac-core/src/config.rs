@@ -1,0 +1,590 @@
+//! `config.toml` (PLAN A1.1). Every key has a default, so a missing file is a valid config. Unknown keys
+//! are errors: a typo must not silently fall back to a default. `almanacd` refuses to start on any error
+//! and `almanac config check` / `doctor` print the same message.
+
+use std::path::Path;
+
+use chrono::NaiveTime;
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("can't read {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{path}: {message}")]
+    Parse { path: String, message: String },
+    #[error("{path}: {key}: {message}")]
+    Invalid {
+        path: String,
+        key: &'static str,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub general: General,
+    pub vault: Vault,
+    pub projects: Projects,
+    pub sources: Sources,
+    pub llm: Llm,
+    pub meetings: Meetings,
+    pub backfill: Backfill,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    /// Local time at which a day starts (§1.3); work before it belongs to the previous day.
+    pub day_starts_at: String,
+    /// `auto` (from `/etc/localtime`) or an IANA zone name.
+    pub timezone: String,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            day_starts_at: "04:00".into(),
+            timezone: "auto".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Vault {
+    pub enabled: bool,
+    pub path: String,
+    pub root: String,
+    pub daybook_dir: String,
+}
+
+impl Default for Vault {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: "~/Documents/Obsidian Vault".into(),
+            root: "Almanac".into(),
+            daybook_dir: "Daybook".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Projects {
+    pub code_roots: Vec<String>,
+    /// Project keys never collected (§1.5).
+    pub exclude: Vec<String>,
+}
+
+impl Default for Projects {
+    fn default() -> Self {
+        Self {
+            code_roots: vec![
+                "~/Projects".into(),
+                "~/Work".into(),
+                "~/.t3/worktrees".into(),
+            ],
+            exclude: Vec::new(),
+        }
+    }
+}
+
+/// `"auto"` or an explicit list of Claude Code config dirs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DirList {
+    Keyword(String),
+    List(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sources {
+    pub git: bool,
+    pub github: bool,
+    pub claude_code_dirs: DirList,
+    pub codex: bool,
+    pub opencode: bool,
+    pub cursor: bool,
+    pub screenshots_dir: String,
+    /// `google` or `none`.
+    pub calendar: String,
+    pub window_tracking: bool,
+    pub terminal_hook: bool,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            git: true,
+            github: true,
+            claude_code_dirs: DirList::Keyword("auto".into()),
+            codex: true,
+            opencode: true,
+            cursor: true,
+            screenshots_dir: "~/Pictures".into(),
+            calendar: "google".into(),
+            window_tracking: true,
+            terminal_hook: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Llm {
+    /// Which subscription account `claude -p` runs as (D17).
+    pub claude_config_dir: String,
+    /// Bulk jobs wait above this utilization (§1.7).
+    pub bulk_max_utilization: f64,
+    /// Everything moves to the fallback at or above this utilization.
+    pub fallback_at_utilization: f64,
+    pub models: Models,
+    pub fallback: Fallback,
+}
+
+impl Default for Llm {
+    fn default() -> Self {
+        Self {
+            claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal".into(),
+            bulk_max_utilization: 0.60,
+            fallback_at_utilization: 0.90,
+            models: Models::default(),
+            fallback: Fallback::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Models {
+    pub bulk: String,
+    pub synth: String,
+}
+
+impl Default for Models {
+    fn default() -> Self {
+        Self {
+            bulk: "haiku".into(),
+            synth: "sonnet".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fallback {
+    pub enabled: bool,
+    /// Provider name in `~/.config/opencode/opencode.json`; the key is read from there at call time.
+    pub opencode_provider: String,
+    pub model: String,
+}
+
+impl Default for Fallback {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            opencode_provider: "acme-litellm".into(),
+            model: "grok-4.7".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Meetings {
+    pub keep_audio_days: u32,
+    pub record_mic: bool,
+    /// `ask`, `auto-calendar` or `off`.
+    pub auto_detect: String,
+    /// Whisper language hint: `auto` or a two-letter code.
+    pub language: String,
+    /// `roman`, `devanagari` or `as-spoken`.
+    pub output_script: String,
+    /// Speech model (D13).
+    pub model: String,
+    pub vad_model: String,
+}
+
+impl Default for Meetings {
+    fn default() -> Self {
+        Self {
+            keep_audio_days: 14,
+            record_mic: true,
+            auto_detect: "ask".into(),
+            language: "auto".into(),
+            output_script: "roman".into(),
+            model: "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin".into(),
+            vad_model: "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Backfill {
+    /// Default depth of `almanac backfill` (D17).
+    pub days: u32,
+}
+
+impl Default for Backfill {
+    fn default() -> Self {
+        Self { days: 120 }
+    }
+}
+
+impl Config {
+    /// Reads and validates `path`. A missing file gives the defaults.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let shown = path.display().to_string();
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: shown,
+                    source,
+                })
+            }
+        };
+        Self::parse(&text, &shown)
+    }
+
+    /// Parses and validates config text; `origin` names it in error messages.
+    pub fn parse(text: &str, origin: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(text).map_err(|e| ConfigError::Parse {
+            path: origin.into(),
+            message: e.to_string().trim_end().to_string(),
+        })?;
+        config.validate(origin)?;
+        Ok(config)
+    }
+
+    fn validate(&self, origin: &str) -> Result<(), ConfigError> {
+        let bad = |key: &'static str, message: String| ConfigError::Invalid {
+            path: origin.into(),
+            key,
+            message,
+        };
+        parse_hhmm(&self.general.day_starts_at).ok_or_else(|| {
+            bad(
+                "general.day_starts_at",
+                "expected HH:MM, e.g. \"04:00\"".into(),
+            )
+        })?;
+        if self.general.timezone != "auto" && self.general.timezone.parse::<Tz>().is_err() {
+            return Err(bad(
+                "general.timezone",
+                format!(
+                    "unknown time zone {:?} (use \"auto\" or an IANA name like \"Asia/Kolkata\")",
+                    self.general.timezone
+                ),
+            ));
+        }
+        if self.vault.enabled && self.vault.path.trim().is_empty() {
+            return Err(bad(
+                "vault.path",
+                "is empty while the vault is enabled".into(),
+            ));
+        }
+        for (key, value) in [
+            ("vault.root", &self.vault.root),
+            ("vault.daybook_dir", &self.vault.daybook_dir),
+        ] {
+            let key: &'static str = key;
+            if value.is_empty()
+                || value.starts_with('/')
+                || value.split('/').any(|part| part == "..")
+            {
+                return Err(bad(
+                    key,
+                    format!("{value:?} must be a folder inside the vault"),
+                ));
+            }
+        }
+        if let DirList::Keyword(k) = &self.sources.claude_code_dirs {
+            if k != "auto" {
+                return Err(bad(
+                    "sources.claude_code_dirs",
+                    format!("expected \"auto\" or a list of paths, got {k:?}"),
+                ));
+            }
+        }
+        one_of(
+            "sources.calendar",
+            &self.sources.calendar,
+            &["google", "none"],
+            origin,
+        )?;
+        let (bulk, fallback) = (
+            self.llm.bulk_max_utilization,
+            self.llm.fallback_at_utilization,
+        );
+        if !(0.0..=1.0).contains(&bulk) || !(0.0..=1.0).contains(&fallback) || bulk >= fallback {
+            return Err(bad(
+                "llm",
+                format!(
+                    "need 0 ≤ bulk_max_utilization < fallback_at_utilization ≤ 1 (fractions, not percent); got {bulk} and {fallback}"
+                ),
+            ));
+        }
+        if self.llm.models.bulk.trim().is_empty() || self.llm.models.synth.trim().is_empty() {
+            return Err(bad("llm.models", "model names can't be empty".into()));
+        }
+        if self.llm.fallback.enabled && self.llm.fallback.model.trim().is_empty() {
+            return Err(bad(
+                "llm.fallback.model",
+                "is empty while the fallback is enabled".into(),
+            ));
+        }
+        if self.meetings.keep_audio_days == 0 {
+            return Err(bad(
+                "meetings.keep_audio_days",
+                "must be at least 1 (audio is needed until transcription finishes)".into(),
+            ));
+        }
+        one_of(
+            "meetings.auto_detect",
+            &self.meetings.auto_detect,
+            &["ask", "auto-calendar", "off"],
+            origin,
+        )?;
+        one_of(
+            "meetings.output_script",
+            &self.meetings.output_script,
+            &["roman", "devanagari", "as-spoken"],
+            origin,
+        )?;
+        let lang = &self.meetings.language;
+        if lang != "auto" && !(lang.len() == 2 && lang.bytes().all(|c| c.is_ascii_lowercase())) {
+            return Err(bad(
+                "meetings.language",
+                format!("expected \"auto\" or a two-letter code like \"hi\", got {lang:?}"),
+            ));
+        }
+        if self.backfill.days > 3650 {
+            return Err(bad(
+                "backfill.days",
+                "more than 10 years; that's a typo".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The configured day start, already validated.
+    pub fn day_starts_at(&self) -> NaiveTime {
+        parse_hhmm(&self.general.day_starts_at).unwrap_or(NaiveTime::MIN)
+    }
+
+    /// The configured zone; `auto` reads `/etc/localtime`.
+    pub fn timezone(&self) -> Result<Tz, String> {
+        if self.general.timezone == "auto" {
+            zone_from_localtime(Path::new("/etc/localtime"))
+        } else {
+            self.general
+                .timezone
+                .parse()
+                .map_err(|_| format!("unknown time zone {:?}", self.general.timezone))
+        }
+    }
+}
+
+fn one_of(
+    key: &'static str,
+    value: &str,
+    allowed: &[&str],
+    origin: &str,
+) -> Result<(), ConfigError> {
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(ConfigError::Invalid {
+            path: origin.into(),
+            key,
+            message: format!("{value:?} is not one of {}", allowed.join(", ")),
+        })
+    }
+}
+
+fn parse_hhmm(s: &str) -> Option<NaiveTime> {
+    let (h, m) = s.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    NaiveTime::from_hms_opt(h.parse().ok()?, m.parse().ok()?, 0)
+}
+
+/// The zone named by a `/etc/localtime` symlink (`…/zoneinfo/Asia/Kolkata`).
+pub fn zone_from_localtime(link: &Path) -> Result<Tz, String> {
+    let target = std::fs::read_link(link).map_err(|e| {
+        format!(
+            "{} is not a symlink to a zone ({e}); set general.timezone",
+            link.display()
+        )
+    })?;
+    let target = target.to_string_lossy();
+    let name = target
+        .rsplit_once("zoneinfo/")
+        .map(|(_, n)| n)
+        .ok_or_else(|| format!("can't find a zone name in {target}; set general.timezone"))?;
+    name.parse().map_err(|_| {
+        format!(
+            "unknown time zone {name:?} from {}; set general.timezone",
+            link.display()
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(text: &str) -> String {
+        Config::parse(text, "config.toml").unwrap_err().to_string()
+    }
+
+    #[test]
+    fn empty_file_gives_the_documented_defaults() {
+        let c = Config::parse("", "x").unwrap();
+        assert_eq!(c, Config::default());
+        assert_eq!(c.general.day_starts_at, "04:00");
+        assert_eq!(c.backfill.days, 120);
+        assert_eq!(c.llm.models.bulk, "haiku");
+        assert!(c
+            .llm
+            .claude_config_dir
+            .ends_with("accounts/claude/personal"));
+        assert!(c.meetings.model.ends_with("ggml-large-v3-turbo-q5_0.bin"));
+    }
+
+    #[test]
+    fn missing_file_is_the_default_config() {
+        let c = Config::load(Path::new("/nonexistent/almanac/config.toml")).unwrap();
+        assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn plan_example_parses() {
+        let text = r#"
+[general]
+day_starts_at = "05:30"
+timezone = "Asia/Kolkata"
+[vault]
+enabled = false
+[projects]
+code_roots = ["~/Projects"]
+exclude = ["github.com/someorg/secret-repo"]
+[sources]
+claude_code_dirs = ["~/.claude", "~/.claude_personal"]
+calendar = "none"
+[llm]
+bulk_max_utilization = 0.5
+fallback_at_utilization = 0.95
+[llm.models]
+bulk = "claude-haiku-5-5"
+[llm.fallback]
+enabled = false
+model = ""
+[meetings]
+language = "hi"
+output_script = "devanagari"
+[backfill]
+days = 30
+"#;
+        let c = Config::parse(text, "x").unwrap();
+        assert_eq!(
+            c.day_starts_at(),
+            NaiveTime::from_hms_opt(5, 30, 0).unwrap()
+        );
+        assert_eq!(c.timezone().unwrap(), chrono_tz::Asia::Kolkata);
+        assert_eq!(
+            c.sources.claude_code_dirs,
+            DirList::List(vec!["~/.claude".into(), "~/.claude_personal".into()])
+        );
+        assert_eq!(
+            c.llm.models.synth, "sonnet",
+            "unset keys keep their default"
+        );
+        assert_eq!(c.backfill.days, 30);
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected_with_their_name() {
+        let e = err("[general]\nday_start_at = \"04:00\"\n");
+        assert!(e.contains("day_start_at"), "{e}");
+        assert!(err("[genral]\n").contains("genral"));
+    }
+
+    #[test]
+    fn invalid_values_name_the_key() {
+        let cases = [
+            (
+                "[general]\nday_starts_at = \"4am\"",
+                "general.day_starts_at",
+            ),
+            (
+                "[general]\nday_starts_at = \"24:00\"",
+                "general.day_starts_at",
+            ),
+            ("[general]\ntimezone = \"Mars/Olympus\"", "general.timezone"),
+            ("[vault]\nroot = \"../outside\"", "vault.root"),
+            ("[vault]\ndaybook_dir = \"/abs\"", "vault.daybook_dir"),
+            ("[vault]\npath = \"\"", "vault.path"),
+            (
+                "[sources]\nclaude_code_dirs = \"all\"",
+                "sources.claude_code_dirs",
+            ),
+            ("[sources]\ncalendar = \"outlook\"", "sources.calendar"),
+            ("[llm]\nbulk_max_utilization = 60.0", "llm"),
+            ("[llm]\nbulk_max_utilization = 0.95", "llm"),
+            ("[llm.models]\nsynth = \" \"", "llm.models"),
+            (
+                "[meetings]\nkeep_audio_days = 0",
+                "meetings.keep_audio_days",
+            ),
+            ("[meetings]\nauto_detect = \"yes\"", "meetings.auto_detect"),
+            (
+                "[meetings]\noutput_script = \"latin\"",
+                "meetings.output_script",
+            ),
+            ("[meetings]\nlanguage = \"hindi\"", "meetings.language"),
+            ("[backfill]\ndays = 100000", "backfill.days"),
+        ];
+        for (text, key) in cases {
+            let e = err(text);
+            assert!(e.contains(key), "{text:?} gave {e:?}");
+        }
+    }
+
+    #[test]
+    fn type_errors_carry_a_line_number() {
+        let e = err("[backfill]\n\ndays = \"many\"\n");
+        assert!(e.contains("line 3"), "{e}");
+    }
+
+    #[test]
+    fn localtime_symlink_resolves_to_a_zone() {
+        let dir = std::env::temp_dir().join(format!("almanac-tz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("localtime");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/Asia/Kolkata", &link).unwrap();
+        assert_eq!(
+            zone_from_localtime(&link).unwrap(),
+            chrono_tz::Asia::Kolkata
+        );
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "TZif").unwrap();
+        assert!(zone_from_localtime(&link)
+            .unwrap_err()
+            .contains("general.timezone"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
