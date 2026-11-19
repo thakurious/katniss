@@ -210,14 +210,17 @@ usage is nearly gone or Claude is unavailable (D5, human 2026-11-18).
 Each LLM job spawns one process:
 
 ```
-claude -p --bare --no-session-persistence --output-format json \
+claude -p --no-session-persistence --output-format json \
   --model <sonnet|haiku> --effort <low|medium> \
   --system-prompt-file <prompt.md> --json-schema '<schema JSON>' \
   --tools "" --strict-mcp-config --setting-sources "" < input.txt
 ```
 
-- `--bare` skips hooks, plugins and CLAUDE.md files. This matters: Almanac installs Claude Code hooks
-  (A8.3), and its own calls must not trigger them.
+- **No `--bare`** (A0.5, 2026-11-19): `--bare` never reads OAuth, so on a subscription it exits 1 with
+  "Not logged in". `--setting-sources ""` gives the isolation instead: no hooks, no CLAUDE.md, no user
+  plugins or skills (proved with a positive control, `docs/API-NOTES.md` §1). This matters: Almanac installs
+  Claude Code hooks (A8.3), and its own calls must not trigger them.
+- Success is `is_error:false`; **`subtype` is `"success"` even on errors**, so never key on it.
 - `--no-session-persistence` keeps Almanac's own calls out of `projects/*.jsonl`, so the Claude Code
   collector never ingests them. Also run with cwd `~/.local/share/almanac/llm-runs/` and make the
   collector ignore that cwd as a second guard.
@@ -226,14 +229,15 @@ claude -p --bare --no-session-persistence --output-format json \
   action tools.
 - Output: parse the JSON result envelope (`result`, `structured_output` when `--json-schema` is given,
   `usage`, `total_cost_usd`, `is_error`, `subtype`). Validate the structured output against the schema
-  again in Rust. On a validation failure, retry once, then fail the job. Record the exact envelope fields
-  in `docs/API-NOTES.md` during A0.5; this description is from `claude --help`, not yet from a real run.
+  again in Rust. On a validation failure, retry once, then fail the job. Exact envelope fields (verified on
+  a real run) are in `docs/API-NOTES.md` §1.
 - Streaming (Ask): `--output-format stream-json --include-partial-messages`, forwarding text deltas to
   Trowel.
 - **Account:** `config.llm.claude_config_dir`. This machine has several Claude Code config dirs
   (`~/.claude`, `~/.claude_personal`, `~/.local/state/omarchy/agents/accounts/claude/personal`).
   Almanac sets `CLAUDE_CONFIG_DIR` to the chosen one. `almanac doctor` checks that it's logged in with
-  `claude auth status` (verify the subcommand in A0.5).
+  `claude auth status` (verified: prints JSON with `loggedIn`, `email`, `subscriptionType`; parse from the first
+  `{`, because a dir without `.claude.json` prints a notice first).
 - Startup costs about 1–3 s per process. Batch small items: up to 10 session summaries in one call,
   with an array schema.
 - Model names: `config.llm.models.bulk = "haiku"`, `synth = "sonnet"` (Claude Code aliases, which
@@ -244,10 +248,15 @@ claude -p --bare --no-session-persistence --output-format json \
 Almanac must not eat the user's interactive budget.
 
 - Before each job, read subscription utilization (5-hour and 7-day windows) and cache it for 60 s.
-  Source, to verify in A0.5: the OAuth usage endpoint that Claude Code's `/usage` uses (expected
-  `GET https://api.anthropic.com/api/oauth/usage` with the config dir's OAuth token and header
-  `anthropic-beta: oauth-2025-04-20`, returning `five_hour.utilization` and `seven_day.utilization`).
-  If that can't be read, fall back to rate-limit errors from `claude -p` as the only signal.
+  Two verified sources (A0.5, `docs/API-NOTES.md` §1–2); normalize both to a fraction 0..1:
+  1. Pre-flight: `GET https://api.anthropic.com/api/oauth/usage` with the config dir's OAuth access token
+     (read at call time, never refreshed by Almanac) and `anthropic-beta: oauth-2025-04-20`; returns
+     `five_hour.utilization` and `seven_day.utilization` as **percent** (17.0).
+  2. After every call: the `rate_limit_event` line of `--output-format stream-json --verbose`, with
+     `unifiedWindows.{five_hour,seven_day}.utilization` as a **fraction** (0.17) and `status`
+     `allowed | allowed_warning | rejected`. Bulk jobs therefore use `stream-json` and read the last event.
+  If neither can be read, treat utilization as unknown and rely on rate-limit errors from `claude -p`.
+  The plan here is **Pro**, so the 5-hour window is small: backfill pacing (below) matters.
 - Policy, with `u = max(five_hour, seven_day)` utilization:
 
   | `u` | Bulk jobs (summaries, grouping, cleanup, backfill) | Synthesis (Daybook, feature notes, meeting notes) | Ask, voice |
@@ -430,9 +439,12 @@ prompt", "assistant final text", "files edited", "commands run" look like.
 
 ### A0.5 Spike: LLM path (subscription + fallback)
 
-One structured-output call to Haiku 5.5 and one streaming citations call to Sonnet 5.5 via raw HTTP
-from Rust **through `claude -p`** (subscription) and one call to Acme LiteLLM `grok-4.7` with a JSON schema. Confirm the usage endpoint and `claude auth status`. Record exact JSON (envelopes, usage fields, errors when rate-limited) in
-`docs/API-NOTES.md`.
+One structured-output call to Haiku 5.5 and one streaming citations call to Sonnet 5.5 **through
+`claude -p`** (subscription) and one call to Acme LiteLLM `grok-4.7` with a JSON schema. Confirm the
+usage endpoint and `claude auth status`. Record exact JSON (envelopes, usage fields, errors when
+rate-limited) in `docs/API-NOTES.md`.
+**Done 2026-11-19** (`docs/API-NOTES.md`). Still open: the envelope of a genuinely rate-limited call (can't be
+induced safely; capture it the first time it happens), and the Rust re-implementation of these calls (A3.1).
 
 ### A0 acceptance
 
