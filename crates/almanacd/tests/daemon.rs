@@ -173,7 +173,7 @@ fn socket_contract() {
     ] {
         assert!(s.get(key).is_some(), "status lacks {key}: {s}");
     }
-    assert_eq!(s["db"]["schema_version"], json!(1));
+    assert_eq!(s["db"]["schema_version"], json!(almanac_core::db::LATEST));
     assert!(
         s["system"]["bus"]
             .as_str()

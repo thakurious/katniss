@@ -32,6 +32,7 @@ pub struct Config {
     pub vault: Vault,
     pub projects: Projects,
     pub sources: Sources,
+    pub git: Git,
     pub llm: Llm,
     pub meetings: Meetings,
     pub backfill: Backfill,
@@ -94,6 +95,14 @@ impl Default for Projects {
             exclude: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Git {
+    /// Extra author e-mails that count as yours; every repo's and the global `user.email` are added
+    /// automatically (PLAN A2.1).
+    pub my_emails: Vec<String>,
 }
 
 /// `"auto"` or an explicit list of Claude Code config dirs.

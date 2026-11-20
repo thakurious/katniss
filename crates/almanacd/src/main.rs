@@ -2,6 +2,7 @@
 //! serves the socket API, follows sleep/lock/power/network over D-Bus and keeps systemd's watchdog fed.
 //! Collectors (A2), the LLM lanes (A3) and the rest attach to this skeleton.
 
+mod runner;
 mod server;
 mod state;
 mod system;
@@ -87,6 +88,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     let d = Arc::new(Daemon::new(paths.clone(), config, clock, conn));
     tokio::spawn(server::serve(d.clone(), listener));
     tokio::spawn(system::run(d.clone()));
+    runner::start(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

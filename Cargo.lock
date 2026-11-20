@@ -43,6 +43,13 @@ version = "0.0.1"
 [[package]]
 name = "almanac-collect"
 version = "0.0.1"
+dependencies = [
+ "almanac-core",
+ "chrono",
+ "chrono-tz",
+ "rusqlite",
+ "serde_json",
+]
 
 [[package]]
 name = "almanac-core"
@@ -78,6 +85,7 @@ version = "0.0.1"
 name = "almanacd"
 version = "0.0.1"
 dependencies = [
+ "almanac-collect",
  "almanac-core",
  "rusqlite",
  "serde_json",

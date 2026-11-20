@@ -240,6 +240,17 @@ fn post_dead(
     Ok(())
 }
 
+/// A recurring job finished its run: queue it again at `at` with fresh attempts (collectors use one
+/// row each, forever, instead of a new row per run).
+pub fn reschedule(conn: &Connection, id: i64, at: i64, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE jobs SET state='queued', attempts=0, next_at=?2, error=NULL, updated_at=?3
+         WHERE id=?1 AND state='running'",
+        params![id, at, now],
+    )?;
+    Ok(())
+}
+
 /// Puts a running job back without counting the attempt (aborted for suspend, §1.4).
 pub fn release(conn: &Connection, id: i64, at: i64, now: i64) -> rusqlite::Result<()> {
     conn.execute(
