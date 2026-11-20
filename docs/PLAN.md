@@ -64,7 +64,8 @@ Two repos, one direction of dependency:
 | 14 | Almanac | A10 voice | Push-to-talk commands |
 | 15 | Almanac | A11 more sources + hardening | Jira, Slack, 7-day soak, packaging |
 
-Phases A0–A4 don't need Trowel 12 (they use a mock for `embed_texts` and run without Trowel views).
+Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/digup-linux/EXTENSIONS.md`
+(demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
 
 ### 0.2 Facts about this machine (verified 2026-11-18)
 
@@ -322,7 +323,9 @@ Almanac must not eat the user's interactive budget.
   meetings by topic section, transcript windows, feature notes, day notes, todos).
 - `chunks_fts` FTS5 (`tokenize = "unicode61 remove_diacritics 2"`), so romanized Hinglish and English
   match; Devanagari also indexes.
-- Vectors: `chunk_vecs(chunk_id, vec BLOB fp16)` from Trowel's `embed_texts` (EmbeddingGemma 2,
+- Vectors: `chunk_vecs(chunk_id, vec BLOB fp16)` from Trowel's `embed_texts` (`texts` 1–64, each ≤ 8 KiB, `purpose`
+  `"document"` or `"query"`; answers `{vectors:[base64 fp16 LE…], dim:768, model:"embeddinggemma-2"}`, or `not_ready` while the
+  worker starts: retry after a second) (EmbeddingGemma 2,
   multilingual). Brute force in memory (same reasoning as Trowel D6: a few hundred thousand chunks × 768 ×
   2 B ≈ 300 MB at the extreme; realistic year ≈ 50 k chunks ≈ 75 MB).
 - Retrieval: reciprocal rank fusion of BM25 and cosine (k = 60), then filters (project, date range,
@@ -497,6 +500,9 @@ screenshots_dir = "~/Pictures"
 calendar = "google"               # or "none"
 window_tracking = true
 terminal_hook = true
+
+[git]
+my_emails = []                    # extra author e-mails that are yours; every repo's/global user.email and GitHub's are added
 
 [llm]
 claude_config_dir = "~/.local/state/omarchy/agents/accounts/claude/personal"   # which subscription account (D17)
@@ -770,6 +776,41 @@ runs produce no duplicates; a reflog with a rebase yields one logical change; a 
 watermark; schema drift test (rename a column in the fixture) → Inbox item, no crash. Live: a commit,
 a push, a PR, one session in each tool appear in `almanac status --json` within 1 min (5 min for PRs).
 
+
+**Built 2026-11-20 (A2, branch `a2-collectors`).** What exists and where it differs from the text above (real data wins):
+
+- **Job runner** (`almanacd/src/runner.rs`): lanes with capacities llm 3 / cpu 1 / io 1; a job starts when its `needs` hold; nothing
+  starts while `sleeping` (or after a stop at shutdown); a job interrupted by sleep is released without costing an attempt; handlers
+  only claim the kinds they run (`claim_where`). The first job kind is `collect`: one permanent row per collector
+  (`collect:<name>`) that reschedules itself (`jobs::reschedule`), so after a suspend every overdue collector is due at once.
+  Shutdown stops the runner and waits (≤ 5 s) before the final checkpoint.
+- **Polling, not inotify.** Collectors run every 30 s (git, Claude Code + T3), 60 s (opencode, screenshots), 120 s (Codex), 300 s
+  (Cursor, GitHub). Reflogs are read by byte offset, so a run with nothing new is a few `stat` calls; the "within 1 minute"
+  acceptance holds without watching. `notify` can replace the timer later without touching the parsers.
+- **First-run window.** A collector's first run imports the last 7 days (`INITIAL_DAYS`); `almanac backfill` will pass `backfill.days`.
+  The exceptions are Claude Code and T3: Claude prunes sessions after 30 days, so they are imported in full the moment they exist.
+- **Git:** reflogs of `HEAD` (main tree and each worktree), `refs/heads/**` (branch names and `branch_create`) and `refs/remotes/**`
+  (`update by push`), plus a 15-min `git log --all` sweep. Rewrites: same `patch-id` (newest committer time wins) or `commit (amend)`
+  sets `commits.superseded_by`, so a rebase counts once. `commits.committed_at` is new (migration 002). Caveat: `git log --since`
+  stops at the first commit older than the cutoff, so the sweep can miss commits behind an old-dated HEAD; the reflogs don't.
+- **Claude Code + T3:** per-file watermark `(inode, byte offset)`; tokens are summed per file (main + each subagent) in
+  `sessions.meta.tokens_by_file`; prompts/answers go to `session_turns` (redacted, 2 000/3 000 chars); sessions in Almanac's own
+  `llm-runs` cwd are skipped; a deleted worktree's session falls back to the `repos` table, then to its `pr-link` repository. T3 adds
+  title/branch/PRs/deleted to Claude sessions and builds `t3:<thread>` sessions only when the thread's native session is absent
+  (Claude: pruned) and not merely uncollected (opencode/Cursor files that exist).
+- **opencode** v2, **Cursor** (JSON blobs only, `partial = 1`, `blobEncryptionKey` never extracted), **Codex** (schema only,
+  rollout shape unverified, doctor/status say so), **screenshots** (names only), **GitHub** via `gh` (PRs, my reviews/comments;
+  merged PRs get their commit list a few per run; missing/unauthenticated `gh` is a note with the fix, not an error).
+- **Errors:** a bad record is skipped and counted; a run where > 20 % of ≥ 5 records fail posts the Inbox item "…can't read the new
+  format" (cleared by a clean run). The first failures are kept in `collector_runs.last_samples`.
+- **Network:** `online` now means NetworkManager state ≥ 60 (CONNECTED_SITE). On this machine NM's connectivity check says `limited`
+  although GitHub is reachable, so ≥ 70 left every network job waiting forever.
+- **Schema (migration 002):** `collector_runs`, `sessions.partial`, `sessions.meta`, `session_turns`, `commits.committed_at`.
+- **CLI/socket:** `projects_list|rename|exclude` (exclusion stops collection; earlier data stays until `almanac forget`), `status`
+  gains `collectors`, `events_today`; `almanac backfill [--days N] [--dry-run]` counts from the sources read-only and estimates
+  `claude -p` calls (sessions ÷ 10 + (commits + PRs) ÷ 40, Haiku) plus the Sonnet Daybook calls A4 may add. The real import refuses
+  until A3 provides the summary jobs.
+
 ---
 
 ## A3. Understanding
@@ -936,10 +977,16 @@ scenario test (scripted): set the clock past the boundary with the daemon suspen
 
 ---
 
-## A5. Trowel integration (needs Trowel Phase 12)
+## A5. Trowel integration (Trowel Phase 12 is done: protocol v4)
 
 Almanac connects to Trowel as extension `almanac` (managed: `~/.config/trowel/extensions/almanac.toml`
-with `exec = ["almanac", "trowel-ext"]`, written by `almanac setup trowel` after asking).
+with `exec = ["almanac", "trowel-ext"]` and `autostart = true`, written by `almanac setup trowel` after asking).
+Wire facts from `EXTENSIONS.md` that the rest of this section relies on: `hello` with `protocol:4,
+client:"extension"`, then `ext_register`; the envelope's `id` is Trowel's request id, so **the extension's own id
+field is `ext`** (`[a-z0-9][a-z0-9.-]{2,63}`); `ext_query` answers are `ext_rows` that **append** (the last carries
+`done:true`, later answers add rows), whereas `ext_view_rows` **replaces** the whole list (`status` is the footer text); a
+text preview is fed by `ext_text` deltas; rows carry at most 12 actions with `keys` from a fixed set; and everything Almanac
+registered vanishes the moment the connection closes (that is the "killing `almanacd` removes everything" acceptance).
 
 ### A5.1 Registrations
 

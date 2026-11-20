@@ -99,10 +99,26 @@ fn chat(
     let uuid = dir
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let meta_text =
-        std::fs::read_to_string(dir.join("meta.json")).map_err(|e| format!("meta.json: {e}"))?;
     report.seen += 1;
-    let meta: ChatMeta = serde_json::from_str(&meta_text).map_err(|e| format!("meta.json: {e}"))?;
+    // Some chats have a `store.db` but no `meta.json`: no cwd and no times, so the store's own file
+    // time stands in and the session stays Unfiled.
+    let meta: ChatMeta = match std::fs::read_to_string(dir.join("meta.json")) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("meta.json: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let ms = std::fs::metadata(dir.join("store.db"))
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            ChatMeta {
+                created_ms: Some(ms),
+                updated_ms: Some(ms),
+                has_conversation: None,
+                cwd: None,
+            }
+        }
+        Err(e) => return Err(format!("meta.json: {e}")),
+    };
     if meta.has_conversation == Some(false) || !dir.join("store.db").is_file() {
         return Ok(());
     }
@@ -475,6 +491,30 @@ mod tests {
         let r = run(&env.ctx(NOW)).unwrap();
         assert_eq!(r.errors, 1);
         assert_eq!(env.count("sessions"), 1);
+    }
+
+    #[test]
+    fn a_chat_without_meta_json_is_collected_unfiled() {
+        let env = Env::new("cursor-nometa");
+        let dir = chat_fixture(&env, "nometa", (NOW - 60) * 1000);
+        std::fs::remove_file(dir.join("meta.json")).unwrap();
+        // The store.db file time (now) is outside the fixed NOW; widen the window to take it.
+        let mut c = env.ctx(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64,
+        );
+        c.days = 7;
+        let r = run(&c).unwrap();
+        assert_eq!(r.errors, 0, "{:?}", r.samples);
+        let (n, project): (i64, Option<i64>) = env
+            .conn
+            .query_row("SELECT count(*), max(project_id) FROM sessions", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((n, project), (1, None));
     }
 
     #[test]

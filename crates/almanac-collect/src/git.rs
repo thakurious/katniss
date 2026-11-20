@@ -120,7 +120,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > MAX_DEPTH {
         return;
     }
-    if dir.join(".git").exists() {
+    if has_git(dir) {
         out.push(dir.to_path_buf());
         return;
     }
@@ -137,6 +137,13 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     for d in subdirs {
         walk(&d, depth + 1, out);
     }
+}
+
+/// A work tree has `.git` as a file (linked worktree) or a directory with a `HEAD`. An empty `.git`
+/// folder (there is one in `~/Work` here) is not a repo and not worth an error.
+fn has_git(dir: &Path) -> bool {
+    let g = dir.join(".git");
+    g.is_file() || g.join("HEAD").is_file()
 }
 
 fn worktrees(repo: &Repo) -> Vec<PathBuf> {
@@ -201,7 +208,8 @@ pub struct ReflogLine {
 
 /// `<old> <new> <name> <<email>> <ts> <tz>\t<message>`.
 pub fn parse_reflog_line(line: &str) -> Option<ReflogLine> {
-    let (head, message) = line.split_once('\t')?;
+    // A reflog entry may have no message at all (`git worktree add` writes such a first line).
+    let (head, message) = line.split_once('\t').unwrap_or((line, ""));
     let (old, rest) = head.split_once(' ')?;
     let (new, rest) = rest.split_once(' ')?;
     let hex =
@@ -1023,6 +1031,20 @@ mod tests {
             n("branch_create"),
             env.count("commits"),
         )
+    }
+
+    #[test]
+    fn a_reflog_line_without_a_message_parses_and_an_empty_git_dir_is_not_a_repo() {
+        let l = "0000000000000000000000000000000000000000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Jane <j@x> 1700000000 +0530";
+        let p = parse_reflog_line(l).unwrap();
+        assert_eq!((p.message.as_str(), p.ts), ("", 1_700_000_000));
+        let env = Env::new("emptygit");
+        let d = env.home().join("Work");
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        assert!(!has_git(&d));
+        let mut found = Vec::new();
+        walk(&d, 0, &mut found);
+        assert!(found.is_empty());
     }
 
     #[test]

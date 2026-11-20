@@ -170,6 +170,7 @@ impl Daemon {
                     "last_errors": run.and_then(|r| r.last_errors),
                     "last_ms": run.and_then(|r| r.last_ms),
                     "note": run.and_then(|r| r.note.clone()),
+                    "last_samples": run.and_then(|r| r.last_samples.clone()),
                 })
             })
             .collect()
@@ -209,6 +210,16 @@ impl Daemon {
             })
             .unwrap_or_default();
         let collectors = self.collectors(&db);
+        // What was recorded today, by event kind (commits, pushes, PRs, sessions, screenshots…).
+        let events_today: serde_json::Map<String, Value> = db
+            .prepare("SELECT kind, count(*) FROM events WHERE day=?1 GROUP BY kind ORDER BY kind")
+            .and_then(|mut s| {
+                s.query_map([&today], |r| {
+                    Ok((r.get::<_, String>(0)?, json!(r.get::<_, i64>(1)?)))
+                })?
+                .collect()
+            })
+            .unwrap_or_default();
         drop(db);
         let idle = self.idle().status(now);
         json!({
@@ -247,6 +258,7 @@ impl Daemon {
                 "last_flush": sys.last_flush.map(|f| json!({"at": f.at, "took_ms": f.took_ms, "reason": f.reason})),
             },
             "collectors": collectors,
+            "events_today": events_today,
             // Filled in by later phases; listed so clients can rely on the keys.
             "meeting": {"state": "unavailable", "why": "meetings arrive in A6; the bar recorder (D18) runs on its own"},
         })

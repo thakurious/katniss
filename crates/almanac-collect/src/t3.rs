@@ -113,6 +113,11 @@ fn read_all(
                 report.records += 0;
             }
             None => {
+                // The native store has it, just not collected yet (outside the first-run window):
+                // the native collector will, so a `t3:` copy would double it later.
+                if native.iter().any(|(_, p, n)| native_exists(ctx, p, n)) {
+                    continue;
+                }
                 if t3_only(ctx, resolver, report, t3, t, &t3_meta)? {
                     report.records += 1;
                 }
@@ -134,6 +139,27 @@ fn tool_for(provider: &str) -> &'static str {
         "cursor"
     } else {
         "t3"
+    }
+}
+
+/// Whether the provider's own store holds this native session (collected or not). Claude Code is
+/// always collected in full, so for it "not collected" means the file was pruned.
+fn native_exists(ctx: &Ctx<'_>, provider: &str, native_id: &str) -> bool {
+    match tool_for(provider) {
+        "opencode" => open_ro(&ctx.paths.home.join(".local/share/opencode/opencode.db"))
+            .ok()
+            .is_some_and(|c| {
+                c.query_row("SELECT 1 FROM session_v2 WHERE id=?1", [native_id], |_| {
+                    Ok(())
+                })
+                .is_ok()
+            }),
+        "cursor" => std::fs::read_dir(ctx.paths.home.join(".cursor/chats"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .any(|h| h.path().join(native_id).join("store.db").is_file()),
+        _ => false,
     }
 }
 
@@ -449,6 +475,27 @@ mod tests {
         crate::claude::run(&env.ctx(NOW + 30)).unwrap();
         crate::claude::run(&env.ctx(NOW + 60)).unwrap();
         assert_eq!(snap(&env), before);
+    }
+
+    #[test]
+    fn a_thread_whose_native_session_exists_but_is_uncollected_gets_no_t3_copy() {
+        let env = env("t3native");
+        t3_db(&env, false);
+        // The Cursor thread's native chat is on disk (outside the window, so not collected yet).
+        write(
+            &env.home().join(".cursor/chats/h/cursor-native/store.db"),
+            "",
+        );
+        crate::claude::run(&env.ctx(NOW)).unwrap();
+        let t3_sessions: i64 = env
+            .conn
+            .query_row(
+                "SELECT count(*) FROM sessions WHERE id='t3:t-cursor'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(t3_sessions, 0, "left to the Cursor collector");
     }
 
     #[test]

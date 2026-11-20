@@ -1,7 +1,7 @@
 -- A2: collector bookkeeping and what the session collectors keep for A3 (summaries).
 CREATE TABLE collector_runs(source TEXT PRIMARY KEY, last_run_at INTEGER, last_ok_at INTEGER, last_error TEXT,
   runs INTEGER NOT NULL DEFAULT 0, records INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
-  last_records INTEGER, last_errors INTEGER, last_ms INTEGER, note TEXT);
+  last_records INTEGER, last_errors INTEGER, last_ms INTEGER, note TEXT, last_samples TEXT);
 -- `partial` = the source can't be read completely (Cursor's binary tree); `meta` = JSON digest (entrypoint,
 -- models, files edited, flagged commands, PR links, T3 thread, subagents).
 ALTER TABLE sessions ADD COLUMN partial INTEGER NOT NULL DEFAULT 0;

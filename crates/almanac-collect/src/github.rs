@@ -193,6 +193,7 @@ pub fn run(ctx: &Ctx<'_>) -> Result<RunReport, String> {
             }
         }
     }
+    fill_merge_commits(ctx, &mut report).map_err(db)?;
     store::set_watermark(conn, SOURCE, "since", &ctx.now.to_string(), ctx.now).map_err(db)?;
     store::set_watermark(conn, SOURCE, "last_run", &ctx.now.to_string(), ctx.now).map_err(db)?;
     report.note = Some(format!("signed in as {login}"));
@@ -336,21 +337,15 @@ fn pr(
             report,
         )?;
         match state.as_str() {
-            "merged" => {
-                let first = !event_exists(conn, &format!("pr_merge:{id}"));
-                let commits = if first {
-                    merge_commits(ctx, &repo, number)
-                } else {
-                    Value::Null
-                };
-                emit(
-                    "pr_merge",
-                    t("mergedAt"),
-                    format!("pr_merge:{id}"),
-                    json!({"commits": commits}),
-                    report,
-                )?;
-            }
+            // The commit list is filled in afterwards, a few per run (`fill_merge_commits`), so a
+            // first run with dozens of merged PRs doesn't hold the I/O lane for a minute.
+            "merged" => emit(
+                "pr_merge",
+                t("mergedAt"),
+                format!("pr_merge:{id}"),
+                json!({"commits": null}),
+                report,
+            )?,
             "closed" => emit(
                 "pr_close",
                 t("closedAt"),
@@ -394,13 +389,41 @@ fn pr(
     Ok(())
 }
 
-fn event_exists(conn: &rusqlite::Connection, reference: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM events WHERE source='github' AND source_ref=?1",
-        [reference],
-        |_| Ok(()),
-    )
-    .is_ok()
+/// Merged PRs looked up per run.
+const COMMIT_LOOKUPS_PER_RUN: usize = 8;
+/// Failed lookups are retried this many times, then left.
+const COMMIT_LOOKUP_TRIES: i64 = 3;
+
+/// Adds `commits` (shas) to `pr_merge` events that don't have them yet: PR ↔ commits on merge only,
+/// to save calls (PLAN A2.2).
+fn fill_merge_commits(ctx: &Ctx<'_>, report: &mut RunReport) -> rusqlite::Result<()> {
+    let mut stmt = ctx.conn.prepare(
+        "SELECT id, json_extract(payload, '$.repo'), json_extract(payload, '$.number')
+         FROM events WHERE source='github' AND kind='pr_merge' AND json_extract(payload, '$.commits') IS NULL
+           AND COALESCE(json_extract(payload, '$.commits_tries'), 0) < ?1
+         ORDER BY ts DESC LIMIT ?2",
+    )?;
+    let todo: Vec<(i64, String, i64)> = stmt
+        .query_map(
+            params![COMMIT_LOOKUP_TRIES, COMMIT_LOOKUPS_PER_RUN as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?
+        .collect::<Result<_, _>>()?;
+    for (id, repo, number) in todo {
+        if ctx.stopping() {
+            break;
+        }
+        let commits = merge_commits(ctx, &repo, number);
+        ctx.conn.execute(
+            "UPDATE events SET payload=json_set(payload, '$.commits', json(?2),
+               '$.commits_tries', COALESCE(json_extract(payload, '$.commits_tries'), 0) + 1) WHERE id=?1",
+            params![id, commits.to_string()],
+        )?;
+        if !commits.is_null() {
+            report.records += 1;
+        }
+    }
+    Ok(())
 }
 
 /// The commits of a PR that was just seen merged (`gh pr view --json commits`), `null` on failure.
@@ -583,6 +606,40 @@ esac
         // pr view runs once per merged PR, not every poll.
         let calls = std::fs::read_to_string(env.root.join("gh/calls")).unwrap();
         assert_eq!(calls.matches("pr view").count(), 1);
+    }
+
+    #[test]
+    fn merge_commit_lookups_are_spread_over_runs_and_failures_stop_after_three_tries() {
+        let (env, gh, d) = setup("gh-spread");
+        let merged: Vec<Value> = (1..=20).map(|n| pr_node(n, "MERGED", "me")).collect();
+        write(&d.join("authored.json"), &page(json!(merged), 4000));
+        run(&ctx(&env, &gh, NOW)).unwrap();
+        let filled = |e: &Env| -> i64 {
+            e.conn.query_row("SELECT count(*) FROM events WHERE kind='pr_merge' AND json_extract(payload,'$.commits') IS NOT NULL", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(filled(&env), 8, "eight per run");
+        run(&ctx(&env, &gh, NOW + 300)).unwrap();
+        run(&ctx(&env, &gh, NOW + 600)).unwrap();
+        assert_eq!(filled(&env), 20);
+        let calls = std::fs::read_to_string(d.join("calls")).unwrap();
+        assert_eq!(calls.matches("pr view").count(), 20, "once per PR");
+
+        // A PR whose lookup keeps failing is tried three times, not forever.
+        let (env, gh, d) = setup("gh-tries");
+        write(
+            &d.join("authored.json"),
+            &page(json!([pr_node(1, "MERGED", "me")]), 4000),
+        );
+        let script = std::fs::read_to_string(&gh).unwrap().replace(
+            "*\"pr view\"*) echo '[\"aaa111\",\"bbb222\"]' ;;",
+            "*\"pr view\"*) exit 1 ;;",
+        );
+        write(std::path::Path::new(&gh), &script);
+        for i in 0..5 {
+            run(&ctx(&env, &gh, NOW + i * 300)).unwrap();
+        }
+        let calls = std::fs::read_to_string(d.join("calls")).unwrap();
+        assert_eq!(calls.matches("pr view").count(), 3);
     }
 
     #[test]

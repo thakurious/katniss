@@ -300,6 +300,7 @@ fn status_text(s: &Value) -> String {
          System     bus {} · {} · {} · {} · sleep inhibitor {}\n\
          Idle       {}\n\
          Last flush {}\n\
+         Today      {}\n\
          Collectors\n{}\
          Meetings   {}\n",
         d["version"].as_str().unwrap_or("?"),
@@ -321,9 +322,30 @@ fn status_text(s: &Value) -> String {
         yn(&sys["inhibitor"], "held", "not held"),
         doctor::idle_summary(&s["idle"]).1,
         flush,
+        events_today(&s["events_today"]),
         doctor::collector_lines(&s["collectors"]),
         s["meeting"]["why"].as_str().unwrap_or("?"),
     )
+}
+
+/// `3 commits · 1 push · 2 sessions`, or "nothing recorded yet".
+fn events_today(events: &Value) -> String {
+    let Some(map) = events.as_object().filter(|m| !m.is_empty()) else {
+        return "nothing recorded yet".into();
+    };
+    map.iter()
+        .map(|(k, n)| {
+            let n = n.as_i64().unwrap_or(0);
+            let label = k.replace('_', " ");
+            let plural = match (n, label.ends_with("sh")) {
+                (1, _) => "",
+                (_, true) => "es",
+                _ => "s",
+            };
+            format!("{n} {label}{plural}")
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 fn projects_text(projects: &Value) -> String {
@@ -334,19 +356,20 @@ fn projects_text(projects: &Value) -> String {
         "{:>4}  {:<24} {:>7} {:>8} {:>4}  {:<10} {}\n",
         "id", "name", "commits", "sessions", "PRs", "last", "key"
     );
+    let n = |v: &Value| v.as_i64().unwrap_or(0);
     for p in list {
         out.push_str(&format!(
             "{:>4}  {:<24} {:>7} {:>8} {:>4}  {:<10} {}{}\n",
-            p["id"],
+            n(&p["id"]),
             p["name"]
                 .as_str()
                 .unwrap_or("?")
                 .chars()
                 .take(24)
                 .collect::<String>(),
-            p["commits"],
-            p["sessions"],
-            p["prs"],
+            n(&p["commits"]),
+            n(&p["sessions"]),
+            n(&p["prs"]),
             ago(&p["last_ts"]),
             p["key"].as_str().unwrap_or("?"),
             if p["excluded"] == json!(true) {

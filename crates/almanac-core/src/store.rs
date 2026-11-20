@@ -330,7 +330,7 @@ pub fn record_run(
             conn.execute(
                 "UPDATE collector_runs SET last_run_at=?2, last_ok_at=CASE WHEN ?3 IS NULL THEN ?2 ELSE last_ok_at END,
                    last_error=?3, runs=runs+1, records=records+?4, errors=errors+?5, last_records=?4,
-                   last_errors=?5, last_ms=?6, note=?7 WHERE source=?1",
+                   last_errors=?5, last_ms=?6, note=?7, last_samples=?8 WHERE source=?1",
                 params![
                     source,
                     now,
@@ -338,7 +338,8 @@ pub fn record_run(
                     i64::try_from(r.records).unwrap_or(i64::MAX),
                     i64::try_from(r.errors).unwrap_or(i64::MAX),
                     ms,
-                    r.note
+                    r.note,
+                    (!r.samples.is_empty()).then(|| clip(&r.samples.join("; "), 600).to_string())
                 ],
             )?;
             let key = format!("collector-format:{source}");
@@ -379,12 +380,14 @@ pub struct CollectorStatus {
     pub last_errors: Option<i64>,
     pub last_ms: Option<i64>,
     pub note: Option<String>,
+    /// The first parse failures of the last run (never record content).
+    pub last_samples: Option<String>,
 }
 
 pub fn collector_statuses(conn: &Connection) -> rusqlite::Result<Vec<CollectorStatus>> {
     let mut s = conn.prepare(
         "SELECT source, last_run_at, last_ok_at, last_error, runs, records, errors, last_records,
-                last_errors, last_ms, note FROM collector_runs ORDER BY source",
+                last_errors, last_ms, note, last_samples FROM collector_runs ORDER BY source",
     )?;
     let rows = s
         .query_map([], |r| {
@@ -400,6 +403,7 @@ pub fn collector_statuses(conn: &Connection) -> rusqlite::Result<Vec<CollectorSt
                 last_errors: r.get(8)?,
                 last_ms: r.get(9)?,
                 note: r.get(10)?,
+                last_samples: r.get(11)?,
             })
         })?
         .collect::<Result<_, _>>()?;

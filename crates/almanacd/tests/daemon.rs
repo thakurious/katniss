@@ -166,6 +166,7 @@ fn socket_contract() {
         "db",
         "day",
         "idle",
+        "events_today",
         "queue",
         "llm_today",
         "system",
