@@ -6,6 +6,7 @@
 //! A collector gets a [`Ctx`] with its own database connection, so a long parse never holds the
 //! daemon's lock. There are no LLM calls here: summaries are A3.
 
+pub mod backfill;
 pub mod claude;
 pub mod codex;
 pub mod cursor;
@@ -34,6 +35,10 @@ pub struct Ctx<'a> {
     pub now: i64,
     /// Set when the machine is about to sleep: finish the current unit and return.
     pub stop: &'a AtomicBool,
+    /// The `gh` binary (a test points it at a fake).
+    pub gh: &'a str,
+    /// Seconds the user has been idle, when known. GitHub polling slows down once it passes 30 min.
+    pub idle_secs: Option<i64>,
     /// How far back a first run looks, in days. Normal runs use [`INITIAL_DAYS`]; the backfill passes
     /// `config.backfill.days`.
     pub days: u32,
@@ -210,6 +215,8 @@ pub(crate) mod testutil {
                 clock: &self.clock,
                 now,
                 stop: &self.stop,
+                gh: "gh",
+                idle_secs: None,
                 days: INITIAL_DAYS,
             }
         }

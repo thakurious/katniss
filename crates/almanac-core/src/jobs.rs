@@ -155,15 +155,30 @@ pub fn claim(
     c: &Conditions,
     now: i64,
 ) -> rusqlite::Result<Option<Job>> {
+    claim_where(conn, lane, c, now, &|_| true)
+}
+
+/// [`claim`], but only jobs whose `kind` the caller can run (a job nobody handles stays queued).
+pub fn claim_where(
+    conn: &mut Connection,
+    lane: Lane,
+    c: &Conditions,
+    now: i64,
+    handles: &dyn Fn(&str) -> bool,
+) -> rusqlite::Result<Option<Job>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let picked = {
         let mut stmt = tx.prepare(
-            "SELECT id, needs FROM jobs WHERE state='queued' AND lane=?1 AND next_at<=?2
+            "SELECT id, needs, kind FROM jobs WHERE state='queued' AND lane=?1 AND next_at<=?2
              ORDER BY priority DESC, next_at, id",
         )?;
         let mut rows = stmt.query(params![lane.as_str(), now])?;
         let mut picked = None;
         while let Some(r) = rows.next()? {
+            let kind: String = r.get(2)?;
+            if !handles(&kind) {
+                continue;
+            }
             let needs: String = r.get(1)?;
             // An unreadable `needs` is treated as no needs rather than a job stuck forever.
             let needs: Needs = serde_json::from_str(&needs).unwrap_or_default();

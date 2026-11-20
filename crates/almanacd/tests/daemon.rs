@@ -193,8 +193,15 @@ fn socket_contract() {
     assert_eq!(code(&r), "bad_request");
     let r = c.send(&json!({"id": 6, "op": "jobs_cancel", "job": 12345}));
     assert_eq!(code(&r), "not_found");
+    // The runner queues one permanent job per collector; nothing else is queued.
     let r = c.send(&json!({"id": 7, "op": "jobs_list"}));
-    assert_eq!(r["jobs"], json!([]));
+    let kinds: Vec<&str> = r["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.iter().all(|k| *k == "collect"), "{r}");
 
     // A line over 4 MiB closes the connection with too_large; other clients are unaffected.
     let mut big = Client::hello(&root);
@@ -202,7 +209,13 @@ fn socket_contract() {
         "{{\"id\":8,\"op\":\"status\",\"pad\":\"{}\"}}",
         "x".repeat(4 * 1024 * 1024 + 10)
     );
-    let r = big.line(&huge);
+    // The daemon answers and hangs up after 4 MiB, possibly before we've finished writing: a write
+    // error here is the connection closing, not a failure.
+    let _ = big.w.write_all(huge.as_bytes());
+    let _ = big.w.write_all(b"\n");
+    let mut reply = String::new();
+    big.r.read_line(&mut reply).unwrap();
+    let r: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
     assert_eq!(r, json!({"error": "too_large"}));
     let mut rest = String::new();
     assert_eq!(
@@ -273,6 +286,8 @@ fn job_running_at_kill_9_is_requeued_on_restart() {
     // What the runner does when it claims a job (the LLM lanes arrive in A3).
     {
         let conn = rusqlite::Connection::open(root.db()).unwrap();
+        // Collectors write too: wait for the lock like the daemon does.
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
         conn.execute(
             "INSERT INTO jobs(kind, key, payload, lane, state, attempts, next_at, created_at, updated_at)
              VALUES('summarize-session', 'summarize-session:claude:x:3', '{}', 'llm', 'running', 1, 0, 1, 1)",
@@ -283,8 +298,12 @@ fn job_running_at_kill_9_is_requeued_on_restart() {
     d.kill9();
     let _d = Daemon::start(&root, NO_BUS);
     let r = Client::hello(&root).send(&json!({"id": 2, "op": "jobs_list"}));
-    let job = &r["jobs"][0];
-    assert_eq!(job["key"], json!("summarize-session:claude:x:3"));
+    let job = r["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["key"] == json!("summarize-session:claude:x:3"))
+        .unwrap_or_else(|| panic!("job missing: {r}"));
     assert_eq!(job["state"], json!("queued"), "{r}");
     assert_eq!(
         job["error"],
@@ -386,6 +405,10 @@ async fn simulated_suspend_flushes_within_a_second_and_releases_the_lock() {
     let mut c = Client::hello(&root);
     wait_for("the delay lock", Duration::from_secs(5), || {
         inhibits.load(Ordering::SeqCst) == 1
+    });
+    // The fake hands out the lock before the daemon records that it holds it.
+    wait_for("the inhibitor in status", Duration::from_secs(5), || {
+        c.status()["system"]["inhibitor"] == json!(true)
     });
     let s = c.status();
     assert_eq!(s["system"]["bus"], json!("connected"));
@@ -494,5 +517,139 @@ fn idle_threshold_comes_from_the_config() {
     assert_eq!(
         Client::hello(&root).status()["idle"]["threshold_s"],
         json!(90)
+    );
+}
+
+// ---- collectors and projects inside the daemon
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+fn commit_file(dir: &Path, name: &str) {
+    std::fs::write(dir.join(name), name).unwrap();
+    git_in(dir, &["add", "."]);
+    git_in(dir, &["commit", "-q", "-m", name]);
+}
+
+/// Home with one repo (`~/Projects/app`, origin github.com/Me/App) holding one commit; GitHub off so
+/// the test never touches the network.
+fn home_with_repo(root: &Root) -> PathBuf {
+    let repo = root.0.join("home/Projects/app");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["config", "user.email", "me@example.com"]);
+    git_in(&repo, &["config", "user.name", "Me"]);
+    git_in(
+        &repo,
+        &["remote", "add", "origin", "https://github.com/Me/App.git"],
+    );
+    commit_file(&repo, "first");
+    std::fs::create_dir_all(root.config().parent().unwrap()).unwrap();
+    std::fs::write(root.config(), "[sources]\ngithub = false\n").unwrap();
+    repo
+}
+
+fn projects(root: &Root) -> Value {
+    Client::hello(root).send(&json!({"id": 3, "op": "projects_list"}))["projects"].clone()
+}
+
+#[test]
+fn collectors_run_inside_the_daemon_and_the_projects_ops_work() {
+    let root = Root::new();
+    let repo = home_with_repo(&root);
+    let _d = Daemon::start(&root, NO_BUS);
+    // The git collector runs at start: the repo, its project and the commit appear.
+    wait_for(
+        "the git collector's first run",
+        Duration::from_secs(15),
+        || {
+            let s = Client::hello(&root).status();
+            let git = s["collectors"]
+                .as_array()
+                .and_then(|a| a.iter().find(|c| c["name"] == "git"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            git["last_ok_at"].is_number()
+                && projects(&root).as_array().is_some_and(|p| !p.is_empty())
+        },
+    );
+    let list = projects(&root);
+    assert_eq!(list[0]["key"], json!("github.com/me/app"));
+    assert_eq!(list[0]["commits"], json!(1), "{list}");
+    let s = Client::hello(&root).status();
+    let names: Vec<&str> = s["collectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "git",
+            "claude",
+            "opencode",
+            "cursor",
+            "codex",
+            "screenshots",
+            "github"
+        ]
+    );
+    let github = s["collectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "github")
+        .unwrap();
+    assert_eq!(github["enabled"], json!(false));
+
+    // Rename, then exclude by name: the flag is returned and persists.
+    let mut c = Client::hello(&root);
+    let r = c.send(&json!({"id": 4, "op": "projects_rename", "project": "app", "name": "The App"}));
+    assert_eq!(r["project"]["name"], json!("The App"), "{r}");
+    let r = c.send(&json!({"id": 5, "op": "projects_exclude", "project": "the app"}));
+    assert_eq!(r["project"]["excluded"], json!(true), "{r}");
+    let r = c.send(&json!({"id": 6, "op": "projects_exclude", "project": "nope"}));
+    assert_eq!(code(&r), "not_found");
+    let r = c.send(&json!({"id": 7, "op": "projects_rename", "project": "github.com/me/app"}));
+    assert_eq!(code(&r), "bad_request");
+
+    // An excluded project's new commits are never collected.
+    commit_file(&repo, "second");
+    std::thread::sleep(Duration::from_secs(4));
+    let list = projects(&root);
+    assert_eq!(
+        (list[0]["excluded"].clone(), list[0]["commits"].clone()),
+        (json!(true), json!(1)),
+        "{list}"
+    );
+}
+
+#[test]
+fn the_runner_stops_cleanly_with_collectors_running_and_the_wal_is_truncated() {
+    let root = Root::new();
+    home_with_repo(&root);
+    let d = Daemon::start(&root, NO_BUS);
+    wait_for("a collector run", Duration::from_secs(15), || {
+        Client::hello(&root).status()["collectors"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|c| c["last_ok_at"].is_number()))
+    });
+    let out = d.term();
+    assert!(out.status.success(), "{out:?}");
+    let wal = root.db().with_extension("sqlite-wal");
+    assert!(
+        std::fs::metadata(&wal).map_or(0, |m| m.len()) == 0,
+        "WAL not truncated"
     );
 }

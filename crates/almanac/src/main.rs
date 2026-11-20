@@ -1,6 +1,7 @@
 //! `almanac`: the CLI (PLAN A1.5). Talks to `almanacd` over its socket; `doctor` and `config check`
 //! also work with the daemon down. Every command takes `--json`.
 
+mod backfill;
 mod client;
 mod doctor;
 
@@ -40,6 +41,39 @@ enum Cmd {
     Jobs {
         #[command(subcommand)]
         cmd: JobsCmd,
+    },
+    /// Projects: the only partition of your work (a repo's normalized remote URL).
+    Projects {
+        #[command(subcommand)]
+        cmd: ProjectsCmd,
+    },
+    /// Import older history. `--dry-run` shows what it would cost without spending anything.
+    Backfill {
+        /// How many days back (default: `backfill.days` from config.toml).
+        #[arg(long)]
+        days: Option<u32>,
+        /// Count and estimate only: no import, no `claude -p` calls.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectsCmd {
+    /// Every project with its activity.
+    List,
+    /// Change a project's display name.
+    Rename {
+        /// Id, key (github.com/owner/repo) or name.
+        project: String,
+        name: String,
+    },
+    /// Stop collecting a project (existing data stays until `almanac forget`, which arrives later).
+    Exclude {
+        project: String,
+        /// Collect it again.
+        #[arg(long)]
+        include: bool,
     },
 }
 
@@ -135,6 +169,41 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 format!("{source} (time zone {}).\n\n{body}", tz.name())
             });
         }
+        Cmd::Projects { cmd } => {
+            let mut c = client::Client::connect(&paths.socket())?;
+            match cmd {
+                ProjectsCmd::List => {
+                    let r = c.call("projects_list", json!({}))?;
+                    print(cli.json, &r, || projects_text(&r["projects"]));
+                }
+                ProjectsCmd::Rename { project, name } => {
+                    let r = c.call("projects_rename", json!({"project": project, "name": name}))?;
+                    print(cli.json, &r, || {
+                        format!(
+                            "{} is now called {name:?}.\n",
+                            r["project"]["key"].as_str().unwrap_or("?")
+                        )
+                    });
+                }
+                ProjectsCmd::Exclude { project, include } => {
+                    let r = c.call(
+                        "projects_exclude",
+                        json!({"project": project, "excluded": !include}),
+                    )?;
+                    print(cli.json, &r, || {
+                        let key = r["project"]["key"].as_str().unwrap_or("?");
+                        if *include {
+                            format!("{key} is collected again.\n")
+                        } else {
+                            format!(
+                                "{key} is excluded: nothing new is collected. Data collected earlier is still stored.\n"
+                            )
+                        }
+                    });
+                }
+            }
+        }
+        Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),
         Cmd::Jobs { cmd } => {
             let mut c = client::Client::connect(&paths.socket())?;
             match cmd {
@@ -231,7 +300,7 @@ fn status_text(s: &Value) -> String {
          System     bus {} · {} · {} · {} · sleep inhibitor {}\n\
          Idle       {}\n\
          Last flush {}\n\
-         Collectors none yet (A2)\n\
+         Collectors\n{}\
          Meetings   {}\n",
         d["version"].as_str().unwrap_or("?"),
         d["pid"],
@@ -252,8 +321,42 @@ fn status_text(s: &Value) -> String {
         yn(&sys["inhibitor"], "held", "not held"),
         doctor::idle_summary(&s["idle"]).1,
         flush,
+        doctor::collector_lines(&s["collectors"]),
         s["meeting"]["why"].as_str().unwrap_or("?"),
     )
+}
+
+fn projects_text(projects: &Value) -> String {
+    let Some(list) = projects.as_array().filter(|a| !a.is_empty()) else {
+        return "No projects yet: almanacd finds them as collectors run.\n".into();
+    };
+    let mut out = format!(
+        "{:>4}  {:<24} {:>7} {:>8} {:>4}  {:<10} {}\n",
+        "id", "name", "commits", "sessions", "PRs", "last", "key"
+    );
+    for p in list {
+        out.push_str(&format!(
+            "{:>4}  {:<24} {:>7} {:>8} {:>4}  {:<10} {}{}\n",
+            p["id"],
+            p["name"]
+                .as_str()
+                .unwrap_or("?")
+                .chars()
+                .take(24)
+                .collect::<String>(),
+            p["commits"],
+            p["sessions"],
+            p["prs"],
+            ago(&p["last_ts"]),
+            p["key"].as_str().unwrap_or("?"),
+            if p["excluded"] == json!(true) {
+                "  [excluded]"
+            } else {
+                ""
+            },
+        ));
+    }
+    out
 }
 
 fn jobs_text(jobs: &Value) -> String {

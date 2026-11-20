@@ -910,22 +910,36 @@ fn git_stdin(gitdir: &Path, args: &[&str], input: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Counts for the backfill dry run: commits of yours across all branches in the last `days`.
-pub fn count_commits(ctx: &Ctx<'_>, days: u32) -> Result<(usize, usize), String> {
-    let conn = ctx.conn;
+/// Author times of your commits across all branches in the last `days`, and how many repos were
+/// looked at, for the backfill dry run (read-only: nothing is stored).
+pub fn commit_times(ctx: &Ctx<'_>, days: u32) -> Result<(Vec<i64>, usize), String> {
     let emails = my_emails(ctx).map_err(|e| e.to_string())?;
     let since = ctx.now - i64::from(days) * 86_400;
-    let gitdirs = known_gitdirs(conn).map_err(|e| e.to_string())?;
-    let mut total = 0;
+    let gitdirs = known_gitdirs(ctx.conn).map_err(|e| e.to_string())?;
     let mut seen: HashSet<String> = HashSet::new();
+    let mut times = Vec::new();
     for g in &gitdirs {
-        for sha in sweep(g, since, &emails) {
-            if seen.insert(sha) {
-                total += 1;
+        let text = git_out_dir(
+            g,
+            &[
+                "log",
+                "--all",
+                "--no-merges",
+                &format!("--since={since}"),
+                "--format=%H%x09%ae%x09%at",
+            ],
+        )
+        .unwrap_or_default();
+        for l in text.lines() {
+            let mut p = l.split('\t');
+            if let (Some(sha), Some(e), Some(at)) = (p.next(), p.next(), p.next()) {
+                if emails.contains(&e.to_ascii_lowercase()) && seen.insert(sha.to_string()) {
+                    times.push(at.parse().unwrap_or(0));
+                }
             }
         }
     }
-    Ok((total, gitdirs.len()))
+    Ok((times, gitdirs.len()))
 }
 
 #[cfg(test)]

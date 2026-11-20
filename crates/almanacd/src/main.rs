@@ -51,6 +51,8 @@ fn fail(code: u8, msg: String) -> ExitCode {
 }
 
 async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
+    // Before anything is served: a SIGTERM arriving during start-up must still shut down cleanly.
+    let signals = ShutdownSignals::install();
     let paths = Paths::from_env();
     let config = match Config::load(&paths.config_file()) {
         Ok(c) => c,
@@ -90,7 +92,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     tokio::spawn(server::serve(d.clone(), listener));
     tokio::spawn(system::run(d.clone()));
     idle::spawn(d.clone(), d.config.general.idle_after_secs);
-    runner::start(d.clone());
+    let runner = runner::start(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }
@@ -101,8 +103,18 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
         paths.socket().display()
     );
 
-    shutdown_signal().await;
+    signals.wait().await;
     systemd::notify("STOPPING=1");
+    // Running collectors finish their current unit first, so the checkpoint can truncate the WAL.
+    let ended = {
+        let runner = runner.clone();
+        tokio::task::spawn_blocking(move || runner.stop_and_wait(std::time::Duration::from_secs(5)))
+            .await
+            .unwrap_or(false)
+    };
+    if !ended {
+        eprintln!("almanacd: a job was still running after 5 s; stopping anyway");
+    }
     d.flush("shutdown");
     if owned_socket {
         let _ = std::fs::remove_file(paths.socket());
@@ -148,18 +160,30 @@ async fn watchdog(d: Arc<Daemon>, every: std::time::Duration) {
     }
 }
 
-async fn shutdown_signal() {
-    use tokio::signal::unix::{signal, SignalKind};
-    let (Ok(mut term), Ok(mut int)) = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-    ) else {
-        // Without signal handlers, run until killed.
-        std::future::pending::<()>().await;
-        return;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
+/// SIGTERM and SIGINT handlers, installed once at the top of `run`.
+struct ShutdownSignals(Option<(tokio::signal::unix::Signal, tokio::signal::unix::Signal)>);
+
+impl ShutdownSignals {
+    fn install() -> Self {
+        use tokio::signal::unix::{signal, SignalKind};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(t), Ok(i)) => Self(Some((t, i))),
+            _ => Self(None),
+        }
+    }
+
+    async fn wait(self) {
+        let Some((mut term, mut int)) = self.0 else {
+            // Without signal handlers, run until killed.
+            std::future::pending::<()>().await;
+            return;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
     }
 }

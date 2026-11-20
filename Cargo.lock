@@ -27,6 +27,7 @@ dependencies = [
 name = "almanac"
 version = "0.0.1"
 dependencies = [
+ "almanac-collect",
  "almanac-core",
  "anyhow",
  "clap",
@@ -48,6 +49,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 

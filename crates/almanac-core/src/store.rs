@@ -600,3 +600,155 @@ mod tests {
         assert_eq!(clip("abc", 10), "abc");
     }
 }
+
+// ---- projects (the `almanac projects` commands)
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ProjectInfo {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    pub excluded: bool,
+    pub commits: i64,
+    pub sessions: i64,
+    pub prs: i64,
+    pub last_ts: Option<i64>,
+    pub repos: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FindError {
+    NotFound,
+    /// More than one project has this name: the keys to choose from.
+    Ambiguous(Vec<String>),
+}
+
+pub fn list_projects(conn: &Connection) -> rusqlite::Result<Vec<ProjectInfo>> {
+    let mut s = conn.prepare(
+        "SELECT p.id, p.key, p.name, p.excluded,
+           (SELECT count(*) FROM commits c WHERE c.project_id=p.id AND c.superseded_by IS NULL),
+           (SELECT count(*) FROM sessions s WHERE s.project_id=p.id),
+           (SELECT count(*) FROM prs r WHERE r.project_id=p.id),
+           (SELECT max(ts) FROM events e WHERE e.project_id=p.id)
+         FROM projects p ORDER BY p.excluded, lower(p.name), p.key",
+    )?;
+    let mut rows: Vec<ProjectInfo> = s
+        .query_map([], |r| {
+            Ok(ProjectInfo {
+                id: r.get(0)?,
+                key: r.get(1)?,
+                name: r.get(2)?,
+                excluded: r.get(3)?,
+                commits: r.get(4)?,
+                sessions: r.get(5)?,
+                prs: r.get(6)?,
+                last_ts: r.get(7)?,
+                repos: Vec::new(),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut rs = conn.prepare("SELECT path FROM repos WHERE project_id=?1 ORDER BY path")?;
+    for p in &mut rows {
+        p.repos = rs
+            .query_map([p.id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(rows)
+}
+
+/// A project by id, exact key, or name (case-insensitive; must be unambiguous).
+pub fn find_project(conn: &Connection, sel: &str) -> rusqlite::Result<Result<i64, FindError>> {
+    let sel = sel.trim();
+    if let Ok(id) = sel.parse::<i64>() {
+        if conn
+            .query_row("SELECT 1 FROM projects WHERE id=?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some()
+        {
+            return Ok(Ok(id));
+        }
+    }
+    let by_key: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM projects WHERE lower(key)=lower(?1)",
+            [sel],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = by_key {
+        return Ok(Ok(id));
+    }
+    let mut s =
+        conn.prepare("SELECT id, key FROM projects WHERE lower(name)=lower(?1) ORDER BY key")?;
+    let hits: Vec<(i64, String)> = s
+        .query_map([sel], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(match hits.len() {
+        0 => Err(FindError::NotFound),
+        1 => Ok(hits[0].0),
+        _ => Err(FindError::Ambiguous(
+            hits.into_iter().map(|h| h.1).collect(),
+        )),
+    })
+}
+
+pub fn rename_project(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE projects SET name=?2 WHERE id=?1", params![id, name])?;
+    Ok(())
+}
+
+pub fn set_project_excluded(conn: &Connection, id: i64, excluded: bool) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE projects SET excluded=?2 WHERE id=?1",
+        params![id, excluded],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    use crate::db;
+
+    #[test]
+    fn find_by_id_key_or_unique_name_and_flag_changes_persist() {
+        let conn = db::open_in_memory().unwrap();
+        let mut r = Resolver::new(&[], 1);
+        r.for_key(&conn, "github.com/me/app").unwrap();
+        r.for_key(&conn, "github.com/a/site").unwrap();
+        r.for_key(&conn, "github.com/b/site").unwrap();
+        let find = |s: &str| find_project(&conn, s).unwrap();
+        let id = find("github.com/me/app").unwrap();
+        assert_eq!(find("APP"), Ok(id), "name, case-insensitive");
+        assert_eq!(find(&id.to_string()), Ok(id));
+        assert_eq!(find("nope"), Err(FindError::NotFound));
+        assert_eq!(
+            find("site"),
+            Err(FindError::Ambiguous(vec![
+                "github.com/a/site".into(),
+                "github.com/b/site".into()
+            ]))
+        );
+        rename_project(&conn, id, "The App").unwrap();
+        assert_eq!(find("the app"), Ok(id));
+        set_project_excluded(&conn, id, true).unwrap();
+        let list = list_projects(&conn).unwrap();
+        assert_eq!(list.last().unwrap().name, "The App", "excluded sort last");
+        assert!(list.last().unwrap().excluded);
+        // A later collector run keeps the name and the exclusion.
+        let mut r2 = Resolver::new(&[], 2);
+        assert_eq!(
+            r2.for_key(&conn, "github.com/me/app").unwrap(),
+            Resolution::Excluded
+        );
+        assert_eq!(find("github.com/me/app"), Ok(id));
+        let again = list_projects(&conn).unwrap();
+        assert_eq!(again.iter().find(|p| p.id == id).unwrap().name, "The App");
+        set_project_excluded(&conn, id, false).unwrap();
+        let mut r3 = Resolver::new(&[], 3);
+        assert!(matches!(
+            r3.for_key(&conn, "github.com/me/app"),
+            Ok(Resolution::Project { .. })
+        ));
+    }
+}

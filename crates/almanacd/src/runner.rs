@@ -45,6 +45,10 @@ pub struct RunCtx<'a> {
 }
 
 pub trait Handler: Send + Sync + 'static {
+    /// Whether this handler runs jobs of `kind`; others stay queued for whoever does (A3 adds LLM kinds).
+    fn handles(&self, _kind: &str) -> bool {
+        true
+    }
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String>;
 }
 
@@ -59,6 +63,8 @@ pub struct Runner<H: Handler> {
     running: Arc<Mutex<HashMap<&'static str, usize>>>,
     /// Woken when a job ends, so the next one starts without waiting for the timer.
     pub wake: Arc<Notify>,
+    /// Held for the whole of a `tick`, so a stop can wait out a claim that is in flight.
+    tick_lock: Arc<Mutex<()>>,
 }
 
 impl<H: Handler> Runner<H> {
@@ -70,6 +76,7 @@ impl<H: Handler> Runner<H> {
             stop: Arc::new(AtomicBool::new(false)),
             running: Arc::new(Mutex::new(HashMap::new())),
             wake: Arc::new(Notify::new()),
+            tick_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -84,16 +91,18 @@ impl<H: Handler> Runner<H> {
 
     /// Claims and starts every job that may start now. Returns the threads started (tests join them).
     pub fn tick(&self) -> Vec<JoinHandle<()>> {
+        let _tick = self.tick_lock.lock().unwrap_or_else(|e| e.into_inner());
         let (cond, sleeping) = (self.env)();
         let mut started = Vec::new();
-        if sleeping {
+        // `stop` is set for sleep and for shutdown: either way nothing new starts.
+        if sleeping || self.stop.load(Ordering::Relaxed) {
             return started;
         }
         for lane in LANES {
             while self.running(lane) < lane_capacity(lane) {
                 let claimed = {
                     let mut db = self.db.lock().unwrap_or_else(|e| e.into_inner());
-                    jobs::claim(&mut db, lane, &cond, now())
+                    jobs::claim_where(&mut db, lane, &cond, now(), &|k| self.handler.handles(k))
                 };
                 match claimed {
                     Ok(Some(job)) => started.push(self.start(lane, job)),
@@ -164,6 +173,10 @@ pub struct CollectHandler {
 }
 
 impl Handler for CollectHandler {
+    fn handles(&self, kind: &str) -> bool {
+        kind == "collect"
+    }
+
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         let name = job.payload["source"].as_str().unwrap_or_default();
         let src =
@@ -186,6 +199,8 @@ impl Handler for CollectHandler {
             clock: &d.clock,
             now: t,
             stop: ctx.stop,
+            gh: "gh",
+            idle_secs: d.idle().idle_for(t),
             days: almanac_collect::INITIAL_DAYS,
         };
         almanac_collect::run_recorded(src, &c)?;
@@ -255,9 +270,44 @@ pub fn conditions(d: &Daemon) -> (Conditions, bool) {
     )
 }
 
+/// Lets `main` stop the runner at shutdown and wait for running jobs, so the last checkpoint isn't
+/// held back by a collector's own connection.
+#[derive(Clone)]
+pub struct Stopper {
+    stop: Arc<AtomicBool>,
+    tick_lock: Arc<Mutex<()>>,
+    running: Arc<Mutex<HashMap<&'static str, usize>>>,
+}
+
+impl Stopper {
+    /// Asks running jobs to finish their current unit and waits up to `wait` for them. Returns whether
+    /// every job ended in time.
+    pub fn stop_and_wait(&self, wait: std::time::Duration) -> bool {
+        self.stop.store(true, Ordering::Relaxed);
+        // A tick that passed the stop check is finishing its claims; wait for it, then count.
+        drop(self.tick_lock.lock().unwrap_or_else(|e| e.into_inner()));
+        let until = std::time::Instant::now() + wait;
+        loop {
+            let n: usize = self
+                .running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .sum();
+            if n == 0 {
+                return true;
+            }
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
 /// Starts the runner: collector jobs queued, then a loop that ticks every second and whenever a job
 /// ends or the machine's state changes.
-pub fn start(d: Arc<Daemon>) {
+pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = ensure_collectors(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing collectors failed: {e}");
     }
@@ -267,6 +317,11 @@ pub fn start(d: Arc<Daemon>) {
     };
     let handler = Arc::new(CollectHandler { d: d.clone() });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
+    let stopper = Stopper {
+        stop: runner.stop.clone(),
+        tick_lock: runner.tick_lock.clone(),
+        running: runner.running.clone(),
+    };
     let mut events = d.events.subscribe();
     {
         let (runner, d) = (runner.clone(), d.clone());
@@ -299,6 +354,7 @@ pub fn start(d: Arc<Daemon>) {
             let _ = tokio::task::spawn_blocking(move || drop(r.tick())).await;
         }
     });
+    stopper
 }
 
 #[cfg(test)]
@@ -322,8 +378,10 @@ mod tests {
         concurrent: AtomicUsize,
         peak: AtomicUsize,
         hold: Duration,
-        outcome: Mutex<Box<dyn Fn(usize) -> Result<Outcome, String> + Send>>,
+        outcome: Mutex<OutcomeFn>,
     }
+
+    type OutcomeFn = Box<dyn Fn(usize) -> Result<Outcome, String> + Send>;
 
     impl Fake {
         fn new(

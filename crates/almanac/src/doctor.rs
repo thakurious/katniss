@@ -68,11 +68,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
         "the usage guard arrives in A3",
     ));
     out.push(litellm(paths, &config));
-    out.push(check(
-        "collectors",
-        Status::Later,
-        "collectors arrive in A2",
-    ));
+    out.push(collectors(paths));
     out.push(vault(paths, &config));
     out.push(trowel());
     out.push(whisper(paths, &config));
@@ -101,6 +97,113 @@ fn daemon(paths: &Paths) -> Check {
         }
         Err(e) => check("daemon", Status::Fail, format!("{e:#}")),
     }
+}
+
+/// Each collector's last run, from the daemon's `status`.
+fn collectors(paths: &Paths) -> Check {
+    let status = crate::client::Client::connect(&paths.socket())
+        .and_then(|mut c| c.call("status", json!({})));
+    match status {
+        Ok(s) => {
+            let (st, text) = collectors_summary(&s["collectors"]);
+            check("collectors", st, text)
+        }
+        Err(_) => check(
+            "collectors",
+            Status::Warn,
+            "unknown: the daemon isn't reachable",
+        ),
+    }
+}
+
+fn ago_secs(ts: Option<i64>) -> String {
+    let Some(ts) = ts else { return "never".into() };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    match (now - ts).max(0) {
+        s @ 0..=59 => format!("{s}s ago"),
+        s @ 60..=3599 => format!("{}m ago", s / 60),
+        s @ 3600..=86_399 => format!("{}h ago", s / 3600),
+        s => format!("{}d ago", s / 86_400),
+    }
+}
+
+/// Notes that mean a collector can't work until you act (gh missing or logged out).
+fn needs_action(note: &str) -> bool {
+    note.contains("isn't installed") || note.contains("isn't authenticated")
+}
+
+/// One line for `doctor`: ok when every enabled collector's last run succeeded, warn with the
+/// first problem otherwise, `later` before anything has run.
+pub fn collectors_summary(collectors: &Value) -> (Status, String) {
+    let Some(list) = collectors.as_array() else {
+        return (Status::Warn, "the daemon sent no collector list".into());
+    };
+    let on: Vec<&Value> = list
+        .iter()
+        .filter(|c| c["enabled"] == json!(true))
+        .collect();
+    if on.iter().all(|c| c["last_run_at"].is_null()) {
+        return (Status::Later, "no collector has run yet".into());
+    }
+    let mut problems = Vec::new();
+    let mut parts = Vec::new();
+    for c in &on {
+        let name = c["name"].as_str().unwrap_or("?");
+        if let Some(e) = c["last_error"].as_str() {
+            problems.push(format!("{name}: {e}"));
+        } else if let Some(n) = c["note"].as_str().filter(|n| needs_action(n)) {
+            problems.push(format!("{name}: {n}"));
+        } else if c["job_state"] == json!("dead") {
+            problems.push(format!(
+                "{name}: its job is dead (`almanac jobs list --state dead`)"
+            ));
+        }
+        parts.push(format!("{name} {}", ago_secs(c["last_ok_at"].as_i64())));
+    }
+    if problems.is_empty() {
+        (Status::Ok, format!("all ran: {}", parts.join(", ")))
+    } else {
+        (Status::Warn, problems.join("; "))
+    }
+}
+
+/// The `Collectors` block of `almanac status`: one indented line per collector.
+pub fn collector_lines(collectors: &Value) -> String {
+    let Some(list) = collectors.as_array() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for c in list {
+        let name = c["name"].as_str().unwrap_or("?");
+        let line = if c["enabled"] != json!(true) {
+            "off (disabled in config.toml)".to_string()
+        } else if c["last_run_at"].is_null() {
+            "not run yet".to_string()
+        } else {
+            let mut s = format!(
+                "{} · ran {} · {} records, {} errors last run",
+                if c["last_error"].is_null() {
+                    "ok"
+                } else {
+                    "ERROR"
+                },
+                ago_secs(c["last_run_at"].as_i64()),
+                c["last_records"].as_i64().unwrap_or(0),
+                c["last_errors"].as_i64().unwrap_or(0),
+            );
+            if let Some(e) = c["last_error"].as_str() {
+                s.push_str(&format!(" · {e}"));
+            }
+            if let Some(n) = c["note"].as_str() {
+                s.push_str(&format!(" · {n}"));
+            }
+            s
+        };
+        out.push_str(&format!("  {name:<12} {line}\n"));
+    }
+    out
 }
 
 /// What the daemon's idle watcher says (`ext-idle-notify-v1`, D15): watching, or why it can't.
@@ -442,6 +545,52 @@ pub fn text(checks: &[Check]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collectors_summary_ok_warn_and_later() {
+        let none = json!([{"name": "git", "enabled": true, "last_run_at": null}]);
+        assert_eq!(collectors_summary(&none).0, Status::Later);
+        let ok = json!([
+            {"name": "git", "enabled": true, "last_run_at": 1, "last_ok_at": 1, "last_error": null, "note": "3 repos"},
+            {"name": "cursor", "enabled": false, "last_run_at": null}
+        ]);
+        let (st, t) = collectors_summary(&ok);
+        assert_eq!(st, Status::Ok);
+        assert!(t.starts_with("all ran: git "), "{t}");
+        let bad = json!([
+            {"name": "git", "enabled": true, "last_run_at": 1, "last_ok_at": 1, "last_error": null},
+            {"name": "github", "enabled": true, "last_run_at": 1, "last_ok_at": 1, "last_error": null,
+             "note": "gh isn't authenticated: run `gh auth login`"},
+            {"name": "opencode", "enabled": true, "last_run_at": 1, "last_ok_at": null, "last_error": "3 of 10 records couldn't be read"}
+        ]);
+        let (st, t) = collectors_summary(&bad);
+        assert_eq!(st, Status::Warn);
+        assert!(
+            t.contains("gh auth login") && t.contains("opencode: 3 of 10"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn collector_lines_show_off_not_run_ok_and_error() {
+        let c = json!([
+            {"name": "git", "enabled": true, "last_run_at": null},
+            {"name": "cursor", "enabled": false},
+            {"name": "claude", "enabled": true, "last_run_at": 1, "last_error": null, "last_records": 4, "last_errors": 0, "note": "2 session files"},
+            {"name": "github", "enabled": true, "last_run_at": 1, "last_error": "gh graphql: boom", "last_records": 0, "last_errors": 0}
+        ]);
+        let t = collector_lines(&c);
+        assert!(t.contains("git          not run yet"), "{t}");
+        assert!(
+            t.contains("cursor       off (disabled in config.toml)"),
+            "{t}"
+        );
+        assert!(
+            t.contains("4 records, 0 errors last run · 2 session files"),
+            "{t}"
+        );
+        assert!(t.contains("ERROR") && t.contains("gh graphql: boom"), "{t}");
+    }
 
     #[test]
     fn idle_summary_says_why_when_unavailable() {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use almanac_core::jobs;
 use almanac_core::proto::{self, Code, Request};
+use almanac_core::store;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -86,7 +87,7 @@ fn handle(d: &Daemon, req: &Request) -> Value {
                 json!({
                     "protocol": proto::PROTOCOL,
                     "daemon": almanac_core::VERSION,
-                    "capabilities": ["status", "jobs"],
+                    "capabilities": ["status", "jobs", "projects"],
                 }),
             ),
             other => proto::err(
@@ -130,6 +131,62 @@ fn handle(d: &Daemon, req: &Request) -> Value {
                         Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
                     }
                 }
+            }
+        }
+        "projects_list" => {
+            let db = d.db();
+            match store::list_projects(&db) {
+                Ok(mut list) => {
+                    // Keys excluded in config.toml apply even before a collector meets the project.
+                    let cfg: Vec<String> = d
+                        .config
+                        .projects
+                        .exclude
+                        .iter()
+                        .map(|k| k.to_ascii_lowercase())
+                        .collect();
+                    for p in &mut list {
+                        p.excluded |= cfg.contains(&p.key.to_ascii_lowercase());
+                    }
+                    proto::ok(id, json!({"projects": list}))
+                }
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "projects_rename" | "projects_exclude" => {
+            let Some(sel) = p.get("project").and_then(Value::as_str) else {
+                return proto::err(Some(id), Code::BadRequest, "\"project\" (id, key or name) is required");
+            };
+            let db = d.db();
+            let found = match store::find_project(&db, sel) {
+                Ok(Ok(pid)) => pid,
+                Ok(Err(store::FindError::NotFound)) => {
+                    return proto::err(Some(id), Code::NotFound, format!("no project {sel:?}; see `almanac projects list`"))
+                }
+                Ok(Err(store::FindError::Ambiguous(keys))) => {
+                    return proto::err(
+                        Some(id),
+                        Code::BadRequest,
+                        format!("{sel:?} matches several projects ({}); use the key", keys.join(", ")),
+                    )
+                }
+                Err(e) => return proto::err(Some(id), Code::Internal, e.to_string()),
+            };
+            let done = if req.op == "projects_rename" {
+                let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
+                    return proto::err(Some(id), Code::BadRequest, "\"name\" is required");
+                };
+                store::rename_project(&db, found, name)
+            } else {
+                let excluded = p.get("excluded").and_then(Value::as_bool).unwrap_or(true);
+                store::set_project_excluded(&db, found, excluded)
+            };
+            match done {
+                Ok(()) => match store::list_projects(&db) {
+                    Ok(list) => proto::ok(id, json!({"project": list.into_iter().find(|x| x.id == found)})),
+                    Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+                },
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
             }
         }
         other => proto::err(Some(id), Code::UnknownOp, format!("unknown op {other:?}")),
