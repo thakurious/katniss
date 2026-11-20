@@ -20,6 +20,7 @@ publish = false
 
 [workspace.dependencies]
 almanac-core = { path = "crates/almanac-core" }
+almanac-collect = { path = "crates/almanac-collect" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

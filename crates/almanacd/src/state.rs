@@ -1,6 +1,6 @@
 //! What the daemon holds while it runs, and the `status` answer built from it.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::idle::{Idle, Update};
@@ -55,7 +55,7 @@ pub struct Daemon {
     pub paths: Paths,
     pub config: Config,
     pub clock: DayClock,
-    pub db: Mutex<Connection>,
+    pub db: Arc<Mutex<Connection>>,
     pub started_at: i64,
     pub sys: Mutex<System>,
     pub events: broadcast::Sender<SysEvent>,
@@ -75,7 +75,7 @@ impl Daemon {
             paths,
             config,
             clock,
-            db: Mutex::new(conn),
+            db: Arc::new(Mutex::new(conn)),
             started_at: now(),
             sys: Mutex::new(System {
                 bus: "not connected yet".into(),
@@ -88,6 +88,11 @@ impl Daemon {
 
     pub fn sys(&self) -> std::sync::MutexGuard<'_, System> {
         self.sys.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The shared connection, for the job runner.
+    pub fn db_handle(&self) -> Arc<Mutex<Connection>> {
+        self.db.clone()
     }
 
     pub fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -132,6 +137,45 @@ impl Daemon {
         flush
     }
 
+    /// One entry per collector: whether it's on, its job, and how its last run went.
+    fn collectors(&self, db: &Connection) -> Vec<Value> {
+        let runs = almanac_core::store::collector_statuses(db).unwrap_or_default();
+        almanac_collect::SOURCES
+            .iter()
+            .map(|src| {
+                let run = runs.iter().find(|r| r.source == src.name);
+                let job: Option<(String, i64, Option<String>)> = db
+                    .query_row(
+                        "SELECT state, next_at, error FROM jobs WHERE key=?1",
+                        [format!("collect:{}", src.name)],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten();
+                json!({
+                    "name": src.name,
+                    "enabled": (src.enabled)(&self.config),
+                    "every_s": src.every,
+                    "job_state": job.as_ref().map(|j| j.0.clone()),
+                    "next_at": job.as_ref().map(|j| j.1),
+                    "job_error": job.and_then(|j| j.2),
+                    "last_run_at": run.and_then(|r| r.last_run_at),
+                    "last_ok_at": run.and_then(|r| r.last_ok_at),
+                    "last_error": run.and_then(|r| r.last_error.clone()),
+                    "runs": run.map_or(0, |r| r.runs),
+                    "records": run.map_or(0, |r| r.records),
+                    "errors": run.map_or(0, |r| r.errors),
+                    "last_records": run.and_then(|r| r.last_records),
+                    "last_errors": run.and_then(|r| r.last_errors),
+                    "last_ms": run.and_then(|r| r.last_ms),
+                    "note": run.and_then(|r| r.note.clone()),
+                    "last_samples": run.and_then(|r| r.last_samples.clone()),
+                })
+            })
+            .collect()
+    }
+
     pub fn status(&self) -> Value {
         let now = now();
         let sys = self.sys().clone();
@@ -161,6 +205,17 @@ impl Daemon {
                         json!({"provider": r.get::<_, String>(0)?, "calls": r.get::<_, i64>(1)?,
                               "ok": r.get::<_, Option<i64>>(2)?.unwrap_or(0)}),
                     )
+                })?
+                .collect()
+            })
+            .unwrap_or_default();
+        let collectors = self.collectors(&db);
+        // What was recorded today, by event kind (commits, pushes, PRs, sessions, screenshots…).
+        let events_today: serde_json::Map<String, Value> = db
+            .prepare("SELECT kind, count(*) FROM events WHERE day=?1 GROUP BY kind ORDER BY kind")
+            .and_then(|mut s| {
+                s.query_map([&today], |r| {
+                    Ok((r.get::<_, String>(0)?, json!(r.get::<_, i64>(1)?)))
                 })?
                 .collect()
             })
@@ -202,8 +257,9 @@ impl Daemon {
                 "flushes": sys.flushes,
                 "last_flush": sys.last_flush.map(|f| json!({"at": f.at, "took_ms": f.took_ms, "reason": f.reason})),
             },
+            "collectors": collectors,
+            "events_today": events_today,
             // Filled in by later phases; listed so clients can rely on the keys.
-            "collectors": [],
             "meeting": {"state": "unavailable", "why": "meetings arrive in A6; the bar recorder (D18) runs on its own"},
         })
     }

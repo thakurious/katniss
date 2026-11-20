@@ -71,8 +71,10 @@ trait Network {
     fn state(&self) -> zbus::Result<u32>;
 }
 
-/// NM_STATE_CONNECTED_GLOBAL: full connectivity.
-const NM_CONNECTED_GLOBAL: u32 = 70;
+/// NM_STATE_CONNECTED_SITE. NetworkManager only says CONNECTED_GLOBAL (70) when its own connectivity
+/// check passes; on this machine the check reports "limited" while GitHub is reachable, so 70 would
+/// leave every network job waiting forever. A job that really has no network fails and backs off.
+const NM_CONNECTED_SITE: u32 = 60;
 
 async fn next<S: Stream + Unpin>(s: &mut S) -> Option<S::Item> {
     poll_fn(|cx| Pin::new(&mut *s).poll_next(cx)).await
@@ -222,12 +224,12 @@ async fn power(d: Arc<Daemon>, conn: zbus::Connection) -> zbus::Result<()> {
 
 async fn network(d: Arc<Daemon>, conn: zbus::Connection) -> zbus::Result<()> {
     let nm = NetworkProxy::new(&conn).await?;
-    let online = nm.state().await.ok().map(|s| s >= NM_CONNECTED_GLOBAL);
+    let online = nm.state().await.ok().map(|s| s >= NM_CONNECTED_SITE);
     d.sys().online = online;
     let mut states = nm.receive_state_changed().await;
     while let Some(c) = next(&mut states).await {
         let Ok(state) = c.get().await else { continue };
-        let online = state >= NM_CONNECTED_GLOBAL;
+        let online = state >= NM_CONNECTED_SITE;
         if d.sys().online.replace(online) != Some(online) {
             d.emit(if online {
                 SysEvent::NetworkUp

@@ -6,7 +6,14 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 
 /// `(version, name, sql)`, in order. Never edit a released migration; add a new one.
-const MIGRATIONS: &[(u32, &str, &str)] = &[(1, "init", include_str!("../migrations/001_init.sql"))];
+const MIGRATIONS: &[(u32, &str, &str)] = &[
+    (1, "init", include_str!("../migrations/001_init.sql")),
+    (
+        2,
+        "collectors",
+        include_str!("../migrations/002_collectors.sql"),
+    ),
+];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
