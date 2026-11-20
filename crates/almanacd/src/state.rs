@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::idle::{Idle, Update};
 use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::paths::Paths;
@@ -21,6 +22,8 @@ pub enum SysEvent {
     PowerChanged,
     NetworkUp,
     NetworkDown,
+    IdleStart,
+    IdleEnd,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,6 +59,7 @@ pub struct Daemon {
     pub started_at: i64,
     pub sys: Mutex<System>,
     pub events: broadcast::Sender<SysEvent>,
+    pub idle: Mutex<Idle>,
 }
 
 pub fn now() -> i64 {
@@ -66,6 +70,7 @@ pub fn now() -> i64 {
 
 impl Daemon {
     pub fn new(paths: Paths, config: Config, clock: DayClock, conn: Connection) -> Self {
+        let idle_after_secs = config.general.idle_after_secs;
         Self {
             paths,
             config,
@@ -77,6 +82,7 @@ impl Daemon {
                 ..System::default()
             }),
             events: broadcast::channel(64).0,
+            idle: Mutex::new(Idle::new(idle_after_secs)),
         }
     }
 
@@ -86,6 +92,18 @@ impl Daemon {
 
     pub fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn idle(&self) -> std::sync::MutexGuard<'_, Idle> {
+        self.idle.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Called from the idle helper thread: record the update, broadcast a change.
+    pub fn idle_update(&self, u: Update) {
+        let ev = self.idle().apply(u, now());
+        if let Some(ev) = ev {
+            self.emit(ev);
+        }
     }
 
     pub fn emit(&self, e: SysEvent) {
@@ -148,6 +166,7 @@ impl Daemon {
             })
             .unwrap_or_default();
         drop(db);
+        let idle = self.idle().status(now);
         json!({
             "daemon": {
                 "version": almanac_core::VERSION,
@@ -167,6 +186,7 @@ impl Daemon {
                 "starts_at": self.config.general.day_starts_at,
                 "timezone": self.clock.tz.name(),
             },
+            "idle": idle,
             "queue": queue,
             "llm_today": llm,
             "system": {

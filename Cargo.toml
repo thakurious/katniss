@@ -33,6 +33,9 @@ thiserror = "2"
 anyhow = "1"
 regex = "1"
 sha2 = "0.10"
+wayland-client = "0.31"
+# `staging` carries ext-idle-notify-v1 (D15).
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: almanacd takes its systemd socket with one audited `from_raw_fd` (systemd.rs).

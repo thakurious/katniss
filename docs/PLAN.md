@@ -474,6 +474,7 @@ speech engine written and approved by the human.
 [general]
 day_starts_at = "04:00"
 timezone = "auto"                 # from /etc/localtime
+idle_after_secs = 300             # no keyboard/pointer input for this long = idle (D15); 10..86400
 
 [vault]
 enabled = true
@@ -592,7 +593,11 @@ CREATE TABLE canvas_layout(project_id INTEGER, node_id TEXT, x INTEGER, y INTEGE
 - `zbus` subscriptions: logind `PrepareForSleep`, session `Lock`/`Unlock`, `IdleHint` (logind's
   `IdleHint` needs an idle source; Hyprland doesn't set it without hypridle, so implement idle with the
   Wayland `ext-idle-notify-v1` protocol from a tiny helper thread using `wayland-client` +
-  `wayland-protocols` (feature `staging`). **Decided: D15** (human, 2026-11-19)).
+  `wayland-protocols` (feature `staging`). **Decided: D15** (human, 2026-11-19)). **Built (A1, `idle.rs`):** one
+  input-idle notification (version 2, so a playing video or call doesn't count as activity) at `general.idle_after_secs`;
+  longer thresholds ("idle ≥ 20 min") are `idle_for()` against the recorded start. The service sees the compositor only if
+  `WAYLAND_DISPLAY` is in the systemd user manager's environment when it starts (it is on this machine); when it isn't, or the
+  protocol is missing, `status` and `doctor` say why and the daemon carries on (jobs that need idle treat unknown as not idle).
 - UPower over D-Bus for `OnBattery` and battery percentage.
 - Inhibitor: take a `delay` lock for `sleep`; release after flush.
 - Timers: tokio intervals computed from `CLOCK_BOOTTIME`-safe instants; after resume, recompute.

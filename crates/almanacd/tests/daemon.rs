@@ -165,6 +165,7 @@ fn socket_contract() {
         "paths",
         "db",
         "day",
+        "idle",
         "queue",
         "llm_today",
         "system",
@@ -437,4 +438,61 @@ async fn simulated_suspend_flushes_within_a_second_and_releases_the_lock() {
     assert!(s["system"]["last_wake_at"].is_i64());
     assert_eq!(s["system"]["inhibitor"], json!(true));
     eprintln!("sleep signal → flush recorded in {took:?}");
+}
+
+/// Polls `status` until `idle.why` mentions `needle` (the helper thread reports after the daemon is up).
+fn idle_why(root: &Root, needle: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let s = Client::hello(root).status();
+        let why = s["idle"]["why"].as_str().unwrap_or("");
+        if why.contains(needle) {
+            return s["idle"].clone();
+        }
+        assert!(
+            Instant::now() < until,
+            "idle.why never mentioned {needle:?}: {s}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn idle_without_wayland_display_is_reported_not_fatal() {
+    let root = Root::new();
+    let _d = Daemon::start(&root, NO_BUS);
+    let idle = idle_why(&root, "WAYLAND_DISPLAY");
+    assert_eq!(idle["available"], json!(false));
+    assert_eq!(idle["idle"], Value::Null);
+    assert_eq!(idle["threshold_s"], json!(300));
+    // The rest of the daemon is unaffected.
+    assert_eq!(Client::hello(&root).status()["ok"], json!(true));
+}
+
+#[test]
+fn idle_with_a_stale_wayland_socket_names_the_path() {
+    let root = Root::new();
+    let mut cmd = command(&root, NO_BUS);
+    cmd.env("WAYLAND_DISPLAY", "wayland-gone");
+    let child = cmd.spawn().unwrap();
+    let _d = Daemon(child);
+    let until = Instant::now() + Duration::from_secs(10);
+    while UnixStream::connect(root.socket()).is_err() {
+        assert!(Instant::now() < until, "almanacd didn't come up");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let idle = idle_why(&root, "wayland-gone");
+    assert_eq!(idle["available"], json!(false));
+}
+
+#[test]
+fn idle_threshold_comes_from_the_config() {
+    let root = Root::new();
+    std::fs::create_dir_all(root.config().parent().unwrap()).unwrap();
+    std::fs::write(root.config(), "[general]\nidle_after_secs = 90\n").unwrap();
+    let _d = Daemon::start(&root, NO_BUS);
+    assert_eq!(
+        Client::hello(&root).status()["idle"]["threshold_s"],
+        json!(90)
+    );
 }
