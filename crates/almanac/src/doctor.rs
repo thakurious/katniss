@@ -59,6 +59,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
         }
     };
     out.push(daemon(paths));
+    out.push(idle(paths));
     out.push(database(&paths.db_file()));
     out.push(claude(&paths.expand(&config.llm.claude_config_dir)));
     out.push(check(
@@ -99,6 +100,46 @@ fn daemon(paths: &Paths) -> Check {
             )
         }
         Err(e) => check("daemon", Status::Fail, format!("{e:#}")),
+    }
+}
+
+/// What the daemon's idle watcher says (`ext-idle-notify-v1`, D15): watching, or why it can't.
+fn idle(paths: &Paths) -> Check {
+    let status = crate::client::Client::connect(&paths.socket())
+        .and_then(|mut c| c.call("status", json!({})));
+    match status {
+        Ok(s) => {
+            let (ok, text) = idle_summary(&s["idle"]);
+            check("idle", if ok { Status::Ok } else { Status::Warn }, text)
+        }
+        Err(_) => check("idle", Status::Warn, "unknown: the daemon isn't reachable"),
+    }
+}
+
+/// One line for `status` and `doctor`; the bool is "the watcher is working".
+pub fn idle_summary(idle: &Value) -> (bool, String) {
+    if idle["available"] != json!(true) {
+        let why = idle["why"].as_str().unwrap_or("no reason given");
+        return (false, format!("unavailable: {why}"));
+    }
+    let after = idle["threshold_s"].as_u64().unwrap_or(0);
+    let text = match (idle["idle"].as_bool(), idle["idle_for_s"].as_i64()) {
+        (Some(true), Some(s)) => format!(
+            "idle for {} (counted after {after} s without input)",
+            span(s)
+        ),
+        (Some(true), None) => "idle".into(),
+        (Some(false), _) => format!("active (idle after {after} s without input)"),
+        (None, _) => "watching, no state yet".into(),
+    };
+    (true, text)
+}
+
+fn span(s: i64) -> String {
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s / 60),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
     }
 }
 
@@ -396,4 +437,37 @@ pub fn text(checks: &[Check]) -> String {
         out.push_str(&format!("{tag}  {:<12} {}\n", c.check, c.detail));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_summary_says_why_when_unavailable() {
+        let (ok, t) =
+            idle_summary(&json!({"available": false, "why": "WAYLAND_DISPLAY isn't set"}));
+        assert!(!ok);
+        assert_eq!(t, "unavailable: WAYLAND_DISPLAY isn't set");
+        assert!(!idle_summary(&json!({})).0);
+    }
+
+    #[test]
+    fn idle_summary_active_and_idle() {
+        let active = json!({"available": true, "threshold_s": 300, "idle": false});
+        assert_eq!(
+            idle_summary(&active),
+            (true, "active (idle after 300 s without input)".into())
+        );
+        let idle = json!({"available": true, "threshold_s": 300, "idle": true, "idle_for_s": 3725});
+        assert_eq!(
+            idle_summary(&idle),
+            (
+                true,
+                "idle for 1 h 2 min (counted after 300 s without input)".into()
+            )
+        );
+        let none = json!({"available": true, "threshold_s": 300, "idle": null});
+        assert_eq!(idle_summary(&none), (true, "watching, no state yet".into()));
+    }
 }

@@ -13,6 +13,8 @@ serde_json = { workspace = true }
 rusqlite = { workspace = true }
 tokio = { workspace = true }
 zbus = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true }
