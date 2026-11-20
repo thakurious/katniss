@@ -44,6 +44,8 @@ pub struct General {
     pub day_starts_at: String,
     /// `auto` (from `/etc/localtime`) or an IANA zone name.
     pub timezone: String,
+    /// Seconds without keyboard or pointer input before Almanac counts you as idle (D15).
+    pub idle_after_secs: u64,
 }
 
 impl Default for General {
@@ -51,6 +53,7 @@ impl Default for General {
         Self {
             day_starts_at: "04:00".into(),
             timezone: "auto".into(),
+            idle_after_secs: 300,
         }
     }
 }
@@ -286,6 +289,12 @@ impl Config {
                     "unknown time zone {:?} (use \"auto\" or an IANA name like \"Asia/Kolkata\")",
                     self.general.timezone
                 ),
+            ));
+        }
+        if !(10..=86_400).contains(&self.general.idle_after_secs) {
+            return Err(bad(
+                "general.idle_after_secs",
+                "expected 10 to 86400 seconds".into(),
             ));
         }
         if self.vault.enabled && self.vault.path.trim().is_empty() {
@@ -534,6 +543,11 @@ days = 30
                 "general.day_starts_at",
             ),
             ("[general]\ntimezone = \"Mars/Olympus\"", "general.timezone"),
+            ("[general]\nidle_after_secs = 5", "general.idle_after_secs"),
+            (
+                "[general]\nidle_after_secs = 90000",
+                "general.idle_after_secs",
+            ),
             ("[vault]\nroot = \"../outside\"", "vault.root"),
             ("[vault]\ndaybook_dir = \"/abs\"", "vault.daybook_dir"),
             ("[vault]\npath = \"\"", "vault.path"),

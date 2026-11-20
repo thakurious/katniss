@@ -2,8 +2,8 @@
 //! NetworkManager. Each watcher runs on its own and gives up quietly when its service is missing, so
 //! a bare test bus (or a machine without UPower) only loses that one signal.
 //!
-//! Idle detection is not here: logind's `IdleHint` stays false on Hyprland without hypridle, and the
-//! `ext-idle-notify-v1` route needs `wayland-client` (P-D15, waiting for the human).
+//! Idle detection is not here: logind's `IdleHint` stays false on Hyprland without hypridle, so it
+//! comes from Wayland `ext-idle-notify-v1` in `idle.rs` (D15).
 
 use std::future::poll_fn;
 use std::pin::Pin;

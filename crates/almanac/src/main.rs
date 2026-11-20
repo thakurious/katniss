@@ -229,6 +229,7 @@ fn status_text(s: &Value) -> String {
          Day        {} ({}, starts {} {})\n\
          Queue      {}\n\
          System     bus {} · {} · {} · {} · sleep inhibitor {}\n\
+         Idle       {}\n\
          Last flush {}\n\
          Collectors none yet (A2)\n\
          Meetings   {}\n",
@@ -249,6 +250,7 @@ fn status_text(s: &Value) -> String {
         yn(&sys["online"], "online", "offline"),
         yn(&sys["locked"], "locked", "unlocked"),
         yn(&sys["inhibitor"], "held", "not held"),
+        doctor::idle_summary(&s["idle"]).1,
         flush,
         s["meeting"]["why"].as_str().unwrap_or("?"),
     )
