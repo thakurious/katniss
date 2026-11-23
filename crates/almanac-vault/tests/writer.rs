@@ -297,3 +297,21 @@ fn the_users_own_frontmatter_keys_survive_and_ours_follow_the_data() {
         "{text}"
     );
 }
+
+#[test]
+fn two_notes_that_want_the_same_name_do_not_share_a_file() {
+    let t = T::new("clash");
+    t.write(&note("project:a", "p/Ledger.md", &[("summary", "A")]));
+    t.write(&note("project:b", "p/Ledger.md", &[("summary", "B")]));
+    assert!(t.read("p/Ledger.md").contains("A"));
+    assert!(t.read("p/Ledger (2).md").contains("B"));
+    // Both stay put and unchanged on the next pass.
+    assert_eq!(
+        t.write(&note("project:a", "p/Ledger.md", &[("summary", "A")])),
+        Outcome::Unchanged
+    );
+    assert_eq!(
+        t.write(&note("project:b", "p/Ledger.md", &[("summary", "B")])),
+        Outcome::Unchanged
+    );
+}

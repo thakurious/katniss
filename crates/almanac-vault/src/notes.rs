@@ -62,15 +62,40 @@ impl Ctx<'_> {
         format!("{}/{}/{day}.md", self.daybook_dir, &day[..4.min(day.len())])
     }
 
-    pub fn project_rel(&self, name: &str) -> String {
-        format!("{}/Projects/{}.md", self.root, sanitize(name))
+    /// The name a project goes by in paths: its own name, plus the repo when another project (an older
+    /// local checkout of the same repo, say) has the same name.
+    pub fn project_label(&self, key: &str, name: &str) -> String {
+        let clash: i64 = self
+            .conn
+            .query_row(
+                "SELECT count(*) FROM projects WHERE name=?1 AND id < (SELECT id FROM projects WHERE key=?2)",
+                params![name, key],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if clash == 0 {
+            name.to_string()
+        } else {
+            let tail = key
+                .trim_start_matches("local:")
+                .trim_start_matches("github.com/");
+            format!("{name} ({tail})")
+        }
     }
 
-    pub fn feature_rel(&self, project: &str, slug: &str) -> String {
+    pub fn project_rel(&self, key: &str, name: &str) -> String {
+        format!(
+            "{}/Projects/{}.md",
+            self.root,
+            sanitize(&self.project_label(key, name))
+        )
+    }
+
+    pub fn feature_rel(&self, project_label: &str, slug: &str) -> String {
         format!(
             "{}/Features/{}/{}.md",
             self.root,
-            sanitize(project),
+            sanitize(project_label),
             sanitize(slug)
         )
     }
@@ -249,12 +274,21 @@ pub fn session(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
     let outcome = s.summary["outcome"].as_str().unwrap_or("exploration");
     let day = c.date(s.started);
 
+    let span = if c.date(s.last) == day {
+        format!("{} to {}", c.hm(s.started), c.hm(s.last))
+    } else {
+        format!(
+            "{} {} to {} {}",
+            day,
+            c.hm(s.started),
+            c.date(s.last),
+            c.hm(s.last)
+        )
+    };
     let mut body = format!(
-        "> {outcome} · {} prompts · {} · {} to {}\n",
-        s.turns,
+        "> {outcome} · {} · {} · {span}\n",
+        plural(s.turns.max(0) as usize, "prompt"),
         s.tool,
-        c.hm(s.started),
-        c.hm(s.last)
     );
     if let Some(goal) = s.summary["goal"].as_str().filter(|g| !g.is_empty()) {
         let _ = write!(body, "\n## Goal\n{goal}\n");
@@ -280,7 +314,7 @@ pub fn session(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
         "- Project: {}",
         c.link(
             &project_note_id(&project.key),
-            &c.project_rel(&project.name),
+            &c.project_rel(&project.key, &project.name),
             &project.name
         )
     );
@@ -290,7 +324,7 @@ pub fn session(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
             "- Feature: {}",
             c.link(
                 &feature_note_id(f.id),
-                &c.feature_rel(&project.name, &f.slug),
+                &c.feature_rel(&c.project_label(&project.key, &project.name), &f.slug),
                 &f.title
             )
         );
@@ -307,7 +341,7 @@ pub fn session(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
     if let Some(fid) = s.feature_id {
         let mut q = c.conn.prepare(
             "SELECT json_extract(payload, '$.sha'), json_extract(payload, '$.subject'), ts FROM events
-             WHERE kind='commit' AND feature_id=?1 AND ts BETWEEN ?2 AND ?3 ORDER BY ts",
+             WHERE kind='commit' AND feature_id=?1 AND ts BETWEEN ?2 AND ?3 AND NOT EXISTS (SELECT 1 FROM commits c WHERE c.sha=json_extract(events.payload, '$.sha') AND c.superseded_by IS NOT NULL) ORDER BY ts",
         )?;
         let rows: Vec<(String, String, i64)> = q
             .query_map(params![fid, s.started - 600, s.last + 3600], |r| {
@@ -381,7 +415,7 @@ pub fn feature(c: &Ctx<'_>, id: i64) -> rusqlite::Result<Option<Note>> {
     }
     let mut q = c.conn.prepare(
         "SELECT ts, json_extract(payload, '$.sha'), json_extract(payload, '$.subject') FROM events
-         WHERE kind='commit' AND feature_id=?1 ORDER BY ts",
+         WHERE kind='commit' AND feature_id=?1 AND NOT EXISTS (SELECT 1 FROM commits c WHERE c.sha=json_extract(events.payload, '$.sha') AND c.superseded_by IS NOT NULL) ORDER BY ts",
     )?;
     let commits: Vec<(i64, String, String)> = q
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -491,6 +525,8 @@ pub fn feature(c: &Ctx<'_>, id: i64) -> rusqlite::Result<Option<Note>> {
         }
     }
     events.sort();
+    let dropped = events.len().saturating_sub(300);
+    events.truncate(300);
     let mut timeline = String::new();
     let mut day = String::new();
     for (ts, line) in events {
@@ -504,6 +540,9 @@ pub fn feature(c: &Ctx<'_>, id: i64) -> rusqlite::Result<Option<Note>> {
         }
         let _ = writeln!(timeline, "- {line}");
     }
+    if dropped > 0 {
+        let _ = writeln!(timeline, "\n_{dropped} later items not shown._");
+    }
 
     let tools: BTreeSet<String> = sessions.iter().map(|s| s.tool.clone()).collect();
     let fm: Vec<(String, Value)> = vec![
@@ -516,7 +555,9 @@ pub fn feature(c: &Ctx<'_>, id: i64) -> rusqlite::Result<Option<Note>> {
     ];
     Ok(Some(Note {
         id: feature_note_id(f.id),
-        path: c.feature_rel(&project.name, &f.slug).into(),
+        path: c
+            .feature_rel(&c.project_label(&project.key, &project.name), &f.slug)
+            .into(),
         title: f.title.clone(),
         frontmatter: fm,
         regions: vec![("summary".into(), summary), ("timeline".into(), timeline)],
@@ -616,7 +657,7 @@ pub fn pr(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
                 "- Feature: {}",
                 c.link(
                     &feature_note_id(f.id),
-                    &c.feature_rel(&pr.name, &f.slug),
+                    &c.feature_rel(&c.project_label(&pr.key, &pr.name), &f.slug),
                     &f.title
                 )
             );
@@ -628,7 +669,7 @@ pub fn pr(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
             "- Project: {}",
             c.link(
                 &project_note_id(&pr.key),
-                &c.project_rel(&pr.name),
+                &c.project_rel(&pr.key, &pr.name),
                 &pr.name
             )
         );
@@ -691,7 +732,7 @@ pub fn project(c: &Ctx<'_>, id: i64, now: i64) -> rusqlite::Result<Option<Note>>
                 "- {} · {} · {}",
                 c.link(
                     &feature_note_id(f.id),
-                    &c.feature_rel(&name, &f.slug),
+                    &c.feature_rel(&c.project_label(&key, &name), &f.slug),
                     &f.title
                 ),
                 f.status,
@@ -723,7 +764,7 @@ pub fn project(c: &Ctx<'_>, id: i64, now: i64) -> rusqlite::Result<Option<Note>>
     }
     Ok(Some(Note {
         id: project_note_id(&key),
-        path: c.project_rel(&name).into(),
+        path: c.project_rel(&key, &name).into(),
         title: name.clone(),
         frontmatter: vec![
             ("type".into(), "project".into()),
@@ -757,7 +798,7 @@ pub fn home(c: &Ctx<'_>, now: i64) -> rusqlite::Result<Note> {
             let _ = writeln!(
                 body,
                 "- {}",
-                c.link(&project_note_id(&key), &c.project_rel(&name), &name)
+                c.link(&project_note_id(&key), &c.project_rel(&key, &name), &name)
             );
         }
     }

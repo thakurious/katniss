@@ -117,6 +117,7 @@ dependencies = [
  "almanac-core",
  "almanac-index",
  "almanac-llm",
+ "almanac-vault",
  "rusqlite",
  "serde_json",
  "tokio",

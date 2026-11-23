@@ -204,7 +204,9 @@ fn socket_contract() {
         .map(|j| j["kind"].as_str().unwrap())
         .collect();
     assert!(
-        kinds.iter().all(|k| *k == "collect" || *k == "index"),
+        kinds
+            .iter()
+            .all(|k| matches!(*k, "collect" | "index" | "vault")),
         "{r}"
     );
     assert!(

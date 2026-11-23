@@ -134,11 +134,15 @@ impl Vault {
             .filter(|p| p.is_file())
             .or_else(|| self.find_by_id(&note.id))
             // A file already sits where the note would go (a Maestro Daybook, or a note of the user's
-            // with this name): adopt it and add our regions, never replace it.
-            .or_else(|| Some(self.root.join(&note.path)).filter(|p| p.is_file()));
+            // with this name): adopt it and add our regions, never replace it. Unless it is another
+            // Almanac note (two notes want the same name): then this one takes the next free name.
+            .or_else(|| {
+                Some(self.root.join(&note.path))
+                    .filter(|p| p.is_file() && !belongs_to_another(p, &note.id))
+            });
         let path = existing
             .clone()
-            .unwrap_or_else(|| self.root.join(&note.path));
+            .unwrap_or_else(|| self.free_path(&note.path, &note.id));
 
         if let Some(copy) = conflict_copy(&path) {
             return Ok(Outcome::SyncConflict(copy));
@@ -225,6 +229,25 @@ impl Vault {
         Ok(())
     }
 
+    /// `rel` under the root, or `name (2).md`, `name (3).md`… when another Almanac note holds it.
+    fn free_path(&self, rel: &Path, id: &str) -> PathBuf {
+        let first = self.root.join(rel);
+        if !first.is_file() || !belongs_to_another(&first, id) {
+            return first;
+        }
+        let stem = rel
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        (2..)
+            .map(|n| {
+                self.root
+                    .join(rel.with_file_name(format!("{stem} ({n}).md")))
+            })
+            .find(|p| !p.exists())
+            .unwrap_or(first)
+    }
+
     /// Finds a note by its `almanac_id` anywhere under the vault (the user moved it).
     pub fn find_by_id(&self, id: &str) -> Option<PathBuf> {
         // Ids like `session:claude:x` are quoted by the renderer: search for the line as written.
@@ -249,6 +272,14 @@ impl Vault {
         }
         None
     }
+}
+
+/// Whether the file is an Almanac note with a different id.
+fn belongs_to_another(path: &Path, id: &str) -> bool {
+    head(path)
+        .lines()
+        .find_map(|l| l.strip_prefix("almanac_id:"))
+        .is_some_and(|v| v.trim().trim_matches('"') != id)
 }
 
 /// The first part of a file: the frontmatter lives there.

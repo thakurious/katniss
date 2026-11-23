@@ -10,6 +10,7 @@ mod state;
 mod system;
 mod systemd;
 mod understand;
+mod vault;
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::ExitCode;
