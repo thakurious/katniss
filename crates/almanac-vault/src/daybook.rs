@@ -494,7 +494,7 @@ fn link_for(c: &Ctx<'_>, t: &Target) -> String {
             project_label,
         } => c.link(
             &notes::feature_note_id(*id),
-            &c.feature_rel(project_label, slug),
+            &c.feature_rel(project_label, slug, title),
             title,
         ),
     }

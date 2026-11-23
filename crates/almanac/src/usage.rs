@@ -36,10 +36,19 @@ pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCod
 
     let db = paths.db_file();
     let mut grouping: Option<i64> = None;
+    let mut last_reading: Option<(i64, f64)> = None;
     let (rows, pending) = if db.exists() {
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         grouping = almanac_llm::group::estimate_calls(&conn).ok();
+        // The usage endpoint answers 429 when polled often; the daemon's last call recorded a reading.
+        last_reading = conn
+            .query_row(
+                "SELECT ts, utilization FROM llm_usage WHERE utilization IS NOT NULL ORDER BY ts DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
         (
             usage_rows(&conn, t - i64::from(days) * 86_400)?,
             summarize::count_pending(&conn).ok(),
@@ -54,6 +63,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCod
             "five_hour": u.five_hour, "seven_day": u.seven_day,
             "five_hour_resets": u.five_hour_resets, "seven_day_resets": u.seven_day_resets})),
         "routes": routes.iter().map(|(n, r)| (n.to_string(), json!(r))).collect::<serde_json::Map<_, _>>(),
+        "last_recorded_utilization": last_reading.map(|(ts, u)| json!({"at": ts, "utilization": u})),
         "fallback_available": fallback_ok,
         "summaries_pending": pending,
         "summary_calls_needed": pending.map(|p| (p as usize).div_ceil(summarize::BATCH)),
@@ -61,7 +71,9 @@ pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCod
         "days": days,
         "calls": rows,
     });
-    crate::print(cli.json, &v, || text(&v, util.as_ref(), &config, &routes));
+    crate::print(cli.json, &v, || {
+        text(&v, util.as_ref(), last_reading, t, &config, &routes)
+    });
     Ok(ExitCode::SUCCESS)
 }
 
@@ -105,7 +117,14 @@ fn pct(f: Option<f64>) -> String {
     f.map_or("unknown".into(), |f| format!("{:.0} %", f * 100.0))
 }
 
-fn text(v: &Value, u: Option<&Utilization>, config: &Config, routes: &[(&str, String)]) -> String {
+fn text(
+    v: &Value,
+    u: Option<&Utilization>,
+    last_reading: Option<(i64, f64)>,
+    now: i64,
+    config: &Config,
+    routes: &[(&str, String)],
+) -> String {
     let mut o = String::from("Claude subscription\n");
     match u {
         Some(u) => o.push_str(&format!(
@@ -113,7 +132,14 @@ fn text(v: &Value, u: Option<&Utilization>, config: &Config, routes: &[(&str, St
             pct(u.five_hour),
             pct(u.seven_day)
         )),
-        None => o.push_str("  utilization unknown (usage endpoint unreachable); the guard relies on rate-limit errors\n"),
+        None => match last_reading {
+            Some((ts, util)) => o.push_str(&format!(
+                "  utilization {:.0} % as of the last call, {} min ago (the usage endpoint is not answering now)\n",
+                util * 100.0,
+                (now - ts).max(0) / 60
+            )),
+            None => o.push_str("  utilization unknown (usage endpoint unreachable); the guard relies on rate-limit errors\n"),
+        },
     }
     o.push_str(&format!(
         "  bulk waits above {:.0} %, everything moves to the fallback at {:.0} %\n",

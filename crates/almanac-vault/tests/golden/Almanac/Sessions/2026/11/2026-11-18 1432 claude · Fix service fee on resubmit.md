@@ -33,7 +33,7 @@ Make the service fee apply once.
 
 <!-- almanac:begin links -->
 - Project: [[Almanac/Projects/plat|plat]]
-- Feature: [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]]
+- Feature: [[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]]
 - Day: [[Daybook/2026/2026-11-18|2026-11-18]]
 - Branch: `fix/ad-1854-pro`
 

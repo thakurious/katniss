@@ -91,12 +91,15 @@ impl Ctx<'_> {
         )
     }
 
-    pub fn feature_rel(&self, project_label: &str, slug: &str) -> String {
+    /// A feature's note is named by its title; the slug (often a ticket key) is only the fallback,
+    /// because a Jira number is an alias for a feature, not its name (D19).
+    pub fn feature_rel(&self, project_label: &str, slug: &str, title: &str) -> String {
+        let name = if title_is_a_key(title) { slug } else { title };
         format!(
             "{}/Features/{}/{}.md",
             self.root,
             sanitize(project_label),
-            sanitize(slug)
+            sanitize(name)
         )
     }
 
@@ -324,7 +327,11 @@ pub fn session(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
             "- Feature: {}",
             c.link(
                 &feature_note_id(f.id),
-                &c.feature_rel(&c.project_label(&project.key, &project.name), &f.slug),
+                &c.feature_rel(
+                    &c.project_label(&project.key, &project.name),
+                    &f.slug,
+                    &f.title
+                ),
                 &f.title
             )
         );
@@ -556,7 +563,11 @@ pub fn feature(c: &Ctx<'_>, id: i64) -> rusqlite::Result<Option<Note>> {
     Ok(Some(Note {
         id: feature_note_id(f.id),
         path: c
-            .feature_rel(&c.project_label(&project.key, &project.name), &f.slug)
+            .feature_rel(
+                &c.project_label(&project.key, &project.name),
+                &f.slug,
+                &f.title,
+            )
             .into(),
         title: f.title.clone(),
         frontmatter: fm,
@@ -657,7 +668,7 @@ pub fn pr(c: &Ctx<'_>, id: &str) -> rusqlite::Result<Option<Note>> {
                 "- Feature: {}",
                 c.link(
                     &feature_note_id(f.id),
-                    &c.feature_rel(&c.project_label(&pr.key, &pr.name), &f.slug),
+                    &c.feature_rel(&c.project_label(&pr.key, &pr.name), &f.slug, &f.title),
                     &f.title
                 )
             );
@@ -732,7 +743,7 @@ pub fn project(c: &Ctx<'_>, id: i64, now: i64) -> rusqlite::Result<Option<Note>>
                 "- {} · {} · {}",
                 c.link(
                     &feature_note_id(f.id),
-                    &c.feature_rel(&c.project_label(&key, &name), &f.slug),
+                    &c.feature_rel(&c.project_label(&key, &name), &f.slug, &f.title),
                     &f.title
                 ),
                 f.status,
@@ -809,4 +820,36 @@ pub fn home(c: &Ctx<'_>, now: i64) -> rusqlite::Result<Note> {
         frontmatter: vec![("type".into(), "home".into())],
         regions: vec![("dashboard".into(), body)],
     })
+}
+
+/// True when a title is only a ticket key such as `AD-1613` or `AD 2089`, which names nothing.
+fn title_is_a_key(title: &str) -> bool {
+    let t = title.trim();
+    let Some((prefix, number)) = t.split_once(['-', ' ']) else {
+        return t.is_empty();
+    };
+    !prefix.is_empty()
+        && prefix.len() <= 6
+        && prefix.chars().all(|c| c.is_ascii_alphabetic())
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::title_is_a_key;
+
+    #[test]
+    fn a_bare_ticket_key_is_not_a_name() {
+        for t in ["AD-1613", "ad 2089", "", " AS-7 "] {
+            assert!(title_is_a_key(t), "{t:?}");
+        }
+        for t in [
+            "AD-307: auto-reject",
+            "Ad hoc support fixes",
+            "Zoe zellij IDE",
+        ] {
+            assert!(!title_is_a_key(t), "{t:?}");
+        }
+    }
 }

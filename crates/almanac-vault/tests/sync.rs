@@ -144,7 +144,7 @@ fn the_fixture_becomes_linked_notes_bases_and_a_canvas() {
         "- Charge on first submit only; rejected: charging per resubmit",
         "- Backfill old invoices",
         "- `apps/web/fee.ts`",
-        "- Feature: [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]]",
+        "- Feature: [[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]]",
         "- Project: [[Almanac/Projects/plat|plat]]",
         "- Day: [[Daybook/2026/2026-11-18|2026-11-18]]",
         "- Branch: `fix/ad-1854-pro`",
@@ -157,7 +157,7 @@ fn the_fixture_becomes_linked_notes_bases_and_a_canvas() {
         "scratch paths are noise"
     );
 
-    let feature = fx.read("Almanac/Features/plat/ad-1854.md");
+    let feature = fx.read("Almanac/Features/plat/Publishing order fulfilment.md");
     for want in [
         "status: active",
         "**Status:** active · 2026-11-18 to 2026-11-18 · 1 session · 1 commit · 1 PR",
@@ -175,9 +175,9 @@ fn the_fixture_becomes_linked_notes_bases_and_a_canvas() {
     assert!(pr.contains("[Open on GitHub](https://github.com/o/plat/pull/7)"));
 
     let project = fx.read("Almanac/Projects/plat.md");
-    assert!(
-        project.contains("[[Almanac/Features/plat/ad-1854|Publishing order fulfilment]] · active")
-    );
+    assert!(project.contains(
+        "[[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]] · active"
+    ));
     let home = fx.read("Almanac/Home.md");
     assert!(
         home.contains("![[Almanac/Bases/Features.base]]")
@@ -191,7 +191,7 @@ fn the_fixture_becomes_linked_notes_bases_and_a_canvas() {
         serde_json::from_str(&fx.read("Almanac/Canvas/plat.canvas")).unwrap();
     assert_eq!(
         canvas["nodes"][1]["file"],
-        "Almanac/Features/plat/ad-1854.md"
+        "Almanac/Features/plat/Publishing order fulfilment.md"
     );
 }
 
@@ -222,7 +222,9 @@ fn an_excluded_project_leaves_no_trace_in_the_vault() {
 fn a_second_run_writes_nothing_and_a_data_change_updates_only_what_it_touches() {
     let fx = Fx::new("idem");
     fx.run();
-    let p = fx.root.join("Almanac/Features/plat/ad-1854.md");
+    let p = fx
+        .root
+        .join("Almanac/Features/plat/Publishing order fulfilment.md");
     let before = std::fs::metadata(&p).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
     let again = fx.run();
@@ -240,7 +242,7 @@ fn a_second_run_writes_nothing_and_a_data_change_updates_only_what_it_touches() 
     let st = fx.run();
     assert!(st.updated >= 1 && st.created == 0, "{st:?}");
     assert!(fx
-        .read("Almanac/Features/plat/ad-1854.md")
+        .read("Almanac/Features/plat/Publishing order fulfilment.md")
         .contains("status: merged"));
 }
 
@@ -248,7 +250,7 @@ fn a_second_run_writes_nothing_and_a_data_change_updates_only_what_it_touches() 
 fn an_edit_inside_a_region_becomes_an_inbox_item_and_the_text_stays() {
     let fx = Fx::new("edit");
     fx.run();
-    let rel = "Almanac/Features/plat/ad-1854.md";
+    let rel = "Almanac/Features/plat/Publishing order fulfilment.md";
     let text = fx
         .read(rel)
         .replace("**Status:** active", "**Status:** active (my words)");
