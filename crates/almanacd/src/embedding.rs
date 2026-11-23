@@ -21,7 +21,7 @@ const IDLE_SECS: i64 = 120;
 const MORE_SECS: i64 = 5;
 const BATCHES_PER_RUN: usize = 8;
 /// Trowel is not running or not ready: try again in a while, quietly.
-const AWAY_SECS: i64 = 600;
+const AWAY_SECS: i64 = 120;
 
 pub struct EmbedHandler {
     pub d: Arc<Daemon>,
