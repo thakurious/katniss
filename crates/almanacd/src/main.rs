@@ -8,6 +8,7 @@ mod server;
 mod state;
 mod system;
 mod systemd;
+mod understand;
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::ExitCode;

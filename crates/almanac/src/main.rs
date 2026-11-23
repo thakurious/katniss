@@ -4,6 +4,7 @@
 mod backfill;
 mod client;
 mod doctor;
+mod usage;
 
 use std::process::ExitCode;
 
@@ -46,6 +47,12 @@ enum Cmd {
     Projects {
         #[command(subcommand)]
         cmd: ProjectsCmd,
+    },
+    /// Claude subscription use, where a call would go, and what Almanac has sent.
+    Usage {
+        /// Look back this many days.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
     },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
@@ -203,6 +210,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+        Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),
         Cmd::Jobs { cmd } => {
             let mut c = client::Client::connect(&paths.socket())?;

@@ -505,6 +505,7 @@ terminal_hook = true
 my_emails = []                    # extra author e-mails that are yours; every repo's/global user.email and GitHub's are added
 
 [llm]
+enabled = false                         # master switch for background LLM work; the human turns it on (A3)
 claude_config_dir = "~/.local/state/omarchy/agents/accounts/claude/personal"   # which subscription account (D17)
 bulk_max_utilization = 0.60
 fallback_at_utilization = 0.90

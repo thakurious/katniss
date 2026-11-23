@@ -212,6 +212,26 @@ impl Handler for CollectHandler {
     }
 }
 
+/// Hands each job to the handler that owns its kind.
+pub struct Dispatch {
+    pub collect: CollectHandler,
+    pub understand: crate::understand::UnderstandHandler,
+}
+
+impl Handler for Dispatch {
+    fn handles(&self, kind: &str) -> bool {
+        self.collect.handles(kind) || self.understand.handles(kind)
+    }
+
+    fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
+        if self.understand.handles(&job.kind) {
+            self.understand.run(job, ctx)
+        } else {
+            self.collect.run(job, ctx)
+        }
+    }
+}
+
 /// Queues one permanent `collect` job per enabled collector, parks the disabled ones, and puts a
 /// finished one back (a collector turned on after being off). Safe to run on every start.
 pub fn ensure_collectors(
@@ -311,11 +331,17 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = ensure_collectors(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing collectors failed: {e}");
     }
+    if let Err(e) = crate::understand::ensure(&d.db(), &d.config, now()) {
+        eprintln!("almanacd: queueing the understand job failed: {e}");
+    }
     let env: Env = {
         let d = d.clone();
         Arc::new(move || conditions(&d))
     };
-    let handler = Arc::new(CollectHandler { d: d.clone() });
+    let handler = Arc::new(Dispatch {
+        collect: CollectHandler { d: d.clone() },
+        understand: crate::understand::UnderstandHandler::new(d.clone()),
+    });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {
         stop: runner.stop.clone(),

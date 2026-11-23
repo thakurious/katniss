@@ -5,6 +5,7 @@ pub mod claude;
 pub mod client;
 pub mod litellm;
 pub mod schema;
+pub mod summarize;
 pub mod usage;
 
 pub use client::{Call, Client, Error, Reply};

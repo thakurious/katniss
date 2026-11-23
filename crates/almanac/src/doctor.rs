@@ -62,11 +62,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
     out.push(idle(paths));
     out.push(database(&paths.db_file()));
     out.push(claude(&paths.expand(&config.llm.claude_config_dir)));
-    out.push(check(
-        "utilization",
-        Status::Later,
-        "the usage guard arrives in A3",
-    ));
+    out.push(utilization(paths, &config));
     out.push(litellm(paths, &config));
     out.push(collectors(paths));
     out.push(vault(paths, &config));
@@ -324,6 +320,38 @@ fn claude(dir: &Path) -> Check {
 }
 
 /// The fallback's provider entry and key file exist (reachability is checked in A3).
+/// The usage guard's reading (PLAN §1.7); unknown is a warning, not a failure: the guard then relies on
+/// the rate-limit errors of the calls themselves.
+fn utilization(paths: &Paths, config: &Config) -> Check {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let client = almanac_llm::Client::new(&config.llm, paths);
+    let Some(u) = client.utilization(now) else {
+        return check(
+            "utilization",
+            Status::Warn,
+            "can't read the subscription's usage (the usage endpoint needs a valid login); calls rely on rate-limit errors",
+        );
+    };
+    let pct = |f: Option<f64>| f.map_or("?".into(), |f| format!("{:.0} %", f * 100.0));
+    let detail = format!(
+        "5-hour {}, 7-day {} (bulk work waits above {:.0} %, the fallback takes over at {:.0} %); background LLM work is {}",
+        pct(u.five_hour),
+        pct(u.seven_day),
+        config.llm.bulk_max_utilization * 100.0,
+        config.llm.fallback_at_utilization * 100.0,
+        if config.llm.enabled { "on" } else { "off (llm.enabled)" }
+    );
+    let level = u.max().unwrap_or(0.0);
+    let status = if level >= config.llm.fallback_at_utilization {
+        Status::Warn
+    } else {
+        Status::Ok
+    };
+    check("utilization", status, detail)
+}
+
 fn litellm(paths: &Paths, config: &Config) -> Check {
     if !config.llm.fallback.enabled {
         return check("litellm", Status::Ok, "fallback disabled in config");

@@ -29,6 +29,7 @@ version = "0.0.1"
 dependencies = [
  "almanac-collect",
  "almanac-core",
+ "almanac-llm",
  "anyhow",
  "clap",
  "rusqlite",
@@ -98,6 +99,7 @@ version = "0.0.1"
 dependencies = [
  "almanac-collect",
  "almanac-core",
+ "almanac-llm",
  "rusqlite",
  "serde_json",
  "tokio",
