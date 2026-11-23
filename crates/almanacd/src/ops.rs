@@ -36,6 +36,12 @@ pub fn vault_id(kind: &str, id: &str) -> Option<String> {
 /// `search {query, project?, since?, until?, kinds?, limit?}`: keyword and meaning, as `almanac search`.
 pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let query = str_of(p, "query").ok_or_else(|| bad("\"query\" is required"))?;
+    // Before taking the shared connection: this may wait on the embedder for up to its deadline.
+    // `semantic: false` is for typing in Trowel's main list, where a vector would miss its deadline.
+    let semantic = p.get("semantic").and_then(Value::as_bool).unwrap_or(true);
+    let qvec = semantic
+        .then(|| almanac_index::embed::query_vector(query, std::time::Duration::from_millis(800)))
+        .flatten();
     let conn = d.db();
     let mut f = Filters {
         limit: p
@@ -58,8 +64,6 @@ pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         };
     }
     let t = now();
-    // A short deadline: this is typing in Trowel; a slow embedder means keyword results, not a wait.
-    let qvec = almanac_index::embed::query_vector(query, std::time::Duration::from_millis(800));
     let hits = hybrid(
         &conn,
         query,
@@ -143,7 +147,7 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                    "day": d.clock.day_key(ts), "status": status, "note": note})
         })
         .collect();
-    Ok(json!({"items": items}))
+    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
 }
 
 /// The Markdown of a note file without its frontmatter and region markers.
@@ -312,6 +316,147 @@ pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use almanac_core::config::Config;
+    use almanac_core::paths::Paths;
+    use chrono::NaiveTime;
+
+    fn daemon(name: &str) -> Daemon {
+        let root = std::env::temp_dir().join(format!("almanacd-ops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = Config::default();
+        cfg.vault.path = root.join("vault").display().to_string();
+        let conn = almanac_core::db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(1,'github.com/o/ledger','ledger',0,0)", []).unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(2,'github.com/o/secret','secret',1,0)", []).unwrap();
+        Daemon::new(
+            Paths::under(&root),
+            cfg,
+            almanac_core::day::DayClock::new(chrono_tz::Asia::Kolkata, NaiveTime::from_hms_opt(4, 0, 0).unwrap()),
+            conn,
+        )
+    }
+
+    fn params_of(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn inbox(d: &Daemon, kind: &str, key: &str, title: &str, body: &str, actions: &str) -> i64 {
+        let c = d.db();
+        c.execute(
+            "INSERT INTO inbox(kind, key, title, body, actions, state, created_at) VALUES(?1,?2,?3,?4,?5,'open',1)",
+            params![kind, key, title, body, actions],
+        )
+        .unwrap();
+        c.last_insert_rowid()
+    }
+
+    fn session(d: &Daemon, id: &str, project: i64) {
+        d.db().execute(
+            "INSERT INTO sessions(id, tool, project_id, title, started_at, last_at, turns, settled) VALUES(?1,'claude',?2,'Fix retries',100,200,3,1)",
+            params![id, project],
+        ).unwrap();
+    }
+
+    #[test]
+    fn a_feature_guess_can_be_accepted_made_new_or_skipped_and_each_closes_the_item() {
+        let d = daemon("guess");
+        d.db().execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',1,1)", []).unwrap();
+        for s in ["claude:a", "claude:b", "claude:c"] {
+            session(&d, s, 1);
+        }
+        let body = |s: &str| json!({"session": s, "feature_id": 7, "slug": "mandates", "title": "PayCo mandates"}).to_string();
+        let actions = "[\"yes\",\"new_feature\",\"skip\"]";
+        let yes = inbox(&d, "feature_guess", "g:a", "Is this part of “PayCo mandates”?", &body("claude:a"), actions);
+        let new = inbox(&d, "feature_guess", "g:b", "Is this part of “PayCo mandates”?", &body("claude:b"), actions);
+        let skip = inbox(&d, "feature_guess", "g:c", "Is this part of “PayCo mandates”?", &body("claude:c"), actions);
+        inbox_resolve(&d, &params_of(json!({"item": yes, "action": "yes"}))).unwrap();
+        inbox_resolve(&d, &params_of(json!({"item": new, "action": "new_feature"}))).unwrap();
+        let r = inbox_resolve(&d, &params_of(json!({"item": skip, "action": "skip"}))).unwrap();
+        assert_eq!(r["state"], "dismissed");
+        let fid = |s: &str| -> Option<i64> {
+            d.db().query_row("SELECT feature_id FROM sessions WHERE id=?1", [s], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(fid("claude:a"), Some(7));
+        let own = fid("claude:b").expect("a feature of its own");
+        assert_ne!(own, 7);
+        assert_eq!(fid("claude:c"), None);
+        let open: i64 = d.db().query_row("SELECT count(*) FROM inbox WHERE state='open'", [], |r| r.get(0)).unwrap();
+        assert_eq!(open, 0);
+    }
+
+    #[test]
+    fn an_item_made_before_answers_were_stored_still_resolves_by_its_title() {
+        let d = daemon("legacy");
+        d.db().execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',1,1)", []).unwrap();
+        session(&d, "claude:old", 1);
+        let id = inbox(&d, "feature_guess", "g:old", "Is this part of “PayCo mandates”?", "claude:old", "[\"yes\",\"skip\"]");
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "yes"}))).unwrap();
+        let fid: Option<i64> = d.db().query_row("SELECT feature_id FROM sessions WHERE id='claude:old'", [], |r| r.get(0)).unwrap();
+        assert_eq!(fid, Some(7));
+    }
+
+    #[test]
+    fn actions_the_item_doesnt_offer_and_second_answers_are_refused() {
+        let d = daemon("refuse");
+        let id = inbox(&d, "collector_format", "c:x", "x", "", "[\"dismiss\"]");
+        let e = inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap_err();
+        assert_eq!(e.0, Code::BadRequest);
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap();
+        let e = inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap_err();
+        assert!(e.1.contains("already"), "{}", e.1);
+        assert_eq!(inbox_resolve(&d, &params_of(json!({"item": 999, "action": "dismiss"}))).unwrap_err().0, Code::NotFound);
+    }
+
+    #[test]
+    fn a_dead_job_is_retried_from_the_inbox() {
+        let d = daemon("retry");
+        d.db().execute("INSERT INTO jobs(kind, key, payload, lane, state, next_at, created_at, updated_at, attempts) VALUES('collect','collect:git','{}','io','dead',0,0,0,5)", []).unwrap();
+        let id = inbox(&d, "job_dead", "job:collect:git", "Job failed 5 times: collect", "boom", "[\"retry\",\"dismiss\"]");
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap();
+        let state: String = d.db().query_row("SELECT state FROM jobs WHERE key='collect:git'", [], |r| r.get(0)).unwrap();
+        assert_eq!(state, "queued");
+    }
+
+    #[test]
+    fn memory_lists_newest_first_filters_by_kind_and_text_and_hides_excluded_projects() {
+        let d = daemon("memory");
+        {
+            let c = d.db();
+            c.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(1,1,'a','Mandates','active',1,500)", []).unwrap();
+            c.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(2,2,'b','Hidden','active',1,900)", []).unwrap();
+            c.execute("INSERT INTO prs(id, project_id, number, title, state, created_at, updated_at) VALUES('h/o/r#1',1,1,'Fix 100% billing','open',1,700)", []).unwrap();
+        }
+        session(&d, "claude:s", 1);
+        let all = memory_list(&d, &params_of(json!({}))).unwrap();
+        let titles: Vec<&str> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, vec!["Fix 100% billing", "Mandates", "Fix retries"]);
+        let prs = memory_list(&d, &params_of(json!({"kind": "pr"}))).unwrap();
+        assert_eq!(prs["items"].as_array().unwrap().len(), 1);
+        // `%` in the filter is a character, not a wildcard.
+        let pct = memory_list(&d, &params_of(json!({"text": "100%"}))).unwrap();
+        assert_eq!(pct["items"].as_array().unwrap().len(), 1);
+        let none = memory_list(&d, &params_of(json!({"text": "%"}))).unwrap();
+        assert_eq!(none["items"].as_array().unwrap().len(), 1);
+        assert!(memory_list(&d, &params_of(json!({"kind": "bogus"}))).is_err());
+    }
+
+    #[test]
+    fn an_entity_previews_from_its_vault_note_without_frontmatter_else_from_the_index() {
+        let d = daemon("entity");
+        d.db().execute("INSERT INTO chunks(entity_type, entity_id, ts, title, text, hash) VALUES('session','claude:s',1,'t','From the index','h')", []).unwrap();
+        let r = entity_get(&d, &params_of(json!({"kind": "session", "id": "claude:s"}))).unwrap();
+        assert_eq!(r["markdown"], "From the index");
+        // Now a note exists in the vault.
+        let vault = d.paths.expand(&d.config.vault.path);
+        std::fs::create_dir_all(vault.join("Almanac")).unwrap();
+        std::fs::write(vault.join("Almanac/s.md"), "---\nalmanac_id: x\n---\n# Note\nFrom the note\n").unwrap();
+        d.db().execute("INSERT INTO vault_files(almanac_id, path, written_at) VALUES('session:claude:s','Almanac/s.md',1)", []).unwrap();
+        let r = entity_get(&d, &params_of(json!({"kind": "session", "id": "claude:s"}))).unwrap();
+        assert_eq!(r["markdown"], "# Note\nFrom the note");
+        assert_eq!(r["note"], "Almanac/s.md");
+        assert_eq!(entity_get(&d, &params_of(json!({"kind": "session", "id": "nope"}))).unwrap_err().0, Code::NotFound);
+    }
 
     #[test]
     fn a_note_reads_without_frontmatter_or_markers() {

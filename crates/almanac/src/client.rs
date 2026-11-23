@@ -38,6 +38,36 @@ impl Client {
         Ok(c)
     }
 
+    /// Sends `op` and returns its reply, then passes every event that follows to `on_event` until it
+    /// returns `false` (an Ask streams `ask_*` events after its reply). `wait` bounds each read.
+    pub fn call_events(
+        &mut self,
+        op: &str,
+        params: Value,
+        wait: Duration,
+        on_event: &mut dyn FnMut(&Value) -> bool,
+    ) -> anyhow::Result<Value> {
+        let reply = self.call(op, params)?;
+        self.writer.set_read_timeout(Some(wait))?;
+        let mut buf = String::new();
+        let result = loop {
+            buf.clear();
+            match self.reader.read_line(&mut buf) {
+                Ok(0) => break Err(anyhow!("almanacd closed the connection")),
+                Ok(_) => {}
+                Err(e) => break Err(anyhow!("almanacd stopped answering: {e}")),
+            }
+            let Ok(v) = serde_json::from_str::<Value>(&buf) else {
+                continue;
+            };
+            if v.get("event").is_some() && !on_event(&v) {
+                break Ok(());
+            }
+        };
+        self.writer.set_read_timeout(Some(Duration::from_secs(10)))?;
+        result.map(|()| reply)
+    }
+
     /// Sends `op` with `params` (an object) and returns the result fields of an `ok` response.
     pub fn call(&mut self, op: &str, params: Value) -> anyhow::Result<Value> {
         let id = self.next_id;

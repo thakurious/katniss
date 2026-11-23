@@ -6,6 +6,7 @@ mod client;
 mod doctor;
 mod features;
 mod search;
+mod trowel_ext;
 mod usage;
 
 use std::process::ExitCode;
@@ -35,6 +36,14 @@ enum Cmd {
     Status,
     /// Check everything Almanac depends on.
     Doctor,
+    /// Run as a Trowel extension (Trowel starts this itself once `almanac setup trowel` has run).
+    TrowelExt,
+    /// Ask a question about your work; the answer streams with numbered sources.
+    Ask {
+        /// The question.
+        #[arg(required = true)]
+        question: Vec<String>,
+    },
     /// Configuration.
     Config {
         #[command(subcommand)]
@@ -273,6 +282,10 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+        Cmd::TrowelExt => {
+            trowel_ext::run(paths)?;
+        }
+        Cmd::Ask { question } => return ask(cli, paths, &question.join(" ")),
         Cmd::Search {
             query,
             project,
@@ -560,4 +573,56 @@ fn jobs_text(jobs: &Value) -> String {
         ));
     }
     out
+}
+
+/// `almanac ask`: the same answer Trowel's `?` shows, streamed to the terminal.
+fn ask(cli: &Cli, paths: &Paths, question: &str) -> anyhow::Result<ExitCode> {
+    use std::io::Write;
+    let mut c = client::Client::connect(&paths.socket())?;
+    let mut done: Option<serde_json::Value> = None;
+    let mut failure: Option<String> = None;
+    let mut out = std::io::stdout();
+    c.call_events(
+        "ask",
+        serde_json::json!({"question": question}),
+        std::time::Duration::from_secs(120),
+        &mut |ev| match ev["event"].as_str() {
+            Some("ask_delta") if !cli.json => {
+                let _ = write!(out, "{}", ev["delta"].as_str().unwrap_or(""));
+                let _ = out.flush();
+                true
+            }
+            Some("ask_done") => {
+                done = Some(ev.clone());
+                false
+            }
+            Some("ask_waiting") => {
+                failure = Some(format!("Claude isn't available now: {}", ev["why"].as_str().unwrap_or("")));
+                false
+            }
+            Some("ask_error") => {
+                failure = Some(ev["message"].as_str().unwrap_or("failed").to_string());
+                false
+            }
+            _ => true,
+        },
+    )?;
+    if let Some(m) = failure {
+        anyhow::bail!("{m}");
+    }
+    let Some(d) = done else {
+        anyhow::bail!("almanacd ended the answer early");
+    };
+    if cli.json {
+        print(true, &d, String::new);
+    } else {
+        println!(
+            "{}",
+            trowel_ext::sources_footer(
+                d["citations"].as_array().map_or(&[][..], Vec::as_slice),
+                d["mode"].as_str().unwrap_or("")
+            )
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
