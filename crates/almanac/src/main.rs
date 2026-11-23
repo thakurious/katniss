@@ -4,6 +4,7 @@
 mod backfill;
 mod client;
 mod doctor;
+mod features;
 mod search;
 mod usage;
 
@@ -48,6 +49,17 @@ enum Cmd {
     Projects {
         #[command(subcommand)]
         cmd: ProjectsCmd,
+    },
+    /// The pieces of work Almanac has grouped (a branch or ticket: its sessions, commits and PRs).
+    Features {
+        /// Only this project (id, key or name).
+        #[arg(long)]
+        project: Option<String>,
+        /// active, merged, stale or abandoned; repeatable.
+        #[arg(long = "status")]
+        status: Vec<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
     },
     /// Keyword search over sessions, commits and PRs.
     Search {
@@ -252,6 +264,11 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 },
             )
         }
+        Cmd::Features {
+            project,
+            status,
+            limit,
+        } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),
         Cmd::Jobs { cmd } => {

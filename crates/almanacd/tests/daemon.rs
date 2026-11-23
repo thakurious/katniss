@@ -203,8 +203,14 @@ fn socket_contract() {
         .iter()
         .map(|j| j["kind"].as_str().unwrap())
         .collect();
-    assert!(kinds.iter().all(|k| *k == "collect" || *k == "index"), "{r}");
-    assert!(kinds.contains(&"index") && !kinds.contains(&"understand"), "{r}");
+    assert!(
+        kinds.iter().all(|k| *k == "collect" || *k == "index"),
+        "{r}"
+    );
+    assert!(
+        kinds.contains(&"index") && !kinds.contains(&"understand"),
+        "{r}"
+    );
 
     // A line over 4 MiB closes the connection with too_large; other clients are unaffected.
     let mut big = Client::hello(&root);

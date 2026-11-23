@@ -1,5 +1,5 @@
-//! The `index` job kind (PLAN A3.5): one permanent job that keeps the search index in step with the
-//! collected sessions, commits and PRs. No LLM, no network: it runs on the I/O lane every 30 s and
+//! The `index` job kind (PLAN A3.4, A3.5): one permanent job that groups sessions, commits and PRs into
+//! features and keeps the search index in step with them. No LLM, no network: it runs on the I/O lane every 30 s and
 //! does almost nothing when nothing changed.
 
 use std::sync::Arc;
@@ -27,6 +27,8 @@ impl Handler for IndexHandler {
     fn run(&self, _job: &jobs::Job, _ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         // Its own connection: the daemon's lock stays free for the socket.
         let conn = almanac_core::db::open(&self.d.paths.db_file()).map_err(|e| e.to_string())?;
+        // Features first (A3.4: branches and tickets, no LLM), so the index sees the final state.
+        almanac_llm::features::assign(&conn, now()).map_err(|e| e.to_string())?;
         almanac_index::sync(&conn).map_err(|e| e.to_string())?;
         Ok(Outcome::Again(now() + EVERY_SECS))
     }
