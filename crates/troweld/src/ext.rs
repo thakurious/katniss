@@ -32,7 +32,21 @@ const KEYS: &[&str] = &[
     "ctrl+n",
     "ctrl+d",
     "space",
+    "ctrl+1",
+    "ctrl+2",
+    "ctrl+3",
+    "ctrl+4",
+    "ctrl+5",
+    "ctrl+6",
+    "ctrl+7",
+    "ctrl+8",
+    "ctrl+9",
 ];
+/// The only key a toast's button may claim.
+const TOAST_KEYS: &[&str] = &["ctrl+z"];
+const TONES: &[&str] = &["ok", "warn", "muted", "accent", "blue"];
+const MAX_ACCESSORIES: usize = 4;
+const MAX_PROPERTIES: usize = 12;
 const PREVIEW_TYPES: &[&str] = &["markdown", "text", "form", "image"];
 
 struct Ext {
@@ -154,7 +168,49 @@ fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
             .collect();
         out.insert("actions".into(), Value::Array(cleaned));
     }
+    // Several chips on one row: `{text, tone?}` each; anything else is dropped, never drawn half.
+    if let Some(Value::Array(list)) = out.get("accessories").cloned() {
+        let cleaned: Vec<Value> = list
+            .into_iter()
+            .filter(|a| str_of(a, "text").is_some())
+            .take(MAX_ACCESSORIES)
+            .map(|mut a| {
+                let ok = a
+                    .get("tone")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| TONES.contains(&t));
+                if !ok {
+                    if let Some(m) = a.as_object_mut() {
+                        m.remove("tone");
+                    }
+                }
+                a
+            })
+            .collect();
+        out.insert("accessories".into(), Value::Array(cleaned));
+    }
     Ok(Value::Object(out))
+}
+
+/// A properties block: `{label, value, tone?}` rows above a markdown preview.
+fn clean_properties(list: &[Value]) -> Vec<Value> {
+    list.iter()
+        .filter(|p| str_of(p, "label").is_some() && str_of(p, "value").is_some())
+        .take(MAX_PROPERTIES)
+        .map(|p| {
+            let mut p = p.clone();
+            let ok = p
+                .get("tone")
+                .and_then(Value::as_str)
+                .is_some_and(|t| TONES.contains(&t));
+            if !ok {
+                if let Some(m) = p.as_object_mut() {
+                    m.remove("tone");
+                }
+            }
+            p
+        })
+        .collect()
 }
 
 fn clean_rows(rows: &[Value]) -> Result<Vec<Value>, (ErrorCode, String)> {
@@ -183,7 +239,13 @@ fn clean_preview(preview: &Value) -> Result<Value, (ErrorCode, String)> {
     if kind == "text" && str_of(preview, "stream_id").is_none() {
         return Err(bad("a text preview needs a stream_id"));
     }
-    Ok(preview.clone())
+    let mut out = preview.clone();
+    if let Some(Value::Array(list)) = preview.get("properties") {
+        if let Some(m) = out.as_object_mut() {
+            m.insert("properties".into(), Value::Array(clean_properties(list)));
+        }
+    }
+    Ok(out)
 }
 
 fn send(sink: &Sink, value: Value) {
@@ -389,8 +451,10 @@ impl Registry {
                 view_session,
                 rows,
                 status,
+                counts,
+                clear_query,
                 done,
-            } => self.view_rows(sink, view_session, &rows, status, done),
+            } => self.view_rows(sink, view_session, &rows, status, counts, clear_query, done),
             Op::ExtPreview {
                 request_id,
                 preview,
@@ -402,7 +466,11 @@ impl Registry {
                 done,
                 error,
             } => self.text(sink, stream_id, delta, replace, done, error),
-            Op::ExtToast { text, ttl_ms } => self.toast(sink, text, ttl_ms),
+            Op::ExtToast {
+                text,
+                ttl_ms,
+                action,
+            } => self.toast(sink, text, ttl_ms, action),
             Op::ExtList => {
                 self.attach(sink);
                 Ok(self.list())
@@ -749,18 +817,28 @@ impl Registry {
         n: u64,
         rows: &[Value],
         status: Option<String>,
+        counts: Option<Value>,
+        clear_query: bool,
         done: bool,
     ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
         let rows = clean_rows(rows)?;
+        // Chip counts are `{chip id: number}`; anything else is not drawn.
+        let counts = counts.and_then(|c| c.as_object().cloned()).map(|m| {
+            Value::Object(
+                m.into_iter()
+                    .filter(|(_, v)| v.as_u64().is_some())
+                    .collect(),
+            )
+        });
         let Some(s) = inner.sessions.get(&n).filter(|s| s.ext == ext) else {
             return Ok(json!({"dropped": true}));
         };
         send(
             &s.ui,
             json!({"event": "ext_view_rows", "view_session": n, "rows": rows,
-                   "status": status, "done": done}),
+                   "status": status, "counts": counts, "clear_query": clear_query, "done": done}),
         );
         Ok(json!({}))
     }
@@ -829,13 +907,34 @@ impl Registry {
         Ok(json!({}))
     }
 
-    fn toast(&self, sink: &Sink, text: String, ttl_ms: Option<u32>) -> OpResult {
+    fn toast(
+        &self,
+        sink: &Sink,
+        text: String,
+        ttl_ms: Option<u32>,
+        action: Option<Value>,
+    ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
+        // A button needs an id and a label; its key can only be one Trowel allows on a toast.
+        let action = action
+            .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
+            .map(|mut a| {
+                let ok = a
+                    .get("keys")
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| TOAST_KEYS.contains(&k));
+                if !ok {
+                    if let Some(m) = a.as_object_mut() {
+                        m.remove("keys");
+                    }
+                }
+                a
+            });
         for ui in &inner.ui {
             send(
                 ui,
-                json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms}),
+                json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms, "action": action}),
             );
         }
         Ok(json!({}))
@@ -1081,6 +1180,109 @@ mod tests {
             .unwrap();
         assert_eq!(r["dropped"], true);
         assert!(ui.events("ext_rows").is_empty());
+    }
+
+    #[test]
+    fn rows_keep_several_chips_and_number_keys_and_drop_what_they_may_not_claim() {
+        let r = clean_row(&json!({"id": "a", "title": "T",
+            "accessories": [{"text": "Fri", "tone": "warn"}, {"text": "AD-1", "tone": "purple"}, {"tone": "ok"},
+                            {"text": "3"}, {"text": "4"}, {"text": "5"}],
+            "actions": [{"id": "x", "label": "X", "keys": "ctrl+3"}, {"id": "y", "label": "Y", "keys": "ctrl+z"},
+                        {"id": "z", "label": "Z", "keys": "ctrl+9"}]}))
+        .unwrap();
+        let acc = r["accessories"].as_array().unwrap();
+        assert_eq!(
+            acc.len(),
+            MAX_ACCESSORIES,
+            "empty-text chips are dropped, the rest capped at four"
+        );
+        assert_eq!(acc[0]["tone"], "warn");
+        assert!(
+            acc[1].get("tone").is_none(),
+            "an unknown tone is dropped, the chip stays"
+        );
+        let keys: Vec<Option<&str>> = r["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["keys"].as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            vec![Some("ctrl+3"), None, Some("ctrl+9")],
+            "ctrl+z belongs to toasts, not rows"
+        );
+    }
+
+    #[test]
+    fn a_markdown_preview_may_carry_a_properties_block() {
+        let p = clean_preview(&json!({"type": "markdown", "markdown": "x",
+            "properties": [{"label": "Due", "value": "Today", "tone": "accent"}, {"label": "Odd"},
+                           {"label": "Project", "value": "ledger", "tone": "nope"}]}))
+        .unwrap();
+        let props = p["properties"].as_array().unwrap();
+        assert_eq!(props.len(), 2, "a property without a value is dropped");
+        assert_eq!(props[0]["tone"], "accent");
+        assert!(props[1].get("tone").is_none());
+    }
+
+    #[test]
+    fn chip_counts_and_a_toast_button_reach_the_panel() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        let opened = reg
+            .handle(
+                op(json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"})),
+                &ui.sink,
+            )
+            .unwrap()
+            .unwrap();
+        let n = opened["view_session"].as_u64().unwrap();
+        reg.handle(
+            op(json!({"op": "ext_view_rows", "view_session": n, "rows": [],
+                      "counts": {"open": 7, "done": "x", "all": 9}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            ui.events("ext_view_rows")[0]["counts"],
+            json!({"open": 7, "all": 9})
+        );
+        reg.handle(
+            op(json!({"op": "ext_toast", "text": "Done", "action": {"id": "undo", "label": "Undo", "keys": "ctrl+z"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        reg.handle(
+            op(json!({"op": "ext_toast", "text": "Saved", "action": {"id": "u", "label": "Undo", "keys": "ctrl+q"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        reg.handle(
+            op(json!({"op": "ext_toast", "text": "No label", "action": {"id": "u"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        let toasts = ui.events("ext_toast");
+        assert_eq!(
+            toasts[0]["action"],
+            json!({"id": "undo", "label": "Undo", "keys": "ctrl+z"})
+        );
+        assert_eq!(
+            toasts[1]["action"],
+            json!({"id": "u", "label": "Undo"}),
+            "a key Trowel doesn't allow is dropped"
+        );
+        assert!(
+            toasts[2]["action"].is_null(),
+            "a button without a label is not drawn"
+        );
     }
 
     #[test]

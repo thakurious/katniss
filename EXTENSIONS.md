@@ -92,7 +92,7 @@ snippet terminal lock app code video audio pdf files clipboard pin settings keyb
 power`); anything else draws as a document. `group` puts a header before the first row of each
 consecutive group. `tone` is `ok`, `warn` or `muted`. Up to 200 rows per answer, 12 actions per row.
 `keys` is one of `enter`, `ctrl+enter`, `shift+enter`, `ctrl+delete`, `ctrl+e`, `ctrl+n`, `ctrl+d`,
-`space` (space only in a view, and only while the field is empty); anything else is dropped. ↵ runs the
+`ctrl+1` … `ctrl+9`, `space` (space only in a view, and only while the field is empty); anything else is dropped. ↵ runs the
 action named `enter`, else the first; Ctrl+K lists them all.
 
 ### Previews
@@ -119,6 +119,32 @@ and you receive it as `YYYY-MM-DD`; Ctrl+↵ submits and you get `ext_action` wi
 fp16, one per text, using Trowel's own task prefixes (`document` or `query`). It answers `not_ready`
 while the worker is down: retry after a second. The worker starts on demand and unloads when idle
 like for any other use, so keep batches to 64 texts.
+
+## Phase 14 additions (capability `ext-ui-2` in `hello`)
+
+All optional; an older Trowel ignores them. They exist so an extension can look like the rest of the panel.
+
+- **Several chips on a row**: `"accessories": [{"text":"Fri 20 Nov","tone":"warn"},{"text":"AD-2299","tone":"blue"}]`
+  (up to 4; `tone` is `ok`, `warn`, `muted`, `accent` or `blue`; a chip without text is dropped). A lone
+  `accessory` still draws as plain text on the right.
+- **Row icons** `circle` (a ring: an open todo) and `checkcircle` (a filled disc with a tick), plus `sparkles`,
+  `inbox`, `calendar`, `user`. The ring and disc are drawn without the glyph tile.
+- **Clearing the field**: `ext_view_rows {"clear_query": true}` empties the view's field (used after an add row is taken, so
+  the next todo can be typed at once).
+- **Group headers** show how many rows the group holds. A row may set `"group_tone": "warn"` to colour its header.
+- **Chip counts and a starting chip**: a view declares `"default_chip": "open"` (the toolbar shows it selected) and
+  `ext_view_rows` may carry `"counts": {"open": 7, "done": 12}` drawn on the chips.
+- **A properties block above a markdown preview**:
+  `{"type":"markdown","title":"Review PR 1479","properties":[{"label":"Due","value":"Today","tone":"accent","note":"Mon 23 Nov"},{"label":"Project","value":"ledger"}],"markdown":"…"}`
+  (up to 12 properties; a value with a `tone` is a capsule). The `title` is drawn large; the markdown follows a hairline.
+- **Toast with a button**: `ext_toast {"text":"Marked done","action":{"id":"undo","label":"Undo","keys":"ctrl+z"}}`.
+  The button (and Ctrl+Z while the toast is up) sends you `ext_action` with `row_id:"toast"` and that `action_id`.
+  `ctrl+z` is the only key a toast may claim. The toast stays up 6 s instead of 1.4 s.
+- **Forms**: ↵ saves from any single-line field (Ctrl+↵ from a multiline one, where ↵ is a new line). A `date` field
+  opens a calendar on ↓ (arrows, PgUp/PgDn, ↵ picks; `t` today, `m` tomorrow, `w` next week, `x` none) and also takes
+  `fri`, `tomorrow`, `+3d`, `+2w`, `next week`, `eow`, `12 dec`, `2026-11-21`. A `choice` with more than eight options is
+  searchable (type, ↑↓, ↵) instead of a row of pills. When a form is showing, ↵ in the list steps into it.
+- **Keys** `ctrl+1` … `ctrl+9` for numbered actions (snooze choices, the sources of an answer).
 
 ## Managed extensions
 

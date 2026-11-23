@@ -870,6 +870,7 @@ ViewBase {
           title: item.title || ""
           subtitle: item.subtitle || ""
           accessory: item.accessory || ""
+          accessories: item.accessories || []
           tone: item.tone || ""
           selected: view.panel.selection === rowId
           onClicked: view.panel.choose(rowId, false)

@@ -11,6 +11,8 @@ DeskView {
   property var decl: ({})
   property var held: []
   property string status: ""
+  // Chip id → the number drawn on it (the extension's `counts`).
+  property var counts: ({})
   property string filter: ""
   readonly property alias pane: extPane
   property bool closed: false
@@ -22,6 +24,8 @@ DeskView {
   emptyDetail: view.closed ? "Its rows are gone until it runs again." : (view.decl.empty && view.decl.empty.subtitle ? view.decl.empty.subtitle : "")
   statusText: view.closed ? view.extName + " is not running" : view.status
   footerKeys: {
+    if (extPane.kind === "form")
+      return extPane.form.activeFocus ? [["↵", "Save"], ["tab", "Next field"], view.panel.backKey] : [["↵", "Fill in the form"], view.panel.backKey]
     var r = view.panel.selectedRow
     var first = r && r.actions && r.actions.length ? r.actions[0].label : ""
     var keys = []
@@ -95,6 +99,9 @@ DeskView {
   }
 
   function primary() {
+    // A form is showing: ↵ steps into it (↵ then saves from inside).
+    if (extPane.kind === "form" && extPane.focusForm())
+      return
     view.runKey("enter")
   }
   function secondary() {
@@ -119,6 +126,9 @@ DeskView {
   function key(event) {
     var ctrl = event.modifiers & Qt.ControlModifier
     var name = ExtModel.keyName(event.key, ctrl, event.modifiers & Qt.ShiftModifier)
+    // Ctrl+Z runs the toast's button (Undo) while it is up.
+    if (name === "ctrl+z")
+      return view.panel.toast.triggerKey("ctrl+z")
     if (name === "space" && view.query.text.length)
       return false
     if (name === "" || name === "enter" || name === "ctrl+enter" || name === "shift+enter" || name === "ctrl+delete")
@@ -151,6 +161,8 @@ DeskView {
       if (op === "ext_view_open" && view.active && view.session === 0) {
         view.session = msg.view_session
         view.decl = msg.view || ({})
+        // A view may open on one of its chips (`default_chip`), which the toolbar then shows.
+        view.filter = view.decl.default_chip || ""
         view.sync()
       }
     }
@@ -164,6 +176,9 @@ DeskView {
       if (msg.view_session !== view.session)
         return
       view.held = msg.rows || []
+      if (msg.clear_query && view.query.text.length)
+        view.query.text = ""
+      view.counts = msg.counts || ({})
       view.status = msg.status || ""
       view.sync()
     }
@@ -190,19 +205,40 @@ DeskView {
         delegate: Rectangle {
           id: chip
           required property var modelData
-          implicitHeight: 24
-          implicitWidth: chipLabel.implicitWidth + 16
-          radius: 12
-          color: view.filter === modelData.id ? Theme.selectedFill : Theme.keycapFill
-          Text {
-            id: chipLabel
+          readonly property bool on: view.filter === modelData.id
+          readonly property var count: view.counts[modelData.id]
+          implicitHeight: 26
+          implicitWidth: chipRow.implicitWidth + 20
+          radius: Theme.radiusM + 1
+          color: on ? Theme.selectedFill : (chipMouse.containsMouse ? Theme.hoverFill : "transparent")
+          Row {
+            id: chipRow
             anchors.centerIn: parent
-            text: chip.modelData.label
-            color: Theme.foreground
-            font.pixelSize: Theme.captionSize
+            spacing: 6
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: chip.modelData.label
+              color: chip.on ? Theme.foreground : Theme.secondary
+              font.family: Theme.fontFamily
+              font.pixelSize: Theme.captionSize
+              font.weight: chip.on ? Font.DemiBold : Font.Medium
+            }
+            Text {
+              visible: chip.count !== undefined
+              anchors.verticalCenter: parent.verticalCenter
+              text: chip.count !== undefined ? chip.count : ""
+              color: Theme.secondary
+              font.family: Theme.fontFamily
+              font.pixelSize: Theme.captionSize - 1
+              font.features: {
+                "tnum": 1
+              }
+            }
           }
           MouseArea {
+            id: chipMouse
             anchors.fill: parent
+            hoverEnabled: true
             onClicked: view.pickChip(view.filter === chip.modelData.id ? "" : chip.modelData.id)
           }
         }

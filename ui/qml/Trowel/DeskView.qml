@@ -100,6 +100,8 @@ ViewBase {
         GroupHeader {
           visible: deskCell.rowType === "header"
           title: deskCell.title
+          count: deskCell.item.showCount ? deskCell.item.count : -1
+          tone: deskCell.item.tone || ""
           width: parent.width
         }
         ListRow {
@@ -110,6 +112,7 @@ ViewBase {
           title: deskCell.item.title || ""
           subtitle: deskCell.item.subtitle || ""
           accessory: deskCell.item.accessory || ""
+          accessories: deskCell.item.accessories || []
           accent: deskCell.rowType === "timer" && deskCell.item.state === "running" || deskCell.item.accessory === "Current"
           tone: deskCell.item.tone || ""
           mono: deskCell.rowType === "timer" || deskCell.rowType === "snippet"

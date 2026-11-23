@@ -50,7 +50,14 @@ Item {
     "refresh": "M19 12a7 7 0 1 1 -2 -4.9 M19 4.5v4h-4",
     "download": "M12 4v11 M7.5 10.5L12 15l4.5 -4.5 M5 19.5h14",
     "record": "M7 12a5 5 0 1 0 10 0a5 5 0 1 0 -10 0z",
-    "progress": "M4.5 9.5h15v5h-15z M4.5 12h8"
+    "progress": "M4.5 9.5h15v5h-15z M4.5 12h8",
+    // Phase 14: list state and the Almanac views (a todo's box, answers, the inbox, dates).
+    "circle": "M4.5 12a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0 -15 0z",
+    "checkcircle": "M4.5 12a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0 -15 0z M8.6 12.3l2.5 2.5 4.4 -5",
+    "sparkles": "M11 4l1.6 4.4 4.4 1.6 -4.4 1.6L11 16l-1.6 -4.4L5 10l4.4 -1.6z M18 14.5l0.8 2.2 2.2 0.8 -2.2 0.8L18 20.5l-0.8 -2.2 -2.2 -0.8 2.2 -0.8z",
+    "inbox": "M4 13l2.5 -7h11L20 13 M4 13v5.5h16V13 M4 13h4.5l1 2h5l1 -2H20",
+    "calendar": "M4.5 7a2 2 0 0 1 2 -2h11a2 2 0 0 1 2 2v11a2 2 0 0 1 -2 2h-11a2 2 0 0 1 -2 -2z M4.5 10.5h15 M8.5 3.5v3 M15.5 3.5v3",
+    "user": "M8.5 8.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0z M5 19.5c0 -3.2 3 -5 7 -5s7 1.8 7 5"
     })
 
   function iconName() {

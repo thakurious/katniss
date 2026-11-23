@@ -159,6 +159,21 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
+# Phase 14: what an extension can draw (tests/ext-demo/almanac_like.py): chips, counts, group counts, a properties
+# block, a toast with Undo, and a form that ↵ saves with a date picker and a searchable project.
+p14 = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200}, {"do": "logui", "what": "p14-open"},
+       {"do": "down", "wait": 250}, {"do": "down", "wait": 250}, {"do": "down", "wait": 700}, {"do": "logui", "what": "p14-row"},
+       {"do": "enter", "wait": 900}, {"do": "logui", "what": "p14-toast"},
+       {"do": "up", "wait": 250}, {"do": "up", "wait": 250}, {"do": "up", "wait": 800},
+       {"do": "logui", "what": "p14-form"}, {"do": "enter", "wait": 500}, {"do": "logui", "what": "p14-form-in"},
+       {"do": "call", "target": "extform", "fn": "openPicker", "args": ["due", "fri"], "wait": 400}, {"do": "logui", "what": "p14-picker"}, {"do": "shot", "name": "p14-picker"}]
+p14b = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200},
+        {"do": "down", "wait": 250}, {"do": "down", "wait": 250}, {"do": "down", "wait": 700},
+        {"do": "actions", "wait": 400}, {"do": "logui", "what": "p14-actions"}, {"do": "shot", "name": "p14-actions"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(p14b), str(here / "out-p14b")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+out += subprocess.run([str(here / "run.sh"), json.dumps(p14), str(here / "out-p14")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 # 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
 grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
@@ -278,6 +293,14 @@ checks = [
     ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
     ("an extension's command is in the main list and its source is known", lambda s: "demo:connected" in s["x-connected"]["exts"] and "cmd:ext:demo:todos" in s["x-command"]["rows"]),
     ("a prefix makes the field that source's, with only its rows", lambda s: s["x-prefix"]["phase"] == "ext" and s["x-prefix"]["crumb"] == "Echo" and s["x-prefix"]["placeholder"] == "Say something" and s["x-prefix"]["rows"] == ["hdr:x:demo:echo", "x:demo:e1", "x:demo:e2"]),
+    ("p14: the view opens on its default chip with counts on the chips", lambda s: s["p14-open"]["filter"] == "open" and s["p14-open"]["counts"] == {"open": 7, "waiting": 1, "done": 12, "suggested": 84}),
+    ("p14: group headers count their rows and Overdue is drawn in warn", lambda s: s["p14-open"]["headers"] == ["Overdue:2:warn", "Today:2:", "This week:2:", "No date:1:"]),
+    ("p14: a row carries several chips and the circle glyph", lambda s: s["p14-row"]["accessories"] == ["AD-1479:blue", "Today:accent"] and s["p14-row"]["glyph"] == "circle"),
+    ("p14: a properties block comes with the preview", lambda s: s["p14-row"]["preview"] == "markdown" and s["p14-row"]["previewTitle"] == "Review PR 1479 blockers" and "Jira=AD-1479" in s["p14-row"]["properties"]),
+    ("p14: Ctrl+K shows the number keys", lambda s: "snooze-tomorrow:ctrl 1" in s["p14-actions"]["actions"] and "snooze-week:ctrl 2" in s["p14-actions"]["actions"]),
+    ("p14: Done raises a toast with Undo on Ctrl+Z", lambda s: s["p14-toast"]["toast"] == "Marked done" and s["p14-toast"]["toastAction"] == "undo" and s["p14-toast"]["toastKeys"] == "ctrl+z"),
+    ("p14: the New row shows the form, and ↵ steps into it", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Fill in the form" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Save"),
+    ("p14: the date field opens a calendar on the day the words mean", lambda s: s["p14-picker"]["picker"] == "due" and s["p14-picker"]["pickerDay"] == (__import__("datetime").date.today() + __import__("datetime").timedelta(days=(4 - __import__("datetime").date.today().weekday()) % 7 or 7)).isoformat()),
     ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),
     ("a chip filters in the extension", lambda s: s["x-chip-done"]["rows"] == ["xh:Done", "x:demo:t3"] and s["x-chip-done"]["filter"] == "done"),
     ("typing in the view goes to the extension", lambda s: s["x-filter"]["rows"] == ["xh:Open", "x:demo:t2"]),

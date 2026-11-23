@@ -353,6 +353,12 @@ pub enum Op {
         rows: Vec<Value>,
         #[serde(default)]
         status: Option<String>,
+        /// Chip id → number shown on the chip (`{"open": 7}`).
+        #[serde(default)]
+        counts: Option<Value>,
+        /// Empty the view's field after this answer (an add row was taken: the field is ready for the next).
+        #[serde(default)]
+        clear_query: bool,
         #[serde(default)]
         done: bool,
     },
@@ -375,6 +381,10 @@ pub enum Op {
         text: String,
         #[serde(default)]
         ttl_ms: Option<u32>,
+        /// A button on the toast: `{id, label, keys?}` (`keys` only `ctrl+z`). Pressing it sends the
+        /// extension `ext_action` with `row_id: "toast"` and this `id`.
+        #[serde(default)]
+        action: Option<Value>,
     },
     /// Up to 64 texts of at most 8 KiB each; `purpose` picks EmbeddingGemma's task prefix.
     EmbedTexts {
