@@ -11,6 +11,7 @@ pub mod canvas;
 pub mod frontmatter;
 pub mod names;
 pub mod notes;
+pub mod sync;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -226,7 +227,8 @@ impl Vault {
 
     /// Finds a note by its `almanac_id` anywhere under the vault (the user moved it).
     pub fn find_by_id(&self, id: &str) -> Option<PathBuf> {
-        let needle = format!("almanac_id: {id}");
+        // Ids like `session:claude:x` are quoted by the renderer: search for the line as written.
+        let needle = frontmatter::line("almanac_id", &Value::Str(id.to_string()));
         let mut stack = vec![self.root.clone()];
         while let Some(dir) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else {

@@ -171,11 +171,11 @@ fn keep_mine_freezes_a_region_and_regenerate_takes_it_back() {
 #[test]
 fn a_renamed_or_moved_note_is_found_by_its_id() {
     let mut t = T::new("moved");
-    t.write(&note("s1", "a/one.md", &[("summary", "v1")]));
+    t.write(&note("session:claude:s1", "a/one.md", &[("summary", "v1")]));
     std::fs::create_dir_all(t.root.join("Elsewhere")).unwrap();
     std::fs::rename(t.root.join("a/one.md"), t.root.join("Elsewhere/My name.md")).unwrap();
     assert_eq!(
-        t.write(&note("s1", "a/one.md", &[("summary", "v2")])),
+        t.write(&note("session:claude:s1", "a/one.md", &[("summary", "v2")])),
         Outcome::Updated
     );
     assert!(t.read("Elsewhere/My name.md").contains("v2"));
@@ -184,7 +184,11 @@ fn a_renamed_or_moved_note_is_found_by_its_id() {
     t.conn = almanac_core::db::open_in_memory().unwrap();
     assert_ne!(
         t.vault
-            .write(&t.conn, &note("s1", "a/one.md", &[("summary", "v3")]), 5)
+            .write(
+                &t.conn,
+                &note("session:claude:s1", "a/one.md", &[("summary", "v3")]),
+                5
+            )
             .unwrap(),
         Outcome::Created
     );

@@ -62,7 +62,7 @@ fn value(v: &Value) -> String {
     }
 }
 
-fn line(k: &str, v: &Value) -> String {
+pub fn line(k: &str, v: &Value) -> String {
     format!("{k}: {}", value(v))
 }
 
