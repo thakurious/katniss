@@ -64,7 +64,8 @@ impl Client {
                 break Ok(());
             }
         };
-        self.writer.set_read_timeout(Some(Duration::from_secs(10)))?;
+        self.writer
+            .set_read_timeout(Some(Duration::from_secs(10)))?;
         result.map(|()| reply)
     }
 

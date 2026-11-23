@@ -49,8 +49,8 @@ pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("TROWEL_SOCKET").filter(|p| !p.is_empty()) {
         return p.into();
     }
-    let run = std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let run =
+        std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
     run.join("trowel").join("troweld.sock")
 }
 
@@ -62,7 +62,10 @@ pub enum Msg {
         body: Value,
     },
     /// `{"event": name, …}`; `body` is the whole object.
-    Event { name: String, body: Value },
+    Event {
+        name: String,
+        body: Value,
+    },
 }
 
 pub fn parse_line(line: &str) -> Result<Msg, Error> {
@@ -94,7 +97,11 @@ impl Writer {
         let mut obj = match fields {
             Value::Object(m) => m,
             Value::Null => Map::new(),
-            other => return Err(Error::Protocol(format!("fields must be an object: {other}"))),
+            other => {
+                return Err(Error::Protocol(format!(
+                    "fields must be an object: {other}"
+                )))
+            }
         };
         obj.insert("id".into(), json!(id));
         obj.insert("op".into(), json!(op));
@@ -297,8 +304,10 @@ pub fn encode_f16(v: &[f32]) -> Vec<u8> {
 
 /// The floats of fp16 LE bytes (an odd trailing byte is ignored).
 pub fn decode_f16(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(2)
-        .map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32())
+    b.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| half::f16::from_le_bytes(*c).to_f32())
         .collect()
 }
 
@@ -348,7 +357,11 @@ mod tests {
         ));
         assert!(matches!(
             parse_line(r#"{"id":3,"ok":true}"#),
-            Ok(Msg::Reply { id: 3, ok: true, .. })
+            Ok(Msg::Reply {
+                id: 3,
+                ok: true,
+                ..
+            })
         ));
         assert!(parse_line("{}").is_err());
     }

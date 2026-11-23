@@ -30,9 +30,15 @@ pub enum Event {
         mode: &'static str,
     },
     /// Not now: `retry_at` (epoch seconds) when known.
-    Waiting { why: String, retry_at: Option<i64> },
+    Waiting {
+        why: String,
+        retry_at: Option<i64>,
+    },
     Failed(String),
 }
+
+/// A question's vector and the model that made it.
+pub type QueryVector = (String, Vec<f32>);
 
 pub struct Env<'a> {
     pub conn: &'a Connection,
@@ -40,7 +46,7 @@ pub struct Env<'a> {
     pub clock: &'a DayClock,
     pub now: i64,
     /// The question's vector and the model that made it; `None` when Trowel can't be reached.
-    pub embed: &'a dyn Fn(&str) -> Option<(String, Vec<f32>)>,
+    pub embed: &'a dyn Fn(&str) -> Option<QueryVector>,
     /// Vault path (relative to the vault) of the note for `almanac_id`, if one was written.
     pub note_path: &'a dyn Fn(&str) -> Option<String>,
 }
@@ -190,7 +196,9 @@ pub fn run(
             why,
             retry_at: Some(until),
         }),
-        Err(Error::Interrupted) => emit(Event::Failed("the laptop went to sleep; ask again".into())),
+        Err(Error::Interrupted) => {
+            emit(Event::Failed("the laptop went to sleep; ask again".into()))
+        }
         Err(Error::Failed(e)) => emit(Event::Failed(e)),
     }
 }
@@ -247,13 +255,17 @@ pub fn event_json(ask: u64, ev: Event) -> Value {
             mode,
             filters,
             documents,
-        } => json!({"event": "ask_reading", "ask": ask, "mode": mode, "filters": filters, "documents": documents}),
+        } => {
+            json!({"event": "ask_reading", "ask": ask, "mode": mode, "filters": filters, "documents": documents})
+        }
         Event::Delta(d) => json!({"event": "ask_delta", "ask": ask, "delta": d}),
         Event::Done {
             text,
             citations,
             mode,
-        } => json!({"event": "ask_done", "ask": ask, "text": text, "citations": citations, "mode": mode}),
+        } => {
+            json!({"event": "ask_done", "ask": ask, "text": text, "citations": citations, "mode": mode})
+        }
         Event::Waiting { why, retry_at } => {
             json!({"event": "ask_waiting", "ask": ask, "why": why, "retry_at": retry_at})
         }
@@ -265,7 +277,10 @@ pub fn event_json(ask: u64, ev: Event) -> Value {
 mod tests {
     use super::*;
     use almanac_core::paths::Paths;
-    use almanac_trowel::{encode_f16, mock::{fake_vector, MOCK_MODEL}};
+    use almanac_trowel::{
+        encode_f16,
+        mock::{fake_vector, MOCK_MODEL},
+    };
     use chrono::{NaiveDate, NaiveTime};
     use chrono_tz::Asia::Kolkata;
     use std::sync::atomic::AtomicBool;
@@ -292,10 +307,16 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
         std::fs::create_dir_all(&root).unwrap();
         let bin = root.join("claude");
         std::fs::write(&bin, FAKE_CLAUDE).unwrap();
-        std::process::Command::new("chmod").arg("755").arg(&bin).status().unwrap();
+        std::process::Command::new("chmod")
+            .arg("755")
+            .arg(&bin)
+            .status()
+            .unwrap();
         let paths = Paths::under(&root);
-        let mut cfg = almanac_core::config::Llm::default();
-        cfg.claude_config_dir = root.display().to_string();
+        let mut cfg = almanac_core::config::Llm {
+            claude_config_dir: root.display().to_string(),
+            ..almanac_core::config::Llm::default()
+        };
         cfg.fallback.enabled = false;
         let mut client = Client::new(&cfg, &paths);
         client.claude_bin = bin.display().to_string();
@@ -323,15 +344,28 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
         let cid = conn.last_insert_rowid();
         conn.execute(
             "INSERT INTO chunk_vecs(chunk_id, vec, model) VALUES(?1,?2,?3)",
-            params![cid, encode_f16(&fake_vector(&format!("{title}\n{text}"))), MOCK_MODEL],
+            params![
+                cid,
+                encode_f16(&fake_vector(&format!("{title}\n{text}"))),
+                MOCK_MODEL
+            ],
         )
         .unwrap();
     }
 
     fn collect(f: &Fx, q: &str, with_vectors: bool, now: i64) -> Vec<Event> {
         let embed = |t: &str| with_vectors.then(|| (MOCK_MODEL.to_string(), fake_vector(t)));
-        let note = |i: &str| (i == "session:claude:s1").then(|| "Almanac/Sessions/2026/11/mandates.md".to_string());
-        let env = Env { conn: &f.conn, client: &f.client, clock: &f.clock, now, embed: &embed, note_path: &note };
+        let note = |i: &str| {
+            (i == "session:claude:s1").then(|| "Almanac/Sessions/2026/11/mandates.md".to_string())
+        };
+        let env = Env {
+            conn: &f.conn,
+            client: &f.client,
+            clock: &f.clock,
+            now,
+            embed: &embed,
+            note_path: &note,
+        };
         let mut out = Vec::new();
         run(&env, q, &[], &AtomicBool::new(false), &mut |e| out.push(e));
         out
@@ -341,15 +375,48 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
     fn a_question_streams_an_answer_whose_citations_are_real() {
         let f = fx("answer");
         let t = at(&f.clock, 2026, 11, 12, 11);
-        chunk(&f.conn, "session", "claude:s1", t, "Mandate retry flow", "Built the payco mandate retry flow");
-        chunk(&f.conn, "session", "claude:s2", t - 86_400 * 30, "Clipboard grid", "thumbnails of copied images");
+        chunk(
+            &f.conn,
+            "session",
+            "claude:s1",
+            t,
+            "Mandate retry flow",
+            "Built the payco mandate retry flow",
+        );
+        chunk(
+            &f.conn,
+            "session",
+            "claude:s2",
+            t - 86_400 * 30,
+            "Clipboard grid",
+            "thumbnails of copied images",
+        );
         let now = at(&f.clock, 2026, 11, 23, 15);
         let ev = collect(&f, "when did I build the payco mandate flow", true, now);
-        let Event::Reading { mode, documents, .. } = &ev[0] else { panic!("first event is the reading") };
+        let Event::Reading {
+            mode, documents, ..
+        } = &ev[0]
+        else {
+            panic!("first event is the reading")
+        };
         assert_eq!((*mode, *documents > 0), ("hybrid", true));
-        let deltas: String = ev.iter().filter_map(|e| if let Event::Delta(d) = e { Some(d.as_str()) } else { None }).collect();
+        let deltas: String = ev
+            .iter()
+            .filter_map(|e| {
+                if let Event::Delta(d) = e {
+                    Some(d.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert_eq!(deltas, "You built mandates on 12 Nov [1] and more [9].");
-        let Event::Done { text, citations, .. } = ev.last().unwrap() else { panic!("ends with done") };
+        let Event::Done {
+            text, citations, ..
+        } = ev.last().unwrap()
+        else {
+            panic!("ends with done")
+        };
         assert_eq!(text, "You built mandates on 12 Nov [1] and more.");
         assert_eq!(citations.len(), 1);
         assert_eq!(citations[0]["n"], 1);
@@ -358,15 +425,28 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
         assert_eq!(citations[0]["note"], "Almanac/Sessions/2026/11/mandates.md");
         // The model was shown the document and the question, nothing else.
         let sent = std::fs::read_to_string(f.root.join("stdin")).unwrap();
-        assert!(sent.contains("[1] Mandate retry flow (session · ledger · 2026-11-12)"), "{sent}");
+        assert!(
+            sent.contains("[1] Mandate retry flow (session · ledger · 2026-11-12)"),
+            "{sent}"
+        );
         assert!(sent.contains("Question: when did I build the payco mandate flow"));
     }
 
     #[test]
     fn no_match_says_so_without_calling_the_model() {
         let f = fx("nomatch");
-        let ev = collect(&f, "when did I deploy the zebra cluster", true, at(&f.clock, 2026, 11, 23, 15));
-        let Event::Done { text, citations, .. } = ev.last().unwrap() else { panic!() };
+        let ev = collect(
+            &f,
+            "when did I deploy the zebra cluster",
+            true,
+            at(&f.clock, 2026, 11, 23, 15),
+        );
+        let Event::Done {
+            text, citations, ..
+        } = ev.last().unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(text, "I couldn't find this in your history.");
         assert!(citations.is_empty());
         assert!(!f.root.join("count").exists(), "claude must not be called");
@@ -376,23 +456,71 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
     fn without_trowel_it_is_keyword_search_and_says_so() {
         let f = fx("keyword");
         let t = at(&f.clock, 2026, 11, 12, 11);
-        chunk(&f.conn, "session", "claude:s1", t, "Mandate retry flow", "Built the payco mandate retry flow");
-        let ev = collect(&f, "payco mandate", false, at(&f.clock, 2026, 11, 23, 15));
-        assert!(matches!(ev[0], Event::Reading { mode: "keyword", .. }));
-        assert!(matches!(ev.last().unwrap(), Event::Done { mode: "keyword", .. }));
+        chunk(
+            &f.conn,
+            "session",
+            "claude:s1",
+            t,
+            "Mandate retry flow",
+            "Built the payco mandate retry flow",
+        );
+        let ev = collect(
+            &f,
+            "payco mandate",
+            false,
+            at(&f.clock, 2026, 11, 23, 15),
+        );
+        assert!(matches!(
+            ev[0],
+            Event::Reading {
+                mode: "keyword",
+                ..
+            }
+        ));
+        assert!(matches!(
+            ev.last().unwrap(),
+            Event::Done {
+                mode: "keyword",
+                ..
+            }
+        ));
     }
 
     #[test]
     fn a_date_only_question_reads_the_work_of_that_day() {
         let f = fx("dateonly");
         let y = at(&f.clock, 2026, 11, 22, 11);
-        chunk(&f.conn, "session", "claude:s1", y, "Mandate retry flow", "Built the flow");
-        chunk(&f.conn, "session", "claude:s2", y - 86_400 * 5, "Older thing", "old");
-        let ev = collect(&f, "what did I do yesterday", false, at(&f.clock, 2026, 11, 23, 15));
-        let Event::Reading { documents, .. } = &ev[0] else { panic!() };
+        chunk(
+            &f.conn,
+            "session",
+            "claude:s1",
+            y,
+            "Mandate retry flow",
+            "Built the flow",
+        );
+        chunk(
+            &f.conn,
+            "session",
+            "claude:s2",
+            y - 86_400 * 5,
+            "Older thing",
+            "old",
+        );
+        let ev = collect(
+            &f,
+            "what did I do yesterday",
+            false,
+            at(&f.clock, 2026, 11, 23, 15),
+        );
+        let Event::Reading { documents, .. } = &ev[0] else {
+            panic!()
+        };
         assert_eq!(*documents, 1);
         let sent = std::fs::read_to_string(f.root.join("stdin")).unwrap();
-        assert!(sent.contains("Mandate retry flow") && !sent.contains("Older thing"), "{sent}");
+        assert!(
+            sent.contains("Mandate retry flow") && !sent.contains("Older thing"),
+            "{sent}"
+        );
     }
 
     #[test]

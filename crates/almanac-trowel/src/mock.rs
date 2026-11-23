@@ -39,9 +39,9 @@ pub fn fake_vector(text: &str) -> Vec<f32> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 1)
     {
-        let h = w
-            .bytes()
-            .fold(1469598103934665603u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211));
+        let h = w.bytes().fold(1469598103934665603u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(1099511628211)
+        });
         v[(h % MOCK_DIM as u64) as usize] += 1.0;
     }
     let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -135,7 +135,9 @@ fn serve(conn: UnixStream, st: Arc<Mutex<State>>) {
         let mut s = st.lock().unwrap();
         s.received.push(req.clone());
         let reply = match req["op"].as_str().unwrap_or("") {
-            "hello" => json!({"id": id, "ok": true, "protocol": 4, "daemon": "mock", "capabilities": ["extensions"]}),
+            "hello" => {
+                json!({"id": id, "ok": true, "protocol": 4, "daemon": "mock", "capabilities": ["extensions"]})
+            }
             "embed_texts" => {
                 s.embed_calls += 1;
                 if s.not_ready > 0 {

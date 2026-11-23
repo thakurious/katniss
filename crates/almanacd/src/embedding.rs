@@ -52,9 +52,9 @@ impl Handler for EmbedHandler {
             }
             Ok(s) if s.pending > 0 => Ok(Outcome::Again(now() + MORE_SECS)),
             Ok(_) => Ok(Outcome::Again(now() + IDLE_SECS)),
-            Err(EmbedError::Trowel(Error::NotReady { retry_ms })) => Ok(Outcome::Again(
-                now() + (retry_ms / 1000).max(30) as i64,
-            )),
+            Err(EmbedError::Trowel(Error::NotReady { retry_ms })) => {
+                Ok(Outcome::Again(now() + (retry_ms / 1000).max(30) as i64))
+            }
             Err(EmbedError::Trowel(Error::Unreachable(_) | Error::Closed | Error::Timeout)) => {
                 Ok(Outcome::Again(now() + AWAY_SECS))
             }

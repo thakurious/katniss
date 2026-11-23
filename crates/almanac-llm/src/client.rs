@@ -417,7 +417,16 @@ impl Client {
                     output: r.output_tokens,
                     ms: r.duration_ms,
                 };
-                self.record(conn, call.purpose, &model, "litellm", &stats, u.as_ref(), true, now);
+                self.record(
+                    conn,
+                    call.purpose,
+                    &model,
+                    "litellm",
+                    &stats,
+                    u.as_ref(),
+                    true,
+                    now,
+                );
                 let text = r.value["answer"].as_str().unwrap_or("").to_string();
                 on_delta(&text);
                 Ok(TextReply {

@@ -13,6 +13,16 @@ use crate::state::{now, Daemon};
 
 pub type OpResult = Result<Value, (Code, String)>;
 
+/// An inbox row: kind, key, title, body, actions, state.
+type InboxRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
 fn internal(e: impl std::fmt::Display) -> (Code, String) {
     (Code::Internal, e.to_string())
 }
@@ -53,7 +63,11 @@ pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         kinds: p
             .get("kinds")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|k| k.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default(),
         ..Filters::default()
     };
@@ -99,7 +113,9 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let like = str_of(p, "text").map(|t| {
         format!(
             "%{}%",
-            t.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+            t.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
         )
     });
     let conn = d.db();
@@ -164,24 +180,31 @@ fn readable(text: &str) -> String {
         .to_string()
 }
 
-/// `entity_get {kind, id}`: the text to preview. The vault note when there is one, otherwise what the
+/// `entity_get {kind, entity}`: the text to preview. The vault note when there is one, otherwise what the
 /// index holds for the entity.
 pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let kind = str_of(p, "kind").ok_or_else(|| bad("\"kind\" is required"))?;
-    let id = str_of(p, "id").ok_or_else(|| bad("\"id\" is required"))?;
+    // Not "id": that is the request envelope's own field.
+    let id =
+        str_of(p, "entity").ok_or_else(|| bad("\"entity\" (the id of the thing) is required"))?;
     let conn = d.db();
     let note = vault_id(kind, id).and_then(|i| note_path_in(&conn, &i));
     let from_note = note.as_ref().and_then(|rel| {
         let root = d.paths.expand(&d.config.vault.path);
-        std::fs::read_to_string(root.join(rel)).ok().map(|t| readable(&t))
+        std::fs::read_to_string(root.join(rel))
+            .ok()
+            .map(|t| readable(&t))
     });
     let markdown = match from_note.filter(|t| !t.is_empty()) {
         Some(t) => t,
         None => {
             let parts: Vec<String> = conn
-                .prepare("SELECT text FROM chunks WHERE entity_type=?1 AND entity_id=?2 ORDER BY id")
+                .prepare(
+                    "SELECT text FROM chunks WHERE entity_type=?1 AND entity_id=?2 ORDER BY id",
+                )
                 .and_then(|mut s| {
-                    s.query_map(params![kind, id], |r| r.get(0))?.collect::<Result<_, _>>()
+                    s.query_map(params![kind, id], |r| r.get(0))?
+                        .collect::<Result<_, _>>()
                 })
                 .map_err(internal)?;
             if parts.is_empty() {
@@ -200,7 +223,9 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         })
         .flatten();
     let vault = d.config.vault.path.clone();
-    Ok(json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url}))
+    Ok(
+        json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url}),
+    )
 }
 
 /// `inbox_list {state?}`: open items first (default), newest first.
@@ -246,7 +271,7 @@ pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .ok_or_else(|| bad("\"item\" (the inbox id) is required"))?;
     let action = str_of(p, "action").ok_or_else(|| bad("\"action\" is required"))?;
     let conn = d.db();
-    let row: Option<(String, String, Option<String>, Option<String>, Option<String>, String)> = conn
+    let row: Option<InboxRow> = conn
         .query_row(
             "SELECT COALESCE(kind,''), COALESCE(key,''), title, body, actions, COALESCE(state,'') FROM inbox WHERE id=?1",
             [id],
@@ -264,7 +289,10 @@ pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .and_then(|a| serde_json::from_str(&a).ok())
         .unwrap_or_default();
     if !allowed.iter().any(|a| a == action) {
-        return Err(bad(format!("{action:?} isn't an action of this item ({})", allowed.join(", "))));
+        return Err(bad(format!(
+            "{action:?} isn't an action of this item ({})",
+            allowed.join(", ")
+        )));
     }
     let t = now();
     let body = body.unwrap_or_default();
@@ -332,7 +360,10 @@ mod tests {
         Daemon::new(
             Paths::under(&root),
             cfg,
-            almanac_core::day::DayClock::new(chrono_tz::Asia::Kolkata, NaiveTime::from_hms_opt(4, 0, 0).unwrap()),
+            almanac_core::day::DayClock::new(
+                chrono_tz::Asia::Kolkata,
+                NaiveTime::from_hms_opt(4, 0, 0).unwrap(),
+            ),
             conn,
         )
     }
@@ -365,23 +396,60 @@ mod tests {
         for s in ["claude:a", "claude:b", "claude:c"] {
             session(&d, s, 1);
         }
-        let body = |s: &str| json!({"session": s, "feature_id": 7, "slug": "mandates", "title": "PayCo mandates"}).to_string();
+        let body = |s: &str| {
+            json!({"session": s, "feature_id": 7, "slug": "mandates", "title": "PayCo mandates"})
+                .to_string()
+        };
         let actions = "[\"yes\",\"new_feature\",\"skip\"]";
-        let yes = inbox(&d, "feature_guess", "g:a", "Is this part of “PayCo mandates”?", &body("claude:a"), actions);
-        let new = inbox(&d, "feature_guess", "g:b", "Is this part of “PayCo mandates”?", &body("claude:b"), actions);
-        let skip = inbox(&d, "feature_guess", "g:c", "Is this part of “PayCo mandates”?", &body("claude:c"), actions);
+        let yes = inbox(
+            &d,
+            "feature_guess",
+            "g:a",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:a"),
+            actions,
+        );
+        let new = inbox(
+            &d,
+            "feature_guess",
+            "g:b",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:b"),
+            actions,
+        );
+        let skip = inbox(
+            &d,
+            "feature_guess",
+            "g:c",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:c"),
+            actions,
+        );
         inbox_resolve(&d, &params_of(json!({"item": yes, "action": "yes"}))).unwrap();
-        inbox_resolve(&d, &params_of(json!({"item": new, "action": "new_feature"}))).unwrap();
+        inbox_resolve(
+            &d,
+            &params_of(json!({"item": new, "action": "new_feature"})),
+        )
+        .unwrap();
         let r = inbox_resolve(&d, &params_of(json!({"item": skip, "action": "skip"}))).unwrap();
         assert_eq!(r["state"], "dismissed");
         let fid = |s: &str| -> Option<i64> {
-            d.db().query_row("SELECT feature_id FROM sessions WHERE id=?1", [s], |r| r.get(0)).unwrap()
+            d.db()
+                .query_row("SELECT feature_id FROM sessions WHERE id=?1", [s], |r| {
+                    r.get(0)
+                })
+                .unwrap()
         };
         assert_eq!(fid("claude:a"), Some(7));
         let own = fid("claude:b").expect("a feature of its own");
         assert_ne!(own, 7);
         assert_eq!(fid("claude:c"), None);
-        let open: i64 = d.db().query_row("SELECT count(*) FROM inbox WHERE state='open'", [], |r| r.get(0)).unwrap();
+        let open: i64 = d
+            .db()
+            .query_row("SELECT count(*) FROM inbox WHERE state='open'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert_eq!(open, 0);
     }
 
@@ -390,9 +458,23 @@ mod tests {
         let d = daemon("legacy");
         d.db().execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',1,1)", []).unwrap();
         session(&d, "claude:old", 1);
-        let id = inbox(&d, "feature_guess", "g:old", "Is this part of “PayCo mandates”?", "claude:old", "[\"yes\",\"skip\"]");
+        let id = inbox(
+            &d,
+            "feature_guess",
+            "g:old",
+            "Is this part of “PayCo mandates”?",
+            "claude:old",
+            "[\"yes\",\"skip\"]",
+        );
         inbox_resolve(&d, &params_of(json!({"item": id, "action": "yes"}))).unwrap();
-        let fid: Option<i64> = d.db().query_row("SELECT feature_id FROM sessions WHERE id='claude:old'", [], |r| r.get(0)).unwrap();
+        let fid: Option<i64> = d
+            .db()
+            .query_row(
+                "SELECT feature_id FROM sessions WHERE id='claude:old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(fid, Some(7));
     }
 
@@ -403,18 +485,36 @@ mod tests {
         let e = inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap_err();
         assert_eq!(e.0, Code::BadRequest);
         inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap();
-        let e = inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap_err();
+        let e =
+            inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap_err();
         assert!(e.1.contains("already"), "{}", e.1);
-        assert_eq!(inbox_resolve(&d, &params_of(json!({"item": 999, "action": "dismiss"}))).unwrap_err().0, Code::NotFound);
+        assert_eq!(
+            inbox_resolve(&d, &params_of(json!({"item": 999, "action": "dismiss"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
     }
 
     #[test]
     fn a_dead_job_is_retried_from_the_inbox() {
         let d = daemon("retry");
         d.db().execute("INSERT INTO jobs(kind, key, payload, lane, state, next_at, created_at, updated_at, attempts) VALUES('collect','collect:git','{}','io','dead',0,0,0,5)", []).unwrap();
-        let id = inbox(&d, "job_dead", "job:collect:git", "Job failed 5 times: collect", "boom", "[\"retry\",\"dismiss\"]");
+        let id = inbox(
+            &d,
+            "job_dead",
+            "job:collect:git",
+            "Job failed 5 times: collect",
+            "boom",
+            "[\"retry\",\"dismiss\"]",
+        );
         inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap();
-        let state: String = d.db().query_row("SELECT state FROM jobs WHERE key='collect:git'", [], |r| r.get(0)).unwrap();
+        let state: String = d
+            .db()
+            .query_row("SELECT state FROM jobs WHERE key='collect:git'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert_eq!(state, "queued");
     }
 
@@ -429,7 +529,12 @@ mod tests {
         }
         session(&d, "claude:s", 1);
         let all = memory_list(&d, &params_of(json!({}))).unwrap();
-        let titles: Vec<&str> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+        let titles: Vec<&str> = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap())
+            .collect();
         assert_eq!(titles, vec!["Fix 100% billing", "Mandates", "Fix retries"]);
         let prs = memory_list(&d, &params_of(json!({"kind": "pr"}))).unwrap();
         assert_eq!(prs["items"].as_array().unwrap().len(), 1);
@@ -445,17 +550,34 @@ mod tests {
     fn an_entity_previews_from_its_vault_note_without_frontmatter_else_from_the_index() {
         let d = daemon("entity");
         d.db().execute("INSERT INTO chunks(entity_type, entity_id, ts, title, text, hash) VALUES('session','claude:s',1,'t','From the index','h')", []).unwrap();
-        let r = entity_get(&d, &params_of(json!({"kind": "session", "id": "claude:s"}))).unwrap();
+        let r = entity_get(
+            &d,
+            &params_of(json!({"kind": "session", "entity": "claude:s"})),
+        )
+        .unwrap();
         assert_eq!(r["markdown"], "From the index");
         // Now a note exists in the vault.
         let vault = d.paths.expand(&d.config.vault.path);
         std::fs::create_dir_all(vault.join("Almanac")).unwrap();
-        std::fs::write(vault.join("Almanac/s.md"), "---\nalmanac_id: x\n---\n# Note\nFrom the note\n").unwrap();
+        std::fs::write(
+            vault.join("Almanac/s.md"),
+            "---\nalmanac_id: x\n---\n# Note\nFrom the note\n",
+        )
+        .unwrap();
         d.db().execute("INSERT INTO vault_files(almanac_id, path, written_at) VALUES('session:claude:s','Almanac/s.md',1)", []).unwrap();
-        let r = entity_get(&d, &params_of(json!({"kind": "session", "id": "claude:s"}))).unwrap();
+        let r = entity_get(
+            &d,
+            &params_of(json!({"kind": "session", "entity": "claude:s"})),
+        )
+        .unwrap();
         assert_eq!(r["markdown"], "# Note\nFrom the note");
         assert_eq!(r["note"], "Almanac/s.md");
-        assert_eq!(entity_get(&d, &params_of(json!({"kind": "session", "id": "nope"}))).unwrap_err().0, Code::NotFound);
+        assert_eq!(
+            entity_get(&d, &params_of(json!({"kind": "session", "entity": "nope"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
     }
 
     #[test]
@@ -468,7 +590,10 @@ mod tests {
     #[test]
     fn only_sessions_prs_and_features_have_notes() {
         assert_eq!(vault_id("feature", "12").as_deref(), Some("feature:12"));
-        assert_eq!(vault_id("session", "claude:a").as_deref(), Some("session:claude:a"));
+        assert_eq!(
+            vault_id("session", "claude:a").as_deref(),
+            Some("session:claude:a")
+        );
         assert_eq!(vault_id("commit", "abc"), None);
     }
 }

@@ -381,7 +381,11 @@ pub fn resolve_guess(
         }
         "new_feature" => {
             let name = session_title.unwrap_or_else(|| "New feature".into());
-            let slug = format!("{}-{}", slugify(&name), &sid.chars().rev().take(6).collect::<String>());
+            let slug = format!(
+                "{}-{}",
+                slugify(&name),
+                sid.chars().rev().take(6).collect::<String>()
+            );
             let (fid, _) = new_feature(conn, project, &slug, &name, &sid, now).map_err(db)?;
             conn.execute(
                 "UPDATE sessions SET feature_id=?2 WHERE id=?1",

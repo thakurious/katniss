@@ -88,7 +88,10 @@ pub fn sync(
             .ok();
         if known.as_deref().is_some_and(|m| m != done.model) {
             // A different model: its vectors can't be compared with the old ones.
-            tx.execute("DELETE FROM chunk_vecs WHERE model IS NOT ?1", [&done.model])?;
+            tx.execute(
+                "DELETE FROM chunk_vecs WHERE model IS NOT ?1",
+                [&done.model],
+            )?;
         }
         tx.execute(
             "INSERT INTO meta(key, value) VALUES(?1, ?2)

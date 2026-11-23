@@ -37,7 +37,10 @@ fn deltas_arrive_in_order_and_the_call_is_recorded() {
         got,
         vec!["The mandate work landed ", "on 12 Nov [1]. Also [9]."]
     );
-    assert_eq!(reply.text, "The mandate work landed on 12 Nov [1]. Also [9].");
+    assert_eq!(
+        reply.text,
+        "The mandate work landed on 12 Nov [1]. Also [9]."
+    );
     assert_eq!((reply.provider, reply.model.as_str()), ("claude", "sonnet"));
     let args = std::fs::read_to_string(f.root.join("args")).unwrap();
     assert!(args.contains("--include-partial-messages"), "{args}");

@@ -597,7 +597,10 @@ fn ask(cli: &Cli, paths: &Paths, question: &str) -> anyhow::Result<ExitCode> {
                 false
             }
             Some("ask_waiting") => {
-                failure = Some(format!("Claude isn't available now: {}", ev["why"].as_str().unwrap_or("")));
+                failure = Some(format!(
+                    "Claude isn't available now: {}",
+                    ev["why"].as_str().unwrap_or("")
+                ));
                 false
             }
             Some("ask_error") => {

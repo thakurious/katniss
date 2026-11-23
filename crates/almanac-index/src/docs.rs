@@ -19,9 +19,8 @@ pub struct Doc {
 }
 
 pub fn load(conn: &Connection, hits: &[Hit], max_entities: usize) -> rusqlite::Result<Vec<Doc>> {
-    let mut chunks = conn.prepare(
-        "SELECT text FROM chunks WHERE entity_type=?1 AND entity_id=?2 ORDER BY id",
-    )?;
+    let mut chunks =
+        conn.prepare("SELECT text FROM chunks WHERE entity_type=?1 AND entity_id=?2 ORDER BY id")?;
     let mut out = Vec::new();
     for h in hits.iter().take(max_entities) {
         let parts: Vec<String> = chunks

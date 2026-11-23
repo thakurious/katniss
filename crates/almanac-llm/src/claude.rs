@@ -255,7 +255,6 @@ pub fn parse(
     })
 }
 
-
 // ---- streamed text (Ask) ----
 
 pub struct TextRun<'a> {
@@ -298,9 +297,15 @@ pub fn text_args(r: &TextRun<'_>) -> Vec<String> {
     .collect();
     a.push(r.system_file.display().to_string());
     a.extend(
-        ["--tools", "", "--strict-mcp-config", "--setting-sources", ""]
-            .iter()
-            .map(|s| (*s).to_string()),
+        [
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
     );
     a
 }

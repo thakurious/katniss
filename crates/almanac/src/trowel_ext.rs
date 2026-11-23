@@ -82,7 +82,9 @@ fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
             _ => o.push_str(&format!("%{b:02X}")),
         }
     }
@@ -288,13 +290,16 @@ impl Ext {
     }
 
     fn toast(&self, text: &str) {
-        let _ = self.trowel.send("ext_toast", json!({"text": text, "ttl_ms": 4000}));
+        let _ = self
+            .trowel
+            .send("ext_toast", json!({"text": text, "ttl_ms": 4000}));
     }
 
     fn rows(&self, request_id: u64, rows: Vec<Value>) {
-        let _ = self
-            .trowel
-            .send("ext_rows", json!({"request_id": request_id, "rows": rows, "done": true}));
+        let _ = self.trowel.send(
+            "ext_rows",
+            json!({"request_id": request_id, "rows": rows, "done": true}),
+        );
     }
 
     fn view_rows(&self, session: u64, rows: Vec<Value>, status: &str) {
@@ -333,7 +338,10 @@ impl Ext {
                 self.rows(request_id, rows);
             }
             Some("memory") => {
-                let rows = match self.dcall("search", json!({"query": text, "limit": 3, "semantic": false})) {
+                let rows = match self.dcall(
+                    "search",
+                    json!({"query": text, "limit": 3, "semantic": false}),
+                ) {
                     Ok(v) => v["hits"]
                         .as_array()
                         .into_iter()
@@ -403,7 +411,11 @@ impl Ext {
         }
         match result {
             Ok((rows, status)) => self.view_rows(session, rows, &status),
-            Err(e) => self.view_rows(session, Vec::new(), &format!("Almanac isn't answering: {e}")),
+            Err(e) => self.view_rows(
+                session,
+                Vec::new(),
+                &format!("Almanac isn't answering: {e}"),
+            ),
         }
     }
 
@@ -418,7 +430,15 @@ impl Ext {
                 "ext_view_open" => {
                     let view = body["view_id"].as_str().unwrap_or("").to_string();
                     let chip = if view == "inbox" { "open" } else { "all" };
-                    g.insert(session, ViewState { view, text: String::new(), chip: chip.into(), gen });
+                    g.insert(
+                        session,
+                        ViewState {
+                            view,
+                            text: String::new(),
+                            chip: chip.into(),
+                            gen,
+                        },
+                    );
                 }
                 "ext_view_query" => {
                     if let Some(v) = g.get_mut(&session) {
@@ -453,9 +473,14 @@ impl Ext {
         } else if let Some(id) = row_id.strip_prefix("i|") {
             self.inbox_preview(id)
         } else if let Some((kind, id)) = parse_entity_row(&row_id) {
-            match self.dcall("entity_get", json!({"kind": kind, "id": id})) {
+            match self.dcall("entity_get", json!({"kind": kind, "entity": id})) {
                 Ok(v) => {
-                    let md: String = v["markdown"].as_str().unwrap_or("").chars().take(60_000).collect();
+                    let md: String = v["markdown"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(60_000)
+                        .collect();
                     json!({"type": "markdown", "markdown": md})
                 }
                 Err(e) => json!({"type": "markdown", "markdown": format!("Can't read this: {e}")}),
@@ -463,22 +488,28 @@ impl Ext {
         } else {
             return;
         };
-        let _ = self
-            .trowel
-            .send("ext_preview", json!({"request_id": request_id, "preview": preview}));
+        let _ = self.trowel.send(
+            "ext_preview",
+            json!({"request_id": request_id, "preview": preview}),
+        );
     }
 
     fn inbox_preview(&self, id: &str) -> Value {
         let items = self.dcall("inbox_list", json!({"state": "open"}));
         let items = match items {
             Ok(v) => v,
-            Err(e) => return json!({"type": "markdown", "markdown": format!("Almanac isn't answering: {e}")}),
+            Err(e) => {
+                return json!({"type": "markdown", "markdown": format!("Almanac isn't answering: {e}")})
+            }
         };
         let mut all: Vec<Value> = items["items"].as_array().cloned().unwrap_or_default();
         if let Ok(v) = self.dcall("inbox_list", json!({"state": "done"})) {
             all.extend(v["items"].as_array().cloned().unwrap_or_default());
         }
-        let Some(it) = all.iter().find(|i| i["id"].to_string() == id) else {
+        let Some(it) = all
+            .iter()
+            .find(|i| i["id"] == id.parse::<i64>().unwrap_or(-1))
+        else {
             return json!({"type": "markdown", "markdown": "This item is gone."});
         };
         let mut md = format!("## {}\n\n", it["title"].as_str().unwrap_or(""));
@@ -489,8 +520,15 @@ impl Ext {
                 .and_then(|b| b["session"].as_str().map(str::to_string))
                 .unwrap_or_else(|| body.to_string());
             md.push_str("The session in question:\n\n");
-            match self.dcall("entity_get", json!({"kind": "session", "id": sid})) {
-                Ok(v) => md.push_str(&v["markdown"].as_str().unwrap_or("").chars().take(6000).collect::<String>()),
+            match self.dcall("entity_get", json!({"kind": "session", "entity": sid})) {
+                Ok(v) => md.push_str(
+                    &v["markdown"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(6000)
+                        .collect::<String>(),
+                ),
                 Err(_) => md.push_str("(it can't be read any more)"),
             }
         } else if it["kind"] == "vault_edit" {
@@ -559,15 +597,18 @@ impl Ext {
             },
             "copy-standup" => match self.dcall("days_list", json!({})) {
                 Ok(v) => {
-                    let standup = v["days"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find_map(|d| d["standup"].as_str().filter(|s| !s.is_empty()).map(str::to_string));
+                    let standup = v["days"].as_array().into_iter().flatten().find_map(|d| {
+                        d["standup"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    });
                     match standup {
                         Some(s) if self.copy(&s) => self.toast("Standup copied"),
                         Some(_) => self.toast("Can't copy: wl-copy isn't available"),
-                        None => self.toast("No standup yet: a day gets one when its Daybook is written"),
+                        None => {
+                            self.toast("No standup yet: a day gets one when its Daybook is written")
+                        }
                     }
                 }
                 Err(e) => self.toast(&format!("Almanac isn't answering: {e}")),
@@ -577,7 +618,7 @@ impl Ext {
     }
 
     fn entity_action(&self, kind: &str, id: &str, action: &str) {
-        let got = self.dcall("entity_get", json!({"kind": kind, "id": id}));
+        let got = self.dcall("entity_get", json!({"kind": kind, "entity": id}));
         let Ok(v) = got else {
             self.toast("Can't read this item");
             return;
@@ -592,7 +633,9 @@ impl Ext {
                 None => self.toast("No link for this pull request"),
             },
             "copy-link" => match v["note"].as_str() {
-                Some(n) if self.copy(&obsidian_url(&self.vault_path(), n)) => self.toast("Link copied"),
+                Some(n) if self.copy(&obsidian_url(&self.vault_path(), n)) => {
+                    self.toast("Link copied")
+                }
                 _ => self.toast("Nothing to copy"),
             },
             _ => {}
@@ -607,7 +650,12 @@ impl Ext {
         }
         if let Some(session) = view {
             let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(v) = self.views.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&session) {
+            if let Some(v) = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+            {
                 v.gen = gen;
             }
             self.push_view(session, gen);
@@ -632,7 +680,12 @@ impl Ext {
             },
             a if a.starts_with("source-") => {
                 let n: usize = a[7..].parse().unwrap_or(0);
-                match state.citations.iter().find(|c| c["n"] == n).and_then(|c| c["note"].as_str()) {
+                match state
+                    .citations
+                    .iter()
+                    .find(|c| c["n"] == n)
+                    .and_then(|c| c["note"].as_str())
+                {
                     Some(note) => self.open_note(note),
                     None => self.toast("No such source"),
                 }
@@ -730,7 +783,12 @@ impl Ext {
                     false
                 }
                 Some("ask_error") => {
-                    failure = Some(ev["message"].as_str().unwrap_or("something went wrong").to_string());
+                    failure = Some(
+                        ev["message"]
+                            .as_str()
+                            .unwrap_or("something went wrong")
+                            .to_string(),
+                    );
                     false
                 }
                 _ => true,
@@ -869,7 +927,10 @@ mod tests {
                         "actions": ["yes", "new_feature", "skip"]});
         let r = inbox_row(&it);
         assert_eq!(r["id"], "i|4");
-        assert_eq!(r["actions"][0], json!({"id": "yes", "label": "Yes, file it there", "keys": "enter"}));
+        assert_eq!(
+            r["actions"][0],
+            json!({"id": "yes", "label": "Yes, file it there", "keys": "enter"})
+        );
         assert!(r["actions"][1].get("keys").is_none());
         let done = json!({"id": 4, "kind": "feature_guess", "title": "t", "state": "done", "actions": ["yes"]});
         assert_eq!(inbox_row(&done)["actions"], json!([]));
@@ -877,7 +938,8 @@ mod tests {
 
     #[test]
     fn answers_end_with_their_sources_and_say_when_it_was_keyword_only() {
-        let c = vec![json!({"n": 1, "title": "Mandates", "project": "ledger", "day": "2026-11-12"})];
+        let c =
+            vec![json!({"n": 1, "title": "Mandates", "project": "ledger", "day": "2026-11-12"})];
         let f = sources_footer(&c, "keyword");
         assert!(f.contains("[1] Mandates · ledger · 2026-11-12"));
         assert!(f.contains("keyword search only"));
@@ -888,7 +950,12 @@ mod tests {
     fn the_registration_uses_only_what_exists_and_unique_ids() {
         let r = registration();
         assert_eq!(r["ext"], "almanac");
-        let ids: Vec<&str> = r["commands"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        let ids: Vec<&str> = r["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, vec!["memory", "inbox", "close-day", "copy-standup"]);
         assert_eq!(r["sources"][0]["prefix"], "?");
         assert_eq!(r["sources"][1]["global"], true);

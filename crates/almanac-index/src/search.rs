@@ -325,9 +325,27 @@ mod tests {
     fn db() -> Connection {
         let conn = almanac_core::db::open_in_memory().unwrap();
         let rows = [
-            ("session", "a", 100, "PayCo mandates", "We built the payco mandate retry flow for subscriptions"),
-            ("session", "b", 200, "Clipboard grid", "The clipboard history grid shows thumbnails of copied images"),
-            ("pr", "c", 300, "Fix billing", "Billing currency conversion uses the exchange rate of the day"),
+            (
+                "session",
+                "a",
+                100,
+                "PayCo mandates",
+                "We built the payco mandate retry flow for subscriptions",
+            ),
+            (
+                "session",
+                "b",
+                200,
+                "Clipboard grid",
+                "The clipboard history grid shows thumbnails of copied images",
+            ),
+            (
+                "pr",
+                "c",
+                300,
+                "Fix billing",
+                "Billing currency conversion uses the exchange rate of the day",
+            ),
         ];
         for (kind, id, ts, title, text) in rows {
             conn.execute(
@@ -338,7 +356,11 @@ mod tests {
             let cid = conn.last_insert_rowid();
             conn.execute(
                 "INSERT INTO chunk_vecs(chunk_id, vec, model) VALUES(?1,?2,?3)",
-                params![cid, encode_f16(&fake_vector(&format!("{title}\n{text}"))), MOCK_MODEL],
+                params![
+                    cid,
+                    encode_f16(&fake_vector(&format!("{title}\n{text}"))),
+                    MOCK_MODEL
+                ],
             )
             .unwrap();
         }
@@ -356,12 +378,21 @@ mod tests {
     fn a_vector_finds_what_the_words_miss_and_agreement_ranks_first() {
         let conn = db();
         // No word of the query is in the text, but the query vector is close to the clipboard chunk.
-        let q = fake_vector("Clipboard grid\nThe clipboard history grid shows thumbnails of copied images");
+        let q = fake_vector(
+            "Clipboard grid\nThe clipboard history grid shows thumbnails of copied images",
+        );
         let hits = hybrid(&conn, "zzzz", &f(), Some((MOCK_MODEL, &q)), 1_000).unwrap();
         assert_eq!(hits[0].id, "b");
         // Both lists agree on "payco mandate" so it leads, and nothing is listed twice.
         let q = fake_vector("payco mandate");
-        let hits = hybrid(&conn, "payco mandate", &f(), Some((MOCK_MODEL, &q)), 1_000).unwrap();
+        let hits = hybrid(
+            &conn,
+            "payco mandate",
+            &f(),
+            Some((MOCK_MODEL, &q)),
+            1_000,
+        )
+        .unwrap();
         assert_eq!(hits[0].id, "a");
         let mut ids: Vec<_> = hits.iter().map(|h| h.id.clone()).collect();
         ids.sort();

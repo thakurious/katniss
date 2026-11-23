@@ -24,17 +24,33 @@ const FILLER: &[&str] = &[
     "a", "about", "all", "an", "and", "any", "are", "as", "at", "be", "been", "by", "can", "could",
     "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "me",
     "my", "of", "on", "or", "should", "show", "tell", "that", "the", "this", "to", "was", "we",
-    "were", "what", "when", "where", "which", "who", "why", "with", "would", "you", "last", "since",
-    "ago", "past", "recent", "recently", "find", "give", "list", "did",
+    "were", "what", "when", "where", "which", "who", "why", "with", "would", "you", "last",
+    "since", "ago", "past", "recent", "recently", "find", "give", "list", "did",
 ];
 
 const MONTHS: [&str; 12] = [
-    "january", "february", "march", "april", "may", "june", "july", "august", "september",
-    "october", "november", "december",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
 ];
 
 const WEEKDAYS: [&str; 7] = [
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
 ];
 
 fn month_of(w: &str) -> Option<u32> {
@@ -65,12 +81,7 @@ fn recent_month(today: NaiveDate, m: u32) -> (i32, u32) {
     }
 }
 
-pub fn parse(
-    question: &str,
-    projects: &[ProjectRef<'_>],
-    now: i64,
-    clock: &DayClock,
-) -> Parsed {
+pub fn parse(question: &str, projects: &[ProjectRef<'_>], now: i64, clock: &DayClock) -> Parsed {
     let today = clock.day_of(now);
     let words: Vec<String> = question
         .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
@@ -127,7 +138,8 @@ pub fn parse(
             }
             "last" | "this" if at(i + 1) == Some("week") => {
                 take = 2;
-                let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
+                let monday =
+                    today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
                 found = Some(if w == "this" {
                     (monday, today)
                 } else {
@@ -144,24 +156,31 @@ pub fn parse(
                     (prev_end.with_day(1).expect("day 1"), prev_end)
                 });
             }
-            "last" | "past" if at(i + 1).is_some_and(|x| x.parse::<i64>().is_ok())
-                && at(i + 2).is_some_and(|u| u.starts_with("day") || u.starts_with("week")) =>
+            "last" | "past"
+                if at(i + 1).is_some_and(|x| x.parse::<i64>().is_ok())
+                    && at(i + 2).is_some_and(|u| u.starts_with("day") || u.starts_with("week")) =>
             {
                 take = 3;
                 let k: i64 = words[i + 1].parse().unwrap_or(0);
-                let days = if words[i + 2].starts_with("week") { k * 7 } else { k };
+                let days = if words[i + 2].starts_with("week") {
+                    k * 7
+                } else {
+                    k
+                };
                 found = Some((today - Duration::days(days - 1), today));
             }
             "since" if at(i + 1).and_then(weekday_of).is_some() => {
                 take = 2;
                 let target = weekday_of(&words[i + 1]).unwrap_or(0);
-                let back = (i64::from(today.weekday().num_days_from_monday()) - target).rem_euclid(7);
+                let back =
+                    (i64::from(today.weekday().num_days_from_monday()) - target).rem_euclid(7);
                 found = Some((today - Duration::days(back), today));
             }
             "on" | "in" if at(i + 1).and_then(weekday_of).is_some() && w == "on" => {
                 take = 2;
                 let target = weekday_of(&words[i + 1]).unwrap_or(0);
-                let back = (i64::from(today.weekday().num_days_from_monday()) - target).rem_euclid(7);
+                let back =
+                    (i64::from(today.weekday().num_days_from_monday()) - target).rem_euclid(7);
                 let d = today - Duration::days(if back == 0 { 7 } else { back });
                 found = Some((d, d));
             }
@@ -172,11 +191,20 @@ pub fn parse(
             let skip_prep = usize::from(matches!(w, "on" | "in" | "of"));
             let j = i + skip_prep;
             if let (Some(d), Some(m)) = (
-                at(j).and_then(|x| x.trim_end_matches(|c: char| c.is_alphabetic()).parse::<u32>().ok()).filter(|d| (1..=31).contains(d)),
+                at(j)
+                    .and_then(|x| {
+                        x.trim_end_matches(|c: char| c.is_alphabetic())
+                            .parse::<u32>()
+                            .ok()
+                    })
+                    .filter(|d| (1..=31).contains(d)),
                 at(j + 1).and_then(month_of),
             ) {
                 let (y, _) = recent_month(today, m);
-                let (y, extra) = match at(j + 2).and_then(|x| x.parse::<i32>().ok()).filter(|y| (2000..2100).contains(y)) {
+                let (y, extra) = match at(j + 2)
+                    .and_then(|x| x.parse::<i32>().ok())
+                    .filter(|y| (2000..2100).contains(y))
+                {
                     Some(yy) => (yy, 1),
                     None => (y, 0),
                 };
@@ -186,7 +214,13 @@ pub fn parse(
                 }
             } else if let (Some(m), Some(d)) = (
                 at(j).and_then(month_of),
-                at(j + 1).and_then(|x| x.trim_end_matches(|c: char| c.is_alphabetic()).parse::<u32>().ok()).filter(|d| (1..=31).contains(d)),
+                at(j + 1)
+                    .and_then(|x| {
+                        x.trim_end_matches(|c: char| c.is_alphabetic())
+                            .parse::<u32>()
+                            .ok()
+                    })
+                    .filter(|d| (1..=31).contains(d)),
             ) {
                 let (y, _) = recent_month(today, m);
                 if let Some(date) = NaiveDate::from_ymd_opt(y, m, d) {
@@ -199,12 +233,18 @@ pub fn parse(
             }) {
                 let (mut y, _) = recent_month(today, m);
                 let mut len = skip_prep + 1;
-                if let Some(yy) = at(j + 1).and_then(|x| x.parse::<i32>().ok()).filter(|y| (2000..2100).contains(y)) {
+                if let Some(yy) = at(j + 1)
+                    .and_then(|x| x.parse::<i32>().ok())
+                    .filter(|y| (2000..2100).contains(y))
+                {
                     y = yy;
                     len += 1;
                 }
                 take = len;
-                found = Some((NaiveDate::from_ymd_opt(y, m, 1).expect("month"), last_day_of_month(y, m)));
+                found = Some((
+                    NaiveDate::from_ymd_opt(y, m, 1).expect("month"),
+                    last_day_of_month(y, m),
+                ));
             }
         }
         if take > 0 {
@@ -280,7 +320,10 @@ mod tests {
 
     /// Monday 2026-11-23, 15:00 local.
     fn now() -> i64 {
-        clock().bounds(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap()).0 + 11 * 3600
+        clock()
+            .bounds(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap())
+            .0
+            + 11 * 3600
     }
 
     const PROJECTS: &[ProjectRef<'static>] = &[
@@ -304,30 +347,51 @@ mod tests {
     fn relative_dates_become_ranges() {
         let c = clock();
         let p = parse("what did I do yesterday", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 11, 22)), Some(day(2026, 11, 23))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 11, 22)), Some(day(2026, 11, 23)))
+        );
         assert_eq!(p.query, "");
         // Today is Monday: last week is Mon 16 to Sun 22.
         let p = parse("payco mandates last week", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 11, 16)), Some(day(2026, 11, 23))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 11, 16)), Some(day(2026, 11, 23)))
+        );
         assert_eq!(p.query, "payco mandates");
         let p = parse("since friday", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 11, 20)), Some(day(2026, 11, 24))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 11, 20)), Some(day(2026, 11, 24)))
+        );
         let p = parse("in the last 3 days", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 11, 21)), Some(day(2026, 11, 24))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 11, 21)), Some(day(2026, 11, 24)))
+        );
     }
 
     #[test]
     fn named_dates_and_months() {
         let c = clock();
         let p = parse("what happened on 12 nov", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 11, 12)), Some(day(2026, 11, 13))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 11, 12)), Some(day(2026, 11, 13)))
+        );
         let p = parse("work on nov 12th", &[], now(), &c);
         assert_eq!(p.since, Some(day(2026, 11, 12)));
         // A month after today's month is last year's.
         let p = parse("mandates in october", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2026, 10, 1)), Some(day(2026, 11, 1))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2026, 10, 1)), Some(day(2026, 11, 1)))
+        );
         let p = parse("what happened in december", &[], now(), &c);
-        assert_eq!((p.since, p.until), (Some(day(2025, 12, 1)), Some(day(2026, 1, 1))));
+        assert_eq!(
+            (p.since, p.until),
+            (Some(day(2025, 12, 1)), Some(day(2026, 1, 1)))
+        );
         // "may" alone is a verb.
         let p = parse("what may break", &[], now(), &c);
         assert_eq!(p.since, None);
@@ -340,7 +404,12 @@ mod tests {
         assert_eq!(p.project_id, Some(1));
         assert_eq!(p.kinds, vec!["pr"]);
         assert_eq!(p.query, "auth");
-        let p = parse("meetings about acme platform billing", PROJECTS, now(), &clock());
+        let p = parse(
+            "meetings about acme platform billing",
+            PROJECTS,
+            now(),
+            &clock(),
+        );
         assert_eq!(p.project_id, Some(2));
         assert_eq!(p.kinds, vec!["meeting"]);
         assert_eq!(p.query, "billing");

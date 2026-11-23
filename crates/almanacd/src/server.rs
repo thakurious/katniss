@@ -293,7 +293,12 @@ fn ask_start(
     p: &serde_json::Map<String, Value>,
     tx: &tokio::sync::mpsc::UnboundedSender<Value>,
 ) -> Value {
-    let Some(question) = p.get("question").and_then(Value::as_str).map(str::trim).filter(|q| !q.is_empty()) else {
+    let Some(question) = p
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    else {
         return proto::err(Some(id), Code::BadRequest, "\"question\" is required");
     };
     if !d.config.llm.enabled {
@@ -323,7 +328,9 @@ fn ask_start(
             Err(e) => send(ask::Event::Failed(e.to_string())),
             Ok(conn) => {
                 let client = almanac_llm::Client::new(&d.config.llm, &d.paths);
-                let embed = |q: &str| almanac_index::embed::query_vector(q, std::time::Duration::from_secs(2));
+                let embed = |q: &str| {
+                    almanac_index::embed::query_vector(q, std::time::Duration::from_secs(2))
+                };
                 let note_path = |i: &str| ask::note_path_in(&conn, i);
                 let env = ask::Env {
                     conn: &conn,
