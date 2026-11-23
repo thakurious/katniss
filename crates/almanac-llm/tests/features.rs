@@ -299,3 +299,76 @@ fn features_nothing_points_at_any_more_are_removed() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+#[test]
+fn a_session_that_merely_mentions_tickets_does_not_glue_features_together() {
+    // The A3 labelling found one audit session joining 11 unrelated branches into one feature.
+    let conn = db();
+    let t = NOW - 2 * DAY;
+    session(&conn, "a", 1, "fix/ad-1854-publishing", &[], t);
+    session(&conn, "b", 1, "fix/ad-2053-strikes", &[], t + 1);
+    // On a feature branch, the summary's tickets are ignored.
+    session(
+        &conn,
+        "audit",
+        1,
+        "fix/ad-1909-gtm",
+        &["AD-1854", "AD-2053"],
+        t + 2,
+    );
+    // On trunk, several tickets mean a review: loose. One ticket names the work.
+    session(&conn, "review", 1, "main", &["AD-1854", "AD-2053"], t + 3);
+    session(&conn, "one", 1, "main", &["AD-1854"], t + 4);
+    conn.execute("UPDATE sessions SET summary=json_set(summary, '$.tickets', json('[\"AD-1854\",\"AD-2053\",\"AD-1909\"]')) WHERE id='a'", []).unwrap();
+    assign(&conn, NOW).unwrap();
+    let (a, b, audit) = (
+        feature_of(&conn, "a").unwrap(),
+        feature_of(&conn, "b").unwrap(),
+        feature_of(&conn, "audit").unwrap(),
+    );
+    assert!(a != b && a != audit && b != audit);
+    assert_eq!(feature_of(&conn, "review"), None);
+    assert_eq!(feature_of(&conn, "one"), Some(a));
+}
+
+#[test]
+fn a_session_that_lost_its_keys_goes_loose_but_a_haiku_filing_stays() {
+    let conn = db();
+    let t = NOW - 2 * DAY;
+    session(&conn, "a", 1, "fix/ad-1854-publishing", &["AD-1854"], t);
+    session(&conn, "m", 1, "main", &["AD-1854"], t + 1);
+    session(&conn, "h", 1, "main", &[], t + 2);
+    assign(&conn, NOW).unwrap();
+    let f = feature_of(&conn, "a").unwrap();
+    assert_eq!(feature_of(&conn, "m"), Some(f));
+    // Haiku filed `h` into the feature.
+    conn.execute(
+        "UPDATE sessions SET feature_id=?1, meta='{\"grouped\":true}' WHERE id='h'",
+        [f],
+    )
+    .unwrap();
+    // `m` now mentions two tickets (an old filing made by a looser rule): it must come loose.
+    conn.execute("UPDATE sessions SET summary=json_set(summary, '$.tickets', json('[\"AD-1854\",\"AD-2053\"]')) WHERE id='m'", []).unwrap();
+    assign(&conn, NOW).unwrap();
+    assert_eq!(feature_of(&conn, "m"), None);
+    assert_eq!(feature_of(&conn, "h"), Some(f));
+}
+
+#[test]
+fn a_deleted_t3_thread_gets_its_project_from_the_thread_name() {
+    let conn = db();
+    session(&conn, "gone", 1, "fix/ad-1854-publishing", &[], NOW - DAY);
+    conn.execute(
+        "UPDATE sessions SET project_id=NULL, meta='{\"t3\":{\"project\":\"plat\"}}' WHERE id='gone'",
+        [],
+    )
+    .unwrap();
+    assign(&conn, NOW).unwrap();
+    let p: Option<i64> = conn
+        .query_row("SELECT project_id FROM sessions WHERE id='gone'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(p, Some(1));
+    assert!(feature_of(&conn, "gone").is_some());
+}

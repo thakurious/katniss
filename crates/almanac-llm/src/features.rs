@@ -168,6 +168,7 @@ impl Dsu {
 
 pub fn assign(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
     let tx = conn.unchecked_transaction()?;
+    attach_t3_projects(&tx)?;
     let items = gather(&tx)?;
     let mut stats = Stats::default();
 
@@ -202,6 +203,31 @@ pub fn assign(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
             write_feature(&tx, project_id, group, now, &mut stats)?;
         }
     }
+    // A session this pass no longer joins to anything (a rule got stricter, or its branch was
+    // renamed) goes back to loose, unless the Haiku step filed it (`meta.grouped`).
+    let keyed: BTreeSet<&str> = items
+        .iter()
+        .filter(|i| !i.keys.is_empty())
+        .filter_map(|i| match &i.target {
+            Target::Session(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let stale: Vec<String> = {
+        let mut s = tx.prepare(
+            "SELECT id FROM sessions WHERE feature_id IS NOT NULL
+               AND json_extract(COALESCE(meta, '{}'), '$.grouped') IS NULL",
+        )?;
+        let ids = s
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .filter(|id| !keyed.contains(id.as_str()))
+            .collect()
+    };
+    for id in &stale {
+        tx.execute("UPDATE sessions SET feature_id=NULL WHERE id=?1", [id])?;
+    }
     // A feature nothing points at any more (its items moved or were deleted) goes away.
     let gone = tx.execute(
         "DELETE FROM features WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE feature_id = features.id)
@@ -213,6 +239,18 @@ pub fn assign(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
     stats.merged_away += gone;
     tx.commit()?;
     Ok(stats)
+}
+
+/// T3 threads whose working directory is gone (deleted threads) still name their project; attach it
+/// when exactly one project has that name.
+fn attach_t3_projects(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sessions SET project_id = (SELECT p.id FROM projects p WHERE p.name = json_extract(sessions.meta, '$.t3.project'))
+         WHERE project_id IS NULL AND json_extract(COALESCE(meta, '{}'), '$.t3.project') IS NOT NULL
+           AND (SELECT count(*) FROM projects p WHERE p.name = json_extract(sessions.meta, '$.t3.project')) = 1",
+        [],
+    )?;
+    Ok(())
 }
 
 fn gather(conn: &Connection) -> rusqlite::Result<Vec<Item>> {
@@ -306,16 +344,24 @@ fn gather(conn: &Connection) -> rusqlite::Result<Vec<Item>> {
                 .unwrap_or(Value::Null);
             let mut keys = Vec::new();
             if let Some(b) = branch.as_deref().and_then(clean_branch) {
+                // A session on a feature branch belongs to that branch's work. Tickets it merely
+                // mentions are ignored: an audit or a PR review names several and would glue
+                // unrelated features together (the A3 labelling found 39 sessions in one).
                 keys.extend(tickets(&b, &prefixes).into_iter().map(|t| format!("t:{t}")));
                 keys.push(format!("b:{b}"));
-            }
-            for t in sum["tickets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                keys.extend(tickets(t, &prefixes).into_iter().map(|t| format!("t:{t}")));
+            } else {
+                // Trunk or no branch: one ticket in the summary names the work; several mean a review
+                // or an audit, which the Haiku step files (or leaves loose).
+                let named: BTreeSet<String> = sum["tickets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .flat_map(|t| tickets(t, &prefixes))
+                    .collect();
+                if named.len() == 1 {
+                    keys.extend(named.into_iter().map(|t| format!("t:{t}")));
+                }
             }
             let name = sum["title"].as_str().map(str::to_string).or(title);
             out.push(Item {
