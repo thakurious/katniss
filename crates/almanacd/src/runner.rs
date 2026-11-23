@@ -226,6 +226,7 @@ pub struct Dispatch {
     pub understand: crate::understand::UnderstandHandler,
     pub index: crate::indexing::IndexHandler,
     pub vault: crate::vault::VaultHandler,
+    pub dayclose: crate::dayclose::DayCloseHandler,
 }
 
 impl Handler for Dispatch {
@@ -234,6 +235,7 @@ impl Handler for Dispatch {
             || self.understand.handles(kind)
             || self.index.handles(kind)
             || self.vault.handles(kind)
+            || self.dayclose.handles(kind)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
@@ -243,6 +245,8 @@ impl Handler for Dispatch {
             self.index.run(job, ctx)
         } else if self.vault.handles(&job.kind) {
             self.vault.run(job, ctx)
+        } else if self.dayclose.handles(&job.kind) {
+            self.dayclose.run(job, ctx)
         } else {
             self.collect.run(job, ctx)
         }
@@ -351,6 +355,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::understand::ensure(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing the understand job failed: {e}");
     }
+    if let Err(e) = crate::dayclose::ensure(&d.db(), &d.config, now()) {
+        eprintln!("almanacd: queueing the dayclose job failed: {e}");
+    }
     if let Err(e) = crate::vault::ensure(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing the vault job failed: {e}");
     }
@@ -366,6 +373,7 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
         understand: crate::understand::UnderstandHandler::new(d.clone()),
         index: crate::indexing::IndexHandler { d: d.clone() },
         vault: crate::vault::VaultHandler { d: d.clone() },
+        dayclose: crate::dayclose::DayCloseHandler::new(d.clone()),
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

@@ -119,6 +119,8 @@ dependencies = [
  "almanac-index",
  "almanac-llm",
  "almanac-vault",
+ "chrono",
+ "chrono-tz",
  "rusqlite",
  "serde_json",
  "tokio",

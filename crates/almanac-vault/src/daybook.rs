@@ -144,6 +144,11 @@ fn bullets(out: &mut String, label: &str, v: &Value, key: &str, cap: usize) {
     }
 }
 
+/// `(id, tool, project, feature, started, last, summary json, raw title)`.
+type SessionRow = (String, String, i64, i64, i64, i64, String, String);
+/// `(project, feature, ts, sha, subject, files, insertions, deletions)`.
+type CommitRow = (i64, i64, i64, String, String, i64, i64, i64);
+
 /// The day's evidence, or `None` when nothing happened (no file is written for an empty day).
 pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
     let Ok(date) = NaiveDate::parse_from_str(day, "%Y-%m-%d") else {
@@ -170,7 +175,7 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
          WHERE p.excluded=0 AND s.summary IS NOT NULL AND COALESCE(s.started_at, s.last_at) < ?2 AND COALESCE(s.last_at, s.started_at) >= ?1
          ORDER BY COALESCE(s.started_at, s.last_at), s.id",
     )?;
-    let rows: Vec<(String, String, i64, i64, i64, i64, String, String)> = q
+    let rows: Vec<SessionRow> = q
         .query_map(params![start, end], |r| {
             Ok((
                 r.get(0)?,
@@ -241,7 +246,7 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
          WHERE e.kind='commit' AND p.excluded=0 AND e.ts>=?1 AND e.ts<?2 AND c.superseded_by IS NULL
          ORDER BY e.ts",
     )?;
-    let rows: Vec<(i64, i64, i64, String, String, i64, i64, i64)> = q
+    let rows: Vec<CommitRow> = q
         .query_map(params![start, end], |r| {
             Ok((
                 r.get(0)?,

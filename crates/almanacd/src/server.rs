@@ -162,6 +162,42 @@ fn handle(d: &Daemon, req: &Request) -> Value {
             ),
             Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
         },
+        "day_close" => {
+            let day = match p.get("day").and_then(Value::as_str) {
+                Some(d) if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok() => d.to_string(),
+                Some(_) => return proto::err(Some(id), Code::BadRequest, "\"day\" must be YYYY-MM-DD"),
+                None => d.clock.day_key(now()),
+            };
+            if !d.config.llm.enabled || !d.config.vault.enabled {
+                return proto::err(
+                    Some(id),
+                    Code::BadRequest,
+                    "closing a day needs llm.enabled and vault.enabled in config.toml",
+                );
+            }
+            match crate::dayclose::request(&d.db(), &day, now()) {
+                Ok(()) => proto::ok(id, json!({"day": day, "queued": true})),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "days_list" => {
+            let limit = p.get("limit").and_then(Value::as_i64).unwrap_or(14).clamp(1, 400);
+            let db = d.db();
+            let rows = db
+                .prepare("SELECT day, COALESCE(state, ''), draft_at, closed_at, amended_at, standup FROM days ORDER BY day DESC LIMIT ?1")
+                .and_then(|mut q| {
+                    q.query_map([limit], |r| {
+                        Ok(json!({"day": r.get::<_, String>(0)?, "state": r.get::<_, String>(1)?,
+                                  "draft_at": r.get::<_, Option<i64>>(2)?, "closed_at": r.get::<_, Option<i64>>(3)?,
+                                  "amended_at": r.get::<_, Option<i64>>(4)?, "standup": r.get::<_, Option<String>>(5)?}))
+                    })
+                    .and_then(|r| r.collect::<Result<Vec<_>, _>>())
+                });
+            match rows {
+                Ok(days) => proto::ok(id, json!({"days": days})),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
         "projects_list" => {
             let db = d.db();
             match store::list_projects(&db) {
