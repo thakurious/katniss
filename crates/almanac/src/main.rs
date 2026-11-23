@@ -6,6 +6,7 @@ mod client;
 mod doctor;
 mod features;
 mod search;
+mod setup;
 mod trowel_ext;
 mod usage;
 
@@ -31,11 +32,26 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum SetupCmd {
+    /// Make Almanac a Trowel extension (writes ~/.config/trowel/extensions/almanac.toml after asking).
+    Trowel {
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum Cmd {
     /// What the daemon is doing.
     Status,
     /// Check everything Almanac depends on.
     Doctor,
+    /// Connect Almanac to other programs.
+    Setup {
+        #[command(subcommand)]
+        cmd: SetupCmd,
+    },
     /// Run as a Trowel extension (Trowel starts this itself once `almanac setup trowel` has run).
     TrowelExt,
     /// Ask a question about your work; the answer streams with numbered sources.
@@ -282,6 +298,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+        Cmd::Setup {
+            cmd: SetupCmd::Trowel { yes },
+        } => return setup::trowel(paths, *yes),
         Cmd::TrowelExt => {
             trowel_ext::run(paths)?;
         }

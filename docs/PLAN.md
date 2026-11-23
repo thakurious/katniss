@@ -1092,6 +1092,20 @@ With Trowel 12 running: all registrations visible; `?` answers a fixture questio
 killing `almanacd` removes everything from Trowel within 1 s; Trowel keystroke budgets hold with the
 global `memory` source on.
 
+**Built 2026-11-23 (A5, branch `a5-trowel`), and where it differs from the text above:**
+The extension is the `almanac trowel-ext` process (managed by Trowel, written by `almanac setup trowel`), not a connection held by
+`almanacd`: it asks `almanacd` for everything, so a daemon restart doesn't drop Trowel's registrations. Ask streams from `claude -p`
+(`stream-json`) with `[n]` markers that Almanac validates (API-NOTES: Streaming), not API document blocks; it starts on ↵, never on a
+keystroke, and the `?` row's Ctrl+K lists "Open source 1–3". "From your work" uses keyword search only (a vector would miss its 120 ms
+deadline). The Inbox view answers `feature_guess` (yes / new feature / skip), `vault_edit` (keep / regenerate), dead jobs (retry) and
+dismissals. The Island shows "Almanac · N" for open questions; opening the Inbox from it needs a Trowel op that doesn't exist yet.
+Acceptance differs on one point: stopping `almanacd` leaves Almanac registered in Trowel with empty rows and a status line saying
+Almanac isn't answering (it comes back by itself); stopping the extension process removes everything at once, as Trowel guarantees.
+Request fields that would collide with the envelope's `id` are named otherwise (`entity`, `item`, `ask`). `almanac ask` is the same
+answer in the terminal. Not built: "Ask about this", re-file / merge in Memory, the Daybook-ready Island notice, features and day notes as
+chunks. Tests: `crates/almanac/tests/trowel_ext.rs` (real `almanacd` + the extension + a fake `troweld`), mock-based unit tests for the
+client, the embed job, hybrid ranking, the question parser, Ask and the inbox ops.
+
 ---
 
 ## A6. Meetings

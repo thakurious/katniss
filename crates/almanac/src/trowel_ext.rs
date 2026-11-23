@@ -849,6 +849,42 @@ impl Ext {
     }
 }
 
+/// The Island badge ("Almanac · 3") while the Inbox holds questions that need a decision. Warnings don't
+/// count. It is re-posted every minute with a short life, so it disappears if this process does.
+pub fn badge(inbox_items: &[Value]) -> Option<Value> {
+    let n = inbox_items
+        .iter()
+        .filter(|i| matches!(i["kind"].as_str(), Some("feature_guess" | "vault_edit")))
+        .count();
+    (n > 0).then(|| {
+        json!({
+            "id": "almanac-inbox", "icon": "timer", "title": format!("Almanac · {n}"),
+            "subtitle": if n == 1 { "1 question needs you".to_string() } else { format!("{n} questions need you") },
+            "ttl": 180, "actions": []
+        })
+    })
+}
+
+impl Ext {
+    fn island_tick(&self) {
+        let items = self
+            .dcall("inbox_list", json!({"state": "open"}))
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default();
+        match badge(&items) {
+            Some(a) => {
+                let _ = self.trowel.send("island_post", json!({"activity": a}));
+            }
+            None => {
+                let _ = self
+                    .trowel
+                    .send("island_dismiss", json!({"activity_id": "almanac-inbox"}));
+            }
+        }
+    }
+}
+
 /// Connects to Trowel, registers, and serves events until Trowel goes away.
 pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let socket = paths.socket();
@@ -871,6 +907,13 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         vault: Mutex::new(vault),
         gen: std::sync::atomic::AtomicU64::new(1),
     });
+    {
+        let ext = ext.clone();
+        std::thread::spawn(move || loop {
+            ext.island_tick();
+            std::thread::sleep(Duration::from_secs(60));
+        });
+    }
     loop {
         match reader.recv() {
             Ok(Msg::Event { name, body }) => ext.handle(&name, &body),
@@ -944,6 +987,24 @@ mod tests {
         assert!(f.contains("[1] Mandates · ledger · 2026-11-12"));
         assert!(f.contains("keyword search only"));
         assert_eq!(sources_footer(&[], "hybrid"), "");
+    }
+
+    #[test]
+    fn the_badge_counts_questions_not_warnings_and_is_absent_when_there_are_none() {
+        let items = vec![
+            json!({"kind": "feature_guess"}),
+            json!({"kind": "vault_edit"}),
+            json!({"kind": "job_dead"}),
+            json!({"kind": "collector_format"}),
+        ];
+        let b = badge(&items).unwrap();
+        assert_eq!(b["title"], "Almanac · 2");
+        assert_eq!(b["subtitle"], "2 questions need you");
+        assert!(badge(&items[2..]).is_none());
+        assert_eq!(
+            badge(&items[..1]).unwrap()["subtitle"],
+            "1 question needs you"
+        );
     }
 
     #[test]
