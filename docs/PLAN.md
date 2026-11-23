@@ -62,7 +62,8 @@ Two repos, one direction of dependency:
 | 12 | Almanac | A8 MCP + agent hooks | Memory inside every agent; agent inbox |
 | 13 | Almanac | A9 proactive | Morning brief, pre-meeting brief, meeting auto-detect, time tracking, failed-command help |
 | 14 | Almanac | A10 voice | Push-to-talk commands |
-| 15 | Almanac | A11 more sources + hardening | Jira, Slack, 7-day soak, packaging |
+| 15 | Almanac | A11 hardening | 7-day soak, packaging |
+| 16 | Almanac | A12 connectors (D19) | Jira, Slack, Gmail: tasks in, managed and written back from Trowel |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/digup-linux/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -1368,7 +1369,9 @@ latency release → action ≤ 3 s for a timer.
 
 ---
 
-## A11. More sources and hardening
+## A11. Hardening
+
+The Jira and Slack evidence sources that used to be here moved to A12 (D19).
 
 - **Jira** (optional): credentials from `~/.config/jira-mcp/credentials.json`; worklogs, my comments and
   transitions on issues matching `config.jira.jql`; ticket keys link to features (A3.4). Follow the
@@ -1381,6 +1384,33 @@ latency release → action ≤ 3 s for a timer.
   service, Trowel extension, bar widget plugin copy, Hyprland binds, MCP registration, Claude hooks, bash
   hook, calendar login), `almanac uninstall [--purge]` reverting each.
 - Maestro and meetnotes retirement happen earlier (A4.6, A6.11).
+
+---
+
+## A12. Connectors (D19)
+
+Goal: Jira, Slack and Gmail keep the Todos list (A7) current, and the human manages everything from Trowel.
+Built after A7 and A8; Jira first, then Slack, then Gmail. Each connector is optional and off until set up.
+
+- **Selection:** the human picks what is read: Jira projects/JQL, Slack channels (DMs off by default), Gmail
+  labels. Nothing is read by default. Credentials: Jira from `~/.config/jira-mcp/credentials.json`; Slack
+  user-scoped OAuth with PKCE (never Slack Desktop cookies); Gmail Google OAuth with the narrowest scope that
+  works (read first; send/modify only when write-back is turned on). Tokens are read at call time, never printed.
+- **In:** each source yields task candidates (assigned to me, mentions with a request, mail that asks me
+  something, issues moved into my queue). Haiku classifies; a clear assignment (confidence ≥ 0.8) becomes a todo
+  with `source = jira|slack|gmail` and a link to the item; the rest become Inbox candidates. Dedupe is A7.1's.
+  Jira keys also link to features (A3.4); Jira worklogs/comments and Slack messages I sent are Daybook evidence
+  (rules from `maestro/docs/DAYBOOK_FEATURE_PLAN.md` §2).
+- **Out (write-back):** closing a todo can transition the Jira issue, post a Slack reply, archive or label a
+  mail, only as a proposed action shown in Trowel (preview of exactly what will be sent). Nothing is sent
+  without ↵ on that preview; undo window where the service allows it. Off per connector until enabled.
+- **Trowel:** the Todos view gets a source chip and a "waiting on sync / synced / conflict" accessory; the Inbox
+  carries candidates and pending write-backs.
+- **Privacy:** redaction before every LLM call and index write; mail bodies are indexed only for selected
+  labels; a connector can be purged (todos kept, source text removed) with one command.
+- **Acceptance (to be sharpened when A12 starts):** with fake servers for each service in tests, a new assigned
+  issue/Slack request/mail becomes a todo once (idempotent); ticking it in Trowel produces a pending write-back
+  that sends nothing until confirmed; a revoked token produces an Inbox warning, not a crash.
 
 ---
 

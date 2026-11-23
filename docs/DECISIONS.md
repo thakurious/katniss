@@ -50,6 +50,18 @@ Almanac uses the omarchy `personal` Claude Code account (`~/.local/state/omarchy
 plan Pro) with LiteLLM Grok 4.7 as the fallback, thresholds as in D5. Backfill defaults to **120 days** (estimate
 shown before anything is spent). The name "Almanac" stays.
 
+## D19. Connectors: Jira, Slack and Gmail feed and update the task list; Trowel is the one place to manage it (human, 2026-11-23)
+Product goal: (1) a log of everything done, fully searchable from Trowel; (2) Jira, Slack and Gmail connected so
+tasks arrive in the Todos list automatically and can be managed, and written back, from Trowel. This **widens A11**
+(read-only Daybook evidence) into a new phase **A12 Connectors**, built after A7 Todos (each todo records its
+source from A7 on). Order: Jira (credentials exist), then Slack, then Gmail (Google sign-in; most sensitive text).
+Rules: only the Jira projects, Slack channels and Gmail labels the human selects are read, nothing by default;
+only clear assignments to the user become todos, the rest are Inbox candidates for approval; **every write
+back to an outside service (transition, comment, Slack reply, mail) waits for the human's confirmation in
+Trowel**; redaction applies before any LLM call or index write; all Trowel-facing actions are Almanac extension
+views (Trowel stays free of Almanac code). A11 keeps Soak and Packaging; its Jira/Slack evidence for the Daybook
+moves into A12.
+
 ## D18. Stopgap call recorder before A6 (agent, 2026-11-19, at the human's request)
 The human asked for a bar button to record today's calls for analysis. `scripts/almanac-rec` (bash + `pw-record` +
 `ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
