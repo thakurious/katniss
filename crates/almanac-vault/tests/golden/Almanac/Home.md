@@ -6,7 +6,7 @@ type: home
 # Almanac
 
 <!-- almanac:begin dashboard -->
-**Today:** [[Daybook/2026/2026-11-19|2026-11-19]]
+**Today:** [[Daybook/2026/2026-11-19|2026-11-19]] · [[Almanac/Todos|Todos]]
 
 ## Active features
 ![[Almanac/Bases/Features.base]]
