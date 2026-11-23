@@ -345,7 +345,7 @@ pub fn update(conn: &Connection, id: i64, p: &Patch, now: i64) -> Result<Todo, E
 
 /// `open`, `waiting`, `done`, `dropped`. Done sets `done_at`; anything else clears it; reopening also clears a snooze.
 pub fn set_status(conn: &Connection, id: i64, status: &str, now: i64) -> Result<Todo, Error> {
-    if !["open", "waiting", "done", "dropped"].contains(&status) {
+    if !["open", "waiting", "done", "dropped", "suggested"].contains(&status) {
         return Err(Error::Invalid(format!("{status:?} isn't a status")));
     }
     get(conn, id)?;
@@ -490,6 +490,105 @@ fn is_a_note_not_a_task(f: &str) -> bool {
     ]
     .iter()
     .any(|m| l.contains(m))
+}
+
+/// How many todos each Trowel chip holds: `(open, waiting, done, suggested)`; duplicates are not counted, and
+/// `done` only counts the last 30 days (older ones are history, not a list).
+pub fn counts(conn: &Connection, now: i64) -> Result<(i64, i64, i64, i64), Error> {
+    let n = |status: &str, since: i64| -> Result<i64, Error> {
+        Ok(conn.query_row(
+            "SELECT count(*) FROM todos t LEFT JOIN projects p ON p.id = t.project_id
+             WHERE t.status = ?1 AND t.dedupe_of IS NULL AND COALESCE(p.excluded, 0) = 0
+               AND COALESCE(t.done_at, t.updated_at, 0) >= ?2",
+            params![status, since],
+            |r| r.get(0),
+        )?)
+    };
+    Ok((
+        n("open", 0)?,
+        n("waiting", 0)?,
+        n("done", now - 30 * 86_400)?,
+        n("suggested", 0)?,
+    ))
+}
+
+/// What one line of quick-add words means (Trowel's `+ call the accountant fri #ledger @ronan AD-77`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Quick {
+    pub text: String,
+    pub due: Option<NaiveDate>,
+    pub project_id: Option<i64>,
+    pub project: Option<String>,
+    pub owner: Option<String>,
+    pub jira: Option<String>,
+}
+
+/// `#project` (its name or a unique start of it), `@person` (someone else's todo, so it is waiting on them),
+/// a trailing date word, and a Jira key left in the text. A `#word` that names no single project stays in the text.
+pub fn parse_quick(line: &str, projects: &[(i64, String)], today: NaiveDate) -> Quick {
+    let mut q = Quick::default();
+    let mut words: Vec<&str> = Vec::new();
+    // A `#word` that names no single project stays in the text, but behind the date, so it can't hide it.
+    let mut left_over: Vec<&str> = Vec::new();
+    for w in line.split_whitespace() {
+        if let Some(name) = w.strip_prefix('#').filter(|n| n.chars().count() >= 2) {
+            let name = name.to_lowercase();
+            let exact: Vec<&(i64, String)> = projects
+                .iter()
+                .filter(|p| p.1.to_lowercase() == name)
+                .collect();
+            let starts: Vec<&(i64, String)> = projects
+                .iter()
+                .filter(|p| p.1.to_lowercase().starts_with(&name))
+                .collect();
+            let pick = if exact.len() == 1 {
+                Some(exact[0])
+            } else if starts.len() == 1 {
+                Some(starts[0])
+            } else {
+                None
+            };
+            if let (Some(p), None) = (pick, q.project_id) {
+                q.project_id = Some(p.0);
+                q.project = Some(p.1.clone());
+                continue;
+            }
+            left_over.push(w);
+            continue;
+        } else if let Some(who) = w
+            .strip_prefix('@')
+            .filter(|n| n.chars().count() >= 2 && q.owner.is_none())
+        {
+            let mut c = who.chars();
+            let first = c
+                .next()
+                .map(|f| f.to_uppercase().collect::<String>())
+                .unwrap_or_default();
+            q.owner = Some(first + c.as_str());
+            continue;
+        }
+        words.push(w);
+    }
+    // A ticket key at the end ("… fri AD-77") must not hide the date before it: take it out, read the date,
+    // put it back.
+    let tail = words
+        .last()
+        .filter(|w| words.len() > 1 && !jira_keys(w).is_empty())
+        .map(|w| (*w).to_string());
+    if tail.is_some() {
+        words.pop();
+    }
+    let (mut text, due) = crate::dates::split_trailing(&words.join(" "), today);
+    for w in left_over {
+        text = format!("{text} {w}");
+    }
+    if let Some(t) = tail {
+        text = format!("{text} {t}");
+    }
+    q.jira = jira_keys(&text).into_iter().next();
+    q.text = text;
+    q.due = due;
+    q
 }
 
 /// Offers each recent session's follow-ups as `suggested` todos (the human says yes or no in Trowel). Only
@@ -775,6 +874,75 @@ mod tests {
         )
         .is_err());
         assert!(add(&c, &new("   "), 5).is_err());
+    }
+
+    #[test]
+    fn quick_add_reads_project_person_date_and_ticket_from_one_line() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let projects = vec![
+            (1, "ledger".to_string()),
+            (2, "acme-platform".to_string()),
+            (3, "acme-docs".to_string()),
+        ];
+        let q = parse_quick(
+            "call the accountant about tax fri #ledger @ronan AD-77",
+            &projects,
+            today,
+        );
+        assert_eq!(q.text, "call the accountant about tax AD-77");
+        assert_eq!(
+            (q.due, q.project_id, q.owner.as_deref(), q.jira.as_deref()),
+            (
+                NaiveDate::from_ymd_opt(2026, 11, 27),
+                Some(1),
+                Some("Ronan"),
+                Some("AD-77")
+            )
+        );
+        // A start of a name that is unique names the project; an ambiguous one stays text.
+        assert_eq!(parse_quick("x #key", &projects, today).project_id, Some(1));
+        let amb = parse_quick("fix #mad now", &projects, today);
+        assert_eq!((amb.project_id, amb.text.as_str()), (None, "fix now #mad"));
+        // An unclear #word does not hide the date before it.
+        let hidden = parse_quick("call tax fri #mad AD-77", &projects, today);
+        assert_eq!(
+            (hidden.due, hidden.text.as_str()),
+            (NaiveDate::from_ymd_opt(2026, 11, 27), "call tax #mad AD-77")
+        );
+        assert_eq!(
+            parse_quick("fix #acme-d", &projects, today).project_id,
+            Some(3)
+        );
+        // Nothing special: the words are the todo.
+        let plain = parse_quick("think about pricing", &projects, today);
+        assert_eq!(
+            (
+                plain.text.as_str(),
+                plain.due,
+                plain.project_id,
+                plain.owner
+            ),
+            ("think about pricing", None, None, None)
+        );
+        // Only the first @person counts.
+        assert_eq!(
+            parse_quick("ask @mara and @ronan", &projects, today).text,
+            "ask and @ronan"
+        );
+    }
+
+    #[test]
+    fn chip_counts_skip_duplicates_and_old_done_work() {
+        let c = db();
+        let a = add(&c, &new("One thing to do today"), 1).unwrap().id;
+        add(&c, &new("Another entirely different thing"), 2).unwrap();
+        let d = add(&c, &new("Finished long ago"), 3).unwrap().id;
+        set_status(&c, d, "done", 100).unwrap();
+        let e = add(&c, &new("Finished lately"), 4).unwrap().id;
+        let now = 100 + 40 * 86_400;
+        set_status(&c, e, "done", now - 86_400).unwrap();
+        set_status(&c, a, "waiting", now).unwrap();
+        assert_eq!(counts(&c, now).unwrap(), (1, 1, 1, 0));
     }
 
     #[test]

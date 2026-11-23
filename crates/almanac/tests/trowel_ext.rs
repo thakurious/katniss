@@ -380,8 +380,12 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         })
     });
     assert!(
-        add_row["subtitle"].as_str().unwrap().contains("due "),
-        "{add_row}"
+        add_row["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["tone"] == "accent"),
+        "the date it understood is a capsule: {add_row}"
     );
     trowel.push_event(json!({"event": "ext_action", "row_id": add_row["id"], "action_id": "add", "view_session": 9}));
     let todo_id = wait_for("the todo", 10, || {
@@ -393,6 +397,37 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         )
         .ok()
     });
+    let toast = trowel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "ext_toast" && v["action"]["id"] == "undo"
+        })
+        .expect("an Undo toast");
+    assert_eq!(toast["action"]["keys"], "ctrl+z");
+    let cleared = wait_for("the field to clear", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "ext_view_rows" && v["clear_query"] == true)
+    });
+    assert_eq!(cleared["view_session"], 9);
+    // Undo takes the todo back (and Trowel's button sends ext_action with row_id "toast").
+    trowel.push_event(json!({"event": "ext_action", "row_id": "toast", "action_id": "undo"}));
+    wait_for("the add to be undone", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let s: String = c
+            .query_row("SELECT status FROM todos WHERE id=?1", [todo_id], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        (s == "dropped").then_some(())
+    });
+    // Back on the list for the rest (the tick below).
+    let c0 = rusqlite::Connection::open(root.db()).unwrap();
+    c0.execute(
+        "UPDATE todos SET status='open', updated_at=updated_at+1 WHERE id=?1",
+        [todo_id],
+    )
+    .unwrap();
     // It is in the vault's Todos.md within seconds, and ticking it there reaches the database.
     let todos_md = root.0.join("vault/Almanac/Todos.md");
     wait_for("Todos.md", 10, || {

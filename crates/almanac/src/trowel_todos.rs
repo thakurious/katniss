@@ -24,18 +24,25 @@ pub fn due_label(due: &str, today: &str) -> String {
     }
 }
 
-fn accessory(t: &Value, today: &str) -> Value {
-    let status = t["status"].as_str().unwrap_or("open");
-    if status == "done" {
-        return json!({"text": "Done", "tone": "ok"});
+/// The capsules on a row, left to right: the Jira alias (blue), then the due date (warn when it has passed,
+/// accent when it is today, muted otherwise; "Done" in ok once finished).
+fn accessories(t: &Value, today: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let Some(j) = t["jira"].as_str() {
+        out.push(json!({"text": j, "tone": "blue"}));
     }
-    match t["due"].as_str() {
-        Some(due) => {
-            let overdue = day(due).zip(day(today)).is_some_and(|(d, t)| d < t);
-            json!({"text": due_label(due, today), "tone": if overdue { "warn" } else { "muted" }})
-        }
-        None => Value::Null,
+    if t["status"] == "done" {
+        out.push(json!({"text": "Done", "tone": "ok"}));
+    } else if let Some(due) = t["due"].as_str() {
+        let (d, t0) = (day(due), day(today));
+        let tone = match (d, t0) {
+            (Some(d), Some(t)) if d < t => "warn",
+            (Some(d), Some(t)) if d == t => "accent",
+            _ => "muted",
+        };
+        out.push(json!({"text": due_label(due, today), "tone": tone}));
     }
+    out
 }
 
 fn subtitle(t: &Value) -> String {
@@ -54,9 +61,6 @@ fn subtitle(t: &Value) -> String {
         };
         s.push(format!("{w} {}", t["owner"].as_str().unwrap_or("")));
     }
-    if let Some(j) = t["jira"].as_str() {
-        s.push(j.to_string());
-    }
     let also: Vec<&str> = t["also_in"]
         .as_array()
         .into_iter()
@@ -64,7 +68,7 @@ fn subtitle(t: &Value) -> String {
         .filter_map(Value::as_str)
         .collect();
     if !also.is_empty() {
-        s.push(format!("also mentioned in {}", also.join(", ")));
+        s.push(format!("also in {}", also.join(", ")));
     }
     s.join(" · ")
 }
@@ -95,12 +99,16 @@ fn actions(t: &Value) -> Vec<Value> {
                 );
             }
             a.push(json!({"id": "edit", "label": "Edit", "keys": "ctrl+e"}));
-            a.push(json!({"id": "snooze-tomorrow", "label": "Snooze to tomorrow"}));
-            a.push(json!({"id": "snooze-week", "label": "Snooze to next week"}));
+            a.push(
+                json!({"id": "snooze-tomorrow", "label": "Snooze to tomorrow", "keys": "ctrl+1"}),
+            );
+            a.push(json!({"id": "snooze-week", "label": "Snooze to next week", "keys": "ctrl+2"}));
             if status == "waiting" {
-                a.push(json!({"id": "reopen", "label": "Back to open"}));
+                a.push(json!({"id": "reopen", "label": "Back to open", "keys": "ctrl+3"}));
             } else {
-                a.push(json!({"id": "waiting", "label": "Waiting on someone else"}));
+                a.push(
+                    json!({"id": "waiting", "label": "Waiting on someone else", "keys": "ctrl+3"}),
+                );
             }
             a.push(json!({"id": "copy", "label": "Copy the text"}));
             a.push(json!({"id": "drop", "label": "Drop it", "keys": "ctrl+delete"}));
@@ -115,13 +123,13 @@ pub fn todo_row(t: &Value, today: &str, group: &str) -> Value {
         "id": format!("t|{}", t["todo"]),
         "title": t["text"].as_str().unwrap_or(""),
         "subtitle": subtitle(t),
-        "icon": if t["status"] == "done" { "doc" } else { "pin" },
+        "icon": if t["status"] == "done" { "checkcircle" } else { "circle" },
         "group": group,
+        "accessories": accessories(t, today),
         "actions": actions(t),
     });
-    let acc = accessory(t, today);
-    if !acc.is_null() {
-        r["accessory"] = acc;
+    if group == "Overdue" {
+        r["group_tone"] = json!("warn");
     }
     r
 }
@@ -136,23 +144,49 @@ pub fn group_for(t: &Value, chip: &str) -> String {
     }
 }
 
-/// `+ send invoice fri` typed in the field: a row that adds it, showing the date it understood.
-pub fn add_row(text: &str, due: Option<NaiveDate>, today: &str) -> Value {
-    let (words, parsed) = (text.trim().to_string(), due);
-    let sub = match parsed {
-        Some(d) => format!(
-            "↵ adds it · due {}",
-            due_label(&d.format("%Y-%m-%d").to_string(), today)
-        ),
-        None => "↵ adds it · no date".to_string(),
-    };
-    json!({"id": format!("add|{text}"), "title": words, "subtitle": sub, "icon": "pin", "group": "Add",
+/// `+ send invoice fri #ledger @ronan` typed in the field: a row that adds it, with capsules for what was understood
+/// (`q` is the daemon's `todo_parse` answer).
+pub fn add_row(typed: &str, q: &Value, today: &str) -> Value {
+    let mut chips = Vec::new();
+    if let Some(j) = q["jira"].as_str() {
+        chips.push(json!({"text": j, "tone": "blue"}));
+    }
+    if let Some(p) = q["project"].as_str() {
+        chips.push(json!({"text": p, "tone": "muted"}));
+    }
+    if let Some(o) = q["owner"].as_str() {
+        chips.push(json!({"text": format!("for {o}"), "tone": "ok"}));
+    }
+    if let Some(d) = q["due"].as_str() {
+        chips.push(json!({"text": due_label(d, today), "tone": "accent"}));
+    }
+    let words = q["text"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .unwrap_or(typed);
+    json!({"id": format!("add|{typed}"), "title": words, "subtitle": "↵ adds it and clears the field for the next one",
+           "icon": "circle", "group": "", "accessories": chips,
            "actions": [{"id": "add", "label": "Add todo", "keys": "enter"}]})
+}
+
+/// The preview of an add row: what was understood, in the same block a todo's own preview uses.
+pub fn add_preview(typed: &str, q: &Value, today: &str) -> Value {
+    let mut props = vec![
+        json!({"label": "Due", "value": q["due"].as_str().map_or("No date".to_string(), |d| due_label(d, today)),
+                                "tone": if q["due"].is_null() { "muted" } else { "accent" }}),
+    ];
+    props.push(json!({"label": "Project", "value": q["project"].as_str().unwrap_or("None")}));
+    props.push(json!({"label": "Whose", "value": q["owner"].as_str().map_or("Mine".to_string(), |o| format!("{o}, waiting on them"))}));
+    if let Some(j) = q["jira"].as_str() {
+        props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
+    }
+    json!({"type": "markdown", "title": q["text"].as_str().filter(|t| !t.is_empty()).unwrap_or(typed), "properties": props,
+           "markdown": "Press **↵** to add it. Say it the way you would: a date at the end (`fri`, `tomorrow`, `+3d`, `next week`, `12 dec`), `#project`, `@person` (a todo you wait on), a ticket like `AD-77` (kept as an alias, never the name)."})
 }
 
 pub fn new_row() -> Value {
     json!({"id": "new", "title": "New todo", "subtitle": "Fill the form on the right, or type + and the todo here",
-           "icon": "pin", "group": "Add", "actions": [{"id": "form", "label": "New todo", "keys": "enter"}]})
+           "icon": "pin", "group": "", "actions": [{"id": "form", "label": "New todo", "keys": "enter"}]})
 }
 
 /// The form for a new todo (`todo` = `None`) or an existing one; `projects` are `(id, name)`.
@@ -178,37 +212,47 @@ pub fn todo_form(todo: Option<&Value>, projects: &[(i64, String)]) -> Value {
     ], "submit": {"id": "save", "label": if todo.is_some() { "Save" } else { "Add todo" }, "keys": "ctrl+enter"}})
 }
 
-/// The preview of a todo row: its words, then where it stands and where it came from.
-pub fn todo_markdown(t: &Value, today: &str) -> String {
-    let mut s = format!("## {}\n\n", t["text"].as_str().unwrap_or(""));
-    let mut facts: Vec<String> = Vec::new();
-    facts.push(
-        match t["status"].as_str().unwrap_or("open") {
-            "done" => "Done",
-            "waiting" => "Waiting on someone",
-            "suggested" => "Suggested: not on your list yet",
-            _ => "Open",
+/// The preview of a todo row: its words as the title, a properties block (status, due, project, owner, Jira alias,
+/// where it came from), then its notes.
+pub fn todo_preview(t: &Value, today: &str) -> Value {
+    let status = t["status"].as_str().unwrap_or("open");
+    let mut props = vec![json!({"label": "Status", "value": match status {
+        "done" => "Done", "waiting" => "Waiting on someone", "suggested" => "Suggested", _ => "Open"},
+        "tone": if status == "done" { "ok" } else { "muted" }})];
+    if let Some(due) = t["due"].as_str() {
+        let parsed = day(due);
+        let overdue = parsed.zip(day(today)).is_some_and(|(a, b)| a < b) && status != "done";
+        let tone = if overdue {
+            "warn"
+        } else if due == today {
+            "accent"
+        } else {
+            "muted"
+        };
+        let label = due_label(due, today);
+        let mut p = json!({"label": "Due", "value": label, "tone": tone});
+        // The full date beside a relative word ("Today · Mon 23 Nov").
+        if let Some(full) = parsed
+            .map(|x| x.format("%a %-d %b").to_string())
+            .filter(|f| *f != label)
+        {
+            p["note"] = json!(full);
         }
-        .to_string(),
-    );
-    if let Some(d) = t["due"].as_str() {
-        facts.push(format!("due {}", due_label(d, today)));
+        props.push(p);
     }
     if let Some(p) = t["project"].as_str() {
-        facts.push(p.to_string());
+        props.push(json!({"label": "Project", "value": p}));
     }
-    if t["owner"].as_str().is_some_and(|o| o != "me") {
-        facts.push(format!("for {}", t["owner"].as_str().unwrap_or("")));
-    }
-    s.push_str(&facts.join(" · "));
-    s.push_str("\n\n");
-    if let Some(l) = t["source_label"].as_str() {
-        s.push_str(&format!("Came from: {l}\n\n"));
-    }
+    props.push(json!({"label": "Owner", "value": match t["owner"].as_str() { Some(o) if o != "me" => o, _ => "You" }}));
     if let Some(j) = t["jira"].as_str() {
-        s.push_str(&format!(
-            "Jira: **{j}** (an alias: search finds the todo by it)\n\n"
-        ));
+        props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
+    }
+    if let Some(l) = t["source_label"].as_str() {
+        props.push(json!({"label": "From", "value": l}));
+    }
+    let mut body = String::new();
+    if let Some(n) = t["notes"].as_str() {
+        body.push_str(n);
     }
     let also: Vec<&str> = t["also_in"]
         .as_array()
@@ -217,12 +261,12 @@ pub fn todo_markdown(t: &Value, today: &str) -> String {
         .filter_map(Value::as_str)
         .collect();
     if !also.is_empty() {
-        s.push_str(&format!("Also mentioned in: {}\n\n", also.join(", ")));
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str(&format!("Also mentioned in {}.", also.join(", ")));
     }
-    if let Some(n) = t["notes"].as_str() {
-        s.push_str(&format!("{n}\n"));
-    }
-    s.trim_end().to_string()
+    json!({"type": "markdown", "title": t["text"].as_str().unwrap_or(""), "properties": props, "markdown": body})
 }
 
 #[cfg(test)]
@@ -248,26 +292,48 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_where_the_todo_came_from_and_marks_overdue_in_warn() {
+    fn a_row_has_a_ring_two_capsules_and_says_where_it_came_from() {
         let r = todo_row(&todo(json!({"due": "2026-11-20"})), "2026-11-23", "Overdue");
         assert_eq!(r["id"], "t|4");
-        assert_eq!(r["subtitle"], "ledger · from Weekly sync · AD-2404");
+        assert_eq!(r["icon"], "circle");
+        assert_eq!(r["subtitle"], "ledger · from Weekly sync");
         assert_eq!(
-            r["accessory"],
-            json!({"text": "Fri 20 Nov", "tone": "warn"})
+            r["accessories"],
+            json!([{"text": "AD-2404", "tone": "blue"}, {"text": "Fri 20 Nov", "tone": "warn"}])
         );
+        assert_eq!(r["group_tone"], "warn");
         assert_eq!(
             r["actions"][0],
             json!({"id": "done", "label": "Mark done", "keys": "enter"})
         );
+        let today = todo_row(
+            &todo(json!({"due": "2026-11-23", "jira": null})),
+            "2026-11-23",
+            "Today",
+        );
+        assert_eq!(
+            today["accessories"],
+            json!([{"text": "Today", "tone": "accent"}])
+        );
+        assert!(today.get("group_tone").is_none());
         let later = todo_row(&todo(json!({})), "2026-11-23", "This week");
-        assert_eq!(later["accessory"]["tone"], "muted");
-        let nodate = todo_row(&todo(json!({"due": null})), "2026-11-23", "No date");
-        assert!(nodate.get("accessory").is_none());
+        assert_eq!(later["accessories"][1]["tone"], "muted");
+        let nodate = todo_row(
+            &todo(json!({"due": null, "jira": null})),
+            "2026-11-23",
+            "No date",
+        );
+        assert_eq!(nodate["accessories"], json!([]));
+        let done = todo_row(&todo(json!({"status": "done"})), "2026-11-23", "Done");
+        assert_eq!(done["icon"], "checkcircle");
+        assert_eq!(
+            done["accessories"][1],
+            json!({"text": "Done", "tone": "ok"})
+        );
     }
 
     #[test]
-    fn each_status_offers_its_own_enter_action() {
+    fn each_status_offers_its_own_enter_action_and_the_number_keys_are_the_snoozes() {
         let first = |s: &str| {
             todo_row(&todo(json!({"status": s})), "2026-11-23", "g")["actions"][0]["id"].clone()
         };
@@ -275,6 +341,20 @@ mod tests {
         assert_eq!(first("waiting"), "done");
         assert_eq!(first("done"), "reopen");
         assert_eq!(first("suggested"), "accept");
+        let keys: Vec<(String, String)> = todo_row(&todo(json!({})), "2026-11-23", "g")["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| {
+                Some((
+                    a["id"].as_str()?.to_string(),
+                    a["keys"].as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        assert!(keys.contains(&("snooze-tomorrow".into(), "ctrl+1".into())));
+        assert!(keys.contains(&("snooze-week".into(), "ctrl+2".into())));
+        assert!(keys.contains(&("waiting".into(), "ctrl+3".into())));
         let waiting = todo_row(
             &todo(json!({"status": "waiting", "owner": "Ronan"})),
             "2026-11-23",
@@ -302,7 +382,7 @@ mod tests {
         assert!(r["subtitle"]
             .as_str()
             .unwrap()
-            .ends_with("also mentioned in Weekly sync, the session “Fix”"));
+            .ends_with("also in Weekly sync, the session “Fix”"));
     }
 
     #[test]
@@ -323,15 +403,38 @@ mod tests {
     }
 
     #[test]
-    fn the_add_row_shows_the_date_it_understood() {
-        let d = NaiveDate::from_ymd_opt(2026, 11, 27);
-        assert_eq!(
-            add_row("send invoice", d, "2026-11-23")["subtitle"],
-            "↵ adds it · due Fri 27 Nov"
+    fn the_add_row_shows_every_word_it_understood_as_a_capsule() {
+        let q = json!({"text": "call the accountant AD-77", "due": "2026-11-27", "project": "ledger", "owner": "Ronan", "jira": "AD-77"});
+        let r = add_row(
+            "call the accountant fri #ledger @ronan AD-77",
+            &q,
+            "2026-11-23",
         );
+        assert_eq!(r["title"], "call the accountant AD-77");
         assert_eq!(
-            add_row("think", None, "2026-11-23")["subtitle"],
-            "↵ adds it · no date"
+            r["accessories"],
+            json!([{"text": "AD-77", "tone": "blue"}, {"text": "ledger", "tone": "muted"}, {"text": "for Ronan", "tone": "ok"}, {"text": "Fri 27 Nov", "tone": "accent"}])
+        );
+        let p = add_preview("x", &q, "2026-11-23");
+        assert_eq!(p["title"], "call the accountant AD-77");
+        assert!(p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["label"] == "Whose" && x["value"] == "Ronan, waiting on them"));
+        let plain = add_row(
+            "think",
+            &json!({"text": "think", "due": null}),
+            "2026-11-23",
+        );
+        assert_eq!(plain["accessories"], json!([]));
+        assert!(
+            add_preview(
+                "think",
+                &json!({"text": "think", "due": null}),
+                "2026-11-23"
+            )["properties"][0]["value"]
+                == "No date"
         );
     }
 
@@ -351,7 +454,6 @@ mod tests {
         let blank = todo_form(None, &[]);
         assert_eq!(blank["fields"][0]["value"], "");
         assert_eq!(blank["submit"]["label"], "Add todo");
-        // "me" is the default owner, so the field stays empty.
         assert_eq!(
             fields.iter().find(|x| x["id"] == "owner").unwrap()["value"],
             ""
@@ -359,14 +461,45 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_names_the_jira_key_as_an_alias() {
-        let m = todo_markdown(&todo(json!({"notes": "ask finance first"})), "2026-11-23");
-        assert!(
-            m.starts_with("## Send invoice to Ronan\n\nOpen · due Fri 27 Nov · ledger"),
-            "{m}"
+    fn the_preview_is_a_title_and_a_properties_block_with_jira_as_an_alias() {
+        let p = todo_preview(
+            &todo(json!({"notes": "ask finance first", "also_in": ["Weekly sync"]})),
+            "2026-11-23",
         );
-        assert!(m.contains("Came from: from Weekly sync"));
-        assert!(m.contains("Jira: **AD-2404** (an alias"));
-        assert!(m.ends_with("ask finance first"));
+        assert_eq!(p["type"], "markdown");
+        assert_eq!(p["title"], "Send invoice to Ronan");
+        let props: Vec<(String, String)> = p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                (
+                    x["label"].as_str().unwrap().to_string(),
+                    x["value"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(props[0], ("Status".into(), "Open".into()));
+        assert!(props.contains(&("Due".into(), "Fri 27 Nov".into())));
+        assert!(props.contains(&("Jira".into(), "AD-2404".into())));
+        let jira = p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["label"] == "Jira")
+            .unwrap();
+        assert_eq!(
+            (jira["tone"].as_str(), jira["note"].as_str()),
+            (Some("blue"), Some("alias"))
+        );
+        assert_eq!(
+            p["markdown"],
+            "ask finance first\n\nAlso mentioned in Weekly sync."
+        );
+        // Today and overdue say so in their capsule's tone.
+        let today = todo_preview(&todo(json!({"due": "2026-11-23"})), "2026-11-23");
+        assert_eq!(today["properties"][1]["tone"], "accent");
+        let late = todo_preview(&todo(json!({"due": "2026-11-20"})), "2026-11-23");
+        assert_eq!(late["properties"][1]["tone"], "warn");
     }
 }

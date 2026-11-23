@@ -241,7 +241,29 @@ pub fn inbox_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let items = s
         .query_map([state], |r| {
             let actions: Option<String> = r.get(4)?;
+            let kind: Option<String> = r.get(1)?;
+            let body: Option<String> = r.get(3)?;
+            // A question about a session names the session, not just the feature it might belong to.
+            let session_title: Option<String> = if kind.as_deref() == Some("feature_guess") {
+                let sid = body
+                    .as_deref()
+                    .and_then(|b| serde_json::from_str::<Value>(b).ok())
+                    .and_then(|b| b["session"].as_str().map(str::to_string))
+                    .or_else(|| body.clone());
+                sid.and_then(|sid| {
+                    conn.query_row(
+                        "SELECT COALESCE(json_extract(summary, '$.title'), title) FROM sessions WHERE id = ?1",
+                        [sid],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .ok()
+                    .flatten()
+                })
+            } else {
+                None
+            };
             Ok(json!({
+                "session_title": session_title,
                 "id": r.get::<_, i64>(0)?, "kind": r.get::<_, Option<String>>(1)?,
                 "title": r.get::<_, Option<String>>(2)?, "body": r.get::<_, Option<String>>(3)?,
                 "actions": actions.and_then(|a| serde_json::from_str::<Value>(&a).ok()).unwrap_or(json!([])),
@@ -353,7 +375,9 @@ pub fn todo_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     };
     let list = T::list(&conn, &f).map_err(todo_err)?;
     let items: Vec<Value> = list.iter().map(|t| todo_json(&conn, d, t)).collect();
-    Ok(json!({"todos": items, "today": d.clock.day_key(now())}))
+    let (open, waiting, done, suggested) = T::counts(&conn, now()).map_err(todo_err)?;
+    Ok(json!({"todos": items, "today": d.clock.day_key(now()),
+              "counts": {"open": open, "waiting": waiting, "done": done, "suggested": suggested}}))
 }
 
 pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
@@ -362,13 +386,55 @@ pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"todo": todo_json(&conn, d, &t)}))
 }
 
-/// `todo_add {text, due?, project?, owner?, jira?, notes?, parse_date?}`. With `parse_date`, a trailing date
+fn project_names(conn: &Connection) -> Vec<(i64, String)> {
+    almanac_core::store::list_projects(conn)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.excluded)
+        .map(|p| (p.id, p.name))
+        .collect()
+}
+
+/// `todo_parse {text}`: what a line of quick-add words means (project `#x`, person `@x`, a trailing date, a
+/// ticket key), for Trowel to show before ↵.
+pub fn todo_parse(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let text = p.get("text").and_then(Value::as_str).unwrap_or("");
+    let conn = d.db();
+    let q = almanac_core::todos::parse_quick(text, &project_names(&conn), d.clock.day_of(now()));
+    Ok(
+        json!({"text": q.text, "due": q.due.map(|d| d.format("%Y-%m-%d").to_string()),
+              "project_id": q.project_id, "project": q.project, "owner": q.owner, "jira": q.jira}),
+    )
+}
+
+/// `todo_add {text, due?, project?, owner?, jira?, notes?, parse_date?, quick?}`. With `parse_date`, a trailing date
 /// word in the text ("send invoice fri") becomes the due date.
 pub fn todo_add(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     use almanac_core::todos as T;
     let text = str_of(p, "text").ok_or_else(|| bad("\"text\" is required"))?;
     let conn = d.db();
     let today = d.clock.day_of(now());
+    if p.get("quick").and_then(Value::as_bool).unwrap_or(false) {
+        // Words as typed in Trowel: `#project`, `@person`, a trailing date, a ticket key.
+        let q = T::parse_quick(text, &project_names(&conn), today);
+        let new = T::NewTodo {
+            text: q.text,
+            owner: q.owner.clone(),
+            due: q.due.map(|d| d.format("%Y-%m-%d").to_string()),
+            project_id: q.project_id,
+            jira: q.jira,
+            ..T::NewTodo::default()
+        };
+        let added = T::add(&conn, &new, now()).map_err(todo_err)?;
+        // Someone else's todo is one you are waiting on.
+        if added.created && q.owner.is_some() {
+            T::set_status(&conn, added.id, "waiting", now()).map_err(todo_err)?;
+        }
+        let t = T::get(&conn, added.id).map_err(todo_err)?;
+        return Ok(
+            json!({"todo": todo_json(&conn, d, &t), "created": added.created, "duplicate_of": added.duplicate_of}),
+        );
+    }
     let (text, parsed) = if p
         .get("parse_date")
         .and_then(Value::as_bool)
@@ -789,6 +855,41 @@ mod tests {
                 .0,
             Code::NotFound
         );
+    }
+
+    #[test]
+    fn quick_add_files_the_project_the_person_the_date_and_the_ticket() {
+        let d = daemon("quick");
+        let r = todo_add(
+            &d,
+            &params_of(
+                json!({"text": "call accountant fri #ledger @ronan AD-77", "quick": true}),
+            ),
+        )
+        .unwrap();
+        let t = &r["todo"];
+        assert_eq!(t["text"], "call accountant AD-77");
+        assert_eq!(
+            (
+                t["project"].as_str(),
+                t["owner"].as_str(),
+                t["status"].as_str(),
+                t["jira"].as_str()
+            ),
+            (
+                Some("ledger"),
+                Some("Ronan"),
+                Some("waiting"),
+                Some("AD-77")
+            )
+        );
+        assert!(t["due"].as_str().is_some());
+        let seen = todo_parse(&d, &params_of(json!({"text": "x #key tomorrow"}))).unwrap();
+        assert_eq!(seen["project"], "ledger");
+        assert!(seen["due"].as_str().is_some());
+        let listed = todo_list(&d, &params_of(json!({"status": "waiting"}))).unwrap();
+        assert_eq!(listed["counts"]["waiting"], 1);
+        assert_eq!(listed["counts"]["open"], 0);
     }
 
     #[test]
