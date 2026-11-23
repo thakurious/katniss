@@ -102,6 +102,7 @@ name = "almanac-vault"
 version = "0.0.1"
 dependencies = [
  "almanac-core",
+ "almanac-llm",
  "chrono",
  "chrono-tz",
  "rusqlite",
