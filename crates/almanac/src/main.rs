@@ -4,6 +4,9 @@
 mod backfill;
 mod client;
 mod doctor;
+mod features;
+mod search;
+mod usage;
 
 use std::process::ExitCode;
 
@@ -47,6 +50,43 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProjectsCmd,
     },
+    /// The pieces of work Almanac has grouped (a branch or ticket: its sessions, commits and PRs).
+    Features {
+        /// Only this project (id, key or name).
+        #[arg(long)]
+        project: Option<String>,
+        /// active, merged, stale or abandoned; repeatable.
+        #[arg(long = "status")]
+        status: Vec<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// Keyword search over sessions, commits and PRs.
+    Search {
+        /// Words to find; all of them must match (as prefixes), else any.
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Only this project (id, key or name).
+        #[arg(long)]
+        project: Option<String>,
+        /// Only from this day on: YYYY-MM-DD or 7d.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only before this day: YYYY-MM-DD or 7d.
+        #[arg(long)]
+        until: Option<String>,
+        /// session, commit or pr; repeatable.
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Claude subscription use, where a call would go, and what Almanac has sent.
+    Usage {
+        /// Look back this many days.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
         /// How many days back (default: `backfill.days` from config.toml).
@@ -55,6 +95,12 @@ enum Cmd {
         /// Count and estimate only: no import, no `claude -p` calls.
         #[arg(long)]
         dry_run: bool,
+        /// Don't ask for confirmation (you have approved the call count shown by `--dry-run`).
+        #[arg(long)]
+        yes: bool,
+        /// Show which collectors still have a backfill to finish.
+        #[arg(long, conflicts_with_all = ["dry_run", "yes"])]
+        status: bool,
     },
 }
 
@@ -203,7 +249,39 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 }
             }
         }
-        Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),
+        Cmd::Search {
+            query,
+            project,
+            since,
+            until,
+            kinds,
+            limit,
+        } => {
+            return search::run(
+                cli,
+                paths,
+                search::Args {
+                    query: query.join(" "),
+                    project: project.clone(),
+                    since: since.clone(),
+                    until: until.clone(),
+                    kinds: kinds.clone(),
+                    limit: *limit,
+                },
+            )
+        }
+        Cmd::Features {
+            project,
+            status,
+            limit,
+        } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
+        Cmd::Usage { days } => return usage::run(cli, paths, *days),
+        Cmd::Backfill {
+            days,
+            dry_run,
+            yes,
+            status,
+        } => return backfill::run(cli, paths, *days, *dry_run, *yes, *status),
         Cmd::Jobs { cmd } => {
             let mut c = client::Client::connect(&paths.socket())?;
             match cmd {

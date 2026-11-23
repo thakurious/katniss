@@ -85,8 +85,13 @@ pub fn projects_dirs(ctx: &Ctx<'_>) -> Vec<(String, PathBuf)> {
                     }
                 }
             }
-            if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-                candidates.push(PathBuf::from(d));
+            // Only a directory inside this home counts: a test's temporary home must not pick up the
+            // account of the Claude Code session that runs it.
+            if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .filter(|d| d.starts_with(&ctx.paths.home))
+            {
+                candidates.push(d);
             }
         }
     }

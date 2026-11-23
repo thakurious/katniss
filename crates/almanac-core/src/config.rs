@@ -152,6 +152,9 @@ impl Default for Sources {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Llm {
+    /// Master switch for A3's background LLM work (session summaries). Off until the human has seen the
+    /// call count and said yes (CLAUDE.md): turning it on starts spending the subscription.
+    pub enabled: bool,
     /// Which subscription account `claude -p` runs as (D17).
     pub claude_config_dir: String,
     /// Bulk jobs wait above this utilization (§1.7).
@@ -165,6 +168,7 @@ pub struct Llm {
 impl Default for Llm {
     fn default() -> Self {
         Self {
+            enabled: false,
             claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal".into(),
             bulk_max_utilization: 0.60,
             fallback_at_utilization: 0.90,
@@ -475,6 +479,7 @@ mod tests {
         assert_eq!(c.general.day_starts_at, "04:00");
         assert_eq!(c.backfill.days, 120);
         assert_eq!(c.llm.models.bulk, "haiku");
+        assert!(!c.llm.enabled, "no LLM calls until the human turns them on");
         assert!(c
             .llm
             .claude_config_dir

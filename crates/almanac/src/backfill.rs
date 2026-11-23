@@ -1,7 +1,7 @@
-//! `almanac backfill [--days N] [--dry-run]` (PLAN A2.8). The dry run counts what is in the sources
-//! (read-only, no network, no `claude -p`) and estimates how many Claude calls importing it would
-//! take. The real import queues summary jobs, which arrive with A3; until then it refuses, says so,
-//! and shows the same estimate, since the call count is what the human approves first.
+//! `almanac backfill [--days N] [--dry-run | --yes | --status]` (PLAN A2.8). The dry run counts what is
+//! in the sources (read-only, no network, no `claude -p`) and estimates how many Claude calls importing
+//! it would take. The real run shows the same estimate, asks, then tells almanacd to widen the window of
+//! every collector (`backfill_start`); the summaries and grouping that follow are the ordinary A3 jobs.
 
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -18,7 +18,30 @@ pub fn run(
     paths: &Paths,
     days: Option<u32>,
     dry_run: bool,
+    yes: bool,
+    status: bool,
 ) -> anyhow::Result<ExitCode> {
+    if status {
+        let mut c = crate::client::Client::connect(&paths.socket())?;
+        let v = c.call("backfill_status", json!({}))?;
+        crate::print(cli.json, &v, || {
+            let list = v["pending"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                "No backfill is pending.\n".to_string()
+            } else {
+                let mut t = String::from("Collectors still importing history:\n");
+                for p in list {
+                    t.push_str(&format!(
+                        "  {:<12} {} days\n",
+                        p["source"].as_str().unwrap_or("?"),
+                        p["days"]
+                    ));
+                }
+                t
+            }
+        });
+        return Ok(ExitCode::SUCCESS);
+    }
     let config = Config::load(&paths.config_file())?;
     let tz = config.timezone().map_err(anyhow::Error::msg)?;
     let clock = DayClock::new(tz, config.day_starts_at());
@@ -53,22 +76,41 @@ pub fn run(
     };
     let e = estimate(&ctx, days).map_err(anyhow::Error::msg)?;
     let v = json!({"dry_run": dry_run, "estimate": to_json(&e)});
-    crate::print(cli.json, &v, || {
-        let mut t = text(&e);
-        if !dry_run {
-            t.push_str(
-                "\nNothing was imported. The summaries that turn this history into notes arrive with A3, and the\n\
-                 real backfill needs your yes with the call count above. almanacd already collects the last 7 days\n\
-                 of everything continuously.\n",
-            );
+    if dry_run {
+        crate::print(cli.json, &v, || text(&e));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !cli.json {
+        print!("{}", text(&e));
+    }
+    if !yes {
+        anyhow::ensure!(
+            std::io::IsTerminal::is_terminal(&std::io::stdin()),
+            "not a terminal: pass --yes once you have approved the call count above"
+        );
+        print!(
+            "\nImport {days} days now? About {} Haiku calls on your Claude subscription. [y/N] ",
+            e.calls
+        );
+        std::io::Write::flush(&mut std::io::stdout())?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            println!("Nothing was imported.");
+            return Ok(ExitCode::FAILURE);
         }
-        t
+    }
+    let mut c = crate::client::Client::connect(&paths.socket())?;
+    let started = c.call("backfill_start", json!({"days": days}))?;
+    crate::print(cli.json, &started, || {
+        format!(
+            "Importing {days} days: {} collectors were told to look further back and will run now.\n\
+             Summaries and feature grouping follow on their own, paced by the usage guard.\n\
+             Watch it with `almanac backfill --status`, `almanac usage` and `almanac jobs list`.\n",
+            started["sources"].as_array().map_or(0, Vec::len)
+        )
     });
-    Ok(if dry_run {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(ExitCode::SUCCESS)
 }
 
 fn to_json(e: &Estimate) -> Value {
@@ -77,7 +119,7 @@ fn to_json(e: &Estimate) -> Value {
         "sessions": e.sessions.iter().map(|(n, c)| json!({"source": n, "count": c})).collect::<Vec<_>>(),
         "session_total": e.session_total, "screenshots": e.screenshots,
         "history_prompts": e.history_prompts, "claude_oldest": e.claude_oldest,
-        "calls": {"haiku": e.calls, "session_summaries": e.session_calls, "commit_groups": e.commit_calls,
+        "calls": {"haiku": e.calls, "session_summaries": e.session_calls, "feature_grouping": e.group_calls,
                   "sonnet_daybooks_if_written": e.active_days},
         "active_days": e.active_days,
         "estimated_minutes": {"haiku": e.haiku_minutes, "sonnet_daybooks": e.sonnet_minutes},
@@ -110,14 +152,13 @@ pub fn text(e: &Estimate) -> String {
         out.push_str(&format!("  Claude prompts  {:>6}   in history.jsonl\n", n));
     }
     out.push_str(&format!(
-        "\nEstimated `claude -p` calls: {} (Haiku, batched)\n    {} session summaries ({} sessions, up to {} per call)\n    {} commit/PR groups ({} items, {} per call)\n",
+        "\nEstimated `claude -p` calls: up to {} (Haiku, batched)\n    {} session summaries ({} sessions in the sources, {} stored already, up to {} per call)\n    {} feature-grouping calls at most (commits and PRs are grouped without a model)\n",
         e.calls,
         e.session_calls,
         e.session_total,
+        e.stored_sessions,
         almanac_collect::backfill::SESSIONS_PER_CALL,
-        e.commit_calls,
-        e.commits + e.prs,
-        almanac_collect::backfill::COMMITS_PER_CALL,
+        e.group_calls,
     ));
     out.push_str(&format!(
         "  + up to {} Sonnet calls if Daybooks are written for the {} active days (A4)\n",

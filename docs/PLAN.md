@@ -62,7 +62,8 @@ Two repos, one direction of dependency:
 | 12 | Almanac | A8 MCP + agent hooks | Memory inside every agent; agent inbox |
 | 13 | Almanac | A9 proactive | Morning brief, pre-meeting brief, meeting auto-detect, time tracking, failed-command help |
 | 14 | Almanac | A10 voice | Push-to-talk commands |
-| 15 | Almanac | A11 more sources + hardening | Jira, Slack, 7-day soak, packaging |
+| 15 | Almanac | A11 hardening | 7-day soak, packaging |
+| 16 | Almanac | A12 connectors (D19) | Jira, Slack, Gmail: tasks in, managed and written back from Trowel |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/digup-linux/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -505,6 +506,7 @@ terminal_hook = true
 my_emails = []                    # extra author e-mails that are yours; every repo's/global user.email and GitHub's are added
 
 [llm]
+enabled = false                         # master switch for background LLM work; the human turns it on (A3)
 claude_config_dir = "~/.local/state/omarchy/agents/accounts/claude/personal"   # which subscription account (D17)
 bulk_max_utilization = 0.60
 fallback_at_utilization = 0.90
@@ -874,6 +876,40 @@ Golden tests: 10 recorded sessions → summaries validated against schema (fake 
 on a fixture month of this user's real activity (redacted) — a human labels the expected grouping for
 20 items; ≥ 85 % agree. `almanac search "mandate"` returns the AD-1483 work (fixture). Cost of a typical
 day measured and recorded in PROGRESS (target: bulk work ≤ 5 % of the 5-hour window on a normal day).
+
+**Built 2026-11-23 (A3, branch `a3-llm`), and where it differs from the text above:**
+
+- **`almanac-llm`** drives `claude -p` as `docs/API-NOTES.md` §1 says, with `--output-format stream-json --verbose` for every call (the
+  `rate_limit_event` comes with the answer; the result line is keyed on `is_error`). No Anthropic request builder exists: the
+  "Anthropic client" wording above predates D5. A hand-written JSON-Schema subset validator (`schema.rs`) re-checks every answer; one retry
+  on a validation failure. `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` are removed from the child's environment. The system prompt is a file
+  named by its hash in `llm-runs/`, the same directory the process runs in.
+- **Usage guard** (`usage.rs`): both signals, normalised to fractions, cached 60 s; the §1.7 table is one pure function (`route`) with a test
+  per cell. A refused call counts as a full window for the rest of that call. Bulk work waits until the binding window resets (re-checked at
+  least every 30 min) and goes to LiteLLM after 12 h of being blocked (`meta` key `llm.bulk_waiting_since`).
+- **LiteLLM fallback** (`litellm.rs`): address and key resolved from `opencode.json` on every call (`{file:}`/`{env:}`), strict `json_schema`
+  first, `json_object` + schema in the prompt on a 400. `Endpoint`'s `Debug` hides the key.
+- **Jobs:** `understand:sessions` (LLM lane, needs network) summarises ten sessions per call, then files the sessions features didn't place;
+  it exists **only while `llm.enabled = true`** (new config key, default `false`), so a fresh install makes no LLM calls. `index:sync` (I/O
+  lane, every 30 s) runs feature grouping and then the index. Both are permanent self-rescheduling rows like `collect:*`.
+- **Summaries** (`summarize.rs`): input exactly as A3.2 lists, refs `s1..s10` echoed back; a session the model skips stays pending, an answer
+  naming none of them fails the job. A resumed session is summarised again at +10 prompts (`summarized_turns`). `project_hint` files an
+  unfiled session only when it names exactly one non-excluded project (case-insensitive).
+- **Features** (`features.rs`, deterministic): union-find over branch names and ticket keys per project; ticket prefixes are *learned* from
+  capitals in the data (≥ 2 occurrences, deny-list for `UTF`, `SHA`, …), so `phase-11-ux` is a branch and `fix/ad-1854-…` carries `AD-1854`.
+  Identity by branches then slug, merges keep the lowest id, `abandoned` is never overwritten, `merged` = merged PR + 7 days quiet, `stale` =
+  30 days quiet without one. **`group.rs`** is the Haiku part for the rest (per project, existing features of the last 30 days in the
+  prompt); confidence < 0.6 assigns nothing and posts the Inbox item `feature_guess:<session>`; each session is asked once (`meta.grouped`).
+  Haiku-made features have no branches, so their status stays `active` (not recomputed yet).
+- **Index** (`almanac-index`): sessions (summary fields + first five prompts + last answer), commits, PRs → ≤ 1 200-char chunks with 150 of
+  overlap, redacted first, one entity hash per chunk set, so a run with nothing new writes nothing. Search: every word as an FTS5 prefix
+  (AND, then OR), BM25 with the title weighted 4×, one hit per entity, filters project/date/kind. **Not done: vectors** (`embed` job, needs
+  Trowel's `embed_texts`, so A5); `almanac search` says "keyword search only".
+- **CLI:** `almanac usage [--days N]` (utilization, where each class of call would go, pending summary/grouping calls, what was sent),
+  `almanac search`, `almanac features`, `doctor`'s `utilization` check is live.
+- **Not done:** the real `almanac backfill` (it must make collectors import `backfill.days` of history, which needs a socket op; it still
+  refuses without `--dry-run`); the 20-item human-labelled grouping check and the cost-of-a-typical-day measurement (both need the real run).
+
 
 ---
 
@@ -1333,7 +1369,9 @@ latency release → action ≤ 3 s for a timer.
 
 ---
 
-## A11. More sources and hardening
+## A11. Hardening
+
+The Jira and Slack evidence sources that used to be here moved to A12 (D19).
 
 - **Jira** (optional): credentials from `~/.config/jira-mcp/credentials.json`; worklogs, my comments and
   transitions on issues matching `config.jira.jql`; ticket keys link to features (A3.4). Follow the
@@ -1346,6 +1384,33 @@ latency release → action ≤ 3 s for a timer.
   service, Trowel extension, bar widget plugin copy, Hyprland binds, MCP registration, Claude hooks, bash
   hook, calendar login), `almanac uninstall [--purge]` reverting each.
 - Maestro and meetnotes retirement happen earlier (A4.6, A6.11).
+
+---
+
+## A12. Connectors (D19)
+
+Goal: Jira, Slack and Gmail keep the Todos list (A7) current, and the human manages everything from Trowel.
+Built after A7 and A8; Jira first, then Slack, then Gmail. Each connector is optional and off until set up.
+
+- **Selection:** the human picks what is read: Jira projects/JQL, Slack channels (DMs off by default), Gmail
+  labels. Nothing is read by default. Credentials: Jira from `~/.config/jira-mcp/credentials.json`; Slack
+  user-scoped OAuth with PKCE (never Slack Desktop cookies); Gmail Google OAuth with the narrowest scope that
+  works (read first; send/modify only when write-back is turned on). Tokens are read at call time, never printed.
+- **In:** each source yields task candidates (assigned to me, mentions with a request, mail that asks me
+  something, issues moved into my queue). Haiku classifies; a clear assignment (confidence ≥ 0.8) becomes a todo
+  with `source = jira|slack|gmail` and a link to the item; the rest become Inbox candidates. Dedupe is A7.1's.
+  Jira keys also link to features (A3.4); Jira worklogs/comments and Slack messages I sent are Daybook evidence
+  (rules from `maestro/docs/DAYBOOK_FEATURE_PLAN.md` §2).
+- **Out (write-back):** closing a todo can transition the Jira issue, post a Slack reply, archive or label a
+  mail, only as a proposed action shown in Trowel (preview of exactly what will be sent). Nothing is sent
+  without ↵ on that preview; undo window where the service allows it. Off per connector until enabled.
+- **Trowel:** the Todos view gets a source chip and a "waiting on sync / synced / conflict" accessory; the Inbox
+  carries candidates and pending write-backs.
+- **Privacy:** redaction before every LLM call and index write; mail bodies are indexed only for selected
+  labels; a connector can be purged (todos kept, source text removed) with one command.
+- **Acceptance (to be sharpened when A12 starts):** with fake servers for each service in tests, a new assigned
+  issue/Slack request/mail becomes a todo once (idempotent); ticking it in Trowel produces a pending write-back
+  that sends nothing until confirmed; a revoked token produces an Inbox warning, not a crash.
 
 ---
 

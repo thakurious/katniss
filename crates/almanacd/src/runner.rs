@@ -192,6 +192,11 @@ impl Handler for CollectHandler {
         // Its own connection: a long parse must not hold the daemon's lock.
         let conn = almanac_core::db::open(&d.paths.db_file()).map_err(|e| e.to_string())?;
         let t = now();
+        // A pending backfill widens this source's window until one complete run has used it.
+        let days = almanac_collect::backfill::days_for(&conn, name)
+            .map_or(almanac_collect::INITIAL_DAYS, |d| {
+                d.max(almanac_collect::INITIAL_DAYS)
+            });
         let c = almanac_collect::Ctx {
             conn: &conn,
             paths: &d.paths,
@@ -201,14 +206,40 @@ impl Handler for CollectHandler {
             stop: ctx.stop,
             gh: "gh",
             idle_secs: d.idle().idle_for(t),
-            days: almanac_collect::INITIAL_DAYS,
+            days,
         };
         almanac_collect::run_recorded(src, &c)?;
         if ctx.stop.load(Ordering::Relaxed) {
             // Cut short by sleep: whatever wasn't reached is picked up on wake.
             return Ok(Outcome::Interrupted);
         }
+        if days > almanac_collect::INITIAL_DAYS {
+            almanac_collect::backfill::finish(&conn, name, days).map_err(|e| e.to_string())?;
+        }
         Ok(Outcome::Again(now() + src.every))
+    }
+}
+
+/// Hands each job to the handler that owns its kind.
+pub struct Dispatch {
+    pub collect: CollectHandler,
+    pub understand: crate::understand::UnderstandHandler,
+    pub index: crate::indexing::IndexHandler,
+}
+
+impl Handler for Dispatch {
+    fn handles(&self, kind: &str) -> bool {
+        self.collect.handles(kind) || self.understand.handles(kind) || self.index.handles(kind)
+    }
+
+    fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
+        if self.understand.handles(&job.kind) {
+            self.understand.run(job, ctx)
+        } else if self.index.handles(&job.kind) {
+            self.index.run(job, ctx)
+        } else {
+            self.collect.run(job, ctx)
+        }
     }
 }
 
@@ -311,11 +342,21 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = ensure_collectors(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing collectors failed: {e}");
     }
+    if let Err(e) = crate::understand::ensure(&d.db(), &d.config, now()) {
+        eprintln!("almanacd: queueing the understand job failed: {e}");
+    }
+    if let Err(e) = crate::indexing::ensure(&d.db(), now()) {
+        eprintln!("almanacd: queueing the index job failed: {e}");
+    }
     let env: Env = {
         let d = d.clone();
         Arc::new(move || conditions(&d))
     };
-    let handler = Arc::new(CollectHandler { d: d.clone() });
+    let handler = Arc::new(Dispatch {
+        collect: CollectHandler { d: d.clone() },
+        understand: crate::understand::UnderstandHandler::new(d.clone()),
+        index: crate::indexing::IndexHandler { d: d.clone() },
+    });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {
         stop: runner.stop.clone(),

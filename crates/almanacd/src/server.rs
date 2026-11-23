@@ -87,7 +87,7 @@ fn handle(d: &Daemon, req: &Request) -> Value {
                 json!({
                     "protocol": proto::PROTOCOL,
                     "daemon": almanac_core::VERSION,
-                    "capabilities": ["status", "jobs", "projects"],
+                    "capabilities": ["status", "jobs", "projects", "backfill"],
                 }),
             ),
             other => proto::err(
@@ -133,6 +133,35 @@ fn handle(d: &Daemon, req: &Request) -> Value {
                 }
             }
         }
+        "backfill_start" => {
+            let days = p
+                .get("days")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::from(d.config.backfill.days));
+            if !(1..=3650).contains(&days) {
+                return proto::err(Some(id), Code::BadRequest, "\"days\" must be 1..3650");
+            }
+            let db = d.db();
+            let t = now();
+            match almanac_collect::backfill::start(&db, &d.config, days as u32) {
+                Ok(sources) => {
+                    // Run the collectors now instead of at their next turn.
+                    let _ = db.execute(
+                        "UPDATE jobs SET next_at=?1, updated_at=?1 WHERE kind='collect' AND state='queued'",
+                        [t],
+                    );
+                    proto::ok(id, json!({"days": days, "sources": sources}))
+                }
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "backfill_status" => match almanac_collect::backfill::pending(&d.db()) {
+            Ok(p) => proto::ok(
+                id,
+                json!({"pending": p.into_iter().map(|(s, days)| json!({"source": s, "days": days})).collect::<Vec<_>>()}),
+            ),
+            Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+        },
         "projects_list" => {
             let db = d.db();
             match store::list_projects(&db) {

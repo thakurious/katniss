@@ -9,7 +9,10 @@ publish.workspace = true
 [dependencies]
 almanac-core = { workspace = true }
 almanac-collect = { workspace = true }
+almanac-llm = { workspace = true }
+almanac-index = { workspace = true }
 anyhow = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
