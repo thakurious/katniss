@@ -112,6 +112,71 @@ fn run(conn: &Connection, fts: &str, f: &Filters) -> rusqlite::Result<Vec<Hit>> 
     Ok(out)
 }
 
+/// The newest entities that fit the filters: for a question that is only a date ("what did I do
+/// yesterday") there are no words to match.
+pub fn recent(conn: &Connection, f: &Filters) -> rusqlite::Result<Vec<Hit>> {
+    let mut sql = String::from(
+        "SELECT c.entity_type, c.entity_id, p.name, c.ts, c.title, c.text
+         FROM chunks c LEFT JOIN projects p ON p.id = c.project_id WHERE 1=1",
+    );
+    let mut args: Vec<Sql> = Vec::new();
+    if let Some(p) = f.project_id {
+        args.push(p.into());
+        sql.push_str(&format!(" AND c.project_id = ?{}", args.len()));
+    }
+    if let Some(t) = f.since {
+        args.push(t.into());
+        sql.push_str(&format!(" AND c.ts >= ?{}", args.len()));
+    }
+    if let Some(t) = f.until {
+        args.push(t.into());
+        sql.push_str(&format!(" AND c.ts < ?{}", args.len()));
+    }
+    if !f.kinds.is_empty() {
+        let marks: Vec<String> = f
+            .kinds
+            .iter()
+            .map(|k| {
+                args.push(k.clone().into());
+                format!("?{}", args.len())
+            })
+            .collect();
+        sql.push_str(&format!(" AND c.entity_type IN ({})", marks.join(",")));
+    }
+    sql.push_str(" ORDER BY c.ts DESC, c.id LIMIT 400");
+    let mut s = conn.prepare(&sql)?;
+    let rows = s.query_map(params_from_iter(args), |r| {
+        Ok(Hit {
+            kind: r.get(0)?,
+            id: r.get(1)?,
+            project: r.get(2)?,
+            ts: r.get(3)?,
+            title: r.get(4)?,
+            snippet: r
+                .get::<_, String>(5)?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect(),
+            score: 0.0,
+        })
+    })?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for h in rows {
+        let h = h?;
+        if seen.insert((h.kind.clone(), h.id.clone())) {
+            out.push(h);
+            if out.len() >= f.limit.max(1) {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Reciprocal rank fusion constant (PLAN §1.8).
 const RRF_K: f64 = 60.0;
 /// Half-life of the recency boost, in days; it applies only to a question without a date range.

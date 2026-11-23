@@ -41,6 +41,20 @@ pub struct Call<'a> {
     pub age_secs: i64,
 }
 
+pub struct TextCall<'a> {
+    pub purpose: &'a str,
+    pub system: &'a str,
+    pub input: &'a str,
+    pub effort: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextReply {
+    pub text: String,
+    pub provider: &'static str,
+    pub model: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
     pub value: Value,
@@ -156,7 +170,7 @@ impl Client {
                             }
                             self.record(
                                 conn,
-                                call,
+                                call.purpose,
                                 &model,
                                 "claude",
                                 &done_stats(&done),
@@ -177,7 +191,7 @@ impl Client {
                             }
                             self.record(
                                 conn,
-                                call,
+                                call.purpose,
                                 &model,
                                 "claude",
                                 &Stats::default(),
@@ -198,7 +212,7 @@ impl Client {
                         Err(claude::Error::Failed(e)) => {
                             self.record(
                                 conn,
-                                call,
+                                call.purpose,
                                 &model,
                                 "claude",
                                 &Stats::default(),
@@ -224,7 +238,7 @@ impl Client {
                             };
                             self.record(
                                 conn,
-                                call,
+                                call.purpose,
                                 &model,
                                 "litellm",
                                 &stats,
@@ -237,7 +251,7 @@ impl Client {
                         Err(e) => {
                             self.record(
                                 conn,
-                                call,
+                                call.purpose,
                                 &model,
                                 "litellm",
                                 &Stats::default(),
@@ -266,6 +280,164 @@ impl Client {
                         )));
                     }
                 }
+            }
+        }
+    }
+
+    /// A free-text answer (Ask): `on_delta` gets each piece as Claude writes it. On the LiteLLM fallback
+    /// the whole text arrives at once. Interactive class: it never waits for a bulk threshold.
+    pub fn stream_text(
+        &self,
+        conn: &Connection,
+        call: &TextCall<'_>,
+        on_delta: &mut dyn FnMut(&str),
+        stop: &AtomicBool,
+        now: i64,
+    ) -> Result<TextReply, Error> {
+        let input = redact(call.input).text;
+        let fallback = self.fallback();
+        let u = self.utilization(now);
+        let route = usage::route(
+            Class::Interactive,
+            u.as_ref(),
+            &self.cfg,
+            fallback.is_ok(),
+            0,
+            false,
+            now,
+        );
+        let use_fallback = match route {
+            Route::Wait(until) => {
+                return Err(Error::Wait {
+                    until,
+                    why: wait_reason(u.as_ref(), false, &fallback),
+                })
+            }
+            Route::Claude => false,
+            Route::Fallback => true,
+        };
+        if !use_fallback {
+            let model = self.model(Class::Interactive).to_string();
+            let system_file = self.system_file(call.system).map_err(Error::Failed)?;
+            let config_dir = self.config_dir();
+            let cwd = self.paths.llm_runs_dir();
+            let run = claude::run_text(
+                &claude::TextRun {
+                    bin: &self.claude_bin,
+                    config_dir: &config_dir,
+                    cwd: &cwd,
+                    model: &model,
+                    effort: call.effort,
+                    system_file: &system_file,
+                    input: &input,
+                    timeout: self.timeout,
+                    stop: Some(stop),
+                },
+                on_delta,
+                || now,
+            );
+            match run {
+                Ok(done) => {
+                    if let Some(u) = done.utilization {
+                        self.guard.observe(u);
+                    }
+                    let stats = Stats {
+                        input: done.input_tokens,
+                        output: done.output_tokens,
+                        ms: done.duration_ms,
+                    };
+                    self.record(
+                        conn,
+                        call.purpose,
+                        &model,
+                        "claude",
+                        &stats,
+                        done.utilization.as_ref().or(u.as_ref()),
+                        true,
+                        now,
+                    );
+                    return Ok(TextReply {
+                        text: done.text,
+                        provider: "claude",
+                        model,
+                    });
+                }
+                Err(claude::Error::Interrupted) => return Err(Error::Interrupted),
+                Err(claude::Error::RateLimited {
+                    resets_at,
+                    detail,
+                    utilization,
+                }) => {
+                    if let Some(u) = utilization {
+                        self.guard.observe(u);
+                    }
+                    self.record(
+                        conn,
+                        call.purpose,
+                        &model,
+                        "claude",
+                        &Stats::default(),
+                        u.as_ref(),
+                        false,
+                        now,
+                    );
+                    if fallback.is_err() {
+                        return Err(Error::Wait {
+                            until: resets_at.filter(|&t| t > now).unwrap_or(now + 1800),
+                            why: format!("Claude is rate limited: {detail}"),
+                        });
+                    }
+                }
+                Err(claude::Error::Failed(e)) => {
+                    self.record(
+                        conn,
+                        call.purpose,
+                        &model,
+                        "claude",
+                        &Stats::default(),
+                        u.as_ref(),
+                        false,
+                        now,
+                    );
+                    return Err(Error::Failed(e));
+                }
+            }
+        }
+        let ep = fallback.map_err(Error::Failed)?;
+        let model = self.cfg.fallback.model.clone();
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"answer": {"type": "string"}},
+            "required": ["answer"]
+        });
+        match litellm::call(&ep, &model, call.system, &input, &schema, self.timeout) {
+            Ok(r) => {
+                let stats = Stats {
+                    input: r.input_tokens,
+                    output: r.output_tokens,
+                    ms: r.duration_ms,
+                };
+                self.record(conn, call.purpose, &model, "litellm", &stats, u.as_ref(), true, now);
+                let text = r.value["answer"].as_str().unwrap_or("").to_string();
+                on_delta(&text);
+                Ok(TextReply {
+                    text,
+                    provider: "litellm",
+                    model,
+                })
+            }
+            Err(e) => {
+                self.record(
+                    conn,
+                    call.purpose,
+                    &model,
+                    "litellm",
+                    &Stats::default(),
+                    u.as_ref(),
+                    false,
+                    now,
+                );
+                Err(Error::Failed(e))
             }
         }
     }
@@ -304,7 +476,7 @@ impl Client {
     fn record(
         &self,
         conn: &Connection,
-        call: &Call<'_>,
+        purpose: &str,
         model: &str,
         provider: &str,
         s: &Stats,
@@ -315,7 +487,7 @@ impl Client {
         let r = conn.execute(
             "INSERT INTO llm_usage(ts, purpose, model, input, output, provider, duration_ms, utilization, ok)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![now, call.purpose, model, s.input, s.output, provider, s.ms, u.and_then(Utilization::max), ok],
+            params![now, purpose, model, s.input, s.output, provider, s.ms, u.and_then(Utilization::max), ok],
         );
         if let Err(e) = r {
             eprintln!("almanac-llm: recording usage failed: {e}");

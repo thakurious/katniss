@@ -76,6 +76,8 @@ version = "0.0.1"
 dependencies = [
  "almanac-core",
  "almanac-trowel",
+ "chrono",
+ "chrono-tz",
  "rusqlite",
  "serde_json",
  "sha2",
