@@ -29,6 +29,9 @@ impl Handler for IndexHandler {
         let conn = almanac_core::db::open(&self.d.paths.db_file()).map_err(|e| e.to_string())?;
         // Features first (A3.4: branches and tickets, no LLM), so the index sees the final state.
         almanac_llm::features::assign(&conn, now()).map_err(|e| e.to_string())?;
+        // Follow-ups of recent sessions are offered as suggested todos (the human says yes in Trowel).
+        almanac_core::todos::suggest_from_sessions(&conn, now(), 10, 40)
+            .map_err(|e| e.to_string())?;
         almanac_index::sync(&conn).map_err(|e| e.to_string())?;
         Ok(Outcome::Again(now() + EVERY_SECS))
     }

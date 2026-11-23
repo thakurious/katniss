@@ -282,6 +282,180 @@ pub fn ask_history(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"items": items, "today": d.clock.day_key(now())}))
 }
 
+// ---- todos (A7)
+
+fn todo_id(p: &Map<String, Value>) -> Result<i64, (Code, String)> {
+    p.get("todo")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("\"todo\" (the todo's id) is required"))
+}
+
+fn todo_err(e: almanac_core::todos::Error) -> (Code, String) {
+    use almanac_core::todos::Error as E;
+    match e {
+        E::Invalid(m) => (Code::BadRequest, m),
+        E::NotFound(id) => (Code::NotFound, format!("no todo {id}")),
+        E::Db(e) => internal(e),
+    }
+}
+
+/// A project given as id, key or name; `None` for no project.
+fn project_of(
+    conn: &Connection,
+    p: &Map<String, Value>,
+) -> Result<Option<Option<i64>>, (Code, String)> {
+    match p.get("project") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => {
+            let sel = v
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_i64().map(|n| n.to_string()));
+            let Some(sel) = sel.filter(|s| !s.is_empty()) else {
+                return Ok(Some(None));
+            };
+            match almanac_core::store::find_project(conn, &sel).map_err(internal)? {
+                Ok(id) => Ok(Some(Some(id))),
+                Err(almanac_core::store::FindError::NotFound) => {
+                    Err((Code::NotFound, format!("no project matches {sel:?}")))
+                }
+                Err(almanac_core::store::FindError::Ambiguous(k)) => Err(bad(format!(
+                    "{sel:?} matches several projects ({})",
+                    k.join(", ")
+                ))),
+            }
+        }
+    }
+}
+
+fn todo_json(conn: &Connection, d: &Daemon, t: &almanac_core::todos::Todo) -> Value {
+    let today = d.clock.day_of(now());
+    let mut v = t.to_json();
+    v["bucket"] = json!(almanac_core::todos::bucket(t.due.as_deref(), today).label());
+    v["also_in"] = json!(almanac_core::todos::also_mentioned_in(conn, t.id).unwrap_or_default());
+    v
+}
+
+/// `todo_list {status?, project?, text?, limit?}`: open and waiting by default; `suggested`, `done`, `all`.
+pub fn todo_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    use almanac_core::todos as T;
+    let conn = d.db();
+    let project_id = project_of(&conn, p)?.flatten();
+    let f = T::Filter {
+        status: str_of(p, "status").map(str::to_string),
+        project_id,
+        text: str_of(p, "text").map(str::to_string),
+        limit: p
+            .get("limit")
+            .and_then(Value::as_i64)
+            .map(|n| n.clamp(1, 500)),
+    };
+    let list = T::list(&conn, &f).map_err(todo_err)?;
+    let items: Vec<Value> = list.iter().map(|t| todo_json(&conn, d, t)).collect();
+    Ok(json!({"todos": items, "today": d.clock.day_key(now())}))
+}
+
+pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let t = almanac_core::todos::get(&conn, todo_id(p)?).map_err(todo_err)?;
+    Ok(json!({"todo": todo_json(&conn, d, &t)}))
+}
+
+/// `todo_add {text, due?, project?, owner?, jira?, notes?, parse_date?}`. With `parse_date`, a trailing date
+/// word in the text ("send invoice fri") becomes the due date.
+pub fn todo_add(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    use almanac_core::todos as T;
+    let text = str_of(p, "text").ok_or_else(|| bad("\"text\" is required"))?;
+    let conn = d.db();
+    let today = d.clock.day_of(now());
+    let (text, parsed) = if p
+        .get("parse_date")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        almanac_core::dates::split_trailing(text, today)
+    } else {
+        (text.to_string(), None)
+    };
+    let due = match str_of(p, "due") {
+        Some(w) => Some(
+            almanac_core::dates::parse_phrase(w, today)
+                .ok_or_else(|| {
+                    bad(format!(
+                        "{w:?} isn't a date (try fri, tomorrow, +3d, 2026-12-01)"
+                    ))
+                })?
+                .format("%Y-%m-%d")
+                .to_string(),
+        ),
+        None => parsed.map(|d| d.format("%Y-%m-%d").to_string()),
+    };
+    let new = T::NewTodo {
+        text,
+        owner: str_of(p, "owner").map(str::to_string),
+        due,
+        project_id: project_of(&conn, p)?.flatten(),
+        jira: str_of(p, "jira").map(str::to_string),
+        notes: str_of(p, "notes").map(str::to_string),
+        ..T::NewTodo::default()
+    };
+    let added = T::add(&conn, &new, now()).map_err(todo_err)?;
+    let t = T::get(&conn, added.id).map_err(todo_err)?;
+    Ok(
+        json!({"todo": todo_json(&conn, d, &t), "created": added.created, "duplicate_of": added.duplicate_of}),
+    )
+}
+
+/// `todo_update {todo, text?, owner?, due?, project?, jira?, notes?}`; `due` is a date word or "" to clear.
+pub fn todo_update(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    use almanac_core::todos as T;
+    let id = todo_id(p)?;
+    let conn = d.db();
+    let today = d.clock.day_of(now());
+    let due = match p.get("due").and_then(Value::as_str) {
+        Some("") => Some(String::new()),
+        Some(w) => Some(
+            almanac_core::dates::parse_phrase(w, today)
+                .ok_or_else(|| bad(format!("{w:?} isn't a date")))?
+                .format("%Y-%m-%d")
+                .to_string(),
+        ),
+        None => None,
+    };
+    let patch = T::Patch {
+        text: str_of(p, "text").map(str::to_string),
+        owner: p.get("owner").and_then(Value::as_str).map(str::to_string),
+        due,
+        project_id: project_of(&conn, p)?,
+        jira: p.get("jira").and_then(Value::as_str).map(str::to_string),
+        notes: p.get("notes").and_then(Value::as_str).map(str::to_string),
+    };
+    let t = T::update(&conn, id, &patch, now()).map_err(todo_err)?;
+    Ok(json!({"todo": todo_json(&conn, d, &t)}))
+}
+
+/// `todo_status {todo, status}`: open, waiting, done, dropped. `suggested` todos are accepted with `open`.
+pub fn todo_status(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = todo_id(p)?;
+    let status = str_of(p, "status").ok_or_else(|| bad("\"status\" is required"))?;
+    let conn = d.db();
+    let t = almanac_core::todos::set_status(&conn, id, status, now()).map_err(todo_err)?;
+    Ok(json!({"todo": todo_json(&conn, d, &t)}))
+}
+
+/// `todo_snooze {todo, until}`: a date word (tomorrow, next week, fri, 2026-12-01).
+pub fn todo_snooze(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = todo_id(p)?;
+    let w = str_of(p, "until").ok_or_else(|| bad("\"until\" is required"))?;
+    let today = d.clock.day_of(now());
+    let day = almanac_core::dates::parse_phrase(w, today)
+        .ok_or_else(|| bad(format!("{w:?} isn't a date")))?;
+    let conn = d.db();
+    let t = almanac_core::todos::snooze_to(&conn, id, day, &d.clock, now()).map_err(todo_err)?;
+    Ok(json!({"todo": todo_json(&conn, d, &t)}))
+}
+
 fn resolved(conn: &Connection, id: i64, state: &str, at: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE inbox SET state=?2, resolved_at=?3 WHERE id=?1",
@@ -545,6 +719,75 @@ mod tests {
                 .unwrap()
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn todos_are_added_with_a_parsed_date_listed_in_groups_and_changed() {
+        let d = daemon("todos");
+        let r = todo_add(&d, &params_of(json!({"text": "send invoice to ronan tomorrow", "parse_date": true, "project": "ledger"}))).unwrap();
+        assert_eq!(r["created"], true);
+        let t = &r["todo"];
+        assert_eq!(
+            (t["text"].as_str().unwrap(), t["project"].as_str().unwrap()),
+            ("send invoice to ronan", "ledger")
+        );
+        assert!(t["due"].as_str().is_some());
+        let id = t["todo"].as_i64().unwrap();
+        // The same words again: the open todo comes back, nothing new.
+        let again = todo_add(
+            &d,
+            &params_of(json!({"text": "Send the invoice to Ronan", "project": "ledger"})),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                again["created"].clone(),
+                again["todo"]["todo"].as_i64().unwrap()
+            ),
+            (json!(false), id)
+        );
+        let jira = todo_add(&d, &params_of(json!({"text": "Fix split income AD-2404"}))).unwrap();
+        assert_eq!(jira["todo"]["jira"], "AD-2404");
+        let listed = todo_list(&d, &params_of(json!({"text": "ad-2404"}))).unwrap();
+        assert_eq!(listed["todos"].as_array().unwrap().len(), 1);
+        let done = todo_status(&d, &params_of(json!({"todo": id, "status": "done"}))).unwrap();
+        assert_eq!(done["todo"]["status"], "done");
+        assert_eq!(
+            todo_list(&d, &params_of(json!({}))).unwrap()["todos"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let up = todo_update(
+            &d,
+            &params_of(json!({"todo": id, "due": "", "owner": "Ronan"})),
+        )
+        .unwrap();
+        assert_eq!(
+            (up["todo"]["due"].clone(), up["todo"]["owner"].clone()),
+            (Value::Null, json!("Ronan"))
+        );
+        let sn = todo_snooze(&d, &params_of(json!({"todo": id, "until": "next week"}))).unwrap();
+        assert!(sn["todo"]["due"].as_str().is_some());
+        assert_eq!(
+            todo_add(&d, &params_of(json!({"text": "x", "due": "someday"})))
+                .unwrap_err()
+                .0,
+            Code::BadRequest
+        );
+        assert_eq!(
+            todo_get(&d, &params_of(json!({"todo": 999})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
+        assert_eq!(
+            todo_add(&d, &params_of(json!({"text": "x", "project": "nope"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
         );
     }
 

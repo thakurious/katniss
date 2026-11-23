@@ -102,6 +102,7 @@ fn icon_for(kind: &str) -> &'static str {
         "pr" => "code",
         "commit" => "code",
         "meeting" => "audio",
+        "todo" => "pin",
         _ => "doc",
     }
 }
@@ -113,6 +114,7 @@ fn kind_label(kind: &str) -> &'static str {
         "pr" => "PR",
         "commit" => "Commit",
         "meeting" => "Meeting",
+        "todo" => "Todo",
         _ => "Item",
     }
 }
