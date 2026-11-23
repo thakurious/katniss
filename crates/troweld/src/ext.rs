@@ -811,6 +811,7 @@ impl Registry {
         Ok(json!({}))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn view_rows(
         &self,
         sink: &Sink,
