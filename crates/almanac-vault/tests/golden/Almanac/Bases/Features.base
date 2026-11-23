@@ -1,0 +1,15 @@
+filters:
+  and:
+    - 'type == "feature"'
+views:
+  - type: table
+    name: Features
+    order:
+      - file.name
+      - project
+      - status
+      - date
+      - tools
+    sort:
+      - property: date
+        direction: DESC

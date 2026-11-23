@@ -100,6 +100,15 @@ version = "0.0.1"
 [[package]]
 name = "almanac-vault"
 version = "0.0.1"
+dependencies = [
+ "almanac-core",
+ "almanac-llm",
+ "chrono",
+ "chrono-tz",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "almanacd"
@@ -109,6 +118,9 @@ dependencies = [
  "almanac-core",
  "almanac-index",
  "almanac-llm",
+ "almanac-vault",
+ "chrono",
+ "chrono-tz",
  "rusqlite",
  "serde_json",
  "tokio",

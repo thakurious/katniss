@@ -50,6 +50,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProjectsCmd,
     },
+    /// Days: close one (writes its Daybook), list them.
+    Day {
+        #[command(subcommand)]
+        cmd: DayCmd,
+    },
+    /// The standup text of a day (default: the latest day that has one).
+    Standup {
+        /// YYYY-MM-DD.
+        date: Option<String>,
+    },
     /// The pieces of work Almanac has grouped (a branch or ticket: its sessions, commits and PRs).
     Features {
         /// Only this project (id, key or name).
@@ -101,6 +111,20 @@ enum Cmd {
         /// Show which collectors still have a backfill to finish.
         #[arg(long, conflicts_with_all = ["dry_run", "yes"])]
         status: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum DayCmd {
+    /// Write a day's Daybook now (one Sonnet call). Default: today.
+    Close {
+        /// YYYY-MM-DD.
+        date: Option<String>,
+    },
+    /// Recent days and whether they are closed.
+    List {
+        #[arg(long, default_value_t = 14)]
+        limit: i64,
     },
 }
 
@@ -282,6 +306,62 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             yes,
             status,
         } => return backfill::run(cli, paths, *days, *dry_run, *yes, *status),
+        Cmd::Day { cmd } => {
+            let mut c = client::Client::connect(&paths.socket())?;
+            match cmd {
+                DayCmd::Close { date } => {
+                    let params = date
+                        .as_ref()
+                        .map_or_else(|| json!({}), |d| json!({"day": d}));
+                    let r = c.call("day_close", params)?;
+                    print(cli.json, &r, || {
+                        format!(
+                            "Closing {}: the Daybook is written within a minute or two (watch `almanac jobs list`).\n",
+                            r["day"].as_str().unwrap_or("?")
+                        )
+                    });
+                }
+                DayCmd::List { limit } => {
+                    let r = c.call("days_list", json!({"limit": limit}))?;
+                    print(cli.json, &r, || {
+                        let mut t = String::new();
+                        for d in r["days"].as_array().into_iter().flatten() {
+                            t.push_str(&format!(
+                                "{}  {}\n",
+                                d["day"].as_str().unwrap_or("?"),
+                                d["state"].as_str().unwrap_or("?")
+                            ));
+                        }
+                        if t.is_empty() {
+                            t.push_str("No days recorded yet.\n");
+                        }
+                        t
+                    });
+                }
+            }
+        }
+        Cmd::Standup { date } => {
+            let mut c = client::Client::connect(&paths.socket())?;
+            let r = c.call("days_list", json!({"limit": 60}))?;
+            let days = r["days"].as_array().cloned().unwrap_or_default();
+            let found = days.iter().find(|d| {
+                d["standup"].is_string()
+                    && date.as_deref().is_none_or(|x| d["day"].as_str() == Some(x))
+            });
+            match found {
+                Some(d) => print(cli.json, d, || {
+                    format!(
+                        "{}\n{}\n",
+                        d["day"].as_str().unwrap_or(""),
+                        d["standup"].as_str().unwrap_or("")
+                    )
+                }),
+                None => {
+                    eprintln!("No standup yet: a day gets one when its Daybook is written (`almanac day close`).");
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+        }
         Cmd::Jobs { cmd } => {
             let mut c = client::Client::connect(&paths.socket())?;
             match cmd {

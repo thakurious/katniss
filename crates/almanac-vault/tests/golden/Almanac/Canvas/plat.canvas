@@ -1,0 +1,31 @@
+{
+  "edges": [
+    {
+      "fromNode": "alm:project",
+      "id": "alm:edge-1",
+      "toNode": "alm:feature-1"
+    }
+  ],
+  "nodes": [
+    {
+      "color": "5",
+      "height": 90,
+      "id": "alm:project",
+      "text": "# plat",
+      "type": "text",
+      "width": 320,
+      "x": -160,
+      "y": -45
+    },
+    {
+      "color": "4",
+      "file": "Almanac/Features/plat/ad-1854.md",
+      "height": 90,
+      "id": "alm:feature-1",
+      "type": "file",
+      "width": 320,
+      "x": 258,
+      "y": -45
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+---
+almanac_id: "project:github.com/o/plat"
+type: project
+project: plat
+tags: [project]
+---
+
+# plat
+
+<!-- almanac:begin summary -->
+**This week:** 1 commits · 1 sessions
+
+## Features (newest first)
+- [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]] · active · 2026-11-18
+
+## Recent days
+- [[Daybook/2026/2026-11-18|2026-11-18]] · 1 items
+<!-- almanac:end summary -->

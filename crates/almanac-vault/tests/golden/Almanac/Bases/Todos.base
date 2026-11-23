@@ -1,0 +1,14 @@
+filters:
+  and:
+    - 'type == "todo"'
+views:
+  - type: table
+    name: Todos
+    order:
+      - file.name
+      - project
+      - date
+      - status
+    sort:
+      - property: date
+        direction: DESC
