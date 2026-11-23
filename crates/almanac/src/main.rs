@@ -7,7 +7,9 @@ mod doctor;
 mod features;
 mod search;
 mod setup;
+mod todo;
 mod trowel_ext;
+mod trowel_todos;
 mod usage;
 
 use std::process::ExitCode;
@@ -47,6 +49,11 @@ enum Cmd {
     Status,
     /// Check everything Almanac depends on.
     Doctor,
+    /// Your task list (Almanac's own; Jira keys are only aliases).
+    Todo {
+        #[command(subcommand)]
+        cmd: todo::TodoCmd,
+    },
     /// Connect Almanac to other programs.
     Setup {
         #[command(subcommand)]
@@ -298,6 +305,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                 }
             }
         }
+        Cmd::Todo { cmd } => return todo::run(cli, paths, cmd),
         Cmd::Setup {
             cmd: SetupCmd::Trowel { yes },
         } => return setup::trowel(paths, *yes),

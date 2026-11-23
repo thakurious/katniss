@@ -270,6 +270,13 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "entity_get" => done(id, ops::entity_get(d, p)),
         "inbox_list" => done(id, ops::inbox_list(d, p)),
         "ask_history" => done(id, ops::ask_history(d, p)),
+        "todo_list" => done(id, ops::todo_list(d, p)),
+        "todo_get" => done(id, ops::todo_get(d, p)),
+        "todo_add" => done(id, ops::todo_add(d, p)),
+        "todo_parse" => done(id, ops::todo_parse(d, p)),
+        "todo_update" => done(id, ops::todo_update(d, p)),
+        "todo_status" => done(id, ops::todo_status(d, p)),
+        "todo_snooze" => done(id, ops::todo_snooze(d, p)),
         "inbox_resolve" => done(id, ops::inbox_resolve(d, p)),
         "ask" => ask_start(d, id, p, tx),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {

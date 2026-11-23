@@ -1275,6 +1275,25 @@ regenerates. Text edits in Obsidian are ignored (and reverted at the next regene
 Unit tests for dedupe and date parsing; trace tests with the Trowel demo harness for the view; tick in
 Obsidian → DB updated within 3 s.
 
+**Built 2026-11-23 (A7, branch `a7-todos`), and where it differs from the text above:**
+The list is Almanac's own (D19 amendment): every todo has its own id and words; a Jira key is the `jira` alias (found in the text, or given),
+searchable and shown, never the name. Todos are chunks in the search index (kind `todo`), so Trowel's Ask and "From your work" find them by
+ticket number. Sources built: manual (Trowel `+ text`, the form, `almanac todo add`), Obsidian lines, and **suggestions from session
+follow-ups**: instead of making todos on the summary's say-so (the summary has no "actionable" mark or confidence, and 107 sessions of the
+last week have follow-ups), each follow-up of the last 10 days becomes a `suggested` todo that waits under the Suggested chip for a yes
+(↵ adds, Ctrl+Delete dismisses; a dismissed one is never offered again; summariser caveats like "not captured here" are skipped).
+Meeting todos arrive with A6; Jira/Slack/Gmail with A12. Dedupe is by normalized text or ≥ 85 % shared words (cosine over todo vectors is
+not used yet): a manual repeat returns the open todo, an automatic one is stored under it and the row says "also mentioned in …".
+Due dates are date-only and parsed from words (`fri`, `tomorrow`, `+3d`, `next week`, `12 dec`, ISO), including a trailing one in `+ text`.
+Trowel: command and view **Todos** (chips Open · Waiting on · Done · Suggested · All; groups Overdue / Today / This week / Later / No date;
+rows say project · where it came from · owner · Jira alias · "also mentioned in"; ↵ done, Ctrl+↵ opens the session, Ctrl+E edits in the form,
+Ctrl+Delete drops, Ctrl+K snoozes to tomorrow / next week, marks waiting, copies; the first row is a New todo form; `+ text` shows the date it
+understood before ↵). Differences: the 3-second undo toast is not possible (toasts have no button), so a done todo is undone with ↵ in the Done
+chip; Ctrl+N works only on the New row. `Almanac/Todos.md` is written in due groups with `<!--t:ID-->` markers; `almanacd` looks once a
+second at the file and at the todos table, so a tick in Obsidian reaches the database and a change from Trowel reaches the file within
+seconds (shown: the tick arrives in under 4 s in the end-to-end test); text edits inside the generated part are replaced, and lines written
+below it become todos once each. The Island posts "N todos due today" once after 16:00. `almanac todo add|list|done|reopen|waiting|drop|snooze|edit`.
+
 ---
 
 ## A8. MCP server and agent hooks

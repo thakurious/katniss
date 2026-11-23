@@ -39,6 +39,7 @@ pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
         .into_iter()
         .chain(commits(&tx)?)
         .chain(prs(&tx)?)
+        .chain(todos(&tx)?)
     {
         live.push((e.kind, e.id.clone()));
         apply(&tx, &e, &mut stats)?;
@@ -209,6 +210,54 @@ fn sessions(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
         });
     }
     Ok(out)
+}
+
+/// Todos that matter (open, waiting, done; not suggestions, drops or duplicates). The Jira alias is in
+/// the text, so a search for the ticket number finds the todo that is not named after it.
+fn todos(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
+    let mut s = conn.prepare(
+        "SELECT t.id, t.project_id, COALESCE(t.updated_at, t.created_at, 0), t.text, t.status, COALESCE(t.owner,'me'),
+                t.due, t.jira, t.source_label, t.notes
+         FROM todos t LEFT JOIN projects p ON p.id = t.project_id
+         WHERE t.status IN ('open','waiting','done') AND t.dedupe_of IS NULL AND COALESCE(p.excluded, 0) = 0",
+    )?;
+    let rows = s
+        .query_map([], |r| {
+            let id: i64 = r.get(0)?;
+            let project_id: Option<i64> = r.get(1)?;
+            let ts: i64 = r.get(2)?;
+            let text: String = r.get(3)?;
+            let status: String = r.get(4)?;
+            let owner: String = r.get(5)?;
+            let due: Option<String> = r.get(6)?;
+            let jira: Option<String> = r.get(7)?;
+            let from: Option<String> = r.get(8)?;
+            let notes: Option<String> = r.get(9)?;
+            let mut t = format!("{text}\nTodo, {status}, owner {owner}");
+            if let Some(d) = due {
+                t.push_str(&format!(", due {d}"));
+            }
+            t.push('\n');
+            if let Some(j) = jira {
+                t.push_str(&format!("Jira: {j}\n"));
+            }
+            if let Some(f) = from {
+                t.push_str(&format!("{f}\n"));
+            }
+            if let Some(n) = notes {
+                t.push_str(&format!("{n}\n"));
+            }
+            Ok(Entity {
+                kind: "todo",
+                id: id.to_string(),
+                project_id,
+                ts,
+                title: text,
+                text: t,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 fn commits(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {

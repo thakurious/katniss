@@ -131,7 +131,8 @@ fn seed(root: &Root) {
     conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(1,'github.com/o/ledger','ledger',0,0)", []).unwrap();
     conn.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',?1,?1)", [t]).unwrap();
     let summary = json!({"title": "Mandate retry flow", "goal": "retry failed mandates", "outcome": "done",
-        "what_changed": ["payco mandate retry"], "decisions": [], "follow_ups": [], "files": [], "tickets": []});
+        "what_changed": ["payco mandate retry"], "decisions": [], "files": [], "tickets": [],
+        "follow_ups": ["Confirm the midnight schedule is really on"]});
     for (id, title, s) in [
         ("claude:s1", "Mandate retry flow", Some(summary.to_string())),
         ("claude:s2", "Loose work", None),
@@ -361,6 +362,144 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     assert!(earlier["rows"].as_array().unwrap().iter().any(
         |r| r["group"] == "Earlier" && r["title"] == "when did I build the mandate retry flow"
     ));
+
+    // 7. Todos: the view, `+ text` with a date word, done, edit through the form, and Todos.md in the vault.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 9, "view_id": "todos", "params": {}}),
+    );
+    let first = wait_for("the todos view", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 9)
+    });
+    assert_eq!(first["rows"][0]["id"], "new", "{first}");
+    trowel.push_event(json!({"event": "ext_view_query", "view_session": 9, "text": "+ call the accountant AD-77 fri", "filter": ""}));
+    let add_row = wait_for("the add row", 10, || {
+        trowel.received().into_iter().rev().find_map(|v| {
+            (v["op"] == "ext_view_rows" && v["view_session"] == 9)
+                .then(|| v["rows"][0].clone())
+                .filter(|r| r["id"].as_str().is_some_and(|i| i.starts_with("add|")))
+        })
+    });
+    assert!(
+        add_row["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["tone"] == "accent"),
+        "the date it understood is a capsule: {add_row}"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": add_row["id"], "action_id": "add", "view_session": 9}));
+    let todo_id = wait_for("the todo", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        c.query_row(
+            "SELECT id FROM todos WHERE text = 'call the accountant AD-77' AND due IS NOT NULL AND jira = 'AD-77'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    let toast = trowel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "ext_toast" && v["action"]["id"] == "undo"
+        })
+        .expect("an Undo toast");
+    assert_eq!(toast["action"]["keys"], "ctrl+z");
+    let cleared = wait_for("the field to clear", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "ext_view_rows" && v["clear_query"] == true)
+    });
+    assert_eq!(cleared["view_session"], 9);
+    // Undo takes the todo back (and Trowel's button sends ext_action with row_id "toast").
+    trowel.push_event(json!({"event": "ext_action", "row_id": "toast", "action_id": "undo"}));
+    wait_for("the add to be undone", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let s: String = c
+            .query_row("SELECT status FROM todos WHERE id=?1", [todo_id], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        (s == "dropped").then_some(())
+    });
+    // Back on the list for the rest (the tick below).
+    let c0 = rusqlite::Connection::open(root.db()).unwrap();
+    c0.execute(
+        "UPDATE todos SET status='open', updated_at=updated_at+1 WHERE id=?1",
+        [todo_id],
+    )
+    .unwrap();
+    // It is in the vault's Todos.md within seconds, and ticking it there reaches the database.
+    let todos_md = root.0.join("vault/Almanac/Todos.md");
+    wait_for("Todos.md", 10, || {
+        std::fs::read_to_string(&todos_md)
+            .ok()
+            .filter(|t| t.contains("call the accountant AD-77"))
+    });
+    let ticked = std::fs::read_to_string(&todos_md)
+        .unwrap()
+        .replace("- [ ] call the accountant", "- [x] call the accountant");
+    std::fs::write(&todos_md, ticked).unwrap();
+    wait_for("the tick to reach the database", 4, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let s: String = c
+            .query_row("SELECT status FROM todos WHERE id=?1", [todo_id], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        (s == "done").then_some(())
+    });
+    // Back to open from Trowel (the Done list's ↵), then edit through the form.
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("t|{todo_id}"), "action_id": "reopen", "view_session": 9}));
+    wait_for("reopened", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let s: String = c
+            .query_row("SELECT status FROM todos WHERE id=?1", [todo_id], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        (s == "open").then_some(())
+    });
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("t|{todo_id}"), "action_id": "edit", "view_session": 9}));
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 41, "row_id": format!("t|{todo_id}"), "view_session": 9}));
+    let form = wait_for("the edit form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 41)
+    });
+    assert_eq!(form["preview"]["type"], "form");
+    assert_eq!(
+        form["preview"]["fields"][0]["value"],
+        "call the accountant AD-77"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("t|{todo_id}"), "action_id": "save", "view_session": 9,
+        "form": {"text": "call the accountant about tax", "due": "2026-12-04", "owner": "", "project": "1", "jira": "AD-77", "notes": "ask for the form"}}));
+    wait_for("the edit", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        c.query_row(
+            "SELECT 1 FROM todos WHERE id=?1 AND text='call the accountant about tax' AND due='2026-12-04' AND project_id=1 AND notes='ask for the form'",
+            [todo_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    // A suggestion from a session's follow-up is offered, and accepting it puts it on the list.
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let sug = wait_for("a suggestion", 20, || {
+        c.query_row(
+            "SELECT id FROM todos WHERE status='suggested' AND text LIKE 'Confirm the midnight%'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("t|{sug}"), "action_id": "accept", "view_session": 9}));
+    wait_for("the suggestion to be accepted", 10, || {
+        c.query_row(
+            "SELECT 1 FROM todos WHERE id=?1 AND status='open'",
+            [sug],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
 
     // 6. Trowel goes away: the extension leaves (Trowel restarts managed ones).
     trowel.drop_clients();

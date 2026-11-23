@@ -262,3 +262,36 @@ fn long_sessions_become_several_chunks_that_still_resolve_to_one_hit() {
     let hits = search(&conn, "retry", &f()).unwrap();
     assert_eq!(hits.iter().filter(|h| h.id == "big").count(), 1);
 }
+
+#[test]
+fn a_todo_is_found_by_its_jira_number_without_being_named_after_it() {
+    let conn = almanac_core::db::open_in_memory().unwrap();
+    conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(1,'github.com/o/ledger','ledger',0,0)", []).unwrap();
+    for (text, status, dupe) in [
+        ("Fix split income net", "open", None),
+        ("Old thing", "dropped", None),
+        ("Fix split income net again", "open", Some(1)),
+    ] {
+        conn.execute(
+            "INSERT INTO todos(text, owner, status, project_id, source_kind, jira, created_at, updated_at, dedupe_of)
+             VALUES(?1, 'me', ?2, 1, 'manual', ?3, 5, 5, ?4)",
+            rusqlite::params![text, status, "AD-2404", dupe],
+        )
+        .unwrap();
+    }
+    almanac_index::sync(&conn).unwrap();
+    let hits = almanac_index::search(
+        &conn,
+        "ad-2404",
+        &almanac_index::Filters {
+            limit: 10,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(
+        (hits[0].kind.as_str(), hits[0].title.as_str()),
+        ("todo", "Fix split income net")
+    );
+}

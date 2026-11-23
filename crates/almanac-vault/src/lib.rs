@@ -13,6 +13,7 @@ pub mod frontmatter;
 pub mod names;
 pub mod notes;
 pub mod sync;
+pub mod todos;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

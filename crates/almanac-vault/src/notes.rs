@@ -790,8 +790,9 @@ pub fn project(c: &Ctx<'_>, id: i64, now: i64) -> rusqlite::Result<Option<Note>>
 pub fn home(c: &Ctx<'_>, now: i64) -> rusqlite::Result<Note> {
     let today = c.date(now);
     let mut body = format!(
-        "**Today:** {}\n\n## Active features\n![[{}/Bases/Features.base]]\n\n## Recent sessions\n![[{}/Bases/Sessions.base]]\n\n## Pull requests\n![[{}/Bases/PRs.base]]\n",
+        "**Today:** {} · {}\n\n## Active features\n![[{}/Bases/Features.base]]\n\n## Recent sessions\n![[{}/Bases/Sessions.base]]\n\n## Pull requests\n![[{}/Bases/PRs.base]]\n",
         c.link(&format!("day:{today}"), &c.daybook_rel(&today), &today),
+        c.link("todos", &format!("{}/Todos.md", c.root), "Todos"),
         c.root,
         c.root,
         c.root
