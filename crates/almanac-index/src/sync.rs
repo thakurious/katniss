@@ -223,29 +223,16 @@ fn todos(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
     )?;
     let rows = s
         .query_map([], |r| {
-            let (id, project_id, ts, text, status, owner, due, jira, from, notes): (
-                i64,
-                Option<i64>,
-                i64,
-                String,
-                String,
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            ) = (
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-                r.get(8)?,
-                r.get(9)?,
-            );
+            let id: i64 = r.get(0)?;
+            let project_id: Option<i64> = r.get(1)?;
+            let ts: i64 = r.get(2)?;
+            let text: String = r.get(3)?;
+            let status: String = r.get(4)?;
+            let owner: String = r.get(5)?;
+            let due: Option<String> = r.get(6)?;
+            let jira: Option<String> = r.get(7)?;
+            let from: Option<String> = r.get(8)?;
+            let notes: Option<String> = r.get(9)?;
             let mut t = format!("{text}\nTodo, {status}, owner {owner}");
             if let Some(d) = due {
                 t.push_str(&format!(", due {d}"));

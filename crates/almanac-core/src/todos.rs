@@ -473,6 +473,25 @@ pub fn also_mentioned_in(conn: &Connection, id: i64) -> Result<Vec<String>, Erro
     Ok(rows)
 }
 
+/// Follow-ups that are the summariser's own caveats ("not captured here", "no recorded output"), not things to do.
+fn is_a_note_not_a_task(f: &str) -> bool {
+    let l = f.to_lowercase();
+    [
+        "not captured",
+        "no recorded",
+        "not recorded",
+        "wasn't recorded",
+        "was cut off",
+        "report was cut",
+        "beyond the opening",
+        "cannot be determined",
+        "can't be determined",
+        "no output was",
+    ]
+    .iter()
+    .any(|m| l.contains(m))
+}
+
 /// Offers each recent session's follow-ups as `suggested` todos (the human says yes or no in Trowel). Only
 /// sessions of the last `days` days, newest first, at most `max_sessions` of them and three follow-ups each;
 /// excluded projects are skipped. Safe to run again: a follow-up already offered, accepted or dismissed
@@ -510,12 +529,10 @@ pub fn suggest_from_sessions(
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .take(3)
             .enumerate()
+            .filter(|(_, f)| f.trim().chars().count() >= 15 && !is_a_note_not_a_task(f))
+            .take(3)
         {
-            if f.trim().chars().count() < 15 {
-                continue;
-            }
             let r = add(
                 conn,
                 &NewTodo {
@@ -786,7 +803,7 @@ mod tests {
     #[test]
     fn a_sessions_follow_ups_are_offered_once_and_a_dismissal_sticks() {
         let c = db();
-        let summary = json!({"title": "Fix retries", "follow_ups": ["Confirm the midnight schedule is really on", "tiny", "Decide how late rows are reconciled"]}).to_string();
+        let summary = json!({"title": "Fix retries", "follow_ups": ["Confirm the midnight schedule is really on", "tiny", "Session content beyond the opening instruction is not captured here", "Decide how late rows are reconciled"]}).to_string();
         c.execute(
             "INSERT INTO sessions(id, tool, project_id, title, started_at, last_at, turns, settled, summary)
              VALUES('claude:s', 'claude', 1, 't', 100, 200, 3, 1, ?1)",

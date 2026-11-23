@@ -26,6 +26,9 @@ pub fn registration() -> Value {
             {"id": "ask", "name": "Ask Almanac", "subtitle": "Ask about anything you've worked on",
              "keywords": ["ask", "question", "search", "find", "history", "answer", "almanac"],
              "opens_view": "ask", "icon": "text"},
+            {"id": "todos", "name": "Todos", "subtitle": "Your task list: add, finish, snooze",
+             "keywords": ["tasks", "task", "to do", "todo", "action items", "reminders", "almanac"],
+             "opens_view": "todos", "icon": "clipboard"},
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
@@ -34,7 +37,7 @@ pub fn registration() -> Value {
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
              "keywords": ["daybook", "standup", "almanac"], "action": "close-day", "icon": "text"},
             {"id": "copy-standup", "name": "Copy standup", "subtitle": "The latest standup to the clipboard",
-             "keywords": ["standup", "status", "almanac"], "action": "copy-standup", "icon": "clipboard"}
+             "keywords": ["standup", "status", "almanac"], "action": "copy-standup", "icon": "snippet"}
         ],
         "sources": [
             {"id": "memory", "name": "From your work", "global": true, "deadline_ms": 120, "max_rows": 3}
@@ -43,6 +46,12 @@ pub fn registration() -> Value {
             {"id": "ask", "title": "Ask Almanac", "placeholder": "Ask about your work, then press ↵",
              "layout": "list-preview",
              "empty": {"title": "Ask about your work", "subtitle": "Type a question and press ↵. Earlier questions are listed here."}},
+            {"id": "todos", "title": "Todos", "placeholder": "Filter, or type + and a todo (+ send invoice fri)",
+             "layout": "list-preview",
+             "chips": [{"id": "open", "label": "Open"}, {"id": "waiting", "label": "Waiting on"},
+                       {"id": "done", "label": "Done"}, {"id": "suggested", "label": "Suggested"},
+                       {"id": "all", "label": "All"}],
+             "empty": {"title": "Nothing to do", "subtitle": "Type + and a todo to add one. Follow-ups from your sessions appear under Suggested."}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview",
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
@@ -386,6 +395,8 @@ struct ViewState {
     gen: u64,
     /// The Ask view: the question whose answer is on screen.
     current: Option<String>,
+    /// The Todos view: the todo whose edit form is showing.
+    editing: Option<i64>,
 }
 
 #[derive(Default, Clone)]
@@ -421,6 +432,15 @@ pub struct Ext {
     chain: Mutex<Vec<(String, String)>>,
     vault: Mutex<String>,
     gen: std::sync::atomic::AtomicU64,
+    clock: almanac_core::day::DayClock,
+    /// The day the 16:00 todo reminder was last posted.
+    reminded: Mutex<Option<String>>,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 fn short(s: &str) -> String {
@@ -542,6 +562,7 @@ impl Ext {
                     (rows, format!("{n} items"))
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
+            "todos" => self.todos_view_rows(&text, &chip),
             _ => return,
         };
         // A newer keystroke replaced this one while the daemon answered.
@@ -574,7 +595,11 @@ impl Ext {
             match name {
                 "ext_view_open" => {
                     let view = body["view_id"].as_str().unwrap_or("").to_string();
-                    let chip = if view == "inbox" { "open" } else { "all" };
+                    let chip = if matches!(view.as_str(), "inbox" | "todos") {
+                        "open"
+                    } else {
+                        "all"
+                    };
                     g.insert(
                         session,
                         ViewState {
@@ -583,6 +608,7 @@ impl Ext {
                             chip: chip.into(),
                             gen,
                             current: None,
+                            editing: None,
                         },
                     );
                 }
@@ -625,6 +651,32 @@ impl Ext {
             } else {
                 json!({"type": "markdown", "markdown": format!(
                     "## {q}\n\nPress **↵** to ask. The question and the matching work notes go to Claude, on your subscription.\n\n**Shift+↵** asks as a follow-up to the last answer.")})
+            }
+        } else if row_id == "new" {
+            self.todo_form_preview(None)
+        } else if let Some(text) = row_id.strip_prefix("add|") {
+            self.add_preview(text)
+        } else if let Some(id) = row_id.strip_prefix("t|") {
+            let editing = body["view_session"].as_u64().and_then(|n| {
+                self.views
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&n)
+                    .and_then(|v| v.editing)
+            });
+            let want = id.parse::<i64>().unwrap_or(-1);
+            if editing == Some(want) {
+                self.todo_form_preview(Some(want))
+            } else {
+                match self.dcall("todo_get", json!({"todo": want})) {
+                    Ok(v) => {
+                        let today = self.clock.day_key(now_secs());
+                        json!({"type": "markdown", "markdown": crate::trowel_todos::todo_markdown(&v["todo"], &today)})
+                    }
+                    Err(e) => {
+                        json!({"type": "markdown", "markdown": format!("Can't read this todo: {e}")})
+                    }
+                }
             }
         } else if let Some(id) = row_id.strip_prefix("h|") {
             match self.dcall("ask_history", json!({"limit": 200})) {
@@ -745,6 +797,7 @@ impl Ext {
         let row_id = body["row_id"].as_str().unwrap_or("").to_string();
         let action = body["action_id"].as_str().unwrap_or("").to_string();
         let view = body["view_session"].as_u64();
+        let form = body["form"].clone();
         let me = self.clone();
         std::thread::spawn(move || {
             if let Some(cmd) = row_id.strip_prefix("cmd:") {
@@ -753,6 +806,8 @@ impl Ext {
                 me.ask_action(q, &action);
             } else if let Some(id) = row_id.strip_prefix("h|") {
                 me.history_action(id, &action);
+            } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
+                me.todo_action(&row_id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
             } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -1131,6 +1186,222 @@ impl Ext {
     }
 }
 
+impl Ext {
+    fn today(&self) -> chrono::NaiveDate {
+        self.clock.day_of(now_secs())
+    }
+
+    fn projects(&self) -> Vec<(i64, String)> {
+        let mut p: Vec<(i64, String)> = self
+            .dcall("projects_list", json!({}))
+            .ok()
+            .and_then(|v| v["projects"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|p| p["excluded"] != true)
+            .filter_map(|p| Some((p["id"].as_i64()?, p["name"].as_str()?.to_string())))
+            .collect();
+        p.sort_by_key(|a| a.1.to_lowercase());
+        p
+    }
+
+    /// The Todos view's list (PLAN A7.2): due groups for open work, `+ text` as an add row, a New row.
+    fn todos_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<(Vec<Value>, String)> {
+        let status = match chip {
+            "waiting" | "done" | "suggested" | "all" => chip,
+            _ => "open",
+        };
+        let adding = text.trim_start().strip_prefix('+').map(str::trim);
+        let v = self.dcall(
+            "todo_list",
+            json!({"status": status, "text": if adding.is_some() { "" } else { text.trim() }, "limit": 300}),
+        )?;
+        let today_key = v["today"].as_str().unwrap_or("").to_string();
+        let mut rows = Vec::new();
+        match adding {
+            Some(t) if !t.is_empty() => {
+                let (_, due) = almanac_core::dates::split_trailing(t, self.today());
+                rows.push(crate::trowel_todos::add_row(t, due, &today_key));
+            }
+            _ if text.trim().is_empty() && matches!(chip, "" | "open" | "waiting" | "all") => {
+                rows.push(crate::trowel_todos::new_row());
+            }
+            _ => {}
+        }
+        let todos = v["todos"].as_array().cloned().unwrap_or_default();
+        for t in &todos {
+            rows.push(crate::trowel_todos::todo_row(
+                t,
+                &today_key,
+                &crate::trowel_todos::group_for(t, status),
+            ));
+        }
+        let n = todos.len();
+        Ok((rows, format!("{n} todos · type + and a todo to add one")))
+    }
+
+    fn todo_form_preview(&self, todo: Option<i64>) -> Value {
+        let t = todo
+            .and_then(|id| self.dcall("todo_get", json!({"todo": id})).ok())
+            .map(|v| v["todo"].clone());
+        crate::trowel_todos::todo_form(t.as_ref(), &self.projects())
+    }
+
+    fn add_preview(&self, text: &str) -> Value {
+        let (words, due) = almanac_core::dates::split_trailing(text, self.today());
+        let today = self.today().format("%Y-%m-%d").to_string();
+        let when = due.map_or("no date".to_string(), |d| {
+            crate::trowel_todos::due_label(&d.format("%Y-%m-%d").to_string(), &today)
+        });
+        json!({"type": "markdown", "markdown": format!(
+            "## {words}\n\nDue: **{when}**\n\nPress **↵** to add it. A date at the end (fri, tomorrow, next week, 12 dec) is read as the due date.")})
+    }
+
+    /// Re-sends every open Todos view (which also makes Trowel ask for the selected row's preview again).
+    /// `editing`: `(Some(view), todo)` sets which todo's form shows in one view, `(None, todo)` in all.
+    fn refresh_todo_views(self: &Arc<Self>, editing: Option<(Option<u64>, Option<i64>)>) {
+        let sessions: Vec<(u64, u64)> = {
+            let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            g.iter_mut()
+                .filter(|(_, v)| v.view == "todos")
+                .map(|(n, v)| {
+                    let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    v.gen = gen;
+                    match editing {
+                        Some((Some(only), e)) if only == *n => v.editing = e,
+                        Some((None, e)) => v.editing = e,
+                        _ => {}
+                    }
+                    (*n, gen)
+                })
+                .collect()
+        };
+        for (n, gen) in sessions {
+            let me = self.clone();
+            std::thread::spawn(move || me.push_view(n, gen, false));
+        }
+    }
+
+    fn todo_source_note(&self, t: &Value) -> Option<String> {
+        if t["source_kind"].as_str()? != "session" {
+            return None;
+        }
+        let sid = t["source_id"].as_str()?.split('#').next()?.to_string();
+        self.dcall("entity_get", json!({"kind": "session", "entity": sid}))
+            .ok()
+            .and_then(|v| v["note"].as_str().map(str::to_string))
+    }
+
+    fn form_value(form: &Value, k: &str) -> Option<String> {
+        form[k].as_str().map(|s| s.trim().to_string())
+    }
+
+    fn todo_action(self: &Arc<Self>, row_id: &str, action: &str, view: Option<u64>, form: &Value) {
+        let fail = |me: &Self, e: anyhow::Error| me.toast(&format!("Can't do that: {e}"));
+        // The New row and `+ text` rows create todos.
+        if row_id == "new" || row_id.starts_with("add|") {
+            let params = if let Some(text) = row_id.strip_prefix("add|") {
+                if action != "add" {
+                    return;
+                }
+                json!({"text": text, "parse_date": true})
+            } else if action == "save" {
+                let Some(text) = Self::form_value(form, "text").filter(|t| !t.is_empty()) else {
+                    self.toast("A todo needs some text");
+                    return;
+                };
+                let mut p = json!({"text": text});
+                for k in ["due", "owner", "project", "jira", "notes"] {
+                    if let Some(v) = Self::form_value(form, k).filter(|v| !v.is_empty()) {
+                        p[k] = json!(v);
+                    }
+                }
+                p
+            } else {
+                self.toast("Fill the form on the right, then Ctrl+↵");
+                return;
+            };
+            match self.dcall("todo_add", params) {
+                Ok(v) if v["created"] == true => self.toast("Added"),
+                Ok(_) => self.toast("Already on your list"),
+                Err(e) => fail(self, e),
+            }
+            self.refresh_todo_views(None);
+            return;
+        }
+        let Some(id) = row_id
+            .strip_prefix("t|")
+            .and_then(|i| i.parse::<i64>().ok())
+        else {
+            return;
+        };
+        let status = |me: &Arc<Self>, status: &str, msg: &str| {
+            match me.dcall("todo_status", json!({"todo": id, "status": status})) {
+                Ok(_) => me.toast(msg),
+                Err(e) => fail(me, e),
+            }
+            me.refresh_todo_views(Some((None, None)));
+        };
+        let snooze = |me: &Arc<Self>, until: &str, msg: &str| {
+            match me.dcall("todo_snooze", json!({"todo": id, "until": until})) {
+                Ok(_) => me.toast(msg),
+                Err(e) => fail(me, e),
+            }
+            me.refresh_todo_views(Some((None, None)));
+        };
+        match action {
+            "done" => status(self, "done", "Done. Open the Done list and press ↵ to undo"),
+            "reopen" => status(self, "open", "Back on your list"),
+            "accept" => status(self, "open", "Added to your todos"),
+            "waiting" => status(
+                self,
+                "waiting",
+                "Marked as waiting. Edit it (Ctrl+E) to say on whom",
+            ),
+            "drop" => status(self, "dropped", "Dropped"),
+            "snooze-tomorrow" => snooze(self, "tomorrow", "Snoozed to tomorrow"),
+            "snooze-week" => snooze(self, "next week", "Snoozed to next week"),
+            "edit" => self.refresh_todo_views(Some((view, Some(id)))),
+            "save" => {
+                let mut p = json!({"todo": id});
+                for k in ["text", "due", "owner", "jira", "notes", "project"] {
+                    if let Some(v) = Self::form_value(form, k) {
+                        // An empty project or due clears it; an empty text is refused by the daemon.
+                        p[k] = if k == "project" && v.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(v)
+                        };
+                    }
+                }
+                match self.dcall("todo_update", p) {
+                    Ok(_) => self.toast("Saved"),
+                    Err(e) => fail(self, e),
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
+            "copy" => {
+                if let Ok(v) = self.dcall("todo_get", json!({"todo": id})) {
+                    if !self.copy(v["todo"]["text"].as_str().unwrap_or("")) {
+                        self.toast("Can't copy: wl-copy isn't available");
+                    }
+                }
+            }
+            "open-source" => {
+                let note = self
+                    .dcall("todo_get", json!({"todo": id}))
+                    .ok()
+                    .and_then(|v| self.todo_source_note(&v["todo"]));
+                match note {
+                    Some(n) => self.open_note(&n),
+                    None => self.toast("This todo's source has no note to open"),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The Island badge ("Almanac · 3") while the Inbox holds questions that need a decision. Warnings don't
 /// count. It is re-posted every minute with a short life, so it disappears if this process does.
 pub fn badge(inbox_items: &[Value]) -> Option<Value> {
@@ -1164,7 +1435,38 @@ impl Ext {
                     .send("island_dismiss", json!({"activity_id": "almanac-inbox"}));
             }
         }
+        // Once a day at 16:00 or later: what is due today and still open (PLAN A7.1).
+        use chrono::Timelike;
+        let local = chrono::Utc::now().with_timezone(&self.clock.tz);
+        let day = self.clock.day_key(now_secs());
+        let mut reminded = self.reminded.lock().unwrap_or_else(|e| e.into_inner());
+        if local.hour() >= 16 && reminded.as_deref() != Some(day.as_str()) {
+            let due: usize = self
+                .dcall("todo_list", json!({"status": "open"}))
+                .ok()
+                .and_then(|v| v["todos"].as_array().cloned())
+                .map_or(0, |t| {
+                    t.iter()
+                        .filter(|t| t["due"].as_str() == Some(day.as_str()))
+                        .count()
+                });
+            if let Some(a) = todo_reminder(due) {
+                let _ = self.trowel.send("island_post", json!({"activity": a}));
+            }
+            *reminded = Some(day);
+        }
     }
+}
+
+/// The 16:00 Island reminder for todos due today that are still open; none when there are none.
+pub fn todo_reminder(due_today: usize) -> Option<Value> {
+    (due_today > 0).then(|| {
+        json!({
+            "id": "almanac-todos", "icon": "timer",
+            "title": if due_today == 1 { "1 todo due today".to_string() } else { format!("{due_today} todos due today") },
+            "subtitle": "Still open · Trowel → Todos", "ttl": 900, "actions": []
+        })
+    })
 }
 
 /// Connects to Trowel, registers, and serves events until Trowel goes away.
@@ -1188,6 +1490,11 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         chain: Mutex::new(Vec::new()),
         vault: Mutex::new(vault),
         gen: std::sync::atomic::AtomicU64::new(1),
+        reminded: Mutex::new(None),
+        clock: almanac_core::day::DayClock::new(
+            config.timezone().map_err(anyhow::Error::msg)?,
+            config.day_starts_at(),
+        ),
     });
     {
         let ext = ext.clone();
@@ -1383,6 +1690,13 @@ mod tests {
     }
 
     #[test]
+    fn the_reminder_exists_only_when_something_is_due_today() {
+        assert!(todo_reminder(0).is_none());
+        assert_eq!(todo_reminder(1).unwrap()["title"], "1 todo due today");
+        assert_eq!(todo_reminder(3).unwrap()["title"], "3 todos due today");
+    }
+
+    #[test]
     fn the_registration_uses_only_what_exists_and_unique_ids() {
         let r = registration();
         assert_eq!(r["ext"], "almanac");
@@ -1394,7 +1708,14 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            vec!["ask", "memory", "inbox", "close-day", "copy-standup"]
+            vec![
+                "ask",
+                "todos",
+                "memory",
+                "inbox",
+                "close-day",
+                "copy-standup"
+            ]
         );
         // Trowel closes its panel after a main-list action, so Ask lives in a view; the one source is global.
         assert_eq!(r["sources"].as_array().unwrap().len(), 1);

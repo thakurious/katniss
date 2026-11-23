@@ -9,6 +9,7 @@ mod search;
 mod setup;
 mod todo;
 mod trowel_ext;
+mod trowel_todos;
 mod usage;
 
 use std::process::ExitCode;
