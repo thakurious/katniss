@@ -18,6 +18,7 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
         "embeddings",
         include_str!("../migrations/003_embeddings.sql"),
     ),
+    (4, "asks", include_str!("../migrations/004_asks.sql")),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;
@@ -183,6 +184,7 @@ mod tests {
             "glossary",
             "vault_files",
             "canvas_layout",
+            "asks",
         ] {
             assert!(t.iter().any(|x| x == name), "missing table {name}");
         }

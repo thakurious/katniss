@@ -186,7 +186,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
         .expect("ext_register");
     assert_eq!(reg["ext"], "almanac");
-    assert_eq!(reg["sources"][0]["prefix"], "?");
+    assert_eq!(reg["commands"][0]["opens_view"], "ask");
     assert!(reg["views"]
         .as_array()
         .unwrap()
@@ -259,38 +259,108 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .expect("a toast");
     assert!(toast["text"].as_str().unwrap().contains("filed"), "{toast}");
 
-    // 5. Ask: the row, the stream, the validated sources.
-    trowel.push_event(json!({"event": "ext_query", "request_id": 31, "source_id": "ask", "text": "when did I build the mandate retry flow", "deadline_ms": 500}));
-    let ask = wait_for("the ask row", 10, || {
-        rows_for(&trowel, "ext_rows", "request_id", 31)
+    // 5. Ask is a view (Trowel closes its panel after a main-list action): the question row, the stream, and
+    // after the answer the same view lists the sources and the preview becomes Markdown.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 7, "view_id": "ask", "params": {}}),
+    );
+    wait_for("the ask view", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 7)
     });
-    let row_id = ask["rows"][0]["id"].as_str().unwrap().to_string();
-    assert!(row_id.starts_with("ask|when did I"), "{row_id}");
-    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 32, "row_id": row_id}));
+    trowel.push_event(json!({"event": "ext_view_query", "view_session": 7, "text": "when did I build the mandate retry flow", "filter": ""}));
+    let row_id = wait_for("the question row", 10, || {
+        trowel.received().into_iter().rev().find_map(|v| {
+            (v["op"] == "ext_view_rows" && v["view_session"] == 7)
+                .then(|| v["rows"].as_array().cloned().unwrap_or_default())
+                .and_then(|rows| {
+                    rows.into_iter().find(|r| {
+                        r["id"]
+                            .as_str()
+                            .is_some_and(|i| i.starts_with("ask|when did I"))
+                    })
+                })
+        })
+    })["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 32, "row_id": row_id, "view_session": 7}),
+    );
     let p = wait_for("the ask preview", 10, || {
         rows_for(&trowel, "ext_preview", "request_id", 32)
     });
-    assert_eq!(p["preview"]["type"], "text");
-    let stream = p["preview"]["stream_id"].as_str().unwrap().to_string();
-    trowel.push_event(json!({"event": "ext_action", "row_id": row_id, "action_id": "enter"}));
-    let done = wait_for("the finished answer", 30, || {
-        trowel.received().into_iter().find(|v| {
-            v["op"] == "ext_text" && v["stream_id"] == stream.as_str() && v["done"] == true
+    assert_eq!(p["preview"]["type"], "markdown");
+    assert!(p["preview"]["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("Press **↵**"));
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": row_id, "action_id": "ask", "view_session": 7}),
+    );
+    // The finished answer: a stream that ends, then the list with sources.
+    wait_for("the stream to end", 30, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "ext_text" && v["done"] == true)
+    });
+    let streamed: String = trowel
+        .received()
+        .iter()
+        .filter(|v| v["op"] == "ext_text")
+        .filter_map(|v| v["replace"].as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        !streamed.contains("**"),
+        "a stream shows no Markdown marks: {streamed}"
+    );
+    let with_sources = wait_for("the sources", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 7
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["group"] == "Sources"))
         })
     });
-    let text = done["replace"].as_str().unwrap();
+    let rows = with_sources["rows"].as_array().unwrap();
+    let src = rows.iter().find(|r| r["group"] == "Sources").unwrap();
     assert!(
-        text.contains("You built the mandate retry flow [1] and more."),
-        "{text}"
+        src["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("¹ Mandate retry flow"),
+        "{src}"
     );
+    assert!(!rows
+        .iter()
+        .any(|r| r["title"].as_str().is_some_and(|t| t.contains("[9]"))));
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 33, "row_id": row_id, "view_session": 7}),
+    );
+    let p = wait_for("the answer preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 33)
+    });
+    assert_eq!(p["preview"]["type"], "markdown");
+    let md = p["preview"]["markdown"].as_str().unwrap();
+    assert!(!md.contains("## "), "the question is not repeated: {md}");
     assert!(
-        !text.contains("[9]"),
-        "an invented source must be removed: {text}"
+        md.contains("You built the mandate retry flow¹ and more."),
+        "{md}"
     );
-    assert!(
-        text.contains("Sources\n[1] Mandate retry flow · ledger"),
-        "{text}"
+    assert!(!md.contains("[9]"), "{md}");
+    // It is kept: a later, empty Ask view lists it under "Earlier".
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 8, "view_id": "ask", "params": {}}),
     );
+    let earlier = wait_for("earlier questions", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 8)
+    });
+    assert!(earlier["rows"].as_array().unwrap().iter().any(
+        |r| r["group"] == "Earlier" && r["title"] == "when did I build the mandate retry flow"
+    ));
 
     // 6. Trowel goes away: the extension leaves (Trowel restarts managed ones).
     trowel.drop_clients();

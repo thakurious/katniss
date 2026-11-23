@@ -203,6 +203,31 @@ pub fn run(
     }
 }
 
+/// Keeps an answered question (redacted: PLAN §1.6) so Trowel can list it later.
+pub fn save(
+    conn: &Connection,
+    ts: i64,
+    question: &str,
+    answer: &str,
+    citations: &[Value],
+    mode: &str,
+) {
+    use almanac_core::redact::redact;
+    let r = conn.execute(
+        "INSERT INTO asks(ts, question, answer, citations, mode) VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![
+            ts,
+            redact(question).text,
+            redact(answer).text,
+            serde_json::to_string(citations).unwrap_or_else(|_| "[]".into()),
+            mode
+        ],
+    );
+    if let Err(e) = r {
+        eprintln!("almanacd: keeping an ask failed: {e}");
+    }
+}
+
 /// The vault note for `almanac_id`, from `vault_files`.
 pub fn note_path_in(conn: &Connection, almanac_id: &str) -> Option<String> {
     conn.query_row(
@@ -521,6 +546,27 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
             sent.contains("Mandate retry flow") && !sent.contains("Older thing"),
             "{sent}"
         );
+    }
+
+    #[test]
+    fn an_answered_ask_is_kept_without_secrets() {
+        let f = fx("save");
+        save(
+            &f.conn,
+            5,
+            "why does sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 fail",
+            "Because [1].",
+            &[json!({"n": 1})],
+            "hybrid",
+        );
+        let (q, a, c): (String, String, String) = f
+            .conn
+            .query_row("SELECT question, answer, citations FROM asks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert!(!q.contains("abcdefghijkl"), "{q}");
+        assert_eq!((a.as_str(), c.as_str()), ("Because [1].", "[{\"n\":1}]"));
     }
 
     #[test]

@@ -269,6 +269,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),
         "inbox_list" => done(id, ops::inbox_list(d, p)),
+        "ask_history" => done(id, ops::ask_history(d, p)),
         "inbox_resolve" => done(id, ops::inbox_resolve(d, p)),
         "ask" => ask_start(d, id, p, tx),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
@@ -321,6 +322,7 @@ fn ask_start(
     let _ = tx.send(proto::ok(id, json!({"ask": n})));
     let (d, tx, question) = (d.clone(), tx.clone(), question.to_string());
     std::thread::spawn(move || {
+        let question_text = question.clone();
         let send = |ev| {
             let _ = tx.send(ask::event_json(n, ev));
         };
@@ -340,7 +342,17 @@ fn ask_start(
                     embed: &embed,
                     note_path: &note_path,
                 };
-                ask::run(&env, &question, &history, &stop, &mut |ev| send(ev));
+                ask::run(&env, &question, &history, &stop, &mut |ev| {
+                    if let ask::Event::Done {
+                        text,
+                        citations,
+                        mode,
+                    } = &ev
+                    {
+                        ask::save(&conn, now(), &question_text, text, citations, mode);
+                    }
+                    send(ev)
+                });
             }
         }
         ask::finish(n);
