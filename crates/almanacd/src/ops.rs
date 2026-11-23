@@ -255,6 +255,33 @@ pub fn inbox_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"items": items}))
 }
 
+/// `ask_history {limit?}`: earlier questions with their answers and sources, newest first.
+pub fn ask_history(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(30, |n| n.clamp(1, 200)) as i64;
+    let conn = d.db();
+    let mut s = conn
+        .prepare("SELECT id, ts, question, answer, citations, mode FROM asks ORDER BY ts DESC, id DESC LIMIT ?1")
+        .map_err(internal)?;
+    let items = s
+        .query_map([limit], |r| {
+            let ts: i64 = r.get(1)?;
+            let cites: String = r.get(4)?;
+            Ok(json!({
+                "ask": r.get::<_, i64>(0)?, "ts": ts, "day": d.clock.day_key(ts),
+                "question": r.get::<_, String>(2)?, "answer": r.get::<_, String>(3)?,
+                "citations": serde_json::from_str::<Value>(&cites).unwrap_or(json!([])),
+                "mode": r.get::<_, Option<String>>(5)?,
+            }))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
+}
+
 fn resolved(conn: &Connection, id: i64, state: &str, at: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE inbox SET state=?2, resolved_at=?3 WHERE id=?1",
@@ -493,6 +520,31 @@ mod tests {
                 .unwrap_err()
                 .0,
             Code::NotFound
+        );
+    }
+
+    #[test]
+    fn earlier_asks_come_back_newest_first_with_their_sources() {
+        let d = daemon("history");
+        crate::ask::save(
+            &d.db(),
+            100,
+            "first?",
+            "one [1]",
+            &[json!({"n": 1, "title": "T"})],
+            "hybrid",
+        );
+        crate::ask::save(&d.db(), 200, "second?", "two", &[], "keyword");
+        let r = ask_history(&d, &params_of(json!({}))).unwrap();
+        let items = r["items"].as_array().unwrap();
+        assert_eq!(items[0]["question"], "second?");
+        assert_eq!(items[1]["citations"][0]["title"], "T");
+        assert_eq!(
+            ask_history(&d, &params_of(json!({"limit": 1}))).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
         );
     }
 

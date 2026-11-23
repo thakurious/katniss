@@ -23,6 +23,9 @@ pub fn registration() -> Value {
     json!({
         "ext": EXT_ID, "name": "Almanac", "version": env!("CARGO_PKG_VERSION"), "icon": "timer",
         "commands": [
+            {"id": "ask", "name": "Ask Almanac", "subtitle": "Ask about anything you've worked on",
+             "keywords": ["ask", "question", "search", "find", "history", "answer", "almanac"],
+             "opens_view": "ask", "icon": "text"},
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
@@ -34,11 +37,12 @@ pub fn registration() -> Value {
              "keywords": ["standup", "status", "almanac"], "action": "copy-standup", "icon": "clipboard"}
         ],
         "sources": [
-            {"id": "ask", "name": "Ask", "prefix": "?", "placeholder": "Ask your work history…",
-             "deadline_ms": 500, "max_rows": 1},
             {"id": "memory", "name": "From your work", "global": true, "deadline_ms": 120, "max_rows": 3}
         ],
         "views": [
+            {"id": "ask", "title": "Ask Almanac", "placeholder": "Ask about your work, then press ↵",
+             "layout": "list-preview",
+             "empty": {"title": "Ask about your work", "subtitle": "Type a question and press ↵. Earlier questions are listed here."}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview",
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
@@ -230,6 +234,104 @@ pub fn sources_footer(citations: &[Value], mode: &str) -> String {
     s
 }
 
+/// A streamed answer in progress as plain text: Markdown's marks are removed (the finished answer is
+/// drawn as Markdown, so the marks would show as stray asterisks until then).
+pub fn clean_stream(raw: &str) -> String {
+    let t = raw.replace("**", "").replace("__", "").replace('`', "");
+    let t = t.trim_end_matches('*');
+    t.lines()
+        .map(|l| match l.strip_prefix("- ") {
+            Some(r) => format!("• {r}"),
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The answer as the preview pane draws it: the question as a heading, a blank line before the first
+/// bullet (Markdown needs one), nothing else added.
+pub fn answer_markdown(question: &str, answer: &str) -> String {
+    let mut out = format!("## {question}\n\n");
+    let mut prev_bullet = false;
+    let mut prev_blank = true;
+    for l in answer.trim().lines() {
+        let bullet = l.starts_with("- ") || l.starts_with("* ");
+        if bullet && !prev_bullet && !prev_blank {
+            out.push('\n');
+        }
+        out.push_str(l);
+        out.push('\n');
+        prev_bullet = bullet;
+        prev_blank = l.trim().is_empty();
+    }
+    out
+}
+
+/// What the `ask|…` row needs to know about its question.
+#[derive(Default, Clone, Copy)]
+pub struct AskProgress {
+    pub running: bool,
+    pub answered: bool,
+    pub sources: usize,
+    pub has_note: bool,
+}
+
+pub fn ask_row(q: &str, p: AskProgress, group: &str) -> Value {
+    let subtitle = if p.running {
+        "Answering…".to_string()
+    } else if p.answered {
+        format!("{} sources below", p.sources)
+    } else {
+        "↵ to ask · uses your Claude subscription".to_string()
+    };
+    let mut actions = Vec::new();
+    if p.answered && p.has_note {
+        actions
+            .push(json!({"id": "open-source", "label": "Open the first source", "keys": "enter"}));
+        actions.push(json!({"id": "again", "label": "Ask again"}));
+    } else if p.answered {
+        actions.push(json!({"id": "again", "label": "Ask again", "keys": "enter"}));
+    } else if !p.running {
+        actions.push(json!({"id": "ask", "label": "Ask", "keys": "enter"}));
+    }
+    if !p.running {
+        actions.push(json!({"id": "follow-up", "label": "Ask as a follow-up to the last answer", "keys": "shift+enter"}));
+    }
+    if p.answered {
+        actions.push(json!({"id": "copy", "label": "Copy the answer"}));
+    }
+    json!({"id": format!("ask|{q}"), "title": q, "subtitle": subtitle, "icon": "text",
+           "group": group, "actions": actions})
+}
+
+/// A source of an answer, numbered as the answer cites it.
+pub fn source_row(c: &Value) -> Value {
+    let mut r = entity_row("src", c, None);
+    r["title"] = json!(format!(
+        "[{}] {}",
+        c["n"],
+        c["title"].as_str().unwrap_or("")
+    ));
+    r["group"] = json!("Sources");
+    r
+}
+
+/// An earlier question.
+pub fn history_row(item: &Value, today: &str) -> Value {
+    let n = item["citations"].as_array().map_or(0, Vec::len);
+    json!({
+        "id": format!("h|{}", item["ask"]),
+        "title": item["question"].as_str().unwrap_or(""),
+        "subtitle": format!("{} · {n} sources", day_label(item["day"].as_str().unwrap_or(""), today)),
+        "icon": "text", "group": "Earlier",
+        "actions": [
+            {"id": "show", "label": "Show the answer", "keys": "enter"},
+            {"id": "again", "label": "Ask again"},
+            {"id": "copy", "label": "Copy the answer"}
+        ]
+    })
+}
+
 // ---------------------------------------------------------------- the process
 
 struct ViewState {
@@ -237,14 +339,31 @@ struct ViewState {
     text: String,
     chip: String,
     gen: u64,
+    /// The Ask view: the question whose answer is on screen.
+    current: Option<String>,
 }
 
 #[derive(Default, Clone)]
 struct AskState {
     stream: String,
     running: bool,
+    /// The answer so far, as plain text, for a preview that is requested while it streams.
+    partial: String,
     answer: Option<String>,
     citations: Vec<Value>,
+    error: Option<String>,
+    runs: u64,
+}
+
+impl AskState {
+    fn progress(&self) -> AskProgress {
+        AskProgress {
+            running: self.running,
+            answered: self.answer.is_some(),
+            sources: self.citations.len(),
+            has_note: self.citations.iter().any(|c| c["note"].as_str().is_some()),
+        }
+    }
 }
 
 pub struct Ext {
@@ -316,51 +435,31 @@ impl Ext {
     fn on_query(self: &Arc<Self>, body: &Value) {
         let request_id = body["request_id"].as_u64().unwrap_or(0);
         let text = body["text"].as_str().unwrap_or("").trim();
-        match body["source_id"].as_str() {
-            Some("ask") => {
-                let q = text.trim_start_matches('?').trim();
-                let rows = if q.is_empty() {
-                    vec![]
-                } else {
-                    vec![json!({
-                        "id": format!("ask|{q}"), "title": q, "icon": "text",
-                        "subtitle": "↵ to ask · uses your Claude subscription",
-                        "actions": [
-                            {"id": "enter", "label": "Ask (then open the first source)", "keys": "enter"},
-                            {"id": "follow-up", "label": "Ask as a follow-up", "keys": "shift+enter"},
-                            {"id": "copy", "label": "Copy the answer"},
-                            {"id": "source-1", "label": "Open source 1"},
-                            {"id": "source-2", "label": "Open source 2"},
-                            {"id": "source-3", "label": "Open source 3"}
-                        ]
-                    })]
-                };
-                self.rows(request_id, rows);
-            }
-            Some("memory") => {
-                let rows = match self.dcall(
-                    "search",
-                    json!({"query": text, "limit": 3, "semantic": false}),
-                ) {
-                    Ok(v) => v["hits"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|h| entity_row("s", h, None))
-                        .collect(),
-                    Err(_) => Vec::new(),
-                };
-                self.rows(request_id, rows);
-            }
-            _ => self.rows(request_id, Vec::new()),
-        }
+        let rows = match self.dcall(
+            "search",
+            json!({"query": text, "limit": 3, "semantic": false}),
+        ) {
+            Ok(v) => v["hits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| entity_row("s", h, None))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        self.rows(request_id, rows);
     }
 
-    fn push_view(&self, session: u64, gen: u64) {
-        let (view, text, chip) = {
+    fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
+        let (view, text, chip, current) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
-                Some(v) if v.gen == gen => (v.view.clone(), v.text.clone(), v.chip.clone()),
+                Some(v) if v.gen == gen => (
+                    v.view.clone(),
+                    v.text.clone(),
+                    v.chip.clone(),
+                    v.current.clone(),
+                ),
                 _ => return,
             }
         };
@@ -397,6 +496,7 @@ impl Ext {
                     let n = rows.len();
                     (rows, format!("{n} items"))
                 }),
+            "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             _ => return,
         };
         // A newer keystroke replaced this one while the daemon answered.
@@ -437,6 +537,7 @@ impl Ext {
                             text: String::new(),
                             chip: chip.into(),
                             gen,
+                            current: None,
                         },
                     );
                 }
@@ -456,20 +557,51 @@ impl Ext {
             }
         }
         let me = self.clone();
-        std::thread::spawn(move || me.push_view(session, gen));
+        std::thread::spawn(move || {
+            me.push_view(session, gen, false);
+            // Matches from your work follow a pause in typing: each one is an embedding on Trowel's GPU.
+            std::thread::sleep(Duration::from_millis(300));
+            me.push_view(session, gen, true);
+        });
     }
 
     fn on_preview(self: &Arc<Self>, body: &Value) {
         let request_id = body["request_id"].as_u64().unwrap_or(0);
         let row_id = body["row_id"].as_str().unwrap_or("").to_string();
         let preview = if let Some(q) = row_id.strip_prefix("ask|") {
-            let mut asks = self.asks.lock().unwrap_or_else(|e| e.into_inner());
-            let st = asks.entry(q.to_string()).or_insert_with(|| AskState {
-                stream: format!("ask-{}", short(q)),
-                ..AskState::default()
-            });
-            json!({"type": "text", "stream_id": st.stream,
-                   "initial": st.answer.clone().unwrap_or_else(|| "Press ↵ to ask. The question and the documents it finds go to Claude.".into())})
+            let st = self.ask_state(q);
+            if st.running {
+                json!({"type": "text", "stream_id": st.stream,
+                       "initial": if st.partial.is_empty() { "Searching your history…".to_string() } else { st.partial.clone() }})
+            } else if let Some(a) = &st.answer {
+                let n = st.citations.len();
+                let mut p = json!({"type": "markdown", "markdown": answer_markdown(q, a)});
+                if n > 0 {
+                    p["footer"] = json!(format!("{n} sources are listed below the question"));
+                }
+                p
+            } else if let Some(e) = &st.error {
+                json!({"type": "markdown", "markdown": format!("## {q}\n\nCouldn't answer: {e}\n\nPress **↵** to try again.")})
+            } else {
+                json!({"type": "markdown", "markdown": format!(
+                    "## {q}\n\nPress **↵** to ask. The question and the matching work notes go to Claude, on your subscription.\n\n**Shift+↵** asks as a follow-up to the last answer.")})
+            }
+        } else if let Some(id) = row_id.strip_prefix("h|") {
+            match self.dcall("ask_history", json!({"limit": 200})) {
+                Ok(v) => match v["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|i| i["ask"] == id.parse::<i64>().unwrap_or(-1))
+                {
+                    Some(it) => json!({"type": "markdown", "markdown": answer_markdown(
+                        it["question"].as_str().unwrap_or(""), it["answer"].as_str().unwrap_or(""))}),
+                    None => json!({"type": "markdown", "markdown": "That question is gone."}),
+                },
+                Err(e) => {
+                    json!({"type": "markdown", "markdown": format!("Almanac isn't answering: {e}")})
+                }
+            }
         } else if let Some(id) = row_id.strip_prefix("i|") {
             self.inbox_preview(id)
         } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -578,6 +710,8 @@ impl Ext {
                 me.command(cmd, &action);
             } else if let Some(q) = row_id.strip_prefix("ask|") {
                 me.ask_action(q, &action);
+            } else if let Some(id) = row_id.strip_prefix("h|") {
+                me.history_action(id, &action);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
             } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -658,51 +792,137 @@ impl Ext {
             {
                 v.gen = gen;
             }
-            self.push_view(session, gen);
+            self.push_view(session, gen, false);
+        }
+    }
+
+    fn ask_state(&self, q: &str) -> AskState {
+        self.asks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(q)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The Ask view's list: the question being typed, the answer on screen with its sources, matches from
+    /// your work, and (while the field is empty) earlier questions.
+    fn ask_view_rows(
+        &self,
+        text: &str,
+        current: Option<&str>,
+        with_hits: bool,
+    ) -> anyhow::Result<(Vec<Value>, String)> {
+        let mut rows = Vec::new();
+        if !text.is_empty() && Some(text) != current {
+            rows.push(ask_row(text, self.ask_state(text).progress(), "Ask"));
+        }
+        if let Some(c) = current {
+            let st = self.ask_state(c);
+            rows.push(ask_row(c, st.progress(), "Answer"));
+            rows.extend(st.citations.iter().map(source_row));
+        }
+        if with_hits && text.chars().count() >= 3 {
+            if let Ok(v) = self.dcall("search", json!({"query": text, "limit": 8})) {
+                for h in v["hits"].as_array().into_iter().flatten() {
+                    let mut r = entity_row("s", h, None);
+                    r["group"] = json!("Found in your work");
+                    rows.push(r);
+                }
+            }
+        }
+        if text.is_empty() {
+            let v = self.dcall("ask_history", json!({"limit": 15}))?;
+            let today = v["today"].as_str().unwrap_or("").to_string();
+            for it in v["items"].as_array().into_iter().flatten() {
+                if it["question"].as_str() != current {
+                    rows.push(history_row(it, &today));
+                }
+            }
+        }
+        Ok((
+            rows,
+            "↵ asks · Shift+↵ follows up on the last answer".into(),
+        ))
+    }
+
+    /// Re-sends every open Ask view, which also makes Trowel ask for the selected row's preview again.
+    fn refresh_ask_views(self: &Arc<Self>, set_current: Option<&str>) {
+        let sessions: Vec<(u64, u64)> = {
+            let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            g.iter_mut()
+                .filter(|(_, v)| v.view == "ask")
+                .map(|(n, v)| {
+                    let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    v.gen = gen;
+                    if let Some(q) = set_current {
+                        v.current = Some(q.to_string());
+                    }
+                    (*n, gen)
+                })
+                .collect()
+        };
+        for (n, gen) in sessions {
+            let me = self.clone();
+            std::thread::spawn(move || me.push_view(n, gen, true));
         }
     }
 
     fn ask_action(self: &Arc<Self>, q: &str, action: &str) {
-        let state = self
-            .asks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(q.to_string())
-            .or_insert_with(|| AskState {
-                stream: format!("ask-{}", short(q)),
-                ..AskState::default()
-            })
-            .clone();
+        let state = self.ask_state(q);
         match action {
             "copy" => match &state.answer {
                 Some(a) if self.copy(a) => self.toast("Answer copied"),
                 _ => self.toast("Nothing to copy yet"),
             },
-            a if a.starts_with("source-") => {
-                let n: usize = a[7..].parse().unwrap_or(0);
-                match state
-                    .citations
-                    .iter()
-                    .find(|c| c["n"] == n)
-                    .and_then(|c| c["note"].as_str())
-                {
-                    Some(note) => self.open_note(note),
-                    None => self.toast("No such source"),
-                }
-            }
-            "enter" | "retry" | "follow-up" => {
-                // After an answer, ↵ opens its first source; Shift+↵ and Retry ask again.
-                if action == "enter" && state.answer.is_some() {
-                    match state.citations.iter().find_map(|c| c["note"].as_str()) {
-                        Some(note) => self.open_note(note),
-                        None => self.toast("This answer has no source note to open"),
-                    }
-                    return;
-                }
+            "open-source" => match state.citations.iter().find_map(|c| c["note"].as_str()) {
+                Some(note) => self.open_note(note),
+                None => self.toast("This answer has no source note to open"),
+            },
+            "ask" | "again" | "retry" | "follow-up" => {
                 if state.running {
                     return;
                 }
+                self.refresh_ask_views(Some(q));
                 self.run_ask(q, action == "follow-up");
+            }
+            _ => {}
+        }
+    }
+
+    fn history_action(self: &Arc<Self>, id: &str, action: &str) {
+        let Ok(v) = self.dcall("ask_history", json!({"limit": 200})) else {
+            self.toast("Almanac isn't answering");
+            return;
+        };
+        let Some(it) = v["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| i["ask"] == id.parse::<i64>().unwrap_or(-1))
+        else {
+            self.toast("That question is gone");
+            return;
+        };
+        let q = it["question"].as_str().unwrap_or("").to_string();
+        match action {
+            "copy" => {
+                if !self.copy(it["answer"].as_str().unwrap_or("")) {
+                    self.toast("Can't copy: wl-copy isn't available");
+                }
+            }
+            "again" => self.ask_action(&q, "again"),
+            "show" => {
+                {
+                    let mut g = self.asks.lock().unwrap_or_else(|e| e.into_inner());
+                    let st = g.entry(q.clone()).or_default();
+                    if !st.running {
+                        st.answer = Some(it["answer"].as_str().unwrap_or("").to_string());
+                        st.citations = it["citations"].as_array().cloned().unwrap_or_default();
+                        st.error = None;
+                    }
+                }
+                self.refresh_ask_views(Some(&q));
             }
             _ => {}
         }
@@ -712,8 +932,12 @@ impl Ext {
         let stream = {
             let mut g = self.asks.lock().unwrap_or_else(|e| e.into_inner());
             let st = g.entry(q.to_string()).or_default();
+            st.runs += 1;
+            st.stream = format!("ask-{}-{}", short(q), st.runs);
             st.running = true;
+            st.partial = "Searching your history…".into();
             st.answer = None;
+            st.error = None;
             st.citations.clear();
             st.stream.clone()
         };
@@ -721,6 +945,16 @@ impl Ext {
             let mut o = v;
             o["stream_id"] = json!(stream);
             let _ = self.trowel.send("ext_text", o);
+        };
+        let set_partial = |t: &str| {
+            if let Some(st) = self
+                .asks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(q)
+            {
+                st.partial = t.to_string();
+            }
         };
         send(json!({"replace": "Searching your history…"}));
         let history: Vec<Value> = if follow_up {
@@ -738,12 +972,12 @@ impl Ext {
             Ok(c) => c,
             Err(e) => {
                 send(json!({"error": format!("Almanac isn't running: {e}")}));
-                self.finish_ask(q, None, Vec::new());
+                self.finish_ask(q, Err(format!("Almanac isn't running: {e}")));
                 return;
             }
         };
-        let mut first = true;
-        let mut outcome: Option<(String, Vec<Value>, String)> = None;
+        let mut raw = String::new();
+        let mut outcome: Option<(String, Vec<Value>)> = None;
         let mut failure: Option<String> = None;
         let r = client.call_events(
             "ask",
@@ -752,26 +986,24 @@ impl Ext {
             &mut |ev| match ev["event"].as_str() {
                 Some("ask_reading") => {
                     let n = ev["documents"].as_u64().unwrap_or(0);
-                    if n > 0 {
-                        send(json!({"replace": format!("Reading {n} documents…")}));
+                    if n > 0 && raw.is_empty() {
+                        let t = format!("Reading {n} documents…");
+                        set_partial(&t);
+                        send(json!({"replace": t}));
                     }
                     true
                 }
                 Some("ask_delta") => {
-                    let d = ev["delta"].as_str().unwrap_or("");
-                    if first {
-                        send(json!({"replace": d}));
-                        first = false;
-                    } else {
-                        send(json!({"delta": d}));
-                    }
+                    raw.push_str(ev["delta"].as_str().unwrap_or(""));
+                    let t = clean_stream(&raw);
+                    set_partial(&t);
+                    send(json!({"replace": t}));
                     true
                 }
                 Some("ask_done") => {
                     outcome = Some((
                         ev["text"].as_str().unwrap_or("").to_string(),
                         ev["citations"].as_array().cloned().unwrap_or_default(),
-                        ev["mode"].as_str().unwrap_or("").to_string(),
                     ));
                     false
                 }
@@ -795,39 +1027,48 @@ impl Ext {
             },
         );
         match (r, outcome, failure) {
-            (_, Some((text, citations, mode)), _) => {
-                let full = format!("{text}{}", sources_footer(&citations, &mode));
-                send(json!({"replace": full, "done": true}));
+            (_, Some((text, citations)), _) => {
+                send(json!({"done": true}));
                 if !text.starts_with("I couldn't find") {
                     let mut chain = self.chain.lock().unwrap_or_else(|e| e.into_inner());
-                    chain.push((q.to_string(), text));
+                    chain.push((q.to_string(), text.clone()));
                     let drop = chain.len().saturating_sub(3);
                     chain.drain(..drop);
                 }
-                self.finish_ask(q, Some(full), citations);
+                self.finish_ask(q, Ok((text, citations)));
             }
             (_, None, Some(msg)) => {
-                send(json!({"error": msg}));
-                self.finish_ask(q, None, Vec::new());
+                send(json!({"error": msg.clone()}));
+                self.finish_ask(q, Err(msg));
             }
             (Err(e), None, None) => {
                 send(json!({"error": e.to_string()}));
-                self.finish_ask(q, None, Vec::new());
+                self.finish_ask(q, Err(e.to_string()));
             }
             (Ok(_), None, None) => {
-                send(json!({"error": "Almanac ended the answer early"}));
-                self.finish_ask(q, None, Vec::new());
+                let m = "Almanac ended the answer early".to_string();
+                send(json!({"error": m.clone()}));
+                self.finish_ask(q, Err(m));
             }
         }
     }
 
-    fn finish_ask(&self, q: &str, answer: Option<String>, citations: Vec<Value>) {
-        let mut g = self.asks.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(st) = g.get_mut(q) {
-            st.running = false;
-            st.answer = answer;
-            st.citations = citations;
+    fn finish_ask(self: &Arc<Self>, q: &str, result: Result<(String, Vec<Value>), String>) {
+        {
+            let mut g = self.asks.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(st) = g.get_mut(q) {
+                st.running = false;
+                match result {
+                    Ok((text, citations)) => {
+                        st.answer = Some(text);
+                        st.citations = citations;
+                    }
+                    Err(e) => st.error = Some(e),
+                }
+            }
         }
+        // The list gains its sources, and the preview is requested again: now as Markdown.
+        self.refresh_ask_views(None);
     }
 
     fn handle(self: &Arc<Self>, name: &str, body: &Value) {
@@ -990,6 +1231,87 @@ mod tests {
     }
 
     #[test]
+    fn a_streaming_answer_loses_its_markdown_marks_and_bullets_become_dots() {
+        assert_eq!(
+            clean_stream("**12 Nov** built it [1]\n- **13 Nov** fixed"),
+            "12 Nov built it [1]\n• 13 Nov fixed"
+        );
+        // A bold mark split across two chunks never shows a lone asterisk.
+        assert_eq!(clean_stream("Built it *"), "Built it ");
+    }
+
+    #[test]
+    fn the_answer_is_a_heading_then_text_with_a_blank_line_before_bullets() {
+        let m = answer_markdown("when?", "It was Nov.\n- **12 Nov** one\n- **13 Nov** two");
+        assert_eq!(
+            m,
+            "## when?\n\nIt was Nov.\n\n- **12 Nov** one\n- **13 Nov** two\n"
+        );
+        // Already separated: nothing is added.
+        assert_eq!(answer_markdown("q", "A.\n\n- b"), "## q\n\nA.\n\n- b\n");
+    }
+
+    #[test]
+    fn the_ask_row_changes_its_first_action_with_what_has_happened() {
+        let fresh = ask_row("q", AskProgress::default(), "Ask");
+        assert_eq!(fresh["actions"][0]["id"], "ask");
+        assert_eq!(fresh["actions"][0]["keys"], "enter");
+        let running = ask_row(
+            "q",
+            AskProgress {
+                running: true,
+                ..AskProgress::default()
+            },
+            "Answer",
+        );
+        assert_eq!(running["subtitle"], "Answering…");
+        assert_eq!(running["actions"], json!([]));
+        let done = ask_row(
+            "q",
+            AskProgress {
+                answered: true,
+                sources: 3,
+                has_note: true,
+                running: false,
+            },
+            "Answer",
+        );
+        assert_eq!(done["subtitle"], "3 sources below");
+        assert_eq!(done["actions"][0]["id"], "open-source");
+        assert_eq!(done["actions"][0]["keys"], "enter");
+        let no_note = ask_row(
+            "q",
+            AskProgress {
+                answered: true,
+                sources: 1,
+                has_note: false,
+                running: false,
+            },
+            "Answer",
+        );
+        assert_eq!(no_note["actions"][0]["id"], "again");
+    }
+
+    #[test]
+    fn sources_and_earlier_questions_are_rows_in_their_own_groups() {
+        let c = json!({"n": 2, "kind": "session", "id": "claude:a", "title": "Mandates", "project": "ledger",
+                       "day": "2026-11-12", "note": "Almanac/x.md"});
+        let r = source_row(&c);
+        assert_eq!(
+            (r["title"].as_str().unwrap(), r["group"].as_str().unwrap()),
+            ("[2] Mandates", "Sources")
+        );
+        assert_eq!(r["id"], "src|session|claude:a");
+        let h = history_row(
+            &json!({"ask": 7, "question": "when?", "day": "2026-11-22", "citations": [1, 2]}),
+            "2026-11-23",
+        );
+        assert_eq!(h["id"], "h|7");
+        assert_eq!(h["subtitle"], "Yesterday · 2 sources");
+        assert_eq!(h["group"], "Earlier");
+    }
+
+    #[test]
     fn the_badge_counts_questions_not_warnings_and_is_absent_when_there_are_none() {
         let items = vec![
             json!({"kind": "feature_guess"}),
@@ -1017,9 +1339,13 @@ mod tests {
             .iter()
             .map(|c| c["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, vec!["memory", "inbox", "close-day", "copy-standup"]);
-        assert_eq!(r["sources"][0]["prefix"], "?");
-        assert_eq!(r["sources"][1]["global"], true);
+        assert_eq!(
+            ids,
+            vec!["ask", "memory", "inbox", "close-day", "copy-standup"]
+        );
+        // Trowel closes its panel after a main-list action, so Ask lives in a view; the one source is global.
+        assert_eq!(r["sources"].as_array().unwrap().len(), 1);
+        assert_eq!(r["sources"][0]["global"], true);
         // Commands that open a view name a view that is declared.
         for c in r["commands"].as_array().unwrap() {
             if let Some(v) = c["opens_view"].as_str() {
