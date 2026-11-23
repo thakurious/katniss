@@ -1,0 +1,599 @@
+//! Socket ops that read or change what the user manages from Trowel (PLAN A5): search, the Memory
+//! timeline, one entity's text, and the Inbox. Each takes the request's parameters and returns the result
+//! object or a protocol error; `server.rs` only routes.
+
+use almanac_core::jobs;
+use almanac_core::proto::Code;
+use almanac_index::{hybrid, Filters};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use crate::ask::{note_id, note_path_in};
+use crate::state::{now, Daemon};
+
+pub type OpResult = Result<Value, (Code, String)>;
+
+/// An inbox row: kind, key, title, body, actions, state.
+type InboxRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
+fn internal(e: impl std::fmt::Display) -> (Code, String) {
+    (Code::Internal, e.to_string())
+}
+
+fn bad(m: impl Into<String>) -> (Code, String) {
+    (Code::BadRequest, m.into())
+}
+
+fn str_of<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// The vault id of an entity that has a note.
+pub fn vault_id(kind: &str, id: &str) -> Option<String> {
+    match kind {
+        "feature" => Some(format!("feature:{id}")),
+        _ => note_id(kind, id),
+    }
+}
+
+/// `search {query, project?, since?, until?, kinds?, limit?}`: keyword and meaning, as `almanac search`.
+pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let query = str_of(p, "query").ok_or_else(|| bad("\"query\" is required"))?;
+    // Before taking the shared connection: this may wait on the embedder for up to its deadline.
+    // `semantic: false` is for typing in Trowel's main list, where a vector would miss its deadline.
+    let semantic = p.get("semantic").and_then(Value::as_bool).unwrap_or(true);
+    let qvec = semantic
+        .then(|| almanac_index::embed::query_vector(query, std::time::Duration::from_millis(800)))
+        .flatten();
+    let conn = d.db();
+    let mut f = Filters {
+        limit: p
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(20, |n| n.clamp(1, 100) as usize),
+        since: p.get("since").and_then(Value::as_i64),
+        until: p.get("until").and_then(Value::as_i64),
+        kinds: p
+            .get("kinds")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|k| k.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ..Filters::default()
+    };
+    if let Some(sel) = str_of(p, "project") {
+        f.project_id = match almanac_core::store::find_project(&conn, sel).map_err(internal)? {
+            Ok(id) => Some(id),
+            Err(_) => return Err((Code::NotFound, format!("no project matches {sel:?}"))),
+        };
+    }
+    let t = now();
+    let hits = hybrid(
+        &conn,
+        query,
+        &f,
+        qvec.as_ref().map(|(m, v)| (m.as_str(), v.as_slice())),
+        t,
+    )
+    .map_err(internal)?;
+    let rows: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            json!({
+                "kind": h.kind, "id": h.id, "project": h.project, "ts": h.ts,
+                "day": d.clock.day_key(h.ts), "title": h.title, "snippet": h.snippet,
+                "score": h.score,
+                "note": vault_id(&h.kind, &h.id).and_then(|i| note_path_in(&conn, &i)),
+            })
+        })
+        .collect();
+    Ok(json!({"hits": rows, "mode": if qvec.is_some() { "hybrid" } else { "keyword" }}))
+}
+
+/// `memory_list {kind?, text?, limit?}`: features, sessions and PRs, newest first.
+pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let kind = str_of(p, "kind").unwrap_or("all");
+    if !["all", "feature", "session", "pr"].contains(&kind) {
+        return Err(bad("\"kind\" is all, feature, session or pr"));
+    }
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(100, |n| n.clamp(1, 200)) as i64;
+    let like = str_of(p, "text").map(|t| {
+        format!(
+            "%{}%",
+            t.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        )
+    });
+    let conn = d.db();
+    let mut s = conn
+        .prepare(
+            "SELECT kind, id, title, project, ts, status FROM (
+               SELECT 'feature' AS kind, CAST(f.id AS TEXT) AS id, COALESCE(f.title, f.slug) AS title,
+                      p.name AS project, COALESCE(f.last_ts, 0) AS ts, f.status AS status
+                 FROM features f JOIN projects p ON p.id = f.project_id WHERE p.excluded = 0
+               UNION ALL
+               SELECT 'session', s.id,
+                      COALESCE(json_extract(s.summary, '$.title'), s.title, '(untitled session)'),
+                      p.name, COALESCE(s.last_at, s.started_at, 0), s.tool
+                 FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+                WHERE COALESCE(p.excluded, 0) = 0 AND (s.summary IS NOT NULL OR s.turns > 0)
+               UNION ALL
+               SELECT 'pr', r.id, COALESCE(r.title, r.id), p.name,
+                      COALESCE(r.merged_at, r.updated_at, r.created_at, 0), r.state
+                 FROM prs r LEFT JOIN projects p ON p.id = r.project_id WHERE COALESCE(p.excluded, 0) = 0
+             )
+             WHERE (?1 = 'all' OR kind = ?1)
+               AND (?2 IS NULL OR title LIKE ?2 ESCAPE '\\' OR COALESCE(project, '') LIKE ?2 ESCAPE '\\')
+             ORDER BY ts DESC LIMIT ?3",
+        )
+        .map_err(internal)?;
+    let rows = s
+        .query_map(params![kind, like, limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(kind, id, title, project, ts, status)| {
+            let note = vault_id(&kind, &id).and_then(|i| note_path_in(&conn, &i));
+            json!({"kind": kind, "id": id, "title": title, "project": project, "ts": ts,
+                   "day": d.clock.day_key(ts), "status": status, "note": note})
+        })
+        .collect();
+    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
+}
+
+/// The Markdown of a note file without its frontmatter and region markers.
+fn readable(text: &str) -> String {
+    let body = match text.strip_prefix("---\n") {
+        Some(rest) => rest.split_once("\n---\n").map_or(rest, |(_, b)| b),
+        None => text,
+    };
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with("<!-- almanac:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+/// `entity_get {kind, entity}`: the text to preview. The vault note when there is one, otherwise what the
+/// index holds for the entity.
+pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let kind = str_of(p, "kind").ok_or_else(|| bad("\"kind\" is required"))?;
+    // Not "id": that is the request envelope's own field.
+    let id =
+        str_of(p, "entity").ok_or_else(|| bad("\"entity\" (the id of the thing) is required"))?;
+    let conn = d.db();
+    let note = vault_id(kind, id).and_then(|i| note_path_in(&conn, &i));
+    let from_note = note.as_ref().and_then(|rel| {
+        let root = d.paths.expand(&d.config.vault.path);
+        std::fs::read_to_string(root.join(rel))
+            .ok()
+            .map(|t| readable(&t))
+    });
+    let markdown = match from_note.filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None => {
+            let parts: Vec<String> = conn
+                .prepare(
+                    "SELECT text FROM chunks WHERE entity_type=?1 AND entity_id=?2 ORDER BY id",
+                )
+                .and_then(|mut s| {
+                    s.query_map(params![kind, id], |r| r.get(0))?
+                        .collect::<Result<_, _>>()
+                })
+                .map_err(internal)?;
+            if parts.is_empty() {
+                return Err((Code::NotFound, format!("nothing is stored for {kind} {id}")));
+            }
+            parts.join("\n")
+        }
+    };
+    let url: Option<String> = (kind == "pr")
+        .then(|| {
+            conn.query_row("SELECT url FROM prs WHERE id=?1", [id], |r| r.get(0))
+                .optional()
+                .ok()
+                .flatten()
+                .flatten()
+        })
+        .flatten();
+    let vault = d.config.vault.path.clone();
+    Ok(
+        json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url}),
+    )
+}
+
+/// `inbox_list {state?}`: open items first (default), newest first.
+pub fn inbox_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let state = str_of(p, "state").unwrap_or("open");
+    let conn = d.db();
+    let mut s = conn
+        .prepare(
+            "SELECT id, kind, title, body, actions, state, created_at, resolved_at FROM inbox
+             WHERE state = ?1 ORDER BY created_at DESC, id DESC LIMIT 200",
+        )
+        .map_err(internal)?;
+    let items = s
+        .query_map([state], |r| {
+            let actions: Option<String> = r.get(4)?;
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?, "kind": r.get::<_, Option<String>>(1)?,
+                "title": r.get::<_, Option<String>>(2)?, "body": r.get::<_, Option<String>>(3)?,
+                "actions": actions.and_then(|a| serde_json::from_str::<Value>(&a).ok()).unwrap_or(json!([])),
+                "state": r.get::<_, Option<String>>(5)?, "created_at": r.get::<_, Option<i64>>(6)?,
+                "resolved_at": r.get::<_, Option<i64>>(7)?,
+            }))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    Ok(json!({"items": items}))
+}
+
+fn resolved(conn: &Connection, id: i64, state: &str, at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE inbox SET state=?2, resolved_at=?3 WHERE id=?1",
+        params![id, state, at],
+    )?;
+    Ok(())
+}
+
+/// `inbox_resolve {id, action}`: does what the action means for the item's kind, then closes the item.
+pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = p
+        .get("item")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("\"item\" (the inbox id) is required"))?;
+    let action = str_of(p, "action").ok_or_else(|| bad("\"action\" is required"))?;
+    let conn = d.db();
+    let row: Option<InboxRow> = conn
+        .query_row(
+            "SELECT COALESCE(kind,''), COALESCE(key,''), title, body, actions, COALESCE(state,'') FROM inbox WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some((kind, key, title, body, actions, state)) = row else {
+        return Err((Code::NotFound, format!("no inbox item {id}")));
+    };
+    if state != "open" {
+        return Err((Code::BadRequest, format!("item {id} is already {state}")));
+    }
+    let allowed: Vec<String> = actions
+        .and_then(|a| serde_json::from_str(&a).ok())
+        .unwrap_or_default();
+    if !allowed.iter().any(|a| a == action) {
+        return Err(bad(format!(
+            "{action:?} isn't an action of this item ({})",
+            allowed.join(", ")
+        )));
+    }
+    let t = now();
+    let body = body.unwrap_or_default();
+    let said = match (kind.as_str(), action) {
+        ("feature_guess", a) => {
+            almanac_llm::group::resolve_guess(&conn, &body, title.as_deref().unwrap_or(""), a, t)
+                .map_err(|e| (Code::BadRequest, e))?
+        }
+        ("vault_edit", a @ ("keep" | "regenerate")) => {
+            let (note, region) = body
+                .split_once('\u{1}')
+                .ok_or_else(|| internal("malformed vault_edit item"))?;
+            let vault = almanac_vault::Vault::new(d.paths.expand(&d.config.vault.path));
+            vault
+                .resolve(&conn, note, region, a == "keep")
+                .map_err(internal)?;
+            if a == "keep" {
+                "Almanac will leave that part of the note alone".to_string()
+            } else {
+                "Almanac will rewrite that part at the next sync".to_string()
+            }
+        }
+        ("job_dead", "retry") => {
+            let job_key = key.strip_prefix("job:").unwrap_or(&key);
+            let job: Option<i64> = conn
+                .query_row("SELECT id FROM jobs WHERE key=?1", [job_key], |r| r.get(0))
+                .optional()
+                .map_err(internal)?;
+            match job {
+                Some(j) => {
+                    jobs::retry(&conn, j, t).map_err(internal)?;
+                    "the job is queued again".to_string()
+                }
+                None => "the job no longer exists".to_string(),
+            }
+        }
+        (_, "dismiss") => "dismissed".to_string(),
+        (k, a) => return Err(bad(format!("{a:?} isn't supported for {k:?} items"))),
+    };
+    let new_state = if action == "dismiss" || action == "skip" {
+        "dismissed"
+    } else {
+        "done"
+    };
+    resolved(&conn, id, new_state, t).map_err(internal)?;
+    Ok(json!({"item": id, "state": new_state, "said": said}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use almanac_core::config::Config;
+    use almanac_core::paths::Paths;
+    use chrono::NaiveTime;
+
+    fn daemon(name: &str) -> Daemon {
+        let root = std::env::temp_dir().join(format!("almanacd-ops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = Config::default();
+        cfg.vault.path = root.join("vault").display().to_string();
+        let conn = almanac_core::db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(1,'github.com/o/ledger','ledger',0,0)", []).unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(2,'github.com/o/secret','secret',1,0)", []).unwrap();
+        Daemon::new(
+            Paths::under(&root),
+            cfg,
+            almanac_core::day::DayClock::new(
+                chrono_tz::Asia::Kolkata,
+                NaiveTime::from_hms_opt(4, 0, 0).unwrap(),
+            ),
+            conn,
+        )
+    }
+
+    fn params_of(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn inbox(d: &Daemon, kind: &str, key: &str, title: &str, body: &str, actions: &str) -> i64 {
+        let c = d.db();
+        c.execute(
+            "INSERT INTO inbox(kind, key, title, body, actions, state, created_at) VALUES(?1,?2,?3,?4,?5,'open',1)",
+            params![kind, key, title, body, actions],
+        )
+        .unwrap();
+        c.last_insert_rowid()
+    }
+
+    fn session(d: &Daemon, id: &str, project: i64) {
+        d.db().execute(
+            "INSERT INTO sessions(id, tool, project_id, title, started_at, last_at, turns, settled) VALUES(?1,'claude',?2,'Fix retries',100,200,3,1)",
+            params![id, project],
+        ).unwrap();
+    }
+
+    #[test]
+    fn a_feature_guess_can_be_accepted_made_new_or_skipped_and_each_closes_the_item() {
+        let d = daemon("guess");
+        d.db().execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',1,1)", []).unwrap();
+        for s in ["claude:a", "claude:b", "claude:c"] {
+            session(&d, s, 1);
+        }
+        let body = |s: &str| {
+            json!({"session": s, "feature_id": 7, "slug": "mandates", "title": "PayCo mandates"})
+                .to_string()
+        };
+        let actions = "[\"yes\",\"new_feature\",\"skip\"]";
+        let yes = inbox(
+            &d,
+            "feature_guess",
+            "g:a",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:a"),
+            actions,
+        );
+        let new = inbox(
+            &d,
+            "feature_guess",
+            "g:b",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:b"),
+            actions,
+        );
+        let skip = inbox(
+            &d,
+            "feature_guess",
+            "g:c",
+            "Is this part of “PayCo mandates”?",
+            &body("claude:c"),
+            actions,
+        );
+        inbox_resolve(&d, &params_of(json!({"item": yes, "action": "yes"}))).unwrap();
+        inbox_resolve(
+            &d,
+            &params_of(json!({"item": new, "action": "new_feature"})),
+        )
+        .unwrap();
+        let r = inbox_resolve(&d, &params_of(json!({"item": skip, "action": "skip"}))).unwrap();
+        assert_eq!(r["state"], "dismissed");
+        let fid = |s: &str| -> Option<i64> {
+            d.db()
+                .query_row("SELECT feature_id FROM sessions WHERE id=?1", [s], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(fid("claude:a"), Some(7));
+        let own = fid("claude:b").expect("a feature of its own");
+        assert_ne!(own, 7);
+        assert_eq!(fid("claude:c"), None);
+        let open: i64 = d
+            .db()
+            .query_row("SELECT count(*) FROM inbox WHERE state='open'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(open, 0);
+    }
+
+    #[test]
+    fn an_item_made_before_answers_were_stored_still_resolves_by_its_title() {
+        let d = daemon("legacy");
+        d.db().execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(7,1,'mandates','PayCo mandates','active',1,1)", []).unwrap();
+        session(&d, "claude:old", 1);
+        let id = inbox(
+            &d,
+            "feature_guess",
+            "g:old",
+            "Is this part of “PayCo mandates”?",
+            "claude:old",
+            "[\"yes\",\"skip\"]",
+        );
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "yes"}))).unwrap();
+        let fid: Option<i64> = d
+            .db()
+            .query_row(
+                "SELECT feature_id FROM sessions WHERE id='claude:old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fid, Some(7));
+    }
+
+    #[test]
+    fn actions_the_item_doesnt_offer_and_second_answers_are_refused() {
+        let d = daemon("refuse");
+        let id = inbox(&d, "collector_format", "c:x", "x", "", "[\"dismiss\"]");
+        let e = inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap_err();
+        assert_eq!(e.0, Code::BadRequest);
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap();
+        let e =
+            inbox_resolve(&d, &params_of(json!({"item": id, "action": "dismiss"}))).unwrap_err();
+        assert!(e.1.contains("already"), "{}", e.1);
+        assert_eq!(
+            inbox_resolve(&d, &params_of(json!({"item": 999, "action": "dismiss"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
+    }
+
+    #[test]
+    fn a_dead_job_is_retried_from_the_inbox() {
+        let d = daemon("retry");
+        d.db().execute("INSERT INTO jobs(kind, key, payload, lane, state, next_at, created_at, updated_at, attempts) VALUES('collect','collect:git','{}','io','dead',0,0,0,5)", []).unwrap();
+        let id = inbox(
+            &d,
+            "job_dead",
+            "job:collect:git",
+            "Job failed 5 times: collect",
+            "boom",
+            "[\"retry\",\"dismiss\"]",
+        );
+        inbox_resolve(&d, &params_of(json!({"item": id, "action": "retry"}))).unwrap();
+        let state: String = d
+            .db()
+            .query_row("SELECT state FROM jobs WHERE key='collect:git'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(state, "queued");
+    }
+
+    #[test]
+    fn memory_lists_newest_first_filters_by_kind_and_text_and_hides_excluded_projects() {
+        let d = daemon("memory");
+        {
+            let c = d.db();
+            c.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(1,1,'a','Mandates','active',1,500)", []).unwrap();
+            c.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(2,2,'b','Hidden','active',1,900)", []).unwrap();
+            c.execute("INSERT INTO prs(id, project_id, number, title, state, created_at, updated_at) VALUES('h/o/r#1',1,1,'Fix 100% billing','open',1,700)", []).unwrap();
+        }
+        session(&d, "claude:s", 1);
+        let all = memory_list(&d, &params_of(json!({}))).unwrap();
+        let titles: Vec<&str> = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, vec!["Fix 100% billing", "Mandates", "Fix retries"]);
+        let prs = memory_list(&d, &params_of(json!({"kind": "pr"}))).unwrap();
+        assert_eq!(prs["items"].as_array().unwrap().len(), 1);
+        // `%` in the filter is a character, not a wildcard.
+        let pct = memory_list(&d, &params_of(json!({"text": "100%"}))).unwrap();
+        assert_eq!(pct["items"].as_array().unwrap().len(), 1);
+        let none = memory_list(&d, &params_of(json!({"text": "%"}))).unwrap();
+        assert_eq!(none["items"].as_array().unwrap().len(), 1);
+        assert!(memory_list(&d, &params_of(json!({"kind": "bogus"}))).is_err());
+    }
+
+    #[test]
+    fn an_entity_previews_from_its_vault_note_without_frontmatter_else_from_the_index() {
+        let d = daemon("entity");
+        d.db().execute("INSERT INTO chunks(entity_type, entity_id, ts, title, text, hash) VALUES('session','claude:s',1,'t','From the index','h')", []).unwrap();
+        let r = entity_get(
+            &d,
+            &params_of(json!({"kind": "session", "entity": "claude:s"})),
+        )
+        .unwrap();
+        assert_eq!(r["markdown"], "From the index");
+        // Now a note exists in the vault.
+        let vault = d.paths.expand(&d.config.vault.path);
+        std::fs::create_dir_all(vault.join("Almanac")).unwrap();
+        std::fs::write(
+            vault.join("Almanac/s.md"),
+            "---\nalmanac_id: x\n---\n# Note\nFrom the note\n",
+        )
+        .unwrap();
+        d.db().execute("INSERT INTO vault_files(almanac_id, path, written_at) VALUES('session:claude:s','Almanac/s.md',1)", []).unwrap();
+        let r = entity_get(
+            &d,
+            &params_of(json!({"kind": "session", "entity": "claude:s"})),
+        )
+        .unwrap();
+        assert_eq!(r["markdown"], "# Note\nFrom the note");
+        assert_eq!(r["note"], "Almanac/s.md");
+        assert_eq!(
+            entity_get(&d, &params_of(json!({"kind": "session", "entity": "nope"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
+    }
+
+    #[test]
+    fn a_note_reads_without_frontmatter_or_markers() {
+        let t = "---\nalmanac_id: x\n---\n# Title\n<!-- almanac:begin summary -->\nBody\n<!-- almanac:end summary -->\n";
+        assert_eq!(readable(t), "# Title\nBody");
+        assert_eq!(readable("plain"), "plain");
+    }
+
+    #[test]
+    fn only_sessions_prs_and_features_have_notes() {
+        assert_eq!(vault_id("feature", "12").as_deref(), Some("feature:12"));
+        assert_eq!(
+            vault_id("session", "claude:a").as_deref(),
+            Some("session:claude:a")
+        );
+        assert_eq!(vault_id("commit", "abc"), None);
+    }
+}

@@ -11,7 +11,7 @@ tags: [project]
 **This week:** 1 commits · 1 sessions
 
 ## Features (newest first)
-- [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]] · active · 2026-11-18
+- [[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]] · active · 2026-11-18
 
 ## Recent days
 - [[Daybook/2026/2026-11-18|2026-11-18]] · 1 items

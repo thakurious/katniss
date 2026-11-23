@@ -149,13 +149,13 @@ pub fn run(r: &Run<'_>, now: impl Fn() -> i64) -> Result<Done, Error> {
 }
 
 /// Reads the `stream-json` lines of one run.
-pub fn parse(
+/// The `result` line of a run and the utilization its `rate_limit_event` carried, or why the run failed.
+fn result_of(
     stdout: &str,
     stderr: &str,
     code: Option<i32>,
-    elapsed: Duration,
     now: i64,
-) -> Result<Done, Error> {
+) -> Result<(Value, Option<Utilization>), Error> {
     let mut result: Option<Value> = None;
     let mut util: Option<Utilization> = None;
     let mut rejected_reset: Option<i64> = None;
@@ -219,6 +219,18 @@ pub fn parse(
             text
         }));
     }
+    Ok((res, util))
+}
+
+/// Reads the `stream-json` lines of one structured run.
+pub fn parse(
+    stdout: &str,
+    stderr: &str,
+    code: Option<i32>,
+    elapsed: Duration,
+    now: i64,
+) -> Result<Done, Error> {
+    let (res, util) = result_of(stdout, stderr, code, now)?;
     let value = match res.get("structured_output") {
         Some(v) if !v.is_null() => v.clone(),
         // Without a schema, or an older build, the JSON is in `result` as text.
@@ -239,6 +251,172 @@ pub fn parse(
             .as_i64()
             .unwrap_or(elapsed.as_millis() as i64),
         cost_usd: res["total_cost_usd"].as_f64().unwrap_or(0.0),
+        utilization: util,
+    })
+}
+
+// ---- streamed text (Ask) ----
+
+pub struct TextRun<'a> {
+    pub bin: &'a str,
+    pub config_dir: &'a Path,
+    pub cwd: &'a Path,
+    pub model: &'a str,
+    pub effort: &'a str,
+    pub system_file: &'a Path,
+    pub input: &'a str,
+    pub timeout: Duration,
+    pub stop: Option<&'a AtomicBool>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextDone {
+    pub text: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub duration_ms: i64,
+    pub utilization: Option<Utilization>,
+}
+
+pub fn text_args(r: &TextRun<'_>) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--model",
+        r.model,
+        "--effort",
+        r.effort,
+        "--system-prompt-file",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect();
+    a.push(r.system_file.display().to_string());
+    a.extend(
+        [
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
+    );
+    a
+}
+
+/// The text of one `content_block_delta/text_delta` line (API-NOTES: Streaming), if it is one.
+pub fn text_delta(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v["type"] != "stream_event" || v["event"]["type"] != "content_block_delta" {
+        return None;
+    }
+    let d = &v["event"]["delta"];
+    (d["type"] == "text_delta")
+        .then(|| d["text"].as_str().map(str::to_string))
+        .flatten()
+}
+
+/// Runs `claude -p` for free text, calling `on_delta` for each piece as it arrives.
+pub fn run_text(
+    r: &TextRun<'_>,
+    on_delta: &mut dyn FnMut(&str),
+    now: impl Fn() -> i64,
+) -> Result<TextDone, Error> {
+    let mut cmd = Command::new(r.bin);
+    cmd.args(text_args(r))
+        .current_dir(r.cwd)
+        .env("CLAUDE_CONFIG_DIR", r.config_dir)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error::Failed(format!("can't run `{}`: {e}", r.bin)))?;
+    let mut stdin = child.stdin.take().expect("piped");
+    let input = r.input.to_owned();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let out = child.stdout.take().expect("piped");
+    let mut err = child.stderr.take().expect("piped");
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let reader = std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = err.read_to_string(&mut s);
+        s
+    });
+    let started = Instant::now();
+    let mut stdout = String::new();
+    let mut streamed = String::new();
+    let status = loop {
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(line) => {
+                if let Some(t) = text_delta(&line) {
+                    streamed.push_str(&t);
+                    on_delta(&t);
+                }
+                stdout.push_str(&line);
+                stdout.push('\n');
+                continue;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The stream ended: the process is exiting.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break child
+                    .wait()
+                    .map_err(|e| Error::Failed(format!("waiting for claude failed: {e}")))?;
+            }
+        }
+        if r.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Interrupted);
+        }
+        if started.elapsed() > r.timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Failed(format!(
+                "claude didn't answer within {} s",
+                r.timeout.as_secs()
+            )));
+        }
+    };
+    let _ = writer.join();
+    let _ = reader.join();
+    let stderr = err_reader.join().unwrap_or_default();
+    let (res, util) = result_of(&stdout, &stderr, status.code(), now())?;
+    let usage = &res["usage"];
+    let tokens = |k: &str| usage[k].as_i64().unwrap_or(0);
+    let text = res["result"]
+        .as_str()
+        .map(str::to_string)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(streamed);
+    Ok(TextDone {
+        text,
+        input_tokens: tokens("input_tokens")
+            + tokens("cache_creation_input_tokens")
+            + tokens("cache_read_input_tokens"),
+        output_tokens: tokens("output_tokens"),
+        duration_ms: res["duration_ms"]
+            .as_i64()
+            .unwrap_or(started.elapsed().as_millis() as i64),
         utilization: util,
     })
 }

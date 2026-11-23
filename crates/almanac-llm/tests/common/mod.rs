@@ -59,6 +59,11 @@ case "$mode" in
       esac
     done
     ok "{\"assignments\":[${items%,}]}";;
+  text)
+    event allowed "$(cat "$DIR/util" 2>/dev/null || echo 0.2)"
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The mandate work landed "}}}'
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"on 12 Nov [1]. Also [9]."}}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"total_cost_usd":0.001,"result":"The mandate work landed on 12 Nov [1]. Also [9].","usage":{"input_tokens":10,"cache_creation_input_tokens":90,"output_tokens":20}}';;
   summaries|omit_second)
     event allowed "$(cat "$DIR/util" 2>/dev/null || echo 0.2)"
     items=""

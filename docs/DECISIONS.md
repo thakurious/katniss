@@ -62,6 +62,11 @@ Trowel**; redaction applies before any LLM call or index write; all Trowel-facin
 views (Trowel stays free of Almanac code). A11 keeps Soak and Packaging; its Jira/Slack evidence for the Daybook
 moves into A12.
 
+**Amendment (human, 2026-11-23): Almanac's own task tracker is primary.** Every todo and feature has an Almanac id and a
+title in the human's words; a Jira key is an alias field (`jira: AD-2404` plus its URL) that search, Trowel and the
+vault find by number, never the primary identifier or a note title. A Jira ticket that arrives (A12) creates or links a
+todo with `source = jira`; it does not replace it. Closing a ticket in Jira proposes closing the todo, and write-back stays confirm-first.
+
 ## D18. Stopgap call recorder before A6 (agent, 2026-11-19, at the human's request)
 The human asked for a bar button to record today's calls for analysis. `scripts/almanac-rec` (bash + `pw-record` +
 `ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's

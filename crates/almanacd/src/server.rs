@@ -12,6 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::state::{now, Daemon};
+use crate::{ask, ops};
 
 pub async fn serve(d: Arc<Daemon>, listener: UnixListener) {
     let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
@@ -36,6 +37,15 @@ pub async fn serve(d: Arc<Daemon>, listener: UnixListener) {
 async fn connection(d: Arc<Daemon>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
+    // Replies and events (an Ask streams) share one writer, so lines never interleave.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    tokio::spawn(async move {
+        while let Some(v) = rx.recv().await {
+            if write(&mut wr, &v).await.is_err() {
+                return;
+            }
+        }
+    });
     let mut greeted = false;
     let mut buf = Vec::new();
     loop {
@@ -46,7 +56,7 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
             Ok(_) => {}
         }
         if buf.len() > proto::MAX_LINE {
-            let _ = write(&mut wr, &json!({"error": "too_large"})).await;
+            let _ = tx.send(json!({"error": "too_large"}));
             return;
         }
         let line = String::from_utf8_lossy(&buf);
@@ -60,12 +70,13 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                 proto::err(Some(req.id), Code::BadRequest, "send hello first")
             }
             Ok(req) => {
-                let reply = handle(&d, &req);
+                let reply = handle(&d, &req, &tx);
                 greeted |= req.op == "hello" && reply["ok"] == json!(true);
                 reply
             }
         };
-        if write(&mut wr, &reply).await.is_err() {
+        // Null: the op already queued its own reply (an Ask must answer before its first event).
+        if !reply.is_null() && tx.send(reply).is_err() {
             return;
         }
     }
@@ -77,7 +88,7 @@ async fn write(wr: &mut tokio::net::unix::OwnedWriteHalf, v: &Value) -> std::io:
     wr.write_all(&line).await
 }
 
-fn handle(d: &Daemon, req: &Request) -> Value {
+fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSender<Value>) -> Value {
     let id = req.id;
     let p = &req.params;
     match req.op.as_str() {
@@ -254,6 +265,85 @@ fn handle(d: &Daemon, req: &Request) -> Value {
                 Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
             }
         }
+        "search" => done(id, ops::search(d, p)),
+        "memory_list" => done(id, ops::memory_list(d, p)),
+        "entity_get" => done(id, ops::entity_get(d, p)),
+        "inbox_list" => done(id, ops::inbox_list(d, p)),
+        "inbox_resolve" => done(id, ops::inbox_resolve(d, p)),
+        "ask" => ask_start(d, id, p, tx),
+        "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
+            Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),
+            None => proto::err(Some(id), Code::BadRequest, "\"ask\" (the number from the reply) is required"),
+        },
         other => proto::err(Some(id), Code::UnknownOp, format!("unknown op {other:?}")),
     }
+}
+
+fn done(id: u64, r: ops::OpResult) -> Value {
+    match r {
+        Ok(v) => proto::ok(id, v),
+        Err((code, message)) => proto::err(Some(id), code, message),
+    }
+}
+
+/// `ask {question, history?: [{q, a}]}`: replies `{ask: n}` at once, then streams `ask_*` events.
+fn ask_start(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let Some(question) = p
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    else {
+        return proto::err(Some(id), Code::BadRequest, "\"question\" is required");
+    };
+    if !d.config.llm.enabled {
+        return proto::err(
+            Some(id),
+            Code::NotReady,
+            "Ask needs the LLM; set `[llm] enabled = true` in config.toml",
+        );
+    }
+    let history: Vec<(String, String)> = p
+        .get("history")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| Some((t["q"].as_str()?.to_string(), t["a"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (n, stop) = ask::register();
+    let _ = tx.send(proto::ok(id, json!({"ask": n})));
+    let (d, tx, question) = (d.clone(), tx.clone(), question.to_string());
+    std::thread::spawn(move || {
+        let send = |ev| {
+            let _ = tx.send(ask::event_json(n, ev));
+        };
+        match almanac_core::db::open(&d.paths.db_file()) {
+            Err(e) => send(ask::Event::Failed(e.to_string())),
+            Ok(conn) => {
+                let client = almanac_llm::Client::new(&d.config.llm, &d.paths);
+                let embed = |q: &str| {
+                    almanac_index::embed::query_vector(q, std::time::Duration::from_secs(2))
+                };
+                let note_path = |i: &str| ask::note_path_in(&conn, i);
+                let env = ask::Env {
+                    conn: &conn,
+                    client: &client,
+                    clock: &d.clock,
+                    now: now(),
+                    embed: &embed,
+                    note_path: &note_path,
+                };
+                ask::run(&env, &question, &history, &stop, &mut |ev| send(ev));
+            }
+        }
+        ask::finish(n);
+    });
+    Value::Null
 }

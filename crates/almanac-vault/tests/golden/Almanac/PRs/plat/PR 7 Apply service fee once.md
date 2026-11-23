@@ -18,6 +18,6 @@ Body text
 <!-- almanac:end summary -->
 
 <!-- almanac:begin links -->
-- Feature: [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]]
+- Feature: [[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]]
 - Project: [[Almanac/Projects/plat|plat]]
 <!-- almanac:end links -->

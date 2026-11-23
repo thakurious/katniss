@@ -31,6 +31,7 @@ dependencies = [
  "almanac-core",
  "almanac-index",
  "almanac-llm",
+ "almanac-trowel",
  "anyhow",
  "chrono",
  "clap",
@@ -75,6 +76,9 @@ name = "almanac-index"
 version = "0.0.1"
 dependencies = [
  "almanac-core",
+ "almanac-trowel",
+ "chrono",
+ "chrono-tz",
  "rusqlite",
  "serde_json",
  "sha2",
@@ -96,6 +100,12 @@ dependencies = [
 [[package]]
 name = "almanac-trowel"
 version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "half",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "almanac-vault"
@@ -118,6 +128,7 @@ dependencies = [
  "almanac-core",
  "almanac-index",
  "almanac-llm",
+ "almanac-trowel",
  "almanac-vault",
  "chrono",
  "chrono-tz",
@@ -262,6 +273,12 @@ dependencies = [
  "fs_extra",
  "pkg-config",
 ]
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -450,6 +467,12 @@ checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "crunchy"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto-common"
@@ -696,6 +719,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "half"
+version = "2.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+dependencies = [
+ "cfg-if",
+ "crunchy",
+ "zerocopy",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -810,7 +844,7 @@ version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -1369,7 +1403,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-core",

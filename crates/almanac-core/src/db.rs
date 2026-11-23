@@ -13,6 +13,11 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
         "collectors",
         include_str!("../migrations/002_collectors.sql"),
     ),
+    (
+        3,
+        "embeddings",
+        include_str!("../migrations/003_embeddings.sql"),
+    ),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;

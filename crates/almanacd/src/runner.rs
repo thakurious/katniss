@@ -225,6 +225,7 @@ pub struct Dispatch {
     pub collect: CollectHandler,
     pub understand: crate::understand::UnderstandHandler,
     pub index: crate::indexing::IndexHandler,
+    pub embed: crate::embedding::EmbedHandler,
     pub vault: crate::vault::VaultHandler,
     pub dayclose: crate::dayclose::DayCloseHandler,
 }
@@ -234,6 +235,7 @@ impl Handler for Dispatch {
         self.collect.handles(kind)
             || self.understand.handles(kind)
             || self.index.handles(kind)
+            || self.embed.handles(kind)
             || self.vault.handles(kind)
             || self.dayclose.handles(kind)
     }
@@ -243,6 +245,8 @@ impl Handler for Dispatch {
             self.understand.run(job, ctx)
         } else if self.index.handles(&job.kind) {
             self.index.run(job, ctx)
+        } else if self.embed.handles(&job.kind) {
+            self.embed.run(job, ctx)
         } else if self.vault.handles(&job.kind) {
             self.vault.run(job, ctx)
         } else if self.dayclose.handles(&job.kind) {
@@ -305,7 +309,7 @@ pub fn conditions(d: &Daemon) -> (Conditions, bool) {
             on_ac: !sys.on_battery.unwrap_or(false),
             battery_pct: sys.battery_pct.map_or(100, |p| p.clamp(0.0, 100.0) as u8),
             idle,
-            trowel: false,
+            trowel: almanac_trowel::socket_path().exists(),
         },
         sys.sleeping,
     )
@@ -364,6 +368,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::indexing::ensure(&d.db(), now()) {
         eprintln!("almanacd: queueing the index job failed: {e}");
     }
+    if let Err(e) = crate::embedding::ensure(&d.db(), now()) {
+        eprintln!("almanacd: queueing the embed job failed: {e}");
+    }
     let env: Env = {
         let d = d.clone();
         Arc::new(move || conditions(&d))
@@ -372,6 +379,7 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
         collect: CollectHandler { d: d.clone() },
         understand: crate::understand::UnderstandHandler::new(d.clone()),
         index: crate::indexing::IndexHandler { d: d.clone() },
+        embed: crate::embedding::EmbedHandler { d: d.clone() },
         vault: crate::vault::VaultHandler { d: d.clone() },
         dayclose: crate::dayclose::DayCloseHandler::new(d.clone()),
     });

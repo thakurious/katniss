@@ -150,7 +150,7 @@ fn the_note_has_the_plan_layout_real_links_and_drops_references_the_model_invent
         "**What changed:**\n- `applyFee()` checks `paid_at`\n- Regression test added",
         "**How:** Idempotent check before charging.",
         "**State / next:** Backfill old invoices.",
-        "Evidence: [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]] · [[Almanac/Sessions/",
+        "Evidence: [[Almanac/Features/plat/Publishing order fulfilment|Publishing order fulfilment]] · [[Almanac/Sessions/",
         "[#7](https://github.com/o/plat/pull/7)",
         "## Decisions\n- Charge on first submit only. Reason: resubmits are corrections. Rejected: charging per resubmit.",
         "## Open loops\n- Backfill old invoices",

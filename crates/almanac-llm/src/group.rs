@@ -224,7 +224,15 @@ pub fn step(
         if let Some((fid, is_new, label)) = target {
             if confidence < MIN_CONFIDENCE {
                 // Not sure enough to file it: ask (A5 shows the Inbox), assign nothing.
-                let what = label.unwrap_or_default().replace('\u{1}', " ");
+                let guess = label.clone().unwrap_or_default();
+                let (slug, title) = guess.split_once('\u{1}').unwrap_or(("", &guess));
+                let what = guess.replace('\u{1}', " ");
+                let body = json!({
+                    "session": sid,
+                    "feature_id": existing,
+                    "slug": slug,
+                    "title": title,
+                });
                 conn.execute(
                     "INSERT INTO inbox(kind, key, title, body, actions, state, created_at)
                      VALUES('feature_guess', ?1, ?2, ?3, '[\"yes\",\"new_feature\",\"skip\"]', 'open', ?4)
@@ -232,7 +240,7 @@ pub fn step(
                     params![
                         format!("feature_guess:{sid}"),
                         format!("Is this part of “{what}”?"),
-                        sid,
+                        body.to_string(),
                         now
                     ],
                 )
@@ -290,6 +298,106 @@ pub fn step(
 }
 
 /// An existing feature with this slug, or a new one. `(id, created)`.
+/// What the human answered to a `feature_guess` Inbox item: `yes` files the session under the guessed
+/// feature, `new_feature` under a feature of its own, `skip` leaves it loose. `body` is the item's body
+/// (JSON, or just the session id on items made before the answer was stored) and `title` its title.
+/// Returns a sentence saying what was done.
+pub fn resolve_guess(
+    conn: &Connection,
+    body: &str,
+    title: &str,
+    action: &str,
+    now: i64,
+) -> Result<String, String> {
+    let db = |e: rusqlite::Error| e.to_string();
+    let parsed: Option<Value> = serde_json::from_str(body).ok().filter(Value::is_object);
+    let sid = parsed
+        .as_ref()
+        .and_then(|b| b["session"].as_str())
+        .unwrap_or(body)
+        .to_string();
+    let (project, session_title): (Option<i64>, Option<String>) = conn
+        .query_row(
+            "SELECT project_id, title FROM sessions WHERE id=?1",
+            [&sid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db)?
+        .ok_or_else(|| format!("session {sid} no longer exists"))?;
+    let Some(project) = project else {
+        return Err("the session has no project, so there is no feature to file it under".into());
+    };
+    match action {
+        "skip" => Ok("left the session unfiled".into()),
+        "yes" => {
+            let guess_title = parsed
+                .as_ref()
+                .and_then(|b| b["title"].as_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    title
+                        .split_once('“')
+                        .and_then(|(_, r)| r.rsplit_once('”'))
+                        .map(|(t, _)| t.to_string())
+                })
+                .unwrap_or_default();
+            let fid = match parsed.as_ref().and_then(|b| b["feature_id"].as_i64()) {
+                Some(id) => id,
+                None => {
+                    let found: Option<i64> = conn
+                        .query_row(
+                            "SELECT id FROM features WHERE project_id=?1 AND (title=?2 OR slug=?3)",
+                            params![project, guess_title, slugify(&guess_title)],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(db)?;
+                    match found {
+                        Some(id) => id,
+                        None => {
+                            let slug = parsed
+                                .as_ref()
+                                .and_then(|b| b["slug"].as_str())
+                                .map(slugify)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| slugify(&guess_title));
+                            if slug.is_empty() {
+                                return Err("the item doesn't say which feature it means".into());
+                            }
+                            new_feature(conn, project, &slug, &guess_title, &sid, now)
+                                .map_err(db)?
+                                .0
+                        }
+                    }
+                }
+            };
+            conn.execute(
+                "UPDATE sessions SET feature_id=?2 WHERE id=?1",
+                params![sid, fid],
+            )
+            .map_err(db)?;
+            Ok(format!("filed the session under “{guess_title}”"))
+        }
+        "new_feature" => {
+            let name = session_title.unwrap_or_else(|| "New feature".into());
+            let slug = format!(
+                "{}-{}",
+                slugify(&name),
+                sid.chars().rev().take(6).collect::<String>()
+            );
+            let (fid, _) = new_feature(conn, project, &slug, &name, &sid, now).map_err(db)?;
+            conn.execute(
+                "UPDATE sessions SET feature_id=?2 WHERE id=?1",
+                params![sid, fid],
+            )
+            .map_err(db)?;
+            Ok(format!("started a feature “{name}” with this session"))
+        }
+        other => Err(format!("unknown action {other:?}")),
+    }
+}
+
 fn new_feature(
     conn: &Connection,
     project: i64,
