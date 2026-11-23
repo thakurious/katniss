@@ -216,16 +216,19 @@ impl Handler for CollectHandler {
 pub struct Dispatch {
     pub collect: CollectHandler,
     pub understand: crate::understand::UnderstandHandler,
+    pub index: crate::indexing::IndexHandler,
 }
 
 impl Handler for Dispatch {
     fn handles(&self, kind: &str) -> bool {
-        self.collect.handles(kind) || self.understand.handles(kind)
+        self.collect.handles(kind) || self.understand.handles(kind) || self.index.handles(kind)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         if self.understand.handles(&job.kind) {
             self.understand.run(job, ctx)
+        } else if self.index.handles(&job.kind) {
+            self.index.run(job, ctx)
         } else {
             self.collect.run(job, ctx)
         }
@@ -334,6 +337,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::understand::ensure(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing the understand job failed: {e}");
     }
+    if let Err(e) = crate::indexing::ensure(&d.db(), now()) {
+        eprintln!("almanacd: queueing the index job failed: {e}");
+    }
     let env: Env = {
         let d = d.clone();
         Arc::new(move || conditions(&d))
@@ -341,6 +347,7 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     let handler = Arc::new(Dispatch {
         collect: CollectHandler { d: d.clone() },
         understand: crate::understand::UnderstandHandler::new(d.clone()),
+        index: crate::indexing::IndexHandler { d: d.clone() },
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

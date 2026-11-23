@@ -3,6 +3,7 @@
 //! Collectors (A2), the LLM lanes (A3) and the rest attach to this skeleton.
 
 mod idle;
+mod indexing;
 mod runner;
 mod server;
 mod state;

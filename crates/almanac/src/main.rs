@@ -4,6 +4,7 @@
 mod backfill;
 mod client;
 mod doctor;
+mod search;
 mod usage;
 
 use std::process::ExitCode;
@@ -47,6 +48,26 @@ enum Cmd {
     Projects {
         #[command(subcommand)]
         cmd: ProjectsCmd,
+    },
+    /// Keyword search over sessions, commits and PRs.
+    Search {
+        /// Words to find; all of them must match (as prefixes), else any.
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Only this project (id, key or name).
+        #[arg(long)]
+        project: Option<String>,
+        /// Only from this day on: YYYY-MM-DD or 7d.
+        #[arg(long)]
+        since: Option<String>,
+        /// Only before this day: YYYY-MM-DD or 7d.
+        #[arg(long)]
+        until: Option<String>,
+        /// session, commit or pr; repeatable.
+        #[arg(long = "kind")]
+        kinds: Vec<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
     },
     /// Claude subscription use, where a call would go, and what Almanac has sent.
     Usage {
@@ -209,6 +230,27 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     });
                 }
             }
+        }
+        Cmd::Search {
+            query,
+            project,
+            since,
+            until,
+            kinds,
+            limit,
+        } => {
+            return search::run(
+                cli,
+                paths,
+                search::Args {
+                    query: query.join(" "),
+                    project: project.clone(),
+                    since: since.clone(),
+                    until: until.clone(),
+                    kinds: kinds.clone(),
+                    limit: *limit,
+                },
+            )
         }
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),

@@ -22,6 +22,7 @@ publish = false
 almanac-core = { path = "crates/almanac-core" }
 almanac-collect = { path = "crates/almanac-collect" }
 almanac-llm = { path = "crates/almanac-llm" }
+almanac-index = { path = "crates/almanac-index" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

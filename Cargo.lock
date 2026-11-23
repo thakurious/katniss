@@ -29,8 +29,10 @@ version = "0.0.1"
 dependencies = [
  "almanac-collect",
  "almanac-core",
+ "almanac-index",
  "almanac-llm",
  "anyhow",
+ "chrono",
  "clap",
  "rusqlite",
  "serde",
@@ -71,6 +73,12 @@ dependencies = [
 [[package]]
 name = "almanac-index"
 version = "0.0.1"
+dependencies = [
+ "almanac-core",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "almanac-llm"
@@ -99,6 +107,7 @@ version = "0.0.1"
 dependencies = [
  "almanac-collect",
  "almanac-core",
+ "almanac-index",
  "almanac-llm",
  "rusqlite",
  "serde_json",
