@@ -1,1 +1,11 @@
-//! LLM client over claude -p with the LiteLLM fallback: prompts, schemas, usage ledger.
+//! LLM client over `claude -p` with the LiteLLM fallback: prompts, schemas, usage ledger, and the
+//! jobs that turn collected sessions into summaries (PLAN §1.7, A3).
+
+pub mod claude;
+pub mod client;
+pub mod litellm;
+pub mod schema;
+pub mod usage;
+
+pub use client::{Call, Client, Error, Reply};
+pub use usage::{Class, Route, Utilization};
