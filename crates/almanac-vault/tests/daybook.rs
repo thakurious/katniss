@@ -152,7 +152,7 @@ fn the_note_has_the_plan_layout_real_links_and_drops_references_the_model_invent
         "**State / next:** Backfill old invoices.",
         "Evidence: [[Almanac/Features/plat/ad-1854|Publishing order fulfilment]] · [[Almanac/Sessions/",
         "[#7](https://github.com/o/plat/pull/7)",
-        "## Decisions\n- Charge on first submit only. Because resubmits are corrections. Rejected: charging per resubmit",
+        "## Decisions\n- Charge on first submit only. Reason: resubmits are corrections. Rejected: charging per resubmit.",
         "## Open loops\n- Backfill old invoices",
         "## Standup\n**Yesterday:** Fixed the service fee. **Today:** Backfill invoices. **Blockers:** none",
     ] {
@@ -199,4 +199,60 @@ fn finishing_writes_beside_a_maestro_daybook_and_remembers_the_evidence_so_nothi
         matches!(out, almanac_vault::Outcome::UserEdited(_)),
         "{out:?}"
     );
+}
+
+#[test]
+fn a_session_resumed_from_an_earlier_day_is_a_stub_and_filler_reasons_are_not_printed() {
+    let fx = Fx::new("resumed");
+    // Started three days before, with two prompts on 2026-11-18 (T) and a summary full of old work.
+    let old = T - 3 * 86_400;
+    fx.conn
+        .execute(
+            "INSERT INTO sessions(id, tool, project_id, title, started_at, last_at, turns, settled, summary, feature_id)
+             VALUES('claude:old', 'claude', 1, 'raw', ?1, ?2, 30, 1, ?3, 1)",
+            params![
+                old,
+                T + 60,
+                json!({"title": "Old rollout", "goal": "roll it out", "outcome": "done",
+                       "what_changed": ["ANCIENT-CHANGE"], "decisions": [], "follow_ups": [], "files": [], "tickets": []})
+                .to_string()
+            ],
+        )
+        .unwrap();
+    for (uid, ts) in [("a", T + 10), ("b", T + 20), ("c", old + 5)] {
+        fx.conn
+            .execute(
+                "INSERT INTO session_turns(session_id, uid, ts, role, text) VALUES('claude:old', ?1, ?2, 'user', 'x')",
+                params![uid, ts],
+            )
+            .unwrap();
+    }
+    let ev = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        ev.text.contains(
+            "RESUMED SESSION S1 [claude, started 2026-11-15, 2 prompts today]: Old rollout"
+        ),
+        "{}",
+        ev.text
+    );
+    assert!(
+        !ev.text.contains("ANCIENT-CHANGE"),
+        "an old session's work is not today's"
+    );
+    // On its own start day it is a full session.
+    let day0 = gather(&fx.ctx(), "2026-11-15").unwrap().unwrap();
+    assert!(day0.text.contains("SESSION S1 [claude") && day0.text.contains("ANCIENT-CHANGE"));
+    // Resumed with no prompts that day: not mentioned at all.
+    assert!(!gather(&fx.ctx(), "2026-11-16")
+        .unwrap()
+        .is_some_and(|e| e.text.contains("Old rollout")));
+
+    let mut a = answer();
+    a["decisions"][0]["reason"] = json!("Evidence gives no further reason.");
+    a["decisions"][0]["rejected"] = json!("");
+    let body = daybook::render(&fx.ctx(), &ev, &a, "").note.regions[0]
+        .1
+        .clone();
+    assert!(body.contains("- Charge on first submit only. ("), "{body}");
+    assert!(!body.contains("Reason:") && !body.contains("Rejected:"));
 }

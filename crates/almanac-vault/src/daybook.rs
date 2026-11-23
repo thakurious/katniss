@@ -44,7 +44,10 @@ English, absolute dates, no filler and no praise.
 
 Every bullet, feature and decision cites its evidence in `refs`, using only the references that \
 appear in the evidence (S for sessions, C for commits, R for pull requests, F for features). Never \
-invent a fact, a name, a number or a reference. If the evidence does not say it, leave it out. Items \
+invent a fact, a name, a number or a reference. If the evidence does not say it, leave it out: \
+`reason` and `rejected` are empty strings when the evidence gives none, and you never write that the \
+evidence gives none. Sessions marked RESUMED were started on an earlier day and are summarised there: \
+mention them only as continued work, and describe only what today's commits and pull requests show. Items \
 marked UNFILED belong to no feature: give them their own entry titled by what they were. `standup` is \
 written in the first person: yesterday (what got done), today (what is next, from follow-ups), blockers \
 (empty string if none).";
@@ -144,8 +147,8 @@ fn bullets(out: &mut String, label: &str, v: &Value, key: &str, cap: usize) {
     }
 }
 
-/// `(id, tool, project, feature, started, last, summary json, raw title)`.
-type SessionRow = (String, String, i64, i64, i64, i64, String, String);
+/// `(id, tool, project, feature, started, last, summary json, raw title, user prompts that day)`.
+type SessionRow = (String, String, i64, i64, i64, i64, String, String, i64);
 /// `(project, feature, ts, sha, subject, files, insertions, deletions)`.
 type CommitRow = (i64, i64, i64, String, String, i64, i64, i64);
 
@@ -168,9 +171,12 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
     let mut targets: BTreeMap<String, Target> = BTreeMap::new();
     let (mut ns, mut nc, mut nr) = (0, 0, 0);
 
+    // A session belongs to the day it started: its summary covers the whole session. One that was
+    // started earlier and picked up again today appears as a stub with the prompts of today only.
     let mut q = conn.prepare(
         "SELECT s.id, s.tool, s.project_id, COALESCE(s.feature_id, 0), COALESCE(s.started_at, s.last_at), COALESCE(s.last_at, s.started_at),
-                s.summary, COALESCE(s.title, '')
+                s.summary, COALESCE(s.title, ''),
+                (SELECT count(*) FROM session_turns t WHERE t.session_id=s.id AND t.role='user' AND t.ts>=?1 AND t.ts<?2)
          FROM sessions s JOIN projects p ON p.id=s.project_id
          WHERE p.excluded=0 AND s.summary IS NOT NULL AND COALESCE(s.started_at, s.last_at) < ?2 AND COALESCE(s.last_at, s.started_at) >= ?1
          ORDER BY COALESCE(s.started_at, s.last_at), s.id",
@@ -186,10 +192,15 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
-    for (id, tool, project, feature, started, last, summary, raw_title) in rows {
+    for (id, tool, project, feature, started, last, summary, raw_title, prompts_today) in rows {
+        let resumed = started < start;
+        if resumed && prompts_today == 0 {
+            continue;
+        }
         let s: Value = serde_json::from_str(&summary).unwrap_or(Value::Null);
         let title = s["title"]
             .as_str()
@@ -198,28 +209,37 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
             .to_string();
         ns += 1;
         let tag = format!("S{ns}");
-        let mut t = format!(
-            "SESSION {tag} [{tool}, {}–{}, outcome {}]: {title}\n",
-            c.clock_hm(started),
-            c.clock_hm(last),
-            s["outcome"].as_str().unwrap_or("exploration")
-        );
-        if let Some(g) = s["goal"].as_str().filter(|g| !g.is_empty()) {
-            let _ = writeln!(t, "  goal: {g}");
-        }
-        bullets(&mut t, "changed", &s, "what_changed", 12);
-        bullets(&mut t, "decisions", &s, "decisions", 8);
-        bullets(&mut t, "follow_ups", &s, "follow_ups", 8);
-        let files: Vec<&str> = s["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|f| !f.starts_with("/tmp/"))
-            .take(10)
-            .collect();
-        if !files.is_empty() {
-            let _ = writeln!(t, "  files: {}", files.join(", "));
+        let mut t = if resumed {
+            format!(
+                "RESUMED SESSION {tag} [{tool}, started {}, {prompts_today} prompts today]: {title}\n  (summarised on the day it started; only its work today may be described, and only from the commits and pull requests below)\n",
+                c.date_of(started)
+            )
+        } else {
+            format!(
+                "SESSION {tag} [{tool}, {}–{}, outcome {}]: {title}\n",
+                c.clock_hm(started),
+                c.clock_hm(last),
+                s["outcome"].as_str().unwrap_or("exploration")
+            )
+        };
+        if !resumed {
+            if let Some(g) = s["goal"].as_str().filter(|g| !g.is_empty()) {
+                let _ = writeln!(t, "  goal: {g}");
+            }
+            bullets(&mut t, "changed", &s, "what_changed", 12);
+            bullets(&mut t, "decisions", &s, "decisions", 8);
+            bullets(&mut t, "follow_ups", &s, "follow_ups", 8);
+            let files: Vec<&str> = s["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|f| !f.starts_with("/tmp/"))
+                .take(10)
+                .collect();
+            if !files.is_empty() {
+                let _ = writeln!(t, "  files: {}", files.join(", "));
+            }
         }
         groups
             .entry(project)
@@ -417,6 +437,9 @@ impl Ctx<'_> {
     fn clock_hm(&self, ts: i64) -> String {
         clock_hm(self.clock, ts)
     }
+    fn date_of(&self, ts: i64) -> String {
+        self.clock.day_key(ts)
+    }
 }
 
 fn clock_hm(clock: &DayClock, ts: i64) -> String {
@@ -502,6 +525,29 @@ fn cite(c: &Ctx<'_>, ev: &Evidence, refs: &[String]) -> String {
         .map(|t| link_for(c, t))
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// A reason or rejected alternative worth printing: not empty, and not the model reporting that the
+/// evidence has none.
+fn usable(s: Option<&str>) -> Option<String> {
+    let t = s?.trim();
+    let l = t.to_lowercase();
+    let filler = [
+        "evidence gives",
+        "evidence does not",
+        "evidence doesn't",
+        "no further reason",
+        "not stated",
+        "none given",
+        "not given",
+    ];
+    (!t.is_empty() && !filler.iter().any(|f| l.contains(f))).then(|| {
+        if t.ends_with(['.', '!', '?']) {
+            t.to_string()
+        } else {
+            format!("{t}.")
+        }
+    })
 }
 
 fn state_label(s: &str) -> &'static str {
@@ -592,12 +638,11 @@ pub fn render(c: &Ctx<'_>, ev: &Evidence, answer: &Value, status: &str) -> Rende
         for d in decisions {
             let refs = refs_of(d, ev, &mut dropped);
             let mut line = d["text"].as_str().unwrap_or("").trim().to_string();
-            if let Some(r) = d["reason"].as_str().filter(|r| !r.trim().is_empty()) {
-                let _ = write!(line, " Because {}", r.trim().trim_end_matches('.'));
-                line.push('.');
+            if let Some(r) = usable(d["reason"].as_str()) {
+                let _ = write!(line, " Reason: {r}");
             }
-            if let Some(r) = d["rejected"].as_str().filter(|r| !r.trim().is_empty()) {
-                let _ = write!(line, " Rejected: {}", r.trim());
+            if let Some(r) = usable(d["rejected"].as_str()) {
+                let _ = write!(line, " Rejected: {r}");
             }
             let cites = cite(c, ev, &refs);
             if cites.is_empty() {
