@@ -331,7 +331,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         src["title"]
             .as_str()
             .unwrap()
-            .starts_with("[1] Mandate retry flow"),
+            .starts_with("¹ Mandate retry flow"),
         "{src}"
     );
     assert!(!rows
@@ -345,12 +345,9 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     });
     assert_eq!(p["preview"]["type"], "markdown");
     let md = p["preview"]["markdown"].as_str().unwrap();
+    assert!(!md.contains("## "), "the question is not repeated: {md}");
     assert!(
-        md.starts_with("## when did I build the mandate retry flow"),
-        "{md}"
-    );
-    assert!(
-        md.contains("You built the mandate retry flow [1] and more."),
+        md.contains("You built the mandate retry flow¹ and more."),
         "{md}"
     );
     assert!(!md.contains("[9]"), "{md}");

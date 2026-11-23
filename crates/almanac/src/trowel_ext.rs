@@ -234,37 +234,79 @@ pub fn sources_footer(citations: &[Value], mode: &str) -> String {
     s
 }
 
+/// `3` as `³`; longer numbers digit by digit.
+pub fn superscript(n: usize) -> String {
+    const D: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    n.to_string()
+        .bytes()
+        .map(|b| D[usize::from(b - b'0')])
+        .collect()
+}
+
+/// `[1]` and `[2][3]` as small raised numbers (`¹`, `² ³`): quieter on screen than brackets. Only whole
+/// markers change; a `[` that is not a marker stays as written.
+pub fn raise_markers(text: &str) -> String {
+    const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if (2..=4).contains(&(j - i)) && chars.get(j) == Some(&']') {
+                let n: usize = chars[i + 1..j]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0);
+                while out.ends_with(' ') {
+                    out.pop();
+                }
+                if out.chars().last().is_some_and(|c| RAISED.contains(c)) {
+                    out.push('\u{2009}');
+                }
+                out.push_str(&superscript(n));
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// A streamed answer in progress as plain text: Markdown's marks are removed (the finished answer is
 /// drawn as Markdown, so the marks would show as stray asterisks until then).
 pub fn clean_stream(raw: &str) -> String {
     let t = raw.replace("**", "").replace("__", "").replace('`', "");
     let t = t.trim_end_matches('*');
-    t.lines()
-        .map(|l| match l.strip_prefix("- ") {
-            Some(r) => format!("• {r}"),
-            None => l.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    raise_markers(
+        &t.lines()
+            .map(|l| match l.strip_prefix("- ") {
+                Some(r) => format!("• {r}"),
+                None => l.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
-/// The answer as the preview pane draws it: the question as a heading, a blank line before the first
-/// bullet (Markdown needs one), nothing else added.
-pub fn answer_markdown(question: &str, answer: &str) -> String {
-    let mut out = format!("## {question}\n\n");
-    let mut prev_bullet = false;
-    let mut prev_blank = true;
-    for l in answer.trim().lines() {
-        let bullet = l.starts_with("- ") || l.starts_with("* ");
-        if bullet && !prev_bullet && !prev_blank {
-            out.push('\n');
+/// The answer as the preview pane draws it: paragraphs, with the source markers raised. The question is
+/// not repeated; it is in the field and on the row.
+pub fn answer_markdown(answer: &str) -> String {
+    let mut out = String::new();
+    for para in answer.trim().split("\n\n") {
+        let p = para.trim();
+        if !p.is_empty() {
+            out.push_str(&raise_markers(p));
+            out.push_str("\n\n");
         }
-        out.push_str(l);
-        out.push('\n');
-        prev_bullet = bullet;
-        prev_blank = l.trim().is_empty();
     }
-    out
+    out.trim_end().to_string()
 }
 
 /// What the `ask|…` row needs to know about its question.
@@ -280,7 +322,7 @@ pub fn ask_row(q: &str, p: AskProgress, group: &str) -> Value {
     let subtitle = if p.running {
         "Answering…".to_string()
     } else if p.answered {
-        format!("{} sources below", p.sources)
+        format!("Answered · {} sources", p.sources)
     } else {
         "↵ to ask · uses your Claude subscription".to_string()
     };
@@ -307,9 +349,10 @@ pub fn ask_row(q: &str, p: AskProgress, group: &str) -> Value {
 /// A source of an answer, numbered as the answer cites it.
 pub fn source_row(c: &Value) -> Value {
     let mut r = entity_row("src", c, None);
+    let n = c["n"].as_u64().unwrap_or(0) as usize;
     r["title"] = json!(format!(
-        "[{}] {}",
-        c["n"],
+        "{} {}",
+        superscript(n),
         c["title"].as_str().unwrap_or("")
     ));
     r["group"] = json!("Sources");
@@ -574,12 +617,7 @@ impl Ext {
                 json!({"type": "text", "stream_id": st.stream,
                        "initial": if st.partial.is_empty() { "Searching your history…".to_string() } else { st.partial.clone() }})
             } else if let Some(a) = &st.answer {
-                let n = st.citations.len();
-                let mut p = json!({"type": "markdown", "markdown": answer_markdown(q, a)});
-                if n > 0 {
-                    p["footer"] = json!(format!("{n} sources are listed below the question"));
-                }
-                p
+                json!({"type": "markdown", "markdown": answer_markdown(a)})
             } else if let Some(e) = &st.error {
                 json!({"type": "markdown", "markdown": format!("## {q}\n\nCouldn't answer: {e}\n\nPress **↵** to try again.")})
             } else {
@@ -594,8 +632,9 @@ impl Ext {
                     .flatten()
                     .find(|i| i["ask"] == id.parse::<i64>().unwrap_or(-1))
                 {
-                    Some(it) => json!({"type": "markdown", "markdown": answer_markdown(
-                        it["question"].as_str().unwrap_or(""), it["answer"].as_str().unwrap_or(""))}),
+                    Some(it) => {
+                        json!({"type": "markdown", "markdown": answer_markdown(it["answer"].as_str().unwrap_or(""))})
+                    }
                     None => json!({"type": "markdown", "markdown": "That question is gone."}),
                 },
                 Err(e) => {
@@ -822,7 +861,7 @@ impl Ext {
             rows.push(ask_row(c, st.progress(), "Answer"));
             rows.extend(st.citations.iter().map(source_row));
         }
-        if with_hits && text.chars().count() >= 3 {
+        if with_hits && text.chars().count() >= 3 && Some(text) != current {
             if let Ok(v) = self.dcall("search", json!({"query": text, "limit": 8})) {
                 for h in v["hits"].as_array().into_iter().flatten() {
                     let mut r = entity_row("s", h, None);
@@ -1234,21 +1273,33 @@ mod tests {
     fn a_streaming_answer_loses_its_markdown_marks_and_bullets_become_dots() {
         assert_eq!(
             clean_stream("**12 Nov** built it [1]\n- **13 Nov** fixed"),
-            "12 Nov built it [1]\n• 13 Nov fixed"
+            "12 Nov built it¹\n• 13 Nov fixed"
         );
         // A bold mark split across two chunks never shows a lone asterisk.
         assert_eq!(clean_stream("Built it *"), "Built it ");
     }
 
     #[test]
-    fn the_answer_is_a_heading_then_text_with_a_blank_line_before_bullets() {
-        let m = answer_markdown("when?", "It was Nov.\n- **12 Nov** one\n- **13 Nov** two");
+    fn source_markers_become_small_raised_numbers() {
+        assert_eq!(
+            raise_markers("Built it [1]. Then more [2][3] and [12]."),
+            "Built it¹. Then more²\u{2009}³ and¹²."
+        );
+        assert_eq!(raise_markers("a [1] [2]"), "a¹\u{2009}²");
+        assert_eq!(
+            raise_markers("Use a[i] and [see docs] and [x1]."),
+            "Use a[i] and [see docs] and [x1]."
+        );
+        assert_eq!(superscript(407), "⁴⁰⁷");
+    }
+
+    #[test]
+    fn the_answer_is_short_paragraphs_with_raised_sources_and_no_repeated_question() {
+        let m = answer_markdown("You built it on **12 Nov** [1].\n\n**13 Nov** Fixed it [2][3].\n");
         assert_eq!(
             m,
-            "## when?\n\nIt was Nov.\n\n- **12 Nov** one\n- **13 Nov** two\n"
+            "You built it on **12 Nov**¹.\n\n**13 Nov** Fixed it²\u{2009}³."
         );
-        // Already separated: nothing is added.
-        assert_eq!(answer_markdown("q", "A.\n\n- b"), "## q\n\nA.\n\n- b\n");
     }
 
     #[test]
@@ -1276,7 +1327,7 @@ mod tests {
             },
             "Answer",
         );
-        assert_eq!(done["subtitle"], "3 sources below");
+        assert_eq!(done["subtitle"], "Answered · 3 sources");
         assert_eq!(done["actions"][0]["id"], "open-source");
         assert_eq!(done["actions"][0]["keys"], "enter");
         let no_note = ask_row(
@@ -1299,7 +1350,7 @@ mod tests {
         let r = source_row(&c);
         assert_eq!(
             (r["title"].as_str().unwrap(), r["group"].as_str().unwrap()),
-            ("[2] Mandates", "Sources")
+            ("² Mandates", "Sources")
         );
         assert_eq!(r["id"], "src|session|claude:a");
         let h = history_row(
