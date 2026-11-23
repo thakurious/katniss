@@ -4,8 +4,9 @@
 //! search is keyword-only, and `sync` is the only writer, so it is safe to run as often as wanted.
 
 pub mod chunk;
+pub mod embed;
 pub mod search;
 pub mod sync;
 
-pub use search::{search, Filters, Hit};
+pub use search::{hybrid, search, Filters, Hit};
 pub use sync::{sync, Stats};

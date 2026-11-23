@@ -8,7 +8,7 @@ use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::paths::Paths;
 use almanac_core::store;
-use almanac_index::{search, Filters, Hit};
+use almanac_index::{hybrid, Filters, Hit};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
@@ -73,12 +73,21 @@ pub fn run(cli: &crate::Cli, paths: &Paths, a: Args) -> anyhow::Result<ExitCode>
     if let Some(s) = &a.until {
         f.until = Some(when(s, &clock, t)?);
     }
-    let hits = search(&conn, &a.query, &f)?;
+    // The query's vector comes from Trowel when it is running; otherwise this is keyword search.
+    let qvec = almanac_index::embed::query_vector(&a.query, std::time::Duration::from_secs(5));
+    let hits = hybrid(
+        &conn,
+        &a.query,
+        &f,
+        qvec.as_ref().map(|(m, v)| (m.as_str(), v.as_slice())),
+        t,
+    )?;
+    let mode = if qvec.is_some() { "hybrid" } else { "keyword" };
     let v = json!({"query": a.query, "hits": hits.iter().map(|h| json!({
         "kind": h.kind, "id": h.id, "project": h.project, "ts": h.ts, "day": clock.day_key(h.ts),
         "title": h.title, "snippet": h.snippet, "score": h.score})).collect::<Vec<Value>>(),
-        "mode": "keyword"});
-    crate::print(cli.json, &v, || text(&hits, &clock));
+        "mode": mode});
+    crate::print(cli.json, &v, || text(&hits, &clock, mode));
     Ok(if hits.is_empty() {
         ExitCode::FAILURE
     } else {
@@ -86,9 +95,9 @@ pub fn run(cli: &crate::Cli, paths: &Paths, a: Args) -> anyhow::Result<ExitCode>
     })
 }
 
-fn text(hits: &[Hit], clock: &DayClock) -> String {
+fn text(hits: &[Hit], clock: &DayClock, mode: &str) -> String {
     if hits.is_empty() {
-        return "No matches (keyword search only).\n".into();
+        return format!("No matches ({mode} search).\n");
     }
     let mut o = String::new();
     for h in hits {
@@ -101,6 +110,13 @@ fn text(hits: &[Hit], clock: &DayClock) -> String {
             h.snippet
         ));
     }
-    o.push_str("\n(keyword search only)\n");
+    o.push_str(&format!(
+        "\n({})\n",
+        if mode == "hybrid" {
+            "keyword and meaning"
+        } else {
+            "keyword search only: Trowel isn't running"
+        }
+    ));
     o
 }

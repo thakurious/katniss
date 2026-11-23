@@ -24,6 +24,7 @@ almanac-collect = { path = "crates/almanac-collect" }
 almanac-llm = { path = "crates/almanac-llm" }
 almanac-index = { path = "crates/almanac-index" }
 almanac-vault = { path = "crates/almanac-vault" }
+almanac-trowel = { path = "crates/almanac-trowel" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
@@ -37,6 +38,8 @@ thiserror = "2"
 anyhow = "1"
 regex = "1"
 sha2 = "0.10"
+half = "2"
+base64 = "0.22"
 # Blocking client: LLM jobs run on plain threads (A3.1).
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 wayland-client = "0.31"
