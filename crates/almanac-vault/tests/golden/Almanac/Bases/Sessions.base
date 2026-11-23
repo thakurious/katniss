@@ -1,0 +1,16 @@
+filters:
+  and:
+    - 'type == "session"'
+views:
+  - type: table
+    name: Sessions
+    order:
+      - file.name
+      - project
+      - feature
+      - date
+      - status
+      - tools
+    sort:
+      - property: date
+        direction: DESC

@@ -47,7 +47,12 @@ impl Drop for Root {
 fn command(root: &Root, bus: &str) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almanacd"));
     c.env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PATH", {
+            let mut p = std::ffi::OsString::from(root.0.join("bin"));
+            p.push(":");
+            p.push(std::env::var_os("PATH").unwrap_or_default());
+            p
+        })
         .env("HOME", root.0.join("home"))
         .env("XDG_CONFIG_HOME", root.0.join("config"))
         .env("XDG_DATA_HOME", root.0.join("data"))
@@ -718,4 +723,141 @@ fn a_backfill_makes_the_running_daemon_collect_older_history_once() {
     });
     let r = c.send(&json!({"id": 12, "op": "backfill_start", "days": 5000}));
     assert_eq!(code(&r), "bad_request");
+}
+
+/// A `claude` that answers every call with a small valid Daybook (stream-json, like the real one).
+const FAKE_CLAUDE: &str = r#"#!/bin/bash
+cat > /dev/null
+echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800,"unifiedWindows":{"five_hour":{"utilization":0.1,"resetsAt":4102444800},"seven_day":{"utilization":0.1,"resetsAt":4102444900}}}}'
+echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":1,"total_cost_usd":0,"structured_output":{"summary":[{"text":"Fixed the fee.","refs":["S1"]}],"projects":[],"decisions":[],"open_loops":[],"standup":{"yesterday":"Fixed the fee.","today":"Ship it.","blockers":""}},"usage":{"input_tokens":1,"output_tokens":1}}'
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_laptop_closed_overnight_gets_yesterdays_daybook_within_90_seconds_of_waking() {
+    let root = Root::new();
+    std::fs::create_dir_all(root.0.join("bin")).unwrap();
+    std::fs::write(root.0.join("bin/claude"), FAKE_CLAUDE).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            root.0.join("bin/claude"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let vault = root.0.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(root.config().parent().unwrap()).unwrap();
+    std::fs::write(
+        root.config(),
+        format!(
+            "[general]\ntimezone = \"UTC\"\n\n[llm]\nenabled = true\n\n[vault]\npath = \"{}\"\n\n\
+             [sources]\ngit = false\ngithub = false\nclaude_code_dirs = []\nopencode = false\ncursor = false\ncodex = false\n",
+            vault.display()
+        ),
+    )
+    .unwrap();
+
+    let bus = Bus::start(&root);
+    let inhibits = Arc::new(AtomicUsize::new(0));
+    let login = zbus::connection::Builder::address(bus.1.as_str())
+        .unwrap()
+        .name("org.freedesktop.login1")
+        .unwrap()
+        .serve_at(
+            "/org/freedesktop/login1",
+            FakeLogin {
+                inhibits: inhibits.clone(),
+                readers: Arc::new(Mutex::new(Vec::new())),
+            },
+        )
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let _d = Daemon::start(&root, &bus.1);
+    let mut c = Client::hello(&root);
+    wait_for("the delay lock", Duration::from_secs(5), || {
+        inhibits.load(Ordering::SeqCst) == 1
+    });
+    let iface = login
+        .object_server()
+        .interface::<_, FakeLogin>("/org/freedesktop/login1")
+        .await
+        .unwrap();
+
+    // The lid closes, and while the laptop sleeps yesterday's work is already in the database.
+    FakeLogin::prepare_for_sleep(iface.signal_emitter(), true)
+        .await
+        .unwrap();
+    tokio::task::block_in_place(|| {
+        wait_for("sleeping", Duration::from_secs(2), || {
+            c.status()["system"]["sleeping"] == json!(true)
+        });
+    });
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        - 30 * 3600;
+    // Days start at 04:00 UTC in the default config.
+    let day = (chrono_day(ts - 4 * 3600)).to_string();
+    {
+        let conn = rusqlite::Connection::open(root.db()).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, created_at) VALUES(1, 'github.com/o/plat', 'plat', 0)", []).unwrap();
+        let summary =
+            json!({"title": "Fix fee", "goal": "g", "outcome": "done", "what_changed": ["x"],
+                             "decisions": [], "follow_ups": [], "files": [], "tickets": []})
+            .to_string();
+        conn.execute(
+            "INSERT INTO sessions(id, tool, project_id, started_at, last_at, turns, settled, summary)
+             VALUES('claude:y', 'claude', 1, ?1, ?1, 3, 1, ?2)",
+            rusqlite::params![ts, summary],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO events(ts, day, kind, source, source_ref, project_id, payload) VALUES(?1, ?2, 'session', 'claude', 'claude:y', 1, '{}')",
+            rusqlite::params![ts, day],
+        ).unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let book = vault.join(format!("Daybook/{}/{day}.md", &day[..4]));
+    assert!(!book.exists(), "nothing runs while the laptop sleeps");
+
+    // The lid opens.
+    FakeLogin::prepare_for_sleep(iface.signal_emitter(), false)
+        .await
+        .unwrap();
+    let took = tokio::task::block_in_place(|| {
+        wait_for("yesterday's Daybook", Duration::from_secs(90), || {
+            book.exists()
+        })
+    });
+    let text = std::fs::read_to_string(&book).unwrap();
+    assert!(
+        text.contains("<!-- almanac:begin daybook -->") && text.contains("Fixed the fee."),
+        "{text}"
+    );
+    let r = c.send(&json!({"id": 5, "op": "days_list"}));
+    assert_eq!(r["days"][0]["day"], json!(day), "{r}");
+    assert_eq!(r["days"][0]["state"], json!("closed"));
+    assert!(r["days"][0]["standup"]
+        .as_str()
+        .unwrap()
+        .contains("Ship it."));
+    eprintln!("wake → Daybook written in {took:?}");
+}
+
+fn chrono_day(ts: i64) -> String {
+    // Civil date from a Unix time (UTC), without pulling chrono into the test crate.
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
 }

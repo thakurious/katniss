@@ -284,3 +284,49 @@ fn an_edit_inside_a_region_becomes_an_inbox_item_and_the_text_stays() {
         .unwrap();
     assert_eq!(n, 1);
 }
+
+/// Every file of the generated fixture vault, relative path → text.
+fn tree(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                out.insert(rel, std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// A4 acceptance: the generated vault of the fixture day matches the golden files byte for byte (the
+/// notes carry no timestamps of their own). `UPDATE_GOLDEN=1 cargo test -p almanac-vault` rewrites them
+/// after a deliberate change to a template.
+#[test]
+fn the_generated_vault_matches_the_golden_files() {
+    let fx = Fx::new("golden");
+    fx.run();
+    let got = tree(&fx.root);
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        let _ = std::fs::remove_dir_all(&golden);
+        for (rel, text) in &got {
+            let p = golden.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+    }
+    let want = tree(&golden);
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        want.keys().collect::<Vec<_>>(),
+        "the set of files differs from tests/golden"
+    );
+    for (rel, text) in &got {
+        assert_eq!(text, &want[rel], "{rel} differs from its golden file");
+    }
+}

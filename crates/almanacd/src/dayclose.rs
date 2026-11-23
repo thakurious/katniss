@@ -449,6 +449,14 @@ fn hm(c: &Ctx<'_>, ts: i64) -> String {
         .map_or_else(String::new, |d| d.format("%H:%M").to_string())
 }
 
+/// Runs the sweep now instead of at its next turn: the machine woke, unlocked or got its network back.
+pub fn poke(conn: &Connection, now: i64) {
+    let _ = conn.execute(
+        "UPDATE jobs SET next_at=?2, updated_at=?2 WHERE key=?1 AND state='queued' AND next_at>?2",
+        params![KEY, now],
+    );
+}
+
 /// Asks for a day to be closed now (`almanac day close DATE`). The job picks it up on its next turn.
 pub fn request(conn: &Connection, day: &str, now: i64) -> rusqlite::Result<()> {
     set_meta(conn, &format!("dayclose.manual.{day}"), &now.to_string())?;

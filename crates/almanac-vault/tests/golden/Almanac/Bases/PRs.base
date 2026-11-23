@@ -1,0 +1,14 @@
+filters:
+  and:
+    - 'type == "pr"'
+views:
+  - type: table
+    name: PRs
+    order:
+      - file.name
+      - project
+      - status
+      - date
+    sort:
+      - property: date
+        direction: DESC

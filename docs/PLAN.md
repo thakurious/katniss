@@ -345,7 +345,7 @@ Almanac must not eat the user's interactive budget.
     Projects/<Project>.md              # per project: features, recent activity, people
     Features/<Project>/<feature-slug>.md
     Sessions/2026/11/2026-11-18 1432 claude · <title>.md
-    PRs/<repo>/#1398 <title>.md
+    PRs/<repo>/PR 1398 <title>.md      # `#` can't be in a wikilink target
     Meetings/2026/2026-11-18 1500 <title>.md
     People/<Name>.md
     Todos.md                           # generated, grouped by project and due
@@ -1010,6 +1010,23 @@ On a fixture day, the generated vault matches golden files (normalized for times
 outside a region and regenerate → user text intact; edit inside → Inbox item, no overwrite. Laptop
 scenario test (scripted): set the clock past the boundary with the daemon suspended (simulate
 `PrepareForSleep`), resume → yesterday closes within 90 s with network, or when the network returns.
+
+
+**Built 2026-11-23 (A4, branch `a4-vault`), and where it differs from the text above:**
+`almanac-vault` has the writer (regions, atomic writes, edit detection, id-based rename tracking, sync-conflict stop, name
+clashes become `name (2).md`, redaction on every write), the note renderers (Home, Project, Feature, Session, PR), Bases, Canvas
+(positions kept in `canvas_layout`, read back from the file before each rewrite), the Daybook module and the sync that writes it all.
+Differences: PR notes are named `PR 1398 <title>` (a `#` can't appear in a wikilink target); no template engine and no model for the
+non-Daybook notes (their wording is the A3 summaries'); project folders get `(owner-repo)` appended when two projects share a name.
+The Daybook model answers in JSON whose every claim carries references (`S1` session, `C3` commit, `R2` PR, `F1` feature) that the
+input defined; unknown references are dropped and the Markdown is rendered in Rust, so every link points at something that exists.
+A session belongs to the day it started; one picked up on a later day is a stub ("RESUMED") there, so a Daybook never retells old work.
+Day close (`dayclose` job): past days oldest first, one Sonnet call each; evening draft (after 18:00, idle 20 min, AC or ≥ 40 %);
+amend of a closed day when its evidence changed (≥ 30 min after close, hourly at most); only days from `dayclose.auto_from`
+(3 days back at first start) close on their own, older ones with `almanac day close DATE`, so a backfill never spends Sonnet unasked.
+Wake, unlock and network-up bring the sweep forward. `almanac day close|list`, `almanac standup`. Tests: golden vault files for the
+fixture (`UPDATE_GOLDEN=1` rewrites them), Maestro-region preservation, user edit → Inbox, and a daemon test where the lid opens and
+yesterday's Daybook is written (≈ 0.2 s with a fake `claude`; the budget is 90 s).
 
 ---
 

@@ -390,6 +390,13 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
                     Ok(SysEvent::Sleeping) => runner.stop.store(true, Ordering::Relaxed),
                     Ok(SysEvent::Woke) => {
                         runner.stop.store(false, Ordering::Relaxed);
+                        // §1.3: waking, unlocking or getting the network back is when yesterday closes.
+                        crate::dayclose::poke(&d.db(), now());
+                        runner.wake.notify_one();
+                    }
+                    Ok(ev @ (SysEvent::Unlocked | SysEvent::NetworkUp)) => {
+                        let _ = ev;
+                        crate::dayclose::poke(&d.db(), now());
                         runner.wake.notify_one();
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
@@ -397,7 +404,6 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }
-                let _ = &d;
             }
         });
     }

@@ -1,0 +1,13 @@
+filters:
+  and:
+    - 'type == "meeting"'
+views:
+  - type: table
+    name: Meetings
+    order:
+      - file.name
+      - date
+      - project
+    sort:
+      - property: date
+        direction: DESC
