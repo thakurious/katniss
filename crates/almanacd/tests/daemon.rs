@@ -194,7 +194,8 @@ fn socket_contract() {
     assert_eq!(code(&r), "bad_request");
     let r = c.send(&json!({"id": 6, "op": "jobs_cancel", "job": 12345}));
     assert_eq!(code(&r), "not_found");
-    // The runner queues one permanent job per collector; nothing else is queued.
+    // One permanent job per collector, plus the search index; no `understand` job exists while
+    // `llm.enabled` is false, so a fresh install makes no LLM call.
     let r = c.send(&json!({"id": 7, "op": "jobs_list"}));
     let kinds: Vec<&str> = r["jobs"]
         .as_array()
@@ -202,7 +203,8 @@ fn socket_contract() {
         .iter()
         .map(|j| j["kind"].as_str().unwrap())
         .collect();
-    assert!(kinds.iter().all(|k| *k == "collect"), "{r}");
+    assert!(kinds.iter().all(|k| *k == "collect" || *k == "index"), "{r}");
+    assert!(kinds.contains(&"index") && !kinds.contains(&"understand"), "{r}");
 
     // A line over 4 MiB closes the connection with too_large; other clients are unaffected.
     let mut big = Client::hello(&root);
