@@ -95,6 +95,12 @@ enum Cmd {
         /// Count and estimate only: no import, no `claude -p` calls.
         #[arg(long)]
         dry_run: bool,
+        /// Don't ask for confirmation (you have approved the call count shown by `--dry-run`).
+        #[arg(long)]
+        yes: bool,
+        /// Show which collectors still have a backfill to finish.
+        #[arg(long, conflicts_with_all = ["dry_run", "yes"])]
+        status: bool,
     },
 }
 
@@ -270,7 +276,12 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             limit,
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
-        Cmd::Backfill { days, dry_run } => return backfill::run(cli, paths, *days, *dry_run),
+        Cmd::Backfill {
+            days,
+            dry_run,
+            yes,
+            status,
+        } => return backfill::run(cli, paths, *days, *dry_run, *yes, *status),
         Cmd::Jobs { cmd } => {
             let mut c = client::Client::connect(&paths.socket())?;
             match cmd {

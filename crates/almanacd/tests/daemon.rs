@@ -662,3 +662,58 @@ fn the_runner_stops_cleanly_with_collectors_running_and_the_wal_is_truncated() {
         "WAL not truncated"
     );
 }
+
+#[test]
+fn a_backfill_makes_the_running_daemon_collect_older_history_once() {
+    let root = Root::new();
+    let repo = home_with_repo(&root);
+    // A commit 40 days old: outside the first run's 7-day window.
+    let old = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 40 * 86_400;
+    std::fs::write(repo.join("old"), "old").unwrap();
+    git_in(&repo, &["add", "."]);
+    assert!(Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["commit", "-q", "-m", "old"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_DATE", format!("@{old} +0000"))
+        .env("GIT_COMMITTER_DATE", format!("@{old} +0000"))
+        .status()
+        .unwrap()
+        .success());
+    let _d = Daemon::start(&root, NO_BUS);
+    wait_for("the first collection", Duration::from_secs(15), || {
+        projects(&root)
+            .as_array()
+            .is_some_and(|p| !p.is_empty() && p[0]["commits"] == json!(1))
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        projects(&root)[0]["commits"],
+        json!(1),
+        "only the recent one"
+    );
+
+    let mut c = Client::hello(&root);
+    let r = c.send(&json!({"id": 10, "op": "backfill_start", "days": 120}));
+    assert_eq!(r["days"], json!(120), "{r}");
+    assert!(r["sources"].as_array().unwrap().iter().any(|s| s == "git"));
+    wait_for("the older commit", Duration::from_secs(20), || {
+        projects(&root)[0]["commits"] == json!(2)
+    });
+    wait_for("the backfill to finish", Duration::from_secs(20), || {
+        let r = Client::hello(&root).send(&json!({"id": 11, "op": "backfill_status"}));
+        !r["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["source"] == "git")
+    });
+    let r = c.send(&json!({"id": 12, "op": "backfill_start", "days": 5000}));
+    assert_eq!(code(&r), "bad_request");
+}

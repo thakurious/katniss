@@ -192,6 +192,11 @@ impl Handler for CollectHandler {
         // Its own connection: a long parse must not hold the daemon's lock.
         let conn = almanac_core::db::open(&d.paths.db_file()).map_err(|e| e.to_string())?;
         let t = now();
+        // A pending backfill widens this source's window until one complete run has used it.
+        let days = almanac_collect::backfill::days_for(&conn, name)
+            .map_or(almanac_collect::INITIAL_DAYS, |d| {
+                d.max(almanac_collect::INITIAL_DAYS)
+            });
         let c = almanac_collect::Ctx {
             conn: &conn,
             paths: &d.paths,
@@ -201,12 +206,15 @@ impl Handler for CollectHandler {
             stop: ctx.stop,
             gh: "gh",
             idle_secs: d.idle().idle_for(t),
-            days: almanac_collect::INITIAL_DAYS,
+            days,
         };
         almanac_collect::run_recorded(src, &c)?;
         if ctx.stop.load(Ordering::Relaxed) {
             // Cut short by sleep: whatever wasn't reached is picked up on wake.
             return Ok(Outcome::Interrupted);
+        }
+        if days > almanac_collect::INITIAL_DAYS {
+            almanac_collect::backfill::finish(&conn, name, days).map_err(|e| e.to_string())?;
         }
         Ok(Outcome::Again(now() + src.every))
     }
