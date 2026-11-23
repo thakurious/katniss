@@ -15,6 +15,10 @@ Rectangle {
   // ok, warn, danger or muted (an extension row's accessory tone).
   property string tone: ""
   property bool mono: false
+  // Phase 14: several capsules on the right, `[{text, tone}]` (replaces `accessory` when present).
+  property var accessories: []
+  // A todo's circle is drawn bare, without the glyph tile.
+  readonly property bool bare: root.glyph === "circle" || root.glyph === "checkcircle"
   property bool selected: false
   signal clicked
   signal opened
@@ -27,8 +31,33 @@ Rectangle {
     on: root.selected
   }
 
+  // A todo's box: a ring, or a filled disc with a tick. Drawn with rectangles, not a Shape: a Shape
+  // can paint outside its list's clip, which showed the box of a row that was scrolled out of sight.
+  Rectangle {
+    id: bareIcon
+    visible: root.bare
+    anchors.left: parent.left
+    anchors.leftMargin: 13
+    anchors.verticalCenter: parent.verticalCenter
+    width: 18
+    height: 18
+    radius: 9
+    color: root.glyph === "checkcircle" ? Theme.tone("ok") : "transparent"
+    border.width: root.glyph === "checkcircle" ? 0 : 1.5
+    border.color: root.selected ? Theme.accentText : Theme.secondary
+    Text {
+      visible: root.glyph === "checkcircle"
+      anchors.centerIn: parent
+      text: "✓"
+      color: Theme.background
+      font.pixelSize: 12
+      font.weight: Font.Bold
+    }
+  }
+
   Rectangle {
     id: tile
+    visible: !root.bare
     anchors.left: parent.left
     anchors.leftMargin: 10
     anchors.verticalCenter: parent.verticalCenter
@@ -54,9 +83,9 @@ Rectangle {
   }
 
   Column {
-    anchors.left: tile.right
-    anchors.leftMargin: 10
-    anchors.right: value.left
+    anchors.left: root.bare ? bareIcon.right : tile.right
+    anchors.leftMargin: root.bare ? 11 : 10
+    anchors.right: root.accessories.length ? chips.left : value.left
     anchors.rightMargin: 8
     anchors.verticalCenter: parent.verticalCenter
     spacing: 1
@@ -80,8 +109,27 @@ Rectangle {
     }
   }
 
+  Row {
+    id: chips
+    visible: root.accessories.length > 0
+    anchors.right: parent.right
+    anchors.rightMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: 4
+    layoutDirection: Qt.LeftToRight
+    Repeater {
+      model: root.accessories
+      delegate: AccessoryChip {
+        required property var modelData
+        text: modelData.text || ""
+        tone: modelData.tone || ""
+      }
+    }
+  }
+
   Text {
     id: value
+    visible: root.accessories.length === 0
     anchors.right: parent.right
     anchors.rightMargin: 12
     anchors.verticalCenter: parent.verticalCenter

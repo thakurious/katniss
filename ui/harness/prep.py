@@ -45,6 +45,18 @@ hooks = """
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       desk: root.current.isDesk ? root.shownRows().map(function (r) { var d = root.current.index[r.rowId] || {}; return r.rowId + "|" + (d.title || "") + "|" + (d.accessory || "") }) : []})
   }
+  function harnessUiState() {
+    var v = root.views.ext, sel = root.selectedRow || ({})
+    return JSON.stringify({view: root.view, selection: root.selection, counts: v.counts, filter: v.filter,
+      accessories: (sel.accessories || []).map(function (a) { return a.text + ":" + (a.tone || "") }), glyph: sel.glyph || "",
+      headers: root.shownRows().filter(function (r) { return r.rowType === "header" }).map(function (r) { var d = v.index[r.rowId] || ({}); return (d.title || "") + ":" + (d.showCount ? d.count : "-") + ":" + (d.tone || "") }),
+      toast: toast.visible ? toast.text : "", toastAction: toast.action ? toast.action.id : "", toastKeys: toast.action && toast.action.keys ? toast.action.keys : "",
+      preview: v.pane.preview ? v.pane.preview.type : null, previewTitle: v.pane.preview && v.pane.preview.title ? v.pane.preview.title : "",
+      properties: v.pane.preview && v.pane.preview.properties ? v.pane.preview.properties.map(function (p) { return p.label + "=" + p.value }) : [],
+      formFocus: v.pane.form.activeFocus, picker: v.pane.form.pickerFor, pickerDay: v.pane.form.pickerDay,
+      entered: v.pane.form.entered, footer: root.current.footerKeys.map(function (k) { return k.join(" ") }),
+      query: query.text, actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : []})
+  }
   function harnessWindowItem() { return panel.contentItem }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {

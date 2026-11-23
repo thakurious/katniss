@@ -100,34 +100,118 @@ Item {
     }
   }
 
-  // Markdown, and a streamed answer: selectable text in a scroller that follows the stream
-  // unless the reader scrolled up.
+  // Markdown, and a streamed answer: selectable text in a scroller that follows the stream unless the
+  // reader scrolled up. Phase 14: a markdown preview may open with a `title` and a `properties` block
+  // (label / value rows, a value with a `tone` is drawn as a capsule), then the text.
   Flickable {
     id: flick
     visible: root.kind === "markdown" || root.kind === "text"
     anchors.fill: parent
-    anchors.margins: 18
+    anchors.margins: 20
     anchors.bottomMargin: root.kind === "markdown" && root.preview && root.preview.footer ? 40 : 18
-    contentHeight: body.implicitHeight
+    contentHeight: content.implicitHeight
     clip: true
     property bool follow: true
     onMovingChanged: if (moving) follow = atYEnd
     onContentHeightChanged: if (follow && root.kind === "text") contentY = Math.max(0, contentHeight - height)
-    TextEdit {
-      id: body
+    Column {
+      id: content
       width: flick.width
-      readOnly: true
-      selectByMouse: true
-      wrapMode: TextEdit.Wrap
-      textFormat: root.kind === "markdown" ? TextEdit.MarkdownText : TextEdit.PlainText
-      text: root.kind === "markdown" ? (root.preview.markdown || "") : (root.streamText + (root.streaming ? "▍" : ""))
-      color: Theme.foreground
-      selectedTextColor: Theme.background
-      selectionColor: Theme.accent
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize
-      onLinkActivated: function (link) {
-        Qt.openUrlExternally(link)
+      spacing: 14
+      Text {
+        visible: root.kind === "markdown" && !!root.preview && !!root.preview.title
+        width: parent.width
+        text: root.preview && root.preview.title ? root.preview.title : ""
+        wrapMode: Text.WordWrap
+        color: Theme.foreground
+        font.family: Theme.fontFamily
+        font.pixelSize: Math.round(Theme.rowTitleSize * 1.35)
+        font.weight: Font.DemiBold
+      }
+      // The properties, as a plain object so the rows below can share them.
+      QtObject {
+        id: props
+        readonly property var items: root.kind === "markdown" && root.preview && root.preview.properties ? root.preview.properties : []
+      }
+      Column {
+        id: propRows
+        visible: props.items.length > 0
+        width: parent.width
+        spacing: 9
+        Repeater {
+          model: props.items
+          delegate: Item {
+            id: propRow
+            required property var modelData
+            width: propRows.width
+            height: Math.max(valueRow.implicitHeight, labelText.implicitHeight)
+            Text {
+              id: labelText
+              width: 84
+              text: propRow.modelData.label
+              color: Theme.secondary
+              font.family: Theme.fontFamily
+              font.pixelSize: Theme.captionSize
+              anchors.verticalCenter: parent.verticalCenter
+            }
+            Row {
+              id: valueRow
+              anchors.left: labelText.right
+              anchors.leftMargin: 10
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 6
+              AccessoryChip {
+                visible: !!propRow.modelData.tone
+                text: propRow.modelData.value
+                tone: propRow.modelData.tone || ""
+                anchors.verticalCenter: parent.verticalCenter
+              }
+              Text {
+                visible: !propRow.modelData.tone
+                width: Math.min(implicitWidth, valueRow.width)
+                text: propRow.modelData.value
+                elide: Text.ElideRight
+                color: Theme.foreground
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.rowTitleSize
+                anchors.verticalCenter: parent.verticalCenter
+              }
+              Text {
+                visible: !!propRow.modelData.note
+                text: propRow.modelData.note || ""
+                color: Theme.secondary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.captionSize
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
+          }
+        }
+      }
+      Rectangle {
+        visible: props.items.length > 0 && root.kind === "markdown" && !!root.preview && !!root.preview.markdown
+        width: parent.width
+        height: Theme.hairlineWidth()
+        color: Theme.hairline
+      }
+      TextEdit {
+        id: body
+        visible: root.kind === "text" || (!!root.preview && !!root.preview.markdown)
+        width: flick.width
+        readOnly: true
+        selectByMouse: true
+        wrapMode: TextEdit.Wrap
+        textFormat: root.kind === "markdown" ? TextEdit.MarkdownText : TextEdit.PlainText
+        text: root.kind === "markdown" ? (root.preview.markdown || "") : (root.streamText + (root.streaming ? "▍" : ""))
+        color: Theme.foreground
+        selectedTextColor: Theme.background
+        selectionColor: Theme.accent
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.rowTitleSize
+        onLinkActivated: function (link) {
+          Qt.openUrlExternally(link)
+        }
       }
     }
   }

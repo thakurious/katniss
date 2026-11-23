@@ -567,7 +567,7 @@ Item {
     }
     onExtToast: function (msg) {
       if (root.opened)
-        toast.show(msg.text)
+        toast.show(msg.text, msg.action, msg.ext)
     }
     // What no single view owns: the views listen for the rest.
     onOpFailed: function (op, error) {
@@ -704,6 +704,9 @@ Item {
         Toast {
           id: toast
           z: 3
+          onActionTriggered: function (ext, actionId) {
+            client.extRun(ext, "toast", actionId, null, null)
+          }
           anchors.horizontalCenter: parent.horizontalCenter
           anchors.bottom: parent.bottom
           anchors.bottomMargin: 40

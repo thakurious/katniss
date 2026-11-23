@@ -15,7 +15,7 @@ calls any LLM. Phase 12 adds *generic* extension points; Almanac is only their f
 | 12 | `phase-12-extensions` | Protocol v4: extensions add commands, result sources, views, forms, streamed text; `embed_texts` | 11 (view split) |
 | 13 | `phase-13-design` | Visual redesign: chosen direction, tokens, components, motion, theme matrix | 11; can overlap 12 |
 
-Proposed decisions (P-D36…P-D41) are at the end. **P-D36 and P-D37 change approved behaviour and
+Proposed decisions (P-D36…P-D42) are at the end. **P-D36 and P-D37 change approved behaviour and
 need the human's yes before their tasks start.** The others are new scope and need approval at the
 phase kickoff.
 
@@ -466,5 +466,10 @@ UI-DESIGN §5 budgets unchanged; live check by the human.
 - **P-D39 Protocol v4 extensions** (Phase 12): local same-uid extensions, managed or self-started;
   `embed_texts` exposes vectors to extensions only (an exception to PROTOCOL §4's "vectors never cross
   this socket", which was about UI latency; the reasoning still holds for UIs).
+- **P-D42 Extension UI (Phase 14, human 2026-11-23)**: the human asked for a professional, keyboard-first look for what extensions draw
+  (design canvas: Raycast-inspired, a private Claude Design canvas). Trowel gains generic, additive pieces (protocol v4
+  fields, capability `ext-ui-2`): several chips per row, group counts and tones, chip counts and a starting chip, a properties block and title in
+  markdown previews, toasts with an Undo button (Ctrl+Z), Ctrl+1…9 actions, ↵ saving forms, a date picker, a searchable choice, the `circle` and
+  `checkcircle` row icons. Trowel stays free of Almanac code; `tests/ext-demo/almanac_like.py` is the stand-in used for screenshots and traces.
 - **P-D40 Visual direction** (13.1): the human's pick.
 - **P-D41 Panel background setting** (11.7): Solid / Frosted / Clear, default Frosted 0.94.

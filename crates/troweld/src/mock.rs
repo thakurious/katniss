@@ -34,6 +34,7 @@ const CAPABILITIES: &[&str] = &[
     "clipboard",
     "calc",
     "extensions",
+    "ext-ui-2",
 ];
 
 pub struct MockOpts {

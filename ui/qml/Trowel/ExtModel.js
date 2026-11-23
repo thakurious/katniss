@@ -4,7 +4,7 @@
 // forms. Pure (no QML types), so `scripts/extmodel-test.mjs` runs it under node. The daemon routes;
 // this only shapes rows and parses what the user typed into a form.
 
-var GLYPHS = ["audio", "code", "doc", "folder", "image", "pdf", "screenshot", "video", "link", "text", "files", "clipboard", "app", "pin", "settings", "keyboard", "lock", "timer", "process", "snippet", "terminal", "palette", "power"]
+var GLYPHS = ["audio", "code", "doc", "folder", "image", "pdf", "screenshot", "video", "link", "text", "files", "clipboard", "app", "pin", "settings", "keyboard", "lock", "timer", "process", "snippet", "terminal", "palette", "power", "circle", "checkcircle", "sparkles", "inbox", "calendar", "user"]
 
 // An extension's icon name, as a glyph the panel draws; anything else is a document.
 function glyph(icon) {
@@ -84,26 +84,39 @@ function rowItem(ext, row, where) {
     tone: acc.tone || "",
     group: row.group || "",
     actions: row.actions || [],
+    // Phase 14: several capsules, `[{text, tone}]`; a lone `accessory` keeps its own drawing.
+    accessories: row.accessories || [],
+    groupTone: row.group_tone || "",
     raw: row,
     where: where || "main"
   }
 }
 
-// Rows grouped by their `group` under headers, in the order the extension sent them.
+// Rows grouped by their `group` under headers, in the order the extension sent them. Each header
+// carries how many rows follow it in its group (Phase 14) and the group's tone.
 function grouped(ext, rows, where, idPrefix) {
   var out = []
   var last = null
+  var header = null
   for (var i = 0; i < (rows || []).length; i++) {
     var g = rows[i].group || ""
-    if (g.length && g !== last)
-      out.push({
+    if (g.length && g !== last) {
+      header = {
         rowType: "header",
         rowId: (idPrefix || "xh:") + g,
         title: g,
         kind: "ext",
-        count: 0
-      })
+        count: 0,
+        showCount: true,
+        tone: rows[i].group_tone || ""
+      }
+      out.push(header)
+    } else if (!g.length) {
+      header = null
+    }
     last = g
+    if (header)
+      header.count++
     out.push(rowItem(ext, rows[i], where))
   }
   return out
@@ -153,6 +166,8 @@ function panelActions(row) {
     "ctrl+d": "ctrl D",
     "space": "space"
   }
+  for (var n = 1; n <= 9; n++)
+    shown["ctrl+" + n] = "ctrl " + n
   for (var i = 0; i < acts.length; i++)
     out.push({
       id: acts[i].id,
@@ -171,6 +186,11 @@ function keyName(key, ctrl, shift) {
   var KEY_E = 0x45
   var KEY_N = 0x4e
   var KEY_D = 0x44
+  var KEY_Z = 0x5a
+  if (ctrl && key >= 0x31 && key <= 0x39)
+    return "ctrl+" + String.fromCharCode(key)
+  if (ctrl && key === KEY_Z)
+    return "ctrl+z"
   if (key === KEY_RETURN || key === KEY_ENTER)
     return ctrl ? "ctrl+enter" : (shift ? "shift+enter" : "enter")
   if (ctrl && key === KEY_DELETE)
@@ -198,6 +218,12 @@ function iso(d) {
   return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate())
 }
 
+var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+function monthIndex(word) {
+  return MONTHS.indexOf(String(word).slice(0, 3))
+}
+
 // What a date field accepts: 2026-11-21, today, tomorrow, a weekday (the next one), +3d. `today`
 // is a Date. Returns {iso, label} or null.
 function parseDate(text, today) {
@@ -216,6 +242,22 @@ function parseDate(text, today) {
     d.setDate(d.getDate() + 1)
   } else if ((m = /^\+(\d{1,3})d?$/.exec(t))) {
     d.setDate(d.getDate() + Number(m[1]))
+  } else if ((m = /^\+(\d{1,2})w$/.exec(t))) {
+    d.setDate(d.getDate() + 7 * Number(m[1]))
+  } else if (t === "next week") {
+    d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7))
+  } else if (t === "eow") {
+    d.setDate(d.getDate() + Math.max(0, 5 - d.getDay()))
+  } else if (t === "next month") {
+    d = new Date(d.getFullYear(), d.getMonth() + 1, 1)
+  } else if ((m = /^(\d{1,2}) ([a-z]{3,9})$/.exec(t)) && monthIndex(m[2]) >= 0 || (m = /^([a-z]{3,9}) (\d{1,2})$/.exec(t)) && monthIndex(m[1]) >= 0) {
+    var named = /^\d/.test(t) ? {day: Number(m[1]), month: monthIndex(m[2])} : {day: Number(m[2]), month: monthIndex(m[1])}
+    var pick = new Date(d.getFullYear(), named.month, named.day)
+    if (pick.getMonth() !== named.month)
+      return null
+    if (pick < d)
+      pick = new Date(d.getFullYear() + 1, named.month, named.day)
+    d = pick
   } else {
     var day = -1
     for (var i = 0; i < 7; i++)
@@ -256,4 +298,94 @@ function formValues(fields, entered, today) {
     values: values,
     missing: missing
   }
+}
+
+// ---- Phase 14: the date picker and the searchable choice. ----
+
+function dateOf(isoText) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoText || ""))
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null
+}
+
+// An ISO day moved by `n` days (negative goes back).
+function shiftDay(isoText, n) {
+  var d = dateOf(isoText)
+  if (!d)
+    return isoText
+  d.setDate(d.getDate() + n)
+  return iso(d)
+}
+
+// An ISO day moved by `n` months, kept inside the target month (31 Jan + 1 month = 28/29 Feb).
+function shiftMonth(isoText, n) {
+  var d = dateOf(isoText)
+  if (!d)
+    return isoText
+  var want = d.getMonth() + n
+  var moved = new Date(d.getFullYear(), want, 1)
+  var last = new Date(moved.getFullYear(), moved.getMonth() + 1, 0).getDate()
+  moved.setDate(Math.min(d.getDate(), last))
+  return iso(moved)
+}
+
+// The month of `focusIso` as weeks (Monday first) for a picker: {title, weeks: [[cell × 7]]}. A cell is
+// {day, iso, other (outside the month), today, selected}. Always six weeks, so the picker never jumps.
+function monthGrid(focusIso, selectedIso, todayIso) {
+  var f = dateOf(focusIso) || new Date()
+  var names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  var first = new Date(f.getFullYear(), f.getMonth(), 1)
+  var lead = (first.getDay() + 6) % 7
+  var start = new Date(first.getFullYear(), first.getMonth(), 1 - lead)
+  var weeks = []
+  for (var w = 0; w < 6; w++) {
+    var row = []
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + i)
+      var key = iso(d)
+      row.push({
+        day: d.getDate(),
+        iso: key,
+        other: d.getMonth() !== f.getMonth(),
+        today: key === todayIso,
+        selected: key === selectedIso
+      })
+    }
+    weeks.push(row)
+  }
+  return {
+    title: names[f.getMonth()] + " " + f.getFullYear(),
+    weeks: weeks
+  }
+}
+
+// The options that match what was typed into a searchable choice (label or id contains it, any case),
+// at most `limit`, the current value's option first when nothing was typed.
+function filterOptions(options, typed, current, limit) {
+  var q = String(typed || "").trim().toLowerCase()
+  var out = []
+  for (var i = 0; i < (options || []).length; i++) {
+    var o = options[i]
+    var id = String(o.id !== undefined ? o.id : o)
+    var label = String(o.label !== undefined ? o.label : id)
+    if (!q.length || label.toLowerCase().indexOf(q) >= 0 || id.toLowerCase().indexOf(q) >= 0)
+      out.push({
+        id: id,
+        label: label
+      })
+  }
+  if (!q.length && current !== undefined)
+    out.sort(function (a, b) {
+      return (a.id === String(current) ? 0 : 1) - (b.id === String(current) ? 0 : 1)
+    })
+  return out.slice(0, limit || 8)
+}
+
+// The label of the option with this id (or the id itself).
+function optionLabel(options, id) {
+  for (var i = 0; i < (options || []).length; i++) {
+    var o = options[i]
+    if (String(o.id !== undefined ? o.id : o) === String(id))
+      return String(o.label !== undefined ? o.label : o.id)
+  }
+  return String(id || "")
 }

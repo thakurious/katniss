@@ -58,6 +58,7 @@ const CAPABILITIES: &[&str] = &[
     "clipboard",
     "calc",
     "extensions",
+    "ext-ui-2",
 ];
 const SEARCHER_REFRESH: Duration = Duration::from_secs(2);
 

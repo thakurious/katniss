@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -103,6 +103,70 @@ test("formValues resolves dates and names the first missing field", () => {
   assert.equal(r.missing, "text");
   r = plain(X.formValues(fields, { text: "x", due: "nonsense" }, today));
   assert.equal(r.missing, "due");
+});
+
+test("grouped headers count their rows and carry a tone; rows keep their chips", () => {
+  const rows = [
+    { id: "1", title: "a", group: "Overdue", group_tone: "warn", accessories: [{ text: "Fri", tone: "warn" }, { text: "AD-1" }] },
+    { id: "2", title: "b", group: "Overdue" },
+    { id: "3", title: "c", group: "Today" },
+  ];
+  const g = plain(X.grouped("demo", rows, "view"));
+  assert.deepEqual(g.filter((r) => r.rowType === "header").map((h) => [h.title, h.count, h.tone]), [["Overdue", 2, "warn"], ["Today", 1, ""]]);
+  assert.equal(g[1].accessories.length, 2);
+  assert.equal(g[1].accessories[0].tone, "warn");
+});
+
+test("number keys and ctrl+z are named for the protocol and shown in Ctrl+K", () => {
+  assert.equal(X.keyName(0x31, true, false), "ctrl+1");
+  assert.equal(X.keyName(0x39, true, false), "ctrl+9");
+  assert.equal(X.keyName(0x31, false, false), "");
+  assert.equal(X.keyName(0x5a, true, false), "ctrl+z");
+  const a = plain(X.panelActions({ actions: [{ id: "s", label: "Snooze", keys: "ctrl+2" }] }));
+  assert.equal(a[0].keys, "ctrl 2");
+});
+
+test("dates: next week, end of week, +2w and a named day", () => {
+  const today = new Date(2026, 10, 23); // Monday
+  assert.equal(X.parseDate("next week", today).iso, "2026-11-30");
+  assert.equal(X.parseDate("eow", today).iso, "2026-11-27");
+  assert.equal(X.parseDate("+2w", today).iso, "2026-12-07");
+  assert.equal(X.parseDate("12 dec", today).iso, "2026-12-12");
+  assert.equal(X.parseDate("dec 12", today).iso, "2026-12-12");
+  assert.equal(X.parseDate("21 nov", today).iso, "2027-11-21");
+  assert.equal(X.parseDate("31 feb", today), null);
+  assert.equal(X.parseDate("fri", today).label, "Fri 27 Nov");
+});
+
+test("the picker: a six-week Monday-first month with today and the selection marked", () => {
+  const g = plain(X.monthGrid("2026-11-23", "2026-11-27", "2026-11-23"));
+  assert.equal(g.title, "November 2026");
+  assert.equal(g.weeks.length, 6);
+  assert.equal(g.weeks[0][0].iso, "2026-10-26");
+  assert.equal(g.weeks[0][0].other, true);
+  const cells = g.weeks.flat();
+  assert.equal(cells.filter((c) => c.selected).map((c) => c.iso).join(), "2026-11-27");
+  assert.equal(cells.filter((c) => c.today).map((c) => c.day).join(), "23");
+  assert.equal(cells.filter((c) => !c.other).length, 30);
+});
+
+test("the picker moves by days and months without leaving the calendar", () => {
+  assert.equal(X.shiftDay("2026-11-30", 1), "2026-12-01");
+  assert.equal(X.shiftDay("2026-01-01", -1), "2025-12-31");
+  assert.equal(X.shiftMonth("2026-01-31", 1), "2026-02-28");
+  assert.equal(X.shiftMonth("2026-12-15", 1), "2027-01-15");
+  assert.equal(X.shiftMonth("2026-03-31", -1), "2026-02-28");
+  assert.equal(X.shiftDay("junk", 3), "junk");
+});
+
+test("a searchable choice filters by label or id, shows the current first, and names its value", () => {
+  const opts = [{ id: "", label: "No project" }, { id: "1", label: "ledger" }, { id: "2", label: "acme-platform" }, { id: "3", label: "acme-desk" }];
+  assert.deepEqual(plain(X.filterOptions(opts, "mad")).map((o) => o.id), ["2", "3"]);
+  assert.deepEqual(plain(X.filterOptions(opts, "", "3")).map((o) => o.id)[0], "3");
+  assert.equal(X.filterOptions(opts, "zzz").length, 0);
+  assert.equal(X.filterOptions(opts, "", undefined, 2).length, 2);
+  assert.equal(X.optionLabel(opts, "2"), "acme-platform");
+  assert.equal(X.optionLabel(opts, "9"), "9");
 });
 
 console.log(`extmodel: ${n} tests passed`);

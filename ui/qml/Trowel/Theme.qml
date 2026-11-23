@@ -63,6 +63,10 @@ QtObject {
 
   // A semantic tone as text: ok, warn, danger (red) or muted (the default caption).
   function tone(name) {
+    if (name === "accent")
+      return accentText
+    if (name === "blue")
+      return legible(brandSky, foreground, background, 0, panelAlpha)
     if (name === "ok")
       return legible(brandLeaf, foreground, background, 0, panelAlpha)
     if (name === "warn")
@@ -72,6 +76,13 @@ QtObject {
     return secondary
   }
 
+  // A chip's fill for a tone: the tone's colour at 16 %, so the text on it keeps its contrast.
+  function toneFill(name) {
+    var c = name === "danger" ? urgent : (name === "ok" ? brandLeaf : (name === "warn" ? brandAmber : (name === "accent" ? accent : (name === "blue" ? brandSky : foreground))))
+    return Qt.rgba(c.r, c.g, c.b, name === "" || name === "muted" ? 0.08 : 0.16)
+  }
+
+  readonly property color brandSky: "#6FA8DC"
   readonly property color brandAmber: "#F2A22A"
   readonly property color brandEmber: "#D97B1A"
   readonly property color brandMoss: "#356652"

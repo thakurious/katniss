@@ -327,3 +327,10 @@ Linux paths are bytes; JSON strings are not. Any path that isn't valid UTF-8 is 
   handshake and op behavior is covered by `crates/troweld/tests/daemon.rs`, because its results
   depend on a real index rather than fixtures.
 - `troweld --mock` is a Phase-1 deliverable. It is what lets UI work start in week 2.
+
+### Extension UI additions (Phase 14, P-D42)
+
+Additive fields inside protocol v4 (`hello` capabilities gains `ext-ui-2`): row `accessories` and `group_tone`; view
+`default_chip`; `ext_view_rows.counts` (`{chip id: n}`); markdown preview `title` and `properties`; `ext_toast.action`
+(`{id, label, keys?}`, answered by `ext_action` with `row_id:"toast"`); keys `ctrl+1`…`ctrl+9`. The daemon cleans each
+(unknown tones, keys and half-filled entries are dropped, never drawn half). Details: `EXTENSIONS.md`.
