@@ -46,6 +46,19 @@ case "$mode" in
   limited) event rejected 1.0; echo '{"type":"result","subtype":"success","is_error":true,"result":"5-hour limit reached"}'; exit 1;;
   error) echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}'; exit 1;;
   slow) sleep 30;;
+  group)
+    event allowed "$(cat "$DIR/util" 2>/dev/null || echo 0.2)"
+    fid=$(grep -o '^- id [0-9]*' "$DIR/stdin" | head -1 | grep -o '[0-9]*$')
+    items=""
+    for r in $(grep -o '^=== session s[0-9]* ===' "$DIR/stdin" | sed 's/=== session \(s[0-9]*\) ===/\1/'); do
+      case $r in
+        s1) items="$items{\"ref\":\"s1\",\"feature_id\":${fid:-null},\"new_feature\":null,\"confidence\":0.9},";;
+        s2) items="$items{\"ref\":\"s2\",\"feature_id\":null,\"new_feature\":{\"slug\":\"New Thing!\",\"title\":\"A new thing\"},\"confidence\":0.8},";;
+        s3) items="$items{\"ref\":\"s3\",\"feature_id\":null,\"new_feature\":{\"slug\":\"unsure\",\"title\":\"Unsure\"},\"confidence\":0.4},";;
+        *) items="$items{\"ref\":\"$r\",\"feature_id\":null,\"new_feature\":null,\"confidence\":0.9},";;
+      esac
+    done
+    ok "{\"assignments\":[${items%,}]}";;
   summaries|omit_second)
     event allowed "$(cat "$DIR/util" 2>/dev/null || echo 0.2)"
     items=""

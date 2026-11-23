@@ -876,6 +876,40 @@ on a fixture month of this user's real activity (redacted) — a human labels th
 20 items; ≥ 85 % agree. `almanac search "mandate"` returns the AD-1483 work (fixture). Cost of a typical
 day measured and recorded in PROGRESS (target: bulk work ≤ 5 % of the 5-hour window on a normal day).
 
+**Built 2026-11-23 (A3, branch `a3-llm`), and where it differs from the text above:**
+
+- **`almanac-llm`** drives `claude -p` as `docs/API-NOTES.md` §1 says, with `--output-format stream-json --verbose` for every call (the
+  `rate_limit_event` comes with the answer; the result line is keyed on `is_error`). No Anthropic request builder exists: the
+  "Anthropic client" wording above predates D5. A hand-written JSON-Schema subset validator (`schema.rs`) re-checks every answer; one retry
+  on a validation failure. `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` are removed from the child's environment. The system prompt is a file
+  named by its hash in `llm-runs/`, the same directory the process runs in.
+- **Usage guard** (`usage.rs`): both signals, normalised to fractions, cached 60 s; the §1.7 table is one pure function (`route`) with a test
+  per cell. A refused call counts as a full window for the rest of that call. Bulk work waits until the binding window resets (re-checked at
+  least every 30 min) and goes to LiteLLM after 12 h of being blocked (`meta` key `llm.bulk_waiting_since`).
+- **LiteLLM fallback** (`litellm.rs`): address and key resolved from `opencode.json` on every call (`{file:}`/`{env:}`), strict `json_schema`
+  first, `json_object` + schema in the prompt on a 400. `Endpoint`'s `Debug` hides the key.
+- **Jobs:** `understand:sessions` (LLM lane, needs network) summarises ten sessions per call, then files the sessions features didn't place;
+  it exists **only while `llm.enabled = true`** (new config key, default `false`), so a fresh install makes no LLM calls. `index:sync` (I/O
+  lane, every 30 s) runs feature grouping and then the index. Both are permanent self-rescheduling rows like `collect:*`.
+- **Summaries** (`summarize.rs`): input exactly as A3.2 lists, refs `s1..s10` echoed back; a session the model skips stays pending, an answer
+  naming none of them fails the job. A resumed session is summarised again at +10 prompts (`summarized_turns`). `project_hint` files an
+  unfiled session only when it names exactly one non-excluded project (case-insensitive).
+- **Features** (`features.rs`, deterministic): union-find over branch names and ticket keys per project; ticket prefixes are *learned* from
+  capitals in the data (≥ 2 occurrences, deny-list for `UTF`, `SHA`, …), so `phase-11-ux` is a branch and `fix/ad-1854-…` carries `AD-1854`.
+  Identity by branches then slug, merges keep the lowest id, `abandoned` is never overwritten, `merged` = merged PR + 7 days quiet, `stale` =
+  30 days quiet without one. **`group.rs`** is the Haiku part for the rest (per project, existing features of the last 30 days in the
+  prompt); confidence < 0.6 assigns nothing and posts the Inbox item `feature_guess:<session>`; each session is asked once (`meta.grouped`).
+  Haiku-made features have no branches, so their status stays `active` (not recomputed yet).
+- **Index** (`almanac-index`): sessions (summary fields + first five prompts + last answer), commits, PRs → ≤ 1 200-char chunks with 150 of
+  overlap, redacted first, one entity hash per chunk set, so a run with nothing new writes nothing. Search: every word as an FTS5 prefix
+  (AND, then OR), BM25 with the title weighted 4×, one hit per entity, filters project/date/kind. **Not done: vectors** (`embed` job, needs
+  Trowel's `embed_texts`, so A5); `almanac search` says "keyword search only".
+- **CLI:** `almanac usage [--days N]` (utilization, where each class of call would go, pending summary/grouping calls, what was sent),
+  `almanac search`, `almanac features`, `doctor`'s `utilization` check is live.
+- **Not done:** the real `almanac backfill` (it must make collectors import `backfill.days` of history, which needs a socket op; it still
+  refuses without `--dry-run`); the 20-item human-labelled grouping check and the cost-of-a-typical-day measurement (both need the real run).
+
+
 ---
 
 ## A4. Vault and Daybook

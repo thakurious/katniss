@@ -35,9 +35,11 @@ pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCod
     });
 
     let db = paths.db_file();
+    let mut grouping: Option<i64> = None;
     let (rows, pending) = if db.exists() {
         let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        grouping = almanac_llm::group::estimate_calls(&conn).ok();
         (
             usage_rows(&conn, t - i64::from(days) * 86_400)?,
             summarize::count_pending(&conn).ok(),
@@ -55,6 +57,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCod
         "fallback_available": fallback_ok,
         "summaries_pending": pending,
         "summary_calls_needed": pending.map(|p| (p as usize).div_ceil(summarize::BATCH)),
+        "grouping_calls_at_most": grouping,
         "days": days,
         "calls": rows,
     });
@@ -133,6 +136,12 @@ fn text(v: &Value, u: Option<&Utilization>, config: &Config, routes: &[(&str, St
             "  sessions waiting for a summary: {p} ({} Haiku calls of up to {} sessions)\n",
             v["summary_calls_needed"],
             summarize::BATCH
+        ));
+    }
+    if let Some(g) = v["grouping_calls_at_most"].as_i64() {
+        o.push_str(&format!(
+            "  sessions to file under features: at most {g} more Haiku calls (per project, {} per call)\n",
+            almanac_llm::group::BATCH
         ));
     }
     let calls = v["calls"].as_array().cloned().unwrap_or_default();

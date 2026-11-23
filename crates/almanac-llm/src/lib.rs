@@ -4,6 +4,7 @@
 pub mod claude;
 pub mod client;
 pub mod features;
+pub mod group;
 pub mod litellm;
 pub mod schema;
 pub mod summarize;

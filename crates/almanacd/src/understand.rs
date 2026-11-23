@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use almanac_core::config::Config;
 use almanac_core::jobs::{self, Lane, Needs, NewJob};
+use almanac_llm::group;
 use almanac_llm::summarize::{self, Step};
 use almanac_llm::{Client, Error};
 use rusqlite::Connection;
@@ -63,10 +64,18 @@ pub fn run_once(
     if stop.load(Ordering::Relaxed) {
         return Ok(Outcome::Interrupted);
     }
-    match summarize::step(client, conn, stop, now) {
-        Ok(Step::Idle) => Ok(Outcome::Again(now + IDLE_SECS)),
-        Ok(Step::Done { more: true, .. }) => Ok(Outcome::Again(now + NEXT_BATCH_SECS)),
-        Ok(Step::Done { more: false, .. }) => Ok(Outcome::Again(now + IDLE_SECS)),
+    // Summaries first; once none are pending, file the sessions that branches and tickets didn't place.
+    let step = match summarize::step(client, conn, stop, now) {
+        Ok(Step::Idle) => group::step(client, conn, stop, now).map(|g| match g {
+            group::Step::Idle => false,
+            group::Step::Done { more, .. } => more,
+        }),
+        Ok(Step::Done { more, .. }) => Ok(more || group::count_pending(conn).unwrap_or(0) > 0),
+        Err(e) => Err(e),
+    };
+    match step {
+        Ok(true) => Ok(Outcome::Again(now + NEXT_BATCH_SECS)),
+        Ok(false) => Ok(Outcome::Again(now + IDLE_SECS)),
         Err(Error::Wait { until, .. }) => {
             Ok(Outcome::Again(until.clamp(now + 30, now + MAX_WAIT_SECS)))
         }
@@ -115,7 +124,11 @@ mod tests {
     use almanac_core::paths::Paths;
 
     fn client() -> (Client, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("almanacd-understand-{}", std::process::id()));
+        // One directory per test: they run in parallel and each writes its own `claude`.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("almanacd-understand-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let paths = Paths::under(&root);
@@ -198,5 +211,75 @@ mod tests {
             .query_row("SELECT state FROM jobs WHERE key=?1", [KEY], |r| r.get(0))
             .unwrap();
         assert_eq!(state, "cancelled");
+    }
+
+    /// A `claude` that answers the two kinds of question: summaries, then feature grouping.
+    const FAKE: &str = r#"#!/bin/bash
+in="$(cat)"
+ok() { echo '{"type":"result","is_error":false,"duration_ms":10,"structured_output":'"$1"',"usage":{"input_tokens":5,"output_tokens":5}}'; }
+if echo "$in" | grep -q 'Sessions to file'; then
+  ok '{"assignments":[{"ref":"s1","feature_id":null,"new_feature":{"slug":"retries","title":"Retries"},"confidence":0.9}]}'
+else
+  ok '{"summaries":[{"ref":"s1","title":"T","goal":"g","outcome":"done","what_changed":[],"decisions":[],"follow_ups":[],"files":[],"feature_hint":"","project_hint":null,"people":[],"tickets":[]}]}'
+fi
+"#;
+
+    #[test]
+    fn a_session_is_summarised_then_filed_and_then_the_job_goes_quiet() {
+        let (mut c, root) = client();
+        let bin = root.join("claude");
+        std::fs::write(&bin, FAKE).unwrap();
+        std::process::Command::new("chmod")
+            .arg("755")
+            .arg(&bin)
+            .status()
+            .unwrap();
+        c.claude_bin = bin.display().to_string();
+        // Deterministic answers must not depend on the real subscription's usage.
+        c.usage_url = "http://127.0.0.1:9/usage".into();
+        let conn = almanac_core::db::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO projects(id, key, name, created_at) VALUES(1,'github.com/o/p','p',0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO sessions(id, tool, project_id, branch, last_at, turns, settled) VALUES('claude:a','claude',1,'main',1,1,1)", []).unwrap();
+        conn.execute("INSERT INTO session_turns(session_id, uid, ts, role, text) VALUES('claude:a','u',1,'user','retry the call')", []).unwrap();
+        let stop = AtomicBool::new(false);
+
+        // 1: summary stored; the session still needs filing, so the next run comes soon.
+        assert_eq!(
+            run_once(&c, &conn, &stop, 1000).unwrap(),
+            Outcome::Again(1000 + NEXT_BATCH_SECS)
+        );
+        assert!(conn
+            .query_row("SELECT summary FROM sessions", [], |r| r
+                .get::<_, Option<String>>(0))
+            .unwrap()
+            .is_some());
+        // 2: filed under a new feature; nothing remains.
+        assert_eq!(
+            run_once(&c, &conn, &stop, 1010).unwrap(),
+            Outcome::Again(1010 + IDLE_SECS)
+        );
+        let slug: String = conn
+            .query_row(
+                "SELECT f.slug FROM features f JOIN sessions s ON s.feature_id=f.id",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(slug, "retries");
+        // 3: idle, no further call.
+        let calls = || {
+            conn.query_row("SELECT count(*) FROM llm_usage", [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        };
+        assert_eq!(calls(), 2);
+        assert_eq!(
+            run_once(&c, &conn, &stop, 1020).unwrap(),
+            Outcome::Again(1020 + IDLE_SECS)
+        );
+        assert_eq!(calls(), 2);
     }
 }
