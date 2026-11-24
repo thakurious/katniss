@@ -36,6 +36,10 @@ pub const SCAN: &str = "meeting_scan";
 pub const SCAN_KEY: &str = "meetings:scan";
 pub const TRANSCRIBE: &str = "transcribe";
 pub const NOTES: &str = "meeting_notes";
+pub const CALENDAR: &str = "calendar_sync";
+pub const CALENDAR_KEY: &str = "calendar:sync";
+/// The calendar is read this often while a token exists.
+const CALENDAR_EVERY_SECS: i64 = 600;
 const SCAN_EVERY_SECS: i64 = 30;
 /// Audio quieter than this, over a whole window, is not worth a speech run (PLAN A6.3 uses −50 dBFS).
 const SILENT_DBFS: f64 = -50.0;
@@ -140,6 +144,32 @@ pub fn ensure(conn: &Connection, now: i64) -> rusqlite::Result<()> {
         "UPDATE jobs SET state='queued', attempts=0, next_at=?2, error=NULL, updated_at=?2
          WHERE key=?1 AND state IN ('done','cancelled','dead')",
         params![SCAN_KEY, now],
+    )?;
+    Ok(())
+}
+
+/// Queues the permanent calendar job (needs the network). Safe on every start.
+pub fn ensure_calendar(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+    jobs::enqueue(
+        conn,
+        &NewJob {
+            kind: CALENDAR.into(),
+            key: CALENDAR_KEY.into(),
+            payload: json!({}),
+            lane: Lane::Io,
+            priority: 1,
+            needs: Needs {
+                network: true,
+                ..Needs::default()
+            },
+            run_at: now,
+        },
+        now,
+    )?;
+    conn.execute(
+        "UPDATE jobs SET state='queued', attempts=0, next_at=?2, error=NULL, updated_at=?2
+         WHERE key=?1 AND state IN ('done','cancelled','dead')",
+        params![CALENDAR_KEY, now],
     )?;
     Ok(())
 }
@@ -741,15 +771,49 @@ pub fn delete_audio(conn: &Connection, id: &str, t: i64) -> Result<u64, String> 
     Ok(freed)
 }
 
+impl MeetingHandler {
+    /// Reads today's and tomorrow's events when signed in. Returns the wait until the next look, in seconds.
+    fn calendar_sync(&self, conn: &Connection, t: i64) -> i64 {
+        use almanac_collect::calendar as cal;
+        use cal::Vault as _;
+        let file = cal::client_file(&self.d.paths.config_dir);
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return 3600;
+        };
+        let (Ok(client), true) = (cal::parse_client(&text), cal::Keyring.load().is_some()) else {
+            return 3600;
+        };
+        let from = self.d.clock.bounds(self.d.clock.day_of(t)).0;
+        let to = from + 2 * 86_400;
+        let result = cal::access_token(&client, &cal::Keyring)
+            .and_then(|tok| cal::fetch_events(&tok, from, to))
+            .and_then(|ev| cal::store(conn, &ev, from, to, t).map_err(|e| e.to_string()));
+        match result {
+            Ok(n) => {
+                eprintln!("almanacd: calendar: {n} event(s) today and tomorrow");
+                CALENDAR_EVERY_SECS
+            }
+            Err(e) => {
+                eprintln!("almanacd: calendar: {e}");
+                // Offline or a bad token: look again in a while, not in a tight loop.
+                CALENDAR_EVERY_SECS
+            }
+        }
+    }
+}
+
 impl Handler for MeetingHandler {
     fn handles(&self, kind: &str) -> bool {
-        matches!(kind, SCAN | TRANSCRIBE | NOTES)
+        matches!(kind, SCAN | TRANSCRIBE | NOTES | CALENDAR)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         let d = &self.d;
         let conn = almanac_core::db::open(&d.paths.db_file()).map_err(|e| e.to_string())?;
         let t = now();
+        if job.kind == CALENDAR {
+            return Ok(Outcome::Again(t + self.calendar_sync(&conn, t)));
+        }
         if job.kind == SCAN {
             scan(&conn, &meetings_dir(d), t).map_err(|e| e.to_string())?;
             return Ok(Outcome::Again(t + SCAN_EVERY_SECS));

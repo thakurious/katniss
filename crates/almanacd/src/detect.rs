@@ -48,20 +48,24 @@ pub fn step(
     apps: &[String],
     rec: &mut dyn Recorder,
     live: &mut Live,
+    calendar_on: bool,
 ) {
     let recording = rec.recording();
     live.app = apps.first().cloned();
     match det.tick(t, !apps.is_empty(), recording) {
-        Action::Start if mode == "auto" => match rec.start() {
-            Ok(()) => {
-                live.auto_started = true;
-                live.error = None;
+        // `auto-calendar` records only while a calendar event is on (PLAN A9.3: never without a match).
+        Action::Start if mode == "auto" || (mode == "auto-calendar" && calendar_on) => {
+            match rec.start() {
+                Ok(()) => {
+                    live.auto_started = true;
+                    live.error = None;
+                }
+                Err(e) => {
+                    det.start_failed(t);
+                    live.error = Some(e);
+                }
             }
-            Err(e) => {
-                det.start_failed(t);
-                live.error = Some(e);
-            }
-        },
+        }
         Action::Start => {
             det.disown();
             live.announced = true;
@@ -134,9 +138,22 @@ pub fn spawn(d: Arc<Daemon>) {
                     continue;
                 }
             };
+            let calendar_on = mode == "auto-calendar"
+                && almanac_collect::calendar::matching(&d.db(), now())
+                    .ok()
+                    .flatten()
+                    .is_some();
             let mut live = live_cell().lock().unwrap_or_else(|e| e.into_inner());
             let before = (live.in_call, live.auto_started);
-            step(&mut det, now(), &mode, &apps, &mut rec, &mut live);
+            step(
+                &mut det,
+                now(),
+                &mode,
+                &apps,
+                &mut rec,
+                &mut live,
+                calendar_on,
+            );
             if (live.in_call, live.auto_started) != before {
                 eprintln!(
                     "almanacd: call detection: in_call={} app={:?} auto_started={}{}",
@@ -232,7 +249,7 @@ mod tests {
     fn auto_mode_records_a_call_and_stops_after_it() {
         let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
         for t in [0, 4, 8] {
-            step(&mut det, t, "auto", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "auto", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!(
             (rec.starts, rec.on, live.auto_started, live.in_call),
@@ -240,10 +257,10 @@ mod tests {
         );
         assert_eq!(live.app.as_deref(), Some("chrome"));
         for t in (12..=130).step_by(4) {
-            step(&mut det, t, "auto", &[], &mut rec, &mut live);
+            step(&mut det, t, "auto", &[], &mut rec, &mut live, false);
         }
         assert_eq!(rec.stops, 0, "the call may only be paused");
-        step(&mut det, 140, "auto", &[], &mut rec, &mut live);
+        step(&mut det, 140, "auto", &[], &mut rec, &mut live, false);
         assert_eq!(
             (rec.stops, rec.on, live.auto_started, live.in_call),
             (1, false, false, false)
@@ -254,14 +271,14 @@ mod tests {
     fn ask_mode_only_announces_and_never_stops_a_recording_it_did_not_start() {
         let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
         for t in [0, 4, 8] {
-            step(&mut det, t, "ask", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "ask", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!((rec.starts, live.announced), (0, true));
         rec.on = true; // the person pressed record in the bar
-        step(&mut det, 12, "ask", &meet(), &mut rec, &mut live);
+        step(&mut det, 12, "ask", &meet(), &mut rec, &mut live, false);
         assert!(!live.announced);
         for t in [20, 200, 400] {
-            step(&mut det, t, "ask", &[], &mut rec, &mut live);
+            step(&mut det, t, "ask", &[], &mut rec, &mut live, false);
         }
         assert_eq!(rec.stops, 0);
     }
@@ -277,14 +294,48 @@ mod tests {
             Live::default(),
         );
         for t in [0, 4, 8] {
-            step(&mut det, t, "auto", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "auto", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!(live.error.as_deref(), Some("no space"));
         assert!(!live.in_call);
         rec.fail = false;
-        step(&mut det, 40, "auto", &meet(), &mut rec, &mut live);
+        step(&mut det, 40, "auto", &meet(), &mut rec, &mut live, false);
         assert_eq!(rec.starts, 0, "a minute's cooldown");
-        step(&mut det, 70, "auto", &meet(), &mut rec, &mut live);
+        step(&mut det, 70, "auto", &meet(), &mut rec, &mut live, false);
         assert_eq!((rec.starts, live.error), (1, None));
+    }
+
+    #[test]
+    fn auto_calendar_records_only_while_an_event_is_on() {
+        let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
+        for t in [0, 4, 8] {
+            step(
+                &mut det,
+                t,
+                "auto-calendar",
+                &meet(),
+                &mut rec,
+                &mut live,
+                false,
+            );
+        }
+        assert_eq!(
+            (rec.starts, live.announced),
+            (0, true),
+            "no event: only announced"
+        );
+        let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
+        for t in [0, 4, 8] {
+            step(
+                &mut det,
+                t,
+                "auto-calendar",
+                &meet(),
+                &mut rec,
+                &mut live,
+                true,
+            );
+        }
+        assert_eq!((rec.starts, live.auto_started), (1, true));
     }
 }

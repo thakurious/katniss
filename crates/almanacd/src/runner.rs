@@ -375,6 +375,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::meetings::ensure(&d.db(), now()) {
         eprintln!("almanacd: queueing the meeting scan failed: {e}");
     }
+    if let Err(e) = crate::meetings::ensure_calendar(&d.db(), now()) {
+        eprintln!("almanacd: queueing the calendar job failed: {e}");
+    }
     if let Err(e) = crate::embedding::ensure(&d.db(), now()) {
         eprintln!("almanacd: queueing the embed job failed: {e}");
     }

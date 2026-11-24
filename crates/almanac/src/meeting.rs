@@ -194,3 +194,122 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &MeetingCmd) -> anyhow::Result<
     }
     Ok(ExitCode::SUCCESS)
 }
+
+// ---- the calendar
+
+#[derive(Subcommand)]
+pub enum CalendarCmd {
+    /// Sign in to Google Calendar (read only) in the browser.
+    Login,
+    /// Whether it is signed in and what is coming up.
+    Status,
+    /// Forget the sign-in (removes the token from the keyring).
+    Logout,
+    /// Read the calendar again now.
+    Sync,
+}
+
+pub fn calendar(cli: &crate::Cli, paths: &Paths, cmd: &CalendarCmd) -> anyhow::Result<ExitCode> {
+    use almanac_collect::calendar as cal;
+    use cal::Vault as _;
+    match cmd {
+        CalendarCmd::Login => {
+            let file = cal::client_file(&paths.config_dir);
+            if !file.exists() {
+                // Meetnotes' desktop client is the one this was planned with (A6.10): copy it once, privately.
+                let from = paths
+                    .home
+                    .join("Projects/meetnotes/src/meetnotes/google/client_secret.json");
+                if from.exists() {
+                    std::fs::create_dir_all(&paths.config_dir)?;
+                    std::fs::copy(&from, &file)?;
+                    std::fs::set_permissions(
+                        &file,
+                        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+                    )?;
+                    println!(
+                        "Copied the Google client from {} to {}.",
+                        from.display(),
+                        file.display()
+                    );
+                } else {
+                    anyhow::bail!(
+                        "{} is missing: put a Google OAuth desktop client file there (calendar.readonly scope)",
+                        file.display()
+                    );
+                }
+            }
+            let client =
+                cal::parse_client(&std::fs::read_to_string(&file)?).map_err(anyhow::Error::msg)?;
+            println!("Opening your browser to sign in. Allow read-only access to your calendar.");
+            let open = |url: &str| {
+                println!("If it doesn't open, go to:\n{url}");
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(url)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            };
+            cal::login(
+                &client,
+                &cal::Keyring,
+                &open,
+                std::time::Duration::from_secs(300),
+            )
+            .map_err(anyhow::Error::msg)?;
+            println!("Signed in. The token is in your keyring.");
+            if let Ok(mut c) = Client::connect(&paths.socket()) {
+                let _ = c.call("calendar_sync", json!({}));
+                println!("Almanac will read the calendar within a minute.");
+            }
+        }
+        CalendarCmd::Status => {
+            let mut c = Client::connect(&paths.socket())?;
+            let r = c.call("calendar_list", json!({}))?;
+            crate::print(cli.json, &r, || {
+                let mut out = format!(
+                    "Client file: {}. Signed in: {}.\\n",
+                    if r["client"] == json!(true) {
+                        "yes"
+                    } else {
+                        "no"
+                    },
+                    if r["signed_in"] == json!(true) {
+                        "yes"
+                    } else {
+                        "no (run `almanac calendar login`)"
+                    }
+                );
+                for e in r["events"].as_array().into_iter().flatten() {
+                    let at = |k: &str| {
+                        chrono::DateTime::from_timestamp(e[k].as_i64().unwrap_or(0), 0)
+                            .map(|t| {
+                                t.with_timezone(&chrono::Local)
+                                    .format("%a %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or_default()
+                    };
+                    out.push_str(&format!(
+                        "{} – {}  {}\\n",
+                        at("start"),
+                        at("end"),
+                        e["title"].as_str().unwrap_or("")
+                    ));
+                }
+                out
+            });
+        }
+        CalendarCmd::Logout => {
+            cal::Keyring.clear();
+            println!("Signed out: the token is removed from the keyring.");
+        }
+        CalendarCmd::Sync => {
+            let mut c = Client::connect(&paths.socket())?;
+            c.call("calendar_sync", json!({}))?;
+            println!("Queued: the calendar is read within a minute.");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

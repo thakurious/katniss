@@ -2,6 +2,7 @@
 //! timeline, one entity's text, and the Inbox. Each takes the request's parameters and returns the result
 //! object or a protocol error; `server.rs` only routes.
 
+use almanac_collect::calendar::Vault as _;
 use almanac_core::jobs;
 use almanac_core::proto::Code;
 use almanac_index::{hybrid, Filters};
@@ -398,12 +399,27 @@ fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeti
     // On the list: open, waiting or done; waiting for the person's yes: suggested.
     let todos = count("open") + count("waiting") + count("done");
     let pending_tasks = count("suggested");
+    // The names of the guests of the calendar event this meeting started inside: offered, never saved by themselves.
+    let guests: Vec<String> = conn
+        .query_row(
+            "SELECT e.attendees FROM meetings m JOIN calendar_events e ON e.id = m.calendar_event_id WHERE m.id = ?1",
+            [&m.id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|a| serde_json::from_str::<Vec<Value>>(&a).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter(|g| g["self"] != json!(true))
+        .filter_map(|g| g["name"].as_str().map(str::to_string))
+        .collect();
     json!({"id": m.id, "title": m.title, "started_at": m.started_at, "day": d.clock.day_key(m.started_at),
            "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60), "state": m.state,
            "failed_step": m.failed_step, "error": m.error, "progress": m.progress, "language": m.language,
            "attendees": m.attendees, "description": m.description, "reviewed": m.reviewed,
            "details_saved": m.details_saved,
-           "todos": todos, "pending_tasks": pending_tasks, "audio_deleted": m.audio_deleted,
+           "todos": todos, "pending_tasks": pending_tasks, "calendar_guests": guests, "audio_deleted": m.audio_deleted,
            "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
 }
 
@@ -447,6 +463,37 @@ pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 
 fn meeting_id(p: &Map<String, Value>) -> Result<&str, (Code, String)> {
     str_of(p, "meeting").ok_or_else(|| bad("\"meeting\" (the meeting id) is required"))
+}
+
+/// `calendar_list`: today's and tomorrow's events as last read from Google.
+pub fn calendar_list(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let from = d.clock.bounds(d.clock.day_of(now())).0;
+    let mut s = conn
+        .prepare("SELECT id, title, start_at, end_at, link FROM calendar_events WHERE end_at >= ?1 ORDER BY start_at")
+        .map_err(internal)?;
+    let events: Vec<Value> = s
+        .query_map([from], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "start": r.get::<_, i64>(2)?,
+                      "end": r.get::<_, i64>(3)?, "link": r.get::<_, Option<String>>(4)?}))
+        })
+        .map_err(internal)?
+        .flatten()
+        .collect();
+    Ok(
+        json!({"events": events, "signed_in": almanac_collect::calendar::Keyring.load().is_some(),
+              "client": almanac_collect::calendar::client_file(&d.paths.config_dir).exists()}),
+    )
+}
+
+/// `calendar_sync`: read the calendar again now (the job runs every ten minutes anyway).
+pub fn calendar_sync(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let _ = conn.execute(
+        "UPDATE jobs SET next_at=?1, state='queued' WHERE key=?2 AND state IN ('queued','done')",
+        params![now(), crate::meetings::CALENDAR_KEY],
+    );
+    Ok(json!({"queued": true}))
 }
 
 /// `people_list`: the names the person has saved, the ones used most first.

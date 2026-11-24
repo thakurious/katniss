@@ -1199,7 +1199,19 @@ impl Ext {
                     .iter()
                     .filter_map(|n| n.as_str().map(str::to_string))
                     .collect();
-                crate::trowel_meetings::details_form(&v["meeting"], &people)
+                // The calendar event's guests (their display names) come first: offered, never saved by themselves.
+                let mut options: Vec<String> = v["meeting"]["calendar_guests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect();
+                for p in people {
+                    if !options.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
+                        options.push(p);
+                    }
+                }
+                crate::trowel_meetings::details_form(&v["meeting"], &options)
             }
             Ok(v) => crate::trowel_meetings::meeting_preview(
                 &v["meeting"],

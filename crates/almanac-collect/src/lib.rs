@@ -7,6 +7,7 @@
 //! daemon's lock. There are no LLM calls here: summaries are A3.
 
 pub mod backfill;
+pub mod calendar;
 pub mod claude;
 pub mod codex;
 pub mod cursor;
