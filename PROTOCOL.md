@@ -203,6 +203,7 @@ wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, 
 |---|---|---|
 | `island_post` | `{activity}` (id ≤ 64, title ≤ 120, ≤ 3 buttons, progress 0…1) | `{}`; `island` event `{activities}` to subscribers |
 | `island_dismiss` | `{activity_id}` | `{dismissed}` (a finished timer's row goes too) |
+| `island_post` button `opens` | `{ext, view_id, params?}` (Phase 15, P-D43; additive) | pressing the button also opens that extension view in the panel, `params` reaching the extension in `ext_view_open`; the `island_action` event is sent as before |
 | `island_action` | `{activity_id, action}` | `{}`; built-in producers act (keylock `unlock`; timer `pause`/`resume`/`add60`/`add300`/`cancel`/`dismiss`); every subscriber gets `{"event":"island_action", activity_id, action}` |
 | `island_list` | — | `{activities}` |
 | `proc_subscribe` | `{interval_ms=1000 (250…10000), sort: cpu\|gpu\|ram\|disk, group: app\|pid, all_users}` | `{}`; `proc` events `{sort, group, totals, rows (≤ 200), cost_ms, cpu_ms, profile}` on this connection until `proc_unsubscribe` or close |

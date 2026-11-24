@@ -13,6 +13,21 @@ Item {
   // `Style.bar.sizeHorizontal` from the plugin host (P0: 26 on this machine).
   property int barHeight: 26
   property var targetScreen: null
+  // A button that carries `opens` ({ext, view_id, params}) opens that extension view in the panel (P-D43).
+  signal openView(var spec)
+
+  function buttonOf(activityId, actionId) {
+    var list = root.client.island || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id !== activityId)
+        continue
+      var b = list[i].actions || []
+      for (var j = 0; j < b.length; j++)
+        if (b[j].id === actionId)
+          return b[j]
+    }
+    return null
+  }
 
   function focusedScreen() {
     var m = Hyprland.focusedMonitor
@@ -59,7 +74,10 @@ Item {
       anchors.fill: parent
       activities: root.client.island || []
       onAction: function (activityId, actionId) {
+        var b = root.buttonOf(activityId, actionId)
         root.client.islandAction(activityId, actionId)
+        if (b && b.opens && b.opens.ext && b.opens.view_id)
+          root.openView(b.opens)
       }
     }
   }
