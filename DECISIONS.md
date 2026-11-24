@@ -481,3 +481,7 @@ Background chooses Solid (0.98), Frosted (0.94, default) or Clear (0.80). Unappr
 `IslandButton` gains an optional `opens: {ext, view_id, params?}`. Pressing the button still sends `island_action` to
 subscribers, and the panel also navigates to that extension view (`ext_view_open` carries `params`). Additive: an older
 panel ignores the field, no capability string. Trowel stays free of Almanac-specific code: the field is generic.
+
+## P-D44. An IPC function opens an extension's view (agent, 2026-11-24)
+`omarchy-shell trowel ext <extension> <view>` navigates the panel to that extension view (same as running its command). Additive; Trowel
+stays free of Almanac-specific code.
