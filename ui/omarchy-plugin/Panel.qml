@@ -491,6 +491,13 @@ Item {
       else
         root.open('{"view": "settings"}')
     }
+    // `omarchy-shell trowel ext <extension> <view>`: opens an extension's view (the bar widget of an extension).
+    function ext(extension: string, view: string): void {
+      root.navigate("ext", {
+        "ext": extension,
+        "view_id": view
+      }, "root")
+    }
     function desk(view: string): void {
       if (root.opened && root.view === view)
         root.dismiss()
