@@ -193,9 +193,9 @@ impl Recorder {
     }
 
     /// Ends the recording; the last segments are closed and complete when this returns.
-    pub fn stop(self) -> Summary {
+    pub fn stop(mut self) -> Summary {
         self.shared.stop.store(true, Ordering::Relaxed);
-        for h in self.handles {
+        for h in std::mem::take(&mut self.handles) {
             let _ = h.join();
         }
         Summary {

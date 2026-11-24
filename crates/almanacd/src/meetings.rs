@@ -434,6 +434,9 @@ pub fn filter_segments(conn: &Connection, id: &str) -> Result<usize, String> {
 
 // ---- who spoke
 
+/// Voices that spoke less than this in the whole meeting are not offered for naming.
+const MIN_VOICE_SECS: f64 = 20.0;
+
 pub fn diarize_config(cfg: &Config, paths: &almanac_core::paths::Paths) -> Option<diarize::Config> {
     let m = &cfg.meetings;
     if !m.diarize {
@@ -490,7 +493,11 @@ pub fn diarize_meeting(
         let _ = std::fs::remove_file(&wav_path);
     }
     let _ = std::fs::remove_dir_all(&work);
+    // A voice that spoke for a few seconds in a whole meeting is a clustering artefact (a laugh, a cough), not a person
+    // to name: its lines stay "Them".
+    clusterer.drop_short(MIN_VOICE_SECS);
     if clusterer.globals.is_empty() {
+        let _ = store::save_speakers(conn, id, &[], &[]);
         return Ok(Some(0));
     }
     let rank = clusterer.ranks();
@@ -1614,7 +1621,7 @@ esac
             &bin,
             r#"#!/bin/sh
 printf '%s' '{"seconds":90.0,"segments":[{"start":0.5,"end":9.5,"speaker":0},{"start":40.0,"end":44.0,"speaker":1},{"start":50.0,"end":52.0,"speaker":0}],
-  "speakers":[{"id":0,"seconds":11.0,"embedding":[1.0,0.0,0.0]},{"id":1,"seconds":4.0,"embedding":[0.0,1.0,0.0]}]}'
+  "speakers":[{"id":0,"seconds":61.0,"embedding":[1.0,0.0,0.0]},{"id":1,"seconds":31.0,"embedding":[0.0,1.0,0.0]}]}'
 "#,
         )
         .unwrap();
@@ -1675,7 +1682,7 @@ printf '%s' '{"seconds":90.0,"segments":[{"start":0.5,"end":9.5,"speaker":0},{"s
         let sp = store::speakers(&conn, &id).unwrap();
         assert_eq!(
             (sp[0].idx, sp[0].seconds as i64, sp[1].idx),
-            (0, 11, 1),
+            (0, 61, 1),
             "0 is who spoke most"
         );
         // The lines the model sees carry the voices; a name the person gives is used from then on.

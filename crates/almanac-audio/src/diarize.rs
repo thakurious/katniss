@@ -220,6 +220,28 @@ impl Clusterer {
         }
     }
 
+    /// Removes voices that spoke less than `secs` altogether, and their segments.
+    pub fn drop_short(&mut self, secs: f64) {
+        let keep: Vec<bool> = self.globals.iter().map(|g| g.seconds >= secs).collect();
+        let mut new_index = vec![usize::MAX; keep.len()];
+        let mut next = 0;
+        for (i, k) in keep.iter().enumerate() {
+            if *k {
+                new_index[i] = next;
+                next += 1;
+            }
+        }
+        let mut i = 0;
+        self.globals.retain(|_| {
+            i += 1;
+            keep[i - 1]
+        });
+        self.segments.retain(|s| keep[s.0]);
+        for s in &mut self.segments {
+            s.0 = new_index[s.0];
+        }
+    }
+
     /// Voice numbers reordered so 0 is the one who spoke most: `order[global] = rank`.
     pub fn ranks(&self) -> Vec<usize> {
         let mut idx: Vec<usize> = (0..self.globals.len()).collect();
@@ -351,6 +373,47 @@ mod tests {
         assert_eq!(c.speaker_at(100_000, 101_000), None, "nobody spoke there");
         // A line that mostly overlaps nobody is not labelled.
         assert_eq!(c.speaker_at(5900, 9000), None);
+    }
+
+    #[test]
+    fn voices_that_barely_spoke_are_dropped_with_their_segments_and_the_rest_renumbered() {
+        let mut c = Clusterer::default();
+        c.add(
+            0,
+            &Diarization {
+                segments: vec![
+                    Seg {
+                        start_ms: 0,
+                        end_ms: 2000,
+                        speaker: 0,
+                    },
+                    Seg {
+                        start_ms: 2000,
+                        end_ms: 4000,
+                        speaker: 1,
+                    },
+                    Seg {
+                        start_ms: 4000,
+                        end_ms: 9000,
+                        speaker: 2,
+                    },
+                ],
+                voices: vec![
+                    v(0, 3.0, &[1.0, 0.0, 0.0]),
+                    v(1, 40.0, &[0.0, 1.0, 0.0]),
+                    v(2, 25.0, &[0.0, 0.0, 1.0]),
+                ],
+            },
+        );
+        c.drop_short(20.0);
+        assert_eq!(c.globals.len(), 2);
+        assert_eq!(c.segments, vec![(0, 2000, 4000), (1, 4000, 9000)]);
+        assert_eq!(
+            c.speaker_at(100, 1900),
+            None,
+            "the dropped voice's lines are nobody's"
+        );
+        assert_eq!(c.ranks(), vec![0, 1]);
     }
 
     #[test]
