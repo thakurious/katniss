@@ -716,9 +716,13 @@ mod tests {
             r.shared.them.frames.load(Ordering::Relaxed) > 3 * 16_000
         });
         // Not stopped: the header was refreshed each second, as after a crash.
-        let segs = scan_track(&p.dir.join("them")).unwrap();
+        // (The header is rewritten once a second: a read at that instant can miss the file, so look again.)
+        let mut segs = Vec::new();
+        wait("a readable, unfinished segment", 10, || {
+            segs = scan_track(&p.dir.join("them")).unwrap();
+            segs.len() == 1 && segs[0].frames >= 16_000
+        });
         assert_eq!(segs.len(), 1);
-        assert!(segs[0].frames >= 16_000, "{:?}", segs[0]);
         r.stop();
     }
 }
