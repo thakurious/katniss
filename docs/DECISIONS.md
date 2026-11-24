@@ -99,6 +99,16 @@ Deviations from the A6 text, each easy to reverse:
   recordings under 45 s are dropped. **This records other people's voices without asking them: use a headset, and say so on calls
   where that matters.** `ask` (the default for everyone else) only shows "A call looks to be on". Turn it off with `auto_detect =
   "off"`. The app list is `meetings.detect_apps`.
+- **After a meeting the person reviews it; Almanac never names people and only proposes tasks for the person** (human, 2026-11-24,
+  after the first real notes named a person that doesn't exist). The notes prompt may not write a name unless the person typed it;
+  tasks are for "Me" only, need a quote from the transcript that shows the commitment ("I will…"), are capped at 8 and are stored as
+  **suggested** todos: nothing reaches the todo list until the person adds it. When the notes are ready an Island notice "Meeting
+  notes ready to review" appears (for a week); its button opens Trowel's Meetings view in review mode: a form for who was there (typed
+  names, split on commas) and a note, the notes, each proposed task (↵ adds it, Ctrl+⌫ discards, Ctrl+E edits), "Add all" and
+  "Discard all", and "Done reviewing". The names and the note go into the meeting's search text ("Meeting with Sasha, Mara.
+  Description: …") and the vault note, so "what did we discuss with Sasha on 21st November 2026" finds it (tested without a model).
+  Typed names also join `people`, so later transcripts spell them the same way. Needs Trowel Phase 15 (P-D43: an Island button can
+  open an extension view).
 - A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
   the reason, instead of producing empty notes.
 
