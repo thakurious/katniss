@@ -495,6 +495,8 @@ struct ViewState {
     current: Option<String>,
     /// The Todos view: the todo whose edit form is showing.
     editing: Option<i64>,
+    /// The Meetings view: the meeting being reviewed (names, a note, the tasks it found).
+    review: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -536,6 +538,8 @@ pub struct Ext {
     undo: Mutex<Option<Undo>>,
     /// The next list sent empties the view's field (an add row was just taken).
     clear_next: std::sync::atomic::AtomicBool,
+    /// Meetings the Island has already bounced for (it bounces once per meeting).
+    alerted: Mutex<std::collections::HashSet<String>>,
 }
 
 fn now_secs() -> i64 {
@@ -635,7 +639,7 @@ impl Ext {
     }
 
     fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
-        let (view, text, chip, current) = {
+        let (view, text, chip, current, review) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
                 Some(v) if v.gen == gen => (
@@ -643,6 +647,7 @@ impl Ext {
                     v.text.clone(),
                     v.chip.clone(),
                     v.current.clone(),
+                    v.review.clone(),
                 ),
                 _ => return,
             }
@@ -692,7 +697,10 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
-            "meetings" => self.meetings_view_rows(&text, &chip),
+            "meetings" => match review {
+                Some(id) => self.meeting_review_rows(&id),
+                None => self.meetings_view_rows(&text, &chip),
+            },
             _ => return,
         };
         // A newer keystroke replaced this one while the daemon answered.
@@ -738,6 +746,7 @@ impl Ext {
                             gen,
                             current: None,
                             editing: None,
+                            review: body["params"]["review"].as_str().map(str::to_string),
                         },
                     );
                 }
@@ -796,6 +805,11 @@ impl Ext {
                     json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
                 }
             }
+        } else if let Some(id) = row_id
+            .strip_prefix("mr|")
+            .or_else(|| row_id.strip_prefix("mn|"))
+        {
+            self.meeting_review_preview(id, row_id.starts_with("mr|"))
         } else if row_id == "new" {
             self.todo_form_preview(None)
         } else if let Some(text) = row_id.strip_prefix("add|") {
@@ -962,6 +976,11 @@ impl Ext {
                 me.todo_action(&row_id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("mt|") {
                 me.meeting_action(id, &action, view);
+            } else if let Some((kind, id)) = row_id
+                .split_once('|')
+                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx"))
+            {
+                me.meeting_review_action(kind, id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
             } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -1084,6 +1103,18 @@ impl Ext {
                 )),
                 Err(e) => self.toast(&format!("Can't retry: {e}")),
             },
+            "review" => {
+                if let Some(session) = view {
+                    if let Some(v) = self
+                        .views
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_mut(&session)
+                    {
+                        v.review = Some(id.to_string());
+                    }
+                }
+            }
             "resummarize" => match op("resummarize") {
                 Ok(_) => self.toast("Writing the notes again"),
                 Err(e) => self.toast(&format!("Can't do that: {e}")),
@@ -1110,6 +1141,136 @@ impl Ext {
                 .get_mut(&session)
             {
                 v.gen = gen;
+            }
+            self.push_view(session, gen, false);
+        }
+    }
+
+    /// The review of one meeting: the form for names and a note, the notes, the tasks it found for the person.
+    fn meeting_review_rows(&self, id: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("meeting_get", json!({"meeting": id}))?;
+        let m = v["meeting"].clone();
+        let today = self.clock.day_key(now_secs());
+        let tasks: Vec<Value> = self
+            .dcall("todo_list", json!({"status": "suggested", "limit": 300}))?["todos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| {
+                t["source_kind"] == "meeting"
+                    && t["source_id"]
+                        .as_str()
+                        .is_some_and(|s| s.split(':').next() == Some(id))
+            })
+            .map(|t| crate::trowel_todos::todo_row(t, &today, "Tasks it found for you"))
+            .collect();
+        let n = tasks.len();
+        Ok((
+            crate::trowel_meetings::review_rows(&m, tasks),
+            format!("Review · {n} task{} for you", if n == 1 { "" } else { "s" }),
+            None,
+        ))
+    }
+
+    fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
+        match self.dcall("meeting_get", json!({"meeting": id})) {
+            Ok(v) if form => crate::trowel_meetings::details_form(&v["meeting"]),
+            Ok(v) => crate::trowel_meetings::meeting_preview(
+                &v["meeting"],
+                v["markdown"]
+                    .as_str()
+                    .unwrap_or("")
+                    .split("\n## Transcript")
+                    .next()
+                    .unwrap_or(""),
+            ),
+            Err(e) => {
+                json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
+            }
+        }
+    }
+
+    fn meeting_review_action(
+        self: &Arc<Self>,
+        kind: &str,
+        id: &str,
+        action: &str,
+        view: Option<u64>,
+        form: &Value,
+    ) {
+        let op = |a: &str, extra: Value| {
+            let mut p = json!({"meeting": id, "action": a});
+            if let (Some(o), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+                o.extend(e.clone());
+            }
+            self.dcall("meeting_do", p)
+        };
+        let mut leave = false;
+        match (kind, action) {
+            ("mr", "save-details") => {
+                let names = Self::form_value(form, "attendees").unwrap_or_default();
+                let note = Self::form_value(form, "description").unwrap_or_default();
+                let title = Self::form_value(form, "title").unwrap_or_default();
+                match op(
+                    "details",
+                    json!({"attendees": names, "description": note, "title": title}),
+                ) {
+                    Ok(v) => {
+                        let who: Vec<&str> = v["attendees"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .collect();
+                        self.toast(&if who.is_empty() {
+                            "Saved. No names yet: you can add them any time".to_string()
+                        } else {
+                            format!("Saved: {}. Ask about them any time", who.join(", "))
+                        });
+                    }
+                    Err(e) => self.toast(&format!("Can't save: {e}")),
+                }
+            }
+            ("mn", "open") => {
+                match self.dcall("meeting_get", json!({"meeting": id})) {
+                    Ok(v) => match v["meeting"]["note"].as_str() {
+                        Some(n) => self.open_note(n),
+                        None => self
+                            .toast("The note isn't in Obsidian yet: it appears within two minutes"),
+                    },
+                    Err(e) => self.toast(&format!("Can't open it: {e}")),
+                }
+                return;
+            }
+            ("ma", "add_all") => match op("add_all", json!({})) {
+                Ok(v) => self.toast(&format!("{} added to your todos", v["changed"])),
+                Err(e) => self.toast(&format!("Can't add them: {e}")),
+            },
+            ("md", "drop_all") => match op("drop_all", json!({})) {
+                Ok(v) => self.toast(&format!("{} discarded", v["changed"])),
+                Err(e) => self.toast(&format!("Can't discard them: {e}")),
+            },
+            ("mf", "finish") => {
+                match op("finish_review", json!({})) {
+                    Ok(_) => self.toast("Review done"),
+                    Err(e) => self.toast(&format!("Can't finish: {e}")),
+                }
+                leave = true;
+            }
+            _ => return,
+        }
+        if let Some(session) = view {
+            let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(v) = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+            {
+                v.gen = gen;
+                if leave {
+                    v.review = None;
+                }
             }
             self.push_view(session, gen, false);
         }
@@ -1510,7 +1671,7 @@ impl Ext {
         let sessions: Vec<(u64, u64)> = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.iter_mut()
-                .filter(|(_, v)| v.view == "todos")
+                .filter(|(_, v)| v.view == "todos" || v.view == "meetings")
                 .map(|(n, v)| {
                     let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     v.gen = gen;
@@ -1530,6 +1691,13 @@ impl Ext {
     }
 
     fn todo_source_note(&self, t: &Value) -> Option<String> {
+        if t["source_kind"].as_str()? == "meeting" {
+            let mid = t["source_id"].as_str()?.split(':').next()?.to_string();
+            return self
+                .dcall("meeting_get", json!({"meeting": mid}))
+                .ok()
+                .and_then(|v| v["meeting"]["note"].as_str().map(str::to_string));
+        }
         if t["source_kind"].as_str()? != "session" {
             return None;
         }
@@ -1713,6 +1881,37 @@ pub fn badge(inbox_items: &[Value]) -> Option<Value> {
 }
 
 impl Ext {
+    /// The Island's "Meeting notes ready to review" with a button that opens the review; it bounces once.
+    fn review_notice(&self) {
+        let items = self
+            .dcall("meeting_list", json!({"limit": 20}))
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default();
+        match crate::trowel_meetings::review_notice(&items, now_secs()) {
+            Some(mut a) => {
+                let key = a["actions"][0]["opens"]["params"]["review"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                if self
+                    .alerted
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key)
+                {
+                    a["alert"] = json!(true);
+                }
+                let _ = self.trowel.send("island_post", json!({"activity": a}));
+            }
+            None => {
+                let _ = self
+                    .trowel
+                    .send("island_dismiss", json!({"activity_id": "almanac-review"}));
+            }
+        }
+    }
+
     fn island_tick(&self) {
         let items = self
             .dcall("inbox_list", json!({"state": "open"}))
@@ -1809,6 +2008,7 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         vault: Mutex::new(vault),
         gen: std::sync::atomic::AtomicU64::new(1),
         reminded: Mutex::new(None),
+        alerted: Mutex::new(Default::default()),
         undo: Mutex::new(None),
         clear_next: std::sync::atomic::AtomicBool::new(false),
         clock: almanac_core::day::DayClock::new(
@@ -1826,6 +2026,7 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     {
         let ext = ext.clone();
         std::thread::spawn(move || loop {
+            ext.review_notice();
             let live = ext.dcall("meeting_live", json!({})).unwrap_or(Value::Null);
             match recording_activity(&live, now_secs()) {
                 Some(a) => {

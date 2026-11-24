@@ -8,6 +8,8 @@
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::redact::redact;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -50,14 +52,19 @@ pub struct Meeting {
     pub audio_deleted: bool,
     pub language: Option<String>,
     pub note_path: Option<String>,
+    /// Who was there, as the person typed it (Almanac never guesses names).
     pub attendees: Vec<String>,
+    /// Anything the person added about the meeting; searchable.
+    pub description: Option<String>,
+    /// The person has been through the notes and the proposed tasks.
+    pub reviewed: bool,
     /// The notes JSON (A6.7 schema) once summarised.
     pub notes: Option<Value>,
 }
 
 const COLS: &str =
     "id, COALESCE(title,''), started_at, ended_at, state, failed_step, error, progress, \
-                    audio_dir, audio_deleted_at, language, note_path, attendees, notes";
+                    audio_dir, audio_deleted_at, language, note_path, attendees, notes, description, reviewed_at";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meeting> {
     let attendees: Option<String> = r.get(12)?;
@@ -78,6 +85,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meeting> {
         attendees: attendees
             .and_then(|a| serde_json::from_str(&a).ok())
             .unwrap_or_default(),
+        description: r
+            .get::<_, Option<String>>(14)?
+            .filter(|d| !d.trim().is_empty()),
+        reviewed: r.get::<_, Option<i64>>(15)?.is_some(),
         notes: notes.and_then(|n| serde_json::from_str(&n).ok()),
     })
 }
@@ -327,23 +338,65 @@ pub fn finish(
     id: &str,
     title: &str,
     notes: &Value,
-    attendees: &[String],
     note_path: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<()> {
+    // Notes written (again) are to be looked at again: the proposed tasks are new.
     conn.execute(
-        "UPDATE meetings SET title=?2, notes=?3, attendees=?4, note_path=COALESCE(?5, note_path), state='done',
-           error=NULL, failed_step=NULL, progress=NULL, updated_at=?6 WHERE id=?1",
+        "UPDATE meetings SET title=?2, notes=?3, note_path=COALESCE(?4, note_path), state='done', reviewed_at=NULL,
+           error=NULL, failed_step=NULL, progress=NULL, updated_at=?5 WHERE id=?1",
+        params![id, title, notes.to_string(), note_path, now],
+    )?;
+    Ok(())
+}
+
+/// Names typed by the person are split on commas, `;`, " and " and newlines, trimmed, and kept once each.
+pub fn parse_names(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in text.replace(" and ", ",").split([',', ';', '\n']) {
+        let n = part.trim();
+        if !n.is_empty() && n.len() <= 60 && !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            out.push(n.to_string());
+        }
+    }
+    out
+}
+
+/// What the person says about the meeting: who was there, a description, optionally a better title. The
+/// names also join `people`, so later transcripts and notes spell them the way the person did.
+pub fn set_details(
+    conn: &Connection,
+    id: &str,
+    attendees: &[String],
+    description: &str,
+    title: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let desc = redact(description.trim()).text;
+    let n = conn.execute(
+        "UPDATE meetings SET attendees=?2, description=?3, title=COALESCE(NULLIF(?4,''), title), updated_at=?5 WHERE id=?1",
         params![
             id,
-            title,
-            notes.to_string(),
             serde_json::to_string(attendees).unwrap_or_else(|_| "[]".into()),
-            note_path,
+            desc,
+            title.map(str::trim),
             now
         ],
     )?;
-    Ok(())
+    for name in attendees {
+        conn.execute(
+            "INSERT INTO people(name) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM people WHERE lower(name)=lower(?1))",
+            [name],
+        )?;
+    }
+    Ok(n > 0)
+}
+
+pub fn mark_reviewed(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "UPDATE meetings SET reviewed_at=?2, updated_at=?2 WHERE id=?1 AND state='done'",
+        params![id, now],
+    )? > 0)
 }
 
 pub fn mark_audio_deleted(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
@@ -481,7 +534,6 @@ mod tests {
             id,
             "Weekly sync",
             &serde_json::json!({"summary":["x"]}),
-            &["Ronan".into()],
             Some("a/b.md"),
             9,
         )
@@ -491,9 +543,81 @@ mod tests {
             (m.state.as_str(), m.title.as_str()),
             ("done", "Weekly sync")
         );
-        assert_eq!(m.attendees, ["Ronan"]);
+        assert!(m.attendees.is_empty() && !m.reviewed);
         assert_eq!(m.notes.unwrap()["summary"][0], "x");
         assert!(forget(&c, id).unwrap());
         assert!(get(&c, id).unwrap().is_none());
+    }
+
+    #[test]
+    fn names_are_what_the_person_typed_split_and_kept_once() {
+        assert_eq!(
+            parse_names("Sasha, Mara and  Ronan; sasha\n"),
+            ["Sasha", "Mara", "Ronan"]
+        );
+        assert!(parse_names("  , ").is_empty());
+    }
+
+    #[test]
+    fn details_are_saved_remembered_as_people_and_reset_by_new_notes() {
+        let c = db();
+        adopt(&c, &folder("details", true, true), 1).unwrap();
+        let id = "20261119-151020";
+        assert!(
+            !mark_reviewed(&c, id, 3).unwrap(),
+            "only a finished meeting is reviewed"
+        );
+        finish(
+            &c,
+            id,
+            "Call 15:10",
+            &serde_json::json!({"summary":[]}),
+            None,
+            4,
+        )
+        .unwrap();
+        assert!(set_details(
+            &c,
+            id,
+            &["Sasha".into(), "Mara".into()],
+            " Sprint planning for Ledger ",
+            Some("Sprint planning"),
+            5
+        )
+        .unwrap());
+        let m = get(&c, id).unwrap().unwrap();
+        assert_eq!(
+            (m.title.as_str(), m.description.as_deref()),
+            ("Sprint planning", Some("Sprint planning for Ledger"))
+        );
+        assert_eq!(m.attendees, ["Sasha", "Mara"]);
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM people", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        set_details(&c, id, &["Sasha".into()], "", None, 6).unwrap();
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM people", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2, "a name is remembered once");
+        assert_eq!(
+            get(&c, id).unwrap().unwrap().title,
+            "Sprint planning",
+            "an empty title keeps the old one"
+        );
+        assert!(mark_reviewed(&c, id, 7).unwrap());
+        assert!(get(&c, id).unwrap().unwrap().reviewed);
+        finish(
+            &c,
+            id,
+            "Sprint planning",
+            &serde_json::json!({"summary":["y"]}),
+            None,
+            8,
+        )
+        .unwrap();
+        let m = get(&c, id).unwrap().unwrap();
+        assert!(!m.reviewed, "new notes are to be reviewed again");
+        assert_eq!(m.attendees, ["Sasha"], "and the names stay");
     }
 }

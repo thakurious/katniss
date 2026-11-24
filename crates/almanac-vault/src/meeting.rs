@@ -74,6 +74,9 @@ pub fn build(c: &Ctx<'_>, m: &Meeting, n: &Json, segs: &[Segment]) -> Note {
             format!(" · {}", m.attendees.join(", "))
         }
     );
+    if let Some(d) = m.description.as_deref() {
+        let _ = writeln!(head, "\n{}", d.replace('\n', "\n> "));
+    }
     bullets(&mut head, "Summary", &strings(n, "summary"));
     let decisions: Vec<String> = n["decisions"]
         .as_array()
@@ -88,24 +91,20 @@ pub fn build(c: &Ctx<'_>, m: &Meeting, n: &Json, segs: &[Segment]) -> Note {
         })
         .collect();
     bullets(&mut head, "Decisions", &decisions);
+    // Tasks proposed for the person; whether they were added to the todo list is in Almanac, not here.
     let actions: Vec<String> = n["action_items"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| {
-            let who = match a["owner"].as_str().unwrap_or("unknown") {
-                "me" => "me".to_string(),
-                "unknown" => "owner unclear".to_string(),
-                other => other.to_string(),
-            };
             let due = a["due"]
                 .as_str()
                 .map(|d| format!(" · due {d}"))
                 .unwrap_or_default();
-            Some(format!("{} — {who}{due}", a["text"].as_str()?))
+            Some(format!("{}{due}", a["text"].as_str()?))
         })
         .collect();
-    bullets(&mut head, "Action items", &actions);
+    bullets(&mut head, "Tasks for you", &actions);
     bullets(&mut head, "Open questions", &strings(n, "open_questions"));
     let topics: Vec<String> = n["topics"]
         .as_array()
@@ -134,10 +133,6 @@ pub fn build(c: &Ctx<'_>, m: &Meeting, n: &Json, segs: &[Segment]) -> Note {
     let feats = strings(n, "features_mentioned");
     if !feats.is_empty() {
         let _ = writeln!(links, "- Features discussed: {}", feats.join(", "));
-    }
-    let people = strings(n, "people");
-    if !people.is_empty() {
-        let _ = writeln!(links, "- People: {}", people.join(", "));
     }
     if !segs.is_empty() {
         let _ = writeln!(
@@ -211,15 +206,17 @@ mod tests {
             language: None,
             note_path: None,
             attendees: vec!["Ronan".into()],
+            description: Some("Sprint planning".into()),
+            reviewed: false,
             notes: None,
         };
         let n = json!({"summary":["We agreed to ship Friday."],
           "decisions":[{"text":"Ship Friday","at":"12:05"}],
-          "action_items":[{"text":"Send mapping","owner":"me","due":"2026-11-27","due_phrase":"by Friday","at":"13:00","project_hint":null},
-                          {"text":"Check logs","owner":"unknown","due":null,"due_phrase":null,"at":"14:00","project_hint":null}],
+          "action_items":[{"text":"Send mapping","quote":"I will send it","due":"2026-11-27","due_phrase":"by Friday","at":"13:00","project_hint":null},
+                          {"text":"Check logs","quote":"I'll check","due":null,"due_phrase":null,"at":"14:00","project_hint":null}],
           "open_questions":["Who owns QA?"],
           "topics":[{"title":"Release","from":"00:00","to":"12:30","points":["Friday cut"]}],
-          "features_mentioned":["Mandate retry"],"people":["Ronan"],"language_mix":"en"});
+          "features_mentioned":["Mandate retry"],"language_mix":"en"});
         let segs = vec![
             Segment {
                 id: 1,
@@ -254,8 +251,10 @@ mod tests {
             "## Summary",
             "- We agreed to ship Friday.",
             "Ship Friday `12:05`",
-            "- Send mapping — me · due 2026-11-27",
-            "- Check logs — owner unclear",
+            "## Tasks for you",
+            "- Send mapping · due 2026-11-27",
+            "- Check logs",
+            "Sprint planning",
             "Who owns QA?",
             "**Release** `00:00–12:30`",
             "  - Friday cut",

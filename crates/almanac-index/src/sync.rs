@@ -265,12 +265,20 @@ fn todos(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
 /// then what was said, in the cleaned words.
 fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
     let mut s = conn.prepare(
-        "SELECT id, COALESCE(title,'Meeting'), COALESCE(started_at,0), notes, attendees
+        "SELECT id, COALESCE(title,'Meeting'), COALESCE(started_at,0), notes, attendees, description
          FROM meetings WHERE state='done' AND notes IS NOT NULL",
     )?;
-    let rows: Vec<(String, String, i64, String, Option<String>)> = s
+    type Row = (String, String, i64, String, Option<String>, Option<String>);
+    let rows: Vec<Row> = s
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
     let mut lines = conn.prepare(
@@ -278,7 +286,7 @@ fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
          WHERE meeting_id=?1 ORDER BY start_ms, id",
     )?;
     let mut out = Vec::new();
-    for (id, title, ts, notes, attendees) in rows {
+    for (id, title, ts, notes, attendees, description) in rows {
         let n: Value = serde_json::from_str(&notes).unwrap_or(Value::Null);
         let strs = |k: &str| -> Vec<String> {
             n[k].as_array()
@@ -290,8 +298,12 @@ fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
         let mut t = format!("Meeting: {title}\n");
         if let Some(a) = attendees.and_then(|a| serde_json::from_str::<Vec<String>>(&a).ok()) {
             if !a.is_empty() {
-                t.push_str(&format!("With {}\n", a.join(", ")));
+                t.push_str(&format!("Meeting with {}\n", a.join(", ")));
             }
+        }
+        // What the person wrote about the meeting comes right after the names: both are searchable.
+        if let Some(d) = description.filter(|d| !d.trim().is_empty()) {
+            t.push_str(&format!("Description: {}\n", d.trim()));
         }
         for line in strs("summary") {
             t.push_str(&format!("{line}\n"));
@@ -303,10 +315,7 @@ fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
         }
         for a in n["action_items"].as_array().into_iter().flatten() {
             if let Some(x) = a["text"].as_str() {
-                t.push_str(&format!(
-                    "Action ({}): {x}\n",
-                    a["owner"].as_str().unwrap_or("unknown")
-                ));
+                t.push_str(&format!("Task for me: {x}\n"));
             }
         }
         for q in strs("open_questions") {

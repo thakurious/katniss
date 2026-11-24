@@ -387,17 +387,22 @@ pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeting) -> Value {
-    let todos: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%'",
-            [&m.id],
+    let count = |status: &str| -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%' AND status IN (?2)",
+            params![m.id, status],
             |r| r.get(0),
         )
-        .unwrap_or(0);
+        .unwrap_or(0)
+    };
+    // On the list: open, waiting or done; waiting for the person's yes: suggested.
+    let todos = count("open") + count("waiting") + count("done");
+    let pending_tasks = count("suggested");
     json!({"id": m.id, "title": m.title, "started_at": m.started_at, "day": d.clock.day_key(m.started_at),
            "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60), "state": m.state,
            "failed_step": m.failed_step, "error": m.error, "progress": m.progress, "language": m.language,
-           "attendees": m.attendees, "todos": todos, "audio_deleted": m.audio_deleted,
+           "attendees": m.attendees, "description": m.description, "reviewed": m.reviewed,
+           "todos": todos, "pending_tasks": pending_tasks, "audio_deleted": m.audio_deleted,
            "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
 }
 
@@ -487,6 +492,52 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "retry" | "retry_now" => {
             let step = crate::meetings::retry(&conn, id, action == "retry_now", t).map_err(bad)?;
             Ok(json!({"queued": step}))
+        }
+        "details" => {
+            // Names and a description from the person: the only source of who was there.
+            let names = match p.get("attendees") {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .flat_map(almanac_core::meetings::parse_names)
+                    .collect(),
+                Some(Value::String(s)) => almanac_core::meetings::parse_names(s),
+                _ => Vec::new(),
+            };
+            let desc = p.get("description").and_then(Value::as_str).unwrap_or("");
+            let title = p.get("title").and_then(Value::as_str);
+            let found = almanac_core::meetings::set_details(&conn, id, &names, desc, title, t)
+                .map_err(internal)?;
+            if !found {
+                return Err((Code::NotFound, format!("no meeting {id}")));
+            }
+            // The vault note and the search index carry the names and the description: update them now.
+            let _ = conn.execute(
+                "UPDATE jobs SET next_at=?1 WHERE key IN (?2, ?3) AND state='queued'",
+                params![t, crate::vault::KEY, crate::indexing::KEY],
+            );
+            Ok(json!({"attendees": names}))
+        }
+        "finish_review" => {
+            let done = almanac_core::meetings::mark_reviewed(&conn, id, t).map_err(internal)?;
+            Ok(json!({"reviewed": done}))
+        }
+        "add_all" | "drop_all" => {
+            let to = if action == "add_all" {
+                "open"
+            } else {
+                "dropped"
+            };
+            let ids: Vec<i64> = conn
+                .prepare(
+                    "SELECT id FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%' AND status='suggested'",
+                )
+                .and_then(|mut s| s.query_map([id], |r| r.get(0))?.collect())
+                .map_err(internal)?;
+            for todo in &ids {
+                almanac_core::todos::set_status(&conn, *todo, to, t).map_err(internal)?;
+            }
+            Ok(json!({"changed": ids.len()}))
         }
         "resummarize" => {
             crate::meetings::resummarize(&conn, id, t).map_err(bad)?;
@@ -1116,5 +1167,91 @@ mod tests {
             Some("session:claude:a")
         );
         assert_eq!(vault_id("commit", "abc"), None);
+    }
+
+    #[test]
+    fn a_meeting_is_reviewed_names_description_and_tasks() {
+        let d = daemon("review");
+        {
+            let c = d.db();
+            c.execute(
+                "INSERT INTO meetings(id, title, started_at, ended_at, state, notes) VALUES('m1','Call 10:00',1000,2800,'done','{\"summary\":[\"x\"]}')",
+                [],
+            )
+            .unwrap();
+            for n in 0..2 {
+                c.execute(
+                    "INSERT INTO todos(text, owner, status, source_kind, source_id, created_at, updated_at)
+                     VALUES(?1,'me','suggested','meeting',?2,5,5)",
+                    params![format!("task {n}"), format!("m1:{n}")],
+                )
+                .unwrap();
+            }
+        }
+        let got = |d: &Daemon| {
+            meeting_get(d, &params_of(json!({"meeting": "m1"}))).unwrap()["meeting"].clone()
+        };
+        let m = got(&d);
+        assert_eq!(
+            (
+                m["reviewed"].clone(),
+                m["pending_tasks"].clone(),
+                m["todos"].clone()
+            ),
+            (json!(false), json!(2), json!(0))
+        );
+        let r = meeting_do(&d, &params_of(json!({"meeting": "m1", "action": "details",
+            "attendees": "Sasha, Mara", "description": "Release planning", "title": "Release sync"}))).unwrap();
+        assert_eq!(r["attendees"], json!(["Sasha", "Mara"]));
+        let m = got(&d);
+        assert_eq!(
+            (
+                m["title"].clone(),
+                m["description"].clone(),
+                m["attendees"].clone()
+            ),
+            (
+                json!("Release sync"),
+                json!("Release planning"),
+                json!(["Sasha", "Mara"])
+            )
+        );
+        assert_eq!(
+            meeting_do(
+                &d,
+                &params_of(json!({"meeting": "m1", "action": "add_all"}))
+            )
+            .unwrap()["changed"],
+            2
+        );
+        let m = got(&d);
+        assert_eq!(
+            (m["pending_tasks"].clone(), m["todos"].clone()),
+            (json!(0), json!(2))
+        );
+        assert_eq!(
+            meeting_do(
+                &d,
+                &params_of(json!({"meeting": "m1", "action": "finish_review"}))
+            )
+            .unwrap()["reviewed"],
+            true
+        );
+        assert_eq!(got(&d)["reviewed"], true);
+        assert_eq!(
+            meeting_do(
+                &d,
+                &params_of(json!({"meeting": "nope", "action": "details"}))
+            )
+            .unwrap_err()
+            .0,
+            Code::NotFound
+        );
+        assert_eq!(
+            meeting_do(&d, &params_of(json!({"meeting": "m1", "action": "wat"})))
+                .unwrap_err()
+                .0,
+            Code::BadRequest
+        );
     }
 }

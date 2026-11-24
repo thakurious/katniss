@@ -525,8 +525,9 @@ fn clock_ms(s: &str) -> Option<i64> {
     }
 }
 
-/// The action items of the notes as todos (A6.8): mine are open, another person's are waiting, an unclear
-/// owner is open with a note. The same meeting and item number is the same todo.
+/// The tasks the notes found for the person, offered as *suggested* todos (A6.8, and the human's rule: nothing
+/// reaches the todo list until they have looked at it). The quote that showed the task goes in the todo's notes.
+/// Notes written again replace the suggestions the first pass made, unless the person already acted on them.
 pub fn todos_from_notes(
     conn: &Connection,
     m: &Meeting,
@@ -534,11 +535,9 @@ pub fn todos_from_notes(
     notes: &Value,
     t: i64,
 ) -> usize {
-    // Notes written again replace the todos the first pass made, unless the person already touched them
-    // (done, edited, snoozed, dropped): those stay as they are.
     let _ = conn.execute(
         "DELETE FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%'
-           AND status IN ('open','waiting') AND updated_at = created_at",
+           AND status IN ('suggested','open','waiting') AND updated_at = created_at",
         [&m.id],
     );
     let mut made = 0;
@@ -551,31 +550,23 @@ pub fn todos_from_notes(
         let Some(text) = a["text"].as_str() else {
             continue;
         };
-        let owner = a["owner"].as_str().unwrap_or("unknown");
-        let (who, waiting, note) = match owner {
-            "me" => ("me".to_string(), false, None),
-            "unknown" => ("me".to_string(), false, Some("(owner unclear)".to_string())),
-            other => (other.to_string(), true, None),
-        };
         let new = NewTodo {
             text: text.to_string(),
-            owner: Some(who),
+            owner: Some("me".into()),
             due: a["due"].as_str().map(str::to_string),
             project_id: project_id(conn, a["project_hint"].as_str()),
             source_kind: Some("meeting".into()),
             source_id: Some(format!("{}:{n}", m.id)),
             source_ms: a["at"].as_str().and_then(clock_ms),
             source_label: Some(format!("from {title}")),
-            notes: note,
+            notes: a["quote"]
+                .as_str()
+                .map(|q| format!("You said: “{}”", q.trim())),
+            status: Some("suggested".into()),
             ..NewTodo::default()
         };
-        if let Ok(added) = todos::add(conn, &new, t) {
-            if added.created {
-                made += 1;
-                if waiting {
-                    let _ = todos::set_status(conn, added.id, "waiting", t);
-                }
-            }
+        if todos::add(conn, &new, t).is_ok_and(|added| added.created) {
+            made += 1;
         }
     }
     made
@@ -651,17 +642,6 @@ pub fn notes_step(
     } else {
         m.title.clone()
     };
-    let mut attendees = m.attendees.clone();
-    for p in notes["people"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if !attendees.iter().any(|a| a.eq_ignore_ascii_case(p)) {
-            attendees.push(p.to_string());
-        }
-    }
     let made = todos_from_notes(conn, &m, &title, &notes, t);
     let day = clock.day_key(m.started_at);
     conn.execute(
@@ -672,13 +652,13 @@ pub fn notes_step(
             day,
             id,
             json!({"title": title, "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60),
-                   "attendees": attendees, "decisions": notes["decisions"].as_array().map_or(0, Vec::len),
-                   "action_items": notes["action_items"].as_array().map_or(0, Vec::len), "todos_added": made})
+                   "attendees": m.attendees, "decisions": notes["decisions"].as_array().map_or(0, Vec::len),
+                   "action_items": notes["action_items"].as_array().map_or(0, Vec::len), "tasks_proposed": made})
             .to_string()
         ],
     )
     .map_err(fail)?;
-    store::finish(conn, id, &title, &notes, &attendees, None, t).map_err(fail)?;
+    store::finish(conn, id, &title, &notes, None, t).map_err(fail)?;
     // Let the vault and the index pick it up now rather than at their next turn.
     let _ = conn.execute(
         "UPDATE jobs SET next_at=?1 WHERE key IN (?2, ?3) AND state='queued'",
@@ -1093,10 +1073,9 @@ esac
         json!({"title":"Weekly sync","summary":["Ship Friday."],
           "decisions":[{"text":"Ship on Friday","at":"00:01"}],
           "action_items":[
-            {"text":"Send the mapping to Ronan","owner":"me","due":"2099-01-01","due_phrase":"today","at":"00:50","project_hint":null},
-            {"text":"Review the PR","owner":"Ronan","due":null,"due_phrase":null,"at":"01:10","project_hint":null},
-            {"text":"Check the logs","owner":"unknown","due":null,"due_phrase":null,"at":"01:20","project_hint":null}],
-          "open_questions":[],"topics":[],"features_mentioned":[],"people":["Ronan"],"language_mix":"en"})
+            {"text":"Send the mapping to Ronan","quote":"I will send it today","due":"2099-01-01","due_phrase":"today","at":"00:50","project_hint":null},
+            {"text":"Check the logs","quote":"I'll check the logs","due":null,"due_phrase":null,"at":"01:20","project_hint":null}],
+          "open_questions":[],"topics":[],"features_mentioned":[],"language_mix":"en"})
     }
 
     fn clock() -> DayClock {
@@ -1124,10 +1103,7 @@ esac
                     .collect();
                 Ok(json!({"segments": segs}))
             } else {
-                assert!(
-                    r.input.contains("Names and terms")
-                        || r.input.contains("Names and terms likely")
-                );
+                assert!(r.input.contains("Terms likely spoken"));
                 assert!(
                     r.input.contains("[00:01] Them: we ship fraiday."),
                     "the cleaned text reaches the notes call"
@@ -1149,24 +1125,29 @@ esac
             (m.state.as_str(), m.title.as_str()),
             ("done", "Weekly sync")
         );
-        assert_eq!(m.attendees, ["Ronan"]);
-        let rows: Vec<(String, String, String, Option<String>)> = conn
-            .prepare("SELECT text, owner, status, due FROM todos WHERE source_kind='meeting' ORDER BY id")
+        assert!(
+            m.attendees.is_empty(),
+            "names are only what the person types"
+        );
+        assert!(!m.reviewed, "the person has not been through it yet");
+        type TodoRow = (String, String, String, Option<String>, Option<String>);
+        let rows: Vec<TodoRow> = conn
+            .prepare("SELECT text, owner, status, due, notes FROM todos WHERE source_kind='meeting' ORDER BY id")
             .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
             .unwrap()
             .flatten()
             .collect();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(
-            (rows[0].1.as_str(), rows[0].2.as_str(), rows[0].3.as_deref()),
-            ("me", "open", Some("2099-01-01"))
+        assert_eq!(rows.len(), 2, "tasks for the person only");
+        assert!(
+            rows.iter().all(|r| r.1 == "me" && r.2 == "suggested"),
+            "nothing is on the list before the review: {rows:?}"
         );
+        assert_eq!(rows[0].3.as_deref(), Some("2099-01-01"));
         assert_eq!(
-            (rows[1].1.as_str(), rows[1].2.as_str()),
-            ("Ronan", "waiting")
+            rows[0].4.as_deref(),
+            Some("You said: “I will send it today”")
         );
-        assert_eq!((rows[2].1.as_str(), rows[2].2.as_str()), ("me", "open"));
         let label: String = conn
             .query_row("SELECT source_label FROM todos WHERE id=1", [], |r| {
                 r.get(0)
@@ -1196,7 +1177,7 @@ esac
         let n: i64 = conn
             .query_row("SELECT count(*) FROM todos", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n, 2);
         let ev: i64 = conn
             .query_row(
                 "SELECT count(*) FROM events WHERE kind='meeting'",
