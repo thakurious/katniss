@@ -218,8 +218,11 @@ impl Default for Fallback {
 pub struct Meetings {
     pub keep_audio_days: u32,
     pub record_mic: bool,
-    /// `ask`, `auto-calendar` or `off`.
+    /// `ask` (say a call was detected), `auto` (start recording when an app opens the microphone for a call),
+    /// `auto-calendar` (as `ask` until the calendar exists, A6.10) or `off`.
     pub auto_detect: String,
+    /// Apps whose running microphone stream means a call (matched on the binary or application name).
+    pub detect_apps: Vec<String>,
     /// Whisper language hint: `auto` or a two-letter code.
     pub language: String,
     /// `roman`, `devanagari` or `as-spoken`.
@@ -237,6 +240,22 @@ impl Default for Meetings {
             keep_audio_days: 14,
             record_mic: true,
             auto_detect: "ask".into(),
+            detect_apps: [
+                "chrome",
+                "chromium",
+                "google-chrome",
+                "brave",
+                "firefox",
+                "zen",
+                "vivaldi",
+                "msedge",
+                "slack",
+                "zoom",
+                "teams",
+                "discord",
+            ]
+            .map(String::from)
+            .to_vec(),
             language: "auto".into(),
             output_script: "roman".into(),
             model: "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin".into(),
@@ -378,7 +397,7 @@ impl Config {
         one_of(
             "meetings.auto_detect",
             &self.meetings.auto_detect,
-            &["ask", "auto-calendar", "off"],
+            &["ask", "auto", "auto-calendar", "off"],
             origin,
         )?;
         one_of(

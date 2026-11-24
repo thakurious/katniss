@@ -1752,6 +1752,30 @@ impl Ext {
     }
 }
 
+/// The Island notice while a call is being recorded, or a call looks to be on and nothing records (`meeting_live`).
+pub fn recording_activity(live: &Value, now: i64) -> Option<Value> {
+    if let Some(r) = live["recording"].as_object() {
+        let secs = (now - r["started_at"].as_i64().unwrap_or(now)).max(0);
+        let how = if live["auto_started"] == json!(true) {
+            "started by Almanac because a call began · stop it from the bar"
+        } else {
+            "stop it from the bar"
+        };
+        return Some(json!({
+            "id": "almanac-recording", "icon": "timer",
+            "title": format!("● Recording {:02}:{:02}", secs / 60, secs % 60),
+            "subtitle": format!("{} · {how}", r["name"].as_str().unwrap_or("Call")),
+            "ttl": 30, "actions": []
+        }));
+    }
+    (live["announced"] == json!(true)).then(|| {
+        json!({
+            "id": "almanac-recording", "icon": "timer", "title": "A call looks to be on",
+            "subtitle": "Almanac isn't recording · start it from the bar", "ttl": 30, "actions": []
+        })
+    })
+}
+
 /// The 16:00 Island reminder for todos due today that are still open; none when there are none.
 pub fn todo_reminder(due_today: usize) -> Option<Value> {
     (due_today > 0).then(|| {
@@ -1797,6 +1821,24 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         std::thread::spawn(move || loop {
             ext.island_tick();
             std::thread::sleep(Duration::from_secs(60));
+        });
+    }
+    {
+        let ext = ext.clone();
+        std::thread::spawn(move || loop {
+            let live = ext.dcall("meeting_live", json!({})).unwrap_or(Value::Null);
+            match recording_activity(&live, now_secs()) {
+                Some(a) => {
+                    let _ = ext.trowel.send("island_post", json!({"activity": a}));
+                }
+                None => {
+                    let _ = ext.trowel.send(
+                        "island_dismiss",
+                        json!({"activity_id": "almanac-recording"}),
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_secs(10));
         });
     }
     loop {
@@ -2006,6 +2048,31 @@ mod tests {
             badge(&items[..1]).unwrap()["subtitle"],
             "1 question needs you"
         );
+    }
+
+    #[test]
+    fn the_island_says_when_a_call_is_recording_or_looks_to_be_on() {
+        let rec =
+            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": true});
+        let a = recording_activity(&rec, 1000 + 12 * 60 + 41).unwrap();
+        assert_eq!(a["title"], "● Recording 12:41");
+        assert!(a["subtitle"]
+            .as_str()
+            .unwrap()
+            .contains("started by Almanac"));
+        let hand =
+            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": false});
+        assert!(!recording_activity(&hand, 1100).unwrap()["subtitle"]
+            .as_str()
+            .unwrap()
+            .contains("started by Almanac"));
+        let ask = json!({"recording": null, "announced": true});
+        assert_eq!(
+            recording_activity(&ask, 1).unwrap()["title"],
+            "A call looks to be on"
+        );
+        assert!(recording_activity(&json!({"recording": null, "announced": false}), 1).is_none());
+        assert!(recording_activity(&Value::Null, 1).is_none());
     }
 
     #[test]

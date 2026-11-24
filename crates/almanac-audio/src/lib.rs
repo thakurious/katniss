@@ -2,6 +2,7 @@
 //! the speech worker, running whisper.cpp, and removing the remote voice the microphone heard (echo).
 //! Nothing here touches the database or the network.
 
+pub mod detect;
 pub mod echo;
 pub mod wav;
 pub mod whisper;

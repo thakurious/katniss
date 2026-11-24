@@ -21,6 +21,9 @@ pub fn mmss(ms: i64) -> String {
     }
 }
 
+/// A recording shorter than this is not adopted as a meeting.
+pub const MIN_SECS: i64 = 45;
+
 pub const STATES: [&str; 9] = [
     "recording",
     "stopping",
@@ -147,7 +150,7 @@ pub enum Adopted {
     Known,
     /// The recorder is still running (no `stopped_at`), or the folder is not a meeting.
     NotYet,
-    /// A finished folder with no audio in it: recorded as discarded.
+    /// A finished folder with no audio in it, or under `MIN_SECS` long: recorded as discarded.
     Empty,
 }
 
@@ -178,6 +181,8 @@ pub fn adopt(conn: &Connection, dir: &Path, now: i64) -> rusqlite::Result<Adopte
             })
             .unwrap_or(false)
     });
+    // Under 45 s is a blip (a dictation, a test), not a meeting.
+    let have_audio = have_audio && stopped - started >= MIN_SECS;
     let state = if have_audio { "queued" } else { "discarded" };
     conn.execute(
         "INSERT INTO meetings(id, title, started_at, ended_at, platform, state, audio_dir, updated_at)
@@ -421,6 +426,18 @@ mod tests {
             adopt(&c, Path::new("/nonexistent"), 1).unwrap(),
             Adopted::NotYet
         );
+    }
+
+    #[test]
+    fn a_recording_under_45_seconds_is_not_a_meeting() {
+        let c = db();
+        let d = folder("blip", true, true);
+        let text = std::fs::read_to_string(d.join("meeting.json"))
+            .unwrap()
+            .replace("1795086140", "1795081240");
+        std::fs::write(d.join("meeting.json"), text).unwrap();
+        assert_eq!(adopt(&c, &d, 1).unwrap(), Adopted::Empty);
+        assert!(list(&c, 10).unwrap().is_empty());
     }
 
     #[test]
