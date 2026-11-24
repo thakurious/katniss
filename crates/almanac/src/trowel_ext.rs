@@ -32,8 +32,8 @@ pub fn registration() -> Value {
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
-            {"id": "inbox", "name": "Almanac Inbox", "subtitle": "Questions and warnings from Almanac",
-             "keywords": ["approvals", "review", "almanac"], "opens_view": "inbox", "icon": "inbox"},
+            {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
+             "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
              "keywords": ["daybook", "standup", "almanac"], "action": "close-day", "icon": "text"},
             {"id": "copy-standup", "name": "Copy standup", "subtitle": "The latest standup to the clipboard",
@@ -57,7 +57,7 @@ pub fn registration() -> Value {
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
                        {"id": "session", "label": "Sessions"}, {"id": "pr", "label": "PRs"}],
              "empty": {"title": "Nothing yet", "subtitle": "Work appears here as Almanac learns about it"}},
-            {"id": "inbox", "title": "Almanac Inbox", "placeholder": "Filter", "layout": "list-preview", "default_chip": "open",
+            {"id": "inbox", "title": "Inbox", "placeholder": "Filter", "layout": "list-preview", "default_chip": "open",
              "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Resolved"}],
              "empty": {"title": "Nothing needs you", "subtitle": "Almanac asks here when it isn't sure"}}
         ]
