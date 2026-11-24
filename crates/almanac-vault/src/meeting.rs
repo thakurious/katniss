@@ -208,6 +208,7 @@ mod tests {
             attendees: vec!["Ronan".into()],
             description: Some("Sprint planning".into()),
             reviewed: false,
+            details_saved: false,
             notes: None,
         };
         let n = json!({"summary":["We agreed to ship Friday."],

@@ -1150,6 +1150,22 @@ impl Ext {
     fn meeting_review_rows(&self, id: &str) -> anyhow::Result<ViewOut> {
         let v = self.dcall("meeting_get", json!({"meeting": id}))?;
         let m = v["meeting"].clone();
+        // Names saved and every task answered: the review is done. Back to the list, and the Island lets go.
+        if m["reviewed"] == json!(true) {
+            let was_open = {
+                let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+                g.values_mut()
+                    .filter(|v| v.review.as_deref() == Some(id))
+                    .map(|v| v.review = None)
+                    .count()
+                    > 0
+            };
+            if was_open {
+                self.toast("Review complete");
+            }
+            self.review_notice();
+            return self.meetings_view_rows("", "all");
+        }
         let today = self.clock.day_key(now_secs());
         let tasks: Vec<Value> = self
             .dcall("todo_list", json!({"status": "suggested", "limit": 300}))?["todos"]
@@ -1174,7 +1190,17 @@ impl Ext {
 
     fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
         match self.dcall("meeting_get", json!({"meeting": id})) {
-            Ok(v) if form => crate::trowel_meetings::details_form(&v["meeting"]),
+            Ok(v) if form => {
+                let people: Vec<String> = self
+                    .dcall("people_list", json!({}))
+                    .ok()
+                    .and_then(|p| p["names"].as_array().cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect();
+                crate::trowel_meetings::details_form(&v["meeting"], &people)
+            }
             Ok(v) => crate::trowel_meetings::meeting_preview(
                 &v["meeting"],
                 v["markdown"]
@@ -1208,7 +1234,12 @@ impl Ext {
         let mut leave = false;
         match (kind, action) {
             ("mr", "save-details") => {
-                let names = Self::form_value(form, "attendees").unwrap_or_default();
+                // The tags field sends a list of names; an older form sends text.
+                let names = if form["attendees"].is_array() {
+                    form["attendees"].clone()
+                } else {
+                    json!(Self::form_value(form, "attendees").unwrap_or_default())
+                };
                 let note = Self::form_value(form, "description").unwrap_or_default();
                 let title = Self::form_value(form, "title").unwrap_or_default();
                 match op(
@@ -1216,6 +1247,9 @@ impl Ext {
                     json!({"attendees": names, "description": note, "title": title}),
                 ) {
                     Ok(v) => {
+                        if v["reviewed"] == json!(true) {
+                            self.review_notice();
+                        }
                         let who: Vec<&str> = v["attendees"]
                             .as_array()
                             .into_iter()

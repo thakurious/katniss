@@ -402,6 +402,7 @@ fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeti
            "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60), "state": m.state,
            "failed_step": m.failed_step, "error": m.error, "progress": m.progress, "language": m.language,
            "attendees": m.attendees, "description": m.description, "reviewed": m.reviewed,
+           "details_saved": m.details_saved,
            "todos": todos, "pending_tasks": pending_tasks, "audio_deleted": m.audio_deleted,
            "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
 }
@@ -424,6 +425,13 @@ pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 
 fn meeting_id(p: &Map<String, Value>) -> Result<&str, (Code, String)> {
     str_of(p, "meeting").ok_or_else(|| bad("\"meeting\" (the meeting id) is required"))
+}
+
+/// `people_list`: the names the person has saved, the ones used most first.
+pub fn people_list(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let names = almanac_core::meetings::people_names(&conn).map_err(internal)?;
+    Ok(json!({"names": names}))
 }
 
 /// `meeting_get {meeting}`: the meeting and the Markdown to preview (notes and transcript, or where it is).
@@ -516,7 +524,9 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 "UPDATE jobs SET next_at=?1 WHERE key IN (?2, ?3) AND state='queued'",
                 params![t, crate::vault::KEY, crate::indexing::KEY],
             );
-            Ok(json!({"attendees": names}))
+            let reviewed = almanac_core::meetings::finish_review_if_complete(&conn, id, t)
+                .map_err(internal)?;
+            Ok(json!({"attendees": names, "reviewed": reviewed}))
         }
         "finish_review" => {
             let done = almanac_core::meetings::mark_reviewed(&conn, id, t).map_err(internal)?;
@@ -537,7 +547,9 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             for todo in &ids {
                 almanac_core::todos::set_status(&conn, *todo, to, t).map_err(internal)?;
             }
-            Ok(json!({"changed": ids.len()}))
+            let reviewed = almanac_core::meetings::finish_review_if_complete(&conn, id, t)
+                .map_err(internal)?;
+            Ok(json!({"changed": ids.len(), "reviewed": reviewed}))
         }
         "resummarize" => {
             crate::meetings::resummarize(&conn, id, t).map_err(bad)?;
@@ -683,6 +695,12 @@ pub fn todo_status(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let status = str_of(p, "status").ok_or_else(|| bad("\"status\" is required"))?;
     let conn = d.db();
     let t = almanac_core::todos::set_status(&conn, id, status, now()).map_err(todo_err)?;
+    // A task proposed from a meeting was just added or dismissed: that may finish the review.
+    if t.source_kind.as_deref() == Some("meeting") {
+        if let Some(meeting) = t.source_id.as_deref().and_then(|s| s.split(':').next()) {
+            let _ = almanac_core::meetings::finish_review_if_complete(&conn, meeting, now());
+        }
+    }
     Ok(json!({"todo": todo_json(&conn, d, &t)}))
 }
 
@@ -1216,13 +1234,21 @@ mod tests {
                 json!(["Sasha", "Mara"])
             )
         );
+        assert_eq!(got(&d)["details_saved"], true);
+        assert_eq!(got(&d)["reviewed"], false, "two tasks still wait");
         assert_eq!(
-            meeting_do(
-                &d,
-                &params_of(json!({"meeting": "m1", "action": "add_all"}))
-            )
-            .unwrap()["changed"],
-            2
+            people_list(&d, &params_of(json!({}))).unwrap()["names"],
+            json!(["Mara", "Sasha"])
+        );
+        let r = meeting_do(
+            &d,
+            &params_of(json!({"meeting": "m1", "action": "add_all"})),
+        )
+        .unwrap();
+        assert_eq!(
+            (r["changed"].clone(), r["reviewed"].clone()),
+            (json!(2), json!(true)),
+            "names saved and no task left: the review is complete"
         );
         let m = got(&d);
         assert_eq!(

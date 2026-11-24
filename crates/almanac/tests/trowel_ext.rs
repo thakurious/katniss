@@ -620,8 +620,12 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     });
     assert_eq!(form["preview"]["type"], "form");
     assert_eq!(form["preview"]["fields"][0]["id"], "attendees");
+    assert_eq!(
+        form["preview"]["fields"][0]["kind"], "tags",
+        "names are picked from a saved list"
+    );
     trowel.push_event(json!({"event": "ext_action", "row_id": "mr|done1", "action_id": "save-details", "view_session": 11,
-        "form": {"attendees": "Sasha, Mara", "description": "Release planning for Ledger", "title": "Release sync"}}));
+        "form": {"attendees": ["Sasha", "Mara"], "description": "Release planning for Ledger", "title": "Release sync"}}));
     wait_for("the details to be saved", 10, || {
         c.query_row(
             "SELECT 1 FROM meetings WHERE id='done1' AND attendees='[\"Sasha\",\"Mara\"]' AND description='Release planning for Ledger' AND title='Release sync'",
@@ -651,8 +655,8 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
             .ok()?;
         (n == 0).then_some(())
     });
-    trowel.push_event(json!({"event": "ext_action", "row_id": "mf|done1", "action_id": "finish", "view_session": 11}));
-    wait_for("the review to finish", 10, || {
+    // Names saved and every task answered: the review completes by itself, the Island lets go, the list shows it done.
+    wait_for("the review to complete", 10, || {
         c.query_row(
             "SELECT 1 FROM meetings WHERE id='done1' AND reviewed_at IS NOT NULL",
             [],
@@ -660,6 +664,38 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         )
         .ok()
     });
+    wait_for("the Island notice to go", 25, || {
+        trowel
+            .received()
+            .into_iter()
+            .rev()
+            .find(|v| v["op"] == "island_dismiss" && v["activity_id"] == "almanac-review")
+    });
+    let again = {
+        trowel.push_event(json!({"event": "ext_view_open", "view_session": 12, "view_id": "meetings", "params": {}}));
+        wait_for("the list", 10, || {
+            rows_for(&trowel, "ext_view_rows", "view_session", 12)
+        })
+    };
+    let done_row = again["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "mt|done1")
+        .unwrap()
+        .clone();
+    assert!(
+        !done_row["accessories"].to_string().contains("Needs review"),
+        "{done_row}"
+    );
+    // The saved names are offered next time.
+    let names: String = c
+        .query_row("SELECT group_concat(name) FROM people", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        names.contains("Sasha") && names.contains("Mara"),
+        "{names}"
+    );
     // The names and the note are searchable: the index has them within a moment.
     wait_for("the meeting's chunks to carry the names", 40, || {
         c.query_row(

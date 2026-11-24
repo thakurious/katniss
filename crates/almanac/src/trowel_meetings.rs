@@ -181,17 +181,22 @@ pub fn meeting_preview(m: &Value, markdown: &str) -> Value {
 /// the person types.
 pub fn details_row(m: &Value) -> Value {
     let id = m["id"].as_str().unwrap_or("");
+    let saved = m["details_saved"] == json!(true);
     json!({"id": format!("mr|{id}"), "title": "Who was there, and a note",
-           "subtitle": names(m).map_or("Type the names yourself: Almanac doesn't guess them".to_string(), |n| format!("With {n}")),
-           "icon": "user", "group": format!("Review · {}", m["title"].as_str().unwrap_or("Meeting")),
-           "accessories": if names(m).is_some() { json!([]) } else { json!([{"text": "Names needed", "tone": "accent"}]) },
-           "actions": [{"id": "form", "label": "Add names and a note", "keys": "enter"}]})
+           "subtitle": names(m).map_or(
+               if saved { "No names saved".to_string() } else { "Pick the names yourself: Almanac doesn't guess them".to_string() },
+               |n| format!("With {n}")),
+           "icon": if saved { "checkcircle" } else { "user" },
+           "group": format!("Review · {}", m["title"].as_str().unwrap_or("Meeting")),
+           "accessories": if saved { json!([{"text": "Saved", "tone": "ok"}]) } else { json!([{"text": "Names needed", "tone": "accent"}]) },
+           "actions": [{"id": "form", "label": if saved { "Edit names and the note" } else { "Add names and a note" }, "keys": "enter"}]})
 }
 
-pub fn details_form(m: &Value) -> Value {
+/// The form: who was there (a `tags` field over the saved names, `people`), a note, the title.
+pub fn details_form(m: &Value, people: &[String]) -> Value {
     json!({"type": "form", "fields": [
-        {"id": "attendees", "label": "Who was there (names, separated by commas)", "kind": "text",
-         "value": m["attendees"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()},
+        {"id": "attendees", "label": "Who was there", "kind": "tags",
+         "value": m["attendees"].clone(), "options": people},
         {"id": "description", "label": "A note about this meeting (searchable)", "kind": "multiline",
          "value": m["description"].as_str().unwrap_or("")},
         {"id": "title", "label": "Title", "kind": "text", "value": m["title"].as_str().unwrap_or("")}
@@ -411,6 +416,15 @@ mod tests {
             ["mr|m1", "mn|m1", "t|5", "t|5", "ma|m1", "md|m1", "mf|m1"]
         );
         assert_eq!(rows[0]["accessories"][0]["text"], "Names needed");
+        let saved = details_row(&m(json!({"details_saved": true, "attendees": ["Sasha"]})));
+        assert_eq!(
+            (
+                saved["icon"].clone(),
+                saved["accessories"][0]["text"].clone()
+            ),
+            (json!("checkcircle"), json!("Saved"))
+        );
+        assert_eq!(saved["subtitle"], "With Sasha");
         assert_eq!(rows[0]["actions"][0]["id"], "form");
         assert_eq!(rows[4]["title"], "Add all 2 to my todos");
         assert_eq!(rows[5]["actions"][0]["id"], "drop_all");
@@ -423,14 +437,22 @@ mod tests {
             "no tasks, no bulk rows"
         );
         assert_eq!(none[0]["subtitle"], "With Sasha");
-        assert_eq!(none[0]["accessories"], json!([]));
+        assert_eq!(
+            none[0]["accessories"][0]["text"], "Names needed",
+            "nothing saved yet, even with names on the meeting"
+        );
     }
 
     #[test]
-    fn the_form_asks_for_names_a_note_and_a_title_and_enter_saves() {
-        let f = details_form(&m(
-            json!({"attendees": ["Sasha", "Mara"], "description": "Plan"}),
-        ));
+    fn the_form_picks_names_from_the_saved_list_adds_a_note_and_a_title_and_enter_saves() {
+        let f = details_form(
+            &m(json!({"attendees": ["Sasha", "Mara"], "description": "Plan"})),
+            &[
+                "Mara".to_string(),
+                "Sasha".to_string(),
+                "Ronan".to_string(),
+            ],
+        );
         let fields: Vec<(&str, &str)> = f["fields"]
             .as_array()
             .unwrap()
@@ -440,12 +462,16 @@ mod tests {
         assert_eq!(
             fields,
             [
-                ("attendees", "text"),
+                ("attendees", "tags"),
                 ("description", "multiline"),
                 ("title", "text")
             ]
         );
-        assert_eq!(f["fields"][0]["value"], "Sasha, Mara");
+        assert_eq!(f["fields"][0]["value"], json!(["Sasha", "Mara"]));
+        assert_eq!(
+            f["fields"][0]["options"],
+            json!(["Mara", "Sasha", "Ronan"])
+        );
         assert_eq!(
             (f["submit"]["id"].clone(), f["submit"]["keys"].clone()),
             (json!("save-details"), json!("enter"))

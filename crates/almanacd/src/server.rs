@@ -272,6 +272,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "ask_history" => done(id, ops::ask_history(d, p)),
         "todo_list" => done(id, ops::todo_list(d, p)),
         "meeting_list" => done(id, ops::meeting_list(d, p)),
+        "people_list" => done(id, ops::people_list(d, p)),
         "meeting_live" => proto::ok(id, crate::detect::live(d)),
         "meeting_get" => done(id, ops::meeting_get(d, p)),
         "meeting_do" => done(id, ops::meeting_do(d, p)),

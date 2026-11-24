@@ -58,13 +58,15 @@ pub struct Meeting {
     pub description: Option<String>,
     /// The person has been through the notes and the proposed tasks.
     pub reviewed: bool,
+    /// The person has saved who was there and a note (the form was submitted, even if left empty).
+    pub details_saved: bool,
     /// The notes JSON (A6.7 schema) once summarised.
     pub notes: Option<Value>,
 }
 
 const COLS: &str =
     "id, COALESCE(title,''), started_at, ended_at, state, failed_step, error, progress, \
-                    audio_dir, audio_deleted_at, language, note_path, attendees, notes, description, reviewed_at";
+                    audio_dir, audio_deleted_at, language, note_path, attendees, notes, description, reviewed_at, details_at";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meeting> {
     let attendees: Option<String> = r.get(12)?;
@@ -89,6 +91,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meeting> {
             .get::<_, Option<String>>(14)?
             .filter(|d| !d.trim().is_empty()),
         reviewed: r.get::<_, Option<i64>>(15)?.is_some(),
+        details_saved: r.get::<_, Option<i64>>(16)?.is_some(),
         notes: notes.and_then(|n| serde_json::from_str(&n).ok()),
     })
 }
@@ -343,7 +346,7 @@ pub fn finish(
 ) -> rusqlite::Result<()> {
     // Notes written (again) are to be looked at again: the proposed tasks are new.
     conn.execute(
-        "UPDATE meetings SET title=?2, notes=?3, note_path=COALESCE(?4, note_path), state='done', reviewed_at=NULL,
+        "UPDATE meetings SET title=?2, notes=?3, note_path=COALESCE(?4, note_path), state='done', reviewed_at=NULL, details_at=NULL,
            error=NULL, failed_step=NULL, progress=NULL, updated_at=?5 WHERE id=?1",
         params![id, title, notes.to_string(), note_path, now],
     )?;
@@ -374,7 +377,7 @@ pub fn set_details(
 ) -> rusqlite::Result<bool> {
     let desc = redact(description.trim()).text;
     let n = conn.execute(
-        "UPDATE meetings SET attendees=?2, description=?3, title=COALESCE(NULLIF(?4,''), title), updated_at=?5 WHERE id=?1",
+        "UPDATE meetings SET attendees=?2, description=?3, title=COALESCE(NULLIF(?4,''), title), details_at=?5, updated_at=?5 WHERE id=?1",
         params![
             id,
             serde_json::to_string(attendees).unwrap_or_else(|_| "[]".into()),
@@ -390,6 +393,37 @@ pub fn set_details(
         )?;
     }
     Ok(n > 0)
+}
+
+/// The review is complete when the person has saved the details and no proposed task is waiting for a yes or a no.
+/// Marks the meeting reviewed and says so. Safe to call after any step of the review.
+pub fn finish_review_if_complete(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
+    let waiting: i64 = conn.query_row(
+        "SELECT count(*) FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%' AND status='suggested'",
+        [id],
+        |r| r.get(0),
+    )?;
+    if waiting > 0 {
+        return Ok(false);
+    }
+    Ok(conn.execute(
+        "UPDATE meetings SET reviewed_at=?2, updated_at=?2
+         WHERE id=?1 AND state='done' AND reviewed_at IS NULL AND details_at IS NOT NULL",
+        params![id, now],
+    )? > 0)
+}
+
+/// The names the person has saved, the ones used most first (then the most recent, then A to Z).
+pub fn people_names(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut s = conn.prepare(
+        "SELECT p.name,
+                (SELECT count(*) FROM meetings m, json_each(m.attendees) j WHERE lower(j.value)=lower(p.name)) AS used,
+                (SELECT max(m.started_at) FROM meetings m, json_each(m.attendees) j WHERE lower(j.value)=lower(p.name)) AS last
+         FROM people p WHERE p.name IS NOT NULL AND trim(p.name) <> ''
+         ORDER BY used DESC, COALESCE(last, 0) DESC, lower(p.name)",
+    )?;
+    let rows = s.query_map([], |r| r.get::<_, String>(0))?.collect();
+    rows
 }
 
 pub fn mark_reviewed(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
@@ -619,5 +653,73 @@ mod tests {
         let m = get(&c, id).unwrap().unwrap();
         assert!(!m.reviewed, "new notes are to be reviewed again");
         assert_eq!(m.attendees, ["Sasha"], "and the names stay");
+    }
+
+    #[test]
+    fn the_review_completes_itself_when_details_are_saved_and_no_task_waits() {
+        let c = db();
+        adopt(&c, &folder("complete", true, true), 1).unwrap();
+        let id = "20261119-151020";
+        finish(&c, id, "Call", &serde_json::json!({"summary":[]}), None, 2).unwrap();
+        c.execute(
+            "INSERT INTO todos(text, owner, status, source_kind, source_id, created_at, updated_at) VALUES('t','me','suggested','meeting',?1,1,1)",
+            [format!("{id}:0")],
+        )
+        .unwrap();
+        assert!(
+            !finish_review_if_complete(&c, id, 3).unwrap(),
+            "nothing saved yet"
+        );
+        set_details(&c, id, &[], "", None, 4).unwrap();
+        assert!(
+            get(&c, id).unwrap().unwrap().details_saved,
+            "saving an empty form still counts as having looked"
+        );
+        assert!(
+            !finish_review_if_complete(&c, id, 5).unwrap(),
+            "a task still waits"
+        );
+        c.execute("UPDATE todos SET status='open'", []).unwrap();
+        assert!(finish_review_if_complete(&c, id, 6).unwrap());
+        assert!(get(&c, id).unwrap().unwrap().reviewed);
+        assert!(
+            !finish_review_if_complete(&c, id, 7).unwrap(),
+            "already done"
+        );
+        finish(
+            &c,
+            id,
+            "Call",
+            &serde_json::json!({"summary":["new"]}),
+            None,
+            8,
+        )
+        .unwrap();
+        let m = get(&c, id).unwrap().unwrap();
+        assert!(
+            !m.reviewed && !m.details_saved,
+            "new notes start a new review"
+        );
+    }
+
+    #[test]
+    fn saved_names_come_most_used_first() {
+        let c = db();
+        for (id, who) in [
+            ("a", r#"["Sasha","Mara"]"#),
+            ("b", r#"["mara"]"#),
+            ("c", "[]"),
+        ] {
+            c.execute(
+                "INSERT INTO meetings(id, started_at, state, attendees) VALUES(?1, 10, 'done', ?2)",
+                params![id, who],
+            )
+            .unwrap();
+        }
+        for n in ["Ronan", "Sasha", "Mara"] {
+            c.execute("INSERT INTO people(name) VALUES(?1)", [n])
+                .unwrap();
+        }
+        assert_eq!(people_names(&c).unwrap(), ["Mara", "Sasha", "Ronan"]);
     }
 }

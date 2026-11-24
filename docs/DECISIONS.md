@@ -107,7 +107,11 @@ Deviations from the A6 text, each easy to reverse:
   names, split on commas) and a note, the notes, each proposed task (↵ adds it, Ctrl+⌫ discards, Ctrl+E edits), "Add all" and
   "Discard all", and "Done reviewing". The names and the note go into the meeting's search text ("Meeting with Sasha, Mara.
   Description: …") and the vault note, so "what did we discuss with Sasha on 21st November 2026" finds it (tested without a model).
-  Typed names also join `people`, so later transcripts spell them the same way. Needs Trowel Phase 15 (P-D43: an Island button can
+  Typed names also join `people`, so later transcripts spell them the same way. The names are picked in a `tags` field (Trowel
+  Phase 15): chosen names are capsules, typing searches the saved list (most used first), a name that isn't saved is offered as
+  "Add …" and is saved when the form is. **The review completes by itself** once the form has been saved (even empty) and no
+  proposed task waits for a yes or a no (also after the last task is added or discarded); "Done reviewing" does it earlier. Then
+  the list shows the meeting without "Needs review" and the Island lets go. Needs Trowel Phase 15 (P-D43: an Island button can
   open an extension view).
 - A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
   the reason, instead of producing empty notes.
