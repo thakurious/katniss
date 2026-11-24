@@ -37,6 +37,8 @@ pub enum MeetingCmd {
         #[arg(long)]
         now: bool,
     },
+    /// Tell the voices on the other side apart again (needs the audio and `native/build.sh`).
+    Diarize { meeting: String },
     /// Write the notes again from the stored transcript.
     Resummarize { meeting: String },
     /// Delete the recording from disk, keeping transcript and notes.
@@ -157,6 +159,15 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &MeetingCmd) -> anyhow::Result<
             let r = c.call("meeting_do", json!({"meeting": meeting, "action": action}))?;
             crate::print(cli.json, &r, || {
                 format!("Queued again: {}.\n", r["queued"].as_str().unwrap_or("?"))
+            });
+        }
+        MeetingCmd::Diarize { meeting } => {
+            let r = c.call(
+                "meeting_do",
+                json!({"meeting": meeting, "action": "diarize"}),
+            )?;
+            crate::print(cli.json, &r, || {
+                "Queued: the voices will be told apart.\n".to_string()
             });
         }
         MeetingCmd::Resummarize { meeting } => {

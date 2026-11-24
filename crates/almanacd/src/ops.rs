@@ -553,8 +553,30 @@ pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             ));
         }
     }
+    // The voices told apart on the other side: who the person named, how long each spoke, a few of its words.
+    let speakers: Vec<Value> = almanac_core::meetings::speakers(&conn, id)
+        .map_err(internal)?
+        .iter()
+        .map(|s| {
+            let words: String = segs
+                .iter()
+                .filter(|g| g.speaker.as_deref() == Some(s.label.as_str()))
+                .map(|g| {
+                    g.clean
+                        .as_deref()
+                        .filter(|c| !c.is_empty())
+                        .unwrap_or(&g.raw)
+                })
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            json!({"idx": s.idx, "name": s.name, "label": s.label, "seconds": s.seconds,
+                   "words": words.chars().take(120).collect::<String>()})
+        })
+        .collect();
     Ok(
-        json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len()}),
+        json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len(),
+              "speakers": speakers}),
     )
 }
 
@@ -596,6 +618,37 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             let reviewed = almanac_core::meetings::finish_review_if_complete(&conn, id, t)
                 .map_err(internal)?;
             Ok(json!({"attendees": names, "reviewed": reviewed}))
+        }
+        "speaker" => {
+            // The person says who a voice is: its lines take the name and the voice is remembered.
+            let idx = p
+                .get("idx")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| bad("\"idx\" is required"))?;
+            let name = match p.get("name") {
+                Some(Value::Array(a)) => a.iter().find_map(Value::as_str).map(str::to_string),
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => None,
+            };
+            if !almanac_core::meetings::name_speaker(&conn, id, idx, name.as_deref(), t)
+                .map_err(internal)?
+            {
+                return Err((Code::NotFound, format!("no voice {idx} in {id}")));
+            }
+            let _ = conn.execute(
+                "UPDATE jobs SET next_at=?1 WHERE key IN (?2, ?3) AND state='queued'",
+                params![t, crate::vault::KEY, crate::indexing::KEY],
+            );
+            let label = almanac_core::meetings::speakers(&conn, id)
+                .map_err(internal)?
+                .into_iter()
+                .find(|s| s.idx == idx)
+                .map(|s| s.label);
+            Ok(json!({"label": label}))
+        }
+        "diarize" => {
+            crate::meetings::queue_diarize(&conn, id, t).map_err(internal)?;
+            Ok(json!({"queued": "diarize"}))
         }
         "finish_review" => {
             let done = almanac_core::meetings::mark_reviewed(&conn, id, t).map_err(internal)?;

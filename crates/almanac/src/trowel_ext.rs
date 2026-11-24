@@ -805,6 +805,8 @@ impl Ext {
                     json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
                 }
             }
+        } else if let Some(rest) = row_id.strip_prefix("ms|") {
+            self.speaker_preview(rest)
         } else if let Some(id) = row_id
             .strip_prefix("mr|")
             .or_else(|| row_id.strip_prefix("mn|"))
@@ -978,7 +980,7 @@ impl Ext {
                 me.meeting_action(id, &action, view);
             } else if let Some((kind, id)) = row_id
                 .split_once('|')
-                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx"))
+                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx" | "ms"))
             {
                 me.meeting_review_action(kind, id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
@@ -1182,10 +1184,40 @@ impl Ext {
             .collect();
         let n = tasks.len();
         Ok((
-            crate::trowel_meetings::review_rows(&m, tasks),
+            crate::trowel_meetings::review_rows(
+                &m,
+                v["speakers"].as_array().map_or(&[][..], |a| a.as_slice()),
+                tasks,
+            ),
             format!("Review · {n} task{} for you", if n == 1 { "" } else { "s" }),
             None,
         ))
+    }
+
+    /// `rest` is `<meeting>|<idx>`: the form that names one voice.
+    fn speaker_preview(&self, rest: &str) -> Value {
+        let (id, idx) = rest.split_once('|').unwrap_or((rest, "0"));
+        let (Ok(v), Ok(idx)) = (
+            self.dcall("meeting_get", json!({"meeting": id})),
+            idx.parse::<i64>(),
+        ) else {
+            return json!({"type": "markdown", "markdown": "Can't read this voice"});
+        };
+        let Some(sp) = v["speakers"]
+            .as_array()
+            .and_then(|a| a.iter().find(|s| s["idx"] == idx))
+        else {
+            return json!({"type": "markdown", "markdown": "This voice is gone"});
+        };
+        let people: Vec<String> = self
+            .dcall("people_list", json!({}))
+            .ok()
+            .and_then(|p| p["names"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect();
+        crate::trowel_meetings::speaker_form(sp, &people)
     }
 
     fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
@@ -1274,6 +1306,18 @@ impl Ext {
                             format!("Saved: {}. Ask about them any time", who.join(", "))
                         });
                     }
+                    Err(e) => self.toast(&format!("Can't save: {e}")),
+                }
+            }
+            ("ms", "save-speaker") => {
+                // `id` is `<meeting>|<idx>` for a voice.
+                let (mid, idx) = id.split_once('|').unwrap_or((id, "0"));
+                let name = form["who"].clone();
+                match self.dcall(
+                    "meeting_do",
+                    json!({"meeting": mid, "action": "speaker", "idx": idx.parse::<i64>().unwrap_or(0), "name": name}),
+                ) {
+                    Ok(v) => self.toast(&format!("Saved: {}", v["label"].as_str().unwrap_or("voice"))),
                     Err(e) => self.toast(&format!("Can't save: {e}")),
                 }
             }

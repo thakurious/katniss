@@ -4,6 +4,7 @@
 
 pub mod capture;
 pub mod detect;
+pub mod diarize;
 pub mod echo;
 pub mod wav;
 pub mod whisper;
