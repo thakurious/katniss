@@ -324,8 +324,8 @@ impl Segmenter {
         if data.len() % 2 == 1 {
             self.odd = data.pop();
         }
-        for pair in data.chunks_exact(2) {
-            let s = i16::from_le_bytes([pair[0], pair[1]]);
+        for pair in data.as_chunks::<2>().0 {
+            let s = i16::from_le_bytes(*pair);
             if self.writer.is_none() {
                 self.open()?;
             }
