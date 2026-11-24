@@ -153,6 +153,13 @@ list vague wishes, things already done, or items that are already in the open to
 `topics` walk through the meeting in order with from/to times. `open_questions` are questions nobody \
 answered. `features_mentioned` are names of features, projects or tickets that were discussed. `people` are \
 the other people who spoke or were named. `language_mix` is hi, en or hinglish.\n\n\
+The microphone line (Me) often also hears the other people through the laptop speakers, so a Me line that \
+repeats, garbles or echoes what Them said just before is not Me speaking: trust Them's version. Treat a line \
+as Me speaking only when it clearly is the person's own contribution. Give `owner` \"me\" only when Me \
+plainly takes the task (\"I will…\", \"I'll check\") or is asked and agrees; otherwise use the other person or \
+\"unknown\". List the action items of everybody, not only Me: what the other people said they would do is an action item with \
+their name as `owner`. If the summary says somebody is going to do something, it belongs in `action_items`. \
+Do not write \"Me\" as a name in the summary: say \"you\" for Me and \"they\" or the name for Them.\n\n\
 Times are mm:ss (or h:mm:ss) as in the transcript. Never invent anything that was not said; use empty lists \
 when there is nothing. Write in English, keeping people's, product and project names as spoken.";
 

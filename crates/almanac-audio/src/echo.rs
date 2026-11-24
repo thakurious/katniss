@@ -42,15 +42,42 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     1.0 - prev[b.len()] as f64 / longest as f64
 }
 
+/// How much of `a`'s words `b` contains, 0..1.
+fn contained(a: &[String], b: &std::collections::HashSet<String>) -> f64 {
+    if a.is_empty() {
+        return 0.0;
+    }
+    a.iter().filter(|w| b.contains(*w)).count() as f64 / a.len() as f64
+}
+
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// A `me` line is the remote voice heard through the speakers when a `them` line overlaps it (within 2 s) and
+/// either reads almost the same, or contains most of its words (the microphone hears it worse and shorter).
+pub const CONTAINED: f64 = 0.6;
+
 /// `me` without the lines that are echoes of `them`. Times in both are in the same clock.
 pub fn drop_echo(me: Vec<Piece>, them: &[Piece]) -> Vec<Piece> {
     me.into_iter()
         .filter(|m| {
-            !them.iter().any(|t| {
-                t.start_ms < m.end_ms + 1500
-                    && m.start_ms < t.end_ms + 1500
-                    && similarity(&m.text, &t.text) > THRESHOLD
-            })
+            let near: Vec<&Piece> = them
+                .iter()
+                .filter(|t| t.start_ms < m.end_ms + 2000 && m.start_ms < t.end_ms + 2000)
+                .collect();
+            if near
+                .iter()
+                .any(|t| similarity(&m.text, &t.text) > THRESHOLD)
+            {
+                return false;
+            }
+            let heard: std::collections::HashSet<String> =
+                near.iter().flat_map(|t| words(&t.text)).collect();
+            contained(&words(&m.text), &heard) < CONTAINED
         })
         .collect()
 }
@@ -73,6 +100,28 @@ mod tests {
         assert!(similarity("We ship on Friday", "ship Friday we") < 0.6);
         assert_eq!(similarity("", ""), 0.0);
         assert!(similarity("the mandate retry flow", "the mandate retry flaw") > 0.8);
+    }
+
+    #[test]
+    fn a_shorter_garbled_copy_is_an_echo_too() {
+        let them = vec![p(
+            120_000,
+            126_000,
+            "I think some API token or something, some access token, not very sure about this",
+        )];
+        let me = vec![
+            p(123_000, 124_000, "Some access token."),
+            p(124_000, 125_500, "Not very sure about this."),
+            p(125_000, 126_000, "Okay, send me the link."),
+            p(200_000, 201_000, "Some access token."),
+        ];
+        let kept = drop_echo(me, &them);
+        let texts: Vec<&str> = kept.iter().map(|k| k.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["Okay, send me the link.", "Some access token."],
+            "only what nobody else said at that time stays"
+        );
     }
 
     #[test]

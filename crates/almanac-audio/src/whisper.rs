@@ -86,6 +86,28 @@ pub fn tidy(pieces: Vec<Piece>) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     let mut run = 0;
     for p in pieces {
+        // The same line again and again, not only back to back (a loop on a noisy track): the third time
+        // within the last eight lines is dropped.
+        let key = |t: &str| {
+            t.replace(['\'', '’'], "")
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let k = key(&p.text);
+        if !k.is_empty()
+            && out
+                .iter()
+                .rev()
+                .take(8)
+                .filter(|o| key(&o.text) == k)
+                .count()
+                >= 2
+        {
+            continue;
+        }
         let t = p.text.trim();
         let bare = t.trim_matches(|c: char| "[]()*♪ .".contains(c));
         let annotation = (t.starts_with('[') && t.ends_with(']'))
@@ -165,6 +187,11 @@ pub fn run(
         }
         std::thread::sleep(Duration::from_millis(150));
     };
+    // Killed by a signal: the daemon is shutting down (systemd stops the whole group) or someone ended the
+    // process. That is an interruption to resume, not a failure of the audio.
+    if status.code().is_none() {
+        return Err(RunError::Interrupted);
+    }
     if !status.success() {
         let tail = std::fs::read_to_string(&err_path).unwrap_or_default();
         let tail: String = tail.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
@@ -194,6 +221,34 @@ mod tests {
         assert_eq!(p[1].start_ms, 6000);
         assert!(parse_json("not json").is_err());
         assert!(parse_json("{}").is_err());
+    }
+
+    #[test]
+    fn a_line_that_keeps_coming_back_is_kept_twice() {
+        let mk = |i: i64, t: &str| Piece {
+            start_ms: i * 1000,
+            end_ms: i * 1000 + 900,
+            text: t.into(),
+        };
+        let out = tidy(vec![
+            mk(0, "It's a lot of color."),
+            mk(1, "I don't know."),
+            mk(2, "It's a lot of color."),
+            mk(3, "And so on."),
+            mk(4, "it's a lot of color"),
+            mk(5, "Fine."),
+        ]);
+        let t: Vec<&str> = out.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(
+            t,
+            [
+                "It's a lot of color.",
+                "I don't know.",
+                "It's a lot of color.",
+                "And so on.",
+                "Fine."
+            ]
+        );
     }
 
     #[test]

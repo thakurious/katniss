@@ -327,30 +327,7 @@ pub fn transcribe_meeting(
     }
     let _ = std::fs::remove_dir_all(&work);
 
-    // The remote voice on the microphone track is dropped (A6.5).
-    let segs = store::segments(conn, id).map_err(|e| e.to_string())?;
-    let piece = |s: &store::Segment| whisper::Piece {
-        start_ms: s.start_ms,
-        end_ms: s.end_ms,
-        text: s.raw.clone(),
-    };
-    let them: Vec<whisper::Piece> = segs
-        .iter()
-        .filter(|s| s.track == "them")
-        .map(piece)
-        .collect();
-    let mine: Vec<&store::Segment> = segs.iter().filter(|s| s.track == "me").collect();
-    let kept = echo::drop_echo(mine.iter().map(|s| piece(s)).collect(), &them);
-    let dropped: Vec<i64> = mine
-        .iter()
-        .filter(|s| {
-            !kept
-                .iter()
-                .any(|k| k.start_ms == s.start_ms && k.text == s.raw)
-        })
-        .map(|s| s.id)
-        .collect();
-    store::delete_segments(conn, &dropped).map_err(|e| e.to_string())?;
+    filter_segments(conn, id)?;
 
     if store::segments(conn, id)
         .map_err(|e| e.to_string())?
@@ -364,6 +341,42 @@ pub fn transcribe_meeting(
     store::set_state(conn, id, "cleaning", t).map_err(|e| e.to_string())?;
     queue_notes(conn, id, t, true).map_err(|e| e.to_string())?;
     Ok(Transcribed::Done)
+}
+
+/// Removes what is not speech from the stored transcript: lines that loop on a noisy track, and the remote voice the
+/// microphone heard through the speakers (A6.5). Only ever deletes, so running it again changes nothing.
+pub fn filter_segments(conn: &Connection, id: &str) -> Result<usize, String> {
+    let segs = store::segments(conn, id).map_err(|e| e.to_string())?;
+    let piece = |s: &store::Segment| whisper::Piece {
+        start_ms: s.start_ms,
+        end_ms: s.end_ms,
+        text: s.raw.clone(),
+    };
+    let tidied = |track: &str| {
+        let of: Vec<&store::Segment> = segs.iter().filter(|s| s.track == track).collect();
+        let kept = whisper::tidy(of.iter().map(|s| piece(s)).collect());
+        (of, kept)
+    };
+    let alive = |kept: &[whisper::Piece], s: &store::Segment| {
+        kept.iter()
+            .any(|k| k.start_ms == s.start_ms && k.text == s.raw.trim())
+    };
+    let (them_all, them) = tidied("them");
+    let (me_all, me) = tidied("me");
+    let after_echo = echo::drop_echo(me.clone(), &them);
+    let mut drop: Vec<i64> = them_all
+        .iter()
+        .filter(|s| !alive(&them, s))
+        .map(|s| s.id)
+        .collect();
+    drop.extend(
+        me_all
+            .iter()
+            .filter(|s| !alive(&after_echo, s))
+            .map(|s| s.id),
+    );
+    store::delete_segments(conn, &drop).map_err(|e| e.to_string())?;
+    Ok(drop.len())
 }
 
 // ---- notes
@@ -462,14 +475,17 @@ fn clean_transcript(
     Ok(calls)
 }
 
-fn open_todo_texts(conn: &Connection) -> Vec<String> {
+/// What is already on the list, for the model not to repeat. This meeting's own todos are left out: notes
+/// written again start from the transcript, not from what an earlier pass made of it.
+fn open_todo_texts(conn: &Connection, meeting: &str) -> Vec<String> {
     let Ok(mut s) = conn.prepare(
         "SELECT text FROM todos WHERE status IN ('open','waiting') AND dedupe_of IS NULL
+           AND NOT (source_kind='meeting' AND source_id LIKE ?1 || ':%')
          ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 25",
     ) else {
         return Vec::new();
     };
-    s.query_map([], |r| r.get::<_, String>(0))
+    s.query_map([meeting], |r| r.get::<_, String>(0))
         .map(|r| r.flatten().collect())
         .unwrap_or_default()
 }
@@ -518,6 +534,13 @@ pub fn todos_from_notes(
     notes: &Value,
     t: i64,
 ) -> usize {
+    // Notes written again replace the todos the first pass made, unless the person already touched them
+    // (done, edited, snoozed, dropped): those stay as they are.
+    let _ = conn.execute(
+        "DELETE FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%'
+           AND status IN ('open','waiting') AND updated_at = created_at",
+        [&m.id],
+    );
     let mut made = 0;
     for (n, a) in notes["action_items"]
         .as_array()
@@ -597,7 +620,7 @@ pub fn notes_step(
         "Sat" => "Saturday",
         _ => "Sunday",
     };
-    let open = open_todo_texts(conn);
+    let open = open_todo_texts(conn, id);
     let input = prompt::notes_input(&prompt::NotesInput {
         title: &m.title,
         date,
@@ -704,6 +727,10 @@ pub fn resummarize(conn: &Connection, id: &str, t: i64) -> Result<(), String> {
         .is_empty()
     {
         return Err("there is no transcript to summarise".into());
+    }
+    // The filters may have improved since the transcript was made; cleaned text no longer fits what is left.
+    if filter_segments(conn, id)? > 0 {
+        store::clear_clean(conn, id).map_err(|e| e.to_string())?;
     }
     store::set_state(conn, id, "summarizing", t).map_err(|e| e.to_string())?;
     queue_notes(conn, id, t, true).map_err(|e| e.to_string())
@@ -988,6 +1015,23 @@ esac
     }
 
     #[test]
+    fn a_whisper_killed_by_a_signal_is_an_interruption_not_a_failure() {
+        let conn = db();
+        let (dir, id) = recording("sigterm", 2, 0, 8000);
+        store::adopt(&conn, &dir, 1).unwrap();
+        let wc = fake_whisper(&tmp("sigterm-bin"), false);
+        std::fs::write(&wc.bin, "#!/bin/sh\nkill -TERM $$\n").unwrap();
+        assert_eq!(
+            transcribe_meeting(&conn, &id, &wc, &AtomicBool::new(false), 5).unwrap(),
+            Transcribed::Interrupted
+        );
+        assert_eq!(
+            store::get(&conn, &id).unwrap().unwrap().state,
+            "transcribing"
+        );
+    }
+
+    #[test]
     fn the_scan_adopts_finished_folders_and_queues_their_first_step() {
         let conn = db();
         let root = tmp("scan");
@@ -1088,6 +1132,10 @@ esac
                     r.input.contains("[00:01] Them: we ship fraiday."),
                     "the cleaned text reaches the notes call"
                 );
+                assert!(
+                    !r.input.contains("- Send the mapping to Ronan"),
+                    "this meeting's own todos are not 'already tracked'"
+                );
                 Ok(notes_json())
             }
         };
@@ -1133,9 +1181,18 @@ esac
             )
             .unwrap();
         assert_eq!(ev, 1);
-        // Writing the notes again changes nothing: no second set of todos or events.
+        // Writing the notes again changes nothing: no second set of todos or events. A todo the person touched stays.
+        conn.execute(
+            "UPDATE todos SET status='done', updated_at=500 WHERE id=1",
+            [],
+        )
+        .unwrap();
         store::set_state(&conn, &id, "summarizing", 101).unwrap();
         notes_step(&conn, &cfg, &clock(), &id, &mut ask, 102).unwrap();
+        let st: String = conn
+            .query_row("SELECT status FROM todos WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(st, "done");
         let n: i64 = conn
             .query_row("SELECT count(*) FROM todos", [], |r| r.get(0))
             .unwrap();
@@ -1223,6 +1280,46 @@ esac
             needs_of(&conn, &format!("transcribe:{id}")).ac_or_battery_pct,
             None
         );
+    }
+
+    #[test]
+    fn looping_noise_and_echo_are_filtered_out_of_a_stored_transcript_and_only_once() {
+        let (conn, id) = seeded("en");
+        store::add_segments(
+            &conn,
+            &id,
+            "me",
+            "Me",
+            &[
+                (41_000, 42_000, "Send mapping to Ronan".into()),
+                (60_000, 61_000, "It's a lot of color.".into()),
+                (62_000, 63_000, "It's a lot of color.".into()),
+                (64_000, 65_000, "It's a lot of color.".into()),
+                (66_000, 67_000, "its a lot of color".into()),
+            ],
+        )
+        .unwrap();
+        let dropped = filter_segments(&conn, &id).unwrap();
+        let texts: Vec<String> = store::segments(&conn, &id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.raw)
+            .collect();
+        assert_eq!(dropped, 3, "{texts:?}");
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.starts_with("Send mapping to Ronan")),
+            "an echo of what Them said at the same time"
+        );
+        assert_eq!(
+            texts
+                .iter()
+                .filter(|t| t.to_lowercase().contains("color"))
+                .count(),
+            2
+        );
+        assert_eq!(filter_segments(&conn, &id).unwrap(), 0);
     }
 
     #[test]
