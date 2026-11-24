@@ -386,6 +386,131 @@ pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"todo": todo_json(&conn, d, &t)}))
 }
 
+fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeting) -> Value {
+    let todos: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%'",
+            [&m.id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    json!({"id": m.id, "title": m.title, "started_at": m.started_at, "day": d.clock.day_key(m.started_at),
+           "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60), "state": m.state,
+           "failed_step": m.failed_step, "error": m.error, "progress": m.progress, "language": m.language,
+           "attendees": m.attendees, "todos": todos, "audio_deleted": m.audio_deleted,
+           "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
+}
+
+/// `meeting_list {limit?}`: newest first.
+pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let conn = d.db();
+    let items: Vec<Value> = almanac_core::meetings::list(&conn, limit)
+        .map_err(internal)?
+        .iter()
+        .map(|m| meeting_json(&conn, d, m))
+        .collect();
+    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
+}
+
+fn meeting_id(p: &Map<String, Value>) -> Result<&str, (Code, String)> {
+    str_of(p, "meeting").ok_or_else(|| bad("\"meeting\" (the meeting id) is required"))
+}
+
+/// `meeting_get {meeting}`: the meeting and the Markdown to preview (notes and transcript, or where it is).
+pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = meeting_id(p)?;
+    let conn = d.db();
+    let m = almanac_core::meetings::get(&conn, id)
+        .map_err(internal)?
+        .ok_or_else(|| (Code::NotFound, format!("no meeting {id}")))?;
+    let segs = almanac_core::meetings::segments(&conn, id).map_err(internal)?;
+    let mut md = String::new();
+    match (&m.notes, m.state.as_str()) {
+        (Some(n), "done") => {
+            let c = almanac_vault::notes::Ctx {
+                conn: &conn,
+                clock: &d.clock,
+                root: &d.config.vault.root,
+                daybook_dir: &d.config.vault.daybook_dir,
+            };
+            let note = almanac_vault::meeting::build(&c, &m, n, &[]);
+            for (_, body) in note.regions.iter().take(2) {
+                md.push_str(body);
+                md.push('\n');
+            }
+        }
+        (_, "failed") => md.push_str(&format!(
+            "**This meeting stopped at {}.**\n\n{}\n\nRetry it from the actions.\n",
+            m.failed_step.as_deref().unwrap_or("a step"),
+            m.error.as_deref().unwrap_or("")
+        )),
+        (_, s) => md.push_str(&format!(
+            "Almanac is working on this meeting ({s}{}).\n",
+            m.progress
+                .map(|p| format!(", {:.0} %", p * 100.0))
+                .unwrap_or_default()
+        )),
+    }
+    if !segs.is_empty() {
+        md.push_str("\n## Transcript\n");
+        for s in segs.iter().take(300) {
+            let who = s.speaker.as_deref().unwrap_or(&s.track);
+            let text = s
+                .clean
+                .as_deref()
+                .filter(|c| !c.is_empty())
+                .unwrap_or(&s.raw);
+            md.push_str(&format!(
+                "[{}] **{who}:** {text}\n\n",
+                almanac_core::meetings::mmss(s.start_ms)
+            ));
+        }
+    }
+    Ok(
+        json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len()}),
+    )
+}
+
+/// `meeting_do {meeting, action}`: `retry`, `retry_now` (skip the power condition), `resummarize`,
+/// `delete_audio` or `forget`.
+pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = meeting_id(p)?;
+    let action = str_of(p, "action").ok_or_else(|| bad("\"action\" is required"))?;
+    let conn = d.db();
+    let t = now();
+    match action {
+        "retry" | "retry_now" => {
+            let step = crate::meetings::retry(&conn, id, action == "retry_now", t).map_err(bad)?;
+            Ok(json!({"queued": step}))
+        }
+        "resummarize" => {
+            crate::meetings::resummarize(&conn, id, t).map_err(bad)?;
+            Ok(json!({"queued": "summarizing"}))
+        }
+        "delete_audio" => {
+            let freed = crate::meetings::delete_audio(&conn, id, t).map_err(bad)?;
+            Ok(json!({"freed_bytes": freed}))
+        }
+        "forget" => {
+            let m = almanac_core::meetings::get(&conn, id).map_err(internal)?;
+            if let Some(dir) = m.as_ref().and_then(|m| m.audio_dir.clone()) {
+                if m.is_some_and(|m| ["transcribing", "queued"].contains(&m.state.as_str())) {
+                    return Err(bad("it is being transcribed; wait or cancel the job first"));
+                }
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            let gone = almanac_core::meetings::forget(&conn, id).map_err(internal)?;
+            Ok(json!({"forgotten": gone}))
+        }
+        other => Err(bad(format!("unknown action {other:?}"))),
+    }
+}
+
 fn project_names(conn: &Connection) -> Vec<(i64, String)> {
     almanac_core::store::list_projects(conn)
         .unwrap_or_default()

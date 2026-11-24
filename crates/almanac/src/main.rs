@@ -5,10 +5,12 @@ mod backfill;
 mod client;
 mod doctor;
 mod features;
+mod meeting;
 mod search;
 mod setup;
 mod todo;
 mod trowel_ext;
+mod trowel_meetings;
 mod trowel_todos;
 mod usage;
 
@@ -53,6 +55,11 @@ enum Cmd {
     Todo {
         #[command(subcommand)]
         cmd: todo::TodoCmd,
+    },
+    /// Recorded calls: transcripts, notes, retries.
+    Meeting {
+        #[command(subcommand)]
+        cmd: meeting::MeetingCmd,
     },
     /// Connect Almanac to other programs.
     Setup {
@@ -306,6 +313,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             }
         }
         Cmd::Todo { cmd } => return todo::run(cli, paths, cmd),
+        Cmd::Meeting { cmd } => return meeting::run(cli, paths, cmd),
         Cmd::Setup {
             cmd: SetupCmd::Trowel { yes },
         } => return setup::trowel(paths, *yes),

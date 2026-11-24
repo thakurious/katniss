@@ -295,3 +295,61 @@ fn a_todo_is_found_by_its_jira_number_without_being_named_after_it() {
         ("todo", "Fix split income net")
     );
 }
+
+#[test]
+fn a_finished_meeting_is_found_by_what_was_decided_and_by_what_was_said() {
+    let conn = almanac_core::db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, notes, attendees)
+         VALUES('m1', 'Weekly sync', 1000, 3000, 'done', ?1, '[\"Ronan\"]')",
+        [serde_json::json!({"summary":["We settled the release date."],
+           "decisions":[{"text":"Ship the mandate fix on Friday","at":"00:01"}],
+           "action_items":[{"text":"Send the mapping","owner":"me"}],"open_questions":["Who owns QA?"]})
+        .to_string()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO meetings(id, title, started_at, state) VALUES('m2', 'Half done', 2000, 'transcribing')",
+        [],
+    )
+    .unwrap();
+    for (ms, who, raw, clean) in [
+        (
+            1000,
+            "Them",
+            "ship the fix on fraiday",
+            Some("Ship the fix on Friday."),
+        ),
+        (9000, "Me", "okay", None),
+    ] {
+        conn.execute(
+            "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw, clean) VALUES('m1','them',?1,?1,?2,?3,?4)",
+            params![ms, who, raw, clean],
+        )
+        .unwrap();
+    }
+    sync(&conn).unwrap();
+    let f = Filters {
+        limit: 10,
+        ..Default::default()
+    };
+    for q in ["decision", "Friday mandate", "Ronan", "mapping", "QA"] {
+        let hits = search(&conn, q, &f).unwrap();
+        assert!(
+            hits.iter()
+                .any(|h| h.kind == "meeting" && h.id == "m1" && h.title == "Weekly sync"),
+            "{q}: {hits:?}"
+        );
+    }
+    assert!(
+        search(&conn, "Half", &f).unwrap().is_empty(),
+        "a meeting still being processed has no chunks"
+    );
+    // A second sync changes nothing; forgetting the meeting removes its chunks.
+    let again = sync(&conn).unwrap();
+    assert_eq!((again.added, again.updated), (0, 0));
+    conn.execute("DELETE FROM meetings WHERE id='m1'", [])
+        .unwrap();
+    sync(&conn).unwrap();
+    assert!(search(&conn, "Friday", &f).unwrap().is_empty());
+}

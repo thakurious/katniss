@@ -211,7 +211,7 @@ fn socket_contract() {
     assert!(
         kinds
             .iter()
-            .all(|k| matches!(*k, "collect" | "index" | "vault" | "embed")),
+            .all(|k| matches!(*k, "collect" | "index" | "vault" | "embed" | "meeting_scan")),
         "{r}"
     );
     assert!(

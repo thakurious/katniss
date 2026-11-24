@@ -63,7 +63,7 @@ fn label(d: &Doc, clock: &DayClock) -> String {
 /// The vault id of a hit's note (sessions and PRs have notes; commits have none).
 pub fn note_id(kind: &str, id: &str) -> Option<String> {
     match kind {
-        "session" | "pr" => Some(format!("{kind}:{id}")),
+        "session" | "pr" | "meeting" => Some(format!("{kind}:{id}")),
         _ => None,
     }
 }

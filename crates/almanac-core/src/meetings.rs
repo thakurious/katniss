@@ -1,0 +1,482 @@
+//! Meetings in the database (PLAN A6.1): the state machine, the recorder's finished folders adopted as
+//! meetings, and the segments of what was said. Capture and speech live in `almanac-audio`; the steps
+//! that run them are jobs in `almanacd`.
+//!
+//! States: `recording → stopping → queued → transcribing → cleaning → summarizing → done`, plus `failed`
+//! (with `failed_step`, retryable) and `discarded`.
+
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use serde_json::Value;
+
+/// `mm:ss` (or `h:mm:ss`) of a time in milliseconds, the way a player shows it.
+pub fn mmss(ms: i64) -> String {
+    let s = (ms.max(0) / 1000) as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
+pub const STATES: [&str; 9] = [
+    "recording",
+    "stopping",
+    "queued",
+    "transcribing",
+    "cleaning",
+    "summarizing",
+    "done",
+    "failed",
+    "discarded",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Meeting {
+    pub id: String,
+    pub title: String,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub state: String,
+    pub failed_step: Option<String>,
+    pub error: Option<String>,
+    pub progress: Option<f64>,
+    pub audio_dir: Option<String>,
+    pub audio_deleted: bool,
+    pub language: Option<String>,
+    pub note_path: Option<String>,
+    pub attendees: Vec<String>,
+    /// The notes JSON (A6.7 schema) once summarised.
+    pub notes: Option<Value>,
+}
+
+const COLS: &str =
+    "id, COALESCE(title,''), started_at, ended_at, state, failed_step, error, progress, \
+                    audio_dir, audio_deleted_at, language, note_path, attendees, notes";
+
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Meeting> {
+    let attendees: Option<String> = r.get(12)?;
+    let notes: Option<String> = r.get(13)?;
+    Ok(Meeting {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        started_at: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+        ended_at: r.get(3)?,
+        state: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        failed_step: r.get(5)?,
+        error: r.get(6)?,
+        progress: r.get(7)?,
+        audio_dir: r.get(8)?,
+        audio_deleted: r.get::<_, Option<i64>>(9)?.is_some(),
+        language: r.get(10)?,
+        note_path: r.get(11)?,
+        attendees: attendees
+            .and_then(|a| serde_json::from_str(&a).ok())
+            .unwrap_or_default(),
+        notes: notes.and_then(|n| serde_json::from_str(&n).ok()),
+    })
+}
+
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Meeting>> {
+    conn.query_row(
+        &format!("SELECT {COLS} FROM meetings WHERE id=?1"),
+        [id],
+        row,
+    )
+    .optional()
+}
+
+/// Newest first; discarded meetings are left out.
+pub fn list(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<Meeting>> {
+    let mut s = conn.prepare(&format!(
+        "SELECT {COLS} FROM meetings WHERE state<>'discarded' ORDER BY started_at DESC, id DESC LIMIT ?1"
+    ))?;
+    let rows = s.query_map([limit], row)?.collect();
+    rows
+}
+
+/// Meetings in these states are still to be worked on.
+pub fn open_ids(conn: &Connection, states: &[&str]) -> rusqlite::Result<Vec<String>> {
+    let mut out = Vec::new();
+    for st in states {
+        let mut s = conn.prepare("SELECT id FROM meetings WHERE state=?1 ORDER BY started_at")?;
+        out.extend(s.query_map([st], |r| r.get::<_, String>(0))?.flatten());
+    }
+    Ok(out)
+}
+
+pub fn set_state(conn: &Connection, id: &str, state: &str, now: i64) -> rusqlite::Result<()> {
+    debug_assert!(STATES.contains(&state));
+    conn.execute(
+        "UPDATE meetings SET state=?2, error=NULL, failed_step=NULL, progress=NULL, updated_at=?3 WHERE id=?1",
+        params![id, state, now],
+    )?;
+    Ok(())
+}
+
+pub fn set_progress(conn: &Connection, id: &str, p: f64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE meetings SET progress=?2 WHERE id=?1",
+        params![id, p.clamp(0.0, 1.0)],
+    )?;
+    Ok(())
+}
+
+/// A step failed: the meeting waits in `failed` until someone retries that step.
+pub fn fail(
+    conn: &Connection,
+    id: &str,
+    step: &str,
+    error: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE meetings SET state='failed', failed_step=?2, error=?3, progress=NULL, updated_at=?4 WHERE id=?1",
+        params![id, step, error, now],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Adopted {
+    /// A new meeting, queued for transcription.
+    New,
+    /// Already known: nothing changed.
+    Known,
+    /// The recorder is still running (no `stopped_at`), or the folder is not a meeting.
+    NotYet,
+    /// A finished folder with no audio in it: recorded as discarded.
+    Empty,
+}
+
+/// Takes a folder the stopgap recorder (D18) finished as a meeting: `meeting.json` with `stopped_at`.
+/// Safe to run again.
+pub fn adopt(conn: &Connection, dir: &Path, now: i64) -> rusqlite::Result<Adopted> {
+    let Ok(text) = std::fs::read_to_string(dir.join("meeting.json")) else {
+        return Ok(Adopted::NotYet);
+    };
+    let Ok(m) = serde_json::from_str::<Value>(&text) else {
+        return Ok(Adopted::NotYet);
+    };
+    let (Some(id), Some(started), Some(stopped)) = (
+        m["id"].as_str(),
+        m["started_at"].as_i64(),
+        m["stopped_at"].as_i64(),
+    ) else {
+        return Ok(Adopted::NotYet);
+    };
+    if get(conn, id)?.is_some() {
+        return Ok(Adopted::Known);
+    }
+    let title = m["name"].as_str().unwrap_or("Meeting");
+    let have_audio = ["me", "them"].iter().any(|t| {
+        std::fs::read_dir(dir.join(t))
+            .map(|mut d| {
+                d.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "wav")))
+            })
+            .unwrap_or(false)
+    });
+    let state = if have_audio { "queued" } else { "discarded" };
+    conn.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, platform, state, audio_dir, updated_at)
+         VALUES(?1, ?2, ?3, ?4, 'recorder', ?5, ?6, ?7)",
+        params![id, title, started, stopped, state, dir.display().to_string(), now],
+    )?;
+    Ok(if have_audio {
+        Adopted::New
+    } else {
+        Adopted::Empty
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Segment {
+    pub id: i64,
+    pub track: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub speaker: Option<String>,
+    pub raw: String,
+    pub clean: Option<String>,
+}
+
+/// Replaces the segments of one track (a retry of transcription starts over).
+pub fn replace_segments(
+    conn: &Connection,
+    id: &str,
+    track: &str,
+    speaker: &str,
+    segs: &[(i64, i64, String)],
+) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM segments WHERE meeting_id=?1 AND track=?2",
+        params![id, track],
+    )?;
+    {
+        let mut ins = tx.prepare(
+            "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES(?1,?2,?3,?4,?5,?6)",
+        )?;
+        for (a, b, text) in segs {
+            ins.execute(params![id, track, a, b, speaker, text])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Adds segments to a track without touching the ones already there (one window at a time).
+pub fn add_segments(
+    conn: &Connection,
+    id: &str,
+    track: &str,
+    speaker: &str,
+    segs: &[(i64, i64, String)],
+) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut ins = tx.prepare(
+            "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES(?1,?2,?3,?4,?5,?6)",
+        )?;
+        for (a, b, text) in segs {
+            ins.execute(params![id, track, a, b, speaker, text])?;
+        }
+    }
+    tx.commit()
+}
+
+/// Whether the track already has speech starting inside `[from_ms, to_ms)` (a window done before a restart).
+pub fn has_segments_between(
+    conn: &Connection,
+    id: &str,
+    track: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM segments WHERE meeting_id=?1 AND track=?2 AND start_ms>=?3 AND start_ms<?4)",
+        params![id, track, from_ms, to_ms],
+        |r| r.get(0),
+    )
+}
+
+pub fn delete_segments(conn: &Connection, ids: &[i64]) -> rusqlite::Result<()> {
+    for id in ids {
+        conn.execute("DELETE FROM segments WHERE id=?1", [id])?;
+    }
+    Ok(())
+}
+
+pub fn clear_segments(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM segments WHERE meeting_id=?1", [id])?;
+    Ok(())
+}
+
+/// Both tracks in time order.
+pub fn segments(conn: &Connection, id: &str) -> rusqlite::Result<Vec<Segment>> {
+    let mut s = conn.prepare(
+        "SELECT id, track, start_ms, end_ms, speaker, raw, clean FROM segments
+         WHERE meeting_id=?1 ORDER BY start_ms, id",
+    )?;
+    let rows = s
+        .query_map([id], |r| {
+            Ok(Segment {
+                id: r.get(0)?,
+                track: r.get(1)?,
+                start_ms: r.get(2)?,
+                end_ms: r.get(3)?,
+                speaker: r.get(4)?,
+                raw: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                clean: r.get(6)?,
+            })
+        })?
+        .collect();
+    rows
+}
+
+pub fn set_clean(conn: &Connection, segment: i64, clean: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE segments SET clean=?2 WHERE id=?1",
+        params![segment, clean],
+    )?;
+    Ok(())
+}
+
+pub fn clear_clean(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE segments SET clean=NULL WHERE meeting_id=?1", [id])?;
+    Ok(())
+}
+
+pub fn set_language(conn: &Connection, id: &str, language: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE meetings SET language=?2 WHERE id=?1",
+        params![id, language],
+    )?;
+    Ok(())
+}
+
+/// Stores the summary and what was written from it, and marks the meeting done.
+pub fn finish(
+    conn: &Connection,
+    id: &str,
+    title: &str,
+    notes: &Value,
+    attendees: &[String],
+    note_path: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE meetings SET title=?2, notes=?3, attendees=?4, note_path=COALESCE(?5, note_path), state='done',
+           error=NULL, failed_step=NULL, progress=NULL, updated_at=?6 WHERE id=?1",
+        params![
+            id,
+            title,
+            notes.to_string(),
+            serde_json::to_string(attendees).unwrap_or_else(|_| "[]".into()),
+            note_path,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn mark_audio_deleted(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE meetings SET audio_deleted_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    Ok(())
+}
+
+/// Removes the meeting and what hangs off it (segments cascade). Todos made from it stay.
+pub fn forget(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.execute(
+        "DELETE FROM chunks WHERE entity_type='meeting' AND entity_id=?1",
+        [id],
+    )?;
+    Ok(conn.execute("DELETE FROM meetings WHERE id=?1", [id])? > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut c).unwrap();
+        c
+    }
+
+    fn folder(name: &str, stopped: bool, wav: bool) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("almanac-meet-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("them")).unwrap();
+        std::fs::create_dir_all(d.join("me")).unwrap();
+        if wav {
+            std::fs::write(d.join("them/20261119-151020.wav"), b"x").unwrap();
+        }
+        let stop = if stopped {
+            r#","stopped_at":1795086140"#
+        } else {
+            ""
+        };
+        std::fs::write(
+            d.join("meeting.json"),
+            format!(
+                r#"{{"id":"20261119-151020","name":"Call 15:10","started_at":1795081220{stop}}}"#
+            ),
+        )
+        .unwrap();
+        d
+    }
+
+    #[test]
+    fn a_finished_folder_is_adopted_once() {
+        let c = db();
+        let d = folder("adopt", true, true);
+        assert_eq!(adopt(&c, &d, 10).unwrap(), Adopted::New);
+        assert_eq!(adopt(&c, &d, 11).unwrap(), Adopted::Known);
+        let m = get(&c, "20261119-151020").unwrap().unwrap();
+        assert_eq!(
+            (m.state.as_str(), m.title.as_str()),
+            ("queued", "Call 15:10")
+        );
+        assert_eq!(m.ended_at, Some(1795086140));
+    }
+
+    #[test]
+    fn a_running_or_silent_folder_is_not_a_meeting_yet() {
+        let c = db();
+        assert_eq!(
+            adopt(&c, &folder("run", false, true), 1).unwrap(),
+            Adopted::NotYet
+        );
+        assert_eq!(
+            adopt(&c, &folder("empty", true, false), 1).unwrap(),
+            Adopted::Empty
+        );
+        assert!(list(&c, 10).unwrap().is_empty(), "discarded is not listed");
+        assert_eq!(
+            adopt(&c, Path::new("/nonexistent"), 1).unwrap(),
+            Adopted::NotYet
+        );
+    }
+
+    #[test]
+    fn segments_are_replaced_per_track_and_listed_in_time_order() {
+        let c = db();
+        adopt(&c, &folder("seg", true, true), 1).unwrap();
+        let id = "20261119-151020";
+        replace_segments(
+            &c,
+            id,
+            "them",
+            "Them",
+            &[(5000, 7000, "b".into()), (0, 2000, "a".into())],
+        )
+        .unwrap();
+        replace_segments(&c, id, "me", "me", &[(3000, 4000, "m".into())]).unwrap();
+        replace_segments(&c, id, "them", "Them", &[(0, 2000, "a2".into())]).unwrap();
+        let s = segments(&c, id).unwrap();
+        let raw: Vec<&str> = s.iter().map(|s| s.raw.as_str()).collect();
+        assert_eq!(raw, ["a2", "m"]);
+        set_clean(&c, s[0].id, "A two").unwrap();
+        assert_eq!(segments(&c, id).unwrap()[0].clean.as_deref(), Some("A two"));
+    }
+
+    #[test]
+    fn failure_is_remembered_and_cleared_by_the_next_state() {
+        let c = db();
+        adopt(&c, &folder("fail", true, true), 1).unwrap();
+        let id = "20261119-151020";
+        fail(&c, id, "transcribing", "model missing", 5).unwrap();
+        let m = get(&c, id).unwrap().unwrap();
+        assert_eq!(
+            (m.state.as_str(), m.failed_step.as_deref()),
+            ("failed", Some("transcribing"))
+        );
+        set_state(&c, id, "queued", 6).unwrap();
+        let m = get(&c, id).unwrap().unwrap();
+        assert!(m.error.is_none() && m.failed_step.is_none());
+        finish(
+            &c,
+            id,
+            "Weekly sync",
+            &serde_json::json!({"summary":["x"]}),
+            &["Ronan".into()],
+            Some("a/b.md"),
+            9,
+        )
+        .unwrap();
+        let m = get(&c, id).unwrap().unwrap();
+        assert_eq!(
+            (m.state.as_str(), m.title.as_str()),
+            ("done", "Weekly sync")
+        );
+        assert_eq!(m.attendees, ["Ronan"]);
+        assert_eq!(m.notes.unwrap()["summary"][0], "x");
+        assert!(forget(&c, id).unwrap());
+        assert!(get(&c, id).unwrap().is_none());
+    }
+}

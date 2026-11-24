@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 almanac-core = { workspace = true }
 almanac-collect = { workspace = true }
+almanac-audio = { workspace = true }
 almanac-vault = { workspace = true }
 almanac-trowel = { workspace = true }
 chrono = { workspace = true }
@@ -22,6 +23,7 @@ wayland-client = { workspace = true }
 wayland-protocols = { workspace = true }
 
 [dev-dependencies]
+hound = { workspace = true }
 chrono-tz = { workspace = true }
 rusqlite = { workspace = true }
 serde_json = { workspace = true }

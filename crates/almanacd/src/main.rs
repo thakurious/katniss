@@ -7,6 +7,7 @@ mod dayclose;
 mod embedding;
 mod idle;
 mod indexing;
+mod meetings;
 mod ops;
 mod runner;
 mod server;

@@ -32,6 +32,9 @@ pub fn registration() -> Value {
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
+            {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls: notes, transcripts and todos",
+             "keywords": ["calls", "recordings", "transcripts", "notes", "almanac"],
+             "opens_view": "meetings", "icon": "audio"},
             {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
              "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
@@ -57,6 +60,11 @@ pub fn registration() -> Value {
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
                        {"id": "session", "label": "Sessions"}, {"id": "pr", "label": "PRs"}],
              "empty": {"title": "Nothing yet", "subtitle": "Work appears here as Almanac learns about it"}},
+            {"id": "meetings", "title": "Meetings", "placeholder": "Filter by title or person",
+             "layout": "list-preview", "default_chip": "all",
+             "chips": [{"id": "all", "label": "All"}, {"id": "processing", "label": "In progress"},
+                       {"id": "failed", "label": "Stopped"}],
+             "empty": {"title": "No meetings yet", "subtitle": "Record a call from the bar; its notes and todos appear here"}},
             {"id": "inbox", "title": "Inbox", "placeholder": "Filter", "layout": "list-preview", "default_chip": "open",
              "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Resolved"}],
              "empty": {"title": "Nothing needs you", "subtitle": "Almanac asks here when it isn't sure"}}
@@ -684,6 +692,7 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
+            "meetings" => self.meetings_view_rows(&text, &chip),
             _ => return,
         };
         // A newer keystroke replaced this one while the daemon answered.
@@ -771,6 +780,21 @@ impl Ext {
             } else {
                 json!({"type": "markdown", "markdown": format!(
                     "## {q}\n\nPress **↵** to ask. The question and the matching work notes go to Claude, on your subscription.\n\n**Shift+↵** asks as a follow-up to the last answer.")})
+            }
+        } else if let Some(id) = row_id.strip_prefix("mt|") {
+            match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => crate::trowel_meetings::meeting_preview(
+                    &v["meeting"],
+                    &v["markdown"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(60_000)
+                        .collect::<String>(),
+                ),
+                Err(e) => {
+                    json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
+                }
             }
         } else if row_id == "new" {
             self.todo_form_preview(None)
@@ -936,6 +960,8 @@ impl Ext {
                 me.history_action(id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if let Some(id) = row_id.strip_prefix("mt|") {
+                me.meeting_action(id, &action, view);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
             } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -997,6 +1023,95 @@ impl Ext {
                 _ => self.toast("Nothing to copy"),
             },
             _ => {}
+        }
+    }
+
+    fn meetings_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("meeting_list", json!({"limit": 200}))?;
+        let today = v["today"].as_str().unwrap_or("").to_string();
+        let all: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
+        let needle = text.trim().to_lowercase();
+        let rows: Vec<Value> = all
+            .iter()
+            .filter(|m| crate::trowel_meetings::in_chip(m, chip))
+            .filter(|m| {
+                needle.is_empty()
+                    || m["title"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&needle)
+                    || m["attendees"].to_string().to_lowercase().contains(&needle)
+            })
+            .map(|m| crate::trowel_meetings::meeting_row(m, &today))
+            .collect();
+        let n = rows.len();
+        Ok((
+            rows,
+            format!("{n} meeting{}", if n == 1 { "" } else { "s" }),
+            Some(crate::trowel_meetings::counts(&all)),
+        ))
+    }
+
+    fn meeting_action(&self, id: &str, action: &str, view: Option<u64>) {
+        let op = |a: &str| self.dcall("meeting_do", json!({"meeting": id, "action": a}));
+        match action {
+            "open" => match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => match v["meeting"]["note"].as_str() {
+                    Some(n) => self.open_note(n),
+                    None => {
+                        self.toast("The note isn't in Obsidian yet: it appears within two minutes")
+                    }
+                },
+                Err(e) => self.toast(&format!("Can't open it: {e}")),
+            },
+            "copy" => match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => {
+                    let md = v["markdown"].as_str().unwrap_or("");
+                    let summary = md.split("\n## Transcript").next().unwrap_or(md).trim();
+                    if self.copy(summary) {
+                        self.toast("Summary copied");
+                    } else {
+                        self.toast("Can't copy: wl-copy isn't available");
+                    }
+                }
+                Err(e) => self.toast(&format!("Can't read it: {e}")),
+            },
+            "retry" | "retry-now" => match op(&action.replace('-', "_")) {
+                Ok(v) => self.toast(&format!(
+                    "Trying {} again",
+                    v["queued"].as_str().unwrap_or("it")
+                )),
+                Err(e) => self.toast(&format!("Can't retry: {e}")),
+            },
+            "resummarize" => match op("resummarize") {
+                Ok(_) => self.toast("Writing the notes again"),
+                Err(e) => self.toast(&format!("Can't do that: {e}")),
+            },
+            "delete-audio" => match op("delete_audio") {
+                Ok(v) => self.toast(&format!(
+                    "Recording deleted ({:.0} MB freed); the notes and transcript stay",
+                    v["freed_bytes"].as_f64().unwrap_or(0.0) / 1e6
+                )),
+                Err(e) => self.toast(&format!("Can't delete it: {e}")),
+            },
+            "forget" => match op("forget") {
+                Ok(_) => self.toast("Meeting forgotten"),
+                Err(e) => self.toast(&format!("Can't forget it: {e}")),
+            },
+            _ => return,
+        }
+        if let Some(session) = view {
+            let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(v) = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+            {
+                v.gen = gen;
+            }
+            self.push_view(session, gen, false);
         }
     }
 
@@ -1916,6 +2031,7 @@ mod tests {
                 "ask",
                 "todos",
                 "memory",
+                "meetings",
                 "inbox",
                 "close-day",
                 "copy-standup"

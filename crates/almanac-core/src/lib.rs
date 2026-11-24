@@ -5,6 +5,7 @@ pub mod dates;
 pub mod day;
 pub mod db;
 pub mod jobs;
+pub mod meetings;
 pub mod paths;
 pub mod project;
 pub mod proto;

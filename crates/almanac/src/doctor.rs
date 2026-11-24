@@ -484,17 +484,26 @@ fn trowel() -> Check {
 fn whisper(paths: &Paths, config: &Config) -> Check {
     let model = paths.expand(&config.meetings.model);
     let vad = paths.expand(&config.meetings.vad_model);
-    match (model.is_file(), vad.is_file()) {
-        (true, true) => check(
+    let bin = paths.expand(&config.meetings.whisper_bin);
+    match (bin.is_file(), model.is_file(), vad.is_file()) {
+        (true, true, true) => check(
             "whisper",
             Status::Ok,
-            format!("{} and VAD present", shown(&model)),
+            format!("{} with {} and VAD", shown(&bin), shown(&model)),
+        ),
+        (false, _, _) => check(
+            "whisper",
+            Status::Warn,
+            format!(
+                "{} is missing; meetings can't be transcribed (see docs/DECISIONS.md D20)",
+                shown(&bin)
+            ),
         ),
         _ => check(
             "whisper",
             Status::Warn,
             format!(
-                "{} or its VAD model is missing; transcription (A6) needs them",
+                "{} or its VAD model is missing; transcription needs them",
                 shown(&model)
             ),
         ),

@@ -7,6 +7,7 @@ pub mod client;
 pub mod features;
 pub mod group;
 pub mod litellm;
+pub mod meeting;
 pub mod schema;
 pub mod summarize;
 pub mod usage;

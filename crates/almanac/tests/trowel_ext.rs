@@ -501,6 +501,69 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .ok()
     });
 
+    // 5b. The Meetings view: a finished meeting with its notes, and one that stopped at transcribing.
+    let t = now();
+    c.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, notes, attendees, language)
+         VALUES('done1', 'Weekly sync', ?1, ?2, 'done', ?3, '[\"Ronan\"]', 'en')",
+        rusqlite::params![
+            t - 3000,
+            t - 600,
+            json!({"summary": ["We settled the release date."], "decisions": [{"text": "Ship on Friday", "at": "00:10"}],
+                   "action_items": [], "open_questions": [], "topics": [], "features_mentioned": [], "people": [], "language_mix": "en"})
+            .to_string()
+        ],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('done1','them',1000,3000,'Them','we ship on friday')",
+        [],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, failed_step, error, audio_dir)
+         VALUES('bad1', 'Call 10:00', ?1, ?2, 'failed', 'transcribing', 'whisper exited', '/nonexistent')",
+        rusqlite::params![t - 9000, t - 8000],
+    )
+    .unwrap();
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 10, "view_id": "meetings", "params": {}}),
+    );
+    let mv = wait_for("meetings view", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 10)
+    });
+    let ids: Vec<&str> = mv["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["mt|done1", "mt|bad1"], "{mv}");
+    assert_eq!(mv["rows"][0]["group"], "Today");
+    assert_eq!(
+        mv["rows"][1]["accessories"][0]["text"],
+        "Stopped at transcribing"
+    );
+    assert_eq!(mv["counts"]["failed"], 1);
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 50, "row_id": "mt|done1", "view_session": 10}));
+    let mp = wait_for("a meeting preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 50)
+    });
+    let md = mp["preview"]["markdown"].as_str().unwrap();
+    assert!(
+        md.contains("We settled the release date.")
+            && md.contains("[00:01] **Them:** we ship on friday"),
+        "{md}"
+    );
+    assert_eq!(mp["preview"]["title"], "Weekly sync");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mt|bad1", "action_id": "retry", "view_session": 10}));
+    wait_for("the retry to be queued", 10, || {
+        c.query_row("SELECT 1 FROM jobs WHERE key='transcribe:bad1'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+    });
+
     // 6. Trowel goes away: the extension leaves (Trowel restarts managed ones).
     trowel.drop_clients();
     let end = Instant::now() + Duration::from_secs(5);

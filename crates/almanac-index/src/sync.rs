@@ -40,6 +40,7 @@ pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
         .chain(commits(&tx)?)
         .chain(prs(&tx)?)
         .chain(todos(&tx)?)
+        .chain(meetings(&tx)?)
     {
         live.push((e.kind, e.id.clone()));
         apply(&tx, &e, &mut stats)?;
@@ -258,6 +259,79 @@ fn todos(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// A finished meeting: its notes first (so a summary chunk is what a question about the meeting finds),
+/// then what was said, in the cleaned words.
+fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
+    let mut s = conn.prepare(
+        "SELECT id, COALESCE(title,'Meeting'), COALESCE(started_at,0), notes, attendees
+         FROM meetings WHERE state='done' AND notes IS NOT NULL",
+    )?;
+    let rows: Vec<(String, String, i64, String, Option<String>)> = s
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut lines = conn.prepare(
+        "SELECT start_ms, COALESCE(speaker, track), COALESCE(NULLIF(clean,''), raw) FROM segments
+         WHERE meeting_id=?1 ORDER BY start_ms, id",
+    )?;
+    let mut out = Vec::new();
+    for (id, title, ts, notes, attendees) in rows {
+        let n: Value = serde_json::from_str(&notes).unwrap_or(Value::Null);
+        let strs = |k: &str| -> Vec<String> {
+            n[k].as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        };
+        let mut t = format!("Meeting: {title}\n");
+        if let Some(a) = attendees.and_then(|a| serde_json::from_str::<Vec<String>>(&a).ok()) {
+            if !a.is_empty() {
+                t.push_str(&format!("With {}\n", a.join(", ")));
+            }
+        }
+        for line in strs("summary") {
+            t.push_str(&format!("{line}\n"));
+        }
+        for d in n["decisions"].as_array().into_iter().flatten() {
+            if let Some(x) = d["text"].as_str() {
+                t.push_str(&format!("Decision: {x}\n"));
+            }
+        }
+        for a in n["action_items"].as_array().into_iter().flatten() {
+            if let Some(x) = a["text"].as_str() {
+                t.push_str(&format!(
+                    "Action ({}): {x}\n",
+                    a["owner"].as_str().unwrap_or("unknown")
+                ));
+            }
+        }
+        for q in strs("open_questions") {
+            t.push_str(&format!("Open question: {q}\n"));
+        }
+        t.push('\n');
+        let said: Vec<(i64, String, String)> = lines
+            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        for (ms, who, text) in said {
+            t.push_str(&format!(
+                "[{}] {who}: {text}\n",
+                almanac_core::meetings::mmss(ms)
+            ));
+        }
+        out.push(Entity {
+            kind: "meeting",
+            id,
+            project_id: None,
+            ts,
+            title,
+            text: t,
+        });
+    }
+    Ok(out)
 }
 
 fn commits(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {

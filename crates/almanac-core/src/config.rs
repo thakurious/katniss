@@ -227,6 +227,8 @@ pub struct Meetings {
     /// Speech model (D13).
     pub model: String,
     pub vad_model: String,
+    /// whisper.cpp's `whisper-cli` (D13); its shared libraries sit beside it.
+    pub whisper_bin: String,
 }
 
 impl Default for Meetings {
@@ -239,6 +241,7 @@ impl Default for Meetings {
             output_script: "roman".into(),
             model: "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin".into(),
             vad_model: "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin".into(),
+            whisper_bin: "~/.local/share/almanac/whisper/whisper-cli".into(),
         }
     }
 }

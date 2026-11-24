@@ -72,6 +72,27 @@ The human asked for a bar button to record today's calls for analysis. `scripts/
 `ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
 capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-day retention is not enforced yet).
 
+## D20. A6 is built in two steps; what the first step changes (agent, 2026-11-24, for the human to review)
+**Step 1 (branch `a6-meetings`) is the processing pipeline**, working on the folders the stopgap recorder (D18) leaves: the
+daemon adopts a finished folder as a meeting, transcribes both tracks with whisper.cpp (D13), writes notes, todos, a vault note
+and search chunks, and Trowel's Meetings view shows and drives all of it. **Step 2 (not started) is capture inside the daemon**
+(A6.3), the bar widget talking to it (A6.2), the Island mirror, "Mark moment", auto-stop and the calendar (A6.10): they need a real
+call on a headset to verify (D12), and the recorder script keeps working meanwhile.
+Deviations from the A6 text, each easy to reverse:
+- **No cleanup pass for English** (A6.6): when whisper says the meeting is English, the Haiku clean-up is skipped (it would only
+  fix glossary spellings) and the glossary goes to the Sonnet notes call instead. Hindi and Hinglish meetings are cleaned (at most
+  30 Haiku calls a meeting; an answer whose ids don't match is asked once more, then the spoken words are kept).
+- **Audio is never deleted by Almanac on its own.** `meetings.keep_audio_days` is read but not enforced, because deleting the
+  user's recordings is the user's call; "Delete the recording, keep the notes" in Trowel does it per meeting.
+- **No speaker names yet** (P-D14 not decided): `me` is "Me", `them` is "Them".
+- **whisper.cpp lives in `~/.local/share/almanac/whisper/`** (built from `cb4da34` with Vulkan; the build tree is
+  `~/.cache/almanac-build/whisper.cpp`); its path is `meetings.whisper_bin`. The daemon sets `LD_LIBRARY_PATH` to that folder
+  when it starts the child.
+- **Transcription waits for AC or a battery of at least 50 %** (§1.4); "Transcribe now" in Trowel (or `almanac meeting retry
+  --now`) skips that for one meeting.
+- A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
+  the reason, instead of producing empty notes.
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
