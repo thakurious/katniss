@@ -2,13 +2,15 @@ import QtQuick
 import QtQuick.Controls
 import "ExtModel.js" as ExtModel
 
-// An extension's form preview (EXTENSIONS.md): text, multiline, date and choice fields.
+// An extension's form preview (EXTENSIONS.md): text, multiline, date, choice and tags fields.
 //   ↵ saves from any single-line field (Ctrl+↵ from the notes box, where ↵ is a new line),
 //   Tab moves between fields, Esc gives the keys back to the list without discarding the draft.
 // A date field takes `fri`, `tomorrow`, `+3d`, `next week`, `12 dec` or `2026-11-21`, shows the day it
 // means, and opens a calendar on ↓ (arrows move the day, PgUp/PgDn the month, ↵ picks, t/m/w/x are
 // today / tomorrow / next week / no date). A choice with more than eight options is searchable: type
-// to filter, ↑↓ to choose, ↵ to take it.
+// to filter, ↑↓ to choose, ↵ to take it. A tags field is a list of names: type to search the saved ones
+// (↑↓, ↵ takes one, a name that isn't saved is offered as "Add …"), `,` adds what was typed, ⌫ on an empty
+// box takes the last name off, and ↵ on an empty box saves the form.
 FocusScope {
   id: root
   // {fields: [{id, label, kind, value?, options?, required?}], submit: {id, label}}
@@ -40,6 +42,11 @@ FocusScope {
     var e = root.entered
     e[id] = value
     root.entered = Object.assign({}, e)
+  }
+
+  // The names a tags field holds now.
+  function tagsValue(field) {
+    return ExtModel.tagsOf(field, root.entered)
   }
 
   function valueOf(field) {
@@ -153,8 +160,11 @@ FocusScope {
           readonly property var options: modelData.options || []
           readonly property bool searchable: kind === "choice" && options.length > 8
           readonly property string value: root.valueOf(modelData)
+          readonly property var tags: kind === "tags" ? root.tagsValue(modelData) : []
           function focusInput() {
-            if (kind === "multiline")
+            if (kind === "tags")
+              tagInput.forceActiveFocus()
+            else if (kind === "multiline")
               area.forceActiveFocus()
             else if (kind === "choice" && !searchable)
               choiceRow.forceActiveFocus()
@@ -167,6 +177,170 @@ FocusScope {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.captionSize
             font.weight: Font.Medium
+          }
+
+          // A list of names: chosen ones as capsules, then the box that searches the saved ones.
+          Rectangle {
+            id: tagBox
+            visible: cell.kind === "tags"
+            width: parent.width
+            height: tagFlow.implicitHeight + 12
+            radius: Theme.radiusM + 1
+            color: Theme.keycapFill
+            border.width: tagInput.activeFocus ? 2 : Theme.hairlineWidth()
+            border.color: tagInput.activeFocus ? Theme.accent : Theme.hairline
+            MouseArea {
+              anchors.fill: parent
+              onClicked: tagInput.forceActiveFocus()
+            }
+            Flow {
+              id: tagFlow
+              x: 8
+              y: 6
+              width: parent.width - 16
+              spacing: 6
+              Repeater {
+                model: cell.tags
+                delegate: Rectangle {
+                  id: tagChip
+                  required property string modelData
+                  height: 24
+                  width: chipLabel.implicitWidth + 32
+                  radius: 12
+                  color: Theme.selectedFill
+                  Text {
+                    id: chipLabel
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: tagChip.modelData
+                    color: Theme.foreground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.captionSize
+                    font.weight: Font.Medium
+                  }
+                  Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 9
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "×"
+                    color: chipX.containsMouse ? Theme.urgentText : Theme.secondary
+                    font.pixelSize: Theme.rowTitleSize
+                    MouseArea {
+                      id: chipX
+                      anchors.fill: parent
+                      anchors.margins: -5
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        root.set(cell.modelData.id, ExtModel.removeTag(cell.tags, tagChip.modelData))
+                        tagInput.forceActiveFocus()
+                      }
+                    }
+                  }
+                }
+              }
+              TextField {
+                id: tagInput
+                width: 170
+                height: 24
+                leftPadding: 2
+                topPadding: 0
+                bottomPadding: 0
+                placeholderText: cell.tags.length ? "Add another name" : "Type a name to search or add"
+                color: Theme.foreground
+                placeholderTextColor: Theme.secondary
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.rowTitleSize
+                background: null
+                property int at: 0
+                readonly property var shown: ExtModel.tagSuggestions(cell.options, tagInput.text, cell.tags, 6)
+                function take(item) {
+                  root.set(cell.modelData.id, ExtModel.addTag(cell.tags, item.name))
+                  tagInput.text = ""
+                  tagInput.at = 0
+                }
+                onTextEdited: tagInput.at = 0
+                Keys.onPressed: function (event) {
+                  var enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                  if (event.key === Qt.Key_Down) {
+                    tagInput.at = Math.min(tagInput.at + 1, tagInput.shown.length - 1)
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Up) {
+                    tagInput.at = Math.max(tagInput.at - 1, 0)
+                    event.accepted = true
+                  } else if (enter && tagInput.text.trim().length && tagInput.shown.length) {
+                    tagInput.take(tagInput.shown[Math.min(tagInput.at, tagInput.shown.length - 1)])
+                    event.accepted = true
+                  } else if (event.text === ",") {
+                    if (tagInput.text.trim().length)
+                      root.set(cell.modelData.id, ExtModel.addTag(cell.tags, tagInput.text))
+                    tagInput.text = ""
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Backspace && tagInput.text.length === 0 && cell.tags.length) {
+                    root.set(cell.modelData.id, cell.tags.slice(0, cell.tags.length - 1))
+                    event.accepted = true
+                  } else {
+                    // ↵ on an empty box saves; Esc gives the keys back.
+                    root.keys(event, false)
+                  }
+                }
+              }
+            }
+          }
+
+          // The saved names that match what is typed.
+          Column {
+            id: tagList
+            visible: cell.kind === "tags" && tagInput.activeFocus && tagInput.shown.length > 0
+            width: parent.width
+            spacing: 2
+            Repeater {
+              model: tagInput.shown
+              delegate: Rectangle {
+                id: tagRow
+                required property var modelData
+                required property int index
+                width: tagList.width
+                height: 28
+                radius: 7
+                color: index === tagInput.at ? Theme.selectedFill : (tagMouse.containsMouse ? Theme.hoverFill : "transparent")
+                Text {
+                  anchors.left: parent.left
+                  anchors.leftMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: tagRow.modelData.label
+                  color: tagRow.modelData.isNew ? Theme.accentText : Theme.foreground
+                  font.family: Theme.fontFamily
+                  font.pixelSize: Theme.rowTitleSize
+                }
+                Text {
+                  visible: index === tagInput.at
+                  anchors.right: parent.right
+                  anchors.rightMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "↵"
+                  color: Theme.secondary
+                  font.family: Theme.fontFamily
+                  font.pixelSize: Theme.captionSize
+                }
+                MouseArea {
+                  id: tagMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  onClicked: {
+                    tagInput.take(tagRow.modelData)
+                    tagInput.forceActiveFocus()
+                  }
+                }
+              }
+            }
+          }
+          Text {
+            visible: cell.kind === "tags" && !tagInput.activeFocus
+            text: cell.options.length ? cell.options.length + " saved · type to search, new names are saved for next time" : "New names are saved for next time"
+            color: Theme.secondary
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.groupSize
           }
 
           // Text, date and the searchable choice share one line edit.

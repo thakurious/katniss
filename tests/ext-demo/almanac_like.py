@@ -55,6 +55,16 @@ def row(t):
     return r
 
 
+PEOPLE = ["Sasha Kane", "Mara Jensen", "Ronan Meyer", "Owen Sanders", "Paula", "Simon"]
+
+
+def push_meetings(session):
+    send({"op": "ext_view_rows", "view_session": session, "status": "Review · 1 task for you", "rows": [
+        {"id": "mr|m1", "title": "Who was there, and a note", "subtitle": "Type the names yourself: Almanac doesn't guess them", "icon": "user",
+         "group": "Review · Weekly sync", "accessories": [{"text": "Names needed", "tone": "accent"}],
+         "actions": [{"id": "form", "label": "Add names and a note", "keys": "enter"}]}]})
+
+
 def push(session):
     rows = [{"id": "new", "title": "New todo", "subtitle": "Fill the form on the right, or type + and the todo here", "icon": "pin", "group": "",
              "actions": [{"id": "form", "label": "New todo", "keys": "enter"}]}] + [row(t) for t in TODOS]
@@ -63,6 +73,14 @@ def push(session):
 
 
 def preview(rid, row_id):
+    if row_id == "mr|m1":
+        p = {"type": "form", "fields": [
+            {"id": "attendees", "label": "Who was there", "kind": "tags", "value": ["Mara Jensen"], "options": PEOPLE},
+            {"id": "description", "label": "A note about this meeting (searchable)", "kind": "multiline", "value": "Release planning for Ledger"},
+            {"id": "title", "label": "Title", "kind": "text", "value": "Weekly sync"}],
+            "submit": {"id": "save-details", "label": "Save", "keys": "enter"}}
+        send({"op": "ext_preview", "request_id": rid, "preview": p})
+        return
     if row_id == "new" or row_id == "edit":
         p = {"type": "form", "fields": [
             {"id": "text", "label": "Todo", "kind": "text", "required": True, "value": "Review PR 1479 blockers" if row_id == "edit" else ""},
@@ -84,16 +102,21 @@ def preview(rid, row_id):
 
 send({"op": "hello", "protocol": 4, "client": "extension", "pid": os.getpid()})
 send({"op": "ext_register", "ext": "almanac", "name": "Almanac", "version": "0.1", "icon": "timer",
-      "commands": [{"id": "todos", "name": "Todos", "subtitle": "Your task list", "keywords": ["tasks"], "opens_view": "todos", "icon": "clipboard"}],
+      "commands": [{"id": "todos", "name": "Todos", "subtitle": "Your task list", "keywords": ["tasks"], "opens_view": "todos", "icon": "clipboard"},
+                   {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls", "keywords": ["calls"], "opens_view": "meetings", "icon": "audio"}],
       "views": [{"id": "todos", "title": "Todos", "placeholder": "Filter, or type + and a todo", "layout": "list-preview", "default_chip": "open",
                  "chips": [{"id": "open", "label": "Open"}, {"id": "waiting", "label": "Waiting"}, {"id": "done", "label": "Done"}, {"id": "suggested", "label": "Suggested"}],
-                 "empty": {"title": "Nothing to do", "subtitle": "Type + and a todo to add one"}}]})
+                 "empty": {"title": "Nothing to do", "subtitle": "Type + and a todo to add one"}},
+                {"id": "meetings", "title": "Meetings", "placeholder": "Filter", "layout": "list-preview"}]})
 for line in rfile:
     msg = json.loads(line)
     ev = msg.get("event")
     if ev == "ext_view_open":
         sessions[msg["view_session"]] = True
-        push(msg["view_session"])
+        if msg.get("view_id") == "meetings":
+            push_meetings(msg["view_session"])
+        else:
+            push(msg["view_session"])
     elif ev == "ext_view_query":
         push(msg["view_session"])
     elif ev == "ext_preview_request":

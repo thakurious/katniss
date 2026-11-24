@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -167,6 +167,37 @@ test("a searchable choice filters by label or id, shows the current first, and n
   assert.equal(X.filterOptions(opts, "", undefined, 2).length, 2);
   assert.equal(X.optionLabel(opts, "2"), "acme-platform");
   assert.equal(X.optionLabel(opts, "9"), "9");
+});
+
+test("tags: values are trimmed names once each, required needs one", () => {
+  const f = { id: "who", kind: "tags", value: ["Sasha", " sasha ", "Mara", ""] };
+  assert.deepEqual(plain(X.tagsOf(f, {})), ["Sasha", "Mara"]);
+  assert.deepEqual(plain(X.tagsOf(f, { who: ["Ronan"] })), ["Ronan"]);
+  assert.deepEqual(plain(X.tagsOf({ id: "who", kind: "tags" }, {})), []);
+  const r = plain(X.formValues([f, { id: "t", kind: "text", value: "x" }], { who: ["A", "a", "B"] }, new Date()));
+  assert.deepEqual(r.values.who, ["A", "B"]);
+  assert.equal(r.missing, "");
+  assert.equal(plain(X.formValues([{ id: "who", kind: "tags", required: true }], {}, new Date())).missing, "who");
+  assert.deepEqual(plain(X.addTag(["A"], " b ")), ["A", "b"]);
+  assert.deepEqual(plain(X.addTag(["A"], "a")), ["A"]);
+  assert.deepEqual(plain(X.addTag(["A"], "  ")), ["A"]);
+  assert.deepEqual(plain(X.removeTag(["A", "B"], "a")), ["B"]);
+});
+
+test("tags: suggestions rank prefix, word start, inside; offer Add for a new name; skip chosen names", () => {
+  const saved = ["Sasha Kane", "Mara", "Ronan", "Owen Sanders", "Rosasha"];
+  const names = (typed, sel = []) => plain(X.tagSuggestions(saved, typed, sel, 6)).map((s) => s.name);
+  assert.deepEqual(names(""), saved, "an empty box lists the saved names in the extension's order");
+  assert.deepEqual(names("sasha"), ["Sasha Kane", "Rosasha", "sasha"], "prefix, then inside, then Add");
+  assert.deepEqual(names("khan"), ["Sasha Kane", "khan"]);
+  assert.deepEqual(names("me"), ["Mara", "me"]);
+  assert.deepEqual(names("Mara"), ["Mara"], "an exact saved name offers no Add");
+  assert.deepEqual(names("", ["mara", "Ronan"]), ["Sasha Kane", "Owen Sanders", "Rosasha"]);
+  assert.deepEqual(names("Mara", ["Mara"]), [], "already chosen: nothing to add twice");
+  const n = plain(X.tagSuggestions(saved, "Zed", [], 6));
+  assert.deepEqual(n, [{ name: "Zed", label: "Add \u201cZed\u201d", isNew: true }]);
+  assert.equal(plain(X.tagSuggestions(saved, "", [], 2)).length, 2);
+  assert.deepEqual(plain(X.tagSuggestions([{ id: "1", label: "Sasha" }], "sa", [], 6)).map((s) => s.name), ["Sasha", "sa"]);
 });
 
 console.log(`extmodel: ${n} tests passed`);

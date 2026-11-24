@@ -284,6 +284,13 @@ function formValues(fields, entered, today) {
   for (var i = 0; i < (fields || []).length; i++) {
     var f = fields[i]
     var v = entered[f.id] !== undefined ? entered[f.id] : (f.value !== undefined ? f.value : "")
+    if (f.kind === "tags") {
+      v = tagsOf(f, entered)
+      if (f.required && !v.length && !missing)
+        missing = f.id
+      values[f.id] = v
+      continue
+    }
     if (f.kind === "date" && String(v).length) {
       var p = parseDate(v, today)
       v = p ? p.iso : ""
@@ -388,4 +395,87 @@ function optionLabel(options, id) {
       return String(o.label !== undefined ? o.label : o.id)
   }
   return String(id || "")
+}
+
+// ---- Phase 15: a list of names picked from a saved list or typed new (form field kind "tags"). ----
+
+// The names a tags field holds now: what was entered, else its initial `value`, as trimmed strings once each.
+function tagsOf(field, entered) {
+  var v = entered && entered[field.id] !== undefined ? entered[field.id] : field.value
+  // A list from the panel may be a Qt list wrapper rather than a JS array: anything with a length counts.
+  var src = v && typeof v === "object" && v.length !== undefined ? v : []
+  var out = []
+  for (var i = 0; i < src.length; i++) {
+    var s = String(src[i]).replace(/^\s+|\s+$/g, "")
+    if (s.length && !hasTag(out, s))
+      out.push(s)
+  }
+  return out
+}
+
+function hasTag(list, name) {
+  var q = String(name).toLowerCase()
+  for (var i = 0; i < (list || []).length; i++)
+    if (String(list[i]).toLowerCase() === q)
+      return true
+  return false
+}
+
+// `list` with `name` added (trimmed; a name already there in any case is not added twice).
+function addTag(list, name) {
+  var n = String(name || "").replace(/^\s+|\s+$/g, "")
+  var out = (list || []).slice()
+  if (n.length && !hasTag(out, n))
+    out.push(n)
+  return out
+}
+
+function removeTag(list, name) {
+  var q = String(name).toLowerCase()
+  return (list || []).filter(function (t) {
+    return String(t).toLowerCase() !== q
+  })
+}
+
+// What the box offers for what was typed: the saved names not chosen yet whose text starts with it, then
+// whose words start with it, then that contain it; an empty box offers the first saved names (the extension
+// lists the most used first). When the typed text is not a saved or chosen name, "Add “text”" comes last.
+// Each item: {name, label, isNew}.
+function tagSuggestions(options, typed, selected, limit) {
+  var q = String(typed || "").replace(/^\s+|\s+$/g, "")
+  var ql = q.toLowerCase()
+  var starts = []
+  var words = []
+  var inside = []
+  var exact = false
+  for (var i = 0; i < (options || []).length; i++) {
+    var o = options[i]
+    var name = String(o.label !== undefined ? o.label : (o.id !== undefined ? o.id : o))
+    var nl = name.toLowerCase()
+    if (hasTag(selected, name))
+      continue
+    if (nl === ql)
+      exact = true
+    var item = {
+      name: name,
+      label: name,
+      isNew: false
+    }
+    if (!ql.length || nl.indexOf(ql) === 0)
+      starts.push(item)
+    else if (nl.split(/[\s._-]+/).some(function (w) {
+      return w.indexOf(ql) === 0
+    }))
+      words.push(item)
+    else if (nl.indexOf(ql) >= 0)
+      inside.push(item)
+  }
+  var out = starts.concat(words, inside).slice(0, limit || 6)
+  if (q.length && !exact && !hasTag(selected, q))
+    out.push({
+      name: q,
+      label: "Add \u201c" + q + "\u201d",
+      isNew: true
+    })
+  return out
 }
