@@ -6,7 +6,6 @@
 //! `meetings.auto_detect`: `auto` records by itself, `ask` and `auto-calendar` only say a call looks to be on
 //! (the Island notice), `off` never looks. A recording the person started themselves is never stopped for them.
 
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -84,85 +83,20 @@ pub fn step(
     }
 }
 
-/// The bar script's recorder (`almanac-rec`).
-pub struct Script {
-    pub bin: PathBuf,
-    pub run: PathBuf,
-}
+/// The daemon's own capture (`capture.rs`) as the detector's recorder.
+pub struct Own(pub Arc<Daemon>);
 
-impl Script {
-    pub fn new(home: &Path) -> Self {
-        let run = std::env::var_os("ALMANAC_RUN")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()))
-                    .join("almanac/rec")
-            });
-        let local = home.join(".local/bin/almanac-rec");
-        Self {
-            bin: if local.exists() {
-                local
-            } else {
-                PathBuf::from("almanac-rec")
-            },
-            run,
-        }
-    }
-
-    /// The running recording's folder, as the script tells it: its supervisor is alive.
-    fn current(&self) -> Option<PathBuf> {
-        let pid = std::fs::read_to_string(self.run.join("supervisor.pid")).ok()?;
-        let cmd = std::fs::read(format!("/proc/{}/cmdline", pid.trim())).ok()?;
-        if !String::from_utf8_lossy(&cmd).contains("almanac-rec") {
-            return None;
-        }
-        Some(PathBuf::from(
-            std::fs::read_to_string(self.run.join("current"))
-                .ok()?
-                .trim(),
-        ))
-    }
-
-    /// `(name, started_at)` of the running recording.
-    pub fn info(&self) -> Option<(String, i64)> {
-        let dir = self.current()?;
-        let m: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("meeting.json")).ok()?).ok()?;
-        Some((
-            m["name"].as_str().unwrap_or("Call").to_string(),
-            m["started_at"].as_i64()?,
-        ))
-    }
-
-    fn run_cmd(&self, arg: &str) -> Result<(), String> {
-        let out = Command::new(&self.bin)
-            .arg(arg)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{}: {e}", self.bin.display()))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "almanac-rec {arg}: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .lines()
-                    .last()
-                    .unwrap_or("failed")
-            ))
-        }
-    }
-}
-
-impl Recorder for Script {
+impl Recorder for Own {
     fn recording(&self) -> bool {
-        self.current().is_some()
+        crate::capture::get().recording()
     }
     fn start(&mut self) -> Result<(), String> {
-        self.run_cmd("start")
+        crate::capture::get().start(&self.0, None, true).map(|_| ())
     }
     fn stop(&mut self) -> Result<(), String> {
-        self.run_cmd("stop")
+        crate::capture::get()
+            .stop(&self.0, false, Some("Recording stopped: the call ended"))
+            .map(|_| ())
     }
 }
 
@@ -182,7 +116,7 @@ pub fn spawn(d: Arc<Daemon>) {
     }
     std::thread::spawn(move || {
         let mut det = Detector::default();
-        let mut rec = Script::new(&d.paths.home);
+        let mut rec = Own(d.clone());
         let mut warned = false;
         loop {
             std::thread::sleep(LOOK_EVERY);
@@ -218,16 +152,21 @@ pub fn spawn(d: Arc<Daemon>) {
     });
 }
 
-/// `meeting_live`: what the Island shows (a recording in progress, or a call that looks to be on).
+/// `meeting_live`: what the Island and the widget show: the recording (levels, elapsed), an undo window, a
+/// notice, and the detector's view of a call.
 pub fn live(d: &Daemon) -> Value {
     let l = live_cell()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let rec = Script::new(&d.paths.home).info();
-    json!({"mode": d.config.meetings.auto_detect, "app": l.app, "in_call": l.in_call,
-           "auto_started": l.auto_started, "announced": l.announced, "error": l.error,
-           "recording": rec.as_ref().map(|(name, started)| json!({"name": name, "started_at": started}))})
+    let mut v = crate::capture::get().status();
+    v["mode"] = json!(d.config.meetings.auto_detect);
+    v["app"] = json!(l.app);
+    v["in_call"] = json!(l.in_call);
+    v["auto_started"] = json!(l.auto_started);
+    v["announced"] = json!(l.announced);
+    v["error"] = json!(l.error);
+    v
 }
 
 #[cfg(test)]

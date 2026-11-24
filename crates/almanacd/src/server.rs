@@ -274,6 +274,11 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "meeting_list" => done(id, ops::meeting_list(d, p)),
         "people_list" => done(id, ops::people_list(d, p)),
         "meeting_live" => proto::ok(id, crate::detect::live(d)),
+        "meeting_start" => done(id, ops::meeting_start(d, p)),
+        "meeting_stop" => done(id, ops::meeting_stop(d, p)),
+        "meeting_mark" => done(id, ops::meeting_mark(d, p)),
+        "meeting_resume" => done(id, ops::meeting_resume(d, p)),
+        "subscribe" => subscribe(d, id, p, tx),
         "meeting_get" => done(id, ops::meeting_get(d, p)),
         "meeting_do" => done(id, ops::meeting_do(d, p)),
         "todo_get" => done(id, ops::todo_get(d, p)),
@@ -370,4 +375,48 @@ fn ask_start(
         ask::finish(n);
     });
     Value::Null
+}
+
+/// `subscribe {topics: ["meeting"]}`: replies at once, then sends `{"event":"meeting", ...}` (what `meeting_live`
+/// answers) whenever it changes, at most every 100 ms and at least every second, until the connection closes.
+fn subscribe(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let topics: Vec<&str> = p
+        .get("topics")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !topics.contains(&"meeting") {
+        return proto::err(
+            Some(id),
+            Code::BadRequest,
+            "topics: [\"meeting\"] is the one topic there is",
+        );
+    }
+    let (d, tx) = (d.clone(), tx.clone());
+    tokio::spawn(async move {
+        let mut last = Value::Null;
+        let mut quiet = 0;
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+        loop {
+            tick.tick().await;
+            let mut v = crate::detect::live(&d);
+            v["event"] = json!("meeting");
+            quiet += 1;
+            if v != last || quiet >= 10 {
+                if tx.send(v.clone()).is_err() {
+                    return;
+                }
+                last = v;
+                quiet = 0;
+            } else if tx.is_closed() {
+                return;
+            }
+        }
+    });
+    proto::ok(id, json!({"subscribed": ["meeting"]}))
 }

@@ -260,7 +260,7 @@ impl Daemon {
             "collectors": collectors,
             "events_today": events_today,
             // Filled in by later phases; listed so clients can rely on the keys.
-            "meeting": {"state": "idle", "why": "recording is still the bar script (D18); the daemon transcribes and summarises what it leaves (D20)"},
+            "meeting": crate::capture::get().status(),
         })
     }
 }

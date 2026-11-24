@@ -11,6 +11,21 @@ use crate::client::Client;
 
 #[derive(Subcommand)]
 pub enum MeetingCmd {
+    /// Start recording a call now.
+    Start {
+        /// A title (default "Call HH:MM"; the notes may give it a better one).
+        title: Vec<String>,
+    },
+    /// Stop recording; the meeting goes to transcription.
+    Stop,
+    /// Stop recording and throw the recording away.
+    Discard,
+    /// Mark this moment of the recording as important.
+    Mark,
+    /// Undo a stop for silence (within 5 minutes).
+    Resume,
+    /// What is recording now.
+    Status,
     /// List meetings, newest first, with what step each is in.
     List,
     /// Show one meeting: its notes and transcript.
@@ -52,6 +67,55 @@ fn step(m: &Value) -> String {
 pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &MeetingCmd) -> anyhow::Result<ExitCode> {
     let mut c = Client::connect(&paths.socket())?;
     match cmd {
+        MeetingCmd::Start { title } => {
+            let r = c.call("meeting_start", json!({"title": title.join(" ")}))?;
+            crate::print(cli.json, &r, || {
+                format!("Recording: {}\n", r["title"].as_str().unwrap_or(""))
+            });
+        }
+        MeetingCmd::Stop => {
+            let r = c.call("meeting_stop", json!({}))?;
+            crate::print(cli.json, &r, || {
+                "Stopped: it goes to transcription.\n".to_string()
+            });
+        }
+        MeetingCmd::Discard => {
+            let r = c.call("meeting_stop", json!({"discard": true}))?;
+            crate::print(cli.json, &r, || "Discarded.\n".to_string());
+        }
+        MeetingCmd::Mark => {
+            let r = c.call("meeting_mark", json!({}))?;
+            crate::print(cli.json, &r, || {
+                format!(
+                    "Marked at {} s.\n",
+                    r["marked_ms"].as_i64().unwrap_or(0) / 1000
+                )
+            });
+        }
+        MeetingCmd::Resume => {
+            let r = c.call("meeting_resume", json!({}))?;
+            crate::print(cli.json, &r, || "Recording again.\n".to_string());
+        }
+        MeetingCmd::Status => {
+            let r = c.call("meeting_live", json!({}))?;
+            crate::print(cli.json, &r, || match r["recording"].as_object() {
+                Some(m) => format!(
+                    "Recording \"{}\" for {} s (mic {:.0} %, call {:.0} %){}\n",
+                    m["name"].as_str().unwrap_or(""),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64)
+                        - m["started_at"].as_i64().unwrap_or(0),
+                    m["me"].as_f64().unwrap_or(0.0) * 100.0,
+                    m["them"].as_f64().unwrap_or(0.0) * 100.0,
+                    m["warning"]
+                        .as_str()
+                        .map(|w| format!(" WARNING: {w}"))
+                        .unwrap_or_default()
+                ),
+                None => "Not recording.\n".to_string(),
+            });
+        }
         MeetingCmd::List => {
             let r = c.call("meeting_list", json!({}))?;
             crate::print(cli.json, &r, || {

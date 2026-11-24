@@ -407,6 +407,28 @@ fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeti
            "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
 }
 
+/// `meeting_start {title?}`: begins recording now (the same as the detector does for a call).
+pub fn meeting_start(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let title = str_of(p, "title");
+    tokio::task::block_in_place(|| crate::capture::get().start(d, title, false)).map_err(bad)
+}
+
+/// `meeting_stop {discard?}`: ends the recording and queues it (or throws it away).
+pub fn meeting_stop(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let discard = p.get("discard").and_then(Value::as_bool).unwrap_or(false);
+    tokio::task::block_in_place(|| crate::capture::get().stop(d, discard, None)).map_err(bad)
+}
+
+/// `meeting_mark`: a moment to remember, stored as ms since the start.
+pub fn meeting_mark(_d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    crate::capture::get().mark().map_err(bad)
+}
+
+/// `meeting_resume`: undo a stop for silence, within five minutes.
+pub fn meeting_resume(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    tokio::task::block_in_place(|| crate::capture::get().resume_last(d)).map_err(bad)
+}
+
 /// `meeting_list {limit?}`: newest first.
 pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let limit = p
@@ -562,8 +584,10 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "forget" => {
             let m = almanac_core::meetings::get(&conn, id).map_err(internal)?;
             if let Some(dir) = m.as_ref().and_then(|m| m.audio_dir.clone()) {
-                if m.is_some_and(|m| ["transcribing", "queued"].contains(&m.state.as_str())) {
-                    return Err(bad("it is being transcribed; wait or cancel the job first"));
+                if m.is_some_and(|m| {
+                    ["transcribing", "queued", "recording", "stopping"].contains(&m.state.as_str())
+                }) {
+                    return Err(bad("it is being recorded or transcribed; stop it first"));
                 }
                 let _ = std::fs::remove_dir_all(dir);
             }
