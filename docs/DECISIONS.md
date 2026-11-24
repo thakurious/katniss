@@ -75,7 +75,7 @@ capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-d
 ## D20. A6 is built in two steps; what the first step changes (agent, 2026-11-24, for the human to review)
 **Step 1 (branch `a6-meetings`) is the processing pipeline**, working on the folders the stopgap recorder (D18) leaves: the
 daemon adopts a finished folder as a meeting, transcribes both tracks with whisper.cpp (D13), writes notes, todos, a vault note
-and search chunks, and Trowel's Meetings view shows and drives all of it. **Step 2 (not started) is capture inside the daemon**
+and search chunks, and Trowel's Meetings view shows and drives all of it. **Step 2 (done, D21) is capture inside the daemon**
 (A6.3), the bar widget talking to it (A6.2), the Island mirror, "Mark moment", auto-stop and the calendar (A6.10): they need a real
 call on a headset to verify (D12), and the recorder script keeps working meanwhile.
 Deviations from the A6 text, each easy to reverse:
@@ -115,6 +115,30 @@ Deviations from the A6 text, each easy to reverse:
   open an extension view).
 - A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
   the reason, instead of producing empty notes.
+
+## D21. A6 step 2: capture in the daemon, the calendar, speaker names (agent, 2026-11-24; sherpa-onnx approved by the human)
+- **Capture is the daemon's** (`almanacd/src/capture.rs`, `almanac-audio::capture`): one `pw-record` per track, 30 s WAV segments, restart on a
+  device change or a dying recorder, pause on sleep (a sleep over 15 minutes ends the meeting), 8 s proof that audio arrives, less than
+  1 GB free refuses and 300 MB stops, both tracks quiet for 10 minutes stops with an undo for 5 minutes, a killed daemon's recording is
+  saved from the audio on disk at the next start, "Mark moment". It replaces `scripts/almanac-rec` (D18), which is kept as a file but no longer used.
+- **The bar widget follows the daemon** over its socket (`subscribe`): level meters, elapsed time, the processing step, grey when
+  almanacd is down. **Deviation:** middle click discards after pressing it twice within 4 s (the Island's "Discard this recording?" is
+  the other way to do it) and the right click opens Trowel's Meetings instead of a menu. The Island shows `● 12:41 title` with Stop /
+  Mark moment / Discard and an Undo after a silence stop. `almanac setup keys` binds SUPER+ALT+R and SUPER+ALT+M (the human said yes; it backs
+  up `bindings.lua` and adds one `require`).
+- **Google Calendar** (A6.10): desktop OAuth client copied from Meetnotes' `client_secret.json` to `~/.config/almanac/google_client.json`,
+  loopback redirect with PKCE, refresh token in the keyring (`secret-tool`), `calendar.readonly`. A meeting that starts inside an event
+  (±10 min) takes its title. **The guests' display names are offered in the names field, never saved or put in the notes by themselves**
+  (the human's rule: names are typed by the person). `auto_detect = "auto-calendar"` records only while an event is on.
+- **Speaker names** (P-D14 → approved): `native/almanac-diarize.c`, built by `native/build.sh` against the sherpa-onnx C API (release
+  v2.0.3, Apache 2.0) with the pyannote segmentation 3.0 model and a 3D-Speaker CAM++ embedding model (about 65 MB in
+  `~/.local/share/almanac/sherpa/`). It is a child process per 10-minute window of the `them` track; voices are joined across windows by
+  cosine similarity (0.60), ordered by speaking time, and the lines are labelled "Speaker N". The person names a voice in the review
+  (a `tags` field over the saved names); the name goes on its lines and the voice joins that person's voiceprint (averaged), and a later
+  meeting names a voice by itself at cosine 0.75. Not a Cargo dependency, so nothing in `Cargo.toml` changed.
+- **Daybook**: a `## Meetings` section (time, title, the typed names, summary, decisions, link) is written from the database, not by the model;
+  a day with meetings gets a new evidence hash, so it is amended once (one Sonnet call per such day within the 7-day amend window).
+- **Retention**: `meetings.delete_old_audio = true` deletes the recording of a done and reviewed meeting after `keep_audio_days`; off by default.
 
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with

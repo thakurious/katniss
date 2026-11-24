@@ -129,6 +129,8 @@ pub struct Evidence {
     pub targets: BTreeMap<String, Target>,
     /// Hash of the text, the prompt version and the targets: equal means "nothing to regenerate".
     pub hash: String,
+    /// The `## Meetings` section, written from the database (no model): empty when the day had none (A6.8).
+    pub meetings: String,
 }
 
 fn bullets(out: &mut String, label: &str, v: &Value, key: &str, cap: usize) {
@@ -416,9 +418,14 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
         text.truncate(cut);
         text.push_str("\n(more evidence omitted: the day was too big for one call)\n");
     }
+    let meetings = meetings_section(c, start, end)?;
     let mut h = Sha256::new();
     h.update(PROMPT_VERSION);
     h.update(text.as_bytes());
+    // Only a day that had meetings changes: every other day keeps the hash it had.
+    if !meetings.is_empty() {
+        h.update(meetings.as_bytes());
+    }
     let hash = h
         .finalize()
         .iter()
@@ -430,7 +437,66 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
         text,
         targets,
         hash,
+        meetings,
     }))
+}
+
+/// The day's finished meetings as Markdown: time, title, who was there (the names the person typed), length, the
+/// summary and decisions, and a link to the meeting's note.
+fn meetings_section(c: &Ctx<'_>, start: i64, end: i64) -> rusqlite::Result<String> {
+    let mut out = String::new();
+    let mut s = c.conn.prepare(
+        "SELECT id FROM meetings WHERE state='done' AND notes IS NOT NULL AND started_at>=?1 AND started_at<?2
+         ORDER BY started_at",
+    )?;
+    let ids: Vec<String> = s
+        .query_map(params![start, end], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in ids {
+        let Some(m) = almanac_core::meetings::get(c.conn, &id)? else {
+            continue;
+        };
+        let note = crate::meeting::note_id(&id);
+        let mins = m.ended_at.map_or(0, |e| ((e - m.started_at) / 60).max(0));
+        let mut meta = vec![format!("{mins} min")];
+        if !m.attendees.is_empty() {
+            meta.push(format!("with {}", m.attendees.join(", ")));
+        }
+        let title = if m.title.is_empty() {
+            "Meeting"
+        } else {
+            &m.title
+        };
+        let _ = writeln!(
+            out,
+            "- **{} {}** ({}) · {}",
+            c.clock_hm(m.started_at),
+            title,
+            meta.join(", "),
+            c.link(&note, &c.meeting_rel(m.started_at, title), "notes")
+        );
+        if let Some(n) = &m.notes {
+            for b in n["summary"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(3)
+            {
+                let _ = writeln!(out, "  - {b}");
+            }
+            for d in n["decisions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d["text"].as_str())
+                .take(3)
+            {
+                let _ = writeln!(out, "  - Decision: {d}");
+            }
+        }
+    }
+    Ok(out)
 }
 
 impl Ctx<'_> {
@@ -671,6 +737,9 @@ pub fn render(c: &Ctx<'_>, ev: &Evidence, answer: &Value, status: &str) -> Rende
             }
         }
         out.push('\n');
+    }
+    if !ev.meetings.is_empty() {
+        let _ = writeln!(out, "## Meetings\n{}", ev.meetings);
     }
     let st = &answer["standup"];
     let get = |k: &str| st[k].as_str().unwrap_or("").trim().to_string();

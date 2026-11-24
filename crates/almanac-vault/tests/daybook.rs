@@ -256,3 +256,50 @@ fn a_session_resumed_from_an_earlier_day_is_a_stub_and_filler_reasons_are_not_pr
     assert!(body.contains("- Charge on first submit only. ("), "{body}");
     assert!(!body.contains("Reason:") && !body.contains("Rejected:"));
 }
+
+#[test]
+fn a_day_with_a_finished_meeting_lists_it_from_the_database_and_only_that_day_changes_its_hash() {
+    let fx = Fx::new("meetings");
+    let before = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(before.meetings.is_empty());
+    let notes = json!({"summary": ["They walked through the release plan.", "QA gaps remain."],
+        "decisions": [{"text": "Freeze the branch on Wednesday", "at": "10:00"}], "action_items": [], "open_questions": [],
+        "topics": [], "features_mentioned": [], "language_mix": "en"});
+    fx.conn
+        .execute(
+            "INSERT INTO meetings(id, title, started_at, ended_at, state, notes, attendees)
+             VALUES('m1', 'Weekly sync', ?1, ?2, 'done', ?3, '[\"Sasha\",\"Mara\"]')",
+            params![T - 600, T + 1500, notes.to_string()],
+        )
+        .unwrap();
+    // A meeting on another day, and one still being processed, are not in this day.
+    fx.conn.execute("INSERT INTO meetings(id, title, started_at, state, notes) VALUES('m2', 'Other day', ?1, 'done', ?2)", params![T + 3 * 86_400, notes.to_string()]).unwrap();
+    fx.conn.execute("INSERT INTO meetings(id, title, started_at, state) VALUES('m3', 'Working', ?1, 'transcribing')", params![T]).unwrap();
+    let after = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert_ne!(
+        before.hash, after.hash,
+        "the day is regenerated when a meeting is added"
+    );
+    assert_eq!(
+        before.text, after.text,
+        "the model is not shown the meeting: the section is written from the database"
+    );
+    for want in [
+        "- **14:22 Weekly sync** (35 min, with Sasha, Mara) · [[Almanac/Meetings/2026/",
+        "|notes]]",
+        "  - They walked through the release plan.",
+        "  - Decision: Freeze the branch on Wednesday",
+    ] {
+        assert!(after.meetings.contains(want), "{want}\n{}", after.meetings);
+    }
+    assert!(!after.meetings.contains("Other day") && !after.meetings.contains("Working"));
+    let r = daybook::render(&fx.ctx(), &after, &answer(), "");
+    let body = &r.note.regions[0].1;
+    let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s}\n{body}"));
+    assert!(
+        at("## Decisions") < at("## Meetings") && at("## Meetings") < at("## Standup"),
+        "the plan's order"
+    );
+    let none = daybook::render(&fx.ctx(), &before, &answer(), "");
+    assert!(!none.note.regions[0].1.contains("## Meetings"));
+}
