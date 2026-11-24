@@ -152,6 +152,29 @@ pub fn spawn(d: Arc<Daemon>) {
     });
 }
 
+/// The meeting being worked on (transcribing, cleaning, writing notes), refreshed at most once a second.
+fn processing(d: &Daemon) -> Value {
+    static CACHE: Mutex<(i64, Value)> = Mutex::new((0, Value::Null));
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let t = now();
+    if t - c.0 >= 1 {
+        c.0 = t;
+        c.1 = d
+            .db()
+            .query_row(
+                "SELECT id, COALESCE(title,''), state, progress FROM meetings
+                 WHERE state IN ('queued','transcribing','cleaning','summarizing') ORDER BY started_at LIMIT 1",
+                [],
+                |r| {
+                    Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
+                              "state": r.get::<_, String>(2)?, "progress": r.get::<_, Option<f64>>(3)?}))
+                },
+            )
+            .unwrap_or(Value::Null);
+    }
+    c.1.clone()
+}
+
 /// `meeting_live`: what the Island and the widget show: the recording (levels, elapsed), an undo window, a
 /// notice, and the detector's view of a call.
 pub fn live(d: &Daemon) -> Value {
@@ -160,6 +183,7 @@ pub fn live(d: &Daemon) -> Value {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let mut v = crate::capture::get().status();
+    v["processing"] = processing(d);
     v["mode"] = json!(d.config.meetings.auto_detect);
     v["app"] = json!(l.app);
     v["in_call"] = json!(l.in_call);

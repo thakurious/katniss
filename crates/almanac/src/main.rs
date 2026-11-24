@@ -43,6 +43,12 @@ enum SetupCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Bind SUPER+ALT+R (record) and SUPER+ALT+M (mark a moment) in Hyprland (writes ~/.config/hypr/almanac.lua and one line in bindings.lua after asking).
+    Keys {
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -317,6 +323,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Setup {
             cmd: SetupCmd::Trowel { yes },
         } => return setup::trowel(paths, *yes),
+        Cmd::Setup {
+            cmd: SetupCmd::Keys { yes },
+        } => return setup::keys(paths, *yes),
         Cmd::TrowelExt => {
             trowel_ext::run(paths)?;
         }

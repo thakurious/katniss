@@ -4,24 +4,29 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
-// Call recorder button. Left click starts/stops `almanac-rec`; right click opens the recordings folder.
-// All state comes from `almanac-rec status --json`, polled every 3 s, so a crashed recorder never
-// leaves the button claiming to record.
+// The call recorder in the bar (PLAN A6.2). It talks to almanacd over its socket and follows the `meeting`
+// subscription: idle (a microphone), recording (red, elapsed time and two level meters, me / them), processing
+// (the step), unreachable (grey). Left click starts or stops; right click opens Trowel's Meetings view; middle
+// click discards the recording (press it twice within 4 s: the first press only asks). After a stop for silence,
+// a left click within the undo window carries on in the same meeting.
 BarWidget {
   id: root
   moduleName: "io.github.thakurious.almanac"
 
-  readonly property string recPath: Quickshell.env("HOME") + "/.local/bin/almanac-rec"
-  readonly property string meetingsDir: Quickshell.env("HOME") + "/.local/share/almanac/meetings"
+  readonly property string socketPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/almanac/almanacd.sock"
 
-  property string recState: "idle"   // idle | recording | busy
-  property real startedAt: 0
-  property string warning: ""
+  property bool connected: false
+  property var rec: null          // {name, started_at, me, them, paused, warning, auto}
+  property var undo: null         // {id, until}
+  property var processing: null   // {title, state, progress}
+  property string notice: ""
   property string errorText: ""
+  property bool armed: false      // a first middle click, waiting for the second
   property int elapsed: 0
+  property int nextId: 1
 
-  readonly property bool recording: recState === "recording"
-  readonly property bool needsAttention: errorText !== "" || warning !== ""
+  readonly property bool recording: rec !== null
+  readonly property string mode: !connected ? "offline" : recording ? "recording" : undo !== null ? "undo" : processing !== null ? "processing" : "idle"
 
   function glyph(code) { return String.fromCodePoint(code) }
 
@@ -32,38 +37,64 @@ BarWidget {
   }
 
   function tick() {
-    root.elapsed = recording ? Math.max(0, Math.floor(Date.now() / 1000 - startedAt)) : 0
+    root.elapsed = recording ? Math.max(0, Math.floor(Date.now() / 1000 - Number(rec.started_at))) : 0
   }
 
-  function applyStatus(text) {
-    var data
-    try { data = JSON.parse(text) } catch (e) { return }
-    if (!data || typeof data.state !== "string") return
-    if (root.recState === "busy") return
-    root.recState = data.state === "recording" ? "recording" : "idle"
-    root.startedAt = Number(data.started_at) || 0
-    root.warning = typeof data.warning === "string" ? data.warning.slice(0, 200) : ""
-    tick()
+  function send(op, params) {
+    if (!sock.connected) return
+    var obj = params || ({})
+    obj.id = root.nextId++
+    obj.op = op
+    sock.write(JSON.stringify(obj) + "\n")
+    sock.flush()
   }
 
-  function poll() {
-    if (!statusProcess.running) statusProcess.running = true
+  function onLine(text) {
+    var m
+    try { m = JSON.parse(text) } catch (e) { return }
+    if (m.event === "meeting") {
+      root.rec = m.recording || null
+      root.undo = m.undo || null
+      root.processing = m.processing || null
+      root.notice = m.notice && m.notice.text ? String(m.notice.text) : ""
+      tick()
+    } else if (m.ok === false && m.error) {
+      root.errorText = String(m.error.message || m.error.code || "failed").slice(0, 200)
+      errorClear.restart()
+    }
   }
 
-  function toggle() {
-    if (actionProcess.running) return
+  function leftClick() {
     root.errorText = ""
-    root.recState = "busy"
-    actionProcess.command = [root.recPath, "toggle"]
-    actionProcess.running = true
+    if (!connected) { startDaemon.running = true; return }
+    if (recording) send("meeting_stop", {})
+    else if (undo !== null) send("meeting_resume", {})
+    else send("meeting_start", {})
   }
 
-  // Slot = icon slot + the elapsed label's real width + gap, so the host widens the slot and the
-  // label never overlaps its neighbours (same sizing as alex.sysmon).
-  readonly property string label: recording ? clock(elapsed) : ""
+  function middleClick() {
+    if (!recording) return
+    if (armed) { armed = false; send("meeting_stop", {discard: true}) }
+    else { armed = true; armTimer.restart() }
+  }
+
+  function bars(level) {
+    // four bars: how many are lit
+    return Math.round(Math.max(0, Math.min(1, level)) * 4)
+  }
+
+  readonly property string label: recording ? clock(elapsed) : (mode === "processing" ? stepName() : "")
+  function stepName() {
+    var p = processing
+    if (!p) return ""
+    var pct = p.progress !== null && p.progress !== undefined ? " " + Math.round(p.progress * 100) + "%" : ""
+    return p.state === "transcribing" ? "Transcribing" + pct : p.state === "summarizing" ? "Notes" : p.state === "queued" ? "Queued" : "Cleaning"
+  }
+
+  readonly property real meterWidth: recording ? Style.space(4) + 2 * 12 + 4 : 0
   readonly property bool labelled: label !== "" && !vertical
   readonly property real slotWidth: labelled
-    ? Style.bar.iconSlot + Math.ceil(labelMetrics.advanceWidth) + Style.space(4)
+    ? Style.bar.iconSlot + Math.ceil(labelMetrics.advanceWidth) + Style.space(4) + meterWidth
     : Style.bar.iconSlot
 
   TextMetrics {
@@ -76,73 +107,105 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Process {
-    id: statusProcess
-    command: [root.recPath, "status", "--json"]
-    stdout: StdioCollector {
-      id: statusOut
-      onStreamFinished: root.applyStatus(statusOut.text)
+  Socket {
+    id: sock
+    path: root.socketPath
+    connected: true
+    parser: SplitParser {
+      splitMarker: "\n"
+      onRead: function (data) { root.onLine(data) }
+    }
+    onConnectionStateChanged: {
+      if (connected) {
+        root.connected = true
+        root.send("hello", {protocol: 1})
+        root.send("subscribe", {topics: ["meeting"]})
+      } else {
+        root.connected = false
+        root.rec = null
+        root.undo = null
+        reconnect.restart()
+      }
+    }
+    onError: function () {
+      root.connected = false
+      reconnect.restart()
     }
   }
 
-  Process {
-    id: actionProcess
-    stderr: StdioCollector { id: actionErr }
-    onExited: function(code) {
-      var msg = actionErr.text.trim()
-      root.recState = "idle"
-      if (code !== 0)
-        root.errorText = msg !== "" ? msg.slice(0, 300) : "almanac-rec failed (exit " + code + ")"
-      root.poll()
-    }
-  }
-
-  Process {
-    id: openProcess
-    command: ["xdg-open", root.meetingsDir]
-  }
-
+  // Quickshell's Socket doesn't retry by itself.
   Timer {
-    interval: 3000
-    running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.poll()
+    id: reconnect
+    interval: 1500
+    onTriggered: { if (!sock.connected) sock.connected = true }
   }
 
-  Timer {
-    interval: 1000
-    running: root.recording
-    repeat: true
-    onTriggered: root.tick()
-  }
+  Timer { id: armTimer; interval: 4000; onTriggered: root.armed = false }
+  Timer { id: errorClear; interval: 8000; onTriggered: root.errorText = "" }
+  Timer { interval: 1000; running: root.recording; repeat: true; onTriggered: root.tick() }
+
+  Process { id: startDaemon; command: ["systemctl", "--user", "start", "almanacd"] }
+  Process { id: openMeetings; command: ["omarchy-shell", "trowel", "ext", "almanac", "meetings"] }
 
   ShellIpc {
     target: root.moduleName
-    function toggle(): void { root.toggle() }
-    function status(): string { return root.recState }
+    function toggle(): void { root.leftClick() }
+    function mark(): void { root.send("meeting_mark", {}) }
+    function status(): string { return root.mode }
   }
 
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    // microphone while idle/recording, alert when something needs attention
-    text: root.needsAttention ? root.glyph(0xF0026) : root.glyph(0xF036C)
+    // a microphone; an alert while something needs attention
+    text: root.errorText !== "" || (root.recording && root.rec.warning) ? root.glyph(0xF0026) : root.glyph(0xF036C)
     labelText: root.label
     slotSize: root.slotWidth
-    active: root.recording || root.needsAttention
-    useActiveColor: root.recording || root.needsAttention
-    activeColor: root.errorText !== "" ? Color.urgent : (root.warning !== "" ? Color.accent : Color.urgent)
-    dimmed: root.recState === "busy"
+    active: root.recording || root.errorText !== "" || root.mode === "processing" || root.mode === "undo"
+    useActiveColor: active
+    activeColor: root.errorText !== "" ? Color.urgent : (root.recording ? Color.urgent : Color.accent)
+    dimmed: root.mode === "offline"
     tooltipText: root.errorText !== "" ? "Almanac · " + root.errorText
-               : root.warning !== "" ? "Almanac · recording, but: " + root.warning
-               : root.recording ? "Almanac · recording " + root.clock(root.elapsed) + " · click to stop"
-               : root.recState === "busy" ? "Almanac · working…"
+               : root.mode === "offline" ? "Almanac isn't running · click to start it"
+               : root.armed ? "Press the middle button again to discard this recording"
+               : root.recording ? "Almanac · recording " + root.clock(root.elapsed) + (root.rec.paused ? " (paused: the laptop is asleep)" : "") + (root.rec.warning ? " · " + root.rec.warning : "") + " · click to stop"
+               : root.mode === "undo" ? "Almanac · stopped for silence · click to carry on in the same meeting"
+               : root.mode === "processing" ? "Almanac · " + root.stepName() + " · " + (root.processing.title || "a meeting")
+               : root.notice !== "" ? "Almanac · " + root.notice
                : "Almanac · click to record a call"
-    onPressed: function(buttonCode) {
-      if (buttonCode === Qt.RightButton) openProcess.running = true
-      else if (buttonCode === Qt.LeftButton) root.toggle()
+    onPressed: function (buttonCode) {
+      if (buttonCode === Qt.RightButton) openMeetings.running = true
+      else if (buttonCode === Qt.MiddleButton) root.middleClick()
+      else if (buttonCode === Qt.LeftButton) root.leftClick()
+    }
+  }
+
+  // The level meters: me, then them, four bars each (10 Hz from the subscription).
+  Row {
+    visible: root.recording && !root.vertical
+    anchors.right: parent.right
+    anchors.rightMargin: Style.space(2)
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: 4
+    Repeater {
+      model: [root.recording ? root.rec.me : 0, root.recording ? root.rec.them : 0]
+      delegate: Row {
+        id: meter
+        required property var modelData
+        spacing: 2
+        Repeater {
+          model: 4
+          delegate: Rectangle {
+            required property int index
+            width: 2
+            height: 4 + index * 3
+            anchors.bottom: parent.bottom
+            radius: 1
+            color: index < root.bars(meter.modelData) ? Color.accent : Qt.rgba(1, 1, 1, 0.18)
+          }
+        }
+      }
     }
   }
 }
