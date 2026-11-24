@@ -501,6 +501,212 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .ok()
     });
 
+    // 5b. The Meetings view: a finished meeting with its notes, and one that stopped at transcribing.
+    let t = now();
+    c.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, notes, attendees, language)
+         VALUES('done1', 'Weekly sync', ?1, ?2, 'done', ?3, '[]', 'en')",
+        rusqlite::params![
+            t - 3000,
+            t - 600,
+            json!({"summary": ["We settled the release date."], "decisions": [{"text": "Ship on Friday", "at": "00:10"}],
+                   "action_items": [], "open_questions": [], "topics": [], "features_mentioned": [], "people": [], "language_mix": "en"})
+            .to_string()
+        ],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('done1','them',1000,3000,'Them','we ship on friday')",
+        [],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, failed_step, error, audio_dir)
+         VALUES('bad1', 'Call 10:00', ?1, ?2, 'failed', 'transcribing', 'whisper exited', '/nonexistent')",
+        rusqlite::params![t - 9000, t - 8000],
+    )
+    .unwrap();
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 10, "view_id": "meetings", "params": {}}),
+    );
+    let mv = wait_for("meetings view", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 10)
+    });
+    let ids: Vec<&str> = mv["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["mt|done1", "mt|bad1"], "{mv}");
+    assert_eq!(mv["rows"][0]["group"], "Today");
+    assert_eq!(
+        mv["rows"][1]["accessories"][0]["text"],
+        "Stopped at transcribing"
+    );
+    assert_eq!(mv["counts"]["failed"], 1);
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 50, "row_id": "mt|done1", "view_session": 10}));
+    let mp = wait_for("a meeting preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 50)
+    });
+    let md = mp["preview"]["markdown"].as_str().unwrap();
+    assert!(
+        md.contains("We settled the release date.")
+            && md.contains("[00:01] **Them:** we ship on friday"),
+        "{md}"
+    );
+    assert_eq!(mp["preview"]["title"], "Weekly sync");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mt|bad1", "action_id": "retry", "view_session": 10}));
+    wait_for("the retry to be queued", 10, || {
+        c.query_row("SELECT 1 FROM jobs WHERE key='transcribe:bad1'", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+    });
+
+    // 5c. The review: the Island asks for it, then names, a note and the proposed tasks are dealt with.
+    for n in 0..2 {
+        c.execute(
+            "INSERT INTO todos(text, owner, status, source_kind, source_id, source_label, notes, created_at, updated_at)
+             VALUES(?1,'me','suggested','meeting',?2,'from Weekly sync','You said: “I will do it”',?3,?3)",
+            rusqlite::params![format!("Send the mapping {n}"), format!("done1:{n}"), t],
+        )
+        .unwrap();
+    }
+    let notice = wait_for("the Island's review notice", 25, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "island_post" && v["activity"]["id"] == "almanac-review")
+    });
+    assert_eq!(
+        notice["activity"]["actions"][0]["opens"]["params"]["review"],
+        "done1"
+    );
+    assert!(
+        notice["activity"]["subtitle"]
+            .as_str()
+            .unwrap()
+            .contains("2 tasks for you"),
+        "{notice}"
+    );
+    // The button opens the Meetings view in review mode: Trowel passes `params` to the extension.
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 11, "view_id": "meetings", "params": {"review": "done1"}}));
+    let rv = wait_for("the review rows", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 11)
+    });
+    let ids: Vec<String> = rv["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids.len(), 7, "{ids:?}");
+    assert_eq!(
+        (
+            ids[0].as_str(),
+            ids[1].as_str(),
+            ids[4].as_str(),
+            ids[5].as_str(),
+            ids[6].as_str()
+        ),
+        ("mr|done1", "mn|done1", "ma|done1", "md|done1", "mf|done1")
+    );
+    assert!(ids[2].starts_with("t|") && ids[3].starts_with("t|"));
+    assert_eq!(rv["rows"][0]["accessories"][0]["text"], "Names needed");
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 60, "row_id": "mr|done1", "view_session": 11}));
+    let form = wait_for("the details form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 60)
+    });
+    assert_eq!(form["preview"]["type"], "form");
+    assert_eq!(form["preview"]["fields"][0]["id"], "attendees");
+    assert_eq!(
+        form["preview"]["fields"][0]["kind"], "tags",
+        "names are picked from a saved list"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mr|done1", "action_id": "save-details", "view_session": 11,
+        "form": {"attendees": ["Sasha", "Mara"], "description": "Release planning for Ledger", "title": "Release sync"}}));
+    wait_for("the details to be saved", 10, || {
+        c.query_row(
+            "SELECT 1 FROM meetings WHERE id='done1' AND attendees='[\"Sasha\",\"Mara\"]' AND description='Release planning for Ledger' AND title='Release sync'",
+            [], |r| r.get::<_, i64>(0),
+        ).ok()
+    });
+    // One task is accepted on its own, the other discarded with the bulk row.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": ids[2], "action_id": "accept", "view_session": 11}),
+    );
+    wait_for("a task to be added", 10, || {
+        c.query_row(
+            "SELECT 1 FROM todos WHERE status='open' AND source_id LIKE 'done1:%'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    trowel.push_event(json!({"event": "ext_action", "row_id": "md|done1", "action_id": "drop_all", "view_session": 11}));
+    wait_for("the rest to be discarded", 10, || {
+        let n: i64 = c
+            .query_row(
+                "SELECT count(*) FROM todos WHERE status='suggested' AND source_id LIKE 'done1:%'",
+                [],
+                |r| r.get(0),
+            )
+            .ok()?;
+        (n == 0).then_some(())
+    });
+    // Names saved and every task answered: the review completes by itself, the Island lets go, the list shows it done.
+    wait_for("the review to complete", 10, || {
+        c.query_row(
+            "SELECT 1 FROM meetings WHERE id='done1' AND reviewed_at IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    wait_for("the Island notice to go", 25, || {
+        trowel
+            .received()
+            .into_iter()
+            .rev()
+            .find(|v| v["op"] == "island_dismiss" && v["activity_id"] == "almanac-review")
+    });
+    let again = {
+        trowel.push_event(json!({"event": "ext_view_open", "view_session": 12, "view_id": "meetings", "params": {}}));
+        wait_for("the list", 10, || {
+            rows_for(&trowel, "ext_view_rows", "view_session", 12)
+        })
+    };
+    let done_row = again["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "mt|done1")
+        .unwrap()
+        .clone();
+    assert!(
+        !done_row["accessories"].to_string().contains("Needs review"),
+        "{done_row}"
+    );
+    // The saved names are offered next time.
+    let names: String = c
+        .query_row("SELECT group_concat(name) FROM people", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        names.contains("Sasha") && names.contains("Mara"),
+        "{names}"
+    );
+    // The names and the note are searchable: the index has them within a moment.
+    wait_for("the meeting's chunks to carry the names", 40, || {
+        c.query_row(
+            "SELECT 1 FROM chunks WHERE entity_type='meeting' AND entity_id='done1'
+               AND text LIKE '%Meeting with Sasha, Mara%' AND text LIKE '%Release planning for Ledger%'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+
     // 6. Trowel goes away: the extension leaves (Trowel restarts managed ones).
     trowel.drop_clients();
     let end = Instant::now() + Duration::from_secs(5);

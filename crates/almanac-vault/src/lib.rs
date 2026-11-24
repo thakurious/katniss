@@ -10,6 +10,7 @@ pub mod bases;
 pub mod canvas;
 pub mod daybook;
 pub mod frontmatter;
+pub mod meeting;
 pub mod names;
 pub mod notes;
 pub mod sync;

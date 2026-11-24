@@ -4,9 +4,11 @@
 
 mod ask;
 mod dayclose;
+mod detect;
 mod embedding;
 mod idle;
 mod indexing;
+mod meetings;
 mod ops;
 mod runner;
 mod server;
@@ -102,6 +104,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     idle::spawn(d.clone(), d.config.general.idle_after_secs);
     let runner = runner::start(d.clone());
     todos_watch::spawn(d.clone());
+    detect::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

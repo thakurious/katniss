@@ -72,6 +72,50 @@ The human asked for a bar button to record today's calls for analysis. `scripts/
 `ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
 capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-day retention is not enforced yet).
 
+## D20. A6 is built in two steps; what the first step changes (agent, 2026-11-24, for the human to review)
+**Step 1 (branch `a6-meetings`) is the processing pipeline**, working on the folders the stopgap recorder (D18) leaves: the
+daemon adopts a finished folder as a meeting, transcribes both tracks with whisper.cpp (D13), writes notes, todos, a vault note
+and search chunks, and Trowel's Meetings view shows and drives all of it. **Step 2 (not started) is capture inside the daemon**
+(A6.3), the bar widget talking to it (A6.2), the Island mirror, "Mark moment", auto-stop and the calendar (A6.10): they need a real
+call on a headset to verify (D12), and the recorder script keeps working meanwhile.
+Deviations from the A6 text, each easy to reverse:
+- **No cleanup pass for English** (A6.6): when whisper says the meeting is English, the Haiku clean-up is skipped (it would only
+  fix glossary spellings) and the glossary goes to the Sonnet notes call instead. Hindi and Hinglish meetings are cleaned (at most
+  30 Haiku calls a meeting; an answer whose ids don't match is asked once more, then the spoken words are kept).
+- **Audio is never deleted by Almanac on its own.** `meetings.keep_audio_days` is read but not enforced, because deleting the
+  user's recordings is the user's call; "Delete the recording, keep the notes" in Trowel does it per meeting.
+- **No speaker names yet** (P-D14 not decided): `me` is "Me", `them` is "Them".
+- **whisper.cpp lives in `~/.local/share/almanac/whisper/`** (built from `cb4da34` with Vulkan; the build tree is
+  `~/.cache/almanac-build/whisper.cpp`); its path is `meetings.whisper_bin`. The daemon sets `LD_LIBRARY_PATH` to that folder
+  when it starts the child.
+- **Transcription waits for AC or a battery of at least 50 %** (§1.4); "Transcribe now" in Trowel (or `almanac meeting retry
+  --now`) skips that for one meeting.
+- **Calls are detected by themselves and recorded without a calendar match** (the human asked for it, 2026-11-24; A9.3 said
+  "never auto-record without a calendar match", which needs the calendar of A6.10 that doesn't exist yet). `meetings.auto_detect =
+  "auto"` (set in `~/.config/almanac/config.toml`, backup `config.toml.bak.almanac-*`): when a browser, Slack, Zoom, Teams or Discord
+  holds a *running microphone stream* in PipeWire for 6 s, the daemon starts the bar recorder; it stops it 2 minutes after the stream
+  is gone, and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
+  it runs. A browser microphone stream for something that isn't a call (dictation) records too, until 2 minutes after it ends;
+  recordings under 45 s are dropped. **This records other people's voices without asking them: use a headset, and say so on calls
+  where that matters.** `ask` (the default for everyone else) only shows "A call looks to be on". Turn it off with `auto_detect =
+  "off"`. The app list is `meetings.detect_apps`.
+- **After a meeting the person reviews it; Almanac never names people and only proposes tasks for the person** (human, 2026-11-24,
+  after the first real notes named a person that doesn't exist). The notes prompt may not write a name unless the person typed it;
+  tasks are for "Me" only, need a quote from the transcript that shows the commitment ("I will…"), are capped at 8 and are stored as
+  **suggested** todos: nothing reaches the todo list until the person adds it. When the notes are ready an Island notice "Meeting
+  notes ready to review" appears (for a week); its button opens Trowel's Meetings view in review mode: a form for who was there (typed
+  names, split on commas) and a note, the notes, each proposed task (↵ adds it, Ctrl+⌫ discards, Ctrl+E edits), "Add all" and
+  "Discard all", and "Done reviewing". The names and the note go into the meeting's search text ("Meeting with Sasha, Mara.
+  Description: …") and the vault note, so "what did we discuss with Sasha on 21st November 2026" finds it (tested without a model).
+  Typed names also join `people`, so later transcripts spell them the same way. The names are picked in a `tags` field (Trowel
+  Phase 15): chosen names are capsules, typing searches the saved list (most used first), a name that isn't saved is offered as
+  "Add …" and is saved when the form is. **The review completes by itself** once the form has been saved (even empty) and no
+  proposed task waits for a yes or a no (also after the last task is added or discarded); "Done reviewing" does it earlier. Then
+  the list shows the meeting without "Needs review" and the Island lets go. Needs Trowel Phase 15 (P-D43: an Island button can
+  open an extension view).
+- A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
+  the reason, instead of producing empty notes.
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD

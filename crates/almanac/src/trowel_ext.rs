@@ -32,6 +32,9 @@ pub fn registration() -> Value {
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
+            {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls: notes, transcripts and todos",
+             "keywords": ["calls", "recordings", "transcripts", "notes", "almanac"],
+             "opens_view": "meetings", "icon": "audio"},
             {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
              "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
@@ -57,6 +60,11 @@ pub fn registration() -> Value {
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
                        {"id": "session", "label": "Sessions"}, {"id": "pr", "label": "PRs"}],
              "empty": {"title": "Nothing yet", "subtitle": "Work appears here as Almanac learns about it"}},
+            {"id": "meetings", "title": "Meetings", "placeholder": "Filter by title or person",
+             "layout": "list-preview", "default_chip": "all",
+             "chips": [{"id": "all", "label": "All"}, {"id": "processing", "label": "In progress"},
+                       {"id": "failed", "label": "Stopped"}],
+             "empty": {"title": "No meetings yet", "subtitle": "Record a call from the bar; its notes and todos appear here"}},
             {"id": "inbox", "title": "Inbox", "placeholder": "Filter", "layout": "list-preview", "default_chip": "open",
              "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Resolved"}],
              "empty": {"title": "Nothing needs you", "subtitle": "Almanac asks here when it isn't sure"}}
@@ -487,6 +495,8 @@ struct ViewState {
     current: Option<String>,
     /// The Todos view: the todo whose edit form is showing.
     editing: Option<i64>,
+    /// The Meetings view: the meeting being reviewed (names, a note, the tasks it found).
+    review: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -528,6 +538,8 @@ pub struct Ext {
     undo: Mutex<Option<Undo>>,
     /// The next list sent empties the view's field (an add row was just taken).
     clear_next: std::sync::atomic::AtomicBool,
+    /// Meetings the Island has already bounced for (it bounces once per meeting).
+    alerted: Mutex<std::collections::HashSet<String>>,
 }
 
 fn now_secs() -> i64 {
@@ -627,7 +639,7 @@ impl Ext {
     }
 
     fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
-        let (view, text, chip, current) = {
+        let (view, text, chip, current, review) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
                 Some(v) if v.gen == gen => (
@@ -635,6 +647,7 @@ impl Ext {
                     v.text.clone(),
                     v.chip.clone(),
                     v.current.clone(),
+                    v.review.clone(),
                 ),
                 _ => return,
             }
@@ -684,6 +697,10 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
+            "meetings" => match review {
+                Some(id) => self.meeting_review_rows(&id),
+                None => self.meetings_view_rows(&text, &chip),
+            },
             _ => return,
         };
         // A newer keystroke replaced this one while the daemon answered.
@@ -729,6 +746,7 @@ impl Ext {
                             gen,
                             current: None,
                             editing: None,
+                            review: body["params"]["review"].as_str().map(str::to_string),
                         },
                     );
                 }
@@ -772,6 +790,26 @@ impl Ext {
                 json!({"type": "markdown", "markdown": format!(
                     "## {q}\n\nPress **↵** to ask. The question and the matching work notes go to Claude, on your subscription.\n\n**Shift+↵** asks as a follow-up to the last answer.")})
             }
+        } else if let Some(id) = row_id.strip_prefix("mt|") {
+            match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => crate::trowel_meetings::meeting_preview(
+                    &v["meeting"],
+                    &v["markdown"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(60_000)
+                        .collect::<String>(),
+                ),
+                Err(e) => {
+                    json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
+                }
+            }
+        } else if let Some(id) = row_id
+            .strip_prefix("mr|")
+            .or_else(|| row_id.strip_prefix("mn|"))
+        {
+            self.meeting_review_preview(id, row_id.starts_with("mr|"))
         } else if row_id == "new" {
             self.todo_form_preview(None)
         } else if let Some(text) = row_id.strip_prefix("add|") {
@@ -936,6 +974,13 @@ impl Ext {
                 me.history_action(id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if let Some(id) = row_id.strip_prefix("mt|") {
+                me.meeting_action(id, &action, view);
+            } else if let Some((kind, id)) = row_id
+                .split_once('|')
+                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx"))
+            {
+                me.meeting_review_action(kind, id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
             } else if let Some((kind, id)) = parse_entity_row(&row_id) {
@@ -997,6 +1042,271 @@ impl Ext {
                 _ => self.toast("Nothing to copy"),
             },
             _ => {}
+        }
+    }
+
+    fn meetings_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("meeting_list", json!({"limit": 200}))?;
+        let today = v["today"].as_str().unwrap_or("").to_string();
+        let all: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
+        let needle = text.trim().to_lowercase();
+        let rows: Vec<Value> = all
+            .iter()
+            .filter(|m| crate::trowel_meetings::in_chip(m, chip))
+            .filter(|m| {
+                needle.is_empty()
+                    || m["title"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&needle)
+                    || m["attendees"].to_string().to_lowercase().contains(&needle)
+            })
+            .map(|m| crate::trowel_meetings::meeting_row(m, &today))
+            .collect();
+        let n = rows.len();
+        Ok((
+            rows,
+            format!("{n} meeting{}", if n == 1 { "" } else { "s" }),
+            Some(crate::trowel_meetings::counts(&all)),
+        ))
+    }
+
+    fn meeting_action(&self, id: &str, action: &str, view: Option<u64>) {
+        let op = |a: &str| self.dcall("meeting_do", json!({"meeting": id, "action": a}));
+        match action {
+            "open" => match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => match v["meeting"]["note"].as_str() {
+                    Some(n) => self.open_note(n),
+                    None => {
+                        self.toast("The note isn't in Obsidian yet: it appears within two minutes")
+                    }
+                },
+                Err(e) => self.toast(&format!("Can't open it: {e}")),
+            },
+            "copy" => match self.dcall("meeting_get", json!({"meeting": id})) {
+                Ok(v) => {
+                    let md = v["markdown"].as_str().unwrap_or("");
+                    let summary = md.split("\n## Transcript").next().unwrap_or(md).trim();
+                    if self.copy(summary) {
+                        self.toast("Summary copied");
+                    } else {
+                        self.toast("Can't copy: wl-copy isn't available");
+                    }
+                }
+                Err(e) => self.toast(&format!("Can't read it: {e}")),
+            },
+            "retry" | "retry-now" => match op(&action.replace('-', "_")) {
+                Ok(v) => self.toast(&format!(
+                    "Trying {} again",
+                    v["queued"].as_str().unwrap_or("it")
+                )),
+                Err(e) => self.toast(&format!("Can't retry: {e}")),
+            },
+            "review" => {
+                if let Some(session) = view {
+                    if let Some(v) = self
+                        .views
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_mut(&session)
+                    {
+                        v.review = Some(id.to_string());
+                    }
+                }
+            }
+            "resummarize" => match op("resummarize") {
+                Ok(_) => self.toast("Writing the notes again"),
+                Err(e) => self.toast(&format!("Can't do that: {e}")),
+            },
+            "delete-audio" => match op("delete_audio") {
+                Ok(v) => self.toast(&format!(
+                    "Recording deleted ({:.0} MB freed); the notes and transcript stay",
+                    v["freed_bytes"].as_f64().unwrap_or(0.0) / 1e6
+                )),
+                Err(e) => self.toast(&format!("Can't delete it: {e}")),
+            },
+            "forget" => match op("forget") {
+                Ok(_) => self.toast("Meeting forgotten"),
+                Err(e) => self.toast(&format!("Can't forget it: {e}")),
+            },
+            _ => return,
+        }
+        if let Some(session) = view {
+            let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(v) = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+            {
+                v.gen = gen;
+            }
+            self.push_view(session, gen, false);
+        }
+    }
+
+    /// The review of one meeting: the form for names and a note, the notes, the tasks it found for the person.
+    fn meeting_review_rows(&self, id: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("meeting_get", json!({"meeting": id}))?;
+        let m = v["meeting"].clone();
+        // Names saved and every task answered: the review is done. Back to the list, and the Island lets go.
+        if m["reviewed"] == json!(true) {
+            let was_open = {
+                let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+                g.values_mut()
+                    .filter(|v| v.review.as_deref() == Some(id))
+                    .map(|v| v.review = None)
+                    .count()
+                    > 0
+            };
+            if was_open {
+                self.toast("Review complete");
+            }
+            self.review_notice();
+            return self.meetings_view_rows("", "all");
+        }
+        let today = self.clock.day_key(now_secs());
+        let tasks: Vec<Value> = self
+            .dcall("todo_list", json!({"status": "suggested", "limit": 300}))?["todos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| {
+                t["source_kind"] == "meeting"
+                    && t["source_id"]
+                        .as_str()
+                        .is_some_and(|s| s.split(':').next() == Some(id))
+            })
+            .map(|t| crate::trowel_todos::todo_row(t, &today, "Tasks it found for you"))
+            .collect();
+        let n = tasks.len();
+        Ok((
+            crate::trowel_meetings::review_rows(&m, tasks),
+            format!("Review · {n} task{} for you", if n == 1 { "" } else { "s" }),
+            None,
+        ))
+    }
+
+    fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
+        match self.dcall("meeting_get", json!({"meeting": id})) {
+            Ok(v) if form => {
+                let people: Vec<String> = self
+                    .dcall("people_list", json!({}))
+                    .ok()
+                    .and_then(|p| p["names"].as_array().cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect();
+                crate::trowel_meetings::details_form(&v["meeting"], &people)
+            }
+            Ok(v) => crate::trowel_meetings::meeting_preview(
+                &v["meeting"],
+                v["markdown"]
+                    .as_str()
+                    .unwrap_or("")
+                    .split("\n## Transcript")
+                    .next()
+                    .unwrap_or(""),
+            ),
+            Err(e) => {
+                json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
+            }
+        }
+    }
+
+    fn meeting_review_action(
+        self: &Arc<Self>,
+        kind: &str,
+        id: &str,
+        action: &str,
+        view: Option<u64>,
+        form: &Value,
+    ) {
+        let op = |a: &str, extra: Value| {
+            let mut p = json!({"meeting": id, "action": a});
+            if let (Some(o), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+                o.extend(e.clone());
+            }
+            self.dcall("meeting_do", p)
+        };
+        let mut leave = false;
+        match (kind, action) {
+            ("mr", "save-details") => {
+                // The tags field sends a list of names; an older form sends text.
+                let names = if form["attendees"].is_array() {
+                    form["attendees"].clone()
+                } else {
+                    json!(Self::form_value(form, "attendees").unwrap_or_default())
+                };
+                let note = Self::form_value(form, "description").unwrap_or_default();
+                let title = Self::form_value(form, "title").unwrap_or_default();
+                match op(
+                    "details",
+                    json!({"attendees": names, "description": note, "title": title}),
+                ) {
+                    Ok(v) => {
+                        if v["reviewed"] == json!(true) {
+                            self.review_notice();
+                        }
+                        let who: Vec<&str> = v["attendees"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .collect();
+                        self.toast(&if who.is_empty() {
+                            "Saved. No names yet: you can add them any time".to_string()
+                        } else {
+                            format!("Saved: {}. Ask about them any time", who.join(", "))
+                        });
+                    }
+                    Err(e) => self.toast(&format!("Can't save: {e}")),
+                }
+            }
+            ("mn", "open") => {
+                match self.dcall("meeting_get", json!({"meeting": id})) {
+                    Ok(v) => match v["meeting"]["note"].as_str() {
+                        Some(n) => self.open_note(n),
+                        None => self
+                            .toast("The note isn't in Obsidian yet: it appears within two minutes"),
+                    },
+                    Err(e) => self.toast(&format!("Can't open it: {e}")),
+                }
+                return;
+            }
+            ("ma", "add_all") => match op("add_all", json!({})) {
+                Ok(v) => self.toast(&format!("{} added to your todos", v["changed"])),
+                Err(e) => self.toast(&format!("Can't add them: {e}")),
+            },
+            ("md", "drop_all") => match op("drop_all", json!({})) {
+                Ok(v) => self.toast(&format!("{} discarded", v["changed"])),
+                Err(e) => self.toast(&format!("Can't discard them: {e}")),
+            },
+            ("mf", "finish") => {
+                match op("finish_review", json!({})) {
+                    Ok(_) => self.toast("Review done"),
+                    Err(e) => self.toast(&format!("Can't finish: {e}")),
+                }
+                leave = true;
+            }
+            _ => return,
+        }
+        if let Some(session) = view {
+            let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(v) = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+            {
+                v.gen = gen;
+                if leave {
+                    v.review = None;
+                }
+            }
+            self.push_view(session, gen, false);
         }
     }
 
@@ -1395,7 +1705,7 @@ impl Ext {
         let sessions: Vec<(u64, u64)> = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.iter_mut()
-                .filter(|(_, v)| v.view == "todos")
+                .filter(|(_, v)| v.view == "todos" || v.view == "meetings")
                 .map(|(n, v)| {
                     let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     v.gen = gen;
@@ -1415,6 +1725,13 @@ impl Ext {
     }
 
     fn todo_source_note(&self, t: &Value) -> Option<String> {
+        if t["source_kind"].as_str()? == "meeting" {
+            let mid = t["source_id"].as_str()?.split(':').next()?.to_string();
+            return self
+                .dcall("meeting_get", json!({"meeting": mid}))
+                .ok()
+                .and_then(|v| v["meeting"]["note"].as_str().map(str::to_string));
+        }
         if t["source_kind"].as_str()? != "session" {
             return None;
         }
@@ -1598,6 +1915,37 @@ pub fn badge(inbox_items: &[Value]) -> Option<Value> {
 }
 
 impl Ext {
+    /// The Island's "Meeting notes ready to review" with a button that opens the review; it bounces once.
+    fn review_notice(&self) {
+        let items = self
+            .dcall("meeting_list", json!({"limit": 20}))
+            .ok()
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default();
+        match crate::trowel_meetings::review_notice(&items, now_secs()) {
+            Some(mut a) => {
+                let key = a["actions"][0]["opens"]["params"]["review"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                if self
+                    .alerted
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key)
+                {
+                    a["alert"] = json!(true);
+                }
+                let _ = self.trowel.send("island_post", json!({"activity": a}));
+            }
+            None => {
+                let _ = self
+                    .trowel
+                    .send("island_dismiss", json!({"activity_id": "almanac-review"}));
+            }
+        }
+    }
+
     fn island_tick(&self) {
         let items = self
             .dcall("inbox_list", json!({"state": "open"}))
@@ -1637,6 +1985,30 @@ impl Ext {
     }
 }
 
+/// The Island notice while a call is being recorded, or a call looks to be on and nothing records (`meeting_live`).
+pub fn recording_activity(live: &Value, now: i64) -> Option<Value> {
+    if let Some(r) = live["recording"].as_object() {
+        let secs = (now - r["started_at"].as_i64().unwrap_or(now)).max(0);
+        let how = if live["auto_started"] == json!(true) {
+            "started by Almanac because a call began · stop it from the bar"
+        } else {
+            "stop it from the bar"
+        };
+        return Some(json!({
+            "id": "almanac-recording", "icon": "timer",
+            "title": format!("● Recording {:02}:{:02}", secs / 60, secs % 60),
+            "subtitle": format!("{} · {how}", r["name"].as_str().unwrap_or("Call")),
+            "ttl": 30, "actions": []
+        }));
+    }
+    (live["announced"] == json!(true)).then(|| {
+        json!({
+            "id": "almanac-recording", "icon": "timer", "title": "A call looks to be on",
+            "subtitle": "Almanac isn't recording · start it from the bar", "ttl": 30, "actions": []
+        })
+    })
+}
+
 /// The 16:00 Island reminder for todos due today that are still open; none when there are none.
 pub fn todo_reminder(due_today: usize) -> Option<Value> {
     (due_today > 0).then(|| {
@@ -1670,6 +2042,7 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         vault: Mutex::new(vault),
         gen: std::sync::atomic::AtomicU64::new(1),
         reminded: Mutex::new(None),
+        alerted: Mutex::new(Default::default()),
         undo: Mutex::new(None),
         clear_next: std::sync::atomic::AtomicBool::new(false),
         clock: almanac_core::day::DayClock::new(
@@ -1682,6 +2055,25 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         std::thread::spawn(move || loop {
             ext.island_tick();
             std::thread::sleep(Duration::from_secs(60));
+        });
+    }
+    {
+        let ext = ext.clone();
+        std::thread::spawn(move || loop {
+            ext.review_notice();
+            let live = ext.dcall("meeting_live", json!({})).unwrap_or(Value::Null);
+            match recording_activity(&live, now_secs()) {
+                Some(a) => {
+                    let _ = ext.trowel.send("island_post", json!({"activity": a}));
+                }
+                None => {
+                    let _ = ext.trowel.send(
+                        "island_dismiss",
+                        json!({"activity_id": "almanac-recording"}),
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_secs(10));
         });
     }
     loop {
@@ -1894,6 +2286,31 @@ mod tests {
     }
 
     #[test]
+    fn the_island_says_when_a_call_is_recording_or_looks_to_be_on() {
+        let rec =
+            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": true});
+        let a = recording_activity(&rec, 1000 + 12 * 60 + 41).unwrap();
+        assert_eq!(a["title"], "● Recording 12:41");
+        assert!(a["subtitle"]
+            .as_str()
+            .unwrap()
+            .contains("started by Almanac"));
+        let hand =
+            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": false});
+        assert!(!recording_activity(&hand, 1100).unwrap()["subtitle"]
+            .as_str()
+            .unwrap()
+            .contains("started by Almanac"));
+        let ask = json!({"recording": null, "announced": true});
+        assert_eq!(
+            recording_activity(&ask, 1).unwrap()["title"],
+            "A call looks to be on"
+        );
+        assert!(recording_activity(&json!({"recording": null, "announced": false}), 1).is_none());
+        assert!(recording_activity(&Value::Null, 1).is_none());
+    }
+
+    #[test]
     fn the_reminder_exists_only_when_something_is_due_today() {
         assert!(todo_reminder(0).is_none());
         assert_eq!(todo_reminder(1).unwrap()["title"], "1 todo due today");
@@ -1916,6 +2333,7 @@ mod tests {
                 "ask",
                 "todos",
                 "memory",
+                "meetings",
                 "inbox",
                 "close-day",
                 "copy-standup"

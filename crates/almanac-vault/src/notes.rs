@@ -42,7 +42,7 @@ impl Ctx<'_> {
         format!("[[{rel}|{}]]", label.replace(['|', '[', ']'], " "))
     }
 
-    fn local(&self, ts: i64) -> chrono::DateTime<chrono_tz::Tz> {
+    pub(crate) fn local(&self, ts: i64) -> chrono::DateTime<chrono_tz::Tz> {
         self.clock
             .tz
             .timestamp_opt(ts, 0)
@@ -50,11 +50,11 @@ impl Ctx<'_> {
             .unwrap_or_else(|| self.clock.tz.timestamp_opt(0, 0).unwrap())
     }
 
-    fn hm(&self, ts: i64) -> String {
+    pub(crate) fn hm(&self, ts: i64) -> String {
         self.local(ts).format("%H:%M").to_string()
     }
 
-    fn date(&self, ts: i64) -> String {
+    pub(crate) fn date(&self, ts: i64) -> String {
         self.clock.day_key(ts)
     }
 
@@ -114,6 +114,16 @@ impl Ctx<'_> {
         format!("{}/PRs/{}/{name}.md", self.root, sanitize(repo))
     }
 
+    pub fn meeting_rel(&self, started: i64, title: &str) -> String {
+        let l = self.local(started);
+        let name = sanitize(&format!(
+            "{} {} {title}",
+            l.format("%Y-%m-%d"),
+            l.format("%H%M")
+        ));
+        format!("{}/Meetings/{}/{name}.md", self.root, l.format("%Y"))
+    }
+
     pub fn session_rel(&self, started: i64, tool: &str, title: &str) -> String {
         let l = self.local(started);
         let name = sanitize(&format!(
@@ -125,11 +135,11 @@ impl Ctx<'_> {
     }
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(crate) fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn strings(v: &Json, key: &str) -> Vec<String> {
+pub(crate) fn strings(v: &Json, key: &str) -> Vec<String> {
     v[key]
         .as_array()
         .into_iter()
@@ -140,7 +150,7 @@ fn strings(v: &Json, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn bullets(out: &mut String, heading: &str, items: &[String]) {
+pub(crate) fn bullets(out: &mut String, heading: &str, items: &[String]) {
     if items.is_empty() {
         return;
     }

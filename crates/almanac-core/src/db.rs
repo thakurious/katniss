@@ -20,6 +20,21 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
     ),
     (4, "asks", include_str!("../migrations/004_asks.sql")),
     (5, "todos", include_str!("../migrations/005_todos.sql")),
+    (
+        6,
+        "meetings",
+        include_str!("../migrations/006_meetings.sql"),
+    ),
+    (
+        7,
+        "meeting_review",
+        include_str!("../migrations/007_meeting_review.sql"),
+    ),
+    (
+        8,
+        "meeting_details",
+        include_str!("../migrations/008_meeting_details.sql"),
+    ),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;

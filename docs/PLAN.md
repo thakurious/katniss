@@ -1238,6 +1238,17 @@ recording → meeting recovered and processed; suspend mid-recording → handled
 after transcription (`pgrep` empty, RSS returned); a real 30-min Hinglish meeting produces notes the human
 rates useful (record verdict in PROGRESS).
 
+**Built 2026-11-24 (A6 step 1, branch `a6-meetings`), and where it differs from the text above:** see D20. Built: the states and
+`meetings` rows (migration 006), adoption of the recorder's (D18) finished folders, the `transcribe:<id>` job (10-minute windows per
+track, silent windows skipped, whisper.cpp as a child, resumable by window, echo removal, glossary prompt), the `meeting_notes:<id>` job
+(Haiku clean-up except for English, one Sonnet call, validated and sanitised notes), the vault note (summary, decisions, action items,
+open questions, topics, links, collapsed transcript), todos from action items (mine open, another person's waiting, unclear owner open
+with a note, same item = same todo), an `events` row, search chunks (summary first, then the transcript), `almanac meeting
+list|show|retry|resummarize|delete-audio|forget`, the daemon ops `meeting_list|get|do`, and Trowel's Meetings view (rows by day,
+progress, Stopped / In progress chips, actions per state). **Not built (step 2):** capture inside the daemon (A6.3), the bar widget
+reading the daemon (A6.2), Island mirror and "Mark moment", auto-stop, calendar (A6.10), speaker names and voiceprints (P-D14), the
+Daybook's Meetings section, retention (D20), retiring meetnotes (A6.11).
+
 ---
 
 ## A7. Todos

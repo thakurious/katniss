@@ -160,6 +160,22 @@ pub fn run(c: &Ctx<'_>, vault: &Vault, now: i64, stop: &AtomicBool) -> Result<St
         }
     }
 
+    let meetings: Vec<String> = {
+        let mut q = conn.prepare(
+            "SELECT id FROM meetings WHERE state='done' AND notes IS NOT NULL ORDER BY started_at",
+        )?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for id in &meetings {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(stats);
+        }
+        if let Some(n) = crate::meeting::note(c, conn, id)? {
+            put(vault, conn, &n, now, &mut stats);
+        }
+    }
+
     // The mind maps last, so their file nodes point at notes that exist.
     for (id, name) in &projects {
         let mut q = conn.prepare(

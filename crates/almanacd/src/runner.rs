@@ -228,6 +228,7 @@ pub struct Dispatch {
     pub embed: crate::embedding::EmbedHandler,
     pub vault: crate::vault::VaultHandler,
     pub dayclose: crate::dayclose::DayCloseHandler,
+    pub meetings: crate::meetings::MeetingHandler,
 }
 
 impl Handler for Dispatch {
@@ -238,6 +239,7 @@ impl Handler for Dispatch {
             || self.embed.handles(kind)
             || self.vault.handles(kind)
             || self.dayclose.handles(kind)
+            || self.meetings.handles(kind)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
@@ -251,6 +253,8 @@ impl Handler for Dispatch {
             self.vault.run(job, ctx)
         } else if self.dayclose.handles(&job.kind) {
             self.dayclose.run(job, ctx)
+        } else if self.meetings.handles(&job.kind) {
+            self.meetings.run(job, ctx)
         } else {
             self.collect.run(job, ctx)
         }
@@ -368,6 +372,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::indexing::ensure(&d.db(), now()) {
         eprintln!("almanacd: queueing the index job failed: {e}");
     }
+    if let Err(e) = crate::meetings::ensure(&d.db(), now()) {
+        eprintln!("almanacd: queueing the meeting scan failed: {e}");
+    }
     if let Err(e) = crate::embedding::ensure(&d.db(), now()) {
         eprintln!("almanacd: queueing the embed job failed: {e}");
     }
@@ -382,6 +389,7 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
         embed: crate::embedding::EmbedHandler { d: d.clone() },
         vault: crate::vault::VaultHandler { d: d.clone() },
         dayclose: crate::dayclose::DayCloseHandler::new(d.clone()),
+        meetings: crate::meetings::MeetingHandler::new(d.clone()),
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

@@ -260,7 +260,7 @@ impl Daemon {
             "collectors": collectors,
             "events_today": events_today,
             // Filled in by later phases; listed so clients can rely on the keys.
-            "meeting": {"state": "unavailable", "why": "meetings arrive in A6; the bar recorder (D18) runs on its own"},
+            "meeting": {"state": "idle", "why": "recording is still the bar script (D18); the daemon transcribes and summarises what it leaves (D20)"},
         })
     }
 }
