@@ -10,6 +10,10 @@ pub struct IslandButton {
     pub label: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
+    /// Phase 15 (P-D43): pressing the button also opens an extension's view in the panel, `{ext, view_id,
+    /// params?}`. Trowel passes it through untouched; an older panel ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<serde_json::Value>,
 }
 
 /// Something the Island shows (P-D29). The daemon keeps these in memory only.
@@ -259,5 +263,23 @@ mod tests {
             "{v}"
         );
         assert_eq!(v["kill_refused"], json!(true));
+    }
+}
+
+#[cfg(test)]
+mod island_open_tests {
+    use super::*;
+
+    #[test]
+    fn a_button_may_open_an_extension_view_and_older_buttons_still_parse() {
+        let b: IslandButton = serde_json::from_str(
+            r#"{"id":"review","label":"Review","opens":{"ext":"almanac","view_id":"meetings","params":{"review":"m1"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(b.opens.as_ref().unwrap()["params"]["review"], "m1");
+        assert_eq!(serde_json::to_value(&b).unwrap()["opens"]["ext"], "almanac");
+        let old: IslandButton = serde_json::from_str(r#"{"id":"stop","label":"Stop"}"#).unwrap();
+        assert!(old.opens.is_none());
+        assert!(serde_json::to_value(&old).unwrap().get("opens").is_none());
     }
 }

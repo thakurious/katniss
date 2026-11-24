@@ -144,6 +144,10 @@ All optional; an older Trowel ignores them. They exist so an extension can look 
   opens a calendar on ↓ (arrows, PgUp/PgDn, ↵ picks; `t` today, `m` tomorrow, `w` next week, `x` none) and also takes
   `fri`, `tomorrow`, `+3d`, `+2w`, `next week`, `eow`, `12 dec`, `2026-11-21`. A `choice` with more than eight options is
   searchable (type, ↑↓, ↵) instead of a row of pills. When a form is showing, ↵ in the list steps into it.
+- **A `tags` field** (Phase 15): a list of names picked from a saved list or typed new. `{"id":"who","kind":"tags","value":["Mara"],"options":["Sasha","Mara"]}`
+  (`options` are strings or `{id,label}`, most used first). Chosen names are capsules; typing searches `options` (prefix, then
+  word start, then inside), ↑↓ choose, ↵ takes one, a name that isn't in `options` is offered as "Add “…”", `,` adds what was
+  typed, ⌫ on an empty box takes the last name off, ↵ on an empty box saves. The form's `values[id]` is an array of strings.
 - **Keys** `ctrl+1` … `ctrl+9` for numbered actions (snooze choices, the sources of an answer).
 
 ## Managed extensions

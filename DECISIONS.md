@@ -476,3 +476,8 @@ Background chooses Solid (0.98), Frosted (0.94, default) or Clear (0.80). Unappr
 - `qmllint` for plugin QML stays a **local-only** check (no Omarchy tree in CI).
 - No zbus. F7 stays on `gdbus monitor` + sysfs.
 - No Jira logging.
+
+## P-D43. An Island button may open an extension's view (agent, 2026-11-24, built at the human's request for Almanac's meeting review)
+`IslandButton` gains an optional `opens: {ext, view_id, params?}`. Pressing the button still sends `island_action` to
+subscribers, and the panel also navigates to that extension view (`ext_view_open` carries `params`). Additive: an older
+panel ignores the field, no capability string. Trowel stays free of Almanac-specific code: the field is generic.

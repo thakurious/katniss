@@ -528,6 +528,13 @@ Item {
   Island {
     client: daemon
     barHeight: Style.bar.sizeHorizontal || 26
+    onOpenView: function (spec) {
+      root.navigate("ext", {
+        "ext": spec.ext,
+        "view_id": spec.view_id,
+        "params": spec.params || ({})
+      }, "root")
+    }
   }
 
   Timer {

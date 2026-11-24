@@ -423,6 +423,7 @@ fn button(id: &str, label: &str, danger: bool) -> IslandButton {
         id: id.into(),
         label: label.into(),
         danger,
+        opens: None,
     }
 }
 
