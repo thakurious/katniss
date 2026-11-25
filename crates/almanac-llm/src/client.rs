@@ -406,7 +406,7 @@ impl Client {
                     now,
                 ),
             };
-            let (provider, model, value) = match attempt {
+            let (provider, model, mut value) = match attempt {
                 Attempt::Done {
                     provider,
                     model,
@@ -433,6 +433,8 @@ impl Client {
                     return Err(Error::Failed(e));
                 }
             };
+            // A key left out where the schema allows null means null: the backup agent drops such keys.
+            schema::fill_nulls(call.schema, &mut value);
             match schema::validate(call.schema, &value) {
                 Ok(()) => {
                     return Ok(Reply {

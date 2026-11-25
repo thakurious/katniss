@@ -252,3 +252,45 @@ fn a_text_answer_from_the_opencode_agent_arrives_whole_and_a_down_claude_is_skip
     assert_eq!(claude_runs(&f), 0);
     assert_eq!(got, r.text);
 }
+
+/// The Inbox's "Job failed 5 times: understand · $.summaries[0]: missing "project_hint"": the backup (grok through
+/// LiteLLM) left out a key the schema allows to be null, both attempts were refused, and the job died. Such a key
+/// now means null; a missing key that may not be null is still refused.
+#[test]
+fn the_backup_leaving_out_a_nullable_key_is_answered_not_refused() {
+    let (_f, mut client, conn) = fake("agents-nullable");
+    client.cfg.primary = "opencode".into();
+    client.cfg.backup = "none".into();
+    // The fake LiteLLM answers `{"title":"from grok"}`: no `hint`.
+    let schema = json!({"type":"object","required":["title","hint"],"additionalProperties":false,
+                        "properties":{"title":{"type":"string"},"hint":{"type":["string","null"]}}});
+    let r = client
+        .call(
+            &conn,
+            &call(Class::Bulk, &schema, "x"),
+            &AtomicBool::new(false),
+            100,
+        )
+        .unwrap();
+    assert_eq!(r.value, json!({"title":"from grok","hint":null}));
+    assert_eq!(
+        rows(&conn),
+        vec![("litellm".into(), true)],
+        "one attempt, not a retry"
+    );
+
+    let strict = json!({"type":"object","required":["title","hint"],"additionalProperties":false,
+                        "properties":{"title":{"type":"string"},"hint":{"type":"string"}}});
+    let e = client
+        .call(
+            &conn,
+            &call(Class::Bulk, &strict, "x"),
+            &AtomicBool::new(false),
+            100,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&e, Error::Failed(m) if m.contains("missing \"hint\"")),
+        "{e:?}"
+    );
+}

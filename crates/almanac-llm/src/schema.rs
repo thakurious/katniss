@@ -10,6 +10,49 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     check(schema, value, "$")
 }
 
+/// Fills in, as `null`, every required key that `value` leaves out where the schema allows `null` there. A strict
+/// structured-output agent (Claude) always writes such a key; a backup that only reads the schema from its prompt
+/// (the opencode agent through LiteLLM's `json_object` mode) often drops a key whose answer is "nothing", and the
+/// whole answer was then thrown away for a value it means anyway. Nothing else changes: a missing key that may not
+/// be `null` still fails `validate`.
+pub fn fill_nulls(schema: &Value, value: &mut Value) {
+    let Some(s) = schema.as_object() else {
+        return;
+    };
+    if let (Some(items), Some(item_schema)) = (value.as_array_mut(), s.get("items")) {
+        for item in items {
+            fill_nulls(item_schema, item);
+        }
+        return;
+    }
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    let props = s.get("properties").and_then(Value::as_object);
+    if let (Some(Value::Array(required)), Some(props)) = (s.get("required"), props) {
+        for k in required.iter().filter_map(Value::as_str) {
+            if !obj.contains_key(k) && props.get(k).is_some_and(allows_null) {
+                obj.insert(k.to_string(), Value::Null);
+            }
+        }
+    }
+    if let Some(props) = props {
+        for (k, v) in obj.iter_mut() {
+            if let Some(sub) = props.get(k) {
+                fill_nulls(sub, v);
+            }
+        }
+    }
+}
+
+fn allows_null(schema: &Value) -> bool {
+    match schema.get("type") {
+        Some(Value::String(t)) => t == "null",
+        Some(Value::Array(ts)) => ts.iter().any(|t| t == "null"),
+        _ => false,
+    }
+}
+
 fn type_ok(t: &str, v: &Value) -> bool {
     match t {
         "string" => v.is_string(),
@@ -165,6 +208,33 @@ mod tests {
             let e = validate(&s, &value).expect_err(&value.to_string());
             assert!(e.contains(expect), "{e} should contain {expect}");
         }
+    }
+
+    #[test]
+    fn a_left_out_key_that_may_be_null_becomes_null_and_nothing_else_is_filled() {
+        // The shape of `summarize-sessions`: an array of objects whose `project_hint` may be null.
+        let s = json!({"type":"object","required":["summaries"],"properties":{"summaries":{"type":"array","items":
+            {"type":"object","additionalProperties":false,"required":["ref","project_hint","title"],
+             "properties":{"ref":{"type":"string"},"project_hint":{"type":["string","null"]},"title":{"type":"string"}}}}}});
+        let mut v = json!({"summaries":[{"ref":"s1","title":"T"},{"ref":"s2","title":"U","project_hint":"almanac"}]});
+        assert!(validate(&s, &v)
+            .unwrap_err()
+            .contains("$.summaries[0]: missing \"project_hint\""));
+        fill_nulls(&s, &mut v);
+        assert_eq!(v["summaries"][0]["project_hint"], Value::Null);
+        assert_eq!(
+            v["summaries"][1]["project_hint"], "almanac",
+            "a value given is kept"
+        );
+        assert_eq!(validate(&s, &v), Ok(()));
+        // A key that may not be null stays missing, and the answer is still refused.
+        let mut w = json!({"summaries":[{"ref":"s1","project_hint":null}]});
+        fill_nulls(&s, &mut w);
+        assert!(validate(&s, &w).unwrap_err().contains("missing \"title\""));
+        // Filling twice changes nothing more.
+        let once = v.clone();
+        fill_nulls(&s, &mut v);
+        assert_eq!(v, once);
     }
 
     #[test]
