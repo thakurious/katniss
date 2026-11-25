@@ -342,13 +342,236 @@ pub fn review_notice(items: &[Value], now: i64) -> Option<Value> {
     })?;
     let n = m["pending_tasks"].as_i64().unwrap_or(0);
     Some(json!({
-        "id": "almanac-review", "icon": "✎", "title": "Meeting notes ready to review",
+        "id": "almanac-review", "icon": "file-check", "title": "Meeting notes ready to review",
         "subtitle": format!("{} · {}", m["title"].as_str().unwrap_or("Meeting"),
             match n { 0 => "no tasks for you".to_string(), 1 => "1 task for you".to_string(), n => format!("{n} tasks for you") }),
         "priority": 80, "ttl": 30,
         "actions": [{"id": "review", "label": "Review",
             "opens": {"ext": "almanac", "view_id": "meetings", "params": {"review": m["id"]}}}]
     }))
+}
+
+// ---- protocol v5: the meeting as its own reading view
+
+/// A meeting's row for a Trowel that speaks protocol v5: ↵ on a finished meeting reads its notes and transcript in the
+/// meeting view; the review moves to Ctrl+E and Obsidian to Ctrl+↵.
+pub fn meeting_row_v5(m: &Value, today: &str) -> Value {
+    let mut row = meeting_row(m, today);
+    if m["state"] != "done" {
+        return row;
+    }
+    let actions = row["actions"].as_array_mut().expect("actions");
+    for a in actions.iter_mut() {
+        match a["id"].as_str() {
+            Some("review") => a["keys"] = json!("ctrl+e"),
+            Some("open") => a["keys"] = json!("ctrl+enter"),
+            _ => {}
+        }
+    }
+    actions.insert(
+        0,
+        json!({"id": "read", "label": "Read the notes", "keys": "enter",
+               "push": {"view_id": "meeting", "params": {"id": m["id"]}}}),
+    );
+    row
+}
+
+/// The actions of the meeting view (its field filters the transcript, so ↵ has none).
+pub fn detail_actions(m: &Value) -> Vec<Value> {
+    let mut a = Vec::new();
+    if m["note"].is_string() {
+        a.push(json!({"id": "open", "label": "Open in Obsidian", "keys": "ctrl+enter"}));
+    }
+    if m["state"] == "done" {
+        a.push(
+            json!({"id": "review", "keys": "ctrl+e", "label": if m["reviewed"] == json!(true) {
+            "Edit names, note and tasks" } else { "Review: who was there, a note, the tasks" }}),
+        );
+        a.push(json!({"id": "resummarize", "label": "Write the notes again", "keys": "ctrl+2"}));
+        a.push(json!({"id": "copy", "label": "Copy the summary", "keys": "ctrl+shift+c"}));
+    }
+    a
+}
+
+/// A preview holds at most this much transcript (Trowel renders previews up to 64 KiB whole).
+const TRANSCRIPT_BYTES: usize = 48 * 1024;
+
+/// The meeting view: properties, then Summary, Decisions, Action items (a task list), Open questions and the Notes by
+/// topic from the meeting's notes, then the transcript. `query` filters the transcript: every line that has all its
+/// words is flagged `hit` (Trowel highlights it and ↑↓ jump between hits); the other lines stay, so a hit keeps its
+/// context. When the whole transcript is too long for one preview, a filtered view keeps only the hits and an
+/// unfiltered one the first lines, and says so. `v` is `meeting_get`'s answer. Returns the preview and the status line.
+pub fn meeting_detail(v: &Value, query: &str) -> (Value, String) {
+    use crate::trowel_blocks as b;
+    let m = &v["meeting"];
+    let n = &v["notes"];
+    let mut blocks = Vec::new();
+    let mut props = vec![json!({"label": "When", "value": when(m)})];
+    if let Some(a) = names(m) {
+        props.push(json!({"label": "People", "value": a}));
+    }
+    if m["state"] != "done" {
+        props.push(json!({"label": "State", "value": state_text(m), "tone": "accent"}));
+    }
+    if let Some(d) = m["description"].as_str().filter(|d| !d.trim().is_empty()) {
+        props.push(json!({"label": "Note", "value": d}));
+    }
+    if let Some(l) = m["language"].as_str() {
+        props.push(json!({"label": "Language", "value": l}));
+    }
+    blocks.push(b::properties(&props));
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect()
+    };
+    let mut section = |title: &str, items: Vec<String>, task: bool| {
+        if !items.is_empty() {
+            blocks.push(b::heading_block(2, title));
+            blocks.push(b::list(&items, task));
+        }
+    };
+    section("Summary", strings(&n["summary"]), false);
+    let decisions = n["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let t = d["text"].as_str()?;
+            Some(match d["at"].as_str().filter(|a| !a.is_empty()) {
+                Some(at) => format!("{t} · {at}"),
+                None => t.to_string(),
+            })
+        })
+        .collect();
+    section("Decisions", decisions, false);
+    let actions = n["action_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let due = a["due"]
+                .as_str()
+                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                .map(|d| format!(" · due {}", d.format("%a %-d %b")))
+                .unwrap_or_default();
+            Some(format!("{}{due}", a["text"].as_str()?))
+        })
+        .collect();
+    section("Action items", actions, true);
+    section("Open questions", strings(&n["open_questions"]), false);
+    let topics: Vec<&Value> = n["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["title"].is_string())
+        .collect();
+    if !topics.is_empty() {
+        blocks.push(b::heading_block(2, "Notes"));
+        for t in topics {
+            let span = match (t["from"].as_str(), t["to"].as_str()) {
+                (Some(a), Some(z)) if !a.is_empty() => format!(" · {a}–{z}"),
+                _ => String::new(),
+            };
+            blocks.push(b::heading_block(
+                3,
+                &format!("{}{span}", t["title"].as_str().unwrap_or("")),
+            ));
+            blocks.push(b::list(&strings(&t["points"]), false));
+        }
+    }
+    if n.is_null() {
+        // No notes yet (still processing, or stopped): what the daemon says about it.
+        let md = v["markdown"].as_str().unwrap_or("");
+        blocks.extend(b::from_markdown(
+            md.split("\n## Transcript").next().unwrap_or(md),
+        ));
+    }
+    // The transcript: speakers numbered in the order they first speak (Trowel colours them by number).
+    let lines: Vec<&Value> = v["transcript"].as_array().into_iter().flatten().collect();
+    let mut speakers: Vec<String> = Vec::new();
+    let segments: Vec<Value> = lines
+        .iter()
+        .map(|s| {
+            let who = s["speaker"].as_str().unwrap_or("").to_string();
+            let idx = speakers.iter().position(|x| *x == who).unwrap_or_else(|| {
+                speakers.push(who.clone());
+                speakers.len() - 1
+            });
+            let text = s["text"].as_str().unwrap_or("");
+            let ms = s["t_ms"].as_i64().unwrap_or(0);
+            let mut seg = json!({"t": b::clock(ms), "t_ms": ms, "speaker": who, "speaker_index": idx,
+                                 "html": b::esc(text.trim())});
+            if b::matches(text, query) {
+                seg["hit"] = json!(true);
+            }
+            seg
+        })
+        .collect();
+    let total = segments.len();
+    let hits = segments.iter().filter(|s| s["hit"] == json!(true)).count();
+    let mut truncated = None;
+    if total > 0 {
+        let size: usize = segments.iter().map(|s| s.to_string().len()).sum();
+        let shown: Vec<Value> = if size <= TRANSCRIPT_BYTES {
+            segments
+        } else if !query.trim().is_empty() {
+            segments
+                .into_iter()
+                .filter(|s| s["hit"] == json!(true))
+                .collect()
+        } else {
+            let mut used = 0;
+            segments
+                .into_iter()
+                .take_while(|s| {
+                    used += s.to_string().len();
+                    used <= TRANSCRIPT_BYTES
+                })
+                .collect()
+        };
+        blocks.push(b::heading_block(2, "Transcript"));
+        let n_shown = shown.len();
+        blocks.push(json!({"type": "transcript", "segments": shown}));
+        if n_shown < total {
+            truncated = Some(json!({"shown": n_shown, "total": total}));
+            let what = if query.trim().is_empty() {
+                format!("Showing the first {n_shown} of {total} lines.")
+            } else {
+                format!(
+                    "Showing the {n_shown} line{} of {total}.",
+                    if n_shown == 1 {
+                        " that matches"
+                    } else {
+                        "s that match"
+                    }
+                )
+            };
+            blocks.push(b::callout(
+                "neutral",
+                None,
+                &format!("{what} The whole transcript is in the note in Obsidian (Ctrl+↵)."),
+            ));
+        }
+    }
+    let status = match (total, query.trim().is_empty(), hits) {
+        (0, ..) => "No transcript".to_string(),
+        (n, true, _) => format!(
+            "{n} line{} · type to filter the transcript",
+            if n == 1 { "" } else { "s" }
+        ),
+        (_, false, 0) => format!("No line says “{}”", query.trim()),
+        (n, false, h) => format!("{h} of {n} lines match"),
+    };
+    let mut p = json!({"type": "markdown", "title": title_of(m), "subtitle": when(m),
+                       "markdown": crate::trowel_ext::tidy_markdown(v["markdown"].as_str().unwrap_or("")),
+                       "blocks": blocks});
+    if let Some(t) = truncated {
+        p["truncated"] = t;
+    }
+    (p, status)
 }
 
 #[cfg(test)]
@@ -372,6 +595,129 @@ mod tests {
             .iter()
             .filter_map(|a| a["id"].as_str())
             .collect()
+    }
+
+    #[test]
+    fn with_protocol_v5_enter_reads_a_finished_meeting_and_the_review_is_ctrl_e() {
+        let r = meeting_row_v5(&m(json!({})), "2026-11-24");
+        assert_eq!(
+            r["actions"][0],
+            json!({"id": "read", "label": "Read the notes", "keys": "enter",
+                   "push": {"view_id": "meeting", "params": {"id": "m1"}}})
+        );
+        let keys: Vec<(&str, &str)> = r["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| Some((a["id"].as_str()?, a["keys"].as_str()?)))
+            .collect();
+        assert!(keys.contains(&("review", "ctrl+e")) && keys.contains(&("open", "ctrl+enter")));
+        assert_eq!(keys.iter().filter(|(_, k)| *k == "enter").count(), 1);
+        // A meeting that isn't done keeps its own ↵ (try again, transcribe now).
+        let failed = meeting_row_v5(
+            &m(json!({"state": "failed", "failed_step": "cleaning"})),
+            "2026-11-24",
+        );
+        assert_eq!(failed["actions"][0]["id"], "retry");
+    }
+
+    fn transcript_meeting() -> Value {
+        json!({"meeting": m(json!({"attendees": ["Jazer"], "language": "en"})), "markdown": "## Summary\n\n- x",
+               "notes": {"summary": ["We agreed on the plan."],
+                         "decisions": [{"text": "Ship Friday", "at": "03:10"}],
+                         "action_items": [{"text": "Send the mapping", "due": "2026-11-27"}],
+                         "topics": [{"title": "Royalties", "from": "01:00", "to": "04:00", "points": ["Orbit first"]}]},
+               "transcript": [{"t_ms": 0, "speaker": "Me", "text": "Hello"},
+                              {"t_ms": 192_000, "speaker": "Jazer", "text": "The mandate flow <b>works</b>"},
+                              {"t_ms": 200_000, "speaker": "Me", "text": "Great, the mandate is done"}]})
+    }
+
+    #[test]
+    fn the_meeting_view_has_its_notes_then_the_transcript_and_the_query_flags_hits() {
+        let (p, status) = meeting_detail(&transcript_meeting(), "");
+        let types: Vec<&str> = p["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            types,
+            [
+                "properties",
+                "heading",
+                "list",
+                "heading",
+                "list",
+                "heading",
+                "list",
+                "heading",
+                "heading",
+                "list",
+                "heading",
+                "transcript"
+            ]
+        );
+        let blocks = p["blocks"].as_array().unwrap();
+        assert_eq!(blocks[1]["html"], "Summary");
+        assert_eq!(blocks[3]["html"], "Decisions");
+        assert_eq!(blocks[4]["items"][0]["html"], "Ship Friday · 03:10");
+        assert_eq!(blocks[5]["html"], "Action items");
+        assert_eq!(
+            blocks[6]["items"][0]["checked"], false,
+            "action items are tasks"
+        );
+        assert_eq!(
+            blocks[6]["items"][0]["html"],
+            "Send the mapping · due Fri 27 Nov"
+        );
+        let t = &blocks[11]["segments"];
+        assert_eq!(
+            t[1],
+            json!({"t": "03:12", "t_ms": 192_000, "speaker": "Jazer", "speaker_index": 1,
+                   "html": "The mandate flow &lt;b&gt;works&lt;/b&gt;"})
+        );
+        assert_eq!(t[2]["speaker_index"], 0, "a speaker keeps their number");
+        assert_eq!(status, "3 lines · type to filter the transcript");
+        assert_eq!(p["title"], "Weekly sync");
+
+        let (p, status) = meeting_detail(&transcript_meeting(), "mandate");
+        let segs = p["blocks"].as_array().unwrap().last().unwrap()["segments"].clone();
+        let hits: Vec<bool> = segs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["hit"] == json!(true))
+            .collect();
+        assert_eq!(
+            hits,
+            [false, true, true],
+            "every line stays; the matching ones are flagged"
+        );
+        assert_eq!(status, "2 of 3 lines match");
+        let (_, status) = meeting_detail(&transcript_meeting(), "zebra");
+        assert_eq!(status, "No line says “zebra”");
+    }
+
+    #[test]
+    fn a_transcript_too_long_for_one_preview_keeps_the_hits_or_the_start_and_says_so() {
+        let mut v = transcript_meeting();
+        let long: Vec<Value> = (0..2000)
+            .map(|i| json!({"t_ms": i * 1000, "speaker": "Me", "text": format!("line {i} {}", if i == 1500 { "zebra" } else { "words words words" })}))
+            .collect();
+        v["transcript"] = json!(long);
+        let (p, _) = meeting_detail(&v, "zebra");
+        let blocks = p["blocks"].as_array().unwrap();
+        let t = &blocks[blocks.len() - 2];
+        assert_eq!(t["segments"].as_array().unwrap().len(), 1);
+        assert_eq!(p["truncated"], json!({"shown": 1, "total": 2000}));
+        assert!(blocks.last().unwrap()["html"]
+            .as_str()
+            .unwrap()
+            .contains("Showing the 1 line that matches of 2000."));
+        let (p, _) = meeting_detail(&v, "");
+        assert!(p.to_string().len() < 64 * 1024, "{}", p.to_string().len());
+        assert!(p["truncated"]["shown"].as_u64().unwrap() < 2000);
     }
 
     #[test]

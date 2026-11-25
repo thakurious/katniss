@@ -228,11 +228,17 @@ pub fn mail_row(m: &Value, now: i64) -> Value {
     } else {
         str_of(m, "from_name")
     };
+    // The preview is the mail itself; ↵ shows the reply form in its place.
+    let mut actions =
+        vec![json!({"id": "reply", "label": "Reply…", "keys": "enter", "opens": "form"})];
+    if !str_of(m, "url").is_empty() {
+        actions.push(json!({"id": "open-gmail", "label": "Open in Gmail", "keys": "ctrl+1"}));
+    }
     let mut row = json!({"id": format!("mc|r|{}", str_of(m, "id")), "title": str_of(m, "subject"),
            "subtitle": who, "icon": "inbox", "group": "Reply to",
            "accessories": [{"text": ago(m["ts"].as_i64().unwrap_or(0), now), "tone": "muted"}],
            "keywords": [str_of(m, "from"), str_of(m, "verdict")],
-           "actions": []});
+           "actions": actions});
     // An important mail's dot in place of the icon.
     if str_of(m, "verdict") == "important" {
         row["glyph"] = json!({"kind": "dot", "tone": "accent"});
@@ -280,9 +286,202 @@ pub fn compose_form(reply: Option<&Value>, people: &[Value]) -> Value {
     ], "submit": {"id": "compose-preview", "label": "Show the preview", "keys": "ctrl+enter"}})
 }
 
+/// `2026-11-25 14:05` (the daemon's local time) as the date rules say it: "Today 14:05", "Mon 14:05", "2 Nov 14:05".
+pub fn mail_time(local: &str, today: &str) -> String {
+    match local.split_once(' ') {
+        Some((day, time)) => format!("{} {time}", crate::trowel_ext::short_day(day, today)),
+        None => crate::trowel_ext::short_day(local, today),
+    }
+}
+
+fn who(m: &Value) -> String {
+    match (str_of(m, "from_name"), str_of(m, "from")) {
+        ("", a) => a.to_string(),
+        (n, "") => n.to_string(),
+        (n, a) => format!("{n} <{a}>"),
+    }
+}
+
+/// One mail as a `mail` block: header and body (blocks).
+fn mail_block(m: &Value, today: &str) -> Value {
+    let to: Vec<String> = str_of(m, "to")
+        .split(',')
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let body = m["body"]
+        .as_str()
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or(str_of(m, "snippet"));
+    json!({"type": "mail", "from": who(m), "to": to, "cc": [], "subject": str_of(m, "subject"),
+           "date": mail_time(str_of(m, "time"), today),
+           "blocks": crate::trowel_blocks::from_markdown(&crate::trowel_ext::tidy_markdown(body))})
+}
+
+/// The preview of a mail to answer: the mail itself (From, To, Date, its body). `thread` is `mail_thread`'s answer,
+/// oldest first; with protocol v5 the mail is a `mail` block and the thread's earlier messages are `mail` blocks above
+/// it marked `collapsed`.
+pub fn mail_preview(thread: &[Value], id: &str, today: &str, v5: bool) -> Value {
+    let Some(at) = thread.iter().position(|m| m["id"] == id) else {
+        return json!({"type": "markdown", "markdown": "This mail isn't stored any more."});
+    };
+    let m = &thread[at];
+    let body = m["body"]
+        .as_str()
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or(str_of(m, "snippet"));
+    let mut props = vec![
+        json!({"label": "From", "value": who(m)}),
+        json!({"label": "To", "value": str_of(m, "to")}),
+        json!({"label": "Date", "value": mail_time(str_of(m, "time"), today)}),
+    ];
+    if at > 0 {
+        props.push(
+            json!({"label": "Thread", "value": format!("{} earlier in this conversation", at)}),
+        );
+    }
+    let mut p = json!({"type": "markdown", "title": str_of(m, "subject"), "properties": props,
+                       "markdown": crate::trowel_ext::tidy_markdown(body)});
+    if v5 {
+        let mut blocks: Vec<Value> = thread[..at]
+            .iter()
+            .map(|e| {
+                let mut b = mail_block(e, today);
+                b["collapsed"] = json!(true);
+                b
+            })
+            .collect();
+        blocks.push(mail_block(m, today));
+        p["blocks"] = json!(blocks);
+        // The mail block is the header: From, To and Date aren't said twice.
+        p.as_object_mut().map(|o| o.remove("properties"));
+    }
+    p
+}
+
+/// What a Jira action waiting to be sent changes, as `diff` rows (`label`, `old`, `new`); `None` for other actions.
+pub fn pending_diff(a: &Value) -> Option<Vec<Value>> {
+    use almanac_connect::jira_edit::{label_of, show, EDITABLE};
+    let p = &a["payload"];
+    match str_of(a, "kind") {
+        "jira_update" => Some(
+            EDITABLE
+                .iter()
+                .filter_map(|f| {
+                    let new = p["changes"].get(*f)?;
+                    Some(json!({"label": label_of(f), "old": show(f, &p["before"][*f]), "new": show(f, new)}))
+                })
+                .collect(),
+        ),
+        "transition" => {
+            let to = p["to_name"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| (p["to_category"] == "done").then(|| "Done".to_string()))?;
+            let mut row = json!({"label": "Status", "new": to});
+            if let Some(f) = p["from"].as_str() {
+                row["old"] = json!(f);
+            }
+            Some(vec![row])
+        }
+        _ => None,
+    }
+}
+
+/// The blocks of a pending action's preview with protocol v5: a Jira change as a `diff`, anything else as its text,
+/// then the line saying what ↵ does.
+pub fn pending_blocks(a: &Value) -> Vec<Value> {
+    use crate::trowel_blocks as b;
+    let mut out = match pending_diff(a).filter(|d| !d.is_empty()) {
+        Some(rows) => vec![json!({"type": "diff", "rows": rows})],
+        None => b::from_markdown(&crate::trowel_ext::tidy_markdown(str_of(a, "preview"))),
+    };
+    out.push(b::paragraph(
+        "↵ sends exactly this. Ctrl+Delete throws it away.",
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mail_to_answer_previews_as_the_mail_with_its_thread_folded_above() {
+        let thread = [
+            json!({"id": "g0", "thread": "t", "time": "2026-11-23 09:00", "from": "me@x.com", "to": "a@b.c",
+                   "subject": "Plan", "body": "First?"}),
+            json!({"id": "g1", "thread": "t", "time": "2026-11-25 14:05", "from": "a@b.c", "from_name": "Jazer",
+                   "to": "me@x.com, c@d.e", "subject": "Re: Plan", "body": "Yes.\n\nShip **Friday**."}),
+        ];
+        let p = mail_preview(&thread, "g1", "2026-11-25", false);
+        assert_eq!(p["title"], "Re: Plan");
+        assert_eq!(p["properties"][2]["value"], "Today 14:05");
+        assert_eq!(
+            p["properties"][3]["value"],
+            "1 earlier in this conversation"
+        );
+        assert!(
+            p["blocks"].is_null(),
+            "an older Trowel parses the Markdown itself"
+        );
+        let p = mail_preview(&thread, "g1", "2026-11-25", true);
+        let blocks = p["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["collapsed"], true);
+        assert_eq!(blocks[0]["date"], "Mon 09:00");
+        assert_eq!(
+            (
+                blocks[1]["from"].clone(),
+                blocks[1]["to"].clone(),
+                blocks[1]["subject"].clone()
+            ),
+            (
+                json!("Jazer <a@b.c>"),
+                json!(["me@x.com", "c@d.e"]),
+                json!("Re: Plan")
+            )
+        );
+        assert_eq!(blocks[1]["blocks"][1]["html"], "Ship <b>Friday</b>.");
+        assert!(p["properties"].is_null());
+        assert_eq!(
+            mail_preview(&thread, "gone", "2026-11-25", true)["type"],
+            "markdown"
+        );
+        // ↵ replies (the form shows in the preview), Ctrl+1 opens Gmail.
+        let r = mail_row(
+            &json!({"id": "g1", "subject": "s", "from": "a@b.c", "ts": 0, "url": "https://mail"}),
+            0,
+        );
+        assert_eq!(r["actions"][0]["id"], "reply");
+        assert_eq!(r["actions"][1]["keys"], "ctrl+1");
+    }
+
+    #[test]
+    fn a_jira_change_waiting_to_send_is_a_diff_then_the_hint() {
+        let edit = json!({"kind": "jira_update", "integration": "jira",
+            "payload": {"key": "AD-1", "changes": {"story_points": 3, "summary": "New"}, "before": {"story_points": 5, "summary": "Old"}}});
+        let b = pending_blocks(&edit);
+        assert_eq!(
+            b[0],
+            json!({"type": "diff", "rows": [{"label": "Summary", "old": "Old", "new": "New"},
+                                            {"label": "Story points", "old": "5", "new": "3"}]})
+        );
+        assert_eq!(
+            b[1]["html"],
+            "↵ sends exactly this. Ctrl+Delete throws it away."
+        );
+        let mv = json!({"kind": "transition", "payload": {"key": "AD-1", "to_name": "Done", "from": "In Progress"}});
+        assert_eq!(
+            pending_diff(&mv).unwrap(),
+            vec![json!({"label": "Status", "new": "Done", "old": "In Progress"})]
+        );
+        let comment = json!({"kind": "comment", "preview": "**Comment on AD-1**\n\nLooks good"});
+        assert_eq!(
+            pending_blocks(&comment)[0]["html"],
+            "<b>Comment on AD-1</b>"
+        );
+    }
 
     fn card(which: &str) -> Value {
         json!({"integration": which, "enabled": true, "write": false, "last_ok": 940, "error": null, "pending": 2,

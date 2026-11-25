@@ -348,12 +348,7 @@ fn parse(lines: &[&str]) -> Vec<Value> {
             continue;
         }
         if let Some(f) = fence(t) {
-            let lang = t[3..]
-                .trim()
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_string();
+            let lang = t[3..].split_whitespace().next().unwrap_or("").to_string();
             let pad = indent(line);
             let mut text = Vec::new();
             i += 1;

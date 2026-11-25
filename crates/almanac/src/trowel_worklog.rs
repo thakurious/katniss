@@ -215,7 +215,7 @@ pub fn logged_notice(entry: &Value, why: Option<&str>) -> Value {
         None => format!("{} logged", short(secs)),
     };
     json!({
-        "id": "almanac-timer-logged", "icon": "timer", "priority": 60, "title": title,
+        "id": "almanac-timer-logged", "icon": "check", "priority": 60, "title": title,
         "subtitle": entry["todo_text"].as_str().unwrap_or(""), "ttl": 20,
         "actions": [{"id": "note", "label": "Add a note",
                      "opens": {"ext": crate::trowel_ext::EXT_ID, "view_id": "worklog",

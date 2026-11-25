@@ -170,7 +170,7 @@ impl Ext {
     }
 
     /// The preview of a row of the integration views, or `None` when it isn't one.
-    pub(super) fn connect_preview(&self, row_id: &str) -> Option<Value> {
+    pub(super) fn connect_preview(&self, row_id: &str, view: Option<u64>) -> Option<Value> {
         if let Some(which) = row_id.strip_prefix("ig|") {
             return Some(match self.status() {
                 Ok(s) => s["integrations"]
@@ -216,8 +216,48 @@ impl Ext {
                 Ok(v) => v["actions"]
                     .as_array()
                     .and_then(|a| a.iter().find(|x| x["action"] == id))
-                    .map_or_else(|| json!({"type": "markdown", "markdown": "This one is gone: it was sent or thrown away."}), ui::pending_preview),
+                    .map_or_else(|| json!({"type": "markdown", "markdown": "This one is gone: it was sent or thrown away."}), |a| {
+                        let mut p = ui::pending_preview(a);
+                        // Protocol v5: a Jira change as a before/after diff, then what ↵ does.
+                        if self.v5 {
+                            p["blocks"] = json!(ui::pending_blocks(a));
+                        }
+                        p
+                    }),
                 Err(e) => json!({"type": "markdown", "markdown": format!("Can't read what is waiting: {e}")}),
+            });
+        }
+        let composing = view.and_then(|n| {
+            self.views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&n)
+                .and_then(|v| v.composing.clone())
+        });
+        if let Some(id) = row_id
+            .strip_prefix("mc|r|")
+            .filter(|id| composing.as_deref() != Some(*id))
+        {
+            // The mail itself until ↵ asks for the reply form.
+            let thread = self
+                .dcall("mail_list", json!({"limit": 30}))
+                .ok()
+                .and_then(|l| {
+                    l["mails"]
+                        .as_array()?
+                        .iter()
+                        .find(|m| m["id"] == id)
+                        .and_then(|m| m["thread"].as_str().map(str::to_string))
+                })
+                .and_then(|t| self.dcall("mail_thread", json!({"thread": t})).ok());
+            return Some(match thread {
+                Some(t) => ui::mail_preview(
+                    t["thread"].as_array().map_or(&[][..], |a| a.as_slice()),
+                    id,
+                    &self.today_key(),
+                    self.v5,
+                ),
+                None => json!({"type": "markdown", "markdown": "This mail isn't stored any more."}),
             });
         }
         if row_id == "mc|new" || row_id.starts_with("mc|r|") {
@@ -249,6 +289,7 @@ impl Ext {
                     v.gen = gen;
                     if let Some(c) = chip.filter(|_| v.view == "mail") {
                         v.chip = c.to_string();
+                        v.composing = None;
                     }
                     (*n, gen)
                 })
@@ -266,6 +307,7 @@ impl Ext {
         row_id: &str,
         action: &str,
         form: &Value,
+        view: Option<u64>,
     ) -> bool {
         if let Some(which) = row_id.strip_prefix("ig|") {
             match action {
@@ -361,6 +403,49 @@ impl Ext {
             }
             self.refresh_views_of(&["mail", "inbox", "settings"], None);
             return true;
+        }
+        if let Some(id) = row_id.strip_prefix("mc|r|") {
+            match action {
+                "reply" => {
+                    // The reply form takes the mail's place in the preview of this view.
+                    let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let session = view.filter(|n| {
+                        let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+                        g.get_mut(n).is_some_and(|v| {
+                            v.composing = Some(id.to_string());
+                            v.gen = gen;
+                            true
+                        })
+                    });
+                    if let Some(n) = session {
+                        self.push_view(n, gen, false);
+                    }
+                    return true;
+                }
+                "open-gmail" => {
+                    let url = self
+                        .dcall("mail_list", json!({"limit": 30}))
+                        .ok()
+                        .and_then(|l| {
+                            l["mails"]
+                                .as_array()?
+                                .iter()
+                                .find(|m| m["id"] == id)
+                                .and_then(|m| {
+                                    m["url"]
+                                        .as_str()
+                                        .filter(|u| !u.is_empty())
+                                        .map(str::to_string)
+                                })
+                        });
+                    match url {
+                        Some(u) => self.open_url(&u),
+                        None => self.toast("No Gmail link for this mail"),
+                    }
+                    return true;
+                }
+                _ => {}
+            }
         }
         if row_id == "mc|new" || row_id.starts_with("mc|r|") {
             if action == "compose-preview" {
