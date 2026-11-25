@@ -205,8 +205,21 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         first["id"]
             .as_str()
             .unwrap()
-            .starts_with("s|session|claude:s1"),
+            .starts_with("hit|session|claude:s1"),
         "{rows}"
+    );
+    // Its preview is the session's own (a hit's id once began like a setting's, `s|`, and previewed as
+    // "This setting is gone").
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 12, "row_id": first["id"]}),
+    );
+    let hp = wait_for("a hit's preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 12)
+    });
+    let md = hp["preview"]["markdown"].as_str().unwrap_or("");
+    assert!(
+        md.contains("Mandate retry flow") && !md.contains("setting"),
+        "{hp}"
     );
 
     // 3. The Memory view lists work by day, and previews an entity.

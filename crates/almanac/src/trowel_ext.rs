@@ -210,11 +210,34 @@ pub fn entity_row(prefix: &str, it: &Value, today: Option<&str>) -> Value {
     row
 }
 
-/// `(kind, id)` of an entity row id made by `entity_row`.
+/// The prefix of a "From your work" search hit's row id (Trowel's main list and the Ask view's "Found in your
+/// work"). Not `s`: that is a setting's row (`s|<key>`), and a hit routed there previewed as "This setting is gone".
+pub const HIT: &str = "hit";
+
+/// `(kind, id)` of an entity row id made by `entity_row`: a Memory row (`m|`), a source of an answer (`src|`) or a
+/// search hit (`hit|`). Any other row id is `None`, so another view's row can't be taken for an entity.
 pub fn parse_entity_row(row_id: &str) -> Option<(&str, &str)> {
     let mut p = row_id.splitn(3, '|');
-    p.next()?;
+    if !matches!(p.next()?, "m" | "src" | HIT) {
+        return None;
+    }
     Some((p.next()?, p.next()?))
+}
+
+/// The preview of an entity from the daemon's `entity_get` answer.
+pub fn entity_preview_of(v: &Value) -> Value {
+    let md: String = v["markdown"]
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .take(60_000)
+        .collect();
+    json!({"type": "markdown", "markdown": md})
+}
+
+/// What an entity's preview says when it can't be read.
+pub fn entity_error_preview(_kind: &str, error: &str) -> Value {
+    json!({"type": "markdown", "markdown": format!("Can't read this: {error}")})
 }
 
 fn action_label(a: &str) -> &str {
@@ -696,7 +719,7 @@ impl Ext {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|h| entity_row("s", h, None))
+                .map(|h| entity_row(HIT, h, None))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -867,6 +890,9 @@ impl Ext {
                 json!({"type": "markdown", "markdown": format!(
                     "## {q}\n\nPress **↵** to ask. The question and the matching work notes go to Claude, on your subscription.\n\n**Shift+↵** asks as a follow-up to the last answer.")})
             }
+        } else if let Some((kind, id)) = parse_entity_row(&row_id) {
+            // Before every other prefix: a hit is the same entity wherever it is listed.
+            self.entity_preview(kind, id)
         } else if let Some(id) = row_id.strip_prefix("mt|") {
             match self.dcall("meeting_get", json!({"meeting": id})) {
                 Ok(v) => crate::trowel_meetings::meeting_preview(
@@ -973,19 +999,6 @@ impl Ext {
             }
         } else if let Some(id) = row_id.strip_prefix("i|") {
             self.inbox_preview(id)
-        } else if let Some((kind, id)) = parse_entity_row(&row_id) {
-            match self.dcall("entity_get", json!({"kind": kind, "entity": id})) {
-                Ok(v) => {
-                    let md: String = v["markdown"]
-                        .as_str()
-                        .unwrap_or("")
-                        .chars()
-                        .take(60_000)
-                        .collect();
-                    json!({"type": "markdown", "markdown": md})
-                }
-                Err(e) => json!({"type": "markdown", "markdown": format!("Can't read this: {e}")}),
-            }
         } else {
             return;
         };
@@ -993,6 +1006,14 @@ impl Ext {
             "ext_preview",
             json!({"request_id": request_id, "preview": preview}),
         );
+    }
+
+    /// A feature, session, PR or other stored thing: its note, or what the index holds.
+    fn entity_preview(&self, kind: &str, id: &str) -> Value {
+        match self.dcall("entity_get", json!({"kind": kind, "entity": id})) {
+            Ok(v) => entity_preview_of(&v),
+            Err(e) => entity_error_preview(kind, &e.to_string()),
+        }
     }
 
     fn inbox_preview(&self, id: &str) -> Value {
@@ -1093,6 +1114,8 @@ impl Ext {
                 me.ask_action(q, &action);
             } else if let Some(id) = row_id.strip_prefix("h|") {
                 me.history_action(id, &action);
+            } else if let Some((kind, id)) = parse_entity_row(&row_id) {
+                me.entity_action(kind, id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
             } else if me.connect_action(&row_id, &action, &form) {
@@ -1110,8 +1133,6 @@ impl Ext {
                 me.meeting_review_action(kind, id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
                 me.inbox_action(id, &action, view);
-            } else if let Some((kind, id)) = parse_entity_row(&row_id) {
-                me.entity_action(kind, id, &action);
             }
         });
     }
@@ -1528,7 +1549,7 @@ impl Ext {
         if with_hits && text.chars().count() >= 3 && Some(text) != current {
             if let Ok(v) = self.dcall("search", json!({"query": text, "limit": 8})) {
                 for h in v["hits"].as_array().into_iter().flatten() {
-                    let mut r = entity_row("s", h, None);
+                    let mut r = entity_row(HIT, h, None);
                     r["group"] = json!("Found in your work");
                     rows.push(r);
                 }
@@ -2781,12 +2802,40 @@ mod tests {
         assert_eq!(r["actions"][0]["id"], "open");
         assert_eq!(r["actions"][0]["keys"], "enter");
         let commit = json!({"kind": "commit", "id": "abc", "title": "fix", "day": "2026-11-22"});
-        assert_eq!(entity_row("s", &commit, None)["actions"], json!([]));
+        assert_eq!(entity_row(HIT, &commit, None)["actions"], json!([]));
         let pr = json!({"kind": "pr", "id": "h/o/r#1", "title": "PR", "day": "2026-11-22"});
-        let a = entity_row("s", &pr, None)["actions"].clone();
+        let a = entity_row(HIT, &pr, None)["actions"].clone();
         assert_eq!(a[0]["id"], "open-pr");
         assert_eq!(a[0]["keys"], "enter");
         assert_eq!(parse_entity_row("m|pr|h/o/r#1"), Some(("pr", "h/o/r#1")));
+    }
+
+    #[test]
+    fn a_search_hit_is_an_entity_row_and_never_a_settings_row() {
+        let f = json!({"kind": "feature", "id": "592", "title": "Mandates", "day": "2026-11-22"});
+        let hit = entity_row(HIT, &f, None);
+        let id = hit["id"].as_str().unwrap();
+        assert_eq!(id, "hit|feature|592");
+        assert!(
+            !id.starts_with("s|"),
+            "`s|` is a setting's row: a hit there previewed as \"This setting is gone\""
+        );
+        assert_eq!(parse_entity_row(id), Some(("feature", "592")));
+        assert_eq!(
+            parse_entity_row("src|session|claude:a"),
+            Some(("session", "claude:a"))
+        );
+        // Rows of other views are not entities, even with two bars in them.
+        for other in [
+            "s|llm.primary",
+            "ms|m1|0",
+            "ip|slack|channel|C1",
+            "mc|r|g1",
+            "t|4",
+            "w|3",
+        ] {
+            assert_eq!(parse_entity_row(other), None, "{other}");
+        }
     }
 
     #[test]
