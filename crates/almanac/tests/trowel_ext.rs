@@ -726,6 +726,33 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         !done_row["accessories"].to_string().contains("Needs review"),
         "{done_row}"
     );
+    // Reopening the reviewed meeting to edit it ("Edit names, note and tasks") pushes the review rows, and they stay
+    // until "Done reviewing" (it used to bounce straight back to the list with "Review complete").
+    let latest = |m: &MockTrowel| {
+        m.received()
+            .into_iter()
+            .rev()
+            .find(|v| v["op"] == "ext_view_rows" && v["view_session"] == 12)
+    };
+    std::thread::sleep(Duration::from_millis(400));
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mt|done1", "action_id": "review", "view_session": 12}));
+    wait_for("the review rows after review", 10, || {
+        latest(&trowel).filter(|v| v["rows"][0]["id"] == "mr|done1")
+    });
+    std::thread::sleep(Duration::from_millis(600));
+    let edit = latest(&trowel).unwrap();
+    assert_eq!(
+        edit["rows"][0]["id"], "mr|done1",
+        "still the review: {edit}"
+    );
+    assert!(
+        edit["status"].as_str().unwrap_or("").starts_with("Review"),
+        "{edit}"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mf|done1", "action_id": "finish", "view_session": 12}));
+    wait_for("the list after Done reviewing", 10, || {
+        latest(&trowel).filter(|v| v["rows"][0]["id"] == "mt|done1")
+    });
     // The saved names are offered next time.
     let names: String = c
         .query_row("SELECT group_concat(name) FROM people", [], |r| r.get(0))

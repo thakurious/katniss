@@ -662,6 +662,10 @@ struct ViewState {
     editing: Option<i64>,
     /// The Meetings view: the meeting being reviewed (names, a note, the tasks it found).
     review: Option<String>,
+    /// Whether that meeting was already reviewed when its review was opened (`None` until the first list is made).
+    /// Only a review that becomes complete while open goes back to the list by itself; reopening a reviewed meeting
+    /// to edit it (Ctrl+E) stays until "Done reviewing".
+    review_was_done: Option<bool>,
     /// The Todos and Work log views: the time form showing (log time, stop with a note, edit an entry).
     timeform: Option<TimeForm>,
     /// The Settings view: the key whose form is showing.
@@ -880,7 +884,7 @@ impl Ext {
             "mail" => self.mail_view_rows(&text, &chip),
             "jira" => self.jira_view_rows(&text, &chip),
             "meetings" => match review {
-                Some(id) => self.meeting_review_rows(&id),
+                Some(id) => self.meeting_review_rows(session, &id),
                 None => self.meetings_view_rows(&text, &chip),
             },
             _ => return,
@@ -935,6 +939,7 @@ impl Ext {
                             current: None,
                             editing: None,
                             review: body["params"]["review"].as_str().map(str::to_string),
+                            review_was_done: None,
                             timeform: body["params"]["entry"].as_i64().map(TimeForm::Entry),
                             setting: None,
                         },
@@ -1350,6 +1355,7 @@ impl Ext {
                         .get_mut(&session)
                     {
                         v.review = Some(id.to_string());
+                        v.review_was_done = None;
                     }
                 }
             }
@@ -1385,16 +1391,27 @@ impl Ext {
     }
 
     /// The review of one meeting: the form for names and a note, the notes, the tasks it found for the person.
-    fn meeting_review_rows(&self, id: &str) -> anyhow::Result<ViewOut> {
+    fn meeting_review_rows(&self, session: u64, id: &str) -> anyhow::Result<ViewOut> {
         let v = self.dcall("meeting_get", json!({"meeting": id}))?;
         let m = v["meeting"].clone();
-        // Names saved and every task answered: the review is done. Back to the list, and the Island lets go.
-        if m["reviewed"] == json!(true) {
+        let reviewed = m["reviewed"] == json!(true);
+        let was_done = self
+            .views
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&session)
+            .map_or(reviewed, |v| *v.review_was_done.get_or_insert(reviewed));
+        // Names saved and every task answered while the review was open: it is done. Back to the list, and the
+        // Island lets go. A meeting that was already reviewed when opened (to edit it) stays until "Done reviewing".
+        if reviewed && !was_done {
             let was_open = {
                 let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
                 g.values_mut()
-                    .filter(|v| v.review.as_deref() == Some(id))
-                    .map(|v| v.review = None)
+                    .filter(|v| v.review.as_deref() == Some(id) && v.review_was_done != Some(true))
+                    .map(|v| {
+                        v.review = None;
+                        v.review_was_done = None;
+                    })
                     .count()
                     > 0
             };
@@ -1584,6 +1601,7 @@ impl Ext {
                 v.gen = gen;
                 if leave {
                     v.review = None;
+                    v.review_was_done = None;
                 }
             }
             self.push_view(session, gen, false);
