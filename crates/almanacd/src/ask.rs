@@ -28,6 +28,8 @@ pub enum Event {
         text: String,
         citations: Vec<Value>,
         mode: &'static str,
+        /// The model that wrote the answer (`None` when none was asked).
+        model: Option<String>,
     },
     /// Not now: `retry_at` (epoch seconds) when known.
     Waiting {
@@ -141,6 +143,7 @@ pub fn run(
             text: format!("{}.", ask::NOT_FOUND),
             citations: Vec::new(),
             mode,
+            model: None,
         });
         return;
     }
@@ -190,6 +193,7 @@ pub fn run(
                 text: a.text,
                 citations,
                 mode,
+                model: Some(r.model.clone()),
             });
         }
         Err(Error::Wait { until, why }) => emit(Event::Waiting {
@@ -288,8 +292,9 @@ pub fn event_json(ask: u64, ev: Event) -> Value {
             text,
             citations,
             mode,
+            model,
         } => {
-            json!({"event": "ask_done", "ask": ask, "text": text, "citations": citations, "mode": mode})
+            json!({"event": "ask_done", "ask": ask, "text": text, "citations": citations, "mode": mode, "model": model})
         }
         Event::Waiting { why, retry_at } => {
             json!({"event": "ask_waiting", "ask": ask, "why": why, "retry_at": retry_at})

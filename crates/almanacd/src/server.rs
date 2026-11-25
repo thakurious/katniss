@@ -457,6 +457,7 @@ fn ask_start(
                         text,
                         citations,
                         mode,
+                        ..
                     } = &ev
                     {
                         ask::save(&conn, now(), &question_text, text, citations, mode);

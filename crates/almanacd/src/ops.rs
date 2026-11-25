@@ -39,6 +39,7 @@ fn str_of<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
 pub fn vault_id(kind: &str, id: &str) -> Option<String> {
     match kind {
         "feature" => Some(format!("feature:{id}")),
+        "day" => Some(format!("day:{id}")),
         _ => note_id(kind, id),
     }
 }
@@ -102,16 +103,47 @@ pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"hits": rows, "mode": if qvec.is_some() { "hybrid" } else { "keyword" }}))
 }
 
-/// `memory_list {kind?, text?, limit?}`: features, sessions and PRs, newest first.
+/// What Memory lists, newest first: features, sessions, PRs, Daybooks (`day`) and recorded meetings.
+const MEMORY: &str = "SELECT kind, id, title, project, ts, status FROM (
+       SELECT 'feature' AS kind, CAST(f.id AS TEXT) AS id, COALESCE(f.title, f.slug) AS title,
+              p.name AS project, COALESCE(f.last_ts, 0) AS ts, f.status AS status
+         FROM features f JOIN projects p ON p.id = f.project_id WHERE p.excluded = 0
+       UNION ALL
+       SELECT 'session', s.id,
+              COALESCE(json_extract(s.summary, '$.title'), s.title, '(untitled session)'),
+              p.name, COALESCE(s.last_at, s.started_at, 0), s.tool
+         FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
+        WHERE COALESCE(p.excluded, 0) = 0 AND (s.summary IS NOT NULL OR s.turns > 0)
+       UNION ALL
+       SELECT 'pr', r.id, COALESCE(r.title, r.id), p.name,
+              COALESCE(r.merged_at, r.updated_at, r.created_at, 0), r.state
+         FROM prs r LEFT JOIN projects p ON p.id = r.project_id WHERE COALESCE(p.excluded, 0) = 0
+       UNION ALL
+       SELECT 'day', d.day, 'Daybook', NULL, COALESCE(d.amended_at, d.closed_at, d.draft_at, 0), d.state
+         FROM days d WHERE COALESCE(d.state, '') <> ''
+       UNION ALL
+       SELECT 'meeting', m.id, COALESCE(NULLIF(m.title, ''), 'Meeting'), NULL, COALESCE(m.started_at, 0), m.state
+         FROM meetings m
+     )
+     WHERE (?1 = 'all' OR kind = ?1)
+       AND (?2 IS NULL OR title LIKE ?2 ESCAPE '\\' OR COALESCE(project, '') LIKE ?2 ESCAPE '\\'
+            OR (kind = 'day' AND id LIKE ?2 ESCAPE '\\'))";
+
+/// The kinds `memory_list` takes besides `all`.
+pub const MEMORY_KINDS: [&str; 5] = ["day", "feature", "session", "pr", "meeting"];
+
+/// `memory_list {kind?, text?, limit?, offset?}`: features, sessions, PRs, Daybooks and meetings, newest first, a page
+/// of at most 200 from `offset`; `more` says whether older ones follow, `counts` how many of each kind match `text`.
 pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let kind = str_of(p, "kind").unwrap_or("all");
-    if !["all", "feature", "session", "pr"].contains(&kind) {
-        return Err(bad("\"kind\" is all, feature, session or pr"));
+    if kind != "all" && !MEMORY_KINDS.contains(&kind) {
+        return Err(bad("\"kind\" is all, day, feature, session, pr or meeting"));
     }
     let limit = p
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(100, |n| n.clamp(1, 200)) as i64;
+    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as i64;
     let like = str_of(p, "text").map(|t| {
         format!(
             "%{}%",
@@ -122,29 +154,13 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     });
     let conn = d.db();
     let mut s = conn
-        .prepare(
-            "SELECT kind, id, title, project, ts, status FROM (
-               SELECT 'feature' AS kind, CAST(f.id AS TEXT) AS id, COALESCE(f.title, f.slug) AS title,
-                      p.name AS project, COALESCE(f.last_ts, 0) AS ts, f.status AS status
-                 FROM features f JOIN projects p ON p.id = f.project_id WHERE p.excluded = 0
-               UNION ALL
-               SELECT 'session', s.id,
-                      COALESCE(json_extract(s.summary, '$.title'), s.title, '(untitled session)'),
-                      p.name, COALESCE(s.last_at, s.started_at, 0), s.tool
-                 FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
-                WHERE COALESCE(p.excluded, 0) = 0 AND (s.summary IS NOT NULL OR s.turns > 0)
-               UNION ALL
-               SELECT 'pr', r.id, COALESCE(r.title, r.id), p.name,
-                      COALESCE(r.merged_at, r.updated_at, r.created_at, 0), r.state
-                 FROM prs r LEFT JOIN projects p ON p.id = r.project_id WHERE COALESCE(p.excluded, 0) = 0
-             )
-             WHERE (?1 = 'all' OR kind = ?1)
-               AND (?2 IS NULL OR title LIKE ?2 ESCAPE '\\' OR COALESCE(project, '') LIKE ?2 ESCAPE '\\')
-             ORDER BY ts DESC LIMIT ?3",
-        )
+        .prepare(&format!(
+            "{MEMORY} ORDER BY ts DESC, id DESC LIMIT ?3 OFFSET ?4"
+        ))
         .map_err(internal)?;
+    // One more than asked: whether a next page exists.
     let rows = s
-        .query_map(params![kind, like, limit], |r| {
+        .query_map(params![kind, like, limit + 1, offset], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -157,15 +173,48 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
+    let more = rows.len() as i64 > limit;
     let items: Vec<Value> = rows
         .into_iter()
+        .take(limit as usize)
         .map(|(kind, id, title, project, ts, status)| {
             let note = vault_id(&kind, &id).and_then(|i| note_path_in(&conn, &i));
+            // A Daybook is the day it is about, not the moment it was written.
+            let day = if kind == "day" {
+                id.clone()
+            } else {
+                d.clock.day_key(ts)
+            };
             json!({"kind": kind, "id": id, "title": title, "project": project, "ts": ts,
-                   "day": d.clock.day_key(ts), "status": status, "note": note})
+                   "day": day, "status": status, "note": note})
         })
         .collect();
-    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
+    let mut counts = serde_json::Map::new();
+    let mut c = conn
+        .prepare(&format!(
+            "SELECT kind, count(*) FROM ({MEMORY}) GROUP BY kind"
+        ))
+        .map_err(internal)?;
+    let per_kind = c
+        .query_map(params!["all", like], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for k in MEMORY_KINDS {
+        counts.insert(k.into(), json!(0));
+    }
+    let mut all = 0;
+    for (k, n) in per_kind {
+        all += n;
+        counts.insert(k, json!(n));
+    }
+    counts.insert("all".into(), json!(all));
+    Ok(
+        json!({"items": items, "today": d.clock.day_key(now()), "more": more, "offset": offset,
+              "counts": counts}),
+    )
 }
 
 /// The Markdown of a note file without its frontmatter and region markers.
@@ -221,15 +270,27 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             }
         }
     };
-    let url: Option<String> = (kind == "pr")
-        .then(|| {
-            conn.query_row("SELECT url FROM prs WHERE id=?1", [id], |r| r.get(0))
-                .optional()
-                .ok()
-                .flatten()
-                .flatten()
-        })
-        .flatten();
+    let url: Option<String> = match kind {
+        "pr" => conn
+            .query_row("SELECT url FROM prs WHERE id=?1", [id], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+            .flatten(),
+        // A commit's page when its project is a GitHub repository.
+        "commit" => conn
+            .query_row(
+                "SELECT p.key FROM commits c JOIN projects p ON p.id = c.project_id WHERE c.sha=?1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .filter(|k| k.starts_with("github.com/"))
+            .map(|k| format!("https://{k}/commit/{id}")),
+        _ => None,
+    };
     let vault = d.config.vault.path.clone();
     let mut out = json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url});
     if let Some(f) = facts {
@@ -437,6 +498,36 @@ fn entity_facts(
                 .unwrap_or_else(|| "No description.".into());
             Ok(Some(
                 json!({"title": title, "properties": props, "markdown": md}),
+            ))
+        }
+        "day" => {
+            let row: Option<(Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT state, standup FROM days WHERE day = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((state, standup)) = row else {
+                return Ok(None);
+            };
+            let mut props = vec![json!({"label": "Kind", "value": "Daybook", "tone": "muted"})];
+            if let Some(s) = state.filter(|s| !s.is_empty()) {
+                props.push(prop(
+                    "State",
+                    if s == "closed" {
+                        "Closed".to_string()
+                    } else {
+                        s
+                    },
+                ));
+            }
+            let md = standup.filter(|s| !s.trim().is_empty()).map_or_else(
+                || "This day has no Daybook yet.".to_string(),
+                |s| format!("## Standup\n\n{s}"),
+            );
+            Ok(Some(
+                json!({"title": "Daybook", "properties": props, "markdown": md}),
             ))
         }
         _ => Ok(None),
@@ -752,9 +843,17 @@ pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                    "words": words.chars().take(120).collect::<String>()})
         })
         .collect();
+    // Every line said, for a reader that draws the transcript itself (Trowel's meeting view filters it).
+    let transcript: Vec<Value> = segs
+        .iter()
+        .map(|g| {
+            json!({"t_ms": g.start_ms, "speaker": g.speaker.as_deref().unwrap_or(&g.track),
+                   "text": g.clean.as_deref().filter(|c| !c.is_empty()).unwrap_or(&g.raw)})
+        })
+        .collect();
     Ok(
         json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len(),
-              "speakers": speakers}),
+              "speakers": speakers, "notes": m.notes, "transcript": transcript}),
     )
 }
 
@@ -1589,6 +1688,110 @@ mod tests {
         let none = memory_list(&d, &params_of(json!({"text": "%"}))).unwrap();
         assert_eq!(none["items"].as_array().unwrap().len(), 1);
         assert!(memory_list(&d, &params_of(json!({"kind": "bogus"}))).is_err());
+    }
+
+    #[test]
+    fn memory_has_daybooks_and_meetings_pages_past_two_hundred_and_counts_each_kind() {
+        let d = daemon("memory-pages");
+        {
+            let c = d.db();
+            c.execute("INSERT INTO days(day, state, closed_at, standup) VALUES('2026-11-24','closed',5000,'Did x')", []).unwrap();
+            c.execute("INSERT INTO days(day, state) VALUES('2026-11-25','')", [])
+                .unwrap();
+            c.execute("INSERT INTO meetings(id, title, started_at, state) VALUES('m1','Weekly sync',4000,'done')", []).unwrap();
+            for n in 0..250 {
+                c.execute(
+                    "INSERT INTO prs(id, project_id, number, title, state, created_at, updated_at) VALUES(?1,1,?2,?3,'merged',1,?2)",
+                    params![format!("o/r#{n}"), n, format!("PR {n}")],
+                )
+                .unwrap();
+            }
+        }
+        let all = memory_list(&d, &params_of(json!({"limit": 200}))).unwrap();
+        let items = all["items"].as_array().unwrap();
+        assert_eq!(items.len(), 200);
+        assert_eq!(all["more"], true);
+        // Newest first: the Daybook (written at 5000), then the meeting, then PRs.
+        assert_eq!(
+            (
+                items[0]["kind"].clone(),
+                items[0]["id"].clone(),
+                items[0]["day"].clone()
+            ),
+            (json!("day"), json!("2026-11-24"), json!("2026-11-24")),
+            "a Daybook's day is the day it is about"
+        );
+        assert_eq!(items[1]["title"], "Weekly sync");
+        // A day without a Daybook (no state) isn't listed.
+        assert_eq!(
+            all["counts"],
+            json!({"all": 252, "day": 1, "feature": 0, "session": 0, "pr": 250, "meeting": 1})
+        );
+        let next = memory_list(&d, &params_of(json!({"limit": 200, "offset": 200}))).unwrap();
+        assert_eq!(next["items"].as_array().unwrap().len(), 52);
+        assert_eq!(next["more"], false);
+        assert_ne!(next["items"][0]["id"], items[199]["id"], "no row twice");
+        for kind in ["day", "meeting"] {
+            let only = memory_list(&d, &params_of(json!({"kind": kind}))).unwrap();
+            assert_eq!(only["items"].as_array().unwrap().len(), 1, "{kind}");
+        }
+        // A Daybook is found by its day.
+        let by_day = memory_list(&d, &params_of(json!({"text": "11-24"}))).unwrap();
+        assert_eq!(by_day["items"][0]["kind"], "day");
+        assert_eq!(by_day["counts"]["all"], 1);
+        // Its detail: the facts, then the standup until the note is in the vault.
+        let e = entity_get(
+            &d,
+            &params_of(json!({"kind": "day", "entity": "2026-11-24"})),
+        )
+        .unwrap();
+        assert_eq!(e["title"], "Daybook");
+        assert!(e["markdown"].as_str().unwrap().contains("Did x"));
+    }
+
+    #[test]
+    fn a_commit_of_a_github_project_has_its_page() {
+        let d = daemon("commit-url");
+        d.db()
+            .execute(
+                "INSERT INTO commits(sha, project_id, ts, subject) VALUES('abc123',1,5,'Fix it')",
+                [],
+            )
+            .unwrap();
+        d.db().execute("INSERT INTO chunks(entity_type, entity_id, ts, title, text, hash) VALUES('commit','abc123',5,'Fix it','Fix it','h')", []).unwrap();
+        let e = entity_get(
+            &d,
+            &params_of(json!({"kind": "commit", "entity": "abc123"})),
+        )
+        .unwrap();
+        assert_eq!(e["url"], "https://github.com/o/ledger/commit/abc123");
+    }
+
+    #[test]
+    fn a_meeting_comes_with_its_notes_and_every_line_said() {
+        let d = daemon("meeting-transcript");
+        {
+            let c = d.db();
+            c.execute(
+                "INSERT INTO meetings(id, title, started_at, ended_at, state, notes) VALUES('m1','Sync',1000,2800,'done','{\"summary\":[\"x\"]}')",
+                [],
+            )
+            .unwrap();
+            for (n, who, text) in [(0, "Me", "hello"), (1, "Jazer", "the mandate flow")] {
+                c.execute(
+                    "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('m1','mic',?1,?2,?3,?4)",
+                    params![n * 192_000, n * 192_000 + 1000, who, text],
+                )
+                .unwrap();
+            }
+        }
+        let v = meeting_get(&d, &params_of(json!({"meeting": "m1"}))).unwrap();
+        assert_eq!(v["notes"]["summary"], json!(["x"]));
+        assert_eq!(
+            v["transcript"],
+            json!([{"t_ms": 0, "speaker": "Me", "text": "hello"},
+                   {"t_ms": 192_000, "speaker": "Jazer", "text": "the mandate flow"}])
+        );
     }
 
     #[test]
