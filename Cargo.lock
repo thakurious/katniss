@@ -150,6 +150,7 @@ version = "0.0.1"
 dependencies = [
  "almanac-audio",
  "almanac-collect",
+ "almanac-connect",
  "almanac-core",
  "almanac-index",
  "almanac-llm",

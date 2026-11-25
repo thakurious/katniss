@@ -961,6 +961,10 @@ pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("\"item\" (the inbox id) is required"))?;
     let action = str_of(p, "action").ok_or_else(|| bad("\"action\" is required"))?;
+    // A pending write (a mail, a worklog) is sent or discarded here, away from the shared connection's lock.
+    if let Some(r) = crate::connectors::try_resolve(d, id, action) {
+        return r;
+    }
     let conn = d.db();
     let row: Option<InboxRow> = conn
         .query_row(

@@ -268,6 +268,21 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "settings_list" => done(id, crate::settings_ops::list(d)),
         "settings_set" => done(id, crate::settings_ops::set(d, p)),
         "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
+        "integrations_status" => done(id, crate::connectors::status(d)),
+        "integration_options" => done(id, crate::connectors::options(d, p)),
+        "integration_select" => done(id, crate::connectors::select(d, p)),
+        "integration_purge" => done(id, crate::connectors::purge(d, p)),
+        "integration_sync" => {
+            crate::connectors::sync_now(p.get("integration").and_then(Value::as_str).unwrap_or("all"));
+            proto::ok(id, json!({"queued": true}))
+        }
+        "gmail_connect" => done(id, crate::connectors::gmail_connect(d, p)),
+        "pending_list" => done(id, crate::connectors::pending_list(d, p)),
+        "pending_confirm" => done(id, crate::connectors::pending_confirm(d, p)),
+        "pending_discard" => done(id, crate::connectors::pending_discard(d, p)),
+        "mail_compose" => done(id, crate::connectors::mail_compose(d, p)),
+        "mail_list" => done(id, crate::connectors::mail_list(d, p)),
+        "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),

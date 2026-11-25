@@ -108,6 +108,7 @@ impl Handler for DayCloseHandler {
             root: &d.config.vault.root,
             daybook_dir: &d.config.vault.daybook_dir,
         };
+        crate::connectors::digests(d, &conn, t);
         let client = self.client.with_cfg(&d.llm());
         let mut ask = |system: &str, input: &str, schema: &Value| -> Result<Value, AskError> {
             let reply = client.call(

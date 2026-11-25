@@ -4,6 +4,7 @@
 
 mod ask;
 mod capture;
+mod connectors;
 mod dayclose;
 mod detect;
 mod embedding;
@@ -109,6 +110,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     capture::spawn(d.clone());
     detect::spawn(d.clone());
     worklog::spawn(d.clone());
+    connectors::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

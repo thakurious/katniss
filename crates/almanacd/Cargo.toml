@@ -14,6 +14,7 @@ almanac-vault = { workspace = true }
 almanac-trowel = { workspace = true }
 chrono = { workspace = true }
 almanac-llm = { workspace = true }
+almanac-connect = { workspace = true }
 almanac-index = { workspace = true }
 serde_json = { workspace = true }
 rusqlite = { workspace = true }
