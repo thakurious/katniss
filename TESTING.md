@@ -104,6 +104,16 @@ lookups still work via keyword.
   sampler cost, snippet copy, a toggle flipped and back. Never signal a protected process live: the
   policy is tested on the fake source.
 
+### 4.2 Phase 17 (design system) checks
+
+- `node scripts/thememodel-test.mjs [--print]`: derives every colour token for each installed Omarchy theme with the same
+  `ThemeModel.js` the panel runs and asserts the design system's contrast promises on the worst ground (Frosted 0.94 over a
+  black and a white backdrop, and Solid 0.98); the live theme and Catppuccin Latte reproduce the published values.
+- `python3 -I ui/harness/tokens/check.py`: renders the token specimen in catppuccin, tokyo-night, catppuccin-latte and
+  rose-pine; every QML token must equal the model (catches a property QML leaves at its default), the faces must resolve to
+  Inter and JetBrains Mono, every vendored icon must load. Pictures land in `ui/harness/out-tokens/`.
+- `python3 -I scripts/lucide-paths.py --check`: `LucidePaths.js` is generated from `icons/lucide/*.svg` and up to date.
+
 ## 5. CI
 
 GitHub Actions on an `archlinux` container:

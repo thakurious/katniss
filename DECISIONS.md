@@ -485,3 +485,22 @@ panel ignores the field, no capability string. Trowel stays free of Almanac-spec
 ## P-D44. An IPC function opens an extension's view (agent, 2026-11-24)
 `omarchy-shell trowel ext <extension> <view>` navigates the panel to that extension view (same as running its command). Additive; Trowel
 stays free of Almanac-specific code.
+
+## P-D45. The Trowel design system is the UI spec (human, 2026-11-25; replaces the visual part of D40)
+After an audit of every screen (about 150 offscreen captures of Trowel and Almanac's views), the human adopted the design system
+a private Claude Design canvas (Claude Design; tokens, components, key map, motion, content rendering, protocol
+v5, audit, plan) and decided, each as recommended:
+- **D1** it is Trowel's UI spec: where it and UI-DESIGN.md disagree on looks, it wins; UI-DESIGN.md keeps behaviour.
+- **D2** the panel sets its text in Inter (cv11, ss01) and data in JetBrains Mono, both installed on Omarchy; Omarchy's font is the
+  fallback and its base size still scales everything.
+- **D3** status tones (success, warning, danger, info) are fixed OKLCH hues, not the theme's ANSI colours; only their lightness
+  steps per theme for contrast. The accent and neutrals follow the theme.
+- **D4** one fixed window size (820 × 520 at base 12) for every view; no collapse on an empty query.
+- **D5** extension protocol v5, additive: v4 extensions keep working.
+- **D6** `pulldown-cmark` in `troweld` converts Markdown previews to blocks (new dependency, approved).
+- **D7** Lucide (ISC) is the one icon set, vendored as SVGs under `ui/qml/Trowel/icons/lucide/` (approved).
+- **D8** keys: Space always types (Quick Look is Ctrl+Y), New is Ctrl+Shift+N (Ctrl+N is always the next row), search kinds
+  move with Tab (Ctrl+1…9 always run the selection's numbered actions).
+- **D9** Ask adopts the Vercel AI SDK UI message-part vocabulary (status, text, sources, suggestions, finish, error), drawn by
+  Trowel's own QML; no React, no web view.
+Built in Phase 17 (EXECUTION-PLAN), one sub-phase per branch.
