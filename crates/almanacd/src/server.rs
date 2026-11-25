@@ -179,7 +179,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
                 Some(_) => return proto::err(Some(id), Code::BadRequest, "\"day\" must be YYYY-MM-DD"),
                 None => d.clock.day_key(now()),
             };
-            if !d.config.llm.enabled || !d.config.vault.enabled {
+            if !d.llm().enabled || !d.config.vault.enabled {
                 return proto::err(
                     Some(id),
                     Code::BadRequest,
@@ -265,6 +265,9 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
                 Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
             }
         }
+        "settings_list" => done(id, crate::settings_ops::list(d)),
+        "settings_set" => done(id, crate::settings_ops::set(d, p)),
+        "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),
@@ -326,7 +329,7 @@ fn ask_start(
     else {
         return proto::err(Some(id), Code::BadRequest, "\"question\" is required");
     };
-    if !d.config.llm.enabled {
+    if !d.llm().enabled {
         return proto::err(
             Some(id),
             Code::NotReady,
@@ -353,7 +356,7 @@ fn ask_start(
         match almanac_core::db::open(&d.paths.db_file()) {
             Err(e) => send(ask::Event::Failed(e.to_string())),
             Ok(conn) => {
-                let client = almanac_llm::Client::new(&d.config.llm, &d.paths);
+                let client = almanac_llm::Client::new(&d.llm(), &d.paths);
                 let embed = |q: &str| {
                     almanac_index::embed::query_vector(q, std::time::Duration::from_secs(2))
                 };

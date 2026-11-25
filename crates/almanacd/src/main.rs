@@ -13,6 +13,7 @@ mod meetings;
 mod ops;
 mod runner;
 mod server;
+mod settings_ops;
 mod state;
 mod system;
 mod systemd;

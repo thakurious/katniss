@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use almanac_core::config::Llm;
@@ -27,7 +28,8 @@ pub struct Client {
     /// `opencode` on `PATH`; tests point it at a fake.
     pub opencode_bin: String,
     pub timeout: Duration,
-    pub guard: Guard,
+    /// Shared by every copy made with [`Client::with_cfg`]: one reading of the subscription for the process.
+    pub guard: Arc<Guard>,
 }
 
 pub struct Call<'a> {
@@ -55,6 +57,13 @@ pub struct TextReply {
     pub text: String,
     pub provider: &'static str,
     pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestReply {
+    pub provider: &'static str,
+    pub model: String,
+    pub ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,7 +147,22 @@ impl Client {
             opencode_json: paths.home.join(".config/opencode/opencode.json"),
             opencode_bin: "opencode".into(),
             timeout: Duration::from_secs(300),
-            guard: Guard::default(),
+            guard: Arc::new(Guard::default()),
+        }
+    }
+
+    /// The same client with other agent settings (Settings changed them): everything else, including the
+    /// usage reading, is kept.
+    pub fn with_cfg(&self, cfg: &Llm) -> Self {
+        Self {
+            cfg: cfg.clone(),
+            paths: self.paths.clone(),
+            claude_bin: self.claude_bin.clone(),
+            usage_url: self.usage_url.clone(),
+            opencode_json: self.opencode_json.clone(),
+            opencode_bin: self.opencode_bin.clone(),
+            timeout: self.timeout,
+            guard: self.guard.clone(),
         }
     }
 
@@ -191,6 +215,98 @@ impl Client {
                 )))
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// How an agent would be reached right now, in words for Settings, or why it can't be.
+    pub fn describe(&self, agent: Agent) -> Result<String, String> {
+        match agent {
+            Agent::Claude => {
+                let dir = self.config_dir();
+                if dir.join(".credentials.json").is_file() {
+                    Ok(format!(
+                        "`claude -p`, models {} / {}, account {}",
+                        self.cfg.models.bulk,
+                        self.cfg.models.synth,
+                        dir.display()
+                    ))
+                } else {
+                    Err(format!("no Claude login in {}", dir.display()))
+                }
+            }
+            Agent::Opencode => self.opencode_target().map(|t| match t {
+                OpencodeTarget::Direct(ep) => format!(
+                    "{}/{} through its endpoint {}",
+                    self.cfg.fallback.opencode_provider, self.cfg.fallback.model, ep.base_url
+                ),
+                OpencodeTarget::Cli(pm) => format!("{pm} through `opencode run`"),
+            }),
+        }
+    }
+
+    /// One tiny call to one agent, bypassing the routing, so Settings can say which agent answered and how
+    /// long it took. It is recorded like any call (`settings-test`) and costs one model call.
+    pub fn test(
+        &self,
+        conn: &Connection,
+        agent: Agent,
+        stop: &AtomicBool,
+        now: i64,
+    ) -> Result<TestReply, Error> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"],
+            "additionalProperties": false
+        });
+        let system =
+            "You check that a connection works. Answer with the JSON object {\"ok\": true}.";
+        let input = "ping";
+        let started = std::time::Instant::now();
+        let u = self.utilization(now);
+        let attempt = match agent {
+            Agent::Claude => {
+                let call = Call {
+                    purpose: "settings-test",
+                    class: Class::Bulk,
+                    system,
+                    input,
+                    schema: &schema,
+                    effort: "low",
+                    age_secs: 0,
+                };
+                let model = self.model(Class::Bulk).to_string();
+                self.attempt_claude(conn, &call, input, &model, u.as_ref(), stop, now)
+            }
+            Agent::Opencode => self.attempt_opencode(
+                conn,
+                "settings-test",
+                system,
+                input,
+                &schema,
+                u.as_ref(),
+                stop,
+                now,
+            ),
+        };
+        match attempt {
+            Attempt::Done {
+                provider,
+                model,
+                value,
+            } if value["ok"] == true => Ok(TestReply {
+                provider,
+                model,
+                ms: started.elapsed().as_millis() as i64,
+            }),
+            Attempt::Done { value, .. } => Err(Error::Failed(format!(
+                "the agent answered, but not as asked: {value}"
+            ))),
+            Attempt::Interrupted => Err(Error::Interrupted),
+            Attempt::RateLimited { detail, .. } => {
+                Err(Error::Failed(format!("rate limited: {detail}")))
+            }
+            Attempt::Failed(e) => Err(Error::Failed(e)),
         }
     }
 

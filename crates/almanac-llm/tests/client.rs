@@ -251,7 +251,7 @@ fn a_rate_limited_call_moves_to_the_fallback_or_waits_when_it_is_off() {
 
     // Fallback off: wait for the reset the refusal named (year 2100).
     client.cfg.fallback.enabled = false;
-    client.guard = almanac_llm::usage::Guard::default();
+    client.guard = Arc::new(almanac_llm::usage::Guard::default());
     std::fs::write(f.root.join("count"), "0").unwrap();
     let e = client
         .call(&conn, &call(Class::Synth, &schema, "x"), &stop, 100)

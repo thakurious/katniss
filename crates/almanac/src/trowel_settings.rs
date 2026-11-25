@@ -1,0 +1,397 @@
+//! What Trowel draws for Almanac's Settings (A12.1): the agents, the meeting and time options, and the model
+//! usage. Pure functions over the JSON the daemon's `settings_list` returns; the actions that change things are
+//! in `trowel_ext`. Row ids: `s|<key>` for a setting, `su|<n>` for a usage line.
+
+use serde_json::{json, Value};
+
+pub const VIEW: &str = "settings";
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+/// A value as a person reads it: `on`/`off`, `60 %` for the two usage fractions, text as it is.
+pub fn show(item: &Value) -> String {
+    match &item["value"] {
+        Value::Bool(b) => if *b { "on" } else { "off" }.into(),
+        Value::Number(n) => {
+            let f = n.as_f64().unwrap_or(0.0);
+            if str_of(item, "ty") == "float" {
+                format!("{:.0} %", f * 100.0)
+            } else {
+                n.to_string()
+            }
+        }
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn group_of(key: &str) -> &'static str {
+    match key {
+        "llm.primary" | "llm.backup" | "llm.enabled" => "Agents",
+        k if k.starts_with("llm.fallback.") => "opencode",
+        k if k.starts_with("llm.") => "Claude",
+        "meetings.auto_detect" | "meetings.record_mic" | "meetings.keep_audio_days" => "Calls",
+        _ => "Time",
+    }
+}
+
+fn restart_needed(item: &Value) -> bool {
+    str_of(item, "applies") == "restart"
+}
+
+/// The agent a key stands for, when the key names one.
+fn agent_of<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
+    match key {
+        "llm.primary" => Some(&list["agents"]["primary"]),
+        "llm.backup" => list["agents"]["backup"]
+            .as_object()
+            .map(|_| &list["agents"]["backup"]),
+        _ => None,
+    }
+}
+
+pub fn setting_row(item: &Value, list: &Value) -> Value {
+    let key = str_of(item, "key");
+    let mut chips = vec![json!({"text": show(item), "tone": "accent"})];
+    match str_of(item, "source") {
+        "settings.toml" => chips.push(json!({"text": "set here", "tone": "blue"})),
+        "config.toml" => chips.push(json!({"text": "config.toml", "tone": "muted"})),
+        _ => {}
+    }
+    if restart_needed(item) {
+        chips.push(json!({"text": "after restart", "tone": "muted"}));
+    }
+    let agent = agent_of(list, key);
+    let subtitle = match agent {
+        Some(a) if a["ready"] == json!(true) => str_of(a, "detail").to_string(),
+        Some(a) => format!("not ready: {}", str_of(a, "detail")),
+        None if key == "llm.backup" => "no backup: when the primary fails, the work waits".into(),
+        None => str_of(item, "help").to_string(),
+    };
+    if let Some(a) = agent {
+        if a["ready"] != json!(true) {
+            chips.push(json!({"text": "not ready", "tone": "warn"}));
+        }
+    }
+    let mut actions = vec![json!({"id": "edit", "label": "Change", "keys": "enter"})];
+    if key == "llm.primary" || (key == "llm.backup" && agent.is_some()) {
+        actions.push(
+            json!({"id": "test", "label": "Test this agent (one model call)", "keys": "ctrl+t"}),
+        );
+    }
+    if str_of(item, "source") == "settings.toml" {
+        actions.push(json!({"id": "reset", "label": "Back to config.toml", "keys": "ctrl+delete"}));
+    }
+    json!({"id": format!("s|{key}"), "title": str_of(item, "label"), "subtitle": subtitle,
+           "icon": "settings", "group": group_of(key), "accessories": chips, "actions": actions})
+}
+
+fn k(n: i64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1} M", n as f64 / 1e6)
+    } else if n >= 1000 {
+        format!("{:.0} k", n as f64 / 1e3)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Usage lines, newest day first, then the Claude subscription reading.
+pub fn usage_rows(list: &Value, today: &str) -> Vec<Value> {
+    let mut rows = Vec::new();
+    if let Some(u) = list["usage"]["utilization"].as_object() {
+        let v = u["value"].as_f64().unwrap_or(0.0);
+        rows.push(json!({"id": "su|util", "title": "Claude subscription",
+            "subtitle": "the busier of the 5-hour and the 7-day window, as of the last call", "icon": "settings",
+            "group": "Now", "accessories": [{"text": format!("{:.0} %", v * 100.0),
+                "tone": if v >= 0.9 { "warn" } else if v >= 0.6 { "accent" } else { "ok" }}]}));
+    }
+    let days = list["usage"]["days"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for (i, d) in days.iter().enumerate() {
+        let (calls, failed) = (
+            d["calls"].as_i64().unwrap_or(0),
+            d["failed"].as_i64().unwrap_or(0),
+        );
+        let mut chips = vec![
+            json!({"text": format!("{} in", k(d["input"].as_i64().unwrap_or(0))), "tone": "muted"}),
+            json!({"text": format!("{} out", k(d["output"].as_i64().unwrap_or(0))), "tone": "muted"}),
+        ];
+        if failed > 0 {
+            chips.push(json!({"text": format!("{failed} failed"), "tone": "warn"}));
+        }
+        rows.push(json!({"id": format!("su|{i}"), "title": provider_name(str_of(d, "provider")),
+            "subtitle": format!("{calls} call{}", if calls == 1 { "" } else { "s" }), "icon": "settings",
+            "group": crate::trowel_ext::day_label(str_of(d, "day"), today), "accessories": chips}));
+    }
+    rows
+}
+
+/// The `llm_usage.provider` values in words.
+fn provider_name(p: &str) -> String {
+    match p {
+        "claude" => "Claude Code".into(),
+        "litellm" => "opencode (its endpoint)".into(),
+        "opencode" => "opencode run".into(),
+        other => other.into(),
+    }
+}
+
+pub fn usage_preview(list: &Value, id: &str, today: &str) -> Value {
+    if id == "util" {
+        let v = list["usage"]["utilization"]["value"]
+            .as_f64()
+            .unwrap_or(0.0);
+        return json!({"type": "markdown", "title": "Claude subscription", "markdown": format!(
+            "**{:.0} %** of the busier window was used when Almanac last asked.\n\nBulk work (summaries, grouping) waits above the first threshold and everything moves to the backup agent above the second; both are under Agents.",
+            v * 100.0)});
+    }
+    let d = id
+        .parse::<usize>()
+        .ok()
+        .and_then(|i| list["usage"]["days"].as_array().and_then(|a| a.get(i)));
+    match d {
+        Some(d) => json!({"type": "markdown", "title": provider_name(str_of(d, "provider")),
+            "properties": [
+                {"label": "Day", "value": crate::trowel_ext::day_label(str_of(d, "day"), today)},
+                {"label": "Calls", "value": d["calls"].to_string()},
+                {"label": "Failed", "value": d["failed"].to_string(), "tone": if d["failed"].as_i64().unwrap_or(0) > 0 { "warn" } else { "muted" }},
+                {"label": "Tokens in", "value": k(d["input"].as_i64().unwrap_or(0))},
+                {"label": "Tokens out", "value": k(d["output"].as_i64().unwrap_or(0))}],
+            "markdown": "Every model call Almanac made that day through this agent, including the Test button."}),
+        None => json!({"type": "markdown", "markdown": "Nothing here."}),
+    }
+}
+
+/// The rows of one chip, filtered by the typed text.
+pub fn rows(list: &Value, chip: &str, text: &str, today: &str) -> Vec<Value> {
+    let needle = text.trim().to_lowercase();
+    if chip == "usage" {
+        return usage_rows(list, today);
+    }
+    let section = if chip == "meetings" {
+        "meetings"
+    } else {
+        "agents"
+    };
+    list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| str_of(i, "section") == section)
+        .filter(|i| {
+            needle.is_empty()
+                || str_of(i, "label").to_lowercase().contains(&needle)
+                || str_of(i, "key").contains(&needle)
+        })
+        .map(|i| setting_row(i, list))
+        .collect()
+}
+
+/// A setting's preview: its value, where it comes from, when it applies.
+pub fn preview(list: &Value, key: &str) -> Value {
+    let Some(item) = list["items"]
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["key"] == key))
+    else {
+        return json!({"type": "markdown", "markdown": "This setting is gone."});
+    };
+    let mut props = vec![json!({"label": "Value", "value": show(item), "tone": "accent"})];
+    props.push(match str_of(item, "source") {
+        "settings.toml" => {
+            json!({"label": "From", "value": "Settings (settings.toml)", "tone": "blue",
+            "note": format!("without it: {}", match &item["base"] {
+                Value::String(s) => s.clone(), other => other.to_string() })})
+        }
+        "config.toml" => json!({"label": "From", "value": "config.toml"}),
+        _ => json!({"label": "From", "value": "Almanac's default"}),
+    });
+    props.push(if restart_needed(item) {
+        json!({"label": "Applies", "value": "after almanacd restarts", "tone": "warn"})
+    } else {
+        json!({"label": "Applies", "value": "from the next job"})
+    });
+    let mut body = format!("{}\n", str_of(item, "help"));
+    if let Some(a) = agent_of(list, key) {
+        body.push_str(&format!(
+            "\n**{}** — {}\n",
+            if a["ready"] == json!(true) {
+                "Ready"
+            } else {
+                "Not ready"
+            },
+            str_of(a, "detail")
+        ));
+        body.push_str("\nPress **Ctrl+T** to test it: one tiny real model call, which is counted under Usage.\n");
+    }
+    if str_of(item, "key") == "llm.backup" && list["agents"]["backup"].is_null() {
+        body.push_str("\nNo backup is set: when the primary fails or is out of budget, background work waits and Ask says why.\n");
+    }
+    body.push_str("\n*Settings never edits config.toml. It writes ~/.config/almanac/settings.toml, which wins key by key.*");
+    json!({"type": "markdown", "title": str_of(item, "label"), "properties": props, "markdown": body})
+}
+
+/// The form that changes one setting.
+pub fn form(list: &Value, key: &str) -> Value {
+    let Some(item) = list["items"]
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["key"] == key))
+    else {
+        return json!({"type": "markdown", "markdown": "This setting is gone."});
+    };
+    let ty = str_of(item, "ty");
+    let current = match &item["value"] {
+        Value::Bool(b) => if *b { "on" } else { "off" }.to_string(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let hint = match ty {
+        "float" => "a fraction between 0 and 1, e.g. 0.6 for 60 %",
+        "int" => "a whole number",
+        _ => "",
+    };
+    let label = if hint.is_empty() {
+        str_of(item, "label").to_string()
+    } else {
+        format!("{} ({hint})", str_of(item, "label"))
+    };
+    let mut field = json!({"id": "value", "label": label, "required": true, "value": current});
+    match ty {
+        "choice" => {
+            field["kind"] = json!("choice");
+            field["options"] = item["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| json!({"id": c, "label": c}))
+                .collect::<Vec<_>>()
+                .into();
+        }
+        "bool" => {
+            field["kind"] = json!("choice");
+            field["options"] = json!([{"id": "on", "label": "on"}, {"id": "off", "label": "off"}]);
+        }
+        _ => field["kind"] = json!("text"),
+    }
+    json!({"type": "form", "title": str_of(item, "label"), "fields": [field],
+           "submit": {"id": "set-save", "label": "Save", "keys": "ctrl+enter"}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list() -> Value {
+        json!({
+            "items": [
+                {"key": "llm.primary", "section": "agents", "label": "Primary agent", "help": "h", "ty": "choice",
+                 "choices": ["claude-code", "opencode"], "applies": "live", "value": "claude-code",
+                 "source": "default", "base": "claude-code"},
+                {"key": "llm.backup", "section": "agents", "label": "Backup agent", "help": "h", "ty": "choice",
+                 "choices": ["opencode", "claude-code", "none"], "applies": "live", "value": "opencode",
+                 "source": "settings.toml", "base": "opencode"},
+                {"key": "llm.bulk_max_utilization", "section": "agents", "label": "Bulk waits above", "help": "h",
+                 "ty": "float", "choices": [], "applies": "live", "value": 0.6, "source": "config.toml", "base": 0.6},
+                {"key": "worklog.idle_stop_minutes", "section": "meetings", "label": "Idle stop", "help": "h", "ty": "int",
+                 "choices": [], "applies": "restart", "value": 15, "source": "default", "base": 15},
+                {"key": "llm.enabled", "section": "agents", "label": "Background understanding", "help": "h", "ty": "bool",
+                 "choices": [], "applies": "live", "value": true, "source": "default", "base": true}],
+            "agents": {"primary": {"kind": "claude-code", "ready": true, "detail": "claude -p"},
+                       "backup": {"kind": "opencode", "ready": false, "detail": "no provider"}},
+            "usage": {"days": [{"day": "2026-11-25", "provider": "claude", "calls": 12, "failed": 1, "input": 120000, "output": 4000}],
+                      "utilization": {"value": 0.17, "at": 1}}
+        })
+    }
+
+    #[test]
+    fn rows_show_the_value_the_source_and_whether_the_agent_is_ready() {
+        let l = list();
+        let r = rows(&l, "agents", "", "2026-11-25");
+        assert_eq!(r.len(), 4, "meeting keys belong to the other chip");
+        assert_eq!(r[0]["id"], "s|llm.primary");
+        assert_eq!(r[0]["accessories"][0]["text"], "claude-code");
+        assert!(r[0]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "test"));
+        // The backup is changed here, not ready, and can be reset.
+        let texts: Vec<&str> = r[1]["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["opencode", "set here", "not ready"]);
+        let ids: Vec<&str> = r[1]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["edit", "test", "reset"]);
+        // A fraction reads as a percent; a bool as on/off.
+        assert_eq!(r[2]["accessories"][0]["text"], "60 %");
+        assert_eq!(r[3]["accessories"][0]["text"], "on");
+        let m = rows(&l, "meetings", "", "2026-11-25");
+        assert_eq!(m.len(), 1);
+        assert!(m[0]["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["text"] == "after restart"));
+        assert_eq!(rows(&l, "agents", "backup", "x").len(), 1, "typing filters");
+    }
+
+    #[test]
+    fn the_form_offers_the_choices_and_a_bool_as_on_off() {
+        let l = list();
+        let f = form(&l, "llm.backup");
+        assert_eq!(f["fields"][0]["kind"], "choice");
+        assert_eq!(f["fields"][0]["options"].as_array().unwrap().len(), 3);
+        assert_eq!(f["fields"][0]["value"], "opencode");
+        let b = form(&l, "llm.enabled");
+        assert_eq!(b["fields"][0]["value"], "on");
+        assert_eq!(b["fields"][0]["options"][1]["id"], "off");
+        assert_eq!(
+            form(&l, "llm.bulk_max_utilization")["fields"][0]["kind"],
+            "text"
+        );
+        assert_eq!(f["submit"]["id"], "set-save");
+    }
+
+    #[test]
+    fn the_preview_says_where_a_value_comes_from_and_when_it_applies() {
+        let l = list();
+        let p = preview(&l, "llm.backup");
+        assert_eq!(p["properties"][1]["value"], "Settings (settings.toml)");
+        assert_eq!(p["properties"][2]["value"], "from the next job");
+        assert!(p["markdown"].as_str().unwrap().contains("Not ready"));
+        let r = preview(&l, "worklog.idle_stop_minutes");
+        assert_eq!(r["properties"][2]["tone"], "warn");
+    }
+
+    #[test]
+    fn usage_lists_the_subscription_reading_and_the_days() {
+        let l = list();
+        let u = usage_rows(&l, "2026-11-25");
+        assert_eq!(u[0]["accessories"][0]["text"], "17 %");
+        assert_eq!(u[1]["title"], "Claude Code");
+        assert_eq!(u[1]["group"], "Today");
+        let chips: Vec<&str> = u[1]["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(chips, ["120 k in", "4 k out", "1 failed"]);
+        assert_eq!(
+            usage_preview(&l, "0", "2026-11-25")["properties"][1]["value"],
+            "12"
+        );
+    }
+}

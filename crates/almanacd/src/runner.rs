@@ -354,18 +354,24 @@ impl Stopper {
     }
 }
 
+/// Queues the jobs that need the model when `llm.enabled` (as Settings left it), parks them otherwise.
+pub fn ensure_llm_jobs(d: &Daemon) {
+    let config = d.live_config();
+    if let Err(e) = crate::understand::ensure(&d.db(), &config, now()) {
+        eprintln!("almanacd: queueing the understand job failed: {e}");
+    }
+    if let Err(e) = crate::dayclose::ensure(&d.db(), &config, now()) {
+        eprintln!("almanacd: queueing the dayclose job failed: {e}");
+    }
+}
+
 /// Starts the runner: collector jobs queued, then a loop that ticks every second and whenever a job
 /// ends or the machine's state changes.
 pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = ensure_collectors(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing collectors failed: {e}");
     }
-    if let Err(e) = crate::understand::ensure(&d.db(), &d.config, now()) {
-        eprintln!("almanacd: queueing the understand job failed: {e}");
-    }
-    if let Err(e) = crate::dayclose::ensure(&d.db(), &d.config, now()) {
-        eprintln!("almanacd: queueing the dayclose job failed: {e}");
-    }
+    ensure_llm_jobs(&d);
     if let Err(e) = crate::vault::ensure(&d.db(), &d.config, now()) {
         eprintln!("almanacd: queueing the vault job failed: {e}");
     }

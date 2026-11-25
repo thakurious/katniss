@@ -48,7 +48,7 @@ pub struct DayCloseHandler {
 
 impl DayCloseHandler {
     pub fn new(d: Arc<Daemon>) -> Self {
-        let client = Client::new(&d.config.llm, &d.paths);
+        let client = Client::new(&d.llm(), &d.paths);
         Self { d, client }
     }
 }
@@ -85,7 +85,7 @@ impl Handler for DayCloseHandler {
 
     fn run(&self, _job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         let d = &self.d;
-        if !d.config.llm.enabled || !d.config.vault.enabled {
+        if !d.llm().enabled || !d.config.vault.enabled {
             return Ok(Outcome::Done);
         }
         let vault = Vault::new(d.paths.expand(&d.config.vault.path));
@@ -108,8 +108,9 @@ impl Handler for DayCloseHandler {
             root: &d.config.vault.root,
             daybook_dir: &d.config.vault.daybook_dir,
         };
+        let client = self.client.with_cfg(&d.llm());
         let mut ask = |system: &str, input: &str, schema: &Value| -> Result<Value, AskError> {
-            let reply = self.client.call(
+            let reply = client.call(
                 &conn,
                 &Call {
                     purpose: daybook::PURPOSE,

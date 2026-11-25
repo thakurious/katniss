@@ -38,6 +38,10 @@ pub fn registration() -> Value {
             {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls: notes, transcripts and todos",
              "keywords": ["calls", "recordings", "transcripts", "notes", "almanac"],
              "opens_view": "meetings", "icon": "audio"},
+            {"id": "settings", "name": "Almanac settings", "subtitle": "Agents, integrations, meetings and usage",
+             "keywords": ["settings", "preferences", "config", "agent", "agents", "claude", "opencode", "model", "backup",
+                          "usage", "almanac"],
+             "opens_view": "settings", "icon": "settings"},
             {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
              "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
@@ -63,6 +67,11 @@ pub fn registration() -> Value {
              "chips": [{"id": "today", "label": "Today"}, {"id": "yesterday", "label": "Yesterday"},
                        {"id": "week", "label": "This week"}],
              "empty": {"title": "Nothing logged", "subtitle": "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)"}},
+            {"id": "settings", "title": "Almanac settings", "placeholder": "Filter settings",
+             "layout": "list-preview", "default_chip": "agents",
+             "chips": [{"id": "agents", "label": "Agents"}, {"id": "meetings", "label": "Meetings and time"},
+                       {"id": "usage", "label": "Usage"}],
+             "empty": {"title": "Nothing matches", "subtitle": "Settings are saved in ~/.config/almanac/settings.toml; config.toml is never rewritten"}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview", "default_chip": "all",
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
@@ -520,6 +529,8 @@ struct ViewState {
     review: Option<String>,
     /// The Todos and Work log views: the time form showing (log time, stop with a note, edit an entry).
     timeform: Option<TimeForm>,
+    /// The Settings view: the key whose form is showing.
+    setting: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -626,9 +637,18 @@ impl Ext {
 
     fn view_rows(&self, session: u64, out: ViewOut) {
         let (rows, status, counts) = out;
-        let clear = self
-            .clear_next
-            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        // Only the Todos view (where the todo was typed) takes the flag: another view's refresh that happens to
+        // be sent first must not use it up.
+        let is_todos = self
+            .views
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session)
+            .is_some_and(|v| v.view == "todos");
+        let clear = is_todos
+            && self
+                .clear_next
+                .swap(false, std::sync::atomic::Ordering::SeqCst);
         let mut msg = json!({"view_session": session, "rows": rows, "status": status});
         if let Some(c) = counts {
             msg["counts"] = c;
@@ -721,6 +741,7 @@ impl Ext {
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
             "worklog" => self.worklog_view_rows(&text, &chip),
+            "settings" => self.settings_view_rows(&text, &chip),
             "meetings" => match review {
                 Some(id) => self.meeting_review_rows(&id),
                 None => self.meetings_view_rows(&text, &chip),
@@ -760,6 +781,8 @@ impl Ext {
                         "open"
                     } else if view == "worklog" {
                         "today"
+                    } else if view == "settings" {
+                        "agents"
                     } else {
                         "all"
                     };
@@ -774,6 +797,7 @@ impl Ext {
                             editing: None,
                             review: body["params"]["review"].as_str().map(str::to_string),
                             timeform: body["params"]["entry"].as_i64().map(TimeForm::Entry),
+                            setting: None,
                         },
                     );
                 }
@@ -839,6 +863,19 @@ impl Ext {
             .or_else(|| row_id.strip_prefix("mn|"))
         {
             self.meeting_review_preview(id, row_id.starts_with("mr|"))
+        } else if let Some(key) = row_id.strip_prefix("s|") {
+            self.settings_preview(key, body["view_session"].as_u64())
+        } else if let Some(id) = row_id.strip_prefix("su|") {
+            match self.dcall("settings_list", json!({})) {
+                Ok(l) => crate::trowel_settings::usage_preview(
+                    &l,
+                    id,
+                    &self.today().format("%Y-%m-%d").to_string(),
+                ),
+                Err(e) => {
+                    json!({"type": "markdown", "markdown": format!("Can't read the usage: {e}")})
+                }
+            }
         } else if row_id == "new" {
             self.todo_form_preview(None)
         } else if let Some(text) = row_id.strip_prefix("add|") {
@@ -1021,6 +1058,8 @@ impl Ext {
                 me.history_action(id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if let Some(key) = row_id.strip_prefix("s|") {
+                me.settings_action(key, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("w|") {
                 me.entry_action(id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("mt|") {
@@ -1838,6 +1877,147 @@ impl Ext {
             }
         }
         self.refresh_todo_views(None);
+    }
+
+    /// The Settings view: one chip of settings, or the usage.
+    fn settings_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let list = self.dcall("settings_list", json!({}))?;
+        let today = self.today().format("%Y-%m-%d").to_string();
+        let rows = crate::trowel_settings::rows(&list, chip, text, &today);
+        let n = rows.len();
+        let status = match chip {
+            "usage" => format!("{n} lines · every model call is counted here"),
+            _ => format!("{n} settings · ↵ changes one · saved in settings.toml, config.toml is never rewritten"),
+        };
+        Ok((rows, status, None))
+    }
+
+    fn settings_preview(&self, key: &str, view: Option<u64>) -> Value {
+        let editing = view.is_some_and(|n| {
+            self.views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&n)
+                .is_some_and(|v| v.setting.as_deref() == Some(key))
+        });
+        match self.dcall("settings_list", json!({})) {
+            Ok(l) if editing => crate::trowel_settings::form(&l, key),
+            Ok(l) => crate::trowel_settings::preview(&l, key),
+            Err(e) => {
+                json!({"type": "markdown", "markdown": format!("Can't read the settings: {e}")})
+            }
+        }
+    }
+
+    /// Re-sends every open Settings view (and so asks again for the selected row's preview).
+    fn refresh_settings_views(self: &Arc<Self>, editing: Option<(Option<u64>, Option<String>)>) {
+        let sessions: Vec<(u64, u64)> = {
+            let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            g.iter_mut()
+                .filter(|(_, v)| v.view == crate::trowel_settings::VIEW)
+                .map(|(n, v)| {
+                    let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    v.gen = gen;
+                    match &editing {
+                        Some((Some(only), e)) if only == n => v.setting = e.clone(),
+                        Some((None, e)) => v.setting = e.clone(),
+                        _ => {}
+                    }
+                    (*n, gen)
+                })
+                .collect()
+        };
+        for (n, gen) in sessions {
+            let me = self.clone();
+            std::thread::spawn(move || me.push_view(n, gen, false));
+        }
+    }
+
+    fn settings_action(self: &Arc<Self>, key: &str, action: &str, view: Option<u64>, form: &Value) {
+        match action {
+            "edit" => self.refresh_settings_views(Some((view, Some(key.to_string())))),
+            "reset" => match self.dcall("settings_set", json!({"changes": {key: Value::Null}})) {
+                Ok(_) => {
+                    self.toast("Back to config.toml");
+                    self.refresh_settings_views(Some((None, None)));
+                }
+                Err(e) => self.toast(&format!("Can't reset: {e}")),
+            },
+            "set-save" => {
+                let Some(value) = Self::form_value(form, "value").filter(|v| !v.is_empty()) else {
+                    self.toast("Enter a value");
+                    return;
+                };
+                let mut changes = json!({key: value});
+                // Choosing the other agent's place swaps the two: each step alone would be refused.
+                if let Ok(l) = self.dcall("settings_list", json!({})) {
+                    let get = |k: &str| {
+                        l["items"]
+                            .as_array()
+                            .and_then(|a| a.iter().find(|i| i["key"] == k))
+                            .and_then(|i| i["value"].as_str().map(str::to_string))
+                    };
+                    let (other, mine) = match key {
+                        "llm.primary" => ("llm.backup", "llm.primary"),
+                        "llm.backup" => ("llm.primary", "llm.backup"),
+                        _ => ("", ""),
+                    };
+                    if !other.is_empty() && get(other).as_deref() == Some(value.as_str()) {
+                        if let Some(old) = get(mine) {
+                            changes[other] = json!(old);
+                        }
+                    }
+                }
+                let swapped = changes.as_object().is_some_and(|c| c.len() > 1);
+                match self.dcall("settings_set", json!({"changes": changes})) {
+                    Ok(v) => {
+                        let restart = v["restart_needed"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty());
+                        self.toast(&match (swapped, restart) {
+                            (true, _) => "Saved. The two agents traded places".to_string(),
+                            (_, true) => "Saved. It applies after almanacd restarts".to_string(),
+                            _ => "Saved. It applies from the next job".to_string(),
+                        });
+                        self.refresh_settings_views(Some((None, None)));
+                    }
+                    // A refused value keeps the form open with the reason.
+                    Err(e) => self.toast(&format!("Not saved: {e}")),
+                }
+            }
+            "test" => {
+                let which = if key == "llm.backup" {
+                    "backup"
+                } else {
+                    "primary"
+                };
+                self.toast("Testing: one real model call…");
+                // Its own connection: the call takes seconds and the views keep using the shared one.
+                let r = Client::connect(&self.socket).and_then(|mut c| {
+                    c.call_slow(
+                        "agent_test",
+                        json!({"agent": which}),
+                        Duration::from_secs(90),
+                    )
+                });
+                match r {
+                    Ok(v) if v["passed"] == json!(true) => self.toast(&format!(
+                        "{} answered in {:.1} s ({})",
+                        v["agent"].as_str().unwrap_or("The agent"),
+                        v["ms"].as_f64().unwrap_or(0.0) / 1000.0,
+                        v["model"].as_str().unwrap_or("?")
+                    )),
+                    Ok(v) => self.toast(&format!(
+                        "{} didn't answer: {}",
+                        v["agent"].as_str().unwrap_or("The agent"),
+                        v["error"].as_str().unwrap_or("unknown error")
+                    )),
+                    Err(e) => self.toast(&format!("Can't test: {e}")),
+                }
+                self.refresh_settings_views(Some((None, None)));
+            }
+            _ => {}
+        }
     }
 
     /// The Work log: entries by day, newest first, with the day's total in the heading.
@@ -2790,6 +2970,7 @@ mod tests {
                 "memory",
                 "worklog",
                 "meetings",
+                "settings",
                 "inbox",
                 "close-day",
                 "copy-standup"

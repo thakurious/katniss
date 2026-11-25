@@ -7,11 +7,13 @@ mod doctor;
 mod features;
 mod meeting;
 mod search;
+mod settings;
 mod setup;
 mod time;
 mod todo;
 mod trowel_ext;
 mod trowel_meetings;
+mod trowel_settings;
 mod trowel_todos;
 mod trowel_worklog;
 mod usage;
@@ -148,6 +150,11 @@ enum Cmd {
         /// Look back this many days.
         #[arg(long, default_value_t = 7)]
         days: u32,
+    },
+    /// Agents and options (the same as Trowel's "Almanac settings"); saved in settings.toml, never in config.toml.
+    Settings {
+        #[command(subcommand)]
+        cmd: settings::SettingsCmd,
     },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
@@ -365,6 +372,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             limit,
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
+        Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Backfill {
             days,
             dry_run,

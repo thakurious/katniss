@@ -69,6 +69,15 @@ impl Client {
         result.map(|()| reply)
     }
 
+    /// `call` with a longer wait for the answer (a model call made on the person's behalf takes seconds).
+    pub fn call_slow(&mut self, op: &str, params: Value, wait: Duration) -> anyhow::Result<Value> {
+        self.writer.set_read_timeout(Some(wait))?;
+        let r = self.call(op, params);
+        self.writer
+            .set_read_timeout(Some(Duration::from_secs(10)))?;
+        r
+    }
+
     /// Sends `op` with `params` (an object) and returns the result fields of an `ok` response.
     pub fn call(&mut self, op: &str, params: Value) -> anyhow::Result<Value> {
         let id = self.next_id;

@@ -968,3 +968,210 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+const FAKE_OPENCODE: &str = r#"#!/bin/bash
+cat > /dev/null
+echo '{"type":"step_start","part":{}}'
+echo '{"type":"text","part":{"text":"{\"ok\":true,\"answer\":\"From opencode, the backup turned primary [1].\"}"}}'
+echo '{"type":"step_finish","part":{"tokens":{"input":30,"output":9,"cache":{"read":0,"write":0}}}}'
+"#;
+
+const STRUCTURED_CLAUDE: &str = r#"#!/bin/bash
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"structured_output":{"ok":true},"usage":{"input_tokens":5,"output_tokens":2}}'
+"#;
+
+fn install_bin(root: &Root, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = root.0.join("bin").join(name);
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn usage_rows(root: &Root) -> Vec<(String, String, bool)> {
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let mut s = c
+        // The daemon's own background summaries also use the model; the test follows its own calls.
+        .prepare("SELECT purpose, provider, ok FROM llm_usage WHERE purpose IN ('settings-test', 'ask') ORDER BY id")
+        .unwrap();
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn toast_with(m: &MockTrowel, needle: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let toasts: Vec<Value> = m
+            .received()
+            .into_iter()
+            .filter(|v| v["op"] == "ext_toast")
+            .collect();
+        if let Some(t) = toasts
+            .iter()
+            .find(|v| v["text"].as_str().is_some_and(|t| t.contains(needle)))
+        {
+            return t.clone();
+        }
+        assert!(
+            Instant::now() < end,
+            "no toast saying {needle:?}; toasts so far: {:?}",
+            toasts.iter().map(|t| t["text"].clone()).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
+    let root = Root::new("settings");
+    seed(&root);
+    // A provider with no endpoint of its own: opencode is reached through `opencode run`.
+    std::fs::create_dir_all(root.0.join("home/.config/opencode")).unwrap();
+    std::fs::write(
+        root.0.join("home/.config/opencode/opencode.json"),
+        json!({"provider": {"bedrock": {"models": {}}}}).to_string(),
+    )
+    .unwrap();
+    install_bin(&root, "opencode", FAKE_OPENCODE);
+    let config_before = std::fs::read_to_string(root.0.join("config/almanac/config.toml")).unwrap();
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    wait_for("the index", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+            .ok()?
+            > 0)
+        .then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "Almanac settings" && c["opens_view"] == "settings"));
+
+    // The Agents chip lists the primary (Claude by default) and the backup.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 20, "view_id": "settings", "params": {}}),
+    );
+    let v = wait_for("the settings rows", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 20)
+    });
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["id"], "s|llm.primary");
+    assert_eq!(rows[0]["accessories"][0]["text"], "claude-code");
+    assert_eq!(rows[1]["accessories"][0]["text"], "opencode");
+
+    // ↵ opens the form with the choices; saving the other agent as primary swaps the pair.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "edit", "view_session": 20}));
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 90, "row_id": "s|llm.primary", "view_session": 20}));
+    let form = wait_for("the setting's form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 90)
+    });
+    assert_eq!(form["preview"]["type"], "form", "{form}");
+    assert_eq!(form["preview"]["fields"][0]["kind"], "choice");
+    // A refused value says why and saves nothing.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.bulk_max_utilization", "action_id": "set-save",
+        "view_session": 20, "form": {"value": "60"}}));
+    toast_with(&trowel, "fractions");
+    assert!(!root.0.join("config/almanac/settings.toml").exists());
+
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "set-save",
+        "view_session": 20, "form": {"value": "opencode"}}),
+    );
+    toast_with(&trowel, "traded places");
+    let overlay = std::fs::read_to_string(root.0.join("config/almanac/settings.toml")).unwrap();
+    assert!(
+        overlay.contains("primary = \"opencode\"") && overlay.contains("backup = \"claude-code\""),
+        "{overlay}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.0.join("config/almanac/config.toml")).unwrap(),
+        config_before,
+        "config.toml is never rewritten"
+    );
+    // opencode now means the `bedrock` provider through `opencode run`.
+    for (key, value) in [
+        ("llm.fallback.opencode_provider", "bedrock"),
+        ("llm.fallback.model", "nova-pro"),
+    ] {
+        trowel.push_event(
+            json!({"event": "ext_action", "row_id": format!("s|{key}"), "action_id": "set-save",
+            "view_session": 20, "form": {"value": value}}),
+        );
+    }
+    wait_for("both opencode settings", 10, || {
+        std::fs::read_to_string(root.0.join("config/almanac/settings.toml"))
+            .ok()
+            .filter(|t| t.contains("bedrock") && t.contains("nova-pro"))
+    });
+
+    // Test buttons: one real (fake) call each, to that agent only.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "test", "view_session": 20}));
+    toast_with(&trowel, "opencode answered");
+    install_bin(&root, "claude", STRUCTURED_CLAUDE);
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.backup", "action_id": "test", "view_session": 20}));
+    toast_with(&trowel, "claude-code answered");
+    assert_eq!(
+        usage_rows(&root),
+        vec![
+            ("settings-test".to_string(), "opencode".to_string(), true),
+            ("settings-test".to_string(), "claude".to_string(), true)
+        ]
+    );
+
+    // The next job goes to the new primary, with no restart: an Ask is answered by opencode.
+    let out = root
+        .command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path)
+        .args(["ask", "mandate retry"])
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("the backup turned primary"), "{text}");
+    assert_eq!(
+        usage_rows(&root).last().unwrap(),
+        &("ask".to_string(), "opencode".to_string(), true)
+    );
+
+    // The Usage chip counts the calls, and Reset goes back to config.toml.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 20, "text": "", "filter": "usage"}),
+    );
+    let u = wait_for("usage rows", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 20
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["title"] == "opencode run"))
+        })
+    });
+    assert!(
+        u["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["title"] == "Claude Code"),
+        "{u}"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.fallback.model", "action_id": "reset", "view_session": 20}));
+    toast_with(&trowel, "Back to config.toml");
+    let overlay = std::fs::read_to_string(root.0.join("config/almanac/settings.toml")).unwrap();
+    assert!(
+        !overlay.contains("nova-pro") && overlay.contains("bedrock"),
+        "{overlay}"
+    );
+}
