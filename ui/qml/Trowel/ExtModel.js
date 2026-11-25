@@ -162,9 +162,15 @@ function panelActions(row) {
     "shift+enter": "shift ↵",
     "ctrl+delete": "ctrl del",
     "ctrl+e": "ctrl E",
-    "ctrl+n": "ctrl N",
     "ctrl+d": "ctrl D",
-    "space": "space"
+    "ctrl+t": "ctrl T",
+    "ctrl+l": "ctrl L",
+    "ctrl+r": "ctrl R",
+    "ctrl+s": "ctrl S",
+    "ctrl+g": "ctrl G",
+    "ctrl+shift+n": "ctrl shift N",
+    "ctrl+shift+c": "ctrl shift C",
+    "ctrl+shift+p": "ctrl shift P"
   }
   for (var n = 1; n <= 9; n++)
     shown["ctrl+" + n] = "ctrl " + n
@@ -172,7 +178,9 @@ function panelActions(row) {
     out.push({
       id: acts[i].id,
       label: acts[i].label,
-      keys: acts[i].keys ? shown[acts[i].keys] : ""
+      keys: acts[i].keys && shown[acts[i].keys] ? shown[acts[i].keys] : "",
+      icon: acts[i].icon || "",
+      destructive: acts[i].style === "destructive"
     })
   return out
 }
@@ -197,12 +205,21 @@ function keyName(key, ctrl, shift) {
     return "ctrl+delete"
   if (ctrl && key === KEY_E)
     return "ctrl+e"
-  if (ctrl && key === KEY_N)
-    return "ctrl+n"
+  // Phase 17.B (D8): Ctrl+N always moves down and Space always types, so neither names an action any more.
   if (ctrl && key === KEY_D)
     return "ctrl+d"
-  if (!ctrl && key === KEY_SPACE)
-    return "space"
+  var letters = {
+    "T": "t",
+    "L": "l",
+    "R": "r",
+    "S": "s",
+    "G": "g"
+  }
+  var ch = String.fromCharCode(key)
+  if (ctrl && shift && (ch === "N" || ch === "C" || ch === "P"))
+    return "ctrl+shift+" + ch.toLowerCase()
+  if (ctrl && !shift && letters[ch])
+    return "ctrl+" + letters[ch]
   return ""
 }
 

@@ -7,7 +7,7 @@ Row {
   id: root
   property string current: "all"
   signal picked(string id)
-  spacing: 6
+  spacing: 2
 
   readonly property var chips: [{
       "id": "all",
@@ -55,24 +55,12 @@ Row {
 
   Repeater {
     model: root.chips
-    delegate: Rectangle {
+    delegate: ScopeTab {
       id: pill
       required property var modelData
-      implicitHeight: 24
-      implicitWidth: lab.implicitWidth + 16
-      radius: 12
-      color: root.current === modelData.id ? Theme.selectedFill : Theme.keycapFill
-      Text {
-        id: lab
-        anchors.centerIn: parent
-        text: pill.modelData.label
-        color: Theme.foreground
-        font.pixelSize: Theme.captionSize
-      }
-      MouseArea {
-        anchors.fill: parent
-        onClicked: root.pick(pill.modelData.id)
-      }
+      on: root.current === modelData.id
+      label: modelData.label
+      onClicked: root.pick(pill.modelData.id)
     }
   }
 }

@@ -19,13 +19,28 @@ Item {
 
   readonly property string kind: root.preview ? root.preview.type : ""
   readonly property alias form: extForm
+  // Phase 17.B: an action that opens a form (`opens: "form"`) was just run: the skeleton takes the form's shape.
+  property bool expectForm: false
+  property string shownKey: ""
 
+  // The same row pushed again (the extension refreshed its list) keeps what is on screen and asks again: the pane
+  // never blanks (design system → Principles, "Never jump"). A different row starts empty and shows the skeleton.
   onRowChanged: {
-    root.preview = null
-    root.streamText = ""
-    root.streaming = false
-    root.streamError = ""
+    var key = root.row ? root.row.extId + "\u0001" + root.row.itemId : ""
+    if (key !== root.shownKey) {
+      root.preview = null
+      root.streamText = ""
+      root.streaming = false
+      root.streamError = ""
+      root.expectForm = false
+    }
+    root.shownKey = key
     askTimer.restart()
+  }
+  function waitForForm() {
+    root.expectForm = true
+    if (root.kind !== "form")
+      root.preview = null
   }
 
   function focusForm() {
@@ -51,6 +66,7 @@ Item {
       if (!root.row || msg.ext !== root.row.extId)
         return
       root.preview = msg.preview
+      root.expectForm = false
       if (msg.preview.type === "text") {
         root.streamText = msg.preview.initial || ""
         root.streaming = true
@@ -72,32 +88,14 @@ Item {
     }
   }
 
-  // The row itself, until a preview arrives.
-  Column {
-    visible: root.preview === null && root.row !== null
-    anchors.centerIn: parent
-    width: parent.width - 48
-    spacing: 6
-    Text {
-      width: parent.width
-      horizontalAlignment: Text.AlignHCenter
-      text: root.row ? root.row.title : ""
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.emptyTitleSize
-      font.weight: Font.DemiBold
-      wrapMode: Text.WordWrap
-    }
-    Text {
-      width: parent.width
-      horizontalAlignment: Text.AlignHCenter
-      visible: text.length > 0
-      text: root.row ? root.row.subtitle : ""
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
-      wrapMode: Text.WordWrap
-    }
+  // Until a preview arrives: a skeleton after 150 ms (component Loading), shaped like a form when one is coming.
+  Skeleton {
+    active: root.preview === null && root.row !== null
+    visible: active
+    form: root.expectForm
+    x: 20
+    y: 18
+    width: parent.width - 40
   }
 
   // Markdown, and a streamed answer: selectable text in a scroller that follows the stream unless the

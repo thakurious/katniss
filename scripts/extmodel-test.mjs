@@ -68,7 +68,23 @@ test("actionForKey: the named key, else the first action for ↵", () => {
 
 test("panelActions shows keys the way the footer does", () => {
   const a = plain(X.panelActions({ actions: [{ id: "a", label: "A", keys: "ctrl+delete" }, { id: "b", label: "B" }] }));
-  assert.deepEqual(a, [{ id: "a", label: "A", keys: "ctrl del" }, { id: "b", label: "B", keys: "" }]);
+  assert.deepEqual(a, [{ id: "a", label: "A", keys: "ctrl del", icon: "", destructive: false }, { id: "b", label: "B", keys: "", icon: "", destructive: false }]);
+});
+
+test("Phase 17.B: the action panel learns an action's icon and destructive style", () => {
+  const a = plain(X.panelActions({ actions: [{ id: "f", label: "Forget", keys: "ctrl+delete", icon: "trash-2", style: "destructive" }] }));
+  assert.deepEqual(a, [{ id: "f", label: "Forget", keys: "ctrl del", icon: "trash-2", destructive: true }]);
+});
+
+test("Phase 17.B (D8): the view key pool is named; Ctrl+N and Space no longer name an action", () => {
+  assert.equal(X.keyName(0x54, true, false), "ctrl+t");
+  assert.equal(X.keyName(0x4c, true, false), "ctrl+l");
+  assert.equal(X.keyName(0x52, true, false), "ctrl+r");
+  assert.equal(X.keyName(0x4e, true, true), "ctrl+shift+n");
+  assert.equal(X.keyName(0x43, true, true), "ctrl+shift+c");
+  assert.equal(X.keyName(0x4e, true, false), "", "Ctrl+N always moves down");
+  assert.equal(X.keyName(0x20, false, false), "", "Space always types");
+  assert.equal(plain(X.panelActions({ actions: [{ id: "t", label: "Timer", keys: "ctrl+t" }] }))[0].keys, "ctrl T");
 });
 
 test("keyName", () => {
@@ -76,7 +92,6 @@ test("keyName", () => {
   assert.equal(X.keyName(0x01000005, true, false), "ctrl+enter");
   assert.equal(X.keyName(0x01000005, false, true), "shift+enter");
   assert.equal(X.keyName(0x01000007, true, false), "ctrl+delete");
-  assert.equal(X.keyName(0x20, false, false), "space");
   assert.equal(X.keyName(0x41, true, false), "");
 });
 

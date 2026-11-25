@@ -9,6 +9,23 @@ DeskView {
   property string ext: ""
   property int session: 0
   property var decl: ({})
+  // Phase 17.B: no chips, no scope strip (the Ask view used to keep an empty one).
+  toolbarShown: (view.decl.chips || []).length > 0
+  // The crumb's icon: the view's own `icon`, else the icon of the command that opens it.
+  readonly property string crumbIcon: {
+    if (view.decl.icon)
+      return view.decl.icon
+    var exts = view.client.extensions || []
+    for (var i = 0; i < exts.length; i++) {
+      if (exts[i].id !== view.ext)
+        continue
+      var cs = exts[i].commands || []
+      for (var j = 0; j < cs.length; j++)
+        if (view.lastParams && cs[j].opens_view === view.lastParams.view_id && cs[j].icon)
+          return cs[j].icon
+    }
+    return "layout-grid"
+  }
   property var held: []
   property string status: ""
   // Chip id → the number drawn on it (the extension's `counts`).
@@ -20,8 +37,14 @@ DeskView {
   crumb: view.decl.title || ""
   placeholder: view.decl.placeholder || "Search"
   tabHint: (view.decl.chips || []).length ? "Filter" : ""
-  emptyTitle: view.closed ? view.extName + " stopped" : (view.decl.empty && view.decl.empty.title ? view.decl.empty.title : "Nothing here")
-  emptyDetail: view.closed ? "Its rows are gone until it runs again." : (view.decl.empty && view.decl.empty.subtitle ? view.decl.empty.subtitle : "")
+  // Phase 17.B: `empty.by_chip` gives each chip its own reason to be empty (else the view's).
+  readonly property var emptyNow: {
+    var e = view.decl.empty || {}
+    var byChip = e.by_chip || e.by_scope || {}
+    return byChip[view.filter] || e
+  }
+  emptyTitle: view.closed ? view.extName + " stopped" : (view.emptyNow.title || "Nothing here")
+  emptyDetail: view.closed ? "Its rows are gone until it runs again." : (view.emptyNow.subtitle || "")
   statusText: view.closed ? view.extName + " is not running" : view.status
   footerKeys: {
     if (extPane.kind === "form")
@@ -94,8 +117,28 @@ DeskView {
     var a = view.actionFor(name)
     if (!a)
       return false
-    view.client.extRun(view.ext, view.panel.selectedRow.itemId, a.id, view.session, null)
+    view.send(a)
     return true
+  }
+
+  // Phase 17.B: an action with `confirm` asks first (ConfirmSheet); one that `opens` a form shows the form skeleton
+  // at once instead of a blank pane while the extension prepares it.
+  function send(a) {
+    var itemId = view.panel.selectedRow.itemId
+    var go = function () {
+      if (a.opens === "form")
+        extPane.waitForForm()
+      view.client.extRun(view.ext, itemId, a.id, view.session, null)
+    }
+    if (a.confirm && a.confirm.title)
+      view.panel.confirm({
+        "title": a.confirm.title,
+        "message": a.confirm.message || "",
+        "confirm_label": a.confirm.confirm_label || a.label,
+        "destructive": a.style === "destructive" || a.confirm.destructive !== false
+      }, go)
+    else
+      go()
   }
 
   function primary() {
@@ -119,8 +162,13 @@ DeskView {
   }
 
   function runAction(id) {
-    if (view.panel.selectedType === "extrow")
-      view.client.extRun(view.ext, view.panel.selectedRow.itemId, id, view.session, null)
+    if (view.panel.selectedType !== "extrow")
+      return
+    var acts = view.panel.selectedRow.actions || []
+    for (var i = 0; i < acts.length; i++)
+      if (acts[i].id === id)
+        return view.send(acts[i])
+    view.client.extRun(view.ext, view.panel.selectedRow.itemId, id, view.session, null)
   }
 
   function key(event) {
@@ -129,8 +177,6 @@ DeskView {
     // Ctrl+Z runs the toast's button (Undo) while it is up.
     if (name === "ctrl+z")
       return view.panel.toast.triggerKey("ctrl+z")
-    if (name === "space" && view.query.text.length)
-      return false
     if (name === "" || name === "enter" || name === "ctrl+enter" || name === "shift+enter" || name === "ctrl+delete")
       return event.key === Qt.Key_Tab && !ctrl && extPane.focusForm()
     return view.runKey(name)
@@ -140,10 +186,13 @@ DeskView {
     var chips = view.decl.chips || []
     if (!chips.length)
       return false
-    var ids = [""].concat(chips.map(function (c) {
+    // Phase 17.B: no hidden "no chip" state; Tab walks the chips the view declares, wrapping.
+    var ids = chips.map(function (c) {
       return c.id
-    }))
-    var at = Math.max(0, ids.indexOf(view.filter))
+    })
+    var at = ids.indexOf(view.filter)
+    if (at < 0)
+      at = step > 0 ? -1 : 0
     view.pickChip(ids[(at + step + ids.length) % ids.length])
     return true
   }
@@ -197,50 +246,18 @@ DeskView {
     height: parent ? parent.height : 0
     Row {
       anchors.left: parent.left
-      anchors.leftMargin: 14
+      anchors.leftMargin: 10
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 6
+      spacing: 2
       Repeater {
         model: view.decl.chips || []
-        delegate: Rectangle {
+        delegate: ScopeTab {
           id: chip
           required property var modelData
-          readonly property bool on: view.filter === modelData.id
-          readonly property var count: view.counts[modelData.id]
-          implicitHeight: 26
-          implicitWidth: chipRow.implicitWidth + 20
-          radius: Theme.radiusM + 1
-          color: on ? Theme.selectedFill : (chipMouse.containsMouse ? Theme.hoverFill : "transparent")
-          Row {
-            id: chipRow
-            anchors.centerIn: parent
-            spacing: 6
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              text: chip.modelData.label
-              color: chip.on ? Theme.foreground : Theme.secondary
-              font.family: Theme.fontFamily
-              font.pixelSize: Theme.captionSize
-              font.weight: chip.on ? Font.DemiBold : Font.Medium
-            }
-            Text {
-              visible: chip.count !== undefined
-              anchors.verticalCenter: parent.verticalCenter
-              text: chip.count !== undefined ? chip.count : ""
-              color: Theme.secondary
-              font.family: Theme.fontFamily
-              font.pixelSize: Theme.captionSize - 1
-              font.features: {
-                "tnum": 1
-              }
-            }
-          }
-          MouseArea {
-            id: chipMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: view.pickChip(view.filter === chip.modelData.id ? "" : chip.modelData.id)
-          }
+          on: view.filter === modelData.id
+          label: modelData.label
+          count: view.counts[modelData.id]
+          onClicked: view.pickChip(chip.modelData.id)
         }
       }
     }

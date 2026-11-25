@@ -10,7 +10,7 @@ Row {
   // Kinds with no strong result for the query are dimmed and skipped by Tab.
   property bool dimEmpty: false
   signal picked(string kind)
-  spacing: 6
+  spacing: 2
 
   readonly property var ids: showCode ? ["all", "screenshot", "image", "doc", "video", "audio", "code"] : ["all", "screenshot", "image", "doc", "video", "audio"]
   readonly property var countKeys: ({
@@ -95,32 +95,14 @@ Row {
 
   Repeater {
     model: root.tabs
-    delegate: Rectangle {
+    delegate: ScopeTab {
       id: pill
       required property var modelData
-      property bool on: root.current === modelData.id
-      implicitHeight: 24
-      implicitWidth: lab.implicitWidth + 16
-      radius: 12
-      color: on ? Theme.selectedFill : Theme.keycapFill
-      opacity: root.isEmpty(modelData.id) ? 0.45 : 1
-      Text {
-        id: lab
-        anchors.centerIn: parent
-        text: {
-          var n = root.countOf(pill.modelData.id)
-          return pill.modelData.label + (n ? " " + n : "")
-        }
-        color: Theme.foreground
-        font.pixelSize: Theme.captionSize
-        font.features: {
-          "tnum": 1
-        }
-      }
-      MouseArea {
-        anchors.fill: parent
-        onClicked: root.pick(pill.modelData.id)
-      }
+      on: root.current === modelData.id
+      dim: root.isEmpty(modelData.id)
+      label: modelData.label
+      count: root.countOf(modelData.id) || undefined
+      onClicked: root.pick(pill.modelData.id)
     }
   }
 }

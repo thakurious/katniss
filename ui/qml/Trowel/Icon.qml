@@ -14,8 +14,31 @@ Item {
   implicitWidth: size
   implicitHeight: size
 
-  readonly property bool known: Lucide.has(name)
-  readonly property string path: Lucide.paths[known ? name : "circle-help"]
+  // Trowel's older glyph names (KindIcon, protocol v4 rows and commands) and their Lucide icons.
+  readonly property var aliases: ({
+      "doc": "file-text",
+      "pdf": "file-text",
+      "audio": "music",
+      "screenshot": "image",
+      "text": "text",
+      "html": "code",
+      "files": "copy",
+      "app": "layout-grid",
+      "snippet": "braces",
+      "process": "activity",
+      "refresh": "refresh-cw",
+      "record": "circle-dot",
+      "progress": "loader-circle",
+      "checkcircle": "circle-check",
+      "sound": "volume-2",
+      "sleep": "moon",
+      "bar": "app-window",
+      "touchpad": "square",
+      "settings": "sliders-horizontal"
+    })
+  readonly property string resolved: Lucide.has(name) ? name : (aliases[name] || "")
+  readonly property bool known: resolved.length > 0
+  readonly property string path: Lucide.paths[known ? resolved : "circle-help"]
   onNameChanged: if (!known && name.length) console.warn("Icon: no Lucide icon named \"" + name + "\"; drawing circle-help")
 
   Shape {

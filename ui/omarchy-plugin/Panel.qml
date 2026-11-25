@@ -49,7 +49,7 @@ Item {
   readonly property alias search: searchView
   readonly property alias client: daemon
   readonly property alias query: query
-  readonly property alias toast: toast
+  readonly property alias toast: actionBar.toast
   readonly property alias actions: actions
   readonly property alias stack: viewStack
   readonly property alias toolbarHost: toolbarHost
@@ -89,10 +89,11 @@ Item {
 
   readonly property bool needsOnboarding: root.wizardOpen || (root.configKnown && client.config && client.config.onboarded === false)
   readonly property string pluginId: (manifest && manifest.id) ? String(manifest.id) : "io.github.thakurious.trowel"
-  readonly property int panelWidth: 780
-  readonly property int listWidth: 330
+  // Phase 17.B (D4): one fixed size for every view, 820 × 520 at font base 12 (design system → Anatomy).
+  readonly property int panelWidth: Tokens.windowWidth
+  readonly property int listWidth: Tokens.listWidth
   readonly property real topFraction: 0.16
-  readonly property int maxPanelHeight: Math.min(560, Math.round(panel.height * 0.6))
+  readonly property int maxPanelHeight: Math.min(Tokens.windowHeight, Math.round(panel.height * 0.62))
 
   ViewStack {
     id: viewStack
@@ -376,8 +377,41 @@ Item {
 
   // Escape steps out one level at a time: the query, then the tab, then the view opened from
   // search, then the panel. Closing never leaves a tab to come back to.
+  // A view's breadcrumb icon (design system → SearchBar); extension views use their command's icon.
+  function crumbIconFor(v) {
+    var icons = {
+      "clipboard": "clipboard",
+      "settings": "settings",
+      "keylock": "keyboard",
+      "timers": "timer",
+      "procs": "activity",
+      "snippets": "braces",
+      "snippet-edit": "braces",
+      "omarchy": "terminal",
+      "themes": "palette",
+      "menu": "layout-grid",
+      "extensions": "puzzle",
+      "ext": "layout-grid"
+    }
+    if (root.current.crumbIcon !== undefined && root.current.crumbIcon)
+      return root.current.crumbIcon
+    return icons[v] || ""
+  }
+
+  // Phase 17.B: asks before something that cannot be undone (an extension action's `confirm`, ending a process…).
+  function confirm(spec, fn) {
+    actions.close()
+    confirmSheet.ask(spec, fn)
+  }
+
+  // Esc, one step at a time (design system → Keyboard): close a sheet or the action panel, clear the query, leave
+  // the kind tab, pop the view, close Trowel.
   function escapeStep() {
-    if (query.text.length > 0)
+    if (confirmSheet.open)
+      confirmSheet.cancel()
+    else if (actions.visible)
+      actions.close()
+    else if (query.text.length > 0)
       query.text = ""
     else if (!(root.view === "search" && searchView.leaveTab()) && !root.goBack())
       root.dismiss()
@@ -590,7 +624,7 @@ Item {
     }
     onExtToast: function (msg) {
       if (root.opened)
-        toast.show(msg.text, msg.action, msg.ext)
+        toast.show(msg.text, msg.action, msg.ext, msg.style, msg.ttl_ms)
     }
     // What no single view owns: the views listen for the rest.
     onOpFailed: function (op, error) {
@@ -657,16 +691,17 @@ Item {
       width: Math.min(root.panelWidth, panel.width - 24)
       // Hidden search chrome still reports implicitHeight, so onboarding sizes the card itself
       // (UI-DESIGN §3 max 560). Empty search is the query field only.
-      height: root.needsOnboarding ? root.maxPanelHeight : (root.phase === "empty" ? Math.min(root.maxPanelHeight, fieldCol.implicitHeight + 8) : root.maxPanelHeight)
+      height: root.maxPanelHeight
       x: Math.round((panel.width - width) / 2)
       readonly property int restY: Math.round(panel.height * root.topFraction)
-      y: root.opened ? restY : restY - 6
+      y: root.opened ? restY : restY - 8
       layer.enabled: false
 
       Behavior on y {
         NumberAnimation {
-          duration: root.opened ? Motion.openMs : Motion.closeMs
-          easing.type: root.opened ? Motion.openEasing : Motion.closeEasing
+          duration: root.opened ? Motion.base : Motion.closeMs
+          easing.type: Easing.Bezier
+          easing.bezierCurve: root.opened ? Motion.easeOut : Motion.easeIn
         }
       }
 
@@ -683,25 +718,27 @@ Item {
       transformOrigin: Item.Top
       Behavior on opacity {
         NumberAnimation {
-          duration: root.opened ? Motion.openMs : Motion.closeMs
-          easing.type: root.opened ? Motion.openEasing : Motion.closeEasing
+          duration: root.opened ? Motion.base : Motion.closeMs
+          easing.type: Easing.Bezier
+          easing.bezierCurve: root.opened ? Motion.easeOut : Motion.easeIn
         }
       }
       Behavior on scale {
         NumberAnimation {
-          duration: root.opened ? Motion.openMs : Motion.closeMs
-          easing.type: root.opened ? Motion.openEasing : Motion.closeEasing
+          duration: root.opened ? Motion.base : Motion.closeMs
+          easing.type: Easing.Bezier
+          easing.bezierCurve: root.opened ? Motion.easeOut : Motion.easeIn
         }
       }
 
       Rectangle {
         id: fill
         anchors.fill: parent
-        radius: Math.max(Style.cornerRadius, 0)
-        color: Theme.panelFill
+        radius: Math.max(Style.cornerRadius, 0) > 0 ? Tokens.radiusWindow : 0
+        color: Tokens.window
         clip: true
         border.width: 1
-        border.color: Qt.rgba(Color.foreground.r, Color.foreground.g, Color.foreground.b, 0.14)
+        border.color: Tokens.border
 
         MouseArea {
           anchors.fill: parent
@@ -711,28 +748,25 @@ Item {
           }
         }
 
+        ConfirmSheet {
+          id: confirmSheet
+          z: 6
+          anchors.fill: parent
+          onFinished: query.forceActiveFocus()
+        }
+
         ActionPanel {
           id: actions
           z: 4
+          title: root.selectedRow ? String(root.selectedRow.title || root.selectedRow.name || "") : ""
           anchors.right: parent.right
           anchors.bottom: parent.bottom
-          anchors.rightMargin: 10
-          anchors.bottomMargin: 34
+          anchors.rightMargin: 8
+          anchors.bottomMargin: Tokens.actionBarHeight + 6
           onTriggered: function (id) {
             root.runAction(id)
           }
           onClosed: query.forceActiveFocus()
-        }
-
-        Toast {
-          id: toast
-          z: 3
-          onActionTriggered: function (ext, actionId) {
-            client.extRun(ext, "toast", actionId, null, null)
-          }
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: 40
         }
 
         Onboarding {
@@ -765,6 +799,11 @@ Item {
             width: parent.width
             codeMode: searchView.codeMode
             crumb: root.current.crumb
+            crumbIcon: root.crumbIconFor(root.view)
+            pushed: viewStack.depth > 0
+            fieldVisible: root.current.hasList !== false
+            loading: !!root.current.loading
+            onBackClicked: root.escapeStep()
             hybridPending: root.phase === "words"
             countText: root.activityBadge
             placeholder: root.current.placeholder
@@ -774,7 +813,19 @@ Item {
               var shift = event.modifiers & Qt.ShiftModifier
               if (query.composing() && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_Escape))
                 return
-              if (root.current.key(event)) {
+              // A confirm sheet takes every key while it is open: ↵ confirms, Esc cancels.
+              if (confirmSheet.open) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                  confirmSheet.confirm()
+                else if (event.key === Qt.Key_Escape)
+                  confirmSheet.cancel()
+                event.accepted = true
+                return
+              }
+              if (ctrl && event.key === Qt.Key_W) {
+                root.dismiss()
+                event.accepted = true
+              } else if (root.current.key(event)) {
                 event.accepted = true
               } else if (event.key === Qt.Key_Escape) {
                 root.escapeStep()
@@ -809,9 +860,6 @@ Item {
               } else if (ctrl && event.key === Qt.Key_C && (root.navigated || root.selectedType === "calc") && !query.hasSelectedText()) {
                 root.current.copyKey()
                 event.accepted = true
-              } else if (ctrl && event.key === Qt.Key_O) {
-                appProc.running = true
-                event.accepted = true
               } else if (event.key === Qt.Key_Tab && !ctrl) {
                 root.current.cycleTabs(1)
                 event.accepted = true
@@ -825,7 +873,7 @@ Item {
           // The strip under the field: the view's tabs, chips or sort pills.
           Item {
             width: parent.width
-            height: visible ? 34 : 0
+            height: visible ? Tokens.scopeBarHeight : 0
             visible: root.phase !== "empty" && root.current.toolbar !== null && root.current.toolbarShown
             Item {
               id: toolbarHost
@@ -839,14 +887,20 @@ Item {
               spacing: 4
               Keycap {
                 label: "tab"
-                size: 11
               }
               Text {
                 text: root.current.tabHint
-                color: Theme.secondary
-                font.pixelSize: 11
+                color: Tokens.textTertiary
                 anchors.verticalCenter: parent.verticalCenter
+                Component.onCompleted: Type.apply(this, Type.caption)
               }
+            }
+            Rectangle {
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
+              height: 1
+              color: Tokens.border
             }
           }
 
@@ -863,8 +917,8 @@ Item {
         Item {
           id: bodyCol
           width: parent.width
-          height: root.phase === "empty" ? 0 : Math.max(180, card.height - fieldCol.implicitHeight - footer.implicitHeight)
-          visible: root.phase !== "empty"
+          height: Math.max(180, card.height - fieldCol.implicitHeight - actionBar.implicitHeight)
+          clip: true
 
           SearchView {
             id: searchView
@@ -920,45 +974,19 @@ Item {
           }
         }
 
-        Item {
-          id: footer
+        ActionBar {
+          id: actionBar
           width: parent.width
-          implicitHeight: root.phase === "empty" ? 0 : 30
-          visible: root.phase !== "empty"
-
-          Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.current.statusText
-            color: Theme.secondary
-            font.pixelSize: Math.round(Style.font.body * 0.92)
+          status: root.current.statusText
+          footerKeys: root.current.footerKeys
+          onPrimaryClicked: root.pressEnter("plain")
+          onActionsClicked: {
+            actions.actions = root.actionsFor()
+            if (actions.actions.length)
+              actions.open()
           }
-
-          Row {
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-            // At most four hints: the rest are in Ctrl+K; the last one (Esc) stays.
-            Repeater {
-              model: root.current.footerKeys.length > 4 ? root.current.footerKeys.slice(0, 3).concat([root.current.footerKeys[root.current.footerKeys.length - 1]]) : root.current.footerKeys
-              delegate: Row {
-                spacing: 4
-                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                Keycap {
-                  label: modelData[0]
-                  size: 11
-                }
-                Text {
-                  text: modelData[1]
-                  color: Theme.secondary
-                  font.pixelSize: 11
-                  anchors.verticalCenter: parent.verticalCenter
-                  rightPadding: 6
-                }
-              }
-            }
+          toast.onActionTriggered: function (ext, actionId) {
+            client.extRun(ext, "toast", actionId, null, null)
           }
         }
         }

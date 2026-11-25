@@ -6,6 +6,12 @@ singleton Strings 1.0 Strings.qml
 singleton Tokens 1.0 Tokens.qml
 singleton Type 1.0 Type.qml
 Icon 1.0 Icon.qml
+LoadingBar 1.0 LoadingBar.qml
+Spinner 1.0 Spinner.qml
+Skeleton 1.0 Skeleton.qml
+ConfirmSheet 1.0 ConfirmSheet.qml
+ActionBar 1.0 ActionBar.qml
+ScopeTab 1.0 ScopeTab.qml
 Client 1.0 Client.qml
 Keycap 1.0 Keycap.qml
 PlaceBadge 1.0 PlaceBadge.qml

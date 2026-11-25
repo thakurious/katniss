@@ -213,7 +213,7 @@ ViewBase {
     KindChips {
       id: chips
       anchors.left: parent.left
-      anchors.leftMargin: 14
+      anchors.leftMargin: 10
       anchors.verticalCenter: parent.verticalCenter
       onPicked: function (id) {
         view.panel.actions.visible = false

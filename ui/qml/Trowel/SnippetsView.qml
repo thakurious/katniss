@@ -10,7 +10,7 @@ DeskView {
   emptyTitle: view.query.text.length ? "No snippets match" : "No snippets yet"
   emptyDetail: view.query.text.length ? "" : "Ctrl+N creates one."
   statusText: view.client.snippets.length === 1 ? "1 snippet" : view.client.snippets.length + " snippets"
-  footerKeys: [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl N", "New"], ["ctrl K", "Actions"], view.panel.backKey]
+  footerKeys: [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl shift N", "New"], ["ctrl K", "Actions"], view.panel.backKey]
   readonly property alias pane: snippetPane
   readonly property alias ops: snippetOps
 
@@ -64,7 +64,7 @@ DeskView {
       view.runAction("edit")
       return true
     }
-    if (ctrl && event.key === Qt.Key_N) {
+    if (ctrl && (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_N) {
       snippetOps.run("new")
       return true
     }

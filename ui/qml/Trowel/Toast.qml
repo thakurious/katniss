@@ -1,34 +1,59 @@
 import QtQuick
 
-// A short confirmation at the bottom of the panel ("Copied", "Pinned", "Deleted"). Phase 14: an
-// extension's toast may carry one button (Undo, with Ctrl+Z); it stays up longer and sends the
-// extension `ext_action` with row_id "toast".
-Rectangle {
+// Phase 17.B (component Toast): feedback in the action bar's status slot, not floating over content. Styles:
+// progress (spinner, stays until replaced), success (check, 2 s), failure (cross, 6 s), neutral (2 s). One button
+// (Undo, Ctrl+Z) keeps it 6 s and sends the extension `ext_action` with row_id "toast". A later toast replaces it in place.
+Item {
   id: root
-  property int holdMs: 1400
   readonly property alias text: label.text
   property var action: null
   property string ext: ""
-  readonly property bool hasAction: root.action !== null && root.visible
+  property string style: "neutral"
+  readonly property bool hasAction: root.action !== null && root.shown
+  property bool shown: false
   signal actionTriggered(string ext, string actionId)
   visible: opacity > 0
-  opacity: 0
-  implicitWidth: label.implicitWidth + 24 + (root.action ? actionRow.implicitWidth + 14 : 0)
-  implicitHeight: Math.max(label.implicitHeight + 10, root.action ? actionRow.implicitHeight + 10 : 0)
-  radius: implicitHeight / 2
-  color: Theme.alpha(Theme.background, 0.92)
-  border.width: Theme.hairlineWidth()
-  border.color: Theme.hairline
+  opacity: shown ? 1 : 0
+  implicitWidth: row.implicitWidth
+  implicitHeight: Tokens.px(20)
 
-  function show(text, action, ext) {
+  Behavior on opacity {
+    NumberAnimation {
+      duration: root.shown ? Motion.base : Motion.fast
+      easing.type: Easing.Bezier
+      easing.bezierCurve: root.shown ? Motion.easeOut : Motion.easeIn
+    }
+  }
+
+  // Built-in toasts carry no style: it is read from the words (an extension may send `style`).
+  function guessStyle(text) {
+    var t = String(text || "")
+    if (/^(Couldn['’]t|Can['’]t|Not |Trowel won['’]t|Failed|No )/.test(t))
+      return "failure"
+    if (/(…|\.\.\.)$/.test(t))
+      return "progress"
+    if (/^(Copied|Pinned|Unpinned|Removed|Deleted|Saved|Exported|Imported|Turned|Marked|Added|Sent|Done|Restarting|History cleared|Capturing|Paused|Grouped|Every)/.test(t))
+      return "success"
+    return "neutral"
+  }
+
+  function show(text, action, ext, style, ttlMs) {
     label.text = text
     root.action = action && action.id && action.label ? action : null
     root.ext = ext || ""
-    hold.interval = root.action ? 6000 : root.holdMs
-    root.opacity = 1
-    hold.restart()
+    root.style = style && /^(progress|success|failure|neutral)$/.test(style) ? style : root.guessStyle(text)
+    var hold = ttlMs > 0 ? ttlMs : (root.style === "progress" ? 0 : (root.action || root.style === "failure" ? 6000 : 2000))
+    root.shown = true
+    holdTimer.stop()
+    if (hold > 0) {
+      holdTimer.interval = hold
+      holdTimer.start()
+    }
   }
-
+  function hide() {
+    root.shown = false
+    root.action = null
+  }
   // The key a toast's button claims (Ctrl+Z); true when it ran.
   function triggerKey(name) {
     if (!root.hasAction || !root.action.keys || root.action.keys !== name)
@@ -36,68 +61,68 @@ Rectangle {
     root.run()
     return true
   }
-
   function run() {
     if (!root.action)
       return
     root.actionTriggered(root.ext, root.action.id)
-    root.opacity = 0
-    root.action = null
-  }
-
-  Behavior on opacity {
-    NumberAnimation {
-      duration: Motion.swapMs
-    }
-  }
-
-  Text {
-    id: label
-    anchors.left: parent.left
-    anchors.leftMargin: 12
-    anchors.verticalCenter: parent.verticalCenter
-    color: Theme.foreground
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.captionSize
-    font.weight: Font.Medium
+    root.hide()
   }
 
   Row {
-    id: actionRow
-    visible: root.action !== null
-    anchors.right: parent.right
-    anchors.rightMargin: 12
+    id: row
     anchors.verticalCenter: parent.verticalCenter
-    spacing: 6
-    Text {
+    spacing: 8
+
+    Item {
+      width: Tokens.iconSize
+      height: Tokens.iconSize
       anchors.verticalCenter: parent.verticalCenter
-      text: root.action ? root.action.label : ""
-      color: Theme.accentText
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
-      font.weight: Font.DemiBold
+      Spinner {
+        anchors.centerIn: parent
+        visible: root.style === "progress"
+        running: visible && root.shown
+      }
+      Icon {
+        anchors.centerIn: parent
+        visible: root.style !== "progress"
+        name: root.style === "success" ? "check" : (root.style === "failure" ? "x" : "info")
+        color: root.style === "success" ? Tokens.success : (root.style === "failure" ? Tokens.danger : Tokens.textSecondary)
+      }
     }
-    Keycap {
-      visible: root.action !== null && !!root.action.keys
+    Text {
+      id: label
       anchors.verticalCenter: parent.verticalCenter
-      label: root.action && root.action.keys === "ctrl+z" ? "ctrl Z" : ""
+      width: Math.min(implicitWidth, root.parent ? root.parent.width * 0.6 : implicitWidth)
+      elide: Text.ElideRight
+      color: Tokens.text
+      Component.onCompleted: Type.apply(this, Type.label)
+    }
+    Row {
+      id: actionRow
+      visible: root.action !== null
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: 6
+      Keycap {
+        visible: root.action !== null && !!root.action.keys
+        anchors.verticalCenter: parent.verticalCenter
+        label: root.action && root.action.keys === "ctrl+z" ? "ctrl Z" : ""
+      }
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.action ? root.action.label : ""
+        color: Tokens.accentText
+        Component.onCompleted: Type.apply(this, Type.label)
+      }
     }
   }
-
   MouseArea {
-    anchors.fill: actionRow
-    anchors.margins: -4
+    anchors.fill: row
     enabled: root.action !== null
     cursorShape: Qt.PointingHandCursor
     onClicked: root.run()
   }
-
   Timer {
-    id: hold
-    interval: root.holdMs
-    onTriggered: {
-      root.opacity = 0
-      root.action = null
-    }
+    id: holdTimer
+    onTriggered: root.hide()
   }
 }

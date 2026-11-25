@@ -118,9 +118,10 @@ steps = [
     {"do": "call", "fn": "openSnippetEditor", "args": [{"name": "n", "body": "b"}], "wait": 500}, {"do": "log", "what": "nav-edit"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-edit-back"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-clip-back"},
-    # Ctrl+N creates a snippet even when the list is empty (it used to do nothing).
+    # Ctrl+Shift+N creates a snippet even when the list is empty (Phase 17.B, D8: Ctrl+N alone always moves down).
     {"do": "command", "id": "snippets", "wait": 700}, {"do": "type", "text": "zzzz", "wait": 400}, {"do": "log", "what": "nav-none"},
-    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 100663296, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
@@ -143,6 +144,8 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "type", "text": "finance", "wait": 1200}, {"do": "logext", "what": "x-filter"}, {"do": "shot", "name": "x-stream"},
        {"do": "type", "text": "", "wait": 500}, {"do": "logext", "what": "x-all"},
        {"do": "actions", "wait": 300}, {"do": "logext", "what": "x-actions"},
+       # Phase 17.B: Esc closes the action panel first (a real ↵ inside it would have closed it too).
+       {"do": "esc", "wait": 200},
        {"do": "enter", "wait": 700}, {"do": "logext", "what": "x-done"},
        # The form preview: the first row is "New todo".
        {"do": "type", "text": "new", "wait": 1000}, {"do": "logext", "what": "x-form"}, {"do": "shot", "name": "x-form"},
@@ -186,6 +189,22 @@ grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait":
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-back"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(grp), str(here / "out-grp")], capture_output=True, text=True).stdout
+# Phase 17.B (design system: shell and key map) against the demo extension: Esc closes the action panel before anything
+# else, an action with `confirm` asks with a sheet (Esc cancels, ↵ runs), each chip has its own empty text, an
+# extension toast carries its style, and Ctrl+K on a row with no actions opens nothing.
+ds = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:demo:todos", "wait": 1200},
+      {"do": "type", "text": "finance", "wait": 700}, {"do": "logext", "what": "ds-row"},
+      {"do": "actions", "wait": 300}, {"do": "logext", "what": "ds-actions"},
+      {"do": "esc", "wait": 300}, {"do": "logext", "what": "ds-actions-esc"},
+      {"do": "call", "target": "ext", "fn": "runAction", "args": ["forget"], "wait": 400}, {"do": "logext", "what": "ds-sheet"}, {"do": "shot", "name": "ds-sheet"},
+      {"do": "esc", "wait": 400}, {"do": "logext", "what": "ds-sheet-esc"},
+      {"do": "call", "target": "ext", "fn": "runKey", "args": ["ctrl+delete"], "wait": 400}, {"do": "logext", "what": "ds-sheet-key"},
+      {"do": "call", "fn": "harnessSheet", "args": [True], "wait": 900}, {"do": "logext", "what": "ds-forgot"},
+      {"do": "type", "text": "", "wait": 500},
+      {"do": "call", "target": "ext", "fn": "pickChip", "args": ["later"], "wait": 900}, {"do": "logext", "what": "ds-later"}, {"do": "shot", "name": "ds-later"},
+      {"do": "actions", "wait": 300}, {"do": "logext", "what": "ds-later-actions"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(ds), str(here / "out-ds")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
 # 11.12 mouse: real pointer events through QtTest: click selects, double click runs, outside closes.
 out += subprocess.run([str(here / "run.sh"), "[]", str(here / "out-mouse")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_CLICKS="1")).stdout
@@ -297,7 +316,7 @@ checks = [
     ("a new text caps again", lambda s: "\u0000more-files" in s["short-again"]["rows"]),
     ("Save as snippet opens the editor on top of the clipboard", lambda s: s["nav-edit"]["view"] == "snippet-edit"),
     ("Esc from that editor returns to the clipboard, then the search", lambda s: s["nav-edit-back"]["view"] == "clipboard" and s["nav-clip-back"]["view"] == "search"),
-    ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
+    ("Ctrl+Shift+N creates a snippet from an empty Snippets list; Ctrl+N alone does not", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n-plain"]["view"] == "snippets" and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
     ("an extension's command is in the main list and its source is known", lambda s: "demo:connected" in s["x-connected"]["exts"] and "cmd:ext:demo:todos" in s["x-command"]["rows"]),
     ("a prefix makes the field that source's, with only its rows", lambda s: s["x-prefix"]["phase"] == "ext" and s["x-prefix"]["crumb"] == "Echo" and s["x-prefix"]["placeholder"] == "Say something" and s["x-prefix"]["rows"] == ["hdr:x:demo:echo", "x:demo:e1", "x:demo:e2"]),
     ("p14: the view opens on its default chip with counts on the chips", lambda s: s["p14-open"]["filter"] == "open" and s["p14-open"]["counts"] == {"open": 7, "waiting": 1, "done": 12, "suggested": 84}),
@@ -326,6 +345,11 @@ checks = [
     ("a click outside the card closes the panel", lambda s: s["outside"]["opened"] is False),
     ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
     ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
+    ("17.B: Ctrl+K opens the actions, and Esc closes them before it touches the query or the view", lambda s: s["ds-actions"]["actionsOpen"] is True and s["ds-actions-esc"]["actionsOpen"] is False and s["ds-actions-esc"]["view"] == "ext" and s["ds-actions-esc"]["filter"] == s["ds-row"]["filter"]),
+    ("17.B: an action with confirm asks first; Esc cancels and nothing runs", lambda s: s["ds-sheet"]["sheet"] is True and "Forget" in s["ds-sheet"]["sheetTitle"] and s["ds-sheet-esc"]["sheet"] is False and "x:demo:t2" in s["ds-sheet-esc"]["rows"]),
+    ("17.B: its key asks too, and confirming runs it (the row goes, a success toast says so)", lambda s: s["ds-sheet-key"]["sheet"] is True and s["ds-forgot"]["sheet"] is False and "x:demo:t2" not in s["ds-forgot"]["rows"] and s["ds-forgot"]["toast"] == "Forgot it" and s["ds-forgot"]["toastStyle"] == "success"),
+    ("17.B: an empty chip says why with its own text", lambda s: s["ds-later"]["rows"] == [] and s["ds-later"]["empty"] == "Nothing for later"),
+    ("17.B: Ctrl+K with nothing selected opens nothing", lambda s: s["ds-later-actions"]["actionsOpen"] is False),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0

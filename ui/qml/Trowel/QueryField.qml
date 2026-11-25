@@ -1,21 +1,33 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-// SearchPanelView header: 20 semibold (17 in code mode), 24 px icon column, count capsule.
+// Phase 17.B: the design system's SearchBar (component SearchBar, section Anatomy). 52 px: a back button when the
+// view was pushed, the view's breadcrumb pill (icon + name), the query, one optional accessory (an activity word like
+// "Indexing 42 %"), and the 2 px loading bar on the bottom hairline after 150 ms of loading.
 Item {
   id: root
   property alias text: field.text
   property bool codeMode: false
+  // The activity word on the right ("Indexing 42 %"): the search-bar accessory.
   property string countText: ""
+  // Semantic search still running (kept for callers); any loading shows the bar.
   property bool hybridPending: false
-  // The command the panel is inside ("Clipboard History"), shown as a pill before the text.
+  property bool loading: false
+  // The view the panel is inside ("Clipboard History"), shown as a pill before the text; `crumbIcon` is a Lucide name.
   property string crumb: ""
-  property string placeholder: "Describe it: “payment error screenshot”, “zebra in a video”…"
+  property string crumbIcon: ""
+  // A pushed view (Esc and ⌫ go back) shows the back button.
+  property bool pushed: false
+  // A form view hides the field: the crumb names the form and typing has nowhere to go.
+  property bool fieldVisible: true
+  property string placeholder: "Search apps, commands and files"
   signal accepted
   signal textEdited
   signal keyPressed(var event)
-  implicitHeight: 56
-  implicitWidth: 780
+  signal backClicked
+  implicitHeight: Tokens.searchBarHeight
+  implicitWidth: Tokens.windowWidth
 
   function forceActiveFocus() {
     field.forceActiveFocus()
@@ -41,54 +53,94 @@ Item {
   }
 
   Row {
+    id: bar
     anchors.fill: parent
-    anchors.leftMargin: 18
-    anchors.rightMargin: 18
-    spacing: 11
+    anchors.leftMargin: Tokens.space4
+    anchors.rightMargin: Tokens.space4
+    spacing: 10
 
-    Item {
-      width: 24
-      height: parent.height
-      Text {
+    Rectangle {
+      id: back
+      visible: root.pushed
+      width: Tokens.px(24)
+      height: width
+      radius: Tokens.radiusSm
+      anchors.verticalCenter: parent.verticalCenter
+      color: backMouse.containsMouse ? Tokens.surface2 : Tokens.surface1
+      Icon {
         anchors.centerIn: parent
-        text: root.codeMode ? "</>" : "⌕"
-        color: Theme.brandAmber
-        font.family: Theme.fontFamily
-        font.pixelSize: root.codeMode ? Theme.queryCodeSize : Theme.querySize
-        font.weight: Font.DemiBold
+        name: "chevron-left"
+        color: Tokens.textSecondary
       }
+      MouseArea {
+        id: backMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: root.backClicked()
+      }
+    }
+
+    // Root search has no crumb: a magnifier (or the code-mode braces) leads the field instead.
+    Icon {
+      id: lead
+      visible: root.crumb.length === 0
+      anchors.verticalCenter: parent.verticalCenter
+      name: root.codeMode ? "code" : "search"
+      size: Tokens.rowIconSize
+      color: Tokens.textSecondary
     }
 
     Rectangle {
       id: crumbPill
       visible: root.crumb.length > 0
       anchors.verticalCenter: parent.verticalCenter
-      implicitWidth: crumbLabel.implicitWidth + 18
-      implicitHeight: crumbLabel.implicitHeight + 8
-      radius: 6
-      color: Theme.selectedFill
-      Text {
-        id: crumbLabel
+      implicitWidth: crumbRow.implicitWidth + 16
+      implicitHeight: Tokens.px(24)
+      radius: Tokens.radiusSm
+      color: Tokens.surface1
+      Row {
+        id: crumbRow
         anchors.centerIn: parent
-        text: root.crumb
-        color: Theme.foreground
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-        font.weight: Font.DemiBold
+        spacing: 6
+        Icon {
+          visible: root.crumbIcon.length > 0
+          anchors.verticalCenter: parent.verticalCenter
+          name: root.crumbIcon || "circle"
+          size: Tokens.px(14)
+          color: Tokens.textSecondary
+        }
+        Text {
+          id: crumbLabel
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.crumb
+          color: Tokens.text
+          Component.onCompleted: Type.apply(this, Type.label)
+        }
       }
     }
 
     TextField {
       id: field
-      width: parent.width - 24 - 11 - (capsule.visible ? capsule.width + 8 : 0) - (crumbPill.visible ? crumbPill.width + 11 : 0)
+      visible: root.fieldVisible
+      width: parent.width - (lead.visible ? lead.width + bar.spacing : 0) - (back.visible ? back.width + bar.spacing : 0) - (crumbPill.visible ? crumbPill.width + bar.spacing : 0) - (accessory.visible ? accessory.width + bar.spacing : 0)
       anchors.verticalCenter: parent.verticalCenter
+      leftPadding: 0
+      rightPadding: 0
       placeholderText: root.placeholder
-      color: Theme.foreground
-      placeholderTextColor: Theme.secondary
+      color: Tokens.text
+      placeholderTextColor: Tokens.textTertiary
+      selectionColor: Tokens.accentSoft
+      selectedTextColor: Tokens.text
       background: Item {}
-      font.family: Theme.fontFamily
-      font.pixelSize: root.codeMode ? Theme.queryCodeSize : Theme.querySize
-      font.weight: Font.DemiBold
+      font.family: Type.sans
+      font.features: Type.features
+      font.pixelSize: Type.query.size
+      font.weight: Type.query.weight
+      cursorDelegate: Rectangle {
+        width: 1.5
+        color: Tokens.accent
+        visible: field.cursorVisible
+      }
       onTextChanged: {
         if (!root.composing())
           root.textEdited()
@@ -99,50 +151,42 @@ Item {
       }
     }
 
-    Rectangle {
-      id: capsule
+    // The search-bar accessory: one status word with its icon, right-aligned.
+    Row {
+      id: accessory
       visible: root.countText.length > 0
       anchors.verticalCenter: parent.verticalCenter
-      implicitWidth: capLabel.implicitWidth + 16
-      implicitHeight: capLabel.implicitHeight + 6
-      radius: height / 2
-      color: Theme.keycapFill
+      spacing: 6
+      Icon {
+        anchors.verticalCenter: parent.verticalCenter
+        name: "refresh-cw"
+        size: Tokens.px(14)
+        color: Tokens.textTertiary
+      }
       Text {
-        id: capLabel
-        anchors.centerIn: parent
+        anchors.verticalCenter: parent.verticalCenter
         text: root.countText
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-        font.weight: Font.Medium
+        color: Tokens.textSecondary
         font.features: {
           "tnum": 1
         }
+        Component.onCompleted: Type.apply(this, Type.caption)
       }
     }
   }
 
+  // The hairline under the bar and, on it, the loading bar (after 150 ms, so quick answers never flash it).
   Rectangle {
-    visible: root.hybridPending
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    height: 2
-    color: Theme.alpha(Theme.accent, 0.55)
-
-    SequentialAnimation on opacity {
-      running: root.hybridPending
-      loops: Animation.Infinite
-      NumberAnimation {
-        from: 0.25
-        to: 1
-        duration: Motion.hairlineLoopMs / 2
-      }
-      NumberAnimation {
-        from: 1
-        to: 0.25
-        duration: Motion.hairlineLoopMs / 2
-      }
-    }
+    height: 1
+    color: Tokens.border
+  }
+  LoadingBar {
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    running: root.loading || root.hybridPending
   }
 }

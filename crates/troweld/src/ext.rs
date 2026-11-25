@@ -22,7 +22,9 @@ const DEFAULT_DEADLINE_MS: u64 = 150;
 const MAX_DEADLINE_MS: u64 = 1000;
 /// A global source answers queries of at least this many characters.
 const GLOBAL_MIN_CHARS: usize = 3;
-/// Keys an action may name; anything else is dropped from the row.
+/// Keys an action may name; anything else is dropped from the row. Phase 17.B (design system → Keyboard, view key
+/// pool): ctrl+t/l/r/s/g and ctrl+shift+n/c/p join; ctrl+n and space stay accepted for v4 extensions only (D8: Ctrl+N
+/// always moves down and Space always types, so the panel no longer runs them).
 const KEYS: &[&str] = &[
     "enter",
     "ctrl+enter",
@@ -32,6 +34,14 @@ const KEYS: &[&str] = &[
     "ctrl+n",
     "ctrl+d",
     "space",
+    "ctrl+t",
+    "ctrl+l",
+    "ctrl+r",
+    "ctrl+s",
+    "ctrl+g",
+    "ctrl+shift+n",
+    "ctrl+shift+c",
+    "ctrl+shift+p",
     "ctrl+1",
     "ctrl+2",
     "ctrl+3",
@@ -42,6 +52,8 @@ const KEYS: &[&str] = &[
     "ctrl+8",
     "ctrl+9",
 ];
+/// Toast styles the action bar draws.
+const TOAST_STYLES: &[&str] = &["progress", "success", "failure", "neutral"];
 /// The only key a toast's button may claim.
 const TOAST_KEYS: &[&str] = &["ctrl+z"];
 const TONES: &[&str] = &["ok", "warn", "muted", "accent", "blue"];
@@ -470,7 +482,8 @@ impl Registry {
                 text,
                 ttl_ms,
                 action,
-            } => self.toast(sink, text, ttl_ms, action),
+                style,
+            } => self.toast(sink, text, ttl_ms, action, style),
             Op::ExtList => {
                 self.attach(sink);
                 Ok(self.list())
@@ -914,6 +927,7 @@ impl Registry {
         text: String,
         ttl_ms: Option<u32>,
         action: Option<Value>,
+        style: Option<String>,
     ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
@@ -935,7 +949,8 @@ impl Registry {
         for ui in &inner.ui {
             send(
                 ui,
-                json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms, "action": action}),
+                json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms, "action": action,
+                    "style": style.as_deref().filter(|s| TOAST_STYLES.contains(s))}),
             );
         }
         Ok(json!({}))
@@ -1225,6 +1240,62 @@ mod tests {
         assert_eq!(props.len(), 2, "a property without a value is dropped");
         assert_eq!(props[0]["tone"], "accent");
         assert!(props[1].get("tone").is_none());
+    }
+
+    #[test]
+    fn rows_keep_the_view_key_pool_and_the_confirm_and_style_fields() {
+        // Phase 17.B: the design system's view keys (Ctrl+T, Ctrl+L, …) reach the panel; a confirmation and a
+        // destructive style pass through untouched for the panel to draw.
+        let r = clean_row(&json!({"id": "a", "title": "T", "actions": [
+            {"id": "t", "label": "Start timer", "keys": "ctrl+t"},
+            {"id": "l", "label": "Log time…", "keys": "ctrl+l"},
+            {"id": "n", "label": "New…", "keys": "ctrl+shift+n"},
+            {"id": "c", "label": "Copy link", "keys": "ctrl+shift+c"},
+            {"id": "q", "label": "Quit", "keys": "ctrl+q"},
+            {"id": "f", "label": "Forget", "keys": "ctrl+delete", "style": "destructive",
+             "confirm": {"title": "Forget it?", "message": "Gone for good.", "confirm_label": "Forget"}}]}))
+        .unwrap();
+        let acts = r["actions"].as_array().unwrap();
+        let keys: Vec<Option<&str>> = acts.iter().map(|a| a["keys"].as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                Some("ctrl+t"),
+                Some("ctrl+l"),
+                Some("ctrl+shift+n"),
+                Some("ctrl+shift+c"),
+                None,
+                Some("ctrl+delete")
+            ],
+            "ctrl+q is not in the pool"
+        );
+        assert_eq!(acts[5]["style"], "destructive");
+        assert_eq!(acts[5]["confirm"]["confirm_label"], "Forget");
+    }
+
+    #[test]
+    fn a_toast_style_reaches_the_panel_only_when_trowel_knows_it() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        for (text, style) in [
+            ("Sending…", "progress"),
+            ("Sent", "success"),
+            ("Odd", "sparkly"),
+        ] {
+            reg.handle(
+                op(json!({"op": "ext_toast", "text": text, "style": style, "ttl_ms": 900})),
+                &e.sink,
+            )
+            .unwrap()
+            .unwrap();
+        }
+        let toasts = ui.events("ext_toast");
+        assert_eq!(toasts[0]["style"], "progress");
+        assert_eq!(toasts[1]["style"], "success");
+        assert!(toasts[2]["style"].is_null(), "an unknown style is dropped");
+        assert_eq!(toasts[0]["ttl_ms"], 900);
     }
 
     #[test]

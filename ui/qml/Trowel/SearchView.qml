@@ -107,12 +107,12 @@ ViewBase {
     case "snippet":
       return [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl K", "Actions"]]
     case "row":
-      return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["space", "Quick Look"], ["ctrl K", "Actions"]]
+      return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["ctrl Y", "Quick Look"], ["ctrl K", "Actions"]]
     case "extrow":
       var acts = (r && r.actions) || []
       return (acts.length ? [["↵", acts[0].label]] : []).concat(acts.length > 1 ? [["ctrl K", "Actions"]] : [])
     default:
-      return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["space", "Quick Look"], ["ctrl C", "Copy"]]
+      return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["ctrl Y", "Quick Look"], ["ctrl C", "Copy"]]
     }
   }
 
@@ -620,7 +620,7 @@ ViewBase {
         }, {
           "id": "look",
           "label": "Quick Look",
-          "keys": "space"
+          "keys": "ctrl Y"
         }, {
           "id": "copypath",
           "label": "Copy",
@@ -689,7 +689,7 @@ ViewBase {
       snippetOps.run("edit")
       return true
     }
-    if (snippet && ctrl && event.key === Qt.Key_N) {
+    if (snippet && ctrl && shift && event.key === Qt.Key_N) {
       snippetOps.run("new")
       return true
     }
@@ -699,28 +699,21 @@ ViewBase {
     }
     if (panel.selectedType === "extrow") {
       var name = ExtModel.keyName(event.key, ctrl, shift)
-      if (name.length && name !== "enter" && name !== "ctrl+enter" && name !== "shift+enter" && name !== "space" && ExtModel.actionForKey(panel.selectedRow, name)) {
+      if (name.length && name !== "enter" && name !== "ctrl+enter" && name !== "shift+enter" && ExtModel.actionForKey(panel.selectedRow, name)) {
         view.runExt(name)
         return true
       }
     }
     if (ctrl && shift && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
       return view.movePinned(event.key === Qt.Key_Up ? -1 : 1)
-    if (event.key === Qt.Key_Space && panel.navigated && panel.selection.length && (panel.selectedType === "row" || panel.selection === view.client.weakerId)) {
+    // Phase 17.B (D8): Space always types; Quick Look (and opening the weaker matches) is Ctrl+Y. Ctrl+1…9 no
+    // longer pick kind tabs (Tab does): they run the selected row's numbered actions, above.
+    if (ctrl && event.key === Qt.Key_Y && panel.selection.length) {
       if (panel.selection === view.client.weakerId) {
         view.client.showWeaker = !view.client.showWeaker
         view.showWeaker = view.client.showWeaker
       } else
         view.quickLook()
-      return true
-    }
-    if (ctrl && event.key === Qt.Key_Y) {
-      view.quickLook()
-      return true
-    }
-    // Ctrl+1 All, Ctrl+2…6 one kind, Ctrl+7 Code (`SearchWindow.swift:133`, ⌘ there).
-    if (ctrl && event.key >= Qt.Key_1 && event.key <= Qt.Key_7) {
-      tabs.pick(tabs.ids[event.key - Qt.Key_1] || tabs.current)
       return true
     }
     return false
@@ -778,7 +771,7 @@ ViewBase {
     FilterBar {
       id: tabs
       anchors.left: parent.left
-      anchors.leftMargin: 14
+      anchors.leftMargin: 10
       anchors.verticalCenter: parent.verticalCenter
       counts: view.client.counts
       // Dim kinds with no result once the query's file counts are known (also on the Code
