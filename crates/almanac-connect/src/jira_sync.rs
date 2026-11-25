@@ -245,7 +245,7 @@ fn read_worklogs(
     let since = now - i64::from(o.worklog_days) * 86_400;
     let mut added = 0;
     for issue in jira.search(&jql, 100)? {
-        let (todo_id, _) = match todo_for_issue(conn, &issue, now)? {
+        let (todo_id, _) = match todo_for_issue(conn, &issue)? {
             Some(t) => t,
             None => continue,
         };
@@ -289,25 +289,18 @@ fn read_worklogs(
     Ok(added)
 }
 
-/// The todo a worklog belongs to: the issue's todo, or a finished one made so the time has somewhere to live.
-fn todo_for_issue(conn: &Connection, i: &Issue, now: i64) -> Result<Option<(i64, bool)>, Error> {
-    let existing: Option<i64> = conn
+/// The todo a worklog belongs to: the issue's existing todo. A worklog on an issue that was never assigned to me makes no
+/// todo (only assigned issues become todos), so its time stays in Jira.
+fn todo_for_issue(conn: &Connection, i: &Issue) -> Result<Option<(i64, bool)>, Error> {
+    Ok(conn
         .query_row(
             "SELECT id FROM todos WHERE jira=?1 AND dedupe_of IS NULL ORDER BY (source_kind='jira') DESC, id LIMIT 1",
             [&i.key],
-            |r| r.get(0),
+            |r| r.get::<_, i64>(0),
         )
         .optional()
-        .map_err(db)?;
-    if let Some(id) = existing {
-        return Ok(Some((id, false)));
-    }
-    let (id, created) = ensure_todo(conn, i, now)?;
-    if created && i.status_category == "done" {
-        todos::set_status(conn, id, "done", now).map_err(|e| Error::Other(e.to_string()))?;
-    }
-    upsert_issue(conn, i, false, Some(id), now)?;
-    Ok(Some((id, created)))
+        .map_err(db)?
+        .map(|id| (id, false)))
 }
 
 // ---- proposals out ----------------------------------------------------------------------------------------
