@@ -108,3 +108,37 @@ fn one_call_per_day_and_source_unchanged_rows_cost_nothing_and_a_late_message_re
     assert_eq!(m.calls.borrow().len(), 3);
     let _ = params![1];
 }
+
+#[test]
+fn a_busy_feed_cannot_crowd_a_quiet_conversation_out_of_the_days_digest() {
+    let c = almanac_core::db::open_in_memory().unwrap();
+    for i in 0..200 {
+        c.execute(
+            "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, channel_kind, user_name, text, created_at)
+             VALUES('A_BOTS',?1,?2,'alerts','public','bot','alert number '||?1,1)",
+            rusqlite::params![format!("{i}.1"), START + 10 + i],
+        )
+        .unwrap();
+    }
+    c.execute(
+        "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, channel_kind, user_name, text, created_at)
+         VALUES('Z_DM','9.9',?1,'Pia','im','Pia','can you send the deck?',1)",
+        [START + 5000],
+    )
+    .unwrap();
+    let m = Fake {
+        calls: std::cell::RefCell::default(),
+    };
+    digest::slack(&c, &m, "2026-11-18", START, END, 1).unwrap();
+    let input = m.calls.borrow()[0].1.clone();
+    assert!(
+        input.contains("can you send the deck?"),
+        "the DM is in the call"
+    );
+    assert_eq!(
+        input.matches("alert number").count(),
+        30,
+        "the feed is cut to its newest 30"
+    );
+    assert!(input.contains("alert number 199.1") && !input.contains("alert number 0.1"));
+}
