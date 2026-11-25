@@ -4,6 +4,8 @@
 //! confirmation can make.
 
 pub mod fake;
+pub mod gmail;
+pub mod google;
 pub mod http;
 pub mod jira;
 pub mod jira_sync;

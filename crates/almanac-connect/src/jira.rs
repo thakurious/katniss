@@ -7,7 +7,7 @@ use std::path::Path;
 use almanac_core::integrations::Confirmed;
 use serde_json::{json, Value};
 
-use crate::http::{client, send, with_query, Error};
+use crate::http::{client, exec, with_query, Error};
 
 const WHO: &str = "Jira";
 
@@ -126,7 +126,7 @@ impl Jira {
     }
 
     fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Value, Error> {
-        send(
+        exec(
             WHO,
             self.http
                 .get(with_query(&format!("{}/{path}", self.base), query))
@@ -135,7 +135,7 @@ impl Jira {
     }
 
     fn post(&self, path: &str, body: &Value, query: &[(&str, String)]) -> Result<Value, Error> {
-        send(
+        exec(
             WHO,
             self.http
                 .post(with_query(&format!("{}/{path}", self.base), query))

@@ -80,7 +80,7 @@ fn gist(body: &str) -> String {
         .collect()
 }
 
-pub fn send(who: &'static str, req: reqwest::blocking::RequestBuilder) -> Result<Value, Error> {
+pub fn exec(who: &'static str, req: reqwest::blocking::RequestBuilder) -> Result<Value, Error> {
     let resp = req
         .send()
         .map_err(|e| Error::Network(who, e.without_url().to_string()))?;
