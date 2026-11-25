@@ -1591,6 +1591,17 @@ Each integration is optional and off until set up. Nothing is read by default; o
   `slack_search(query, count)` and `slack_user(id)`; add an environment switch (`SLACK_MCP_READONLY=1`) that removes the write tools, used
   by Almanac's instance and recommended for agents' instances.
 
+**Done 2026-11-25 (human said go ahead): `slack-mcp` extended.** New read tools `slack_conversations` (public, private, group DMs and DMs; joined by
+default; people's names resolved), `slack_messages` (since/until as epoch or ISO date, paging cursor, user names, thread info, reactions, files,
+bot text from attachments, permalinks; `oldest` always sent with 6 decimals), `slack_replies`, `slack_search`, `slack_user`; matching CLI commands;
+`SLACK_MCP_READONLY=1` removes the three write tools and makes the client refuse every non-read Slack method. Existing tools unchanged. Offline
+tests: `uv run python tests/test_client.py` (5 checks). Live, through the MCP protocol with the read-only switch: no write tool listed, 127
+conversations (59 of 61 DM names resolved), search, messages since 2026-11-23 with names and permalinks all work. Not tried live: `slack_replies`
+(the DM had no thread; the replies call itself worked in the audit), paging past 200 messages. Backup of the old tool:
+`~/.local/share/slack-mcp.bak.almanac-20261125-133348.tgz` (restore with `tar xzf … -C ~/.local/share`). Registrations of the server in the agents'
+configs are untouched: Almanac will start its own instance with `SLACK_MCP_READONLY=1`; the human may add that variable to the `slack` entry in
+`~/.config/opencode/opencode.json` for agents (asked, not done).
+
 ### A12.4 Gmail
 - **Client:** Gmail REST with the narrowest scope that works: `gmail.readonly` (write-back later asks for `gmail.modify` separately).
   Google sign-in: loopback redirect with PKCE and the refresh token in the keyring (`secret-tool`), using the OAuth client that already
