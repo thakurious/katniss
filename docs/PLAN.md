@@ -1628,6 +1628,33 @@ configs are untouched: Almanac will start its own instance with `SLACK_MCP_READO
 - **Acceptance:** with a fake Gmail API and token endpoint, a mail with a request becomes one suggested todo (twice: one); only the selected
   labels are fetched; a revoked token is an Inbox warning.
 
+**Built 2026-11-25 (branch `a12-settings`), A12.2 to A12.4 and what differs from the text above** (human's additions: system notifications on
+important mail, the Daybook keeping only the day's important mail and threads, composing mail from Trowel and, later, by any agent through A8):
+(1) New crate `almanac-connect` (Jira REST, MCP stdio client, Slack, Google sign-in, Gmail, triage, digests; tests use a fake HTTP server and a fake
+`slack-mcp`, never a real service or model). Schema 13 (`013_integrations.sql`): `selections`, `sync_marks`, `pending_actions`, `jira_issues`,
+`slack_messages`, `gmail_messages`, `digests`. (2) **Every write is a pending action** (`almanac_core::integrations`): the exact text, who made it
+(`trowel`, `almanac`, `cli` or `agent:<name>`), claimed once by `confirm` (which returns a `Confirmed` value that the Jira and Gmail write methods
+require, so the compiler stops any other path) and mirrored into the Inbox with Send and Discard. An agent can create one and nothing else; the CLI's
+`pending confirm` needs a terminal and a typed yes. (3) **Jira:** issues of the JQL become todos by rule (`source=jira`, alias, due, estimate); an issue
+that leaves the queue proposes closing its todo; my Jira worklogs become `time_entries.source='jira'` (the same worklog is never two rows, whoever wrote it
+first); finished entries become one worklog preview per day, trimmed to `daily_worklog_limit_hours`; a done todo proposes the move to Done (Jira's own
+transition); comments through `almanac jira comment`. Write-back is off until `jira.write_back`. (4) **Slack:** Almanac starts its own `slack-mcp`
+with `SLACK_MCP_READONLY=1` and a client-side allow-list of read tools; only followed channels and people (a person = the DM) are read, by timestamp,
+threads included, mark taken from the channel's own messages; a message that mentions me or is a DM goes to the model in batches of 20 and a specific
+request becomes a suggested todo with its permalink. Slack write-back (a reply) is **not built**: the allow-list makes it impossible for now. (5) **Gmail:**
+`gmail.readonly` sign-in (PKCE, keyring), only followed labels read; mail from lists, promotions, notifications and automated senders is recognised from its
+headers and Gmail's categories with no model and keeps no body; the rest is judged important / fyi / ignore in batches of 20; a request becomes a suggested
+todo; **important mail gets a `notify-send` notification** (only mail from the last 2 hours; older is marked announced silently); sent mail is Daybook
+evidence by subject and recipient only. (6) **Daybook:** `## Slack` (per followed conversation: counts from the database and, from one batched call per
+day, the decisions, asks, answers and links with permalinks) and `## Email` (one line per important thread, plus what was sent) after `## Meetings`; the
+digests run just before the evening draft (after 18:00) and for the last 7 days, cost nothing when the rows are unchanged, and the sections change the
+day's evidence hash so late mail amends only its day. Known limit: they appear on days that already have work evidence (sessions, commits, PRs).
+(7) **Compose:** `gmail.compose` (a Settings switch, plus a second Google permission asked for by `almanac gmail connect --compose`) lets Trowel's
+**Compose mail** view (write, or answer a recent mail) and `almanac mail compose` (for any agent) make a preview; sending is ↵ on the preview, threaded
+under the original for a reply, or only saved as a Gmail draft. The same op is what A8's MCP tool will call. (8) Settings: chips Integrations (cards
+with on/off, last read, problems; the switches), Follow (pick Slack conversations and Gmail labels), and the `integrations_status`, `integration_*`,
+`pending_*`, `mail_*`, `gmail_connect` ops. `almanac integrations|pending|mail|gmail|jira …` is the CLI.
+
 ### A12.5 Todos and Inbox changes
 The Todos view gets a source chip (Mine · Jira · Slack · Gmail) and a sync accessory (synced · waiting to send · conflict). The Inbox
 carries candidates and pending write-backs. Dedupe is A7.1's.
