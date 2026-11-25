@@ -1761,13 +1761,10 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
         .iter()
         .map(|a| a["text"].as_str().unwrap())
         .collect();
-    assert!(
-        chips.contains(&"AD-9")
-            && chips.contains(&"In Progress")
-            && chips.contains(&"3 SP")
-            && chips.contains(&"1h left of 2h"),
-        "{chips:?}"
-    );
+    // The row keeps room for the title: Jira's own status is the capsule, the rest is the subtitle line.
+    assert!(chips.contains(&"In Progress"), "{chips:?}");
+    let sub = first["subtitle"].as_str().unwrap();
+    assert!(sub.starts_with("AD-9") && sub.contains("3 SP"), "{sub}");
     assert!(first["actions"]
         .as_array()
         .unwrap()
@@ -1786,7 +1783,7 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
     });
     assert_eq!(done["rows"][0]["title"], "Cleanup plans");
     assert_eq!(
-        done["rows"][0]["accessories"][1],
+        done["rows"][0]["accessories"][0],
         json!({"text": "Done", "tone": "ok"})
     );
 

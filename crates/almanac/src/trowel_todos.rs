@@ -34,7 +34,10 @@ fn accessories(t: &Value, today: &str) -> Vec<Value> {
     } else if let Some(j) = t["jira"].as_str() {
         out.push(json!({"text": j, "tone": "blue"}));
     }
-    if let Some(c) = crate::trowel_worklog::row_capsule(t) {
+    // A Jira row says its time in the subtitle; only a running timer is worth a capsule there.
+    if let Some(c) = crate::trowel_worklog::row_capsule(t)
+        .filter(|_| !t["jira_issue"].is_object() || t["time"]["running_since"].is_i64())
+    {
         out.push(c);
     }
     if t["status"] == "done" && !t["jira_issue"].is_object() {
@@ -52,6 +55,10 @@ fn accessories(t: &Value, today: &str) -> Vec<Value> {
 }
 
 fn subtitle(t: &Value) -> String {
+    // A Jira task's own line: its status is already a capsule, so the time and labels fill it.
+    if t["jira_issue"].is_object() && t["owner"].as_str().is_none_or(|o| o == "me") {
+        return crate::trowel_jira::detail(t);
+    }
     let mut s: Vec<String> = Vec::new();
     if let Some(p) = t["project"].as_str() {
         s.push(p.to_string());
