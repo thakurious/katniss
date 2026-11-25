@@ -164,6 +164,18 @@ calendar list. Migration 12 drops the table, `meetings.calendar_event_id` and th
 integration (Google sign-in then, with its own client), not through this code. `~/Projects/meetnotes` and its data and config were
 deleted at the human's request (that included an old Google token and client file).
 
+## D24. A12 comes before A8: integrations without an agent, and a Settings page (human, 2026-11-25)
+The human wants the next phase to be **Jira, Slack and Gmail integrations that do not depend on any agent, plus an Almanac Settings page**
+that sets the primary and backup agents and manages the integrations, **before the MCP server (A8)**. Chosen: all three integrations in
+this phase (Gmail included); selectable agents are **Claude Code and opencode**; for Slack the human asked to use "the Slack MCP the agents
+use". Recorded as: (1) *agent independent* = each integration calls its service itself, and the model only classifies, with any agent
+as primary or backup; (2) Settings is a Trowel view that writes an overlay `settings.toml`, not the hand-edited `config.toml`;
+(3) **Slack goes through an MCP client inside Almanac to the human's existing `slack-mcp` (Slack Desktop session), read tools only**, which
+**reverses the earlier "never Slack Desktop cookies" rule for this one tool**: the plan marks it for the human's confirmation at the start of
+A12.3 (the alternative is a Slack internal app, which needs workspace-admin approval); (4) Gmail uses the existing Google OAuth client of
+project `acme` after the human agrees to its copy, scope `gmail.readonly`; (5) Jira uses REST with the existing `jira-mcp` credentials.
+Write-back to any service stays confirm-first (D19). A12 in `docs/PLAN.md` has the tasks and acceptance.
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
