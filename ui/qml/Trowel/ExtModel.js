@@ -293,11 +293,13 @@ function parseDate(text, today) {
   }
 }
 
-// The values a form submits: each field's `value`, dates resolved to ISO. Returns
-// {values, missing} where `missing` names the first required field left empty.
+// The values a form submits: each field's `value`, dates resolved to ISO, numbers as numbers, durations as
+// "1h 30m", toggles as booleans. Returns {values, missing, why} where `missing` names the first required field
+// left empty or the first field that can't be read, and `why` says which (drawn under that field).
 function formValues(fields, entered, today) {
   var values = {}
   var missing = ""
+  var why = ""
   for (var i = 0; i < (fields || []).length; i++) {
     var f = fields[i]
     var v = entered[f.id] !== undefined ? entered[f.id] : (f.value !== undefined ? f.value : "")
@@ -308,20 +310,156 @@ function formValues(fields, entered, today) {
       values[f.id] = v
       continue
     }
+    if (f.kind === "toggle" || f.kind === "checkbox") {
+      values[f.id] = v === true || v === "true"
+      continue
+    }
+    var bad = ""
     if (f.kind === "date" && String(v).length) {
       var p = parseDate(v, today)
       v = p ? p.iso : ""
-      if (!p && !missing)
-        missing = f.id
+      if (!p)
+        bad = "Not a date: try fri, +3d or 12 dec"
+    } else if (f.kind === "number" && String(v).trim().length) {
+      var num = parseNumber(v)
+      v = num === null ? "" : num
+      if (num === null)
+        bad = "Not a number"
+    } else if (f.kind === "duration" && String(v).trim().length) {
+      var dur = parseDuration(v)
+      v = dur ? dur.text : ""
+      if (!dur)
+        bad = "Not a duration: like 1h 30m, 45m or 1.5h"
     }
-    if (f.required && !String(v).length && !missing)
+    if (bad && !missing) {
       missing = f.id
+      why = bad
+    }
+    if (f.required && !String(v).length && !missing) {
+      missing = f.id
+      why = "Fill this in"
+    }
     values[f.id] = v
   }
   return {
     values: values,
-    missing: missing
+    missing: missing,
+    why: why
   }
+}
+
+// ---- Phase 17.E: the design system's form (components TextField, Dropdown, SegmentedControl, Toggle). ----
+
+// A number field's value: a plain decimal (a comma as the decimal point is fine), else null.
+function parseNumber(text) {
+  var t = String(text === undefined || text === null ? "" : text).trim().replace(",", ".")
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t))
+    return null
+  return Number(t)
+}
+
+// What a duration field understood: "1h 30m", "1h30", "45m", "1.5h", "2 hours", "90 min". A bare number is
+// refused (minutes or hours?). Returns {minutes, text: "1h 30m" (what is submitted), label: "1 h 30 min"} or null.
+function parseDuration(text) {
+  var t = String(text || "").trim().toLowerCase()
+  if (!t.length)
+    return null
+  var re = /(\d+(?:[.,]\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes)(?![a-z])/g
+  var minutes = 0
+  var used = ""
+  var m
+  while ((m = re.exec(t)) !== null) {
+    var n = Number(m[1].replace(",", "."))
+    minutes += m[2].charAt(0) === "h" ? n * 60 : n
+    used += m[0]
+  }
+  // "1h30": trailing minutes after hours.
+  var tail = /^(\d+)\s*h\s*(\d{1,2})$/.exec(t)
+  if (tail) {
+    minutes = Number(tail[1]) * 60 + Number(tail[2])
+    used = t
+  }
+  if (!used.length || t.replace(/[\s]/g, "").length !== used.replace(/[\s]/g, "").length)
+    return null
+  minutes = Math.round(minutes)
+  if (minutes <= 0)
+    return null
+  var h = Math.floor(minutes / 60)
+  var mm = minutes % 60
+  return {
+    minutes: minutes,
+    text: (h ? h + "h" : "") + (h && mm ? " " : "") + (mm ? mm + "m" : ""),
+    label: (h ? h + " h" : "") + (h && mm ? " " : "") + (mm ? mm + " min" : "")
+  }
+}
+
+// A choice's options as {id, label}, a label that came before (in any case) dropped: "In Progress" appears once.
+function uniqueOptions(options) {
+  var out = []
+  var seen = {}
+  for (var i = 0; i < (options || []).length; i++) {
+    var o = options[i]
+    var id = String(o !== null && typeof o === "object" ? (o.id !== undefined ? o.id : o.label) : o)
+    var label = String(o !== null && typeof o === "object" && o.label !== undefined ? o.label : id)
+    var key = label.trim().toLowerCase()
+    if (seen[key])
+      continue
+    seen[key] = true
+    out.push({
+      id: id,
+      label: label
+    })
+  }
+  return out
+}
+
+// Which of `options` ({id, label}) the value names: its id, else its label in any case; -1 for none.
+function optionIndex(options, value) {
+  if (value === undefined || value === null)
+    return -1
+  var v = String(value)
+  for (var i = 0; i < (options || []).length; i++)
+    if (String(options[i].id) === v)
+      return i
+  var low = v.trim().toLowerCase()
+  for (var j = 0; j < (options || []).length; j++)
+    if (String(options[j].label).trim().toLowerCase() === low)
+      return j
+  return -1
+}
+
+// How a field is drawn: text, multiline, date, number, duration, tags, toggle, checkbox, segmented (a choice
+// of 2 to 5 options) or dropdown (more; it filters above 8). Protocol v5's `dropdown`, `segmented` and `email` kinds
+// are understood too.
+function fieldMode(field) {
+  var k = field.kind || "text"
+  if (k === "choice")
+    return uniqueOptions(field.options).length <= 5 ? "segmented" : "dropdown"
+  if (k === "email")
+    return "tags"
+  var known = ["text", "multiline", "date", "number", "duration", "tags", "toggle", "checkbox", "segmented", "dropdown"]
+  return known.indexOf(k) >= 0 ? k : "text"
+}
+
+// The form's rows: each field alone, except that number and duration fields next to each other share a row,
+// up to three (ScreenJiraEdit: Points · Estimate · Remaining). Returns [[field index]].
+function formRows(fields) {
+  var rows = []
+  for (var i = 0; i < (fields || []).length; i++) {
+    var mode = fieldMode(fields[i])
+    var short = mode === "number" || mode === "duration"
+    var last = rows.length ? rows[rows.length - 1] : null
+    if (short && last && last.short && last.items.length < 3)
+      last.items.push(i)
+    else
+      rows.push({
+        short: short,
+        items: [i]
+      })
+  }
+  return rows.map(function (r) {
+    return r.items
+  })
 }
 
 // ---- Phase 14: the date picker and the searchable choice. ----

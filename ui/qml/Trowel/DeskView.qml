@@ -96,7 +96,7 @@ ViewBase {
         required property string title
         readonly property var item: desk.index[rowId] || ({})
         width: deskList.width
-        height: rowType === "header" ? 28 : 46
+        height: rowType === "header" ? Tokens.sectionHeight : Tokens.rowHeight
         GroupHeader {
           visible: deskCell.rowType === "header"
           title: deskCell.title
@@ -108,6 +108,8 @@ ViewBase {
           visible: deskCell.rowType !== "header" && deskCell.rowType !== "proc"
           width: parent.width
           glyph: deskCell.item.glyph || (deskCell.rowType === "snippet" ? "snippet" : "timer")
+          glyphSpec: deskCell.item.raw && deskCell.item.raw.glyph ? deskCell.item.raw.glyph : null
+          iconName: deskCell.item.raw && deskCell.item.raw.icon ? deskCell.item.raw.icon : ""
           textGlyph: deskCell.item.textGlyph || ""
           title: deskCell.item.title || ""
           subtitle: deskCell.item.subtitle || ""

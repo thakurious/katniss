@@ -8,10 +8,10 @@ Rectangle {
   property string thumbFile: ""
   signal clicked
   signal opened
-  implicitHeight: 46
+  implicitHeight: Tokens.richRowHeight
   implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
+  radius: Tokens.radiusMd
+  color: selected ? Tokens.selected : (rowMouse.containsMouse ? Tokens.surface2 : "transparent")
 
   SelectBar {
     on: root.selected
@@ -27,8 +27,8 @@ Rectangle {
     spacing: 10
 
     Item {
-      width: 36
-      height: 36
+      width: 32
+      height: 32
       anchors.verticalCenter: parent.verticalCenter
 
       KindIcon {
@@ -52,7 +52,7 @@ Rectangle {
 
       Rectangle {
         anchors.fill: parent
-        radius: 36 > 60 ? 8 : 6
+        radius: Tokens.radiusSm
         color: "transparent"
         border.width: 0
       }
@@ -71,10 +71,10 @@ Rectangle {
           width: Math.min(implicitWidth, parent.width - (place.visible ? place.implicitWidth + 6 : 0))
           text: (root.row && (root.row.title || root.row.name)) ? (root.row.title || root.row.name) : ""
           horizontalAlignment: Text.AlignLeft
-          color: Theme.foreground
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.rowTitleSize
-          font.weight: Font.DemiBold
+          color: Tokens.text
+          font.family: Type.sans
+          font.pixelSize: Type.rowTitle.size
+          font.weight: Type.rowTitle.weight
           elide: Text.ElideMiddle
         }
 
@@ -93,9 +93,9 @@ Rectangle {
             return String(r.excerpt).replace(/«/g, "").replace(/»/g, "")
           return r.folder || r.reason || ""
         }
-        color: Theme.secondary
-        font.family: (root.row && root.row.kind === "code") ? Theme.monoFamily : Theme.fontFamily
-        font.pixelSize: Theme.captionSize
+        color: Tokens.textSecondary
+        font.family: (root.row && root.row.kind === "code") ? Theme.monoFamily : Type.sans
+        font.pixelSize: Type.caption.size
         elide: Text.ElideRight
       }
     }

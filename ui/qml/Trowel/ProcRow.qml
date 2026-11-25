@@ -10,10 +10,10 @@ Rectangle {
   property bool selected: false
   signal clicked
   signal opened
-  implicitHeight: 46
+  implicitHeight: Tokens.rowHeight
   implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
+  radius: Tokens.radiusMd
+  color: selected ? Tokens.selected : (mouse.containsMouse ? Tokens.surface2 : "transparent")
 
   SelectBar {
     on: root.selected
@@ -31,12 +31,12 @@ Rectangle {
     width: 28
     height: 28
     radius: Theme.innerRadius(Theme.panelRadius()) + 1
-    color: root.selected ? Theme.alpha(Theme.accent, 0.22) : Theme.keycapFill
+    color: "transparent"
     KindIcon {
       anchors.centerIn: parent
       kind: (root.row && (root.row.protected || root.row.kill_refused)) ? "lock" : "process"
       side: 15
-      color: root.selected ? Theme.accentText : Theme.secondary
+      color: root.selected ? Tokens.text : Tokens.textSecondary
     }
   }
 
@@ -51,9 +51,9 @@ Rectangle {
       width: parent.width
       text: root.row ? root.row.name || "" : ""
       elide: Text.ElideRight
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize
+      color: Tokens.text
+      font.family: Type.sans
+      font.pixelSize: Type.rowTitle.size
     }
     Text {
       width: parent.width
@@ -61,7 +61,7 @@ Rectangle {
         return (s === "ram" ? "Mem" : DeskModel.SORT_LABELS[s]) + " " + DeskModel.metric(root.row, s)
       }).join(" · ")
       elide: Text.ElideRight
-      color: Theme.secondary
+      color: Tokens.textSecondary
       font.family: Theme.monoFamily
       font.pixelSize: Math.round(Theme.fontBase * 0.8)
     }
@@ -73,10 +73,10 @@ Rectangle {
     anchors.rightMargin: 12
     anchors.verticalCenter: parent.verticalCenter
     text: DeskModel.metric(root.row, root.sort)
-    color: Theme.accent
+    color: Tokens.accentText
     font.family: Theme.monoFamily
-    font.pixelSize: Theme.rowTitleSize
-    font.weight: Font.DemiBold
+    font.pixelSize: Type.rowTitle.size
+    font.weight: Font.Medium
     font.features: {
       "tnum": 1
     }

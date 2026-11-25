@@ -184,6 +184,22 @@ out += subprocess.run([str(here / "run.sh"), json.dumps(p14b), str(here / "out-p
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14), str(here / "out-p14")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+# Phase 17.E (design system forms): Almanac's Jira edit (ScreenJiraEdit) draws its title and description, the priority as a
+# segmented control with the current value selected, the status as a dropdown (one label given twice drawn once), number
+# and duration fields; the action bar's primary is the submit; a field that can't be read says why under it; ↵ (the
+# primary, with the form holding the keys) sends typed values.
+p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:jira", "wait": 1500}, {"do": "logui", "what": "p17e-list"},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-form"]},
+        {"do": "enter", "wait": 400}, {"do": "logui", "what": "p17e-in"},
+        {"do": "call", "target": "extform", "fn": "openSelect", "args": ["status", ""], "wait": 300},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-dd"]},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["points", "three"]}, {"do": "call", "target": "extform", "fn": "send", "wait": 400},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-err"]}, {"do": "logui", "what": "p17e-err-ui"},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["points", "5"]}, {"do": "call", "target": "extform", "fn": "set", "args": ["estimate", "1.5h"]},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["priority", "high"]},
+        {"do": "enter", "wait": 900}, {"do": "logui", "what": "p17e-sent"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(p17e), str(here / "out-p17e")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 # 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
 grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
@@ -326,8 +342,15 @@ checks = [
     ("p14: Ctrl+K shows the number keys", lambda s: "snooze-tomorrow:ctrl 1" in s["p14-actions"]["actions"] and "snooze-week:ctrl 2" in s["p14-actions"]["actions"]),
     ("p14: Done raises a toast with Undo on Ctrl+Z", lambda s: s["p14-toast"]["toast"] == "Marked done" and s["p14-toast"]["toastAction"] == "undo" and s["p14-toast"]["toastKeys"] == "ctrl+z"),
     ("p14: Edit from the actions leaves the form showing (one preview pane asks, not two)", lambda s: s["p14c-before"]["preview"] == "markdown" and s["p14c-after"]["preview"] == "form"),
-    ("p14: the New row shows the form, and ↵ steps into it", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Fill in the form" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Save"),
+    ("p14: the New row shows the form, and ↵ steps into it; the action bar's primary is the form's submit throughout", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Add todo" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Add todo"),
     ("p14: the date field opens a calendar on the day the words mean", lambda s: s["p14-picker"]["picker"] == "due" and s["p14-picker"]["pickerDay"] == (__import__("datetime").date.today() + __import__("datetime").timedelta(days=(4 - __import__("datetime").date.today().weekday()) % 7 or 7)).isoformat()),
+    ("17.E: a form draws the preview's title and description above its fields", lambda s: s["p17e-form"]["title"] == "Edit AD-2320" and s["p17e-form"]["description"] == "Nothing goes to Jira until you press ↵ on the change."),
+    ("17.E: a choice of five is a segmented control showing the current value selected", lambda s: (lambda f: f["mode"] == "segmented" and f["shown"] == "Medium" and f["options"] == ["Highest", "High", "Medium", "Low", "Lowest"])(s["p17e-form"]["fields"][2])),
+    ("17.E: more is a dropdown showing the current value; a repeated label is drawn once; it opens on its list", lambda s: (lambda f, d: f["mode"] == "dropdown" and f["shown"] == "In Progress" and f["options"].count("In Progress") == 1 and len(f["options"]) == 6 and d["popover"] is True and d["focused"] is True)(s["p17e-form"]["fields"][1], s["p17e-dd"]["fields"][1])),
+    ("17.E: number, duration, date, tags and toggle fields draw their values; a date says what it understood; optional is said", lambda s: [(f["id"], f["mode"], f["shown"], f["understood"], f["optional"]) for f in s["p17e-form"]["fields"][3:9]] == [("points", "number", "3", "", False), ("estimate", "duration", "16h", "", False), ("remaining", "duration", "12h", "", False), ("due", "date", "2026-11-27", "Fri 27 Nov", True), ("labels", "tags", "auth, web", "", True), ("notify", "toggle", True, "", False)] and s["p17e-form"]["fields"][9]["help"].startswith("Markdown is fine")),
+    ("17.E: the action bar's primary is the form's submit label (and Actions), before and inside the form; the form draws no button", lambda s: s["p17e-list"]["footer"] == ["↵ Prepare the change", "ctrl K Actions"] and s["p17e-in"]["footer"] == ["↵ Prepare the change", "ctrl K Actions"] and s["p17e-in"]["formFocus"] is True and s["p17e-form"]["submit"] == "Prepare the change"),
+    ("17.E: a field that can't be read stops the submit and says why under itself", lambda s: s["p17e-err"]["fields"][3]["error"] == "Not a number" and s["p17e-err"]["fields"][3]["focused"] is True and s["p17e-err-ui"]["toast"] == ""),
+    ("17.E: ↵ with the form holding the keys sends typed values: numbers as numbers, durations as 1h 30m, toggles and tags", lambda s: s["p17e-sent"]["toast"].startswith("Prepared ") and (lambda v: v["points"] == 5 and v["estimate"] == "1h 30m" and v["remaining"] == "12h" and v["priority"] == "high" and v["status"] == "3" and v["notify"] is True and v["labels"] == ["auth", "web"] and v["due"] == "2026-11-27")(json.loads(s["p17e-sent"]["toast"][len("Prepared "):]))),
     ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),
     ("a chip filters in the extension", lambda s: s["x-chip-done"]["rows"] == ["xh:Done", "x:demo:t3"] and s["x-chip-done"]["filter"] == "done"),
     ("typing in the view goes to the extension", lambda s: s["x-filter"]["rows"] == ["xh:Open", "x:demo:t2"]),

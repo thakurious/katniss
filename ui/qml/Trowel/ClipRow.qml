@@ -1,9 +1,10 @@
 import QtQuick
 import "ListMerge.js" as ListMerge
 
-// LAUNCHER-PLAN.md L4: a clipboard entry. ResultRow's frame; the kind glyph, a thumbnail
-// (images and a single copied picture) or a color swatch; the preview; `source · 2 m ago`; a pin.
-Rectangle {
+// Phase 17.C (component ListItem; Trowel views → Clipboard): one 36 px line: the kind icon, a 20 px thumbnail or a
+// 14 px colour swatch, the clip's first line, and on the right the age (or a one-time code's countdown) and a pin.
+// The source app and the domain live in the detail.
+Item {
   id: root
   property var row: ({})
   property bool selected: false
@@ -11,115 +12,111 @@ Rectangle {
   property real now: Date.now() / 1000
   signal clicked
   signal opened
-  implicitHeight: 46
-  implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
-
-  SelectBar {
-    on: root.selected
-  }
+  implicitHeight: Tokens.rowHeight
+  implicitWidth: Tokens.listWidth
 
   readonly property string kind: (row && row.kind) ? row.kind : "text"
   readonly property string thumb: (row && row.thumb) ? String(row.thumb) : ""
+  readonly property string age: {
+    var r = root.row || {}
+    if (r.expiresAt) {
+      // A one-time code (D38): it leaves history by itself.
+      const left = Math.max(0, Math.round(r.expiresAt - root.now))
+      return Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + (left % 60)
+    }
+    return r.lastUsed ? ListMerge.ago(r.lastUsed, root.now).replace(/ ago$/, "") : ""
+  }
+
+  Rectangle {
+    anchors.fill: parent
+    radius: Tokens.radiusMd
+    color: root.selected ? Tokens.selected : (rowMouse.containsMouse ? Tokens.surface2 : "transparent")
+  }
+
+  Item {
+    id: lead
+    anchors.left: parent.left
+    anchors.leftMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    width: Tokens.rowIconSize
+    height: Tokens.rowIconSize
+    Icon {
+      anchors.centerIn: parent
+      name: ({
+          "text": "text",
+          "code": "code",
+          "html": "code",
+          "link": "link",
+          "image": "image",
+          "files": "copy",
+          "color": "palette"
+        })[root.kind] || "clipboard"
+      visible: root.kind !== "color" && thumbImg.status !== Image.Ready
+      color: root.selected ? Tokens.text : Tokens.textSecondary
+    }
+    Rectangle {
+      anchors.centerIn: parent
+      visible: root.kind === "color"
+      width: Tokens.px(14)
+      height: width
+      radius: Tokens.radiusXs
+      color: (root.row && root.row.color) ? root.row.color : "transparent"
+      border.width: 1
+      border.color: Tokens.borderStrong
+    }
+    Image {
+      id: thumbImg
+      anchors.fill: parent
+      source: root.thumb.length ? "file://" + root.thumb : ""
+      sourceSize.width: 40
+      sourceSize.height: 40
+      asynchronous: true
+      cache: true
+      fillMode: Image.PreserveAspectCrop
+      visible: status === Image.Ready
+    }
+  }
+
+  Text {
+    anchors.left: lead.right
+    anchors.leftMargin: 10
+    anchors.right: meta.left
+    anchors.rightMargin: 8
+    anchors.verticalCenter: parent.verticalCenter
+    text: (root.row && root.row.title) ? root.row.title : ""
+    // A right-to-left title stays flush left like its neighbours.
+    horizontalAlignment: Text.AlignLeft
+    color: Tokens.text
+    font.family: root.kind === "code" ? Type.mono : Type.sans
+    font.pixelSize: root.kind === "code" ? Type.code.size : Type.rowTitle.size
+    font.weight: root.kind === "code" ? Font.Normal : Type.rowTitle.weight
+    elide: Text.ElideRight
+    maximumLineCount: 1
+    textFormat: Text.PlainText
+  }
 
   Row {
-    anchors.fill: parent
-    anchors.leftMargin: 8
-    anchors.rightMargin: 8
-    anchors.topMargin: 5
-    anchors.bottomMargin: 5
-    spacing: 10
-
-    Item {
-      width: 36
-      height: 36
+    id: meta
+    anchors.right: parent.right
+    anchors.rightMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: 6
+    Text {
       anchors.verticalCenter: parent.verticalCenter
-
-      KindIcon {
-        anchors.centerIn: parent
-        kind: root.kind === "code" ? "code" : root.kind
-        side: 22
-        visible: root.kind !== "color" && thumbImg.status !== Image.Ready
-      }
-
-      Rectangle {
-        anchors.centerIn: parent
-        visible: root.kind === "color"
-        width: 26
-        height: 26
-        radius: 6
-        color: (root.row && root.row.color) ? root.row.color : "transparent"
-        border.width: Theme.hairlineWidth()
-        border.color: Theme.hairline
-      }
-
-      Image {
-        id: thumbImg
-        anchors.fill: parent
-        source: root.thumb.length ? "file://" + root.thumb : ""
-        sourceSize.width: 36
-        sourceSize.height: 36
-        asynchronous: true
-        cache: true
-        fillMode: Image.PreserveAspectCrop
-        visible: status === Image.Ready
+      text: root.age
+      color: (root.row && root.row.expiresAt) ? Tokens.warning : Tokens.textTertiary
+      font.family: Type.sans
+      font.pixelSize: Type.caption.size
+      font.features: {
+        "tnum": 1
       }
     }
-
-    Column {
-      width: parent.width - 46 - (pin.visible ? pin.width + 6 : 0)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: 2
-
-      Text {
-        width: parent.width
-        text: (root.row && root.row.title) ? root.row.title : ""
-        // A right-to-left title stays flush left like its neighbours.
-        horizontalAlignment: Text.AlignLeft
-        color: Theme.foreground
-        font.family: root.kind === "code" ? Theme.monoFamily : Theme.fontFamily
-        font.pixelSize: Theme.rowTitleSize
-        font.weight: Font.DemiBold
-        elide: Text.ElideRight
-        maximumLineCount: 1
-        textFormat: Text.PlainText
-      }
-
-      Text {
-        width: parent.width
-        text: {
-          var r = root.row || {}
-          var parts = []
-          var left = Math.max(0, Math.round((r.expiresAt || 0) - root.now))
-          if (r.kind === "link" && r.domain)
-            parts.push(r.domain)
-          else if (r.kind === "files" && r.files > 1)
-            parts.push(r.files + " files")
-          if (r.expiresAt) {
-            // A one-time code (D38): it leaves history by itself.
-            return "One-time code · expires in " + Math.floor(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + (left % 60)
-          }
-          if (r.sourceApp)
-            parts.push(r.sourceApp)
-          if (r.lastUsed)
-            parts.push(ListMerge.ago(r.lastUsed, root.now))
-          return parts.join(" · ")
-        }
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-        elide: Text.ElideRight
-      }
-    }
-
-    KindIcon {
-      id: pin
+    Icon {
       visible: (root.row && root.row.pinned) === true
       anchors.verticalCenter: parent.verticalCenter
-      kind: "pin"
-      side: 14
-      color: Theme.secondary
+      name: "pin"
+      size: Tokens.px(14)
+      color: Tokens.textTertiary
     }
   }
 

@@ -28,7 +28,7 @@ ShellRoot {
         var t = m.get(i).rowType
         if (m.get(i).rowId === rowId)
           return y
-        y += t === "header" ? 28 : (t === "fold" ? 26 : 46)
+        y += t === "header" ? 28 : (t === "fold" ? 26 : (t === "row" ? 48 : 36))
       }
       return -1
     }

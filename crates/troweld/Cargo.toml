@@ -20,6 +20,8 @@ libc = { workspace = true }
 base64 = { workspace = true }
 fend-core = { workspace = true }
 sha2 = { workspace = true }
+# P-D45 / D6: Markdown previews become blocks (CommonMark + GFM tables, task lists, strikethrough).
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [dev-dependencies]
 serde_json = { workspace = true }

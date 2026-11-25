@@ -47,8 +47,9 @@ DeskView {
   emptyDetail: view.closed ? "Its rows are gone until it runs again." : (view.emptyNow.subtitle || "")
   statusText: view.closed ? view.extName + " is not running" : view.status
   footerKeys: {
+    // Phase 17.E: a form's submit is the action bar's primary ("Save ↵"); the form draws no button of its own.
     if (extPane.kind === "form")
-      return extPane.form.activeFocus ? [["↵", "Save"], ["tab", "Next field"], view.panel.backKey] : [["↵", "Fill in the form"], view.panel.backKey]
+      return [["↵", extPane.form.submitLabel], ["ctrl K", "Actions"]]
     var r = view.panel.selectedRow
     var first = r && r.actions && r.actions.length ? r.actions[0].label : ""
     var keys = []
@@ -142,7 +143,10 @@ DeskView {
   }
 
   function primary() {
-    // A form is showing: ↵ steps into it (↵ then saves from inside).
+    // A form is showing: ↵ from the list steps into it (↵ then saves from inside); the action bar's primary button,
+    // clicked while the form has the keys, submits it.
+    if (extPane.kind === "form" && extPane.form.activeFocus)
+      return extPane.form.send()
     if (extPane.kind === "form" && extPane.focusForm())
       return
     view.runKey("enter")

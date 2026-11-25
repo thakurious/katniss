@@ -1,22 +1,17 @@
 import QtQuick
 import Quickshell
 
-// LAUNCHER-PLAN.md L4: an application in the merged list. Same 46 px frame as ResultRow
-// (padding 8×5, radius 8), a 32 px icon, name, generic name, and an action-count badge.
-Rectangle {
+// Phase 17.C (component ListItem): an application, command or snippet in the merged list. One 36 px line: the 20 px app
+// icon (radius 5) or a line icon, the name, the generic name inline, and on the right only a real value (a toggle's
+// On/Off, a snippet's keyword). No "N actions" or "Command" badges: the action panel lists actions, the section says kind.
+Item {
   id: root
   property var row: ({})
   property bool selected: false
   signal clicked
   signal opened
-  implicitHeight: 46
-  implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (rowMouse.containsMouse ? Theme.hoverFill : "transparent")
-
-  SelectBar {
-    on: root.selected
-  }
+  implicitHeight: Tokens.rowHeight
+  implicitWidth: Tokens.listWidth
 
   // The daemon resolves the icon file; the theme lookup is the fallback for an Icon= it missed.
   readonly property string iconSource: {
@@ -27,114 +22,99 @@ Rectangle {
       return Quickshell.iconPath(r.iconName, true)
     return ""
   }
+  readonly property string subtitle: {
+    var r = root.row || {}
+    return r.generic || r.comment || r.subtitle || ""
+  }
+  readonly property string value: (root.row && root.row.accessory) ? String(root.row.accessory) : ""
 
-  Row {
+  Rectangle {
     anchors.fill: parent
-    anchors.leftMargin: 8
-    anchors.rightMargin: 8
-    anchors.topMargin: 5
-    anchors.bottomMargin: 5
-    spacing: 10
+    radius: Tokens.radiusMd
+    color: root.selected ? Tokens.selected : (rowMouse.containsMouse ? Tokens.surface2 : "transparent")
+  }
 
-    Item {
-      width: 36
-      height: 36
-      anchors.verticalCenter: parent.verticalCenter
-
-      Image {
-        id: icon
-        anchors.centerIn: parent
-        width: 32
-        height: 32
-        source: root.iconSource
-        sourceSize.width: 32
-        sourceSize.height: 32
-        asynchronous: true
-        cache: true
-        fillMode: Image.PreserveAspectFit
-        visible: status === Image.Ready
-      }
-
-      KindIcon {
-        anchors.centerIn: parent
-        kind: (root.row && root.row.glyph) ? root.row.glyph : "app"
-        side: 22
-        visible: icon.status !== Image.Ready && !glyphText.visible
-      }
-
-      // Omarchy's menu rows carry its Nerd Font glyph (D35).
-      Text {
-        id: glyphText
-        anchors.centerIn: parent
-        visible: icon.status !== Image.Ready && text.length > 0
-        text: (root.row && root.row.textGlyph) ? root.row.textGlyph : ""
-        color: Theme.secondary
-        font.family: Theme.monoFamily
-        font.pixelSize: 20
-      }
+  Item {
+    id: lead
+    anchors.left: parent.left
+    anchors.leftMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    width: Tokens.rowIconSize
+    height: Tokens.rowIconSize
+    Image {
+      id: icon
+      anchors.fill: parent
+      source: root.iconSource
+      sourceSize.width: 40
+      sourceSize.height: 40
+      asynchronous: true
+      cache: true
+      smooth: true
+      mipmap: true
+      fillMode: Image.PreserveAspectFit
+      visible: status === Image.Ready
     }
-
-    Column {
-      width: parent.width - 46 - (badge.visible ? badge.width + 10 : 0)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: 2
-
-      Text {
-        width: parent.width
-        text: (root.row && root.row.name) ? root.row.name : ""
-        color: Theme.foreground
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.rowTitleSize
-        font.weight: Font.DemiBold
-        elide: Text.ElideRight
-      }
-
-      Text {
-        width: parent.width
-        text: {
-          var r = root.row || {}
-          return r.generic || r.comment || (r.rowType === "command" ? "Command" : (r.rowType === "snippet" ? "Snippet" : "Application"))
-        }
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-        elide: Text.ElideRight
-      }
+    // Omarchy's menu rows carry its Nerd Font glyph (D35).
+    Text {
+      id: glyphText
+      anchors.centerIn: parent
+      visible: icon.status !== Image.Ready && text.length > 0
+      text: (root.row && root.row.textGlyph) ? root.row.textGlyph : ""
+      color: Tokens.textSecondary
+      font.family: Theme.monoFamily
+      font.pixelSize: Tokens.px(15)
     }
-
-    // "3 actions" (desktop actions, run from the action panel); "Command" for a built-in command.
-    Rectangle {
-      id: badge
-      visible: (root.row && (root.row.actionCount > 0 || root.row.rowType === "command" || root.row.rowType === "snippet")) === true
-      anchors.verticalCenter: parent.verticalCenter
-      width: badgeText.implicitWidth + 12
-      height: badgeText.implicitHeight + 4
-      radius: height / 2
-      color: (root.row && root.row.accessory === "On") ? Theme.alpha(Theme.accent, 0.2) : Theme.keycapFill
-      border.width: Theme.hairlineWidth()
-      border.color: Theme.hairline
-
-      Text {
-        id: badgeText
-        anchors.centerIn: parent
-        text: {
-          // A toggle's On/Off, a snippet's keyword; "Command" for the rest.
-          if (root.row && root.row.accessory)
-            return root.row.accessory
-          if (root.row && root.row.rowType === "command")
-            return "Command"
-          var n = (root.row && root.row.actionCount) ? root.row.actionCount : 0
-          return n === 1 ? "1 action" : n + " actions"
-        }
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Math.round(Theme.fontBase * 0.83)
-        font.weight: Font.Medium
-        font.features: {
-          "tnum": 1
-        }
-      }
+    Icon {
+      anchors.centerIn: parent
+      visible: icon.status !== Image.Ready && !glyphText.visible
+      name: (root.row && root.row.glyph) ? root.row.glyph : "app"
+      color: root.selected ? Tokens.text : Tokens.textSecondary
     }
+  }
+
+  Item {
+    id: textBox
+    anchors.left: lead.right
+    anchors.leftMargin: 10
+    anchors.right: tag.visible ? tag.left : parent.right
+    anchors.rightMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    height: nameText.implicitHeight
+    Text {
+      id: nameText
+      width: Math.min(implicitWidth, textBox.width)
+      text: (root.row && root.row.name) ? root.row.name : ""
+      elide: Text.ElideRight
+      color: Tokens.text
+      font.family: Type.sans
+      font.pixelSize: Type.rowTitle.size
+      font.weight: Type.rowTitle.weight
+      font.features: Type.features
+    }
+    Text {
+      readonly property real room: textBox.width - nameText.width - 8
+      visible: root.subtitle.length > 0 && room >= Tokens.px(56)
+      x: nameText.width + 8
+      width: Math.max(0, room)
+      anchors.baseline: nameText.baseline
+      text: root.subtitle
+      elide: Text.ElideRight
+      color: Tokens.textSecondary
+      font.family: Type.sans
+      font.pixelSize: Type.body.size
+      font.features: Type.features
+    }
+  }
+
+  AccessoryChip {
+    id: tag
+    visible: root.value.length > 0
+    anchors.right: parent.right
+    anchors.rightMargin: 10
+    anchors.verticalCenter: parent.verticalCenter
+    text: root.value
+    tone: root.value === "On" ? "accent" : ""
+    outline: root.row && root.row.rowType === "snippet"
   }
 
   MouseArea {

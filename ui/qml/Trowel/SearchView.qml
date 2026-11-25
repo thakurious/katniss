@@ -818,10 +818,11 @@ ViewBase {
         width: list.width
         height: {
           if (rowType === "header")
-            return 28
+            return Tokens.sectionHeight
           if (rowType === "fold")
             return 26
-          return 46
+          // Phase 17.C: one-line rows; file results keep two lines (name over folder or passage).
+          return rowType === "row" ? Tokens.richRowHeight : Tokens.rowHeight
         }
         GroupHeader {
           visible: rowType === "header"
@@ -860,6 +861,8 @@ ViewBase {
           visible: rowType === "extrow"
           width: parent.width
           glyph: item.glyph || "doc"
+          glyphSpec: item.raw && item.raw.glyph ? item.raw.glyph : null
+          iconName: item.raw && item.raw.icon ? item.raw.icon : ""
           title: item.title || ""
           subtitle: item.subtitle || ""
           accessory: item.accessory || ""

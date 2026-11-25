@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use trowel_proto::{ErrorCode, Op};
 
+use crate::blocks::markdown_to_blocks;
 use crate::desk::{OpResult, Sink};
 
 const MAX_ROWS: usize = 200;
@@ -94,8 +95,19 @@ struct Inner {
     queries: HashMap<u64, Pending>,
     sessions: HashMap<u64, Session>,
     previews: HashMap<u64, (String, Sink)>,
+    /// Streamed text so far per (extension, stream_id), for `ext_text.blocks`; dropped on done, error or disconnect.
+    streams: HashMap<(String, String), Stream>,
     next: u64,
 }
+
+/// A stream's text so far (≤ 64 KiB, like a markdown preview) and when it started, to evict the oldest.
+struct Stream {
+    seq: u64,
+    text: String,
+}
+
+/// Live streams one extension may keep; a newer stream evicts its oldest unfinished one.
+const MAX_STREAMS: usize = 32;
 
 /// A managed extension as the supervisor sees it (`ext_managed`), for `list`.
 pub struct ManagedRow {
@@ -260,6 +272,16 @@ fn clean_preview(preview: &Value) -> Result<Value, (ErrorCode, String)> {
     Ok(out)
 }
 
+/// Appends what fits under `MAX_MARKDOWN`, cut at a character boundary.
+fn push_capped(buf: &mut String, more: &str) {
+    let room = MAX_MARKDOWN.saturating_sub(buf.len());
+    let mut end = more.len().min(room);
+    while !more.is_char_boundary(end) {
+        end -= 1;
+    }
+    buf.push_str(&more[..end]);
+}
+
 fn send(sink: &Sink, value: Value) {
     sink.send(value.to_string());
 }
@@ -304,6 +326,7 @@ impl Registry {
         }
         inner.queries.retain(|_, p| p.ext != id);
         inner.previews.retain(|_, (ext, _)| ext != id);
+        inner.streams.retain(|(ext, _), _| ext != id);
         let closed: Vec<u64> = inner
             .sessions
             .iter()
@@ -553,6 +576,13 @@ impl Registry {
             ));
         }
         Self::check_prefixes(&inner, &ext, &sources)?;
+        if inner
+            .exts
+            .get(&ext)
+            .is_some_and(|old| old.sink.id != sink.id)
+        {
+            inner.streams.retain(|(e, _), _| *e != ext);
+        }
         inner.gone.remove(&ext);
         inner.exts.insert(
             ext,
@@ -888,6 +918,23 @@ impl Registry {
         if owner != ext {
             return Err((ErrorCode::NotAllowed, "not your request".into()));
         }
+        let mut preview = preview;
+        // Phase 17.D: a markdown preview also carries its blocks; `markdown` stays for older panels.
+        let md = preview
+            .get("markdown")
+            .and_then(Value::as_str)
+            .filter(|_| str_of(&preview, "type") == Some("markdown"))
+            .map(markdown_to_blocks);
+        if let (Some(blocks), Some(m)) = (md, preview.as_object_mut()) {
+            m.insert("blocks".into(), blocks);
+        }
+        // A text preview starts its stream again, from `initial` as the panel does.
+        if str_of(&preview, "type") == Some("text") {
+            if let Some(id) = str_of(&preview, "stream_id") {
+                let initial = str_of(&preview, "initial").unwrap_or_default();
+                Self::stream_text(&mut inner, &ext, id, Some(initial), None);
+            }
+        }
         send(
             &ui,
             json!({"event": "ext_preview", "request_id": request_id, "ext": ext,
@@ -905,8 +952,19 @@ impl Registry {
         done: bool,
         error: Option<String>,
     ) -> OpResult {
-        let inner = self.inner.lock().expect("ext");
+        let mut inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
+        let text = Self::stream_text(
+            &mut inner,
+            &ext,
+            &stream_id,
+            replace.as_deref(),
+            delta.as_deref(),
+        );
+        let blocks = markdown_to_blocks(&text);
+        if done || error.is_some() {
+            inner.streams.remove(&(ext.clone(), stream_id.clone()));
+        }
         let mut line = Map::new();
         line.insert("event".into(), json!("ext_text"));
         line.insert("ext".into(), json!(ext));
@@ -915,10 +973,52 @@ impl Registry {
         line.insert("replace".into(), json!(replace));
         line.insert("done".into(), json!(done));
         line.insert("error".into(), json!(error));
+        line.insert("blocks".into(), blocks);
         for ui in &inner.ui {
             send(ui, Value::Object(line.clone()));
         }
         Ok(json!({}))
+    }
+
+    /// Applies `replace` (else `delta`) to a stream's text, capped at 64 KiB, and returns the text so far.
+    fn stream_text(
+        inner: &mut Inner,
+        ext: &str,
+        stream_id: &str,
+        replace: Option<&str>,
+        delta: Option<&str>,
+    ) -> String {
+        let key = (ext.to_string(), stream_id.to_string());
+        if !inner.streams.contains_key(&key) {
+            let mine: Vec<(u64, String)> = inner
+                .streams
+                .iter()
+                .filter(|((e, _), _)| e == ext)
+                .map(|((_, id), s)| (s.seq, id.clone()))
+                .collect();
+            if mine.len() >= MAX_STREAMS {
+                if let Some((_, oldest)) = mine.into_iter().min() {
+                    inner.streams.remove(&(ext.to_string(), oldest));
+                }
+            }
+            inner.next += 1;
+            let seq = inner.next;
+            inner.streams.insert(
+                key.clone(),
+                Stream {
+                    seq,
+                    text: String::new(),
+                },
+            );
+        }
+        let s = inner.streams.get_mut(&key).expect("inserted");
+        if let Some(r) = replace {
+            s.text.clear();
+            push_capped(&mut s.text, r);
+        } else if let Some(d) = delta {
+            push_capped(&mut s.text, d);
+        }
+        s.text.clone()
     }
 
     fn toast(
@@ -1451,6 +1551,180 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(e.events("ext_view_close")[0]["view_session"], n);
+    }
+
+    /// Selects `row` in `ext` from `ui` and returns the preview request id.
+    fn select(reg: &Registry, ui: &Wire, ext: &str, row: &str) -> u64 {
+        reg.handle(
+            op(json!({"op": "ext_select", "ext": ext, "row_id": row})),
+            &ui.sink,
+        )
+        .unwrap()
+        .unwrap()["request_id"]
+            .as_u64()
+            .unwrap()
+    }
+
+    fn text(reg: &Registry, e: &Wire, v: Value) {
+        let mut v = v;
+        v["op"] = json!("ext_text");
+        reg.handle(op(v), &e.sink).unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_markdown_preview_reaches_the_panel_with_blocks_and_its_markdown() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        let md = "<!-- almanac:region -->\n## Summary\n\n- [[people/ada|Ada]] agreed¹";
+        let rid = select(&reg, &ui, "demo", "m1");
+        reg.handle(
+            op(json!({"op": "ext_preview", "request_id": rid,
+                      "preview": {"type": "markdown", "markdown": md, "title": "Sync"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        let p = &ui.events("ext_preview")[0]["preview"];
+        assert_eq!(p["markdown"], md, "older panels still get the markdown");
+        assert_eq!(p["title"], "Sync");
+        assert_eq!(
+            p["blocks"],
+            json!([
+                {"type": "heading", "level": 2, "html": "Summary"},
+                {"type": "list", "ordered": false, "start": 1, "items": [
+                    {"html": "<a href=\"obsidian-wiki:people/ada\">Ada</a> agreed<cite>1</cite>",
+                     "checked": null, "blocks": []}]},
+            ])
+        );
+        // Other preview types are left as they are.
+        let rid = select(&reg, &ui, "demo", "f1");
+        reg.handle(
+            op(json!({"op": "ext_preview", "request_id": rid,
+                      "preview": {"type": "form", "fields": [], "markdown": "# no"}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(ui.events("ext_preview")[1]["preview"]
+            .get("blocks")
+            .is_none());
+    }
+
+    #[test]
+    fn streamed_text_carries_blocks_of_the_whole_text_so_far() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        let rid = select(&reg, &ui, "demo", "q");
+        reg.handle(
+            op(json!({"op": "ext_preview", "request_id": rid,
+                      "preview": {"type": "text", "stream_id": "s1", "initial": ""}})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "s1", "delta": "**25 Aug** Paygate"}),
+        );
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "s1", "delta": " was added¹.\n\n- one"}),
+        );
+        let ev = ui.events("ext_text");
+        assert_eq!(
+            ev[0]["delta"], "**25 Aug** Paygate",
+            "the delta is relayed as before"
+        );
+        assert_eq!(
+            ev[0]["blocks"],
+            json!([{"type": "paragraph", "html": "<b>25 Aug</b> Paygate"}])
+        );
+        assert_eq!(
+            ev[1]["blocks"],
+            json!([
+                {"type": "paragraph", "html": "<b>25 Aug</b> Paygate was added<cite>1</cite>."},
+                {"type": "list", "ordered": false, "start": 1, "items": [
+                    {"html": "one", "checked": null, "blocks": []}]},
+            ])
+        );
+        // `replace` starts the text again.
+        text(&reg, &e, json!({"stream_id": "s1", "replace": "# New"}));
+        assert_eq!(
+            ui.events("ext_text")[2]["blocks"],
+            json!([{"type": "heading", "level": 1, "html": "New"}])
+        );
+        // `done` carries the final blocks and drops the buffer.
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "s1", "delta": " answer", "done": true}),
+        );
+        assert_eq!(
+            ui.events("ext_text")[3]["blocks"],
+            json!([{"type": "heading", "level": 1, "html": "New answer"}])
+        );
+        assert!(reg.inner.lock().unwrap().streams.is_empty());
+        // An error ends a stream too, keeping what came before it.
+        text(&reg, &e, json!({"stream_id": "s2", "delta": "half"}));
+        text(&reg, &e, json!({"stream_id": "s2", "error": "timed out"}));
+        let ev = ui.events("ext_text");
+        assert_eq!(
+            ev[5]["blocks"],
+            json!([{"type": "paragraph", "html": "half"}])
+        );
+        assert!(reg.inner.lock().unwrap().streams.is_empty());
+    }
+
+    #[test]
+    fn streams_are_kept_per_extension_capped_and_dropped_on_disconnect() {
+        let reg = Registry::new();
+        let (a, b, ui) = (Wire::new(), Wire::new(), Wire::new());
+        register(&reg, &a, "aaa", json!([])).unwrap();
+        register(&reg, &b, "bbb", json!([])).unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        text(&reg, &a, json!({"stream_id": "s", "delta": "from a"}));
+        text(&reg, &b, json!({"stream_id": "s", "delta": "from b"}));
+        text(&reg, &a, json!({"stream_id": "s", "delta": " again"}));
+        let ev = ui.events("ext_text");
+        assert_eq!(ev[2]["ext"], "aaa");
+        assert_eq!(ev[2]["blocks"][0]["html"], "from a again");
+        // At most 64 KiB is kept, like a markdown preview.
+        let big = "x".repeat(MAX_MARKDOWN);
+        text(&reg, &b, json!({"stream_id": "s", "delta": big}));
+        assert_eq!(
+            reg.inner.lock().unwrap().streams[&("bbb".to_string(), "s".to_string())]
+                .text
+                .len(),
+            MAX_MARKDOWN
+        );
+        // An extension that never finishes its streams keeps only the newest few.
+        for n in 0..MAX_STREAMS + 5 {
+            text(
+                &reg,
+                &b,
+                json!({"stream_id": format!("n{n}"), "delta": "x"}),
+            );
+        }
+        let live = |ext: &str| {
+            reg.inner
+                .lock()
+                .unwrap()
+                .streams
+                .keys()
+                .filter(|(e, _)| e == ext)
+                .count()
+        };
+        assert_eq!(live("bbb"), MAX_STREAMS);
+        assert_eq!(live("aaa"), 1);
+        reg.disconnect(&a.sink);
+        assert_eq!(live("aaa"), 0, "a closed extension's streams go with it");
+        assert_eq!(live("bbb"), MAX_STREAMS);
     }
 
     #[test]

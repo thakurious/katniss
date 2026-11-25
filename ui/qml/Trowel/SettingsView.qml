@@ -154,7 +154,7 @@ ViewBase {
         required property string rowId
         required property string title
         width: settingsList.width
-        height: rowType === "header" ? 28 : 46
+        height: rowType === "header" ? Tokens.sectionHeight : Tokens.rowHeight
         GroupHeader {
           visible: setCell.rowType === "header"
           title: setCell.title
