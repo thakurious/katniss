@@ -152,3 +152,27 @@ Rules for Almanac:
   `reasoning_content` (empty), `provider_specific_fields`.
 - `usage`: `{prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details{cached_tokens,…},
   cache_read_input_tokens}` (OpenAI shape plus Anthropic-style cache fields).
+
+## 4. `opencode run` as an agent kind (spike, 2026-11-25, A12.1; opencode CLI 2.4.1, 4 real calls to `acme-litellm/grok-4.7`)
+
+- `opencode run -m <provider>/<model> --format json "<prompt>"` prints one JSON event per line: `step_start`, `text`
+  (`part.text` is the whole reply, one event, no deltas seen), `step_finish` (`part.tokens` = `{input, output, reasoning,
+  cache{read,write}}`, `part.cost`), and `{"type":"error","error":{"type","message"}}` (exit code stayed 0 on an error: key on the
+  event, not the exit code). There is **no json-schema option**: the JSON has to be asked for in the prompt and validated in Rust.
+- **Without `--standalone` the CLI talks to opencode's background service** (`opencode serve --service`; here an *older* build,
+  2.2.6, than the CLI, 2.4.1). The service has its own environment, so `OPENCODE_DB`, `OPENCODE_CONFIG_CONTENT` and the other
+  `OPENCODE_*` variables set by the caller are **ignored**: the run uses the live config and **writes its session into the human's
+  real `~/.local/share/opencode/opencode.db` (`session_v2`)**, where Almanac's own opencode collector would then ingest it as work.
+  (`--archived` did not keep it out of the table.) Even failed runs leave an empty session row.
+- **With `--standalone` the variables apply**: `OPENCODE_DB=<private file>` keeps the session out of the human's database
+  (checked: 2 rows in the private file, 0 new in the real one), `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_CLAUDE_CODE`,
+  `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_FILEWATCHER` accepted. `OPENCODE_CONFIG_CONTENT` with an `agent.almanac`
+  entry was accepted too, and `--agent almanac` ran.
+- **Cost per call (standalone, trivial prompt, same Grok model):** 7.0–7.9 s wall (the model step itself is ~0.25 s; the rest is
+  starting opencode) and **~12 000 input tokens** (the default prompt and tool list; the second call shows 11 857 of them as cache
+  reads). Turning the tools off in the agent entry did not shrink it noticeably. The service path took 9.6 s on a cold start.
+- **Compare:** a direct `POST /chat/completions` to the same LiteLLM endpoint is 2–3 s, strict `json_schema`, ~100 input tokens (§3).
+- **Decision for the agents abstraction:** an `opencode` agent whose provider is OpenAI-compatible (`options.baseURL` + `apiKey`)
+  is called directly with `reqwest`, exactly like the LiteLLM fallback today (fast, schema-validated, no session). Any other provider
+  runs `opencode run --standalone --format json` with a private `OPENCODE_DB` under `~/.local/share/almanac/llm-runs/`, cwd in that
+  directory, a prompt that demands the JSON, validation and one retry in Rust. Never the background service.

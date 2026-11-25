@@ -968,3 +968,671 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+const FAKE_OPENCODE: &str = r#"#!/bin/bash
+cat > /dev/null
+echo '{"type":"step_start","part":{}}'
+echo '{"type":"text","part":{"text":"{\"ok\":true,\"answer\":\"From opencode, the backup turned primary [1].\"}"}}'
+echo '{"type":"step_finish","part":{"tokens":{"input":30,"output":9,"cache":{"read":0,"write":0}}}}'
+"#;
+
+const STRUCTURED_CLAUDE: &str = r#"#!/bin/bash
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"structured_output":{"ok":true},"usage":{"input_tokens":5,"output_tokens":2}}'
+"#;
+
+fn install_bin(root: &Root, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = root.0.join("bin").join(name);
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn usage_rows(root: &Root) -> Vec<(String, String, bool)> {
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let mut s = c
+        // The daemon's own background summaries also use the model; the test follows its own calls.
+        .prepare("SELECT purpose, provider, ok FROM llm_usage WHERE purpose IN ('settings-test', 'ask') ORDER BY id")
+        .unwrap();
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn toast_with(m: &MockTrowel, needle: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let toasts: Vec<Value> = m
+            .received()
+            .into_iter()
+            .filter(|v| v["op"] == "ext_toast")
+            .collect();
+        if let Some(t) = toasts
+            .iter()
+            .find(|v| v["text"].as_str().is_some_and(|t| t.contains(needle)))
+        {
+            return t.clone();
+        }
+        assert!(
+            Instant::now() < end,
+            "no toast saying {needle:?}; toasts so far: {:?}",
+            toasts.iter().map(|t| t["text"].clone()).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
+    let root = Root::new("settings");
+    seed(&root);
+    // A provider with no endpoint of its own: opencode is reached through `opencode run`.
+    std::fs::create_dir_all(root.0.join("home/.config/opencode")).unwrap();
+    std::fs::write(
+        root.0.join("home/.config/opencode/opencode.json"),
+        json!({"provider": {"bedrock": {"models": {}}}}).to_string(),
+    )
+    .unwrap();
+    install_bin(&root, "opencode", FAKE_OPENCODE);
+    let config_before = std::fs::read_to_string(root.0.join("config/almanac/config.toml")).unwrap();
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    wait_for("the index", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+            .ok()?
+            > 0)
+        .then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "Almanac settings" && c["opens_view"] == "settings"));
+
+    // The Agents chip lists the primary (Claude by default) and the backup.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 20, "view_id": "settings", "params": {}}),
+    );
+    let v = wait_for("the settings rows", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 20)
+    });
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["id"], "s|llm.primary");
+    assert_eq!(rows[0]["accessories"][0]["text"], "claude-code");
+    assert_eq!(rows[1]["accessories"][0]["text"], "opencode");
+
+    // ↵ opens the form with the choices; saving the other agent as primary swaps the pair.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "edit", "view_session": 20}));
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 90, "row_id": "s|llm.primary", "view_session": 20}));
+    let form = wait_for("the setting's form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 90)
+    });
+    assert_eq!(form["preview"]["type"], "form", "{form}");
+    assert_eq!(form["preview"]["fields"][0]["kind"], "choice");
+    // A refused value says why and saves nothing.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.bulk_max_utilization", "action_id": "set-save",
+        "view_session": 20, "form": {"value": "60"}}));
+    toast_with(&trowel, "fractions");
+    assert!(!root.0.join("config/almanac/settings.toml").exists());
+
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "set-save",
+        "view_session": 20, "form": {"value": "opencode"}}),
+    );
+    toast_with(&trowel, "traded places");
+    let overlay = std::fs::read_to_string(root.0.join("config/almanac/settings.toml")).unwrap();
+    assert!(
+        overlay.contains("primary = \"opencode\"") && overlay.contains("backup = \"claude-code\""),
+        "{overlay}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.0.join("config/almanac/config.toml")).unwrap(),
+        config_before,
+        "config.toml is never rewritten"
+    );
+    // opencode now means the `bedrock` provider through `opencode run`.
+    for (key, value) in [
+        ("llm.fallback.opencode_provider", "bedrock"),
+        ("llm.fallback.model", "nova-pro"),
+    ] {
+        trowel.push_event(
+            json!({"event": "ext_action", "row_id": format!("s|{key}"), "action_id": "set-save",
+            "view_session": 20, "form": {"value": value}}),
+        );
+    }
+    wait_for("both opencode settings", 10, || {
+        std::fs::read_to_string(root.0.join("config/almanac/settings.toml"))
+            .ok()
+            .filter(|t| t.contains("bedrock") && t.contains("nova-pro"))
+    });
+
+    // Test buttons: one real (fake) call each, to that agent only.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.primary", "action_id": "test", "view_session": 20}));
+    toast_with(&trowel, "opencode answered");
+    install_bin(&root, "claude", STRUCTURED_CLAUDE);
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.backup", "action_id": "test", "view_session": 20}));
+    toast_with(&trowel, "claude-code answered");
+    assert_eq!(
+        usage_rows(&root),
+        vec![
+            ("settings-test".to_string(), "opencode".to_string(), true),
+            ("settings-test".to_string(), "claude".to_string(), true)
+        ]
+    );
+
+    // The next job goes to the new primary, with no restart: an Ask is answered by opencode.
+    let out = root
+        .command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path)
+        .args(["ask", "mandate retry"])
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("the backup turned primary"), "{text}");
+    assert_eq!(
+        usage_rows(&root).last().unwrap(),
+        &("ask".to_string(), "opencode".to_string(), true)
+    );
+
+    // The Usage chip counts the calls, and Reset goes back to config.toml.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 20, "text": "", "filter": "usage"}),
+    );
+    let u = wait_for("usage rows", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 20
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["title"] == "opencode run"))
+        })
+    });
+    assert!(
+        u["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["title"] == "Claude Code"),
+        "{u}"
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": "s|llm.fallback.model", "action_id": "reset", "view_session": 20}));
+    toast_with(&trowel, "Back to config.toml");
+    let overlay = std::fs::read_to_string(root.0.join("config/almanac/settings.toml")).unwrap();
+    assert!(
+        !overlay.contains("nova-pro") && overlay.contains("bedrock"),
+        "{overlay}"
+    );
+}
+
+#[test]
+fn integrations_cards_a_jira_todo_and_a_mail_preview_that_waits_for_enter() {
+    use almanac_connect::fake::Server;
+    let root = Root::new("integrations");
+    seed(&root);
+    // A fake Jira with one assigned issue; the credentials file points at it.
+    let jira = Server::start(|m, p, _| {
+        match (m, p.split('?').next().unwrap()) {
+        ("GET", "/rest/api/3/myself") => (200, json!({"accountId": "me1", "displayName": "Me"}).to_string()),
+        ("POST", "/rest/api/3/search/jql") => (
+            200,
+            json!({"issues": [{"key": "AD-9", "fields": {"summary": "Wire the fake", "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+                "issuetype": {"name": "Task"}, "project": {"key": "AD"}}}], "isLast": true})
+            .to_string(),
+        ),
+        ("GET", p) if p.ends_with("/worklog") => (200, json!({"worklogs": []}).to_string()),
+        _ => (404, "{}".into()),
+    }
+    });
+    let creds = root.0.join("home/jira.json");
+    std::fs::write(
+        &creds,
+        json!({"host": jira.base, "email": "me@x.com", "api_token": "TOK"}).to_string(),
+    )
+    .unwrap();
+    let cfg_path = root.0.join("config/almanac/config.toml");
+    let mut cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str(&format!(
+        "\n[jira]\nenabled = true\ncredentials = \"{}\"\n\n[gmail]\ncompose = true\n",
+        creds.display()
+    ));
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "Compose mail" && c["opens_view"] == "mail"));
+
+    // The issue became one todo with no model in the loop, and the Jira card says it read.
+    wait_for("the Jira todo", 40, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let n: i64 = c
+            .query_row(
+                "SELECT count(*) FROM todos WHERE source_kind='jira' AND jira='AD-9'",
+                [],
+                |r| r.get(0),
+            )
+            .ok()?;
+        (n == 1).then_some(())
+    });
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 30, "view_id": "settings", "params": {}}),
+    );
+    trowel.push_event(json!({"event": "ext_view_query", "view_session": 30, "text": "", "filter": "integrations"}));
+    let v = wait_for("the integration cards", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 30
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["id"] == "ig|jira"))
+        })
+    });
+    let ids: Vec<&str> = v["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(&ids[..3], ["ig|jira", "ig|slack", "ig|gmail"], "{ids:?}");
+    assert!(
+        ids.contains(&"s|jira.write_back") && ids.contains(&"s|gmail.compose"),
+        "the switches follow the cards"
+    );
+    let jira_card = &v["rows"][0];
+    assert_eq!(jira_card["accessories"][0]["text"], "on");
+    assert!(
+        jira_card["subtitle"]
+            .as_str()
+            .unwrap()
+            .starts_with("last read"),
+        "{jira_card}"
+    );
+
+    // Writing a mail: the form, then a preview that waits. Nothing is sent by showing it.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 31, "view_id": "mail", "params": {}}),
+    );
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 91, "row_id": "mc|new", "view_session": 31}));
+    let form = wait_for("the composer", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 91)
+    });
+    assert_eq!(form["preview"]["type"], "form");
+    assert_eq!(form["preview"]["submit"]["id"], "compose-preview");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mc|new", "action_id": "compose-preview", "view_session": 31,
+        "form": {"to": "pia@acme.com", "cc": "", "subject": "Contract", "body": "Hi Pia,\nSigned copy tomorrow.", "mode": "send", "reply_to": ""}}));
+    toast_with(&trowel, "exactly what will go out");
+    let (id, state): (i64, String) = wait_for("the pending action", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        c.query_row(
+            "SELECT id, state FROM pending_actions WHERE kind='mail_send'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+    });
+    assert_eq!(state, "pending");
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 92, "row_id": format!("pa|{id}"), "view_session": 31}));
+    let p = wait_for("the pending preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 92)
+    });
+    assert!(
+        p["preview"]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Signed copy tomorrow."),
+        "{p}"
+    );
+    // The Inbox carries it too, with send and discard.
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let actions: String = c
+        .query_row(
+            "SELECT actions FROM inbox WHERE key=?1",
+            [format!("action:{id}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(actions.contains("send") && actions.contains("discard"));
+    // Throwing it away sends nothing and closes the Inbox item.
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("pa|{id}"), "action_id": "discard", "view_session": 31}));
+    toast_with(&trowel, "Thrown away");
+    let state: String = c
+        .query_row("SELECT state FROM pending_actions WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "discarded");
+    let inbox: String = c
+        .query_row(
+            "SELECT state FROM inbox WHERE key=?1",
+            [format!("action:{id}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(inbox, "dismissed");
+    assert_eq!(
+        jira.count("POST /rest/api/3/issue"),
+        0,
+        "reading Jira never wrote to it"
+    );
+}
+
+/// One `almanac mcp` process speaking JSON-RPC over pipes.
+struct McpSession {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    out: std::io::BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl McpSession {
+    fn start(root: &Root, trowel: &Path) -> Self {
+        let mut c = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), trowel);
+        c.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = c.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            out,
+            next: 1,
+        }
+    }
+    fn rpc(&mut self, method: &str, params: Value) -> Value {
+        use std::io::{BufRead, Write};
+        let id = self.next;
+        self.next += 1;
+        writeln!(
+            self.stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        let v: Value =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("not JSON ({e}): {line:?}"));
+        assert_eq!(v["id"], id);
+        v
+    }
+    /// The structured result of a tool call, or the error text.
+    fn tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
+        let r = self.rpc("tools/call", json!({"name": name, "arguments": args}));
+        let res = &r["result"];
+        if res["isError"] == true {
+            return Err(res["content"][0]["text"].as_str().unwrap_or("").to_string());
+        }
+        assert!(r["error"].is_null(), "{r}");
+        Ok(res["structuredContent"].clone())
+    }
+}
+
+impl Drop for McpSession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A raw agent-scope connection to the daemon, as a program that skipped the MCP would make.
+fn raw_agent_call(root: &Root, op: &str, params: Value) -> Value {
+    use std::io::{BufRead, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(root.socket()).unwrap();
+    let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+    let mut send = |v: Value| -> Value {
+        writeln!(s, "{v}").unwrap();
+        let mut l = String::new();
+        r.read_line(&mut l).unwrap();
+        serde_json::from_str(&l).unwrap()
+    };
+    assert_eq!(
+        send(
+            json!({"id": 1, "op": "hello", "protocol": almanac_core::proto::PROTOCOL, "scope": "agent", "client": "raw"})
+        )["ok"],
+        true
+    );
+    let mut req = params;
+    req["id"] = json!(2);
+    req["op"] = json!(op);
+    send(req)
+}
+
+#[test]
+fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs_the_person() {
+    let root = Root::new("mcp");
+    seed(&root);
+    {
+        let c = rusqlite::Connection::open(root.db()).unwrap();
+        let t = now();
+        c.execute("INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack','channel','C1','#dev',1)", []).unwrap();
+        c.execute(
+            "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, channel_kind, user_name, text, permalink, mentions_me, created_at)
+             VALUES('C1','1.1',?1,'dev','public','Pia','can you review the mandate PR?','https://x.slack.com/p1',1,1)",
+            [t],
+        ).unwrap();
+        c.execute(
+            "INSERT INTO gmail_messages(id, thread_id, ts, from_addr, from_name, subject, snippet, body, verdict, reason, url, created_at)
+             VALUES('g1','t1',?1,'p@acme.com','Pia','Contract','sign it','Please sign the contract. key sk-ant-api03-abcdefghijklmnopqrstuvwx','important','deadline','https://mail.google.com/t1',1)",
+            [t],
+        ).unwrap();
+        c.execute("INSERT INTO jira_issues(key, summary, status, status_category, project, in_queue, url, seen_at) VALUES('AD-9','Wire the thing','In Progress','indeterminate','AD',1,'https://j/browse/AD-9',1)", []).unwrap();
+    }
+    let cfg_path = root.0.join("config/almanac/config.toml");
+    let mut cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str("\n[gmail]\ncompose = true\n");
+    std::fs::write(&cfg_path, cfg).unwrap();
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    wait_for("the index", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+            .ok()?
+            > 0)
+        .then_some(())
+    });
+
+    let mut m = McpSession::start(&root, &trowel.path);
+    let init = m.rpc("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test-agent", "version": "1"}}));
+    assert_eq!(init["result"]["serverInfo"]["name"], "almanac");
+    let tools = m.rpc("tools/list", json!({}));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for want in [
+        "search_memory",
+        "project_context",
+        "add_todo",
+        "search_slack",
+        "search_mail",
+        "compose_mail",
+        "list_jira_issues",
+        "get_day",
+    ] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+
+    // Memory: found by words, read in full, the day, the status.
+    let hits = m
+        .tool(
+            "search_memory",
+            json!({"query": "mandate retry", "since": "today"}),
+        )
+        .unwrap();
+    assert!(!hits["hits"].as_array().unwrap().is_empty(), "{hits}");
+    let turns = m.tool("get_session_turns", json!({"session": "claude:s1"}));
+    assert!(turns.is_ok(), "{turns:?}");
+    assert_eq!(turns.unwrap()["project"], "ledger");
+    assert!(
+        m.tool("list_commits", json!({"limit": 5})).is_ok()
+            && m.tool("list_prs", json!({})).is_ok()
+    );
+    let day = m.tool("get_day", json!({})).unwrap();
+    assert!(
+        day["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["title"] == "Mandate retry flow"),
+        "{day}"
+    );
+    let features = m.tool("list_features", json!({})).unwrap();
+    // The daemon's own grouping may have re-filed the seeded sessions: what matters is that features come back.
+    assert_eq!(features["features"][0]["project"], "ledger", "{features}");
+    assert!(features["features"][0]["sessions"].as_i64().unwrap() >= 1);
+    assert!(
+        m.tool("almanac_status", json!({})).unwrap()["integrations"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 3
+    );
+
+    // The local stores of Slack, mail and Jira.
+    let slack = m
+        .tool(
+            "search_slack",
+            json!({"query": "review", "mentions_me": true}),
+        )
+        .unwrap();
+    assert_eq!(slack["messages"][0]["permalink"], "https://x.slack.com/p1");
+    assert_eq!(slack["messages"][0]["conversation"], "#dev");
+    let mail = m
+        .tool("search_mail", json!({"verdict": "important"}))
+        .unwrap();
+    assert_eq!(mail["mails"][0]["subject"], "Contract");
+    let thread = m.tool("get_mail_thread", json!({"thread": "t1"})).unwrap();
+    assert!(thread["thread"][0]["body"]
+        .as_str()
+        .unwrap()
+        .contains("sign the contract"));
+    assert!(
+        !thread
+            .to_string()
+            .contains("sk-ant-api03-abcdefghijklmnopqrstuvwx"),
+        "redacted on the way out"
+    );
+    assert_eq!(
+        m.tool("list_jira_issues", json!({"mine": true})).unwrap()["issues"][0]["key"],
+        "AD-9"
+    );
+
+    // Writes to Almanac's own data work, once.
+    let added = m
+        .tool(
+            "add_todo",
+            json!({"text": "Reply to Pia about the contract", "due": "tomorrow"}),
+        )
+        .unwrap();
+    let todo = added["todo"]["todo"].as_i64().unwrap();
+    assert!(m.tool("list_todos", json!({})).unwrap()["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["todo"] == todo));
+    m.tool("set_todo_status", json!({"todo": todo, "status": "done"}))
+        .unwrap();
+
+    // Mail: a preview that waits, made by this agent, and nothing sent.
+    let mailed = m.tool("compose_mail", json!({"to": "pia@acme.com", "subject": "Contract", "body": "Signed copy tomorrow.", "reply_to": "g1"})).unwrap();
+    assert!(mailed["status"]
+        .as_str()
+        .unwrap()
+        .contains("nothing has been sent"));
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let (state, by): (String, String) = c
+        .query_row(
+            "SELECT state, created_by FROM pending_actions WHERE kind='mail_send'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (state.as_str(), by.as_str()),
+        ("pending", "agent:test-agent")
+    );
+    assert_eq!(
+        m.tool("list_pending_actions", json!({})).unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Recording is the person's: refused with the reason.
+    let e = m.tool("start_recording", json!({})).unwrap_err();
+    assert!(e.contains("person's to start"), "{e}");
+
+    // Nothing in the tool list can send, and a program that skips the MCP and speaks the socket as an agent is refused too.
+    for op in [
+        "pending_confirm",
+        "pending_discard",
+        "settings_set",
+        "inbox_resolve",
+        "integration_purge",
+        "gmail_connect",
+        "day_close",
+    ] {
+        let r = raw_agent_call(
+            &root,
+            op,
+            json!({"action": 1, "changes": {"mcp.allow_writes": true}, "item": 1, "integration": "gmail"}),
+        );
+        assert_eq!(r["ok"], false, "{op}: {r}");
+        assert_eq!(r["error"]["code"], "forbidden", "{op}: {r}");
+    }
+    let state: String = c
+        .query_row(
+            "SELECT state FROM pending_actions WHERE kind='mail_send'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "pending");
+
+    // The person switches agent writes off: reading stays, writing is refused with the reason.
+    let set = root
+        .command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path)
+        .args(["settings", "set", "mcp.allow_writes", "false"])
+        .status()
+        .unwrap();
+    assert!(set.success());
+    let e = m.tool("add_todo", json!({"text": "another"})).unwrap_err();
+    assert!(e.contains("switched off"), "{e}");
+    assert!(m.tool("list_todos", json!({})).is_ok());
+    assert!(m
+        .tool(
+            "compose_mail",
+            json!({"to": "a@b.com", "subject": "x", "body": "y"})
+        )
+        .is_err());
+}

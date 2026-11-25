@@ -7,7 +7,6 @@ use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 
 use almanac_collect::backfill::{estimate, Estimate};
-use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::paths::Paths;
 use rusqlite::{Connection, OpenFlags};
@@ -42,7 +41,7 @@ pub fn run(
         });
         return Ok(ExitCode::SUCCESS);
     }
-    let config = Config::load(&paths.config_file())?;
+    let config = almanac_core::settings::load(paths)?;
     let tz = config.timezone().map_err(anyhow::Error::msg)?;
     let clock = DayClock::new(tz, config.day_starts_at());
     let days = days.unwrap_or(config.backfill.days);

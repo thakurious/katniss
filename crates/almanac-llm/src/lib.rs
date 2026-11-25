@@ -8,9 +8,11 @@ pub mod features;
 pub mod group;
 pub mod litellm;
 pub mod meeting;
+pub mod opencode;
+pub mod proc;
 pub mod schema;
 pub mod summarize;
 pub mod usage;
 
-pub use client::{Call, Client, Error, Reply, TextCall, TextReply};
+pub use client::{Agent, Call, Client, Error, Reply, TestReply, TextCall, TextReply};
 pub use usage::{Class, Route, Utilization};

@@ -1,0 +1,628 @@
+//! Jira ↔ Almanac (A12.2). In: the issues the JQL finds become todos by rule (no model), an issue that leaves the
+//! queue proposes closing its todo, and my worklogs become time entries (`source = 'jira'`). Out: worklogs of
+//! finished entries, a transition when a todo is done, and comments are *proposed* as pending actions with the exact
+//! text; [`send`] runs one only after the human's confirmation.
+
+use std::collections::{BTreeMap, HashSet};
+
+use almanac_core::day::DayClock;
+use almanac_core::integrations::{self as integ, Confirmed, NewPending};
+use almanac_core::redact::redact;
+use almanac_core::todos::{self, NewTodo};
+use almanac_core::worklog::short;
+use chrono::{NaiveDate, TimeZone};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::http::Error;
+use crate::jira::{self, Issue, Jira};
+
+const INTEGRATION: &str = "jira";
+
+pub struct Opts<'a> {
+    pub jql: &'a str,
+    pub worklog_days: u32,
+    pub write_back: bool,
+    pub clock: &'a DayClock,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub issues: usize,
+    pub todos_added: usize,
+    pub left_queue: usize,
+    pub worklogs_in: usize,
+    pub proposed: usize,
+}
+
+fn db(e: rusqlite::Error) -> Error {
+    Error::Other(e.to_string())
+}
+
+fn integ_err(e: integ::Error) -> Error {
+    Error::Other(e.to_string())
+}
+
+/// One full pass. Nothing is read unless the caller got here because the human enabled Jira.
+pub fn sync(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Report, Error> {
+    let result = pass(conn, jira, o, now);
+    match &result {
+        Ok(_) => {
+            integ::set_mark(conn, INTEGRATION, "sync", &now.to_string(), now).map_err(integ_err)?
+        }
+        Err(e) => {
+            integ::set_error(conn, INTEGRATION, "sync", &e.to_string()).map_err(integ_err)?;
+            if e.is_auth() {
+                integ::warn(
+                    conn,
+                    "jira:auth",
+                    "Jira refused the sign-in",
+                    "Create a new API token and put it in ~/.config/jira-mcp/credentials.json. Almanac stops reading Jira until it works.",
+                    now,
+                )
+                .map_err(integ_err)?;
+            }
+        }
+    }
+    result
+}
+
+fn pass(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Report, Error> {
+    let mut rep = Report::default();
+    let (me, _) = jira.myself()?;
+    let issues = jira.search(o.jql, 200)?;
+    rep.issues = issues.len();
+    let seen: HashSet<&str> = issues.iter().map(|i| i.key.as_str()).collect();
+
+    let before: Vec<String> = {
+        let mut s = conn
+            .prepare("SELECT key FROM jira_issues WHERE in_queue=1")
+            .map_err(db)?;
+        let rows = s.query_map([], |r| r.get(0)).map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)?
+    };
+
+    for i in &issues {
+        let (todo_id, created) = ensure_todo(conn, i, now)?;
+        rep.todos_added += usize::from(created);
+        upsert_issue(conn, i, true, Some(todo_id), now)?;
+    }
+
+    // Issues that left my queue: refresh them once (they may be Done, or just reassigned) and propose closing.
+    let left: Vec<&String> = before
+        .iter()
+        .filter(|k| !seen.contains(k.as_str()))
+        .collect();
+    if !left.is_empty() {
+        let keys = left
+            .iter()
+            .map(|k| format!("\"{k}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let found = jira.search(&format!("key in ({keys})"), left.len().max(1))?;
+        for k in &left {
+            let now_issue = found.iter().find(|i| &i.key == *k);
+            match now_issue {
+                Some(i) => upsert_issue(conn, i, false, None, now)?,
+                None => {
+                    conn.execute("UPDATE jira_issues SET in_queue=0 WHERE key=?1", [k])
+                        .map_err(db)?;
+                }
+            }
+            rep.left_queue += 1;
+            if let Some(todo) = open_todo_of(conn, k)? {
+                let why = now_issue.map_or("is no longer in your queue".to_string(), |i| {
+                    format!("is now {}", i.status)
+                });
+                let (id, fresh) = integ::propose(
+                    conn,
+                    &NewPending {
+                        integration: INTEGRATION,
+                        kind: "close_todo",
+                        title: &format!("{k} {why}: close the todo?"),
+                        preview: &format!("**{k}** {why}.\n\nMark the todo \"{}\" as done in Almanac (nothing is sent to Jira).", todo.1),
+                        payload: json!({"todo": todo.0, "key": k}),
+                        created_by: "almanac",
+                        todo_id: Some(todo.0),
+                        dedupe: Some(&format!("jira-left:{k}:{}", now_issue.and_then(|i| i.updated.clone()).unwrap_or_default())),
+                    },
+                    now,
+                )
+                .map_err(integ_err)?;
+                if fresh {
+                    rep.proposed += 1;
+                    mirror(conn, id, now)?;
+                }
+            }
+        }
+    }
+
+    rep.worklogs_in = read_worklogs(conn, jira, &me, o, now)?;
+    if o.write_back {
+        rep.proposed += propose_worklogs(conn, jira, o, now)?;
+        rep.proposed += propose_transitions(conn, now)?;
+    }
+    Ok(rep)
+}
+
+fn mirror(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
+    let a = integ::get(conn, id).map_err(integ_err)?;
+    integ::mirror_to_inbox(conn, &a, now).map_err(integ_err)
+}
+
+fn open_todo_of(conn: &Connection, key: &str) -> Result<Option<(i64, String)>, Error> {
+    conn.query_row(
+        "SELECT id, text FROM todos WHERE source_kind='jira' AND source_id=?1 AND status IN ('open','waiting')",
+        [key],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(db)
+}
+
+/// The todo for an issue, made once (`source_kind = jira`, `source_id = key`).
+fn ensure_todo(conn: &Connection, i: &Issue, now: i64) -> Result<(i64, bool), Error> {
+    let added = todos::add(
+        conn,
+        &NewTodo {
+            text: format!("{} {}", i.key, i.summary),
+            source_kind: Some("jira".into()),
+            source_id: Some(i.key.clone()),
+            source_label: Some(format!("Jira \u{b7} {}", i.status)),
+            jira: Some(i.key.clone()),
+            due: i.due.clone().filter(|d| d.len() == 10),
+            notes: i.estimate_secs.map(|s| format!("Estimate {}", short(s))),
+            ..NewTodo::default()
+        },
+        now,
+    )
+    .map_err(|e| Error::Other(e.to_string()))?;
+    if !added.created {
+        // The human's edits to the text stay; the label and a missing due date follow Jira.
+        conn.execute(
+            "UPDATE todos SET source_label=?2, due=COALESCE(due, ?3) WHERE id=?1",
+            params![
+                added.id,
+                format!("Jira \u{b7} {}", i.status),
+                i.due.as_ref().filter(|d| d.len() == 10)
+            ],
+        )
+        .map_err(db)?;
+    }
+    Ok((added.id, added.created))
+}
+
+fn upsert_issue(
+    conn: &Connection,
+    i: &Issue,
+    in_queue: bool,
+    todo: Option<i64>,
+    now: i64,
+) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO jira_issues(key, summary, status, status_category, issue_type, project, assignee_me, in_queue, due,
+                                 estimate_secs, spent_secs, url, updated_ts, seen_at, todo_id)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+         ON CONFLICT(key) DO UPDATE SET summary=?2, status=?3, status_category=?4, issue_type=?5, project=?6,
+           assignee_me=?7, in_queue=?8, due=?9, estimate_secs=?10, spent_secs=?11, url=?12, updated_ts=?13, seen_at=?14,
+           todo_id=COALESCE(?15, todo_id)",
+        params![
+            i.key,
+            redact(&i.summary).text,
+            i.status,
+            i.status_category,
+            i.issue_type,
+            i.project,
+            i64::from(in_queue),
+            i64::from(in_queue),
+            i.due,
+            i.estimate_secs,
+            i.spent_secs,
+            i.url,
+            i.updated.as_deref().and_then(jira::parse_started),
+            now,
+            todo
+        ],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+// ---- worklogs in ------------------------------------------------------------------------------------------
+
+fn read_worklogs(
+    conn: &Connection,
+    jira: &Jira,
+    me: &str,
+    o: &Opts<'_>,
+    now: i64,
+) -> Result<usize, Error> {
+    let jql = format!(
+        "worklogAuthor = currentUser() AND worklogDate >= -{}d",
+        o.worklog_days
+    );
+    let since = now - i64::from(o.worklog_days) * 86_400;
+    let mut added = 0;
+    for issue in jira.search(&jql, 100)? {
+        let (todo_id, _) = match todo_for_issue(conn, &issue, now)? {
+            Some(t) => t,
+            None => continue,
+        };
+        for w in jira.worklogs(&issue.key, me)? {
+            let Some(ts) = jira::parse_started(&w.started) else {
+                continue;
+            };
+            if !w.mine || ts < since || w.seconds < 60 {
+                continue;
+            }
+            // The same worklog is the same row, whoever wrote it first: Almanac's own sent entries carry the id too.
+            let known: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM time_entries WHERE external_id=?1",
+                    [&w.id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db)?;
+            if known.is_some() {
+                continue;
+            }
+            conn.execute(
+                "INSERT INTO time_entries(todo_id, day, started_at, ended_at, seconds, note, source, external_id, created_at, updated_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,'jira',?7,?8,?8)",
+                params![
+                    todo_id,
+                    o.clock.day_key(ts),
+                    ts,
+                    ts + w.seconds,
+                    w.seconds,
+                    Some(redact(&w.comment).text).filter(|t| !t.is_empty()),
+                    w.id,
+                    now
+                ],
+            )
+            .map_err(db)?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// The todo a worklog belongs to: the issue's todo, or a finished one made so the time has somewhere to live.
+fn todo_for_issue(conn: &Connection, i: &Issue, now: i64) -> Result<Option<(i64, bool)>, Error> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM todos WHERE jira=?1 AND dedupe_of IS NULL ORDER BY (source_kind='jira') DESC, id LIMIT 1",
+            [&i.key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db)?;
+    if let Some(id) = existing {
+        return Ok(Some((id, false)));
+    }
+    let (id, created) = ensure_todo(conn, i, now)?;
+    if created && i.status_category == "done" {
+        todos::set_status(conn, id, "done", now).map_err(|e| Error::Other(e.to_string()))?;
+    }
+    upsert_issue(conn, i, false, Some(id), now)?;
+    Ok(Some((id, created)))
+}
+
+// ---- proposals out ----------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct Item {
+    entry: i64,
+    key: String,
+    seconds: i64,
+    started: i64,
+    note: String,
+    text: String,
+}
+
+fn local_nine(day: &str, tz: chrono_tz::Tz) -> i64 {
+    NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(9, 0, 0))
+        .and_then(|d| tz.from_local_datetime(&d).single())
+        .map_or(0, |d| d.timestamp())
+}
+
+/// Per day, the finished entries not yet in Jira as one pending worklog action, capped by the daily limit.
+fn propose_worklogs(
+    conn: &Connection,
+    jira: &Jira,
+    o: &Opts<'_>,
+    now: i64,
+) -> Result<usize, Error> {
+    let today = o.clock.day_key(now);
+    let mut by_day: BTreeMap<String, Vec<Item>> = BTreeMap::new();
+    {
+        let mut s = conn
+            .prepare(
+                "SELECT e.id, t.jira, e.seconds, e.started_at, COALESCE(e.note,''), t.text, e.day
+                 FROM time_entries e JOIN todos t ON t.id=e.todo_id
+                 WHERE e.source IN ('timer','manual') AND e.external_id IS NULL AND t.jira IS NOT NULL
+                   AND e.seconds >= 60 AND (e.ended_at IS NOT NULL OR e.source='manual') AND e.day <= ?1
+                 ORDER BY e.day, e.started_at, e.id",
+            )
+            .map_err(db)?;
+        let rows = s
+            .query_map([&today], |r| {
+                Ok((
+                    r.get::<_, String>(6)?,
+                    Item {
+                        entry: r.get(0)?,
+                        key: r.get(1)?,
+                        seconds: r.get(2)?,
+                        started: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                        note: r.get(4)?,
+                        text: r.get(5)?,
+                    },
+                ))
+            })
+            .map_err(db)?;
+        for r in rows {
+            let (day, item) = r.map_err(db)?;
+            by_day.entry(day).or_default().push(item);
+        }
+    }
+    let tz = o.clock.tz;
+    let mut made = 0;
+    for (day, mut items) in by_day {
+        // Entries typed by hand have no start: place them one after another from nine in the morning.
+        let mut cursor = local_nine(&day, tz);
+        for it in &mut items {
+            if it.started == 0 {
+                it.started = cursor;
+            }
+            cursor = it.started + it.seconds;
+        }
+        let sent: i64 = conn
+            .query_row(
+                "SELECT COALESCE(sum(seconds),0) FROM time_entries WHERE day=?1 AND external_id IS NOT NULL",
+                [&day],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        let mut capped = 0;
+        if let Some(limit) = jira.daily_limit_secs {
+            let mut room = (limit - sent).max(0);
+            let mut kept = Vec::new();
+            for mut it in items {
+                if it.seconds <= room {
+                    room -= it.seconds;
+                    kept.push(it);
+                } else {
+                    capped += it.seconds - room;
+                    if room >= 60 {
+                        it.seconds = room;
+                        room = 0;
+                        kept.push(it);
+                    }
+                }
+            }
+            items = kept;
+        }
+        if items.is_empty() {
+            continue;
+        }
+        let digest = {
+            let mut h = Sha256::new();
+            for it in &items {
+                h.update(format!("{}:{};", it.entry, it.seconds));
+            }
+            h.finalize()
+                .iter()
+                .take(6)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        let dedupe = format!("jira-wl:{day}:{digest}");
+        // A changed day replaces the older proposal that was never sent.
+        conn.execute(
+            "UPDATE pending_actions SET state='discarded', resolved_at=?3 WHERE integration='jira' AND kind='worklog'
+             AND state='pending' AND dedupe LIKE ?1 AND dedupe <> ?2",
+            params![format!("jira-wl:{day}:%"), dedupe, now],
+        )
+        .map_err(db)?;
+        let total: i64 = items.iter().map(|i| i.seconds).sum();
+        let mut preview = format!("**Log {} to Jira for {day}**\n\n", short(total));
+        for it in &items {
+            preview.push_str(&format!("- **{}** {}", it.key, short(it.seconds)));
+            if !it.note.is_empty() {
+                preview.push_str(&format!(" \u{2014} {}", redact(&it.note).text));
+            }
+            preview.push('\n');
+        }
+        if capped > 0 {
+            preview.push_str(&format!(
+                "\n{} is left out: your daily limit is {}.\n",
+                short(capped),
+                short(jira.daily_limit_secs.unwrap_or(0))
+            ));
+        }
+        let payload = json!({"day": day, "items": items.iter().map(|it| json!({
+            "entry": it.entry, "key": it.key, "seconds": it.seconds,
+            "started": jira::started_at(it.started, tz), "comment": redact(&it.note).text, "todo": it.text,
+        })).collect::<Vec<_>>()});
+        let (id, fresh) = integ::propose(
+            conn,
+            &NewPending {
+                integration: INTEGRATION,
+                kind: "worklog",
+                title: &format!("Log {} to Jira for {day}", short(total)),
+                preview: &preview,
+                payload,
+                created_by: "almanac",
+                todo_id: None,
+                dedupe: Some(&dedupe),
+            },
+            now,
+        )
+        .map_err(integ_err)?;
+        if fresh {
+            made += 1;
+            mirror(conn, id, now)?;
+        }
+    }
+    Ok(made)
+}
+
+/// A todo marked done whose issue is still open in Jira proposes the move to Done.
+fn propose_transitions(conn: &Connection, now: i64) -> Result<usize, Error> {
+    let rows: Vec<(i64, String, String, i64)> = {
+        let mut s = conn
+            .prepare(
+                "SELECT t.id, t.jira, t.text, COALESCE(t.done_at,0) FROM todos t JOIN jira_issues j ON j.key=t.jira
+                 WHERE t.source_kind='jira' AND t.status='done' AND j.status_category <> 'done'",
+            )
+            .map_err(db)?;
+        let r = s
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(db)?;
+        r.collect::<Result<_, _>>().map_err(db)?
+    };
+    let mut made = 0;
+    for (todo, key, text, done_at) in rows {
+        let (id, fresh) = integ::propose(
+            conn,
+            &NewPending {
+                integration: INTEGRATION,
+                kind: "transition",
+                title: &format!("Move {key} to Done in Jira"),
+                preview: &format!("**Move {key} to Done**\n\nYou finished \"{text}\". Almanac will use Jira's own transition to a Done status."),
+                payload: json!({"key": key, "to_category": "done"}),
+                created_by: "almanac",
+                todo_id: Some(todo),
+                dedupe: Some(&format!("jira-done:{key}:{done_at}")),
+            },
+            now,
+        )
+        .map_err(integ_err)?;
+        if fresh {
+            made += 1;
+            mirror(conn, id, now)?;
+        }
+    }
+    Ok(made)
+}
+
+/// A comment someone (the human in Trowel, or an agent through Almanac's MCP) wants on an issue: a preview, not a post.
+pub fn propose_comment(
+    conn: &Connection,
+    key: &str,
+    text: &str,
+    created_by: &str,
+    now: i64,
+) -> Result<i64, Error> {
+    let key = key.trim().to_uppercase();
+    if text.trim().is_empty() || !almanac_core::todos::jira_keys(&key).contains(&key) {
+        return Err(Error::Other(
+            "a comment needs an issue key and some text".into(),
+        ));
+    }
+    let text = redact(text).text;
+    let (id, _) = integ::propose(
+        conn,
+        &NewPending {
+            integration: INTEGRATION,
+            kind: "comment",
+            title: &format!("Comment on {key}"),
+            preview: &format!("**Comment on {key}**\n\n{text}"),
+            payload: json!({"key": key, "text": text}),
+            created_by,
+            todo_id: None,
+            dedupe: None,
+        },
+        now,
+    )
+    .map_err(integ_err)?;
+    mirror(conn, id, now)?;
+    Ok(id)
+}
+
+// ---- sending (only a confirmed action gets here) --------------------------------------------------------------
+
+/// Does what the confirmed action says and returns the result for `integrations::finish`. `Err` leaves the action
+/// pending with the reason, so ↵ can be pressed again (entries already in Jira are skipped the second time).
+pub fn send(conn: &Connection, jira: &Jira, c: &Confirmed, now: i64) -> Result<Value, String> {
+    let a = &c.action;
+    match a.kind.as_str() {
+        "worklog" => {
+            let mut sent = Vec::new();
+            for it in a.payload["items"].as_array().cloned().unwrap_or_default() {
+                let entry = it["entry"].as_i64().unwrap_or(0);
+                let already: Option<String> = conn
+                    .query_row(
+                        "SELECT external_id FROM time_entries WHERE id=?1",
+                        [entry],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .flatten();
+                if already.is_some() {
+                    continue;
+                }
+                let id = jira
+                    .add_worklog(
+                        c,
+                        it["key"].as_str().unwrap_or_default(),
+                        it["seconds"].as_i64().unwrap_or(0),
+                        it["started"].as_str().unwrap_or_default(),
+                        it["comment"].as_str().unwrap_or_default(),
+                    )
+                    .map_err(|e| {
+                        format!("{e} (worklogs sent before this are kept: {})", sent.len())
+                    })?;
+                conn.execute(
+                    "UPDATE time_entries SET external_id=?2, updated_at=?3 WHERE id=?1",
+                    params![entry, id, now],
+                )
+                .map_err(|e| e.to_string())?;
+                sent.push(id);
+            }
+            Ok(json!({"worklogs": sent}))
+        }
+        "transition" => {
+            let key = a.payload["key"].as_str().unwrap_or_default();
+            let ts = jira.transitions(key).map_err(|e| e.to_string())?;
+            let done: Vec<_> = ts.iter().filter(|t| t.to_category == "done").collect();
+            let pick = done
+                .iter()
+                .find(|t| {
+                    ["done", "closed", "resolved", "complete", "completed"]
+                        .contains(&t.to_name.to_lowercase().as_str())
+                })
+                .or(done.first())
+                .ok_or_else(|| format!("{key} has no move to a Done status from where it is"))?;
+            jira.transition(c, key, &pick.id)
+                .map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE jira_issues SET status=?2, status_category='done', in_queue=0 WHERE key=?1",
+                params![key, pick.to_name],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(json!({"moved_to": pick.to_name}))
+        }
+        "comment" => {
+            let id = jira
+                .comment(
+                    c,
+                    a.payload["key"].as_str().unwrap_or_default(),
+                    a.payload["text"].as_str().unwrap_or_default(),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"comment": id}))
+        }
+        "close_todo" => {
+            let todo = a.payload["todo"].as_i64().ok_or("no todo")?;
+            todos::set_status(conn, todo, "done", now).map_err(|e| e.to_string())?;
+            Ok(json!({"todo": todo}))
+        }
+        other => Err(format!("Jira doesn't know the action {other:?}")),
+    }
+}

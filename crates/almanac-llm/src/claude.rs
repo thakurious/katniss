@@ -95,57 +95,12 @@ pub fn run(r: &Run<'_>, now: impl Fn() -> i64) -> Result<Done, Error> {
         .env("CLAUDE_CONFIG_DIR", r.config_dir)
         // The subscription is the only credential Almanac uses (D5).
         .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("ANTHROPIC_AUTH_TOKEN")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| Error::Failed(format!("can't run `{}`: {e}", r.bin)))?;
-    let mut stdin = child.stdin.take().expect("piped");
-    let input = r.input.to_owned();
-    let writer = std::thread::spawn(move || {
-        // A process that exits early closes the pipe; its output explains why.
-        let _ = stdin.write_all(input.as_bytes());
-    });
-    let mut out = child.stdout.take().expect("piped");
-    let mut err = child.stderr.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err.read_to_string(&mut s);
-        s
-    });
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) => {}
-            Err(e) => return Err(Error::Failed(format!("waiting for claude failed: {e}"))),
-        }
-        if r.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Interrupted);
-        }
-        if started.elapsed() > r.timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Failed(format!(
-                "claude didn't answer within {} s",
-                r.timeout.as_secs()
-            )));
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    let _ = writer.join();
-    let stdout = reader.join().unwrap_or_default();
-    let stderr = err_reader.join().unwrap_or_default();
-    parse(&stdout, &stderr, status.code(), started.elapsed(), now())
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
+    let out = crate::proc::run(cmd, "claude", r.input, r.timeout, r.stop).map_err(|e| match e {
+        crate::proc::Stopped::Interrupted => Error::Interrupted,
+        crate::proc::Stopped::Failed(m) => Error::Failed(m),
+    })?;
+    parse(&out.stdout, &out.stderr, out.code, out.elapsed, now())
 }
 
 /// Reads the `stream-json` lines of one run.

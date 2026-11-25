@@ -1,10 +1,10 @@
 //! What the daemon holds while it runs, and the `status` answer built from it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use crate::idle::{Idle, Update};
-use almanac_core::config::Config;
+use almanac_core::config::{Config, Llm};
 use almanac_core::day::DayClock;
 use almanac_core::paths::Paths;
 use almanac_core::{db, jobs};
@@ -54,6 +54,8 @@ pub struct System {
 pub struct Daemon {
     pub paths: Paths,
     pub config: Config,
+    /// The `[llm]` section as Settings last changed it: agents apply without a restart (A12.1).
+    pub llm: RwLock<Llm>,
     pub clock: DayClock,
     pub db: Arc<Mutex<Connection>>,
     pub started_at: i64,
@@ -73,6 +75,7 @@ impl Daemon {
         let idle_after_secs = config.general.idle_after_secs;
         Self {
             paths,
+            llm: RwLock::new(config.llm.clone()),
             config,
             clock,
             db: Arc::new(Mutex::new(conn)),
@@ -83,6 +86,23 @@ impl Daemon {
             }),
             events: broadcast::channel(64).0,
             idle: Mutex::new(Idle::new(idle_after_secs)),
+        }
+    }
+
+    /// The agent settings in force now.
+    pub fn llm(&self) -> Llm {
+        self.llm.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_llm(&self, llm: Llm) {
+        *self.llm.write().unwrap_or_else(|e| e.into_inner()) = llm;
+    }
+
+    /// The start-up config with the live agent settings in it, for the jobs that are queued by it.
+    pub fn live_config(&self) -> Config {
+        Config {
+            llm: self.llm(),
+            ..self.config.clone()
         }
     }
 

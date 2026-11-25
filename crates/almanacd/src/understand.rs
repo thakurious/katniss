@@ -33,7 +33,7 @@ pub struct UnderstandHandler {
 
 impl UnderstandHandler {
     pub fn new(d: Arc<Daemon>) -> Self {
-        let client = Client::new(&d.config.llm, &d.paths);
+        let client = Client::new(&d.llm(), &d.paths);
         Self { d, client }
     }
 }
@@ -44,13 +44,14 @@ impl Handler for UnderstandHandler {
     }
 
     fn run(&self, _job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
-        if !self.d.config.llm.enabled {
+        if !self.d.llm().enabled {
             // Switched off since the job was queued: park it; enabling it and restarting re-queues it.
             return Ok(Outcome::Done);
         }
         // Its own connection: a minutes-long `claude` run must not hold the daemon's lock.
         let conn = almanac_core::db::open(&self.d.paths.db_file()).map_err(|e| e.to_string())?;
-        run_once(&self.client, &conn, ctx.stop, now())
+        let client = self.client.with_cfg(&self.d.llm());
+        run_once(&client, &conn, ctx.stop, now())
     }
 }
 

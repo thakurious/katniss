@@ -52,14 +52,16 @@ pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let qvec = semantic
         .then(|| almanac_index::embed::query_vector(query, std::time::Duration::from_millis(800)))
         .flatten();
+    let (since_day, until_day) = crate::agent_ops::range(d, p)?;
     let conn = d.db();
     let mut f = Filters {
         limit: p
             .get("limit")
             .and_then(Value::as_u64)
             .map_or(20, |n| n.clamp(1, 100) as usize),
-        since: p.get("since").and_then(Value::as_i64),
-        until: p.get("until").and_then(Value::as_i64),
+        // Unix seconds (Trowel) or day words (agents): `2026-11-01`, `yesterday`.
+        since: p.get("since").and_then(Value::as_i64).or(since_day),
+        until: p.get("until").and_then(Value::as_i64).or(until_day),
         kinds: p
             .get("kinds")
             .and_then(Value::as_array)
@@ -167,7 +169,7 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 /// The Markdown of a note file without its frontmatter and region markers.
-fn readable(text: &str) -> String {
+pub(crate) fn readable(text: &str) -> String {
     let body = match text.strip_prefix("---\n") {
         Some(rest) => rest.split_once("\n---\n").map_or(rest, |(_, b)| b),
         None => text,
@@ -961,6 +963,10 @@ pub fn inbox_resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("\"item\" (the inbox id) is required"))?;
     let action = str_of(p, "action").ok_or_else(|| bad("\"action\" is required"))?;
+    // A pending write (a mail, a worklog) is sent or discarded here, away from the shared connection's lock.
+    if let Some(r) = crate::connectors::try_resolve(d, id, action) {
+        return r;
+    }
     let conn = d.db();
     let row: Option<InboxRow> = conn
         .query_row(

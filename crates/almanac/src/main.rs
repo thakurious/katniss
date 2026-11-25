@@ -3,15 +3,20 @@
 
 mod backfill;
 mod client;
+mod connect;
 mod doctor;
 mod features;
+mod mcp;
 mod meeting;
 mod search;
+mod settings;
 mod setup;
 mod time;
 mod todo;
+mod trowel_connect;
 mod trowel_ext;
 mod trowel_meetings;
+mod trowel_settings;
 mod trowel_todos;
 mod trowel_worklog;
 mod usage;
@@ -45,12 +50,30 @@ enum SetupCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Show how to register Almanac's MCP server in Claude Code, Codex, Cursor or opencode; with `--agent X --apply` it does it (asks first, backs the file up).
+    Mcp {
+        /// claude, codex, cursor or opencode.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Make the change (without it nothing is touched).
+        #[arg(long)]
+        apply: bool,
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Bind SUPER+ALT+R (record) and SUPER+ALT+M (mark a moment) in Hyprland (writes ~/.config/hypr/almanac.lua and one line in bindings.lua after asking).
     Keys {
         /// Don't ask.
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum McpCmd {
+    /// What the server offers: every tool with what it can do.
+    Tools,
 }
 
 #[derive(Subcommand)]
@@ -78,6 +101,11 @@ enum Cmd {
     Setup {
         #[command(subcommand)]
         cmd: SetupCmd,
+    },
+    /// Serve Almanac to any agent over MCP (stdio). Point a client at `almanac mcp`; `almanac mcp tools` lists what it offers.
+    Mcp {
+        #[command(subcommand)]
+        cmd: Option<McpCmd>,
     },
     /// Run as a Trowel extension (Trowel starts this itself once `almanac setup trowel` has run).
     TrowelExt,
@@ -148,6 +176,36 @@ enum Cmd {
         /// Look back this many days.
         #[arg(long, default_value_t = 7)]
         days: u32,
+    },
+    /// Jira, Slack and Gmail: status, reading now, forgetting.
+    Integrations {
+        #[command(subcommand)]
+        cmd: connect::IntegrationsCmd,
+    },
+    /// What waits for your ↵ before it is sent to Jira or Gmail.
+    Pending {
+        #[command(subcommand)]
+        cmd: connect::PendingCmd,
+    },
+    /// Write mail (a preview that waits for your ↵).
+    Mail {
+        #[command(subcommand)]
+        cmd: connect::MailCmd,
+    },
+    /// Gmail sign-in.
+    Gmail {
+        #[command(subcommand)]
+        cmd: connect::GmailCmd,
+    },
+    /// Jira: propose a comment (a preview that waits for your ↵).
+    Jira {
+        #[command(subcommand)]
+        cmd: connect::JiraCmd,
+    },
+    /// Agents and options (the same as Trowel's "Almanac settings"); saved in settings.toml, never in config.toml.
+    Settings {
+        #[command(subcommand)]
+        cmd: settings::SettingsCmd,
     },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
@@ -278,7 +336,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             cmd: ConfigCmd::Check,
         } => {
             let file = paths.config_file();
-            let c = Config::load(&file)?;
+            let c = almanac_core::settings::load(paths)?;
             let tz = c.timezone().map_err(anyhow::Error::msg)?;
             let v = json!({"ok": true, "path": file, "exists": file.exists(), "timezone": tz.name(), "config": c});
             print(cli.json, &v, || {
@@ -334,6 +392,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Setup {
             cmd: SetupCmd::Keys { yes },
         } => return setup::keys(paths, *yes),
+        Cmd::Setup {
+            cmd: SetupCmd::Mcp { agent, apply, yes },
+        } => return mcp::setup::run(paths, agent.as_deref(), *apply, *yes),
         Cmd::TrowelExt => {
             trowel_ext::run(paths)?;
         }
@@ -365,6 +426,16 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             limit,
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
+        Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Mcp { cmd: None } => return mcp::run(paths),
+        Cmd::Mcp {
+            cmd: Some(McpCmd::Tools),
+        } => return mcp::list(cli),
+        Cmd::Integrations { cmd } => return connect::integrations(cli, paths, cmd),
+        Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
+        Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),
+        Cmd::Gmail { cmd } => return connect::gmail(cli, paths, cmd),
+        Cmd::Jira { cmd } => return connect::jira(cli, paths, cmd),
         Cmd::Backfill {
             days,
             dry_run,

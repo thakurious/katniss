@@ -182,6 +182,15 @@ Slack MCP on this machine usable by any agent. Both are in A12.3b. Claude's own 
 sign-in); the transport question of D24 point 3 stays open until the start of A12.3 because tracking needs more than the existing
 `slack-mcp` offers (since-timestamp reads, threads).
 
+## D24 amendment 2 (human, 2026-11-25): primary is Claude; no MCP is attached to opencode; Almanac's MCP is the agent-agnostic one
+(1) The human's own `slack-mcp` is a **reference** for building Almanac's agent-agnostic MCP (A8, with Slack tools that read Almanac's
+local store), usable from any model. **Nothing is attached to opencode** (or to any agent's config) by Almanac: `opencode.json` is not
+edited, and `SLACK_MCP_READONLY=1` was not added there. (2) The primary agent is **Claude Code**; opencode (provider/model such as
+`acme-litellm/grok-4.7`) is the **backup**, and both can be changed in Settings later. (3) opencode is called directly for an
+OpenAI-compatible provider, otherwise as `opencode run --standalone` with a private database (`docs/API-NOTES.md` §4); never through
+opencode's background service, which would write Almanac's calls into the human's own opencode sessions. (4) A failing primary hands the
+call to the backup (PLAN A12.1); before this phase only a rate limit or high usage did.
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
@@ -207,3 +216,13 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
+
+## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
+The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
+agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `almanac mcp`, stdio, tools only, a thin client of
+`almanacd` (`docs/MCP.md`); (2) reading is unrestricted (the stores of Slack, Gmail and Jira only hold what the person chose to
+follow); (3) agents may change Almanac's own data (switch `mcp.allow_writes`, default on) and may start recordings only if the person
+allows it (`mcp.allow_recording`, default off); (4) **an agent can only create previews: mail and Jira writes (D19, D24) are sent by the
+person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge and Inbox resolution on any agent connection**;
+(5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
+(`almanac setup mcp --agent X --apply`), never done by Almanac on its own.

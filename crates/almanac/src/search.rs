@@ -4,7 +4,6 @@
 
 use std::process::ExitCode;
 
-use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::paths::Paths;
 use almanac_core::store;
@@ -45,7 +44,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, a: Args) -> anyhow::Result<ExitCode>
         "{} doesn't exist yet; start almanacd first (`systemctl --user start almanacd`)",
         db.display()
     );
-    let config = Config::load(&paths.config_file())?;
+    let config = almanac_core::settings::load(paths)?;
     let clock = DayClock::new(
         config.timezone().map_err(anyhow::Error::msg)?,
         config.day_starts_at(),

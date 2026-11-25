@@ -17,6 +17,11 @@ pub struct Client {
 
 impl Client {
     pub fn connect(socket: &Path) -> anyhow::Result<Self> {
+        Self::connect_as(socket, json!({"client": "almanac-cli"}))
+    }
+
+    /// `connect` with these fields in the hello: `scope: "agent"` limits the connection to what an agent may do.
+    pub fn connect_as(socket: &Path, who: Value) -> anyhow::Result<Self> {
         let stream = UnixStream::connect(socket).with_context(|| {
             format!(
                 "almanacd isn't running ({}); start it with `systemctl --user start almanacd`",
@@ -30,10 +35,10 @@ impl Client {
             next_id: 1,
             daemon: String::new(),
         };
-        let hello = c.call(
-            "hello",
-            json!({"protocol": almanac_core::proto::PROTOCOL, "client": "almanac-cli", "pid": std::process::id()}),
-        )?;
+        let mut params = who;
+        params["protocol"] = json!(almanac_core::proto::PROTOCOL);
+        params["pid"] = json!(std::process::id());
+        let hello = c.call("hello", params)?;
         c.daemon = hello["daemon"].as_str().unwrap_or("?").to_string();
         Ok(c)
     }
@@ -67,6 +72,15 @@ impl Client {
         self.writer
             .set_read_timeout(Some(Duration::from_secs(10)))?;
         result.map(|()| reply)
+    }
+
+    /// `call` with a longer wait for the answer (a model call made on the person's behalf takes seconds).
+    pub fn call_slow(&mut self, op: &str, params: Value, wait: Duration) -> anyhow::Result<Value> {
+        self.writer.set_read_timeout(Some(wait))?;
+        let r = self.call(op, params);
+        self.writer
+            .set_read_timeout(Some(Duration::from_secs(10)))?;
+        r
     }
 
     /// Sends `op` with `params` (an object) and returns the result fields of an `ok` response.

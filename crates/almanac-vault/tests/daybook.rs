@@ -303,3 +303,93 @@ fn a_day_with_a_finished_meeting_lists_it_from_the_database_and_only_that_day_ch
     let none = daybook::render(&fx.ctx(), &before, &answer(), "");
     assert!(!none.note.regions[0].1.contains("## Meetings"));
 }
+
+#[test]
+fn slack_and_email_sections_come_from_the_database_and_digests_and_late_mail_changes_only_its_day()
+{
+    let fx = Fx::new("connect");
+    let before = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        before.slack.is_empty() && before.email.is_empty(),
+        "nothing tracked, no sections"
+    );
+
+    fx.conn.execute("INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack','channel','C1','#dev',1)", []).unwrap();
+    // Quiet day: the section says so.
+    let quiet = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        quiet
+            .slack
+            .contains("Nothing in the conversations you follow"),
+        "{}",
+        quiet.slack
+    );
+
+    fx.conn.execute(
+        "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, channel_kind, user_name, text, permalink, mine, mentions_me, created_at)
+         VALUES('C1','1794992600.000100',?1,'dev','public','Pia','ship friday?','https://x.slack.com/p1',0,1,1),
+               ('C1','1794992700.000100',?2,'dev','public','me','yes','https://x.slack.com/p2',1,0,1)",
+        params![T + 80, T + 180],
+    ).unwrap();
+    let counts = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        counts
+            .slack
+            .contains("**#dev** (2 messages, 1 yours, 1 mentioning you)"),
+        "{}",
+        counts.slack
+    );
+    assert!(!counts.slack.contains("link"), "no digest yet: counts only");
+    fx.conn.execute(
+        "INSERT INTO digests(day, kind, input_hash, body, created_at) VALUES('2026-11-18','slack','h',?1,1)",
+        [json!({"items": [{"conv": "C1", "kind": "decision", "line": "Pia and you agreed to ship on Friday.", "permalink": "https://x.slack.com/p1"}]}).to_string()],
+    ).unwrap();
+    let with = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        with.slack.contains(
+            "- Decision: Pia and you agreed to ship on Friday. ([link](https://x.slack.com/p1))"
+        ),
+        "{}",
+        with.slack
+    );
+    assert_ne!(with.hash, counts.hash, "a new digest regenerates that day");
+
+    fx.conn.execute(
+        "INSERT INTO gmail_messages(id, thread_id, ts, from_addr, from_name, subject, reason, verdict, url, created_at)
+         VALUES('g1','t1',?1,'p@acme.com','Pia N','Contract','deadline Friday','important','https://mail.google.com/t1',1),
+               ('g2','t2',?1,'deals@x.com','Deals','50% off','bulk','ignore',NULL,1)",
+        [T + 100],
+    ).unwrap();
+    fx.conn.execute(
+        "INSERT INTO gmail_messages(id, thread_id, ts, to_addrs, subject, sent, verdict, created_at) VALUES('g3','t1',?1,'p@acme.com','Re: Contract',1,'sent',1)",
+        [T + 400],
+    ).unwrap();
+    let mail = gather(&fx.ctx(), "2026-11-18").unwrap().unwrap();
+    assert!(
+        mail.email.contains("**")
+            && mail.email.contains(
+                "Contract** from Pia N: deadline Friday ([mail](https://mail.google.com/t1))"
+            ),
+        "{}",
+        mail.email
+    );
+    assert!(mail
+        .email
+        .contains("- Sent: Re: Contract \u{2192} p@acme.com"));
+    assert!(
+        !mail.email.contains("50% off"),
+        "ignored mail is not logged"
+    );
+    let body = daybook::render(&fx.ctx(), &mail, &answer(), "")
+        .note
+        .regions[0]
+        .1
+        .clone();
+    let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s}\n{body}"));
+    assert!(
+        at("## Slack") < at("## Email") && at("## Email") < at("## Standup"),
+        "{body}"
+    );
+    // Another day isn't touched.
+    assert!(gather(&fx.ctx(), "2026-11-17").unwrap().is_none());
+}

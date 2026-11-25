@@ -131,6 +131,9 @@ pub struct Evidence {
     pub hash: String,
     /// The `## Meetings` section, written from the database (no model): empty when the day had none (A6.8).
     pub meetings: String,
+    /// The `## Slack` and `## Email` sections (A12): rows from the database, sentences from the day's digests.
+    pub slack: String,
+    pub email: String,
 }
 
 fn bullets(out: &mut String, label: &str, v: &Value, key: &str, cap: usize) {
@@ -419,12 +422,19 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
         text.push_str("\n(more evidence omitted: the day was too big for one call)\n");
     }
     let meetings = meetings_section(c, start, end)?;
+    let slack = slack_section(c, start, end, day)?;
+    let email = email_section(c, start, end, day)?;
     let mut h = Sha256::new();
     h.update(PROMPT_VERSION);
     h.update(text.as_bytes());
     // Only a day that had meetings changes: every other day keeps the hash it had.
     if !meetings.is_empty() {
         h.update(meetings.as_bytes());
+    }
+    for extra in [&slack, &email] {
+        if !extra.is_empty() {
+            h.update(extra.as_bytes());
+        }
     }
     let hash = h
         .finalize()
@@ -438,7 +448,163 @@ pub fn gather(c: &Ctx<'_>, day: &str) -> rusqlite::Result<Option<Evidence>> {
         targets,
         hash,
         meetings,
+        slack,
+        email,
     }))
+}
+
+/// A digest body written for `day` (see `almanac_connect::digest`), if there is one.
+fn digest_body(conn: &Connection, day: &str, kind: &str) -> rusqlite::Result<Option<Value>> {
+    Ok(conn
+        .query_row(
+            "SELECT body FROM digests WHERE day=?1 AND kind=?2",
+            params![day, kind],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|b| serde_json::from_str(&b).ok()))
+}
+
+/// The day's tracked Slack conversations: who said what mattered with its link, per conversation, from the day's
+/// digest. Counts come from the database; without a digest (no agent was available) only the counts show.
+fn slack_section(c: &Ctx<'_>, start: i64, end: i64, day: &str) -> rusqlite::Result<String> {
+    let tracked: i64 = c.conn.query_row(
+        "SELECT count(*) FROM selections WHERE integration='slack'",
+        [],
+        |r| r.get(0),
+    )?;
+    if tracked == 0 {
+        return Ok(String::new());
+    }
+    let mut s = c.conn.prepare(
+        "SELECT channel_id, COALESCE(channel_name,''), COALESCE(channel_kind,''), count(*), sum(mine), sum(mentions_me)
+         FROM slack_messages WHERE ts_s >= ?1 AND ts_s < ?2 GROUP BY channel_id ORDER BY max(ts_s) DESC",
+    )?;
+    let convs: Vec<(String, String, String, i64, i64, i64)> = s
+        .query_map(params![start, end], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    if convs.is_empty() {
+        return Ok("Nothing in the conversations you follow.\n".to_string());
+    }
+    let digest = digest_body(c.conn, day, "slack")?;
+    let mut out = String::new();
+    for (id, name, kind, n, mine, mentions) in convs {
+        let label = match kind.as_str() {
+            "im" => format!("DM with {name}"),
+            "mpim" => format!("group: {name}"),
+            _ => format!("#{name}"),
+        };
+        let mut meta = vec![format!("{n} message{}", if n == 1 { "" } else { "s" })];
+        if mine > 0 {
+            meta.push(format!("{mine} yours"));
+        }
+        if mentions > 0 {
+            meta.push(format!("{mentions} mentioning you"));
+        }
+        let _ = writeln!(out, "- **{label}** ({})", meta.join(", "));
+        for it in digest
+            .iter()
+            .flat_map(|d| d["items"].as_array().into_iter().flatten())
+            .filter(|it| it["conv"].as_str() == Some(&id))
+        {
+            let line = it["line"].as_str().unwrap_or("").trim();
+            let tag = match it["kind"].as_str() {
+                Some("decision") => "Decision: ",
+                Some("ask") => "Ask: ",
+                _ => "",
+            };
+            match it["permalink"].as_str().filter(|l| !l.is_empty()) {
+                Some(l) => {
+                    let _ = writeln!(out, "  - {tag}{line} ([link]({l}))");
+                }
+                None => {
+                    let _ = writeln!(out, "  - {tag}{line}");
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The day's important mail, one line per thread (from the day's digest, else the reason it was judged important),
+/// and the mail sent that day by subject and recipient.
+fn email_section(c: &Ctx<'_>, start: i64, end: i64, day: &str) -> rusqlite::Result<String> {
+    let mut s = c.conn.prepare(
+        "SELECT thread_id, COALESCE(subject,''), COALESCE(NULLIF(from_name,''), from_addr, ''), COALESCE(reason,''),
+                COALESCE(url,''), ts
+         FROM gmail_messages WHERE verdict='important' AND ts >= ?1 AND ts < ?2 ORDER BY ts",
+    )?;
+    let rows: Vec<(String, String, String, String, String, i64)> = s
+        .query_map(params![start, end], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut sent = c.conn.prepare(
+        "SELECT COALESCE(subject,''), COALESCE(to_addrs,'') FROM gmail_messages
+         WHERE sent=1 AND ts >= ?1 AND ts < ?2 ORDER BY ts LIMIT 12",
+    )?;
+    let sent: Vec<(String, String)> = sent
+        .query_map(params![start, end], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() && sent.is_empty() {
+        return Ok(String::new());
+    }
+    let digest = digest_body(c.conn, day, "email")?;
+    // One line per thread, in the order the threads began, speaking with the thread's newest important mail.
+    let mut threads: Vec<&(String, String, String, String, String, i64)> = Vec::new();
+    for r in &rows {
+        match threads.iter_mut().find(|t| t.0 == r.0) {
+            Some(t) => *t = r,
+            None => threads.push(r),
+        }
+    }
+    let mut out = String::new();
+    for (thread, subject, from, reason, url, ts) in threads {
+        let line = digest
+            .as_ref()
+            .and_then(|d| d["threads"][thread.as_str()].as_str())
+            .unwrap_or(reason.as_str());
+        let link = if url.is_empty() {
+            String::new()
+        } else {
+            format!(" ([mail]({url}))")
+        };
+        let sub = if subject.is_empty() {
+            "(no subject)"
+        } else {
+            subject.as_str()
+        };
+        let _ = writeln!(
+            out,
+            "- **{} {sub}** from {from}{}{link}",
+            c.clock_hm(*ts),
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!(": {line}")
+            }
+        );
+    }
+    for (subject, to) in &sent {
+        let _ = writeln!(out, "- Sent: {subject} \u{2192} {to}");
+    }
+    Ok(out)
 }
 
 /// The day's finished meetings as Markdown: time, title, who was there (the names the person typed), length, the
@@ -740,6 +906,12 @@ pub fn render(c: &Ctx<'_>, ev: &Evidence, answer: &Value, status: &str) -> Rende
     }
     if !ev.meetings.is_empty() {
         let _ = writeln!(out, "## Meetings\n{}", ev.meetings);
+    }
+    if !ev.slack.is_empty() {
+        let _ = writeln!(out, "## Slack\n{}", ev.slack);
+    }
+    if !ev.email.is_empty() {
+        let _ = writeln!(out, "## Email\n{}", ev.email);
     }
     let st = &answer["standup"];
     let get = |k: &str| st[k].as_str().unwrap_or("").trim().to_string();

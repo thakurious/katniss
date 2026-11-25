@@ -10,6 +10,7 @@ publish.workspace = true
 almanac-core = { workspace = true }
 almanac-collect = { workspace = true }
 almanac-llm = { workspace = true }
+almanac-connect = { workspace = true }
 almanac-index = { workspace = true }
 almanac-trowel = { workspace = true }
 anyhow = { workspace = true }

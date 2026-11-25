@@ -1,0 +1,61 @@
+# Almanac's MCP server
+
+`almanac mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio. It is not tied to any
+model or agent: anything that can start a local MCP server (Claude Code, Codex, opencode, Cursor, your own client, a
+test script) can use it. It holds no data of its own: each tool asks `almanacd`, over its socket, as an **agent**
+connection, and the daemon decides what an agent may do.
+
+## Point an agent at it
+
+The server is the command `~/.local/bin/almanac mcp` (no arguments, no environment). In any client's MCP settings:
+
+```json
+{"mcpServers": {"almanac": {"command": "/home/alex/.local/bin/almanac", "args": ["mcp"]}}}
+```
+
+`almanac setup mcp` prints the exact change for Claude Code, Codex, Cursor and opencode and touches nothing.
+`almanac setup mcp --agent <name> --apply` makes it (asks first, backs the file up as `<file>.bak.almanac-<time>`):
+
+| Agent | What it changes | Revert |
+|---|---|---|
+| claude | `claude mcp add --scope user almanac -- almanac mcp` (the config dir in `CLAUDE_CONFIG_DIR`) | `claude mcp remove --scope user almanac` |
+| codex | adds `[mcp_servers.almanac]` to `~/.codex/config.toml` | delete the table |
+| cursor | adds `mcpServers.almanac` to `~/.cursor/mcp.json` | delete the entry |
+| opencode | adds `almanac` to the `mcp` map in `~/.config/opencode/opencode.json` | delete the entry |
+
+`almanac mcp tools` lists every tool. Nothing needs to be running except `almanacd`.
+
+## What an agent can do
+
+Everything Almanac stores is readable, in 45 tools: the work history (`search_memory`, `get_entity`,
+`get_session_turns`, `list_commits`, `list_prs`, `list_features`, `project_context`, `get_day`, `activity_summary`), todos
+and time, meetings with transcripts, the Inbox, and the local stores of **Slack** (`search_slack`), **Gmail**
+(`search_mail`, `get_mail_thread`) and **Jira** (`list_jira_issues`), plus `almanac_status` to explain what is connected.
+Only what the person chose to follow is ever in those stores.
+
+An agent may change Almanac's own data (`add_todo`, `update_todo`, `set_todo_status`, `snooze_todo`, `start_timer`,
+`stop_timer`, `add_time`, `update_time_entry`, `delete_time_entry`) while **Almanac settings → Agents may change todos,
+timers and time entries** is on (`mcp.allow_writes`, default on). Starting and stopping a call recording
+(`start_recording`, `stop_recording`, `mark_moment`) needs `mcp.allow_recording` (default **off**).
+
+**An agent can never send.** `compose_mail` and `comment_on_jira` make a preview with the exact text; it waits in Trowel
+(Compose mail → Waiting to send, or the Inbox) until the person presses ↵. The same goes for Jira worklogs that follow from
+time an agent logs. There is no tool to confirm, discard, change a setting, sign in, purge or resolve an Inbox item, and the
+daemon refuses all of those on an agent connection (error code `forbidden`) even if a program skips the MCP and speaks the
+socket itself with `scope: "agent"`. A person at a terminal can still `almanac pending confirm <id>`.
+
+## What leaves the machine
+
+The MCP gives an agent text that Almanac stored (redacted when it was stored). Every string is redacted once more on the
+way out, and a result is capped at `mcp.max_result_bytes` (20 KB): a longer answer loses the tail of its biggest list or the
+end of its longest text and says `_truncated`. Clipboard history, window titles, screenshots, audio and secret files are not
+tools. What the agent then does with the text is up to the agent and its provider: point only agents you trust at it, and
+turn writes off (`almanac settings set mcp.allow_writes false`) for agents that shouldn't change anything.
+
+## Protocol notes
+
+stdio, newline-delimited JSON-RPC 2.0. Protocol versions 2025-06-18, 2025-03-26 and 2024-11-05. Capabilities: `tools` only
+(`resources/list` and `prompts/list` answer empty). Every tool has `annotations` (`readOnlyHint` is true for reads), an
+`inputSchema` with `additionalProperties: false`, and returns both `content` (JSON text) and `structuredContent`. Arguments
+are validated before the daemon is called; a refusal or an empty result is `isError: true` with the reason in words, not a
+protocol error. The client's name from `initialize` becomes the author (`agent:<name>`) of any preview it makes.

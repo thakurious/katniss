@@ -251,7 +251,7 @@ fn a_rate_limited_call_moves_to_the_fallback_or_waits_when_it_is_off() {
 
     // Fallback off: wait for the reset the refusal named (year 2100).
     client.cfg.fallback.enabled = false;
-    client.guard = almanac_llm::usage::Guard::default();
+    client.guard = Arc::new(almanac_llm::usage::Guard::default());
     std::fs::write(f.root.join("count"), "0").unwrap();
     let e = client
         .call(&conn, &call(Class::Synth, &schema, "x"), &stop, 100)
@@ -270,7 +270,9 @@ fn a_rate_limited_call_moves_to_the_fallback_or_waits_when_it_is_off() {
 
 #[test]
 fn a_failed_call_is_recorded_and_reported_with_claudes_message() {
-    let (f, client, conn) = fake("error");
+    // With no backup the failure is Claude's own message (with one, the backup answers: tests/agents.rs).
+    let (f, mut client, conn) = fake("error");
+    client.cfg.backup = "none".into();
     let schema = schema();
     std::fs::write(f.root.join("mode"), "error").unwrap();
     let e = client

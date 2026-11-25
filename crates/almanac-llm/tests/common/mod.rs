@@ -75,6 +75,33 @@ case "$mode" in
 esac
 "#;
 
+/// A fake `opencode`: records its arguments, working directory, private-database variable and stdin;
+/// answers per `$DIR/omode` (`ok`, `error`).
+pub const OPENCODE: &str = r#"#!/bin/bash
+DIR="$(dirname "$0")"
+echo "$@" > "$DIR/oargs"; pwd > "$DIR/ocwd"; echo "${OPENCODE_DB:-unset}" > "$DIR/oenv"
+cat > "$DIR/ostdin"
+case "$(cat "$DIR/omode")" in
+  ok)
+    echo '{"type":"step_start","part":{}}'
+    echo '{"type":"text","part":{"text":"{\"title\":\"from opencode\"}"}}'
+    echo '{"type":"step_finish","part":{"tokens":{"input":40,"output":6,"cache":{"read":60,"write":0}}}}';;
+  error) echo '{"type":"error","error":{"type":"unknown","message":"Agent not found"}}';;
+esac
+"#;
+
+pub fn install_opencode(f: &Fake, client: &mut Client, mode: &str) {
+    let bin = f.root.join("opencode");
+    std::fs::write(&bin, OPENCODE).unwrap();
+    std::process::Command::new("chmod")
+        .arg("755")
+        .arg(&bin)
+        .status()
+        .unwrap();
+    std::fs::write(f.root.join("omode"), mode).unwrap();
+    client.opencode_bin = bin.display().to_string();
+}
+
 pub fn fake(name: &str) -> (Fake, Client, Connection) {
     let root = temp(name);
     let paths = Paths::under(&root);

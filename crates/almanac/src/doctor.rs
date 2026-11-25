@@ -40,7 +40,7 @@ const MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
 
 pub fn run(paths: &Paths) -> Vec<Check> {
     let mut out = Vec::new();
-    let config = match Config::load(&paths.config_file()) {
+    let config = match almanac_core::settings::load(paths) {
         Ok(c) => {
             let tz = c.timezone();
             out.push(match tz {
@@ -62,6 +62,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
     out.push(idle(paths));
     out.push(database(&paths.db_file()));
     out.push(claude(&paths.expand(&config.llm.claude_config_dir)));
+    out.push(agents(paths, &config));
     out.push(utilization(paths, &config));
     out.push(litellm(paths, &config));
     out.push(collectors(paths));
@@ -351,6 +352,28 @@ fn utilization(paths: &Paths, config: &Config) -> Check {
         Status::Ok
     };
     check("utilization", status, detail)
+}
+
+/// Which agent is primary and which is the backup, and whether each is ready to be called (A12.1).
+fn agents(paths: &Paths, config: &Config) -> Check {
+    let client = almanac_llm::Client::new(&config.llm, paths);
+    let one = |kind: &str| match client.describe(almanac_llm::Agent::of(kind)) {
+        Ok(d) => (true, format!("{kind} ({d})")),
+        Err(e) => (false, format!("{kind}: {e}")),
+    };
+    let (ok1, primary) = one(&config.llm.primary);
+    let (ok2, backup) = if config.llm.backup == "none" {
+        (true, "no backup".to_string())
+    } else {
+        one(&config.llm.backup)
+    };
+    check(
+        "agents",
+        if ok1 && ok2 { Status::Ok } else { Status::Warn },
+        format!(
+            "primary {primary}; backup {backup} (change them with `almanac settings` or in Trowel)"
+        ),
+    )
 }
 
 fn litellm(paths: &Paths, config: &Config) -> Check {

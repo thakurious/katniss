@@ -19,7 +19,7 @@ fn now() -> i64 {
 }
 
 pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCode> {
-    let config = Config::load(&paths.config_file())?;
+    let config = almanac_core::settings::load(paths)?;
     let client = Client::new(&config.llm, paths);
     let t = now();
     let util = client.utilization(t);

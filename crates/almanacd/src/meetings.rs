@@ -50,7 +50,7 @@ pub struct MeetingHandler {
 
 impl MeetingHandler {
     pub fn new(d: Arc<Daemon>) -> Self {
-        let client = Client::new(&d.config.llm, &d.paths);
+        let client = Client::new(&d.llm(), &d.paths);
         Self { d, client }
     }
 }
@@ -987,11 +987,12 @@ impl Handler for MeetingHandler {
         if !m.is_some_and(|m| ["cleaning", "summarizing"].contains(&m.state.as_str())) {
             return Ok(Outcome::Done);
         }
-        if !d.config.llm.enabled {
+        if !d.llm().enabled {
             return Ok(Outcome::Again(t + 600));
         }
+        let client = self.client.with_cfg(&d.llm());
         let mut ask = |r: &Req<'_>| -> Result<Value, AskError> {
-            let reply = self.client.call(
+            let reply = client.call(
                 &conn,
                 &Call {
                     purpose: r.purpose,

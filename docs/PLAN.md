@@ -1332,42 +1332,47 @@ Built 2026-11-25 (branch `a6b-worklog`), after the human asked for daily work lo
 
 ## A8. MCP server and agent hooks
 
-### A8.1 `almanac mcp` (stdio)
+**Rebuilt 2026-11-25 (human): a full, provider- and model-agnostic MCP with everything Almanac has access to; see `docs/MCP.md`.**
+The first draft below this note (7 tools) is superseded.
 
-Tools (read-mostly; JSON Schemas with `additionalProperties:false`):
+### A8.1 `almanac mcp` (stdio), as built
+- `almanac mcp` serves MCP over stdio for any client. It holds no data: each tool asks `almanacd` through a connection whose `hello`
+  says `scope: "agent"`. The daemon (`almanacd/src/agent.rs`) allow-lists ops per class (read; write when `mcp.allow_writes`;
+  record when `mcp.allow_recording`), refuses everything else with `forbidden` (confirming or discarding a pending action,
+  settings, sign-ins, purging, resolving Inbox items, jobs, Ask), and stamps `created_by = agent:<client name>`.
+- 45 tools (`almanac mcp tools`): work history (search, entities, session turns, commits, PRs, features, project context, days,
+  activity), todos, time, meetings and transcripts, Inbox, Slack/Gmail/Jira local stores, pending actions (read only), status;
+  writes to Almanac's own data; `compose_mail` and `comment_on_jira` make previews only (A12). New daemon read ops:
+  `features_list`, `day_get`, `project_context`, `activity`, `slack_followed|search|thread`, `mail_search|thread`,
+  `jira_issues|issue`, `session_turns`, `commits_list`, `prs_list`; `search` also takes day words for `since`/`until`.
+- Output: every string redacted again, capped at `mcp.max_result_bytes` (default 20 KB) by dropping list tails or cutting text,
+  with `_truncated`. Tools carry MCP `annotations`; arguments are validated against strict schemas first.
+- Settings (Almanac settings → Agents): `mcp.allow_writes` (default on), `mcp.allow_recording` (default off).
+- Not built: an `ask` tool (it would spend the person's model subscription on a question the calling agent can answer itself
+  from `search_memory`), an HTTP transport (stdio is local-only and needs no listener), live Slack/Gmail/Jira calls (tools read
+  Almanac's stores), resources and prompts.
 
-| Tool | Input | Output |
-|---|---|---|
-| `search_memory` | `{query, project?, since?, until?, types?, limit≤20}` | hits with entity ids, titles, dates, snippets |
-| `get_entity` | `{type, id}` | full summary JSON + note path |
-| `list_features` | `{project, status?}` | features |
-| `get_day` | `{date}` | that day's Daybook data |
-| `list_todos` | `{status?, project?}` | todos |
-| `add_todo` | `{text, due?, project?}` | id (only write tool; disable with `mcp.allow_writes=false`) |
-| `current_project_context` | `{cwd}` | project, active features, recent decisions, open todos — designed for agents starting a session |
+### A8.2 Registration (`almanac setup mcp`, asks first), as built
+Shows the change for Claude Code, Codex, Cursor and opencode; `--agent X --apply` makes it after asking, with a
+`.bak.almanac-<ts>` backup. Nothing is registered by default (D24 amendment 2: nothing is attached to opencode unasked).
 
-Results are redacted (they already are in the DB) and capped at 20 KB each.
-
-### A8.2 Registration (`almanac setup mcp`, asks first)
-
-Writes the server entry into: each Claude Code config dir's MCP config (`claude mcp add --scope user`
-with that `CLAUDE_CONFIG_DIR`), opencode config, Codex config (`~/.codex/config.toml` `[mcp_servers.almanac]`),
-`~/.cursor/mcp.json`. Backs up each file first (`.bak.almanac-<ts>`), prints a revert command.
-
-### A8.3 Agent inbox via hooks
+### A8.3 Agent inbox via hooks (not built)
+Claude Code `Notification`/`Stop` hooks, the Island "needs you" activity with Focus, and the Codex/opencode equivalents are
+unchanged below and still to do; they are hooks, not MCP, and edit the agents' settings.
 
 - Claude Code `Notification` and `Stop` hooks (user settings, both config dirs; asks first) run
   `almanac ingest agent_notify --tool claude --cwd "$PWD"` with the hook JSON on stdin.
 - Almanac posts an Island activity: "Claude needs you · digup-linux" with **Focus** (finds the window
   by PID ancestry or title via `hyprctl clients -j` and `hyprctl dispatch focuswindow pid:<pid>`) and
   **Dismiss**. `Stop` events with an error status become Inbox rows.
-- Same for Codex (`notify` config hook) and opencode (plugin event hook) if they support it (verify in
-  A0.4).
+- Same for Codex (`notify` config hook) and opencode (plugin event hook) if they support it (verify in A0.4).
 
 ### A8 acceptance
-
-From Claude Code in a test repo: "what did I decide about X last week" uses `search_memory` and cites
-dates; the Notification hook raises the Island within 1 s; Focus focuses the right window.
+Shown by the end-to-end test `any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs_the_person`
+(a real `almanacd`, a real `almanac mcp` process speaking JSON-RPC, seeded Slack, mail and Jira): a search finds a session,
+the day, Slack, mail (redacted) and Jira are read, a todo is added and finished, a mail preview waits and nothing is sent,
+recording is refused, every sending, confirming and settings op is `forbidden` on an agent socket, and switching writes off
+refuses writes and keeps reads. Not shown: a real Claude Code session using it (needs a model call and the person's yes).
 
 ---
 
@@ -1511,6 +1516,19 @@ Each integration is optional and off until set up. Nothing is read by default; o
 - **Acceptance:** change primary and backup in Trowel, and the next job goes to the new primary (shown in `llm_usage.provider`);
   a bad value is refused; with the primary failing, the backup answers; with both failing, jobs wait and the Inbox says why.
 
+**Built 2026-11-25 (branch `a12-settings`), what differs from the text above:** (1) `llm.primary` (`claude-code` | `opencode`) and `llm.backup`
+(`opencode` | `claude-code` | `none`) are new keys; the opencode agent's provider and model are the existing `llm.fallback.opencode_provider` /
+`llm.fallback.model` (no key was renamed, so `config.toml` stays valid; `fallback.enabled = false` also makes opencode unusable). Defaults are
+Claude primary and opencode backup (D24 amendment 2). (2) A failing primary now hands the call to the backup; before, only a rate limit or high
+usage did. The Claude usage guard applies whenever Claude is the one asked, as primary or as backup. (3) opencode is called directly when its
+provider has `baseURL` and `apiKey` (as before), otherwise through `opencode run --standalone --format json` with a private `OPENCODE_DB` in
+`llm-runs/` (API-NOTES §4); never through opencode's background service. `llm_usage.provider` is `claude`, `litellm` (opencode through its
+endpoint, the old name kept so history lines up) or `opencode` (through `opencode run`). (4) Settings keys are an allow-list in
+`almanac-core/src/settings.rs`; the daemon applies the `[llm]` section live (`Daemon::llm()`), the others are marked "after a restart". Setting
+the primary to the backup's agent swaps the two in Trowel. (5) The Settings view has the chips Agents, Meetings and time, Usage; *Integrations*
+joins with A12.2. (6) The Test button is `agent_test`, one real call to that agent only, recorded as `settings-test`; `almanac settings
+list|set|reset|test` does the same from the shell; `almanac doctor` has an `agents` line.
+
 ### A12.2 Jira (first; the credentials exist)
 - **Client:** Jira Cloud REST v3 over HTTPS, using `~/.config/jira-mcp/credentials.json` (host, email, API token, read at call time and
   not copied). `daily_worklog_limit_hours` is honoured for write-back. No MCP, no agent.
@@ -1614,6 +1632,33 @@ configs are untouched: Almanac will start its own instance with `SLACK_MCP_READO
 - **Out (confirm first):** archive or label a mail when its todo is done. Off until `gmail.modify` is granted.
 - **Acceptance:** with a fake Gmail API and token endpoint, a mail with a request becomes one suggested todo (twice: one); only the selected
   labels are fetched; a revoked token is an Inbox warning.
+
+**Built 2026-11-25 (branch `a12-settings`), A12.2 to A12.4 and what differs from the text above** (human's additions: system notifications on
+important mail, the Daybook keeping only the day's important mail and threads, composing mail from Trowel and, later, by any agent through A8):
+(1) New crate `almanac-connect` (Jira REST, MCP stdio client, Slack, Google sign-in, Gmail, triage, digests; tests use a fake HTTP server and a fake
+`slack-mcp`, never a real service or model). Schema 13 (`013_integrations.sql`): `selections`, `sync_marks`, `pending_actions`, `jira_issues`,
+`slack_messages`, `gmail_messages`, `digests`. (2) **Every write is a pending action** (`almanac_core::integrations`): the exact text, who made it
+(`trowel`, `almanac`, `cli` or `agent:<name>`), claimed once by `confirm` (which returns a `Confirmed` value that the Jira and Gmail write methods
+require, so the compiler stops any other path) and mirrored into the Inbox with Send and Discard. An agent can create one and nothing else; the CLI's
+`pending confirm` needs a terminal and a typed yes. (3) **Jira:** issues of the JQL become todos by rule (`source=jira`, alias, due, estimate); an issue
+that leaves the queue proposes closing its todo; my Jira worklogs become `time_entries.source='jira'` (the same worklog is never two rows, whoever wrote it
+first); finished entries become one worklog preview per day, trimmed to `daily_worklog_limit_hours`; a done todo proposes the move to Done (Jira's own
+transition); comments through `almanac jira comment`. Write-back is off until `jira.write_back`. (4) **Slack:** Almanac starts its own `slack-mcp`
+with `SLACK_MCP_READONLY=1` and a client-side allow-list of read tools; only followed channels and people (a person = the DM) are read, by timestamp,
+threads included, mark taken from the channel's own messages; a message that mentions me or is a DM goes to the model in batches of 20 and a specific
+request becomes a suggested todo with its permalink. Slack write-back (a reply) is **not built**: the allow-list makes it impossible for now. (5) **Gmail:**
+`gmail.readonly` sign-in (PKCE, keyring), only followed labels read; mail from lists, promotions, notifications and automated senders is recognised from its
+headers and Gmail's categories with no model and keeps no body; the rest is judged important / fyi / ignore in batches of 20; a request becomes a suggested
+todo; **important mail gets a `notify-send` notification** (only mail from the last 2 hours; older is marked announced silently); sent mail is Daybook
+evidence by subject and recipient only. (6) **Daybook:** `## Slack` (per followed conversation: counts from the database and, from one batched call per
+day, the decisions, asks, answers and links with permalinks) and `## Email` (one line per important thread, plus what was sent) after `## Meetings`; the
+digests run just before the evening draft (after 18:00) and for the last 7 days, cost nothing when the rows are unchanged, and the sections change the
+day's evidence hash so late mail amends only its day. Known limit: they appear on days that already have work evidence (sessions, commits, PRs).
+(7) **Compose:** `gmail.compose` (a Settings switch, plus a second Google permission asked for by `almanac gmail connect --compose`) lets Trowel's
+**Compose mail** view (write, or answer a recent mail) and `almanac mail compose` (for any agent) make a preview; sending is ↵ on the preview, threaded
+under the original for a reply, or only saved as a Gmail draft. The same op is what A8's MCP tool will call. (8) Settings: chips Integrations (cards
+with on/off, last read, problems; the switches), Follow (pick Slack conversations and Gmail labels), and the `integrations_status`, `integration_*`,
+`pending_*`, `mail_*`, `gmail_connect` ops. `almanac integrations|pending|mail|gmail|jira …` is the CLI.
 
 ### A12.5 Todos and Inbox changes
 The Todos view gets a source chip (Mine · Jira · Slack · Gmail) and a sync accessory (synced · waiting to send · conflict). The Inbox
