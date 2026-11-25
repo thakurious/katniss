@@ -25,7 +25,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::paths::{ensure_private_dir, Paths};
 use almanac_core::{db, jobs};
@@ -66,7 +65,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     // Before anything is served: a SIGTERM arriving during start-up must still shut down cleanly.
     let signals = ShutdownSignals::install();
     let paths = Paths::from_env();
-    let config = match Config::load(&paths.config_file()) {
+    let config = match almanac_core::settings::load(&paths) {
         Ok(c) => c,
         Err(e) => return fail(EX_CONFIG, format!("config error, not starting: {e}")),
     };

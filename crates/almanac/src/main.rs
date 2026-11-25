@@ -278,7 +278,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             cmd: ConfigCmd::Check,
         } => {
             let file = paths.config_file();
-            let c = Config::load(&file)?;
+            let c = almanac_core::settings::load(paths)?;
             let tz = c.timezone().map_err(anyhow::Error::msg)?;
             let v = json!({"ok": true, "path": file, "exists": file.exists(), "timezone": tz.name(), "config": c});
             print(cli.json, &v, || {

@@ -2431,7 +2431,7 @@ pub fn todo_reminder(due_today: usize) -> Option<Value> {
 /// Connects to Trowel, registers, and serves events until Trowel goes away.
 pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let socket = paths.socket();
-    let config = almanac_core::config::Config::load(&paths.config_file())?;
+    let config = almanac_core::settings::load(paths)?;
     let vault = paths.expand(&config.vault.path).display().to_string();
     let path = almanac_trowel::socket_path();
     let mut link = Link::connect(&path, Duration::from_secs(5)).map_err(|e| {

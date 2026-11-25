@@ -153,6 +153,12 @@ pub struct Llm {
     /// Master switch for A3's background LLM work (session summaries). Off until the human has seen the
     /// call count and said yes (CLAUDE.md): turning it on starts spending the subscription.
     pub enabled: bool,
+    /// The agent that answers first: `claude-code` (`claude -p`, the subscription) or `opencode` (a provider/model
+    /// from opencode's config, see `fallback`). D24 amendment 2: Claude is the primary.
+    pub primary: String,
+    /// The agent that answers when the primary fails, is rate limited or is above the usage thresholds: `opencode`,
+    /// `claude-code` or `none`. `fallback.enabled = false` also turns it off.
+    pub backup: String,
     /// Which subscription account `claude -p` runs as (D17).
     pub claude_config_dir: String,
     /// Bulk jobs wait above this utilization (§1.7).
@@ -167,6 +173,8 @@ impl Default for Llm {
     fn default() -> Self {
         Self {
             enabled: false,
+            primary: "claude-code".into(),
+            backup: "opencode".into(),
             claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal".into(),
             bulk_max_utilization: 0.60,
             fallback_at_utilization: 0.90,
@@ -404,10 +412,33 @@ impl Config {
                 ),
             ));
         }
+        one_of(
+            "llm.primary",
+            &self.llm.primary,
+            &["claude-code", "opencode"],
+            origin,
+        )?;
+        one_of(
+            "llm.backup",
+            &self.llm.backup,
+            &["claude-code", "opencode", "none"],
+            origin,
+        )?;
+        if self.llm.backup == self.llm.primary {
+            return Err(bad(
+                "llm.backup",
+                format!(
+                    "is the same agent as llm.primary ({}); pick the other one or \"none\"",
+                    self.llm.primary
+                ),
+            ));
+        }
         if self.llm.models.bulk.trim().is_empty() || self.llm.models.synth.trim().is_empty() {
             return Err(bad("llm.models", "model names can't be empty".into()));
         }
-        if self.llm.fallback.enabled && self.llm.fallback.model.trim().is_empty() {
+        let uses_opencode = self.llm.primary == "opencode"
+            || (self.llm.backup == "opencode" && self.llm.fallback.enabled);
+        if uses_opencode && self.llm.fallback.model.trim().is_empty() {
             return Err(bad(
                 "llm.fallback.model",
                 "is empty while the fallback is enabled".into(),

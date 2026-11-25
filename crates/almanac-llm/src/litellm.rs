@@ -51,6 +51,14 @@ pub fn resolve(opencode_json: &Path, provider: &str, paths: &Paths) -> Result<En
     Ok(Endpoint::new(base, &resolve_secret(key, paths)?))
 }
 
+/// Whether opencode's config names this provider at all (it may have no endpoint of its own).
+pub fn provider_exists(opencode_json: &Path, provider: &str) -> bool {
+    std::fs::read_to_string(opencode_json)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|c| c["provider"][provider].is_object())
+}
+
 /// `{file:~/x}` → the file's trimmed contents, `{env:NAME}` → the variable, anything else literally.
 fn resolve_secret(raw: &str, paths: &Paths) -> Result<String, String> {
     let inner = raw.strip_prefix('{').and_then(|r| r.strip_suffix('}'));

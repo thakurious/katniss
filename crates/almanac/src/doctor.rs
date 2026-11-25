@@ -40,7 +40,7 @@ const MIN_FREE: u64 = 2 * 1024 * 1024 * 1024;
 
 pub fn run(paths: &Paths) -> Vec<Check> {
     let mut out = Vec::new();
-    let config = match Config::load(&paths.config_file()) {
+    let config = match almanac_core::settings::load(paths) {
         Ok(c) => {
             let tz = c.timezone();
             out.push(match tz {

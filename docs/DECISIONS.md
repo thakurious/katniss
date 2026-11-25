@@ -182,6 +182,15 @@ Slack MCP on this machine usable by any agent. Both are in A12.3b. Claude's own 
 sign-in); the transport question of D24 point 3 stays open until the start of A12.3 because tracking needs more than the existing
 `slack-mcp` offers (since-timestamp reads, threads).
 
+## D24 amendment 2 (human, 2026-11-25): primary is Claude; no MCP is attached to opencode; Almanac's MCP is the agent-agnostic one
+(1) The human's own `slack-mcp` is a **reference** for building Almanac's agent-agnostic MCP (A8, with Slack tools that read Almanac's
+local store), usable from any model. **Nothing is attached to opencode** (or to any agent's config) by Almanac: `opencode.json` is not
+edited, and `SLACK_MCP_READONLY=1` was not added there. (2) The primary agent is **Claude Code**; opencode (provider/model such as
+`acme-litellm/grok-4.7`) is the **backup**, and both can be changed in Settings later. (3) opencode is called directly for an
+OpenAI-compatible provider, otherwise as `opencode run --standalone` with a private database (`docs/API-NOTES.md` §4); never through
+opencode's background service, which would write Almanac's calls into the human's own opencode sessions. (4) A failing primary hands the
+call to the backup (PLAN A12.1); before this phase only a rate limit or high usage did.
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
