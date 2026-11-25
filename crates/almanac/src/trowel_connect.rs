@@ -240,14 +240,14 @@ pub fn mail_row(m: &Value, now: i64) -> Value {
     row
 }
 
-/// The composer as a form. `reply` is the mail being answered (None for a new mail).
+/// The composer as a form. `reply` is the mail being answered (None for a new mail): its id is never a field, it is
+/// the form's row (`mc|r|<id>`) and is read back from there on submit.
 pub fn compose_form(reply: Option<&Value>, people: &[Value]) -> Value {
-    let hint = people
+    let recent: Vec<&str> = people
         .iter()
-        .take(6)
         .filter_map(|p| p["address"].as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+        .take(3)
+        .collect();
     let subject = reply.map_or(String::new(), |m| {
         let s = str_of(m, "subject");
         if s.to_lowercase().starts_with("re:") {
@@ -256,15 +256,27 @@ pub fn compose_form(reply: Option<&Value>, people: &[Value]) -> Value {
             format!("Re: {s}")
         }
     });
-    json!({"type": "form", "title": if reply.is_some() { "Reply" } else { "New mail" }, "fields": [
-        {"id": "to", "label": if hint.is_empty() { "To".to_string() } else { format!("To (people you've mailed: {hint})") },
-         "kind": "text", "required": true, "value": reply.map_or("", |m| str_of(m, "from"))},
-        {"id": "cc", "label": "Cc", "kind": "text", "value": ""},
+    let title = reply.map_or("New mail".to_string(), |m| {
+        let who = if str_of(m, "from_name").is_empty() {
+            str_of(m, "from")
+        } else {
+            str_of(m, "from_name")
+        };
+        format!("Reply to {who}")
+    });
+    let mut to = json!({"id": "to", "label": "To", "kind": "text", "required": true,
+                        "value": reply.map_or("", |m| str_of(m, "from"))});
+    if !recent.is_empty() {
+        to["help"] = json!(format!("Recent: {}", recent.join(", ")));
+    }
+    json!({"type": "form", "title": title,
+           "description": "Nothing is sent until you press \u{21b5} on the preview.", "fields": [
+        to,
+        {"id": "cc", "label": "Cc", "kind": "text", "value": "", "optional": true},
         {"id": "subject", "label": "Subject", "kind": "text", "required": true, "value": subject},
         {"id": "body", "label": "Message", "kind": "multiline", "required": true, "value": ""},
-        {"id": "mode", "label": "When you press ↵ on the preview", "kind": "choice", "value": "send",
-         "options": [{"id": "send", "label": "send it"}, {"id": "draft", "label": "only save it as a draft in Gmail"}]},
-        {"id": "reply_to", "label": "In reply to (mail id)", "kind": "text", "value": reply.map_or("", |m| str_of(m, "id"))}
+        {"id": "mode", "label": "When you press \u{21b5} on the preview", "kind": "choice", "value": "send",
+         "options": [{"id": "send", "label": "Send it"}, {"id": "draft", "label": "Save as a draft"}]}
     ], "submit": {"id": "compose-preview", "label": "Show the preview", "keys": "ctrl+enter"}})
 }
 
@@ -369,10 +381,31 @@ mod tests {
         let fields = f["fields"].as_array().unwrap();
         let v = |id: &str| fields.iter().find(|x| x["id"] == id).unwrap()["value"].clone();
         assert_eq!(
-            (v("to"), v("subject"), v("reply_to")),
-            (json!("p@acme.com"), json!("Re: Contract"), json!("g1"))
+            (v("to"), v("subject")),
+            (json!("p@acme.com"), json!("Re: Contract"))
         );
-        assert!(fields[0]["label"].as_str().unwrap().contains("r@c.io"));
+        // The mail id is the form's row, never a field to see or edit.
+        assert!(!fields.iter().any(|x| x["id"] == "reply_to"));
+        assert!(!f.to_string().contains("g1"), "{f}");
+        assert_eq!(f["title"], "Reply to Pia");
+        assert_eq!(
+            f["description"],
+            "Nothing is sent until you press \u{21b5} on the preview."
+        );
+        assert_eq!(fields[0]["label"], "To");
+        let people: Vec<Value> = ["a@x.io", "b@x.io", "c@x.io", "d@x.io"]
+            .iter()
+            .map(|a| json!({"address": a}))
+            .collect();
+        let many = compose_form(None, &people);
+        assert_eq!(many["fields"][0]["help"], "Recent: a@x.io, b@x.io, c@x.io");
+        let mode = &many["fields"][4];
+        assert_eq!(mode["label"], "When you press \u{21b5} on the preview");
+        assert_eq!(
+            mode["options"],
+            json!([{"id": "send", "label": "Send it"}, {"id": "draft", "label": "Save as a draft"}])
+        );
+        assert_eq!(many["title"], "New mail");
         assert_eq!(f["submit"]["id"], "compose-preview");
         let new = compose_form(None, &[]);
         assert_eq!(new["fields"][0]["value"], "");

@@ -72,7 +72,12 @@ pub fn log_form(todo_text: &str, today: &str, stop: bool) -> Value {
     }
     fields.push(json!({"id": "note", "label": if stop { "What did you do? (optional)" } else { "What did you do?" },
                        "kind": "multiline", "value": ""}));
-    json!({"type": "form", "title": todo_text, "fields": fields,
+    let description = if stop {
+        "Stopping logs the time to today; a note is optional."
+    } else {
+        "The time goes on the day you pick."
+    };
+    json!({"type": "form", "title": todo_text, "description": description, "fields": fields,
            "submit": {"id": if stop { "stop-save" } else { "log-save" },
                       "label": if stop { "Stop and save" } else { "Log time" }, "keys": "ctrl+enter"}})
 }
@@ -89,7 +94,8 @@ pub fn entry_form(e: &Value) -> Value {
             (h, m) => format!("{h}h {m}m"),
         }
     };
-    json!({"type": "form", "title": e["todo_text"].as_str().unwrap_or(""), "fields": [
+    json!({"type": "form", "title": e["todo_text"].as_str().unwrap_or(""),
+           "description": "Changes this entry of the work log.", "fields": [
         {"id": "duration", "label": "How long (1h 30m, 45m)", "kind": "text", "required": true, "value": typed},
         {"id": "day", "label": "Day", "kind": "date", "value": e["day"].as_str().unwrap_or("")},
         {"id": "note", "label": "What did you do?", "kind": "multiline", "value": e["note"].as_str().unwrap_or("")}

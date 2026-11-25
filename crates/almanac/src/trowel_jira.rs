@@ -208,7 +208,8 @@ pub fn edit_form(issue: &Value, opts: &Value) -> Value {
         i["priority"].as_str().unwrap_or(""),
     );
     priority["options"] = options(&priorities);
-    json!({"type": "form", "title": format!("{key} in Jira"), "fields": [
+    json!({"type": "form", "title": format!("{key} in Jira"),
+       "description": "Nothing goes to Jira yet: you see exactly what will change and press \u{21b5} on it.", "fields": [
         field("summary", "Summary", "text", str_of(i, "summary")),
         status,
         priority,
@@ -293,7 +294,9 @@ pub fn move_form(issue: &Value, opts: &Value) -> Value {
     );
     f["options"] = options(&names);
     f["required"] = json!(true);
-    json!({"type": "form", "title": format!("Move {}", str_of(i, "key")), "fields": [f],
+    json!({"type": "form", "title": format!("Move {}", str_of(i, "key")),
+           "description": "These are the statuses Jira allows from where it is now. Nothing moves until you press \u{21b5} on the change.",
+           "fields": [f],
            "submit": {"id": "jira-move-save", "label": "Prepare the move", "keys": "ctrl+enter"},
            "note": "These are the statuses Jira allows from where it is now."})
 }
@@ -301,7 +304,8 @@ pub fn move_form(issue: &Value, opts: &Value) -> Value {
 pub fn comment_form(key: &str) -> Value {
     let mut f = field("text", "Comment", "multiline", "");
     f["required"] = json!(true);
-    json!({"type": "form", "title": format!("Comment on {key}"), "fields": [f],
+    json!({"type": "form", "title": format!("Comment on {key}"),
+           "description": "Nothing goes to Jira until you press \u{21b5} on the preview.", "fields": [f],
            "submit": {"id": "jira-comment-save", "label": "Prepare the comment", "keys": "ctrl+enter"}})
 }
 

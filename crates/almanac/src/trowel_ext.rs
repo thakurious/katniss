@@ -3641,6 +3641,13 @@ mod tests {
         ));
         sent.push(("mail form", c::compose_form(None, &[])));
         sent.push((
+            "reply form",
+            c::compose_form(
+                Some(&json!({"id": "g1", "from": "a@b.c", "from_name": "Jazer", "subject": "s"})),
+                &[json!({"address": "a@b.c"})],
+            ),
+        ));
+        sent.push((
             "waiting",
             c::pending_row(&json!({"action": 1, "integration": "jira", "title": "t"})),
         ));
@@ -3710,6 +3717,14 @@ mod tests {
                 "description": "Steps:\n  one\n\u{a0}\n    two", "parent": {"key": "AD-1", "summary": "Uploads"}},
                 "waiting_to_send": [{"title": "AD-2335: status → Done"}]});
             sent.push(("todo preview", td::todo_preview(&t, today, Some(&full))));
+            let mut synced = t.clone();
+            synced["source_kind"] = json!("jira");
+            synced["source_label"] = json!("Jira · In Progress");
+            sent.push((
+                "todo preview",
+                td::todo_preview(&synced, today, Some(&full)),
+            ));
+            sent.push(("todo preview", td::todo_preview(&plain, today, None)));
             let mt_ = json!({"id": "m", "title": "Sync", "state": "done", "day": day, "started_at": 1_795_600_000,
                 "minutes": 8, "attendees": ["Jazer"], "reviewed": true, "todos": 2, "pending_tasks": 1});
             sent.push(("meetings", mt::meeting_row(&mt_, today)));
@@ -3921,6 +3936,78 @@ mod tests {
             }
         }
         assert!(todo_rows >= 15, "{todo_rows}");
+    }
+
+    #[test]
+    fn every_form_has_a_title_and_a_line_saying_what_happens() {
+        let sent = everything_sent();
+        let mut n = 0;
+        for (what, f) in &sent {
+            if f["type"] != "form" {
+                continue;
+            }
+            n += 1;
+            for k in ["title", "description"] {
+                assert!(
+                    f[k].as_str().is_some_and(|t| !t.trim().is_empty()),
+                    "{what}: no {k}: {f}"
+                );
+            }
+            for field in f["fields"].as_array().unwrap() {
+                assert_ne!(field["id"], "reply_to", "{what}: a raw mail id field");
+                let label = field["label"].as_str().unwrap_or("");
+                assert!(
+                    label.chars().count() <= 60,
+                    "{what}: a label that lists things: {label}"
+                );
+            }
+        }
+        assert!(n >= 12, "{n}");
+    }
+
+    #[test]
+    fn a_preview_says_each_thing_once() {
+        let sent = everything_sent();
+        let mut n = 0;
+        for (what, p) in &sent {
+            if p["type"] != "markdown" {
+                continue;
+            }
+            let tags: Vec<&str> = p["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t["text"].as_str())
+                .collect();
+            let subtitle: Vec<&str> = p["subtitle"]
+                .as_str()
+                .map(|s| s.split(" · ").collect())
+                .unwrap_or_default();
+            let values: Vec<String> = p["properties"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["value"].as_str().map(str::to_string))
+                .collect();
+            n += usize::from(!tags.is_empty() || !subtitle.is_empty());
+            for t in &tags {
+                assert!(
+                    !subtitle.contains(t),
+                    "{what}: {t:?} is a tag and in the subtitle: {p}"
+                );
+                assert!(
+                    !values.iter().any(|v| v == t),
+                    "{what}: {t:?} is a tag and a property: {p}"
+                );
+            }
+            for s in &subtitle {
+                assert!(
+                    !values.iter().any(|v| v == s),
+                    "{what}: {s:?} is in the subtitle and a property: {p}"
+                );
+            }
+        }
+        assert!(n >= 8, "{n}");
     }
 
     #[test]

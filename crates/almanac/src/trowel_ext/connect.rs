@@ -370,7 +370,7 @@ impl Ext {
                 match self.dcall(
                     "mail_compose",
                     json!({"to": get("to"), "cc": get("cc"), "subject": get("subject"), "body": body,
-                           "reply_to": get("reply_to"), "mode": get("mode")}),
+                           "reply_to": row_id.strip_prefix("mc|r|").unwrap_or(""), "mode": get("mode")}),
                 ) {
                     Ok(_) => {
                         self.toast("Here is exactly what will go out: ↵ sends it");
@@ -594,6 +594,7 @@ impl Ext {
                     };
                     if kept.is_none() {
                         form["note"] = json!("Asking Jira which statuses it allows from here…");
+                        form["description"] = form["note"].clone();
                     }
                     form
                 }

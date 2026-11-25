@@ -375,7 +375,13 @@ pub fn form(list: &Value, key: &str) -> Value {
         }
         _ => field["kind"] = json!("text"),
     }
-    json!({"type": "form", "title": title_of(item), "fields": [field],
+    let help = plain_help(str_of(item, "help"));
+    let description = if help.trim().is_empty() {
+        "Saved to settings.toml when you press ↵; config.toml is never edited.".to_string()
+    } else {
+        help
+    };
+    json!({"type": "form", "title": title_of(item), "description": description, "fields": [field],
            "submit": {"id": "set-save", "label": "Save", "keys": "ctrl+enter"}})
 }
 

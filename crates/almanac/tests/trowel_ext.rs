@@ -1374,7 +1374,7 @@ fn integrations_cards_a_jira_todo_and_a_mail_preview_that_waits_for_enter() {
     assert_eq!(form["preview"]["type"], "form");
     assert_eq!(form["preview"]["submit"]["id"], "compose-preview");
     trowel.push_event(json!({"event": "ext_action", "row_id": "mc|new", "action_id": "compose-preview", "view_session": 31,
-        "form": {"to": "pia@acme.com", "cc": "", "subject": "Contract", "body": "Hi Pia,\nSigned copy tomorrow.", "mode": "send", "reply_to": ""}}));
+        "form": {"to": "pia@acme.com", "cc": "", "subject": "Contract", "body": "Hi Pia,\nSigned copy tomorrow.", "mode": "send"}}));
     toast_with(&trowel, "exactly what will go out");
     let (id, state): (i64, String) = wait_for("the pending action", 10, || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
