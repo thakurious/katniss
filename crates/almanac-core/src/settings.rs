@@ -327,7 +327,7 @@ pub const KEYS: &[Key] = &[
         "meetings.keep_audio_days",
         "meetings",
         "Keep audio for (days)",
-        "Audio older than this is deleted only if meetings.delete_old_audio is on.",
+        "Audio older than this is deleted only if `meetings.delete_old_audio` is on in config.toml.",
         Ty::Int,
         Applies::Restart,
     ),
