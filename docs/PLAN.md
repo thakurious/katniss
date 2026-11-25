@@ -59,11 +59,12 @@ Two repos, one direction of dependency:
 | 9 | Trowel | 13 redesign | New look (Almanac views inherit it) |
 | 10 | Almanac | A6 meetings | Bar button, capture, transcription, notes |
 | 11 | Almanac | A7 todos | Todos view, reminders, Obsidian read-back |
-| 12 | Almanac | A8 MCP + agent hooks | Memory inside every agent; agent inbox |
+| 12 | Almanac | **A12 Connectors + Settings (D24), moved before A8** | Jira, Slack, Gmail without an agent in the loop; a Settings page for agents and integrations |
+| 12b | Almanac | A8 MCP + agent hooks | Memory inside every agent; agent inbox (now after A12) |
 | 13 | Almanac | A9 proactive | Morning brief, pre-meeting brief, meeting auto-detect, time tracking, failed-command help |
 | 14 | Almanac | A10 voice | Push-to-talk commands |
 | 15 | Almanac | A11 hardening | 7-day soak, packaging |
-| 16 | Almanac | A12 connectors (D19) | Jira, Slack, Gmail: tasks in, managed and written back from Trowel |
+| 16 | Almanac | (A12 connectors moved to row 12, D24) | |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/digup-linux/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -1470,30 +1471,101 @@ The Jira and Slack evidence sources that used to be here moved to A12 (D19).
 
 ---
 
-## A12. Connectors (D19)
+## A12. Connectors and Settings (D19, D24)
 
-Goal: Jira, Slack and Gmail keep the Todos list (A7) current, and the human manages everything from Trowel.
-Built after A7 and A8; Jira first, then Slack, then Gmail. Each connector is optional and off until set up.
+**Order (human, 2026-11-25): built next, before A8.** Goal: Jira, Slack and Gmail keep the Todos list (A7) and the work log (A7b)
+current, **without a coding agent in the loop**, and one Settings page in Trowel manages the agents and the integrations.
+Each integration is optional and off until set up. Nothing is read by default; only what the human selects.
 
-- **Selection:** the human picks what is read: Jira projects/JQL, Slack channels (DMs off by default), Gmail
-  labels. Nothing is read by default. Credentials: Jira from `~/.config/jira-mcp/credentials.json`; Slack
-  user-scoped OAuth with PKCE (never Slack Desktop cookies); Gmail Google OAuth with the narrowest scope that
-  works (read first; send/modify only when write-back is turned on). Tokens are read at call time, never printed.
-- **In:** each source yields task candidates (assigned to me, mentions with a request, mail that asks me
-  something, issues moved into my queue). Haiku classifies; a clear assignment (confidence ≥ 0.8) becomes a todo
-  with `source = jira|slack|gmail` and a link to the item; the rest become Inbox candidates. Dedupe is A7.1's.
-  Jira keys also link to features (A3.4); Jira worklogs/comments and Slack messages I sent are Daybook evidence
-  (rules from `maestro/docs/DAYBOOK_FEATURE_PLAN.md` §2).
-- **Out (write-back):** closing a todo can transition the Jira issue, post a Slack reply, archive or label a
-  mail, only as a proposed action shown in Trowel (preview of exactly what will be sent). Nothing is sent
-  without ↵ on that preview; undo window where the service allows it. Off per connector until enabled.
-- **Trowel:** the Todos view gets a source chip and a "waiting on sync / synced / conflict" accessory; the Inbox
-  carries candidates and pending write-backs.
-- **Privacy:** redaction before every LLM call and index write; mail bodies are indexed only for selected
-  labels; a connector can be purged (todos kept, source text removed) with one command.
-- **Acceptance (to be sharpened when A12 starts):** with fake servers for each service in tests, a new assigned
-  issue/Slack request/mail becomes a todo once (idempotent); ticking it in Trowel produces a pending write-back
-  that sends nothing until confirmed; a revoked token produces an Inbox warning, not a crash.
+### A12.0 Principles
+- **Agent independent has two meanings here, both required.** (1) Each integration talks to its service itself (Jira REST, Gmail REST,
+  Slack through one transport below). No Claude, Codex or opencode session fetches anything, so a closed agent, an exhausted
+  subscription or a different primary agent never stops data coming in. (2) The language model is only used to *understand* text
+  (is this Slack message a request to me?) and is whichever agent Settings names as primary, with the backup behind it.
+- **Syncing is deterministic; understanding is optional and queued.** A Jira issue assigned to me becomes a todo by rule, with no model.
+  A Slack message or a mail needs the model to say whether it asks something of me; if no agent can answer now the candidates wait
+  in the queue (they are not lost, not guessed).
+- **Read first.** Every write to an outside service (a Jira transition or worklog, a Slack reply, a mail label) is a proposed action
+  shown in Trowel with exactly what will be sent; it is sent only on ↵, and only if write-back is switched on for that integration.
+  The client code allow-lists the read calls it makes, so a bug cannot post.
+- Redaction before every model call and index write; tokens are read at call time and never printed or logged; a revoked token is an
+  Inbox warning, not a crash; each integration can be purged (todos kept, source text removed) with one command.
+
+### A12.1 Settings (Trowel view "Almanac settings") and the agents
+- **Where:** a new Almanac extension view (Trowel stays free of Almanac code), command **Almanac settings**, sections *Agents*,
+  *Integrations*, *Meetings and time* (auto-detect mode, idle stop minutes) and *Usage*. Forms use the existing field kinds.
+- **Storage:** the human's `config.toml` is hand-edited and has comments, so Settings never rewrites it. It writes
+  `~/.config/almanac/settings.toml` (a plain serde overlay, no new dependency) that wins over `config.toml` key by key; Settings shows
+  where each value comes from and "Reset to the config file". Values are validated before they are saved (the same rules as
+  `Config::validate`); a bad value is refused with the reason. Agents and integration settings apply without a restart; the rest say
+  "applies after a restart" and the restart is offered only when nothing is recording.
+- **Agents (replaces the hard-wired Claude + LiteLLM pair):** `llm.primary` and `llm.backup` name an agent kind: `claude-code`
+  (`claude -p`, the subscription, with the usage guard of §1.7: it is the only kind that reports utilization) or `opencode`
+  (a provider/model from `~/.config/opencode/opencode.json`, e.g. `acme-litellm/grok-4.7`; for an OpenAI-compatible provider the
+  endpoint is called directly with the key read at call time, as the LiteLLM fallback does today, otherwise `opencode run -m …
+  --format json`). Per agent: models for bulk and synth work, its account directory (Claude). The backup is used when the primary
+  fails, is rate-limited, or is above the guard's thresholds; any agent can be primary, and "no backup" is allowed. A **Test** button
+  makes one tiny call and says which agent answered (it costs one call and says so). The usage numbers (calls, tokens per agent per day)
+  from `llm_usage` are shown. **First task of the phase:** spike `opencode run --format json` for a pure-text structured call (latency,
+  tools off) and decide the second branch; the existing fake-server tests are kept for every agent kind.
+- **Acceptance:** change primary and backup in Trowel, and the next job goes to the new primary (shown in `llm_usage.provider`);
+  a bad value is refused; with the primary failing, the backup answers; with both failing, jobs wait and the Inbox says why.
+
+### A12.2 Jira (first; the credentials exist)
+- **Client:** Jira Cloud REST v3 over HTTPS, using `~/.config/jira-mcp/credentials.json` (host, email, API token, read at call time and
+  not copied). `daily_worklog_limit_hours` is honoured for write-back. No MCP, no agent.
+- **Selection:** projects and/or a JQL, set in Settings; default JQL is `assignee = currentUser() AND statusCategory != Done`.
+- **In:** issues assigned to me create or link a todo (`source = jira`, the key as the `jira` alias, URL, status, due date, estimate);
+  an issue that leaves my queue proposes closing the todo (never silently). My comments and worklogs (and their issue keys) are
+  Daybook evidence, and a todo's time entries and Jira worklogs are the same rows (`time_entries.source = 'jira'`, `external_id`).
+- **Out (confirm first):** *Log my time to Jira* (the entries of a day not yet sent, as one preview), *Transition the issue* when a todo is
+  done, *Comment*. Each is a pending action in the Inbox until ↵.
+- **Acceptance:** with a fake Jira, an assigned issue becomes one todo (run twice: still one); a worklog written in Almanac appears once
+  in Jira and a worklog made in Jira appears once as an entry; nothing is sent before ↵; a 401 gives an Inbox warning.
+
+### A12.3 Slack
+- **Transport (the human asked to reuse the Slack MCP the agents use; Almanac becomes an MCP *client* itself, so still no agent):** the
+  small MCP stdio client Almanac needs for A8 anyway (initialize, tools/list, tools/call) is built here and used to run the human's
+  existing local server `~/.local/share/slack-mcp` (`uv run --directory … slack-mcp-server`). **Read tools only are called:**
+  `slack_status`, `slack_find_user`, `slack_list_channels`, `slack_history`; `slack_post_message`, `slack_dm` and `slack_upload` are
+  never called except by a confirmed write-back.
+- **Known cost of this transport (human to confirm, D24):** that server uses the signed-in Slack *desktop* session (the `xoxc` token and
+  `d` cookie), not a Slack app. It works today with no admin approval, but it needs Slack Desktop signed in, can break when Slack changes
+  its storage, and reverses the earlier rule "never Slack Desktop cookies" (the human's own tool on the human's own session, read-only).
+  It has no search or mentions call, so Almanac reads the history of the channels and DMs the human selects and finds mentions itself.
+  The other transport, a Slack *internal app* with a user token (Web API or the official `mcp.slack.com` MCP server, which only
+  allows Marketplace-published or internal apps and workspace-admin approval), stays a second option behind the same trait.
+- **Selection:** channels and DMs picked from `slack_list_channels` in Settings; DMs are off unless picked. Messages from the last
+  N days (default 3) are read once and then incrementally (by timestamp).
+- **In:** messages that mention me or are DMs to me go to the model in batches (Haiku-class) with the rules of the meeting tasks: a todo
+  only with a specific request to me and the quote that shows it; a clear one (≥ 0.8) becomes a suggested todo, the rest an Inbox
+  candidate. My own sent messages are Daybook evidence. Every candidate keeps the permalink.
+- **Out (confirm first):** a reply in the thread, as a preview.
+- **Acceptance:** with a fake MCP stdio server, a message asking me to do something becomes one suggested todo (run twice: one); a
+  message that does not is not a todo; the post tools are never called (the fake fails the test if they are); with Slack Desktop signed
+  out the Settings card says so and nothing crashes.
+
+### A12.4 Gmail
+- **Client:** Gmail REST with the narrowest scope that works: `gmail.readonly` (write-back later asks for `gmail.modify` separately).
+  Google sign-in: loopback redirect with PKCE and the refresh token in the keyring (`secret-tool`), using the OAuth client that already
+  exists on this machine (`~/.gmail-mcp/gcp-oauth.keys.json`, project `acme`, desktop type): **ask before copying it** to
+  `~/.config/almanac/google_client.json` (mode 600). The OAuth/PKCE/keyring code written for the removed calendar (git history, commit
+  `07b019b`, `crates/almanac-collect/src/calendar.rs`) is the starting point. Not the `gmail` npx MCP server: third-party code would read mail.
+- **Selection:** Gmail labels chosen in Settings (default none). Mail bodies are only fetched and indexed for those labels.
+- **In:** mails that ask me something become suggested todos by the same model rules as Slack, with the thread link; my sent mails are
+  Daybook evidence (subject and recipient, not the body).
+- **Out (confirm first):** archive or label a mail when its todo is done. Off until `gmail.modify` is granted.
+- **Acceptance:** with a fake Gmail API and token endpoint, a mail with a request becomes one suggested todo (twice: one); only the selected
+  labels are fetched; a revoked token is an Inbox warning.
+
+### A12.5 Todos and Inbox changes
+The Todos view gets a source chip (Mine · Jira · Slack · Gmail) and a sync accessory (synced · waiting to send · conflict). The Inbox
+carries candidates and pending write-backs. Dedupe is A7.1's.
+
+### A12 order and cost
+A12.1 Settings and agents → A12.2 Jira → A12.3 Slack → A12.4 Gmail, each ending with its Settings card, tests with fake services and
+`PROGRESS.md` evidence. Model use: classification is batched (one call per ~20 messages or mails), the count is stated before the first
+real run of each integration, and nothing real is read until the human has chosen the selection in Settings.
 
 ---
 
