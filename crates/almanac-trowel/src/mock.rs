@@ -24,6 +24,8 @@ struct State {
     not_ready: usize,
     embed_calls: usize,
     model: String,
+    /// What `hello` advertises (`["extensions"]`, a v4 Trowel, unless set).
+    capabilities: Vec<String>,
 }
 
 pub struct MockTrowel {
@@ -59,6 +61,7 @@ impl MockTrowel {
         let listener = UnixListener::bind(&path).expect("bind mock trowel");
         let state = Arc::new(Mutex::new(State {
             model: MOCK_MODEL.into(),
+            capabilities: vec!["extensions".into()],
             ..State::default()
         }));
         let st = state.clone();
@@ -91,6 +94,11 @@ impl MockTrowel {
     /// The model name `embed_texts` reports from now on.
     pub fn set_model(&self, model: &str) {
         self.state.lock().unwrap().model = model.into();
+    }
+
+    /// What `hello` advertises to clients that connect from now on (`ext-ui-3`: protocol v5's additions).
+    pub fn set_capabilities(&self, caps: &[&str]) {
+        self.state.lock().unwrap().capabilities = caps.iter().map(|c| c.to_string()).collect();
     }
 
     /// Sends an event line to every connected client.
@@ -136,7 +144,7 @@ fn serve(conn: UnixStream, st: Arc<Mutex<State>>) {
         s.received.push(req.clone());
         let reply = match req["op"].as_str().unwrap_or("") {
             "hello" => {
-                json!({"id": id, "ok": true, "protocol": 4, "daemon": "mock", "capabilities": ["extensions"]})
+                json!({"id": id, "ok": true, "protocol": 4, "daemon": "mock", "capabilities": s.capabilities})
             }
             "embed_texts" => {
                 s.embed_calls += 1;

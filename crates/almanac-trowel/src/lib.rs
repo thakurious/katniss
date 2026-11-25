@@ -68,6 +68,13 @@ pub enum Msg {
     },
 }
 
+/// Whether a `hello` reply lists `capability` in its `capabilities`.
+pub fn has_capability(hello: &Value, capability: &str) -> bool {
+    hello["capabilities"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|x| x == capability))
+}
+
 pub fn parse_line(line: &str) -> Result<Msg, Error> {
     let v: Value = serde_json::from_str(line).map_err(|e| Error::Protocol(e.to_string()))?;
     if let Some(name) = v.get("event").and_then(Value::as_str) {
@@ -142,6 +149,8 @@ pub struct Link {
     writer: Writer,
     /// Events that arrived while waiting for a reply.
     pub events: Vec<Msg>,
+    /// Trowel's answer to `hello` (its `capabilities` say which additive fields it draws).
+    pub hello: Value,
 }
 
 impl Link {
@@ -167,12 +176,18 @@ impl Link {
                 next: Arc::new(AtomicU64::new(1)),
             },
             events: Vec::new(),
+            hello: Value::Null,
         };
-        link.call(
+        link.hello = link.call(
             "hello",
             json!({"protocol": PROTOCOL, "client": "extension", "pid": std::process::id()}),
         )?;
         Ok(link)
+    }
+
+    /// Whether Trowel's `hello` advertised `capability` (`ext-ui-2`, `ext-ui-3`, …).
+    pub fn has_capability(&self, capability: &str) -> bool {
+        has_capability(&self.hello, capability)
     }
 
     pub fn split(self) -> (Reader, Writer) {
@@ -364,6 +379,14 @@ mod tests {
             })
         ));
         assert!(parse_line("{}").is_err());
+    }
+
+    #[test]
+    fn a_capability_is_read_from_the_hello_reply() {
+        let hello = json!({"ok": true, "capabilities": ["extensions", "ext-ui-2", "ext-ui-3"]});
+        assert!(has_capability(&hello, "ext-ui-3"));
+        assert!(!has_capability(&hello, "ext-ui-4"));
+        assert!(!has_capability(&json!({"ok": true}), "ext-ui-3"));
     }
 
     #[test]
