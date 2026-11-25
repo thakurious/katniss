@@ -1,20 +1,26 @@
 import QtQuick
 
-// Create or edit a snippet: the form takes the whole panel. Saving goes through the daemon; the
+// New or edit a snippet in the `form` layout (05-views-trowel → Snippets): the form takes the whole body, the crumb
+// says "Snippets › New" and the query field is hidden. ↵ ("Save" in the action bar) saves through the daemon; the
 // view it came from comes back (Panel.afterSnippetSaved).
 DeskView {
   id: view
   viewId: "snippet-edit"
   hasList: false
   placeholder: ""
-  crumb: form.snippetId ? "Edit Snippet" : "Create Snippet"
+  crumb: form.snippetId ? "Snippets › Edit" : "Snippets › New"
   statusText: "Kept in Trowel's state file; export them from Ctrl+K"
-  footerKeys: [["tab", "Next field"], ["ctrl ↵", "Save"], ["esc", "Cancel"]]
+  footerKeys: [["↵", "Save"], ["tab", "Next field"], ["esc", "Cancel"]]
   showEmpty: false
   readonly property alias editor: form
 
   function setup(params) {
     form.load(params && params.snippet ? params.snippet : null)
+  }
+
+  // ↵ and a click on the action bar's "Save".
+  function primary() {
+    form.submit()
   }
 
   function focusField() {

@@ -1,32 +1,28 @@
 import QtQuick
 
-// A small clickable capsule (copy chips, "Open in browser"). Keycap tokens: fill 0.07, stroke 0.14.
+// A small clickable chip (copy chips, "Open in browser"): 24 px, radiusSm, surface2 with a 1 px borderStrong edge,
+// 12 px medium text (design system: Button, secondary, at chip size). Hover is the `selected` fill.
 Rectangle {
   id: root
   property string label: ""
   property bool mono: false
   signal activated
   implicitWidth: text.implicitWidth + 20
-  implicitHeight: text.implicitHeight + 10
-  radius: implicitHeight / 2
-  color: hover.hovered ? Theme.alpha(Theme.foreground, 0.12) : Theme.keycapFill
-  border.width: Theme.hairlineWidth()
-  border.color: Theme.hairline
-
-  Behavior on color {
-    ColorAnimation {
-      duration: Motion.hoverMs
-    }
-  }
+  implicitHeight: Tokens.px(24)
+  radius: Tokens.radiusSm
+  color: hover.hovered ? Tokens.selected : Tokens.surface2
+  border.width: 1
+  border.color: Tokens.borderStrong
 
   Text {
     id: text
     anchors.centerIn: parent
     text: root.label
-    color: Theme.foreground
-    font.family: root.mono ? Theme.monoFamily : Theme.fontFamily
-    font.pixelSize: Theme.captionSize
+    color: Tokens.text
+    font.family: root.mono ? Type.mono : Type.sans
+    font.pixelSize: Type.label.size
     font.weight: Font.Medium
+    font.features: root.mono ? ({}) : Type.features
   }
 
   HoverHandler {

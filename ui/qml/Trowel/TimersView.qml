@@ -8,7 +8,14 @@ DeskView {
   crumb: "Timer"
   placeholder: "How long? 25m tea, 1h 30m, at 15:30"
   emptyTitle: "That isn't a duration"
-  emptyDetail: "Try 25m, 1h 30m, 90s, at 15:30, or 10 tea."
+  emptyDetail: "Try 25m, 1h 30m or 15:30."
+  showEmpty: false
+  overlayData: [
+    ViewEmpty {
+      host: view
+      icon: "timer"
+    }
+  ]
   statusText: {
     var n = view.client.timers.length
     return n ? (n === 1 ? "1 timer" : n + " timers") : "No timers running"

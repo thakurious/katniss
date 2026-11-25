@@ -11,6 +11,8 @@ TextEdit {
   property var style: Type.body
   property bool caret: false
   property bool caretOn: true
+  // The reading zone (ExtPane) finds the texts whose links and citations are Tab stops by this.
+  readonly property bool proseText: true
 
   readOnly: true
   selectByMouse: true

@@ -15,6 +15,8 @@ Item {
   property var editors: []
   property var runningApps: []
   property var statusInfo: ({})
+  // What the last shortcut change said: the keys another bind already uses, or why it failed ("" when fine).
+  property string hotkeyConflict: ""
   readonly property string home: Quickshell.env("HOME") || ""
 
   readonly property var status: (client.status && client.status.phase) ? client.status : root.statusInfo
@@ -143,6 +145,7 @@ Item {
       else if (op === "doctor") {
         root.checks = msg.checks || []
       } else if (op === "set_hotkey") {
+        root.hotkeyConflict = msg.conflict ? "Saved, but another Hyprland bind uses these keys too. Pick another or remove that bind." : ""
         root.client.configGet()
         root.toast(msg.conflict ? "Saved, but the keys are " + msg.conflict : "Shortcut saved")
       } else if (op === "clip_import")
@@ -153,6 +156,8 @@ Item {
         hides.reload()
     }
     function onOpFailed(op, error) {
+      if (op === "set_hotkey")
+        root.hotkeyConflict = (error && error.message) ? error.message : "Couldn't set that shortcut."
       if (op === "set_hotkey" || op === "doctor" || op === "status" || op === "model_status")
         root.toast((error && error.message) ? error.message : "Couldn't " + op.replace("_", " "))
     }

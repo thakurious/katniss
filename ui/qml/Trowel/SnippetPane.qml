@@ -2,14 +2,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import "DeskModel.js" as DeskModel
+import "Fmt.js" as Fmt
 
-// Snippets' right pane: the text with its placeholders marked, and a field for each
-// `{argument:…}` (↵ in the pane moves to the next one, then pastes). The daemon fills the
-// placeholders when it pastes (P-D33).
+// The Snippets detail (05-views-trowel → Snippets): the name, the text with its `{placeholders}` as `accentSoft` tags,
+// Properties (Keyword, Used, Last used), and a field for each `{argument:…}` (↵ in a field moves to the next one, then
+// pastes). The daemon fills the placeholders when it pastes (P-D33).
 Item {
   id: root
   property var snippet: null
   property var values: ({})
+  property real now: Date.now() / 1000
   readonly property var args: (root.snippet && root.snippet.arguments) ? root.snippet.arguments : []
   readonly property bool editing: fields.activeIndex >= 0
   signal submit(var args)
@@ -32,153 +34,6 @@ Item {
     return true
   }
 
-  onSnippetChanged: root.values = ({})
-
-  Flickable {
-    anchors.fill: parent
-    anchors.margins: 18
-    contentHeight: col.implicitHeight
-    clip: true
-    visible: root.snippet !== null
-
-    Column {
-      id: col
-      width: parent.width
-      spacing: 12
-
-      Row {
-        spacing: 10
-        width: parent.width
-        KindIcon {
-          kind: "snippet"
-          side: 24
-          color: Theme.accent
-          anchors.verticalCenter: parent.verticalCenter
-        }
-        Column {
-          width: parent.width - 34
-          Text {
-            width: parent.width
-            text: root.snippet ? root.snippet.name : ""
-            color: Theme.foreground
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.rowTitleSize + 2
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-          }
-          Text {
-            width: parent.width
-            text: {
-              var s = root.snippet || {}
-              var out = []
-              if (s.keyword)
-                out.push("Keyword " + s.keyword)
-              out.push(s.uses ? "used " + s.uses + (s.uses === 1 ? " time" : " times") : "never used")
-              return out.join(" · ")
-            }
-            color: Theme.secondary
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.captionSize
-          }
-        }
-      }
-
-      Rectangle {
-        width: parent.width
-        height: body.implicitHeight + 20
-        radius: 8
-        color: Theme.keycapFill
-        border.width: Theme.hairlineWidth()
-        border.color: Theme.hairline
-        Text {
-          id: body
-          x: 10
-          y: 10
-          width: parent.width - 20
-          textFormat: Text.StyledText
-          wrapMode: Text.Wrap
-          // Placeholders in the accent color; the rest escaped as plain text.
-          text: DeskModel.parts(root.snippet ? root.snippet.body : "").map(function (p) {
-            var t = p.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
-            return p.place ? "<font color=\"" + Theme.accent + "\">" + t + "</font>" : t
-          }).join("")
-          color: Theme.foreground
-          font.family: Theme.monoFamily
-          font.pixelSize: Math.round(Theme.fontBase * 0.95)
-        }
-      }
-
-      Column {
-        id: fields
-        width: parent.width
-        spacing: 8
-        visible: root.args.length > 0
-        property int activeIndex: -1
-        // The argument fields by index (each registers itself).
-        property var inputs: []
-
-        function focusAt(i) {
-          if (fields.inputs[i])
-            fields.inputs[i].forceActiveFocus()
-        }
-
-        Repeater {
-          id: rep
-          model: root.args
-          delegate: Column {
-            id: argCell
-            required property string modelData
-            required property int index
-            width: fields.width
-            spacing: 3
-            Text {
-              text: argCell.modelData
-              color: Theme.secondary
-              font.family: Theme.fontFamily
-              font.pixelSize: Theme.captionSize
-            }
-            TextField {
-              id: f
-              width: parent.width
-              color: Theme.foreground
-              font.family: Theme.fontFamily
-              Component.onCompleted: {
-                var list = fields.inputs.slice()
-                list[argCell.index] = f
-                fields.inputs = list
-              }
-              onActiveFocusChanged: fields.activeIndex = activeFocus ? argCell.index : (fields.activeIndex === argCell.index ? -1 : fields.activeIndex)
-              onTextEdited: {
-                var v = root.values
-                v[argCell.modelData] = text
-                root.values = v
-              }
-              background: Rectangle {
-                radius: 6
-                color: Theme.keycapFill
-                border.width: f.activeFocus ? 2 : 1
-                border.color: f.activeFocus ? Theme.accent : Theme.hairline
-              }
-              Keys.onReturnPressed: root.next(argCell.index)
-              Keys.onEnterPressed: root.next(argCell.index)
-              Keys.onTabPressed: root.next(argCell.index)
-              Keys.onEscapePressed: root.escaped()
-            }
-          }
-        }
-      }
-
-      Text {
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: root.args.length ? "Fill in the blanks, then ↵ pastes it into the app you were in." : "↵ pastes it into the app you were in; ctrl ↵ copies it."
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-      }
-    }
-  }
-
   function next(i) {
     if (i + 1 < root.args.length)
       fields.focusAt(i + 1)
@@ -186,11 +41,163 @@ Item {
       root.submit(root.values)
   }
 
+  onSnippetChanged: root.values = ({})
+
+  // The body as rich text: placeholders on the accent's soft fill, everything else escaped and kept as typed.
+  function bodyHtml(body) {
+    var tag = "background-color:" + Tokens.accentSoft + ";color:" + Tokens.accentText
+    return DeskModel.parts(body).map(function (p) {
+      var t = Fmt.escapeHtml(p.text)
+      return p.place ? "<span style=\"" + tag + "\">&#8202;" + t + "&#8202;</span>" : t
+    }).join("").replace(/\n/g, "<br>")
+  }
+
+  DetailFrame {
+    anchors.fill: parent
+    visible: root.snippet !== null
+    swapKey: root.snippet ? root.snippet.id : null
+
+    DetailHead {
+      width: parent.width
+      title: root.snippet ? root.snippet.name : ""
+    }
+
+    // The text, in a code block (`.tw-codeblock`): `window` fill, a 1 px border, mono 12/18.
+    Rectangle {
+      width: parent.width
+      height: body.implicitHeight + Tokens.px(20)
+      radius: Tokens.radiusSm
+      color: Tokens.window
+      border.width: 1
+      border.color: Tokens.border
+      Text {
+        id: body
+        x: Tokens.px(12)
+        y: Tokens.px(10)
+        width: parent.width - Tokens.px(24)
+        textFormat: Text.RichText
+        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+        text: root.bodyHtml(root.snippet ? root.snippet.body : "")
+        color: Tokens.text
+        font.family: Type.code.family
+        font.pixelSize: Type.code.size
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Type.code.lineHeight
+      }
+    }
+
+    PropGrid {
+      width: parent.width
+      items: {
+        var s = root.snippet || {}
+        return [{
+            "label": "Keyword",
+            "value": s.keyword || "",
+            "mono": true
+          }, {
+            "label": "Used",
+            "value": Fmt.times(s.uses)
+          }, {
+            "label": "Last used",
+            "value": s.last_used ? Fmt.dayTime(s.last_used, root.now) : ""
+          }]
+      }
+    }
+
+    // The blanks (`{argument:name}`): a short form in the detail, labels above the fields, ↵ pastes.
+    Column {
+      id: fields
+      width: parent.width
+      spacing: Tokens.px(14)
+      visible: root.args.length > 0
+      property int activeIndex: -1
+      // The argument fields by index (each registers itself).
+      property var inputs: []
+
+      function focusAt(i) {
+        if (fields.inputs[i])
+          fields.inputs[i].forceActiveFocus()
+      }
+
+      Rectangle {
+        width: parent.width
+        height: 1
+        color: Tokens.border
+      }
+
+      Repeater {
+        model: root.args
+        delegate: Column {
+          id: argCell
+          required property string modelData
+          required property int index
+          width: fields.width
+          spacing: Tokens.px(6)
+          Text {
+            text: argCell.modelData
+            color: Tokens.textSecondary
+            font.family: Type.label.family
+            font.pixelSize: Type.label.size
+            font.weight: Type.label.weight
+            font.features: Type.features
+          }
+          TextField {
+            id: f
+            width: parent.width
+            height: Tokens.controlHeight
+            leftPadding: 10
+            rightPadding: 10
+            topPadding: 0
+            bottomPadding: 0
+            verticalAlignment: TextInput.AlignVCenter
+            color: Tokens.text
+            placeholderTextColor: Tokens.textTertiary
+            selectionColor: Tokens.accentSoft
+            selectedTextColor: Tokens.text
+            font.family: Type.sans
+            font.features: Type.features
+            font.pixelSize: Type.body.size
+            selectByMouse: true
+            background: BoxField {
+              focused: f.activeFocus
+            }
+            Component.onCompleted: {
+              var list = fields.inputs.slice()
+              list[argCell.index] = f
+              fields.inputs = list
+            }
+            onActiveFocusChanged: fields.activeIndex = activeFocus ? argCell.index : (fields.activeIndex === argCell.index ? -1 : fields.activeIndex)
+            onTextEdited: {
+              var v = root.values
+              v[argCell.modelData] = text
+              root.values = v
+            }
+            Keys.onReturnPressed: root.next(argCell.index)
+            Keys.onEnterPressed: root.next(argCell.index)
+            Keys.onTabPressed: root.next(argCell.index)
+            Keys.onEscapePressed: root.escaped()
+          }
+        }
+      }
+
+      Text {
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: "Fill in the blanks; ↵ on the last one pastes it."
+        color: Tokens.textSecondary
+        font.family: Type.caption.family
+        font.pixelSize: Type.caption.size
+        font.features: Type.features
+      }
+    }
+  }
+
   EmptyState {
     visible: root.snippet === null
     anchors.centerIn: parent
     width: parent.width - 48
+    icon: "braces"
     title: "No snippets yet"
-    detail: "Create Snippet saves text you type often. {date}, {clipboard} and {argument:name} are filled in when it pastes."
+    detail: "Ctrl Shift N saves text you type often. {date}, {clipboard} and {argument:name} are filled in when it pastes."
   }
 }

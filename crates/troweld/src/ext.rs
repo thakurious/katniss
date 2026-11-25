@@ -14,6 +14,7 @@ use trowel_proto::{ErrorCode, Op};
 
 use crate::blocks::markdown_to_blocks;
 use crate::desk::{OpResult, Sink};
+use crate::ext_blocks;
 
 const MAX_ROWS: usize = 200;
 const MAX_ACTIONS: usize = 12;
@@ -61,6 +62,12 @@ const TONES: &[&str] = &["ok", "warn", "muted", "accent", "blue"];
 const MAX_ACCESSORIES: usize = 4;
 const MAX_PROPERTIES: usize = 12;
 const PREVIEW_TYPES: &[&str] = &["markdown", "text", "form", "image"];
+/// Protocol v5 view layouts; v4's `list-preview` (and no layout) is `list-detail`.
+const LAYOUTS: &[&str] = &["list-detail", "detail", "list"];
+/// Extension-sent blocks are kept up to this much JSON (four times the Markdown cap: blocks are wordier).
+const MAX_BLOCKS_JSON: usize = 4 * MAX_MARKDOWN;
+/// Follow-up chips under an answer.
+const MAX_SUGGESTIONS: usize = 3;
 
 struct Ext {
     name: String,
@@ -173,24 +180,7 @@ fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
     }
     let mut out = obj.clone();
     if let Some(Value::Array(actions)) = out.get("actions").cloned() {
-        let cleaned: Vec<Value> = actions
-            .into_iter()
-            .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
-            .take(MAX_ACTIONS)
-            .map(|mut a| {
-                let ok = a
-                    .get("keys")
-                    .and_then(Value::as_str)
-                    .is_some_and(|k| KEYS.contains(&k));
-                if !ok {
-                    if let Some(m) = a.as_object_mut() {
-                        m.remove("keys");
-                    }
-                }
-                a
-            })
-            .collect();
-        out.insert("actions".into(), Value::Array(cleaned));
+        out.insert("actions".into(), Value::Array(clean_actions(&actions)));
     }
     // Several chips on one row: `{text, tone?}` each; anything else is dropped, never drawn half.
     if let Some(Value::Array(list)) = out.get("accessories").cloned() {
@@ -214,6 +204,81 @@ fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
         out.insert("accessories".into(), Value::Array(cleaned));
     }
     Ok(Value::Object(out))
+}
+
+/// A row's (or a detail view's) actions: each needs an id and a label, at most `MAX_ACTIONS`; a key Trowel doesn't let
+/// an action claim is dropped, and so is a `push` (protocol v5) that doesn't name a view.
+fn clean_actions(actions: &[Value]) -> Vec<Value> {
+    actions
+        .iter()
+        .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
+        .take(MAX_ACTIONS)
+        .map(|a| {
+            let mut a = a.clone();
+            let keys_ok = a
+                .get("keys")
+                .and_then(Value::as_str)
+                .is_some_and(|k| KEYS.contains(&k));
+            let push = a.get("push").map(|p| {
+                str_of(p, "view_id").map(|v| {
+                    let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
+                    json!({"view_id": v, "params": params})
+                })
+            });
+            if let Some(m) = a.as_object_mut() {
+                if !keys_ok {
+                    m.remove("keys");
+                }
+                match push {
+                    Some(Some(p)) => {
+                        m.insert("push".into(), p);
+                    }
+                    Some(None) => {
+                        m.remove("push");
+                    }
+                    None => {}
+                }
+            }
+            a
+        })
+        .collect()
+}
+
+/// Protocol v5 view declarations: `layout` is `list-detail` (the default; v4's `list-preview` too), `detail` or
+/// `list`, anything else is refused; `scopes` / `default_scope` are aliases of `chips` / `default_chip`; `icon` is a
+/// Lucide name for the breadcrumb.
+fn clean_views(views: &mut [Value]) -> Result<(), (ErrorCode, String)> {
+    for v in views.iter_mut() {
+        let id = str_of(v, "id").unwrap_or_default().to_string();
+        let layout = match v.get("layout") {
+            None | Some(Value::Null) => "list-detail".to_string(),
+            Some(Value::String(l)) if l == "list-preview" => "list-detail".to_string(),
+            Some(Value::String(l)) if LAYOUTS.contains(&l.as_str()) => l.clone(),
+            Some(_) => {
+                return Err(bad(format!(
+                    "view {id}: layout is list-detail, detail or list"
+                )))
+            }
+        };
+        let Some(m) = v.as_object_mut() else {
+            continue;
+        };
+        m.insert("layout".into(), json!(layout));
+        if !m.contains_key("chips") {
+            if let Some(scopes) = m.get("scopes").cloned() {
+                m.insert("chips".into(), scopes);
+            }
+        }
+        if !m.contains_key("default_chip") {
+            if let Some(d) = m.get("default_scope").cloned() {
+                m.insert("default_chip".into(), d);
+            }
+        }
+        if m.get("icon").is_some_and(|i| !i.is_string()) {
+            m.remove("icon");
+        }
+    }
+    Ok(())
 }
 
 /// A properties block: `{label, value, tone?}` rows above a markdown preview.
@@ -267,6 +332,36 @@ fn clean_preview(preview: &Value) -> Result<Value, (ErrorCode, String)> {
     if let Some(Value::Array(list)) = preview.get("properties") {
         if let Some(m) = out.as_object_mut() {
             m.insert("properties".into(), Value::Array(clean_properties(list)));
+        }
+    }
+    // Protocol v5: blocks the extension sent are kept (cleaned to the contract's shapes); troweld adds blocks only
+    // when there are none.
+    if let Some(given) = preview.get("blocks").filter(|b| !b.is_null()) {
+        let Some(blocks) = ext_blocks::clean_blocks(given) else {
+            return Err(bad("blocks is a list"));
+        };
+        if blocks.to_string().len() > MAX_BLOCKS_JSON {
+            return Err(bad("blocks are limited to 256 KiB"));
+        }
+        if let Some(m) = out.as_object_mut() {
+            m.insert("blocks".into(), blocks);
+        }
+    }
+    // A stream may open with blocks drawn above it (earlier turns of a conversation): cleaned the same way.
+    if let Some(given) = preview.get("blocks_before").filter(|b| !b.is_null()) {
+        let Some(blocks) = ext_blocks::clean_blocks(given) else {
+            return Err(bad("blocks_before is a list"));
+        };
+        if blocks.to_string().len() > MAX_BLOCKS_JSON {
+            return Err(bad("blocks_before is limited to 256 KiB"));
+        }
+        if let Some(m) = out.as_object_mut() {
+            m.insert("blocks_before".into(), blocks);
+        }
+    }
+    if preview.get("question").is_some_and(|q| !q.is_string()) {
+        if let Some(m) = out.as_object_mut() {
+            m.remove("question");
         }
     }
     Ok(out)
@@ -500,13 +595,43 @@ impl Registry {
                 replace,
                 done,
                 error,
-            } => self.text(sink, stream_id, delta, replace, done, error),
+                status,
+                sources,
+                suggestions,
+                finish,
+            } => self.text(
+                sink,
+                stream_id,
+                delta,
+                replace,
+                done,
+                error,
+                Parts {
+                    status,
+                    sources,
+                    suggestions,
+                    finish,
+                },
+            ),
             Op::ExtToast {
                 text,
                 ttl_ms,
                 action,
                 style,
-            } => self.toast(sink, text, ttl_ms, action, style),
+                toast_id,
+            } => self.toast(sink, text, ttl_ms, action, style, toast_id),
+            Op::ExtPush {
+                view_session,
+                view_id,
+                params,
+            } => self.push(sink, view_session, &view_id, params),
+            Op::ExtViewDetail {
+                view_session,
+                preview,
+                actions,
+                status,
+                clear_query,
+            } => self.view_detail(sink, view_session, &preview, actions, status, clear_query),
             Op::ExtList => {
                 self.attach(sink);
                 Ok(self.list())
@@ -534,7 +659,8 @@ impl Registry {
                 action_id,
                 view_session,
                 form,
-            } => self.run(&ext, &row_id, &action_id, view_session, form),
+                query,
+            } => self.run(&ext, &row_id, &action_id, view_session, form, query),
             _ => return None,
         })
     }
@@ -557,7 +683,7 @@ impl Registry {
         icon: Option<String>,
         commands: Vec<Value>,
         sources: Vec<Value>,
-        views: Vec<Value>,
+        mut views: Vec<Value>,
     ) -> OpResult {
         if !valid_id(&ext) {
             return Err(bad("ext must match [a-z0-9][a-z0-9.-]{2,63}"));
@@ -568,6 +694,7 @@ impl Registry {
         check_decls("command", &commands, &["name"])?;
         check_decls("source", &sources, &["name"])?;
         check_decls("view", &views, &["title"])?;
+        clean_views(&mut views)?;
         let mut inner = self.inner.lock().expect("ext");
         if inner.disabled.contains(&ext) {
             return Err((
@@ -639,7 +766,7 @@ impl Registry {
         sink: &Sink,
         commands: Option<Vec<Value>>,
         sources: Option<Vec<Value>>,
-        views: Option<Vec<Value>>,
+        mut views: Option<Vec<Value>>,
     ) -> OpResult {
         let mut inner = self.inner.lock().expect("ext");
         let id = Self::owner(&inner, sink)?;
@@ -650,8 +777,9 @@ impl Registry {
             check_decls("source", s, &["name"])?;
             Self::check_prefixes(&inner, &id, s)?;
         }
-        if let Some(v) = &views {
+        if let Some(v) = &mut views {
             check_decls("view", v, &["title"])?;
+            clean_views(v)?;
         }
         let ext = inner.exts.get_mut(&id).expect("owner exists");
         if let Some(c) = commands {
@@ -918,23 +1046,7 @@ impl Registry {
         if owner != ext {
             return Err((ErrorCode::NotAllowed, "not your request".into()));
         }
-        let mut preview = preview;
-        // Phase 17.D: a markdown preview also carries its blocks; `markdown` stays for older panels.
-        let md = preview
-            .get("markdown")
-            .and_then(Value::as_str)
-            .filter(|_| str_of(&preview, "type") == Some("markdown"))
-            .map(markdown_to_blocks);
-        if let (Some(blocks), Some(m)) = (md, preview.as_object_mut()) {
-            m.insert("blocks".into(), blocks);
-        }
-        // A text preview starts its stream again, from `initial` as the panel does.
-        if str_of(&preview, "type") == Some("text") {
-            if let Some(id) = str_of(&preview, "stream_id") {
-                let initial = str_of(&preview, "initial").unwrap_or_default();
-                Self::stream_text(&mut inner, &ext, id, Some(initial), None);
-            }
-        }
+        let preview = Self::prepare(&mut inner, &ext, preview);
         send(
             &ui,
             json!({"event": "ext_preview", "request_id": request_id, "ext": ext,
@@ -943,6 +1055,29 @@ impl Registry {
         Ok(json!({}))
     }
 
+    /// What a preview carries to the panel (`ext_preview`, `ext_view_detail`): a markdown preview without blocks gets
+    /// troweld's (17.D; `markdown` stays for older panels), and a text preview starts its stream again from `initial`,
+    /// as the panel does.
+    fn prepare(inner: &mut Inner, ext: &str, mut preview: Value) -> Value {
+        let md = preview
+            .get("markdown")
+            .and_then(Value::as_str)
+            .filter(|_| str_of(&preview, "type") == Some("markdown"))
+            .filter(|_| preview.get("blocks").is_none_or(Value::is_null))
+            .map(markdown_to_blocks);
+        if let (Some(blocks), Some(m)) = (md, preview.as_object_mut()) {
+            m.insert("blocks".into(), blocks);
+        }
+        if str_of(&preview, "type") == Some("text") {
+            if let Some(id) = str_of(&preview, "stream_id") {
+                let initial = str_of(&preview, "initial").unwrap_or_default();
+                Self::stream_text(inner, ext, id, Some(initial), None);
+            }
+        }
+        preview
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &self,
         sink: &Sink,
@@ -951,19 +1086,30 @@ impl Registry {
         replace: Option<String>,
         done: bool,
         error: Option<String>,
+        parts: Parts,
     ) -> OpResult {
         let mut inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
-        let text = Self::stream_text(
-            &mut inner,
-            &ext,
-            &stream_id,
-            replace.as_deref(),
-            delta.as_deref(),
-        );
-        let blocks = markdown_to_blocks(&text);
+        // `finish` ends the stream as `done` does (the caret goes).
+        let done = done || parts.finish.is_some();
+        let key = (ext.clone(), stream_id.clone());
+        // A part alone (status, sources, suggestions, finish) for a stream that is over leaves its text as it is: no
+        // blocks are sent, so the panel keeps what it drew.
+        let text_changed = delta.is_some() || replace.is_some();
+        let blocks = if text_changed || inner.streams.contains_key(&key) {
+            let text = Self::stream_text(
+                &mut inner,
+                &ext,
+                &stream_id,
+                replace.as_deref(),
+                delta.as_deref(),
+            );
+            Some(markdown_to_blocks(&text))
+        } else {
+            None
+        };
         if done || error.is_some() {
-            inner.streams.remove(&(ext.clone(), stream_id.clone()));
+            inner.streams.remove(&key);
         }
         let mut line = Map::new();
         line.insert("event".into(), json!("ext_text"));
@@ -973,7 +1119,10 @@ impl Registry {
         line.insert("replace".into(), json!(replace));
         line.insert("done".into(), json!(done));
         line.insert("error".into(), json!(error));
-        line.insert("blocks".into(), blocks);
+        if let Some(b) = blocks {
+            line.insert("blocks".into(), b);
+        }
+        parts.write(&mut line);
         for ui in &inner.ui {
             send(ui, Value::Object(line.clone()));
         }
@@ -1028,9 +1177,11 @@ impl Registry {
         ttl_ms: Option<u32>,
         action: Option<Value>,
         style: Option<String>,
+        toast_id: Option<String>,
     ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
+        let toast_id = toast_id.filter(|t| !t.is_empty() && t.len() <= 64);
         // A button needs an id and a label; its key can only be one Trowel allows on a toast.
         let action = action
             .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
@@ -1050,7 +1201,7 @@ impl Registry {
             send(
                 ui,
                 json!({"event": "ext_toast", "ext": ext, "text": text, "ttl_ms": ttl_ms, "action": action,
-                    "style": style.as_deref().filter(|s| TOAST_STYLES.contains(s))}),
+                    "style": style.as_deref().filter(|s| TOAST_STYLES.contains(s)), "toast_id": toast_id}),
             );
         }
         Ok(json!({}))
@@ -1063,17 +1214,121 @@ impl Registry {
         action_id: &str,
         view_session: Option<u64>,
         form: Option<Value>,
+        query: Option<String>,
     ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let Some(e) = inner.exts.get(ext) else {
             return Err((ErrorCode::NotFound, format!("{ext} is not running")));
         };
+        let mut line = json!({"event": "ext_action", "row_id": row_id, "action_id": action_id,
+                              "view_session": view_session, "form": form});
+        if let Some(q) = query {
+            line["query"] = json!(q);
+        }
+        send(&e.sink, line);
+        Ok(json!({}))
+    }
+
+    /// Protocol v5 `ext_push`: the panel showing `view_session` pushes the extension's view `view_id` on top of it
+    /// (Esc pops back to the row it came from), then opens it with `ext_view_open` as usual.
+    /// Without a session (a toast's button, say) every panel gets it and pushes onto what it shows, or opens the view
+    /// from the search.
+    fn push(&self, sink: &Sink, n: Option<u64>, view_id: &str, params: Value) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let uis: Vec<Sink> = match n {
+            Some(n) => match inner.sessions.get(&n).filter(|s| s.ext == ext) {
+                Some(s) => vec![s.ui.clone()],
+                None => return Err((ErrorCode::NotFound, "no such view session".into())),
+            },
+            None => inner.ui.clone(),
+        };
+        let declared = inner.exts[&ext]
+            .views
+            .iter()
+            .any(|v| str_of(v, "id") == Some(view_id));
+        if !declared {
+            return Err((ErrorCode::NotFound, format!("{ext} has no view {view_id}")));
+        }
+        let params = if params.is_null() { json!({}) } else { params };
+        for ui in &uis {
+            send(
+                ui,
+                json!({"event": "ext_push", "view_session": n, "ext": ext, "view_id": view_id,
+                       "params": params}),
+            );
+        }
+        Ok(json!({}))
+    }
+
+    /// Protocol v5 `ext_view_detail`: a `detail` view's whole surface (any preview kind), its actions and status.
+    fn view_detail(
+        &self,
+        sink: &Sink,
+        n: u64,
+        preview: &Value,
+        actions: Option<Vec<Value>>,
+        status: Option<String>,
+        clear_query: bool,
+    ) -> OpResult {
+        let mut inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let preview = clean_preview(preview)?;
+        let Some(ui) = inner
+            .sessions
+            .get(&n)
+            .filter(|s| s.ext == ext)
+            .map(|s| s.ui.clone())
+        else {
+            return Ok(json!({"dropped": true}));
+        };
+        let preview = Self::prepare(&mut inner, &ext, preview);
+        let actions = clean_actions(&actions.unwrap_or_default());
         send(
-            &e.sink,
-            json!({"event": "ext_action", "row_id": row_id, "action_id": action_id,
-                   "view_session": view_session, "form": form}),
+            &ui,
+            json!({"event": "ext_view_detail", "view_session": n, "ext": ext, "preview": preview,
+                   "actions": actions, "status": status, "clear_query": clear_query}),
         );
         Ok(json!({}))
+    }
+}
+
+/// Protocol v5 stream parts on `ext_text` (17.G), relayed to panels when present.
+#[derive(Default)]
+struct Parts {
+    status: Option<String>,
+    sources: Option<Vec<Value>>,
+    suggestions: Option<Vec<Value>>,
+    finish: Option<Value>,
+}
+
+impl Parts {
+    fn write(self, line: &mut Map<String, Value>) {
+        if let Some(s) = self.status {
+            line.insert("status".into(), json!(s));
+        }
+        if let Some(list) = self.sources {
+            line.insert("sources".into(), json!(ext_blocks::sources(&list)));
+        }
+        if let Some(list) = self.suggestions {
+            let chips: Vec<Value> = list
+                .into_iter()
+                .filter(|s| s.as_str().is_some_and(|t| !t.trim().is_empty()))
+                .take(MAX_SUGGESTIONS)
+                .collect();
+            line.insert("suggestions".into(), json!(chips));
+        }
+        if let Some(f) = self.finish {
+            let mut out = Map::new();
+            out.insert(
+                "elapsed_ms".into(),
+                json!(f.get("elapsed_ms").and_then(Value::as_u64)),
+            );
+            if let Some(m) = f.get("model").and_then(Value::as_str) {
+                out.insert("model".into(), json!(m));
+            }
+            line.insert("finish".into(), Value::Object(out));
+        }
     }
 }
 
@@ -1833,5 +2088,464 @@ mod tests {
             )
             .unwrap();
         assert!(err.is_err(), "a row needs a title");
+    }
+
+    // ---- Protocol v5 (17.G). ----
+
+    /// Registers `demo` with a list view `v`, a detail view `answer` and the given extra views; opens `v` from `ui`.
+    fn v5(reg: &Registry, e: &Wire, ui: &Wire, extra: Value) -> u64 {
+        let mut views = vec![
+            json!({"id": "v", "title": "View", "layout": "list-preview"}),
+            json!({"id": "answer", "title": "Answer", "layout": "detail", "icon": "sparkles"}),
+        ];
+        views.extend(extra.as_array().cloned().unwrap_or_default());
+        reg.handle(
+            op(json!({"op": "ext_register", "ext": "demo", "name": "Demo", "views": views})),
+            &e.sink,
+        )
+        .unwrap()
+        .unwrap();
+        reg.handle(op(json!({"op": "ext_list"})), &ui.sink);
+        reg.handle(
+            op(json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"})),
+            &ui.sink,
+        )
+        .unwrap()
+        .unwrap()["view_session"]
+            .as_u64()
+            .unwrap()
+    }
+
+    fn call(reg: &Registry, w: &Wire, v: Value) -> OpResult {
+        reg.handle(op(v), &w.sink).unwrap()
+    }
+
+    #[test]
+    fn views_take_a_layout_an_icon_and_scopes_as_chips() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        v5(
+            &reg,
+            &e,
+            &ui,
+            json!([{"id": "todos", "title": "Todos", "layout": "list",
+                    "scopes": [{"id": "open", "label": "Open"}], "default_scope": "open"},
+                   {"id": "plain", "title": "Plain"}]),
+        );
+        let views = reg.list()["extensions"][0]["views"].clone();
+        let by = |id: &str| {
+            views
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(by("v")["layout"], "list-detail", "v4's list-preview");
+        assert_eq!(by("plain")["layout"], "list-detail", "the default");
+        assert_eq!(by("answer")["layout"], "detail");
+        assert_eq!(by("answer")["icon"], "sparkles");
+        assert_eq!(by("todos")["layout"], "list");
+        assert_eq!(by("todos")["chips"][0]["id"], "open", "scopes are chips");
+        assert_eq!(by("todos")["default_chip"], "open");
+        let bad = call(
+            &reg,
+            &e,
+            json!({"op": "ext_update", "views": [{"id": "g", "title": "G", "layout": "grid"}]}),
+        );
+        assert_eq!(
+            bad.unwrap_err().0,
+            ErrorCode::BadRequest,
+            "an unknown layout is refused"
+        );
+        let opened = call(
+            &reg,
+            &ui,
+            json!({"op": "ext_view_open", "ext": "demo", "view_id": "answer"}),
+        )
+        .unwrap();
+        assert_eq!(opened["view"]["layout"], "detail");
+    }
+
+    #[test]
+    fn ext_push_reaches_the_panel_of_that_session_for_a_declared_view() {
+        let reg = Registry::new();
+        let (e, ui, other) = (Wire::new(), Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        reg.handle(op(json!({"op": "ext_list"})), &other.sink);
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_push", "view_session": n, "view_id": "answer", "params": {"q": "Which providers?"}}),
+        )
+        .unwrap();
+        let pushed = ui.events("ext_push");
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0]["view_session"], n);
+        assert_eq!(pushed[0]["ext"], "demo");
+        assert_eq!(pushed[0]["view_id"], "answer");
+        assert_eq!(pushed[0]["params"]["q"], "Which providers?");
+        assert!(
+            other.events("ext_push").is_empty(),
+            "only the session's panel"
+        );
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_push", "view_session": n, "view_id": "answer"}),
+        )
+        .unwrap();
+        assert_eq!(
+            ui.events("ext_push")[1]["params"],
+            json!({}),
+            "params default to an empty object"
+        );
+        let missing = call(
+            &reg,
+            &e,
+            json!({"op": "ext_push", "view_session": n, "view_id": "nope"}),
+        );
+        assert_eq!(missing.unwrap_err().0, ErrorCode::NotFound);
+        let stale = call(
+            &reg,
+            &e,
+            json!({"op": "ext_push", "view_session": 999, "view_id": "answer"}),
+        );
+        assert_eq!(stale.unwrap_err().0, ErrorCode::NotFound);
+        // Another extension can't push onto demo's session.
+        let e2 = Wire::new();
+        register(&reg, &e2, "other", json!([])).unwrap();
+        let foreign = call(
+            &reg,
+            &e2,
+            json!({"op": "ext_push", "view_session": n, "view_id": "v"}),
+        );
+        assert_eq!(foreign.unwrap_err().0, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_push_action_is_kept_only_when_it_names_a_view() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_rows", "view_session": n, "rows": [{"id": "m1", "title": "Weekly sync",
+                "actions": [{"id": "open", "label": "Open", "keys": "enter", "push": {"view_id": "answer", "params": {"m": 1}}},
+                            {"id": "bare", "label": "Bare", "push": {"view_id": "answer"}},
+                            {"id": "bad", "label": "Bad", "push": {"params": {}}}]}]}),
+        )
+        .unwrap();
+        let acts = ui.events("ext_view_rows")[0]["rows"][0]["actions"].clone();
+        assert_eq!(
+            acts[0]["push"],
+            json!({"view_id": "answer", "params": {"m": 1}})
+        );
+        assert_eq!(acts[1]["push"], json!({"view_id": "answer", "params": {}}));
+        assert!(
+            acts[2].get("push").is_none(),
+            "a push without a view is dropped"
+        );
+        assert_eq!(acts[2]["id"], "bad", "the action itself stays");
+    }
+
+    #[test]
+    fn ext_view_detail_reaches_its_panel_with_blocks_actions_and_status() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n, "status": "2 matches",
+                   "preview": {"type": "markdown", "title": "Orbit royalty ingestion", "markdown": "## Summary\n\nIngest now."},
+                   "actions": [{"id": "open", "label": "Open in Obsidian", "keys": "enter"},
+                               {"id": "x", "label": "X", "keys": "ctrl+q"}, {"id": "nolabel"}]}),
+        )
+        .unwrap();
+        let d = &ui.events("ext_view_detail")[0];
+        assert_eq!(d["view_session"], n);
+        assert_eq!(d["ext"], "demo");
+        assert_eq!(d["status"], "2 matches");
+        assert_eq!(
+            d["preview"]["blocks"][0]["type"], "heading",
+            "troweld parses the markdown"
+        );
+        assert_eq!(d["preview"]["markdown"], "## Summary\n\nIngest now.");
+        assert_eq!(
+            d["actions"].as_array().unwrap().len(),
+            2,
+            "an action needs a label"
+        );
+        assert!(
+            d["actions"][1].get("keys").is_none(),
+            "a key Trowel doesn't allow is dropped"
+        );
+        // A bad preview is refused; a session that isn't the extension's is dropped.
+        assert!(call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n, "preview": {"type": "video"}})
+        )
+        .is_err());
+        let r = call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": 4242, "preview": {"type": "markdown", "markdown": "x"}}),
+        )
+        .unwrap();
+        assert_eq!(r["dropped"], true);
+        // A text preview in a detail view starts its stream from `initial`, like a pane's.
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n,
+                   "preview": {"type": "text", "stream_id": "ask-1", "initial": "You use ", "question": "Which providers?"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            ui.events("ext_view_detail")[1]["preview"]["question"],
+            "Which providers?"
+        );
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "ask-1", "delta": "**Stripe**"}),
+        );
+        let t = ui.events("ext_text");
+        assert_eq!(t[0]["blocks"][0]["html"], "You use <b>Stripe</b>");
+        // ↵ with text in a detail view: `ext_action` with `row_id: ""` and the query.
+        call(
+            &reg,
+            &ui,
+            json!({"op": "ext_run", "ext": "demo", "row_id": "", "action_id": "ask", "view_session": n, "query": "And PayCo?"}),
+        )
+        .unwrap();
+        let a = &e.events("ext_action")[0];
+        assert_eq!(a["row_id"], "");
+        assert_eq!(a["query"], "And PayCo?");
+        call(
+            &reg,
+            &ui,
+            json!({"op": "ext_run", "ext": "demo", "row_id": "t1", "action_id": "done"}),
+        )
+        .unwrap();
+        assert!(
+            e.events("ext_action")[1].get("query").is_none(),
+            "no query, no field"
+        );
+    }
+
+    #[test]
+    fn stream_parts_are_relayed_cleaned_and_finish_ends_the_stream() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        v5(&reg, &e, &ui, json!([]));
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "a", "status": "Searching your history…"}),
+        );
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "a", "status": "Reading 12 notes", "delta": "You use Stripe [1]."}),
+        );
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "a", "sources": [{"n": 1, "title": "Paygate provider", "meta": "PR · 25 Aug", "target": "pr:1"},
+                                                  {"title": ""}, {"n": "x", "title": "Subscription picker"}],
+                   "suggestions": ["When did we add PayCo?", "", 7, "Who owns Play billing?", "a", "b"]}),
+        );
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "a", "status": "Read 12 notes", "finish": {"elapsed_ms": 2100, "model": "sonnet", "x": 1}}),
+        );
+        let t = ui.events("ext_text");
+        assert_eq!(t.len(), 4);
+        assert_eq!(t[0]["status"], "Searching your history…");
+        assert!(t[0].get("sources").is_none(), "absent parts stay absent");
+        assert_eq!(t[1]["blocks"][0]["html"], "You use Stripe <cite>1</cite>.");
+        assert_eq!(
+            t[2]["sources"],
+            json!([{"n": 1, "title": "Paygate provider", "meta": "PR · 25 Aug", "target": "pr:1"},
+                   {"n": 2, "title": "Subscription picker"}])
+        );
+        assert_eq!(
+            t[2]["suggestions"],
+            json!(["When did we add PayCo?", "Who owns Play billing?", "a"]),
+            "strings only, at most three"
+        );
+        assert_eq!(
+            t[2]["blocks"][0]["html"], "You use Stripe <cite>1</cite>.",
+            "a part alone keeps the text"
+        );
+        assert_eq!(
+            t[3]["finish"],
+            json!({"elapsed_ms": 2100, "model": "sonnet"})
+        );
+        assert_eq!(t[3]["done"], true, "finish ends the stream");
+        // After finish the stream is gone: a late part carries no blocks, so the panel keeps what it drew.
+        text(
+            &reg,
+            &e,
+            json!({"stream_id": "a", "suggestions": ["Later?"]}),
+        );
+        let late = &ui.events("ext_text")[4];
+        assert!(late.get("blocks").is_none(), "{late}");
+        assert_eq!(late["suggestions"], json!(["Later?"]));
+    }
+
+    #[test]
+    fn extension_blocks_are_kept_and_troweld_adds_blocks_only_when_absent() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        register(&reg, &e, "demo", json!([])).unwrap();
+        let rid = select(&reg, &ui, "demo", "m1");
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_preview", "request_id": rid, "preview": {"type": "markdown", "markdown": "# Ignored",
+                "blocks": [{"type": "transcript", "segments": [{"t": "03:12", "speaker": "Jazer", "speaker_index": 1, "html": "Orbit <b>royalty</b>"}]},
+                           {"type": "diff", "rows": [{"label": "Status", "old": "In Progress", "new": "Done"}]},
+                           {"type": "mail", "from": "Mara", "to": ["Ronan"], "subject": "Invoice", "blocks": [{"type": "paragraph", "html": "<img src=x>"}]}]}}),
+        )
+        .unwrap();
+        let p = &ui.events("ext_preview")[0]["preview"];
+        let kinds: Vec<&str> = p["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["transcript", "diff", "mail"],
+            "the extension's blocks, not the markdown's"
+        );
+        assert_eq!(
+            p["blocks"][2]["blocks"][0]["html"], "&lt;img src=x&gt;",
+            "inline html is cleaned"
+        );
+        assert_eq!(
+            p["markdown"], "# Ignored",
+            "markdown stays for older panels"
+        );
+        let rid = select(&reg, &ui, "demo", "m2");
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_preview", "request_id": rid, "preview": {"type": "markdown", "markdown": "# Parsed"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            ui.events("ext_preview")[1]["preview"]["blocks"][0]["type"],
+            "heading"
+        );
+        let rid = select(&reg, &ui, "demo", "m3");
+        let bad = call(
+            &reg,
+            &e,
+            json!({"op": "ext_preview", "request_id": rid, "preview": {"type": "markdown", "blocks": {"type": "paragraph"}}}),
+        );
+        assert!(bad.is_err(), "blocks is a list");
+        let rid = select(&reg, &ui, "demo", "m4");
+        let huge: Vec<Value> = (0..3000)
+            .map(|_| json!({"type": "paragraph", "html": "x".repeat(100)}))
+            .collect();
+        let big = call(
+            &reg,
+            &e,
+            json!({"op": "ext_preview", "request_id": rid, "preview": {"type": "markdown", "blocks": huge}}),
+        );
+        assert!(big.is_err(), "blocks are capped");
+    }
+
+    #[test]
+    fn a_toast_id_reaches_the_panel_so_it_can_replace_in_place() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_toast", "text": "Sending…", "style": "progress", "toast_id": "send-1"}),
+        )
+        .unwrap();
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_toast", "text": "Sent", "style": "success", "toast_id": "send-1"}),
+        )
+        .unwrap();
+        call(&reg, &e, json!({"op": "ext_toast", "text": "Plain"})).unwrap();
+        let t = ui.events("ext_toast");
+        assert_eq!(t[0]["toast_id"], "send-1");
+        assert_eq!(t[1]["toast_id"], "send-1");
+        assert_eq!(t[1]["style"], "success");
+        assert!(t[2]["toast_id"].is_null());
+    }
+
+    #[test]
+    fn ext_push_without_a_session_goes_to_every_panel() {
+        let reg = Registry::new();
+        let (e, ui, other) = (Wire::new(), Wire::new(), Wire::new());
+        v5(&reg, &e, &ui, json!([]));
+        reg.handle(op(json!({"op": "ext_list"})), &other.sink);
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_push", "view_id": "answer", "params": {"q": "From a toast"}}),
+        )
+        .unwrap();
+        for w in [&ui, &other] {
+            let p = &w.events("ext_push")[0];
+            assert!(p["view_session"].is_null(), "{p}");
+            assert_eq!(p["view_id"], "answer");
+            assert_eq!(p["ext"], "demo");
+        }
+        let missing = call(&reg, &e, json!({"op": "ext_push", "view_id": "nope"}));
+        assert_eq!(missing.unwrap_err().0, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_detail_may_clear_the_query_and_a_stream_may_carry_blocks_before() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n, "clear_query": true,
+                   "preview": {"type": "text", "stream_id": "t2", "question": "And PayCo?",
+                               "blocks_before": [{"type": "turn", "question": "Which providers?"},
+                                                 {"type": "paragraph", "html": "Stripe <img src=x>"},
+                                                 {"type": "mail", "from": "Mara", "subject": "Invoice", "collapsed": true}]}}),
+        )
+        .unwrap();
+        let d = &ui.events("ext_view_detail")[0];
+        assert_eq!(d["clear_query"], true);
+        let before = &d["preview"]["blocks_before"];
+        assert_eq!(before[0]["type"], "turn");
+        assert_eq!(before[1]["html"], "Stripe &lt;img src=x&gt;");
+        assert_eq!(before[2]["collapsed"], true);
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n, "preview": {"type": "markdown", "markdown": "x"}}),
+        )
+        .unwrap();
+        assert_eq!(ui.events("ext_view_detail")[1]["clear_query"], false);
+        let bad = call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_detail", "view_session": n,
+                   "preview": {"type": "text", "stream_id": "t3", "blocks_before": "nope"}}),
+        );
+        assert!(bad.is_err());
     }
 }

@@ -150,6 +150,9 @@ mod tests {
             r#"{"id":1,"op":"ext_select","ext":"demo","row_id":"r"}"#,
             r#"{"id":1,"op":"ext_run","ext":"demo","row_id":"r","action_id":"a"}"#,
             r#"{"id":1,"op":"ext_restart","ext":"demo"}"#,
+            r#"{"id":1,"op":"ext_push","view_session":2,"view_id":"answer","params":{"q":"x"}}"#,
+            r#"{"id":1,"op":"ext_push","view_id":"answer"}"#,
+            r#"{"id":1,"op":"ext_view_detail","view_session":2,"preview":{"type":"markdown","markdown":"x"}}"#,
         ];
         let mut seen = std::collections::HashSet::new();
         for raw in samples {

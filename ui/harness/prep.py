@@ -31,7 +31,7 @@ hooks = """
   function harnessType(t) { query.text = t; root.queryEdited() }
   function harnessTab(id) { if (root.view === "clipboard") root.views.clipboard.chips.pick(id); else root.search.tabs.pick(id) }
   function harnessActions() { actions.actions = root.actionsFor(); if (actions.actions.length) actions.open() }
-  function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
+  function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "pane": root.views.ext.pane, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
   function harnessSheet(ok) { if (ok) confirmSheet.confirm(); else confirmSheet.cancel() }
   function harnessExtState() {
     var v = root.views.ext, mainPane = null
@@ -61,6 +61,27 @@ hooks = """
       query: query.text, actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : []})
   }
   function harnessWindowItem() { return panel.contentItem }
+  // Protocol v5 (17.G): a key through the field's handler as the panel gets it, or into the pane's reading zone.
+  function harnessKey(key, mods, text) { var ev = {"key": key, "modifiers": mods || 0, "text": text || "", "accepted": false}; query.keyPressed(ev); return ev.accepted }
+  function harnessReaderKey(key, mods, text) { return root.views.ext.pane.readerKey({"key": key, "modifiers": mods || 0, "text": text || "", "accepted": false}) }
+  function harnessDetail() {
+    var v = root.views.ext, p = v.pane, kinds = {}, hits = 0
+    var stops = p.readable ? p.collectStops() : []
+    for (var i = 0; i < stops.length; i++) kinds[stops[i].kind] = (kinds[stops[i].kind] || 0) + 1
+    p.walk(p, function (it) { if (it.isHit === true) hits++ })
+    var shownTitle = p.kind === "markdown" && p.preview.title ? p.preview.title : ""
+    return JSON.stringify({view: root.view, crumb: root.current.crumb, crumbIcon: root.crumbIconFor(root.view), layout: v.layout, depth: v.innerDepth,
+      pushed: root.stack.depth > 0 || root.current.innerDepth > 0, back: root.backKey[1], selection: root.selection, query: query.text,
+      session: v.session, status: root.current.statusText, statusIcon: root.current.statusIcon, footer: root.current.footerKeys.map(function (k) { return k.join(" ") }),
+      kind: p.kind, title: shownTitle, question: p.question, before: p.beforeBlocks.map(function (b) { return b.type + (b.collapsed ? ":collapsed" : "") }), thinking: p.thinking, streaming: p.streaming, stream: p.streamText,
+      sources: p.sources.length, suggestions: p.kind === "text" ? p.stream.suggestions.length : 0, stops: kinds,
+      blocks: p.proseBlocks.map(function (b) { return b.type }), paneWidth: p.width, cardWidth: p.cardWidth, contentWidth: p.contentWidth, padX: p.padX, padY: p.padY,
+      listShown: v.hasList, fieldShown: v.fieldShown, reading: p.reading, stop: p.stop ? p.stop.kind + ":" + (p.stop.href || (p.stop.n >= 0 ? p.stop.n : p.stop.index)) : "",
+      allSelected: p.allSelected, copied: p.lastCopied, hits: hits,
+      toast: toast.visible ? toast.text : "", toastStyle: toast.style, toastId: toast.toastId, toastInPlace: toast.inPlace,
+      sheet: confirmSheet.open, sheetTitle: confirmSheet.spec.title || "", actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : [],
+      form: p.kind === "form" ? p.form.describe() : null, formDirty: p.form.dirty, formGuarded: p.form.guarded, formPage: p.form.page})
+  }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
     var st = root.views.settings, pr = root.views.procs, mn = root.views.menu

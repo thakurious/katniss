@@ -124,6 +124,8 @@ impl Peer {
         let hello = p.call(json!({"op": "hello", "protocol": 4, "client": client, "pid": 1}));
         assert_eq!(hello["protocol"], 4);
         assert!(hello["capabilities"].to_string().contains("extensions"));
+        // Protocol v5 (17.G): push, detail views, stream parts, v5 blocks, toast ids.
+        assert!(hello["capabilities"].to_string().contains("\"ext-ui-3\""));
         p
     }
 

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -287,6 +287,56 @@ test("17.E: number and duration fields next to each other share a row, three at 
   assert.deepEqual(plain(X.formRows([f("text"), f("choice"), f("number"), f("duration"), f("duration"), f("date")])), [[0], [1], [2, 3, 4], [5]]);
   assert.deepEqual(plain(X.formRows([f("number"), f("number"), f("number"), f("number"), f("text"), f("duration")])), [[0, 1, 2], [3], [4], [5]]);
   assert.deepEqual(plain(X.formRows([])), []);
+});
+
+test("17.G: readonly and disabled fields keep their value and take no keys", () => {
+  const fields = [{ id: "from", kind: "readonly", value: "Mara" }, { id: "to", kind: "text", disabled: true, value: "Ronan" }, { id: "note", kind: "text" }];
+  assert.equal(X.fieldMode(fields[0]), "readonly");
+  assert.deepEqual(plain(X.formValues(fields, { from: "hacked", note: "hi" }, new Date(2026, 10, 25)).values), { from: "Mara", to: "Ronan", note: "hi" });
+  assert.deepEqual(fields.map(X.focusable), [false, false, true]);
+});
+
+test("17.G: a form is dirty only when a value changed", () => {
+  const fields = [{ id: "a", kind: "text", value: "x" }, { id: "t", kind: "tags", value: ["m"] }, { id: "n", kind: "number", value: 3 }];
+  assert.equal(X.isDirty(fields, {}), false);
+  assert.equal(X.isDirty(fields, { a: "x", n: "3", t: ["m"] }), false);
+  assert.equal(X.isDirty(fields, { a: "y" }), true);
+  assert.equal(X.isDirty(fields, { t: ["m", "k"] }), true);
+  assert.equal(X.isDirty([{ id: "r", kind: "readonly", value: "x" }], { r: "y" }), false);
+});
+
+test("17.G: a stream takes text, parts and finish; blocks stay until new ones come", () => {
+  let st = X.newStream({ initial: "" });
+  assert.equal(X.thinking(st).phase, "none");
+  st = X.applyText(st, { status: "Searching your history…" });
+  assert.deepEqual(plain(X.thinking(st)), { phase: "active", text: "Searching your history…" });
+  assert.equal(X.answerStatus(st), "Searching your history…");
+  st = X.applyText(st, { status: "Reading 12 notes", delta: "You use", blocks: [{ type: "paragraph", html: "You use" }] });
+  assert.equal(X.thinking(st).phase, "done", "text arrived: the line collapses");
+  st = X.applyText(st, { delta: " Stripe" });
+  assert.equal(st.blocks, null, "a text change without blocks is parsed by the panel");
+  st = X.applyText(st, { sources: [{ n: 1, title: "A" }, { n: 2, title: "B" }], suggestions: ["a", "b", "c", "d"] });
+  assert.equal(st.text, "You use Stripe");
+  assert.equal(st.suggestions.length, 3);
+  assert.equal(st.streaming, true);
+  st = X.applyText(st, { status: "Read 12 notes", finish: { elapsed_ms: 2100, model: "sonnet" } });
+  assert.equal(st.streaming, false);
+  assert.deepEqual(plain(X.thinking(st)), { phase: "done", text: "Read 12 notes in 2.1 s" });
+  assert.equal(X.answerStatus(st), "Answered in 2.1 s · 2 sources · sonnet");
+  const err = X.applyText(X.newStream({}), { error: "Claude is busy" });
+  assert.equal(err.streaming, false);
+  assert.equal(err.error, "Claude is busy");
+  assert.equal(X.seconds(42000), "42 s");
+  assert.equal(X.seconds(65000), "1 min 5 s");
+});
+
+test("17.G: sources from the stream and from blocks; Ctrl+n finds source n; Ctrl+K lists the unclaimed ones", () => {
+  const all = plain(X.allSources([{ n: 1, title: "A" }], [{ type: "paragraph" }, { type: "sources", items: [{ n: 4, title: "D" }] }]));
+  assert.deepEqual(all.map((s) => s.n), [1, 4]);
+  assert.equal(X.sourceFor(all, 4).title, "D");
+  assert.equal(X.sourceFor(all, 2), null);
+  const acts = plain(X.detailActions([{ id: "ask", label: "Follow up", keys: "enter" }, { id: "snooze", label: "Snooze", keys: "ctrl+4" }], all));
+  assert.deepEqual(acts.map((a) => a.id + "/" + a.keys), ["ask/↵", "snooze/ctrl 4", "source:1/ctrl 1"]);
 });
 
 console.log(`extmodel: ${n} tests passed`);

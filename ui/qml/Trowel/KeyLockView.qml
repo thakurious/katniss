@@ -11,6 +11,13 @@ ViewBase {
   placeholder: "How long? Pick one, or type 45 or 3m"
   emptyTitle: "Type a duration, like 45 or 3m"
   emptyDetail: "Up to 30 minutes."
+  showEmpty: false
+  overlayData: [
+    ViewEmpty {
+      host: view
+      icon: "keyboard"
+    }
+  ]
   statusText: "Locks every keyboard; the mouse keeps working"
   footerKeys: [["↵", "Lock"], ["esc", view.panel.backKey[1]]]
   model: lockRows
@@ -75,20 +82,23 @@ ViewBase {
       anchors.fill: parent
       panel: view.panel
       model: lockRows
-      delegate: SettingRow {
+      // A clock icon and the duration (05-views-trowel → Lock keyboard); a typed one says so.
+      delegate: Item {
         id: lockCell
         required property string rowId
         required property string title
         required property bool custom
         width: lockList.width
-        entry: ({
-            "glyph": "",
-            "title": lockCell.title
-          })
-        accessory: lockCell.custom ? "Typed" : ""
-        selected: view.panel.selection === lockCell.rowId
-        onClicked: view.panel.choose(lockCell.rowId, true)
-        onOpened: view.panel.openSelected()
+        height: Tokens.rowHeight
+        ListRow {
+          anchors.fill: parent
+          glyph: "clock"
+          title: lockCell.title
+          accessory: lockCell.custom ? "Typed" : ""
+          selected: view.panel.selection === lockCell.rowId
+          onClicked: view.panel.choose(lockCell.rowId, true)
+          onOpened: view.panel.openSelected()
+        }
       }
     }
   ]

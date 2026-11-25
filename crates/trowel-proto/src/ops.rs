@@ -376,6 +376,18 @@ pub enum Op {
         done: bool,
         #[serde(default)]
         error: Option<String>,
+        /// Protocol v5 (17.G) stream parts, relayed to panels: a thinking line ("Reading 12 notes").
+        #[serde(default)]
+        status: Option<String>,
+        /// `[{n, title, meta?, kind?, target?}]`: the answer's sources (Ctrl+n opens source n).
+        #[serde(default)]
+        sources: Option<Vec<Value>>,
+        /// Up to three follow-up questions drawn as chips under the answer.
+        #[serde(default)]
+        suggestions: Option<Vec<Value>>,
+        /// `{elapsed_ms, model?}`: the answer is complete (the caret goes, the status shows the time).
+        #[serde(default)]
+        finish: Option<Value>,
     },
     ExtToast {
         text: String,
@@ -389,6 +401,32 @@ pub enum Op {
         /// dropped and Trowel reads the style from the words.
         #[serde(default)]
         style: Option<String>,
+        /// Protocol v5: a toast with the same `toast_id` replaces the visible one in place (progress → success).
+        /// Named `toast_id` on the wire because `id` is the request envelope's.
+        #[serde(default)]
+        toast_id: Option<String>,
+    },
+    /// Protocol v5: push the extension's view `view_id` on top of the view whose session is `view_session`.
+    /// Without `view_session` (a toast button, say) the view is pushed onto whatever the panel shows.
+    ExtPush {
+        #[serde(default)]
+        view_session: Option<u64>,
+        view_id: String,
+        #[serde(default)]
+        params: Value,
+    },
+    /// Protocol v5: a `detail` view's content: any preview kind, the actions ↵ / Ctrl+1–9 / Ctrl+K run, and
+    /// the action bar's status.
+    ExtViewDetail {
+        view_session: u64,
+        preview: Value,
+        #[serde(default)]
+        actions: Option<Vec<Value>>,
+        #[serde(default)]
+        status: Option<String>,
+        /// Empty the view's field after this answer (a follow-up was taken).
+        #[serde(default)]
+        clear_query: bool,
     },
     /// Up to 64 texts of at most 8 KiB each; `purpose` picks EmbeddingGemma's task prefix.
     EmbedTexts {
@@ -438,6 +476,9 @@ pub enum Op {
         view_session: Option<u64>,
         #[serde(default)]
         form: Option<Value>,
+        /// Protocol v5: ↵ with text in a `detail` view's field runs its `enter` action with that text.
+        #[serde(default)]
+        query: Option<String>,
     },
 }
 
@@ -565,6 +606,8 @@ pub const KNOWN_OPS: &[&str] = &[
     "ext_select",
     "ext_run",
     "ext_restart",
+    "ext_push",
+    "ext_view_detail",
 ];
 
 impl Op {
@@ -644,6 +687,8 @@ impl Op {
                 | Self::ExtSelect { .. }
                 | Self::ExtRun { .. }
                 | Self::ExtRestart { .. }
+                | Self::ExtPush { .. }
+                | Self::ExtViewDetail { .. }
         )
     }
 
@@ -731,6 +776,8 @@ impl Op {
             Self::ExtSelect { .. } => "ext_select",
             Self::ExtRun { .. } => "ext_run",
             Self::ExtRestart { .. } => "ext_restart",
+            Self::ExtPush { .. } => "ext_push",
+            Self::ExtViewDetail { .. } => "ext_view_detail",
         }
     }
 }

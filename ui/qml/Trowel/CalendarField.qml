@@ -95,7 +95,7 @@ PopField {
           width: days.cell
           height: Tokens.px(30)
           radius: Tokens.radiusSm
-          color: modelData.selected ? Tokens.accent : (cursor ? Tokens.selected : (dayMouse.containsMouse ? Theme.alpha(Tokens.selected, 0.5) : "transparent"))
+          color: modelData.selected ? Tokens.accent : (cursor ? Tokens.selected : (dayMouse.containsMouse ? Tokens.surface2 : "transparent"))
           border.width: modelData.today && !modelData.selected ? 1 : 0
           border.color: Tokens.borderStrong
           Text {

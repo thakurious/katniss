@@ -1,8 +1,12 @@
 import QtQuick
 import QtQuick.Controls
+import "DeskModel.js" as DeskModel
+import "Fmt.js" as Fmt
 
-// PROTOCOL preview types: image, pdf_page, code, text, audio, video.
-// DigUp PreviewPicture / CodeLines / Passage — not an embedded editor.
+// The file detail in search (05-views-trowel → Search, Detail File): the file name in `titleLg` with where it matched,
+// the preview filling the middle (PROTOCOL preview types: an image or PDF page fitted, code with line numbers and the
+// matched words, a passage with marks, audio and video with the moment bar), then Properties (Kind, Size, Modified,
+// Folder). DigUp PreviewPicture / CodeLines / Passage — not an embedded editor.
 // `upstream/Sources/DigUpApp/Previews.swift`
 Item {
   id: root
@@ -86,7 +90,7 @@ Item {
     var pos = 0
     for (var j = 0; j < spans.length; j++) {
       out += escapeHtml(text.substring(pos, spans[j][0]))
-      out += "<span style=\"background-color:#ffdb33;color:#000000\">" + escapeHtml(text.substring(spans[j][0], spans[j][1])) + "</span>"
+      out += "<span style=\"background-color:" + Tokens.accentSoft + ";color:" + Tokens.text + ";font-weight:600\">" + escapeHtml(text.substring(spans[j][0], spans[j][1])) + "</span>"
       pos = spans[j][1]
     }
     out += escapeHtml(text.substring(pos))
@@ -155,174 +159,295 @@ Item {
     return ""
   }
 
-  Rectangle {
-    id: card
-    anchors.fill: parent
-    anchors.margins: 10
-    visible: root.showPicture || root.showCode || root.showText || root.showAudio
-    radius: 8
-    color: Theme.alpha(Theme.foreground, 0.045)
-    border.width: Theme.hairlineWidth()
-    border.color: Theme.alpha(Theme.foreground, 0.1)
-    clip: true
-
-    Image {
-      id: pic
-      anchors.fill: parent
-      anchors.margins: 1
-      visible: root.showPicture
-      source: root.showPicture ? root.fileUrl(root.picturePath()) : ""
-      fillMode: Image.PreserveAspectFit
-      asynchronous: true
-      cache: true
-      sourceSize.width: Math.max(Math.round(width), 132)
-      sourceSize.height: Math.max(Math.round(height), 132)
+  readonly property bool hasRow: !!(root.row && (root.row.name || root.row.title))
+  readonly property var raw: root.row && root.row.raw ? root.row.raw : ({})
+  readonly property bool hasPreview: root.showPicture || root.showCode || root.showText || root.showAudio
+  readonly property var props: {
+    if (!root.hasRow)
+      return []
+    var kinds = {
+      "image": "Image",
+      "screenshot": "Screenshot",
+      "pdf": "PDF",
+      "doc": "Document",
+      "video": "Video",
+      "audio": "Audio",
+      "code": "Code",
+      "txt": "Text",
+      "text": "Text",
+      "md": "Markdown"
     }
+    var k = root.row.kind || ""
+    return [{
+        "label": "Kind",
+        "value": kinds[k] || (k ? k.charAt(0).toUpperCase() + k.slice(1) : "")
+      }, {
+        "label": "Size",
+        "value": root.raw.size ? DeskModel.bytes(root.raw.size) : ""
+      }, {
+        "label": "Length",
+        "value": root.raw.duration ? Fmt.duration(root.raw.duration) : ""
+      }, {
+        "label": "Modified",
+        "value": root.raw.modified ? Fmt.dayTime(root.raw.modified, Date.now() / 1000) : ""
+      }, {
+        "label": "Folder",
+        "value": root.row.folder || ""
+      }]
+  }
 
-    Rectangle {
-      visible: root.ptype === "pdf_page" && root.preview && root.preview.band
+  // The card's content area (`.tw-detail-scroll`: 16 × 20 inside the card ViewBase draws).
+  Column {
+    id: frame
+    visible: root.hasRow
+    x: 4 + Tokens.px(20)
+    y: 6 + Tokens.px(16)
+    width: root.width - 10 - Tokens.px(40)
+    height: root.height - 12 - Tokens.px(32)
+    spacing: Tokens.px(12)
+
+    DetailHead {
+      id: head
       width: parent.width
-      y: {
-        var b = root.preview && root.preview.band
-        if (!b || b.length < 2)
-          return 0
-        return parent.height * b[0]
-      }
-      height: {
-        var b = root.preview && root.preview.band
-        if (!b || b.length < 2)
-          return 0
-        return parent.height * Math.max(0, b[1] - b[0])
-      }
-      color: Theme.alpha(Theme.accent, 0.18)
+      titleLines: 2
+      title: root.hasRow ? (root.row.title || root.row.name) : ""
+      tags: root.row && root.row.place ? [{
+          "text": root.row.place
+        }] : []
     }
 
-    ListView {
-      id: codeView
-      anchors.fill: parent
-      visible: root.showCode
+    // The preview: a `window` box with a 1 px border (`.tw-codeblock`), as tall as the card allows.
+    Rectangle {
+      id: card
+      width: parent.width
+      height: Math.max(Tokens.px(96), frame.height - head.height - props.height - frame.spacing * 2)
+      radius: Tokens.radiusSm
+      color: Tokens.window
+      border.width: 1
+      border.color: Tokens.border
       clip: true
-      boundsBehavior: Flickable.StopAtBounds
-      model: root.codeLines
-      spacing: 1
-      ScrollBar.vertical: ScrollBar {
-        policy: ScrollBar.AsNeeded
+
+      Image {
+        id: pic
+        anchors.fill: parent
+        anchors.margins: 1
+        visible: root.showPicture
+        source: root.showPicture ? root.fileUrl(root.picturePath()) : ""
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        cache: true
+        sourceSize.width: Math.max(Math.round(width), 132)
+        sourceSize.height: Math.max(Math.round(height), 132)
       }
 
-      header: Item {
-        width: 1
-        height: 8
-      }
-      footer: Item {
-        width: 1
-        height: 8
+      Rectangle {
+        visible: root.ptype === "pdf_page" && root.preview && root.preview.band
+        width: parent.width
+        y: {
+          var b = root.preview && root.preview.band
+          if (!b || b.length < 2)
+            return 0
+          return parent.height * b[0]
+        }
+        height: {
+          var b = root.preview && root.preview.band
+          if (!b || b.length < 2)
+            return 0
+          return parent.height * Math.max(0, b[1] - b[0])
+        }
+        color: Tokens.accentSoft
       }
 
-      delegate: Item {
-        width: codeView.width
-        height: Math.max(lineText.implicitHeight, numText.implicitHeight) + 1
-        readonly property var lineObj: (typeof modelData !== "undefined") ? modelData : ({})
-        readonly property int lineNo: Number(lineObj && lineObj.n ? lineObj.n : index + 1)
-        readonly property bool isFocus: root.focusLine > 0 && lineNo === root.focusLine
+      ListView {
+        id: codeView
+        anchors.fill: parent
+        anchors.margins: 1
+        visible: root.showCode
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: root.codeLines
+        ScrollBar.vertical: ScrollBar {
+          id: codeBar
+          policy: ScrollBar.AsNeeded
+          visible: codeBar.size < 1
+          implicitWidth: Tokens.px(8)
+          padding: 2
+          contentItem: Rectangle {
+            implicitWidth: Tokens.px(4)
+            radius: width / 2
+            color: Tokens.borderStrong
+            opacity: codeBar.active || codeBar.hovered ? 1 : 0.45
+          }
+          background: Item {}
+        }
 
-        Rectangle {
-          anchors.fill: parent
-          visible: parent.isFocus
-          color: Theme.alpha(Theme.brandAmber, 0.16)
+        header: Item {
+          width: 1
+          height: Tokens.px(8)
+        }
+        footer: Item {
+          width: 1
+          height: Tokens.px(8)
+        }
+
+        delegate: Item {
+          width: codeView.width
+          height: Type.code.lineHeight
+          readonly property var lineObj: (typeof modelData !== "undefined") ? modelData : ({})
+          readonly property int lineNo: Number(lineObj && lineObj.n ? lineObj.n : index + 1)
+          readonly property bool isFocus: root.focusLine > 0 && lineNo === root.focusLine
+
+          Rectangle {
+            anchors.fill: parent
+            visible: parent.isFocus
+            color: Tokens.accentSoft
+          }
+
+          Text {
+            id: numText
+            anchors.left: parent.left
+            anchors.leftMargin: Tokens.px(8)
+            anchors.verticalCenter: parent.verticalCenter
+            width: Tokens.px(32)
+            text: String(lineNo)
+            color: parent.isFocus ? Tokens.textSecondary : Tokens.textTertiary
+            font.family: Type.code.family
+            font.pixelSize: Type.code.size
+            font.features: {
+              "tnum": 1
+            }
+            horizontalAlignment: Text.AlignRight
+          }
+
+          Text {
+            id: lineText
+            anchors.left: numText.right
+            anchors.leftMargin: Tokens.px(12)
+            anchors.right: parent.right
+            anchors.rightMargin: Tokens.px(10)
+            anchors.verticalCenter: parent.verticalCenter
+            readonly property string plain: (lineObj && lineObj.text) ? String(lineObj.text) : ""
+            readonly property string rich: root.marked(plain, true)
+            text: rich.length ? rich : plain
+            textFormat: rich.length ? Text.RichText : Text.PlainText
+            color: Tokens.text
+            font.family: Type.code.family
+            font.pixelSize: Type.code.size
+            wrapMode: Text.NoWrap
+            elide: Text.ElideRight
+          }
+        }
+
+        onModelChanged: Qt.callLater(root.scrollCodeToFocus)
+      }
+
+      Flickable {
+        id: passageFlick
+        anchors.fill: parent
+        anchors.margins: 1
+        visible: root.showText
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: width
+        contentHeight: passageText.height + Tokens.px(24)
+        ScrollBar.vertical: ScrollBar {
+          id: passageBar
+          policy: ScrollBar.AsNeeded
+          visible: passageBar.size < 1
+          implicitWidth: Tokens.px(8)
+          padding: 2
+          contentItem: Rectangle {
+            implicitWidth: Tokens.px(4)
+            radius: width / 2
+            color: Tokens.borderStrong
+            opacity: passageBar.active || passageBar.hovered ? 1 : 0.45
+          }
+          background: Item {}
         }
 
         Text {
-          id: numText
-          anchors.left: parent.left
-          anchors.leftMargin: 8
-          width: 36
-          text: String(lineNo)
-          color: Theme.muted
-          font.family: Theme.monoFamily
-          font.pixelSize: Theme.captionSize
-          horizontalAlignment: Text.AlignRight
-        }
-
-        Text {
-          id: lineText
-          anchors.left: numText.right
-          anchors.leftMargin: 10
-          anchors.right: parent.right
-          anchors.rightMargin: 8
-          readonly property string plain: (lineObj && lineObj.text) ? String(lineObj.text) : ""
-          readonly property string rich: root.marked(plain, true)
-          text: rich.length ? rich : plain
+          id: passageText
+          x: Tokens.px(12)
+          y: Tokens.px(10)
+          width: passageFlick.width - Tokens.px(24)
+          readonly property string rich: root.marked(root.passageBody, false)
+          text: rich.length ? rich : root.passageBody
           textFormat: rich.length ? Text.RichText : Text.PlainText
-          color: Theme.foreground
-          font.family: Theme.monoFamily
-          font.pixelSize: Theme.captionSize
-          wrapMode: Text.NoWrap
-          elide: Text.ElideRight
+          color: Tokens.text
+          font.family: Type.body.family
+          font.pixelSize: Type.body.size
+          font.features: Type.features
+          lineHeightMode: Text.FixedHeight
+          lineHeight: Type.body.lineHeight
+          wrapMode: Text.Wrap
         }
       }
 
-      onModelChanged: Qt.callLater(root.scrollCodeToFocus)
+      // Audio: the line icon over the moment bar.
+      Icon {
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: -Tokens.px(8)
+        visible: root.showAudio
+        name: "audio-lines"
+        size: Tokens.px(32)
+        color: Tokens.textTertiary
+      }
+
+      MomentBar {
+        visible: root.showAudio || root.ptype === "video"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Tokens.px(12)
+        onImage: root.ptype === "video"
+        start: root.preview && root.preview.start ? root.preview.start : 0
+        end: root.preview && root.preview.end ? root.preview.end : 0
+        duration: root.preview && root.preview.duration ? root.preview.duration : 1
+      }
+
+      // Waiting for the preview: nothing for 150 ms, then a skeleton (never a centred copy of the row).
+      Skeleton {
+        x: Tokens.px(12)
+        y: Tokens.px(12)
+        width: parent.width - Tokens.px(24)
+        visible: !root.hasPreview && !root.reasonOnly
+        active: visible
+      }
+
+      // No preview for this file: say why, quietly.
+      Column {
+        anchors.centerIn: parent
+        width: parent.width - Tokens.px(32)
+        visible: root.reasonOnly || (root.showPicture && pic.status === Image.Error && !root.picturePath())
+        spacing: Tokens.px(6)
+        Icon {
+          anchors.horizontalCenter: parent.horizontalCenter
+          name: "eye-off"
+          size: Tokens.rowIconSize
+          color: Tokens.textTertiary
+        }
+        Text {
+          width: parent.width
+          horizontalAlignment: Text.AlignHCenter
+          text: root.row && root.row.reason ? root.row.reason : "No preview for this file"
+          wrapMode: Text.WordWrap
+          color: Tokens.textSecondary
+          font.family: Type.caption.family
+          font.pixelSize: Type.caption.size
+          font.features: Type.features
+        }
+      }
     }
 
-    Flickable {
-      id: passageFlick
-      anchors.fill: parent
-      visible: root.showText
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
-      contentWidth: width
-      contentHeight: passageText.height + 28
-      ScrollBar.vertical: ScrollBar {
-        policy: ScrollBar.AsNeeded
-      }
-      ScrollBar.horizontal: ScrollBar {
-        policy: ScrollBar.AlwaysOff
-      }
-
-      Text {
-        id: passageText
-        x: 14
-        y: 14
-        width: passageFlick.width - 28
-        readonly property string rich: root.marked(root.passageBody, false)
-        text: rich.length ? rich : root.passageBody
-        textFormat: rich.length ? Text.RichText : Text.PlainText
-        color: Theme.foreground
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize
-        lineHeight: 1.35
-        wrapMode: Text.Wrap
-      }
-    }
-
-    MomentBar {
-      visible: root.showAudio || root.ptype === "video"
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.bottom: parent.bottom
-      anchors.margins: 8
-      start: root.preview && root.preview.start ? root.preview.start : 0
-      end: root.preview && root.preview.end ? root.preview.end : 0
-      duration: root.preview && root.preview.duration ? root.preview.duration : 1
+    PropGrid {
+      id: props
+      width: parent.width
+      items: root.props
     }
   }
 
-  PlaceBadge {
-    anchors.right: card.right
-    anchors.bottom: card.bottom
-    anchors.margins: 8
-    visible: !!(card.visible && root.row && root.row.place)
-    text: (root.row && root.row.place) ? root.row.place : ""
-    onImage: root.showPicture
-  }
-
-  EmptyState {
-    visible: !root.ptype || root.ptype.length === 0 || (root.showPicture && pic.status === Image.Error && !root.picturePath())
-    anchors.centerIn: parent
-    width: parent.width - 24
-    title: (root.row && root.row.name) ? root.row.name : ""
-    detail: (root.row && root.row.reason) ? root.row.reason : ""
-  }
+  // A row the daemon can't preview: its reason, no skeleton.
+  readonly property bool reasonOnly: !root.hasPreview && !!(root.row && root.row.reason) && !root.ptype
 
   function scrollCodeToFocus() {
     if (!root.showCode || !codeView.count)

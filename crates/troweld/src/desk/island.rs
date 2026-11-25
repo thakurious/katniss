@@ -189,6 +189,29 @@ mod tests {
     }
 
     #[test]
+    fn a_lucide_icon_name_reaches_subscribers_untouched() {
+        // Protocol v5 (17.G): an activity's icon is a Lucide name (or an old glyph name); the island draws it, an
+        // unknown name as circle-help. The daemon never rewrites it.
+        let island = Island::default();
+        let (sink, got) = recorder();
+        island.subscribe(sink);
+        for icon in ["mic", "sparkles", "timer", "no-such-icon"] {
+            let a: IslandActivity =
+                serde_json::from_value(json!({"id": icon, "icon": icon, "title": "x"})).unwrap();
+            island.post(a);
+        }
+        let last = got.lock().unwrap().last().cloned().unwrap();
+        let mut icons: Vec<String> = last["activities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["icon"].as_str().unwrap().to_string())
+            .collect();
+        icons.sort();
+        assert_eq!(icons, ["mic", "no-such-icon", "sparkles", "timer"]);
+    }
+
+    #[test]
     fn priority_then_age_and_replace_keeps_place() {
         let island = Island::default();
         let (sink, got) = recorder();

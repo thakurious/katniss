@@ -736,3 +736,173 @@ function plain(html) {
   h = h.replace(/<cite>(\d+)<\/cite>/g, "[$1]").replace(/<br>/g, "\n").replace(/<[^>]+>/g, "")
   return unescapeHtml(h)
 }
+
+// ---- Phase 17.G: the reading zone. ----
+
+// The links and citations of an inline H in reading order: [{href, label}] (a citation is href "cite:N", label N).
+function linksOf(html) {
+  var out = []
+  var re = /<a href="([^"]*)">([\s\S]*?)<\/a>|<cite>(\d+)<\/cite>/g
+  var m
+  while ((m = re.exec(String(html || ""))) !== null) {
+    if (m[3] !== undefined)
+      out.push({
+        href: "cite:" + m[3],
+        label: m[3]
+      })
+    else
+      out.push({
+        href: unescapeHtml(m[1]),
+        label: plain(m[2])
+      })
+  }
+  return out
+}
+
+// Blocks as the plain text a reader copies (Ctrl A, Ctrl C in the reading zone): text as text, code fenced and tables
+// as Markdown, sources, transcripts, diffs and mails spelled out. Blocks are separated by a blank line.
+function blocksText(blocks, indent) {
+  var pad = indent || ""
+  var out = []
+  for (var i = 0; i < (blocks || []).length; i++) {
+    var b = blocks[i] || {}
+    var t = ""
+    switch (b.type) {
+    case "heading":
+    case "paragraph":
+      t = plain(b.html)
+      break
+    case "list":
+      t = (b.items || []).map(function (it, k) {
+        var mark = it.checked === true ? "- [x] " : (it.checked === false ? "- [ ] " : (b.ordered ? ((b.start || 1) + k) + ". " : "- "))
+        var nested = (it.blocks || []).length ? "\n" + blocksText(it.blocks, pad + "  ") : ""
+        return pad + mark + plain(it.html) + nested
+      }).join("\n")
+      out.push(t)
+      continue
+    case "code":
+      t = "```" + (b.lang || "") + "\n" + String(b.text || "").replace(/\n$/, "") + "\n```"
+      break
+    case "quote":
+      t = blocksText(b.blocks).split("\n").map(function (l) {
+        return "> " + l
+      }).join("\n")
+      break
+    case "table":
+      var row = function (cells) {
+        return "| " + (cells || []).map(plain).join(" | ") + " |"
+      }
+      t = [row(b.header), "|" + (b.header || []).map(function () {
+          return " --- |"
+        }).join("")].concat((b.rows || []).map(row)).join("\n")
+      break
+    case "divider":
+      t = "---"
+      break
+    case "callout":
+      t = (b.title ? plain(b.title) + ": " : "") + plain(b.html)
+      break
+    case "sources":
+      t = (b.items || []).map(function (s) {
+        return "[" + s.n + "] " + s.title + (s.meta ? " · " + s.meta : "")
+      }).join("\n")
+      break
+    case "transcript":
+      t = (b.segments || []).map(function (g) {
+        return (g.t ? g.t + " " : "") + (g.speaker ? g.speaker + ": " : "") + plain(g.html)
+      }).join("\n")
+      break
+    case "diff":
+      t = (b.rows || []).map(function (r) {
+        return r.label + ": " + (r.old !== undefined ? r.old + " → " : "") + r["new"]
+      }).join("\n")
+      break
+    case "mail":
+      t = ["From: " + (b.from || ""), "To: " + (b.to || []).join(", ")].concat((b.cc || []).length ? ["Cc: " + b.cc.join(", ")] : []).concat(["Subject: " + (b.subject || "")]).concat(b.date ? ["Date: " + b.date] : []).join("\n") + "\n\n" + blocksText(b.blocks)
+      break
+    case "turn":
+      t = b.question || ""
+      break
+    case "properties":
+      t = (b.items || []).map(function (p) {
+        return p.label + ": " + p.value + (p.note ? " (" + p.note + ")" : "")
+      }).join("\n")
+      break
+    default:
+      continue
+    }
+    out.push(pad.length ? t.split("\n").map(function (l) {
+      return pad + l
+    }).join("\n") : t)
+  }
+  return out.join(pad.length ? "\n" : "\n\n")
+}
+
+// Where each link and citation of an inline H sits in the text Qt draws from `rich(html)`: [{href, start, end}] in
+// characters (a citation's chip `&nbsp;N&nbsp;` counts three or more). Tags take no room, an entity or `<br>` one
+// character, and runs of white space one, as in HTML. For the reading zone's focus ring on a link.
+function linkSpans(html) {
+  var h = String(html || "")
+  var out = []
+  var pos = 0
+  var space = true
+  var open = null
+  var i = 0
+  while (i < h.length) {
+    var c = h.charAt(i)
+    if (c === "<") {
+      var end = h.indexOf(">", i)
+      if (end < 0)
+        end = h.length - 1
+      var tag = h.slice(i, end + 1)
+      var a = /^<a href="([^"]*)">$/.exec(tag)
+      if (a)
+        open = {
+          href: unescapeHtml(a[1]),
+          start: pos
+        }
+      else if (tag === "</a>" && open) {
+        open.end = pos
+        out.push(open)
+        open = null
+      } else if (tag === "<br>") {
+        pos += 1
+        space = true
+      } else if (tag === "<cite>") {
+        var close = h.indexOf("</cite>", end)
+        var n = h.slice(end + 1, close < 0 ? h.length : close)
+        out.push({
+          href: "cite:" + n,
+          start: pos,
+          end: pos + n.length + 2
+        })
+        pos += n.length + 2
+        space = false
+        i = close < 0 ? h.length : close + 7
+        continue
+      }
+      i = end + 1
+      continue
+    }
+    if (c === "&") {
+      var semi = h.indexOf(";", i)
+      if (semi > i && semi - i <= 10) {
+        pos += 1
+        space = false
+        i = semi + 1
+        continue
+      }
+    }
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") {
+      if (!space)
+        pos += 1
+      space = true
+      i++
+      continue
+    }
+    pos += 1
+    space = false
+    i++
+  }
+  return out
+}

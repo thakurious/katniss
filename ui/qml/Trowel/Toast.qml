@@ -2,7 +2,9 @@ import QtQuick
 
 // Phase 17.B (component Toast): feedback in the action bar's status slot, not floating over content. Styles:
 // progress (spinner, stays until replaced), success (check, 2 s), failure (cross, 6 s), neutral (2 s). One button
-// (Undo, Ctrl+Z) keeps it 6 s and sends the extension `ext_action` with row_id "toast". A later toast replaces it in place.
+// (Undo, Ctrl+Z) keeps it 6 s and sends the extension `ext_action` with row_id "toast". A later toast replaces it; one
+// with the same `toastId` (protocol v5 `ext_toast.toast_id`) while it shows updates it in place: only the words and the
+// icon change (progress → success), the toast itself never blinks.
 Item {
   id: root
   readonly property alias text: label.text
@@ -11,6 +13,9 @@ Item {
   property string style: "neutral"
   readonly property bool hasAction: root.action !== null && root.shown
   property bool shown: false
+  // Protocol v5: the extension's id for this toast, and whether the last show updated the visible one in place.
+  property string toastId: ""
+  property bool inPlace: false
   signal actionTriggered(string ext, string actionId)
   visible: opacity > 0
   opacity: shown ? 1 : 0
@@ -37,7 +42,13 @@ Item {
     return "neutral"
   }
 
-  function show(text, action, ext, style, ttlMs) {
+  function show(text, action, ext, style, ttlMs, id) {
+    var same = root.shown && !!id && id === root.toastId
+    root.inPlace = same
+    root.toastId = id || ""
+    // The same toast only crossfades its words.
+    if (same)
+      swap.restart()
     label.text = text
     root.action = action && action.id && action.label ? action : null
     root.ext = ext || ""
@@ -120,6 +131,17 @@ Item {
     enabled: root.action !== null
     cursorShape: Qt.PointingHandCursor
     onClicked: root.run()
+  }
+  // The in-place update: the words dip and come back (60 ms), the icon swaps under it.
+  SequentialAnimation {
+    id: swap
+    NumberAnimation {
+      target: label
+      property: "opacity"
+      from: 0.35
+      to: 1
+      duration: Motion.reduceMotion ? 0 : Motion.fast
+    }
   }
   Timer {
     id: holdTimer

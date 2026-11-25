@@ -200,6 +200,57 @@ p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:ji
         {"do": "enter", "wait": 900}, {"do": "logui", "what": "p17e-sent"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(p17e), str(here / "out-p17e")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+# Phase 17.G (protocol v5) against almanac_like.py: a row action's `push` and an extension's `ext_push` push a `detail`
+# view that Esc pops back to the exact row; the detail card spans the body (content 624 px, padding 20 × 28); the query
+# filters a transcript live and ↵ sends it with the enter action; a toast with the same id updates in place; an Ask
+# answer streams status → text → sources → suggestions → finish; Ctrl+2 opens source 2; → enters the reading zone (Tab
+# walks citations, sources and chips, ↵ opens, Ctrl+A Ctrl+C copies everything, Esc or a typed character leave); a
+# page form shows a readonly and a disabled field and asks before a change is dropped.
+CTRL = 0x04000000
+GK = {"right": 0x01000014, "left": 0x01000012, "tab": 0x01000001, "backtab": 0x01000002, "esc": 0x01000000, "enter": 0x01000004,
+      "down": 0x01000015, "2": 0x32, "a": 0x41, "c": 0x43, "s": 0x53, "g": 0x47}
+def key(k, mods=0, text=""):
+    return {"do": "key", "key": GK[k], "mods": mods, "text": text, "wait": 300}
+def rk(k, mods=0, text=""):
+    return {"do": "readkey", "key": GK[k], "mods": mods, "text": text, "wait": 250}
+p17g = [{"do": "ready"}, {"do": "open"}, {"do": "log", "what": "g-caps"},
+  # Calls: push by an action's `push` (no round trip), pop back to the row.
+  {"do": "command", "id": "ext:almanac:calls", "wait": 1200}, {"do": "logdetail", "what": "g-calls"}, {"do": "shot", "name": "calls"},
+  {"do": "key-enter", "wait": 1200}, {"do": "logdetail", "what": "g-meeting"}, {"do": "shot", "name": "meeting"},
+  {"do": "esc", "wait": 600}, {"do": "logdetail", "what": "g-back1"},
+  # The second row: the action goes to the extension, which answers with ext_push.
+  {"do": "down", "wait": 500}, {"do": "key-enter", "wait": 1300}, {"do": "logdetail", "what": "g-pushed2"},
+  {"do": "type", "text": "royalty", "wait": 900}, {"do": "logdetail", "what": "g-filter"}, {"do": "shot", "name": "meeting-filter"},
+  {"do": "key-enter", "wait": 600}, {"do": "logdetail", "what": "g-enter-query"},
+  {"do": "type", "text": "", "wait": 700},
+  key("s", CTRL), {"do": "logdetail", "what": "g-toast1"}, {"do": "wait", "wait": 900}, {"do": "logdetail", "what": "g-toast2"},
+  key("right"), {"do": "logdetail", "what": "g-read"}, {"do": "shot", "name": "meeting-reading"},
+  rk("esc"), {"do": "logdetail", "what": "g-read-esc"},
+  {"do": "esc", "wait": 600}, {"do": "logdetail", "what": "g-back2"},
+  # The note form: readonly, disabled, dirty guard.
+  {"do": "down", "wait": 500}, {"do": "key-enter", "wait": 1300}, {"do": "logdetail", "what": "g-form"}, {"do": "shot", "name": "note-form"},
+  {"do": "call", "target": "extform", "fn": "set", "args": ["note", "Scope royalties, then alert on the webhook."], "wait": 200},
+  {"do": "esc", "wait": 500}, {"do": "logdetail", "what": "g-guard"}, {"do": "shot", "name": "note-guard"},
+  {"do": "call", "fn": "harnessSheet", "args": [False], "wait": 400}, {"do": "logdetail", "what": "g-guard-cancel"},
+  {"do": "esc", "wait": 500}, {"do": "call", "fn": "harnessSheet", "args": [True], "wait": 700}, {"do": "logdetail", "what": "g-guard-ok"},
+  # Ask: thinking, stream, sources, Ctrl+2, reading zone.
+  {"do": "open", "wait": 400}, {"do": "command", "id": "ext:almanac:ask", "wait": 700}, {"do": "logdetail", "what": "g-ask-mid"}, {"do": "shot", "name": "ask-thinking"},
+  {"do": "wait", "wait": 2600}, {"do": "logdetail", "what": "g-ask-done"}, {"do": "shot", "name": "ask"},
+  key("2", CTRL, "2"), {"do": "logdetail", "what": "g-ctrl2"},
+  {"do": "type", "text": "", "wait": 300},
+  key("right"), rk("tab"), {"do": "logdetail", "what": "g-tab1"}, {"do": "shot", "name": "ask-reading"},
+  rk("tab"), rk("tab"), rk("tab"), rk("tab"), rk("tab"), {"do": "logdetail", "what": "g-tab6"}, rk("tab"), {"do": "logdetail", "what": "g-tab7"},
+  rk("enter"), {"do": "logdetail", "what": "g-tab-enter"},
+  rk("a", CTRL), rk("c", CTRL), {"do": "logdetail", "what": "g-copy"},
+  rk("a", 0, "w"), {"do": "logdetail", "what": "g-typed"},
+  # A follow-up: ↵ sends the question; the answer comes with the earlier turn above it and the field cleared.
+  {"do": "type", "text": "And PayCo?", "wait": 300}, {"do": "key-enter", "wait": 3200}, {"do": "logdetail", "what": "g-followup"}, {"do": "shot", "name": "ask-followup"},
+  # An ext_push with no session lands on what is on screen; Esc comes back to the answer.
+  key("g", CTRL), {"do": "wait", "wait": 900}, {"do": "logdetail", "what": "g-sessionless"},
+  {"do": "esc", "wait": 600}, {"do": "logdetail", "what": "g-sessionless-back"},
+]
+out += subprocess.run([str(here / "run.sh"), json.dumps(p17g), str(here / "out-p17g")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 # 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
 grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
@@ -373,6 +424,25 @@ checks = [
     ("17.B: its key asks too, and confirming runs it (the row goes, a success toast says so)", lambda s: s["ds-sheet-key"]["sheet"] is True and s["ds-forgot"]["sheet"] is False and "x:demo:t2" not in s["ds-forgot"]["rows"] and s["ds-forgot"]["toast"] == "Forgot it" and s["ds-forgot"]["toastStyle"] == "success"),
     ("17.B: an empty chip says why with its own text", lambda s: s["ds-later"]["rows"] == [] and s["ds-later"]["empty"] == "Nothing for later"),
     ("17.B: Ctrl+K with nothing selected opens nothing", lambda s: s["ds-later-actions"]["actionsOpen"] is False),
+    ("17.G: hello advertises ext-ui-3", lambda s: "ext-ui-3" in s["g-caps"]["caps"]),
+    ("17.G: a row action's push opens a detail view on top, no round trip", lambda s: s["g-meeting"]["crumb"] == "Meeting" and s["g-meeting"]["layout"] == "detail" and s["g-meeting"]["depth"] == 1 and s["g-meeting"]["back"] == "Back" and s["g-meeting"]["title"].startswith("Orbit")),
+    ("17.G: Esc pops back to the same row", lambda s: s["g-back1"]["crumb"] == "Calls" and s["g-back1"]["depth"] == 0 and s["g-back1"]["selection"] == "x:almanac:m1" and s["g-calls"]["selection"] == "x:almanac:m1"),
+    ("17.G: ext_push from the extension pushes too, and pops back to its row", lambda s: s["g-pushed2"]["title"] == "Weekly sync" and s["g-pushed2"]["depth"] == 1 and s["g-back2"]["crumb"] == "Calls" and s["g-back2"]["selection"] == "x:almanac:m2"),
+    ("17.G: a detail view is drawn full width (no list, card 808, content 624, padding 20 x 28), the field live", lambda s: s["g-meeting"]["listShown"] is False and s["g-meeting"]["cardWidth"] >= 800 and s["g-meeting"]["contentWidth"] == 624 and s["g-meeting"]["padX"] == 28 and s["g-meeting"]["padY"] == 20 and s["g-meeting"]["fieldShown"] is True and s["g-meeting"]["blocks"][-1] == "transcript"),
+    ("17.G: typing filters the transcript (hits drawn) and the status says so", lambda s: s["g-filter"]["query"] == "royalty" and s["g-filter"]["hits"] == 2 and s["g-filter"]["status"] == "2 matches in the transcript" and s["g-meeting"]["hits"] == 0),
+    ("17.G: ↵ with text runs the enter action with the query", lambda s: s["g-enter-query"]["toast"] == "Opening in Obsidian at \u201croyalty\u201d"),
+    ("17.G: a toast with the same id replaces the visible one in place", lambda s: s["g-toast1"]["toast"] == "Sharing the notes\u2026" and s["g-toast1"]["toastStyle"] == "progress" and s["g-toast2"]["toast"] == "Shared the notes" and s["g-toast2"]["toastStyle"] == "success" and s["g-toast2"]["toastId"] == "share" and s["g-toast2"]["toastInPlace"] is True),
+    ("17.G: an answer thinks first (spinner and status), the question above it", lambda s: s["g-ask-mid"]["thinking"]["phase"] == "active" and s["g-ask-mid"]["streaming"] is True and s["g-ask-mid"]["question"] == "Which payment providers do we use?"),
+    ("17.G: stream parts drawn: text, 3 sources, 2 suggestions, citations; finish collapses the status", lambda s: s["g-ask-done"]["thinking"] == {"phase": "done", "text": "Read 12 notes in 2.1 s"} and s["g-ask-done"]["streaming"] is False and s["g-ask-done"]["stops"] == {"cite": 4, "source": 3, "suggest": 2} and s["g-ask-done"]["status"] == "Answered in 2.1 s \u00b7 3 sources \u00b7 sonnet" and s["g-ask-done"]["footer"][0] == "\u21b5 Follow up"),
+    ("17.G: Ctrl+2 opens source 2", lambda s: s["g-ctrl2"]["toast"] == "Opened source 2: Subscription method picker"),
+    ("17.G: → enters the reading zone; Esc gives the keys back", lambda s: s["g-read"]["reading"] is True and s["g-read-esc"]["reading"] is False and s["g-read-esc"]["crumb"] == "Meeting"),
+    ("17.G: Tab walks citations, then sources; ↵ opens the focused source", lambda s: s["g-tab1"]["stop"] == "cite:cite:1" and s["g-tab6"]["stop"] == "source:2" and s["g-tab7"]["stop"] == "source:3" and s["g-tab-enter"]["toast"] == "Opened source 3: Play Billing sync and refunds"),
+    ("17.G: Ctrl+A then Ctrl+C copies the whole detail as plain text", lambda s: s["g-copy"]["allSelected"] is True and s["g-copy"]["copied"].startswith("Which payment providers do we use?\n\nYou use Stripe,") and "[1] Paygate provider with webhooks and refunds \u00b7 PR \u00b7 25 Aug" in s["g-copy"]["copied"]),
+    ("17.G: a typed character leaves the reading zone into the query", lambda s: s["g-typed"]["reading"] is False and s["g-typed"]["query"] == "w"),
+    ("17.G: a follow-up draws the earlier turn above (blocks_before, a folded mail) and clears the field", lambda s: s["g-followup"]["question"] == "And PayCo?" and s["g-followup"]["before"] == ["turn", "paragraph", "mail:collapsed"] and s["g-followup"]["query"] == "" and s["g-followup"]["streaming"] is False),
+    ("17.G: an ext_push without a session pushes onto the view on screen; Esc returns", lambda s: s["g-sessionless"]["crumb"] == "Meeting" and s["g-sessionless"]["depth"] == 1 and s["g-sessionless-back"]["crumb"] == "Ask Almanac" and s["g-sessionless-back"]["question"] == "And PayCo?"),
+    ("17.G: a page form shows a readonly value and a disabled field", lambda s: s["g-form"]["formPage"] is True and s["g-form"]["form"]["fields"][0]["mode"] == "readonly" and s["g-form"]["form"]["fields"][0]["shown"].startswith("Orbit") and s["g-form"]["form"]["fields"][1]["disabled"] is True and s["g-form"]["footer"] == ["\u21b5 Save note", "esc Back"]),
+    ("17.G: dirty_guard: leaving a changed form asks; Cancel stays, Discard pops to the row", lambda s: s["g-guard"]["sheet"] is True and s["g-guard"]["sheetTitle"] == "Discard your changes?" and s["g-guard"]["crumb"] == "Meeting note" and s["g-guard-cancel"]["sheet"] is False and s["g-guard-cancel"]["crumb"] == "Meeting note" and s["g-guard-ok"]["crumb"] == "Calls" and s["g-guard-ok"]["selection"] == "x:almanac:m3"),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0

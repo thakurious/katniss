@@ -205,6 +205,9 @@ QtObject {
   signal extPreview(var msg)
   signal extText(var msg)
   signal extToast(var msg)
+  // Protocol v5 (17.G): an extension pushes a view onto one of this panel's sessions; a detail view's surface.
+  signal extPush(var msg)
+  signal extViewDetail(var msg)
 
   property ListModel rows: ListModel {}
   property ListModel clipModel: ListModel {}
@@ -966,14 +969,18 @@ QtObject {
     })
   }
 
-  function extRun(ext, rowId, actionId, session, form) {
-    return sendRouted("ext_run", {
+  // `query` (protocol v5): ↵ with text in a detail view's field sends it with the `enter` action.
+  function extRun(ext, rowId, actionId, session, form, query) {
+    var req = {
       ext: ext,
       row_id: rowId,
       action_id: actionId,
       view_session: session || null,
       form: form || null
-    })
+    }
+    if (query !== undefined && query !== null)
+      req.query = String(query)
+    return sendRouted("ext_run", req)
   }
 
   // The main list's extension rows: in prefix mode only the addressed source, else every answer.
@@ -1202,6 +1209,10 @@ QtObject {
         root.extText(msg)
       else if (msg.event === "ext_toast")
         root.extToast(msg)
+      else if (msg.event === "ext_push")
+        root.extPush(msg)
+      else if (msg.event === "ext_view_detail")
+        root.extViewDetail(msg)
       else if (msg.event === "proc") {
         root.procRows = msg.rows || []
         root.procTotals = msg.totals || ({})
