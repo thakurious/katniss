@@ -3,6 +3,9 @@ module Trowel
 singleton Theme 1.0 Theme.qml
 singleton Motion 1.0 Motion.qml
 singleton Strings 1.0 Strings.qml
+singleton Tokens 1.0 Tokens.qml
+singleton Type 1.0 Type.qml
+Icon 1.0 Icon.qml
 Client 1.0 Client.qml
 Keycap 1.0 Keycap.qml
 PlaceBadge 1.0 PlaceBadge.qml

@@ -303,6 +303,26 @@ inside omarchy-shell, clicks on the Island).
 **Acceptance:** each P-phase acceptance line in `PHASE9-PLAN.md` is demonstrated with output in
 `PROGRESS.md`, and the P4 evals re-run with identical numbers at the end.
 
+## Phase 17: the design system (`phase-17-ds-*`, P-D45)
+
+The spec is the design system a private Claude Design canvas (sections Anatomy, Keyboard, Motion, Content
+rendering, Trowel views, Extension protocol v5, Audit, Implementation plan). One sub-phase per branch, each merged when its gate
+is shown in PROGRESS.md. Work happens in a separate worktree (`../digup-linux-ds`) because the live panel loads this repo's
+`ui/qml/Trowel` through a symlink.
+
+| Sub-phase | Branch | Delivers | Gate |
+|---|---|---|---|
+| 17.A Foundations | `phase-17-ds-foundations` | `ThemeModel.js` (every colour token from the theme), `Tokens.qml`, `Type.qml` (Inter + JetBrains Mono), `Motion.qml` durations and Bezier easings, Lucide icons (`icons/lucide`, `LucidePaths.js`, `Icon.qml`), `ui/harness/tokens` specimen | `node scripts/thememodel-test.mjs` (24 themes), `python3 -I ui/harness/tokens/check.py`, `python3 -I scripts/lucide-paths.py --check`; no regression: `ui/harness/check.py`, island check, node tests, `gallery.py` 0 failing |
+| 17.B Shell | `phase-17-ds-shell` | Fixed-size window, SearchBar, ScopeTabs, ActionBar (two buttons, toast slot), ActionPanel (ordering rule, destructive group), Toast, ConfirmSheet, EmptyState, loading bar, skeleton, `KeyRouter` (focus zones, global key map, view key pool) | keymap test over every view; shell goldens in 4 themes reviewed by the human |
+| 17.C Lists | `phase-17-ds-lists` | ListItem (36/48), glyphs, Accessory (55 % title rule), SectionHeader, sliding selection; AppRow, ResultRow, ClipRow, ProcRow, SettingRow, FolderRow ported | list goldens; row-fitting unit test |
+| 17.D Detail and Prose | `phase-17-ds-prose` | `troweld` Markdown → blocks (pulldown-cmark), `Prose.qml` and block delegates, reading focus zone, detail crossfade and skeleton | goldens over the audit's real previews; each rendering finding fixed |
+| 17.E Forms | `phase-17-ds-forms` | Form (inline and page), every field kind, help and errors, dirty guard, submit through the action bar | form keyboard test; field-state goldens |
+| 17.F Built-in views | `phase-17-ds-views` | Search, Clipboard, Snippets, Timers, Process Monitor, Settings, menus, Themes, Lock keyboard, Extensions, Onboarding, Quick Look restyled | `check.py` behaviour checks; goldens in 4 themes signed off |
+| 17.G Protocol v5 | `phase-17-ds-protocol` | Layouts, scopes, blocks, forms v5, streams, toasts with ids, `ext_push`, action `confirm`; EXTENSIONS.md, PROTOCOL.md, demo extension | v4 and v5 extensions side by side; demo goldens |
+
+After 17.G, Almanac moves to v5 in its own repo. Old `Theme.qml` tokens (`surface`, `secondary`, `accentText`, `selectedFill`,
+`tone()`…) are removed when the last component reading them is ported (17.F at the latest).
+
 ## Cross-cutting workstreams
 
 - **Fidelity harness** (from Phase 0, permanent): reference vectors (Vulkan and CPU) plus the three

@@ -1,5 +1,10 @@
 # UI design & motion spec
 
+> **Phase 17 (P-D45, decision D1):** the Trowel design system, a private Claude Design canvas, is the spec
+> for how Trowel looks and moves (tokens, components, key map, motion, content rendering). Where this file and the design system
+> disagree on visuals, the design system wins; this file still holds the surfaces, behaviour and performance budgets. Code:
+> `ThemeModel.js`, `Tokens.qml`, `Type.qml`, `Motion.qml`, `Icon.qml` (Phase 17.A).
+
 Goal: **feel like the macOS DigUp** (calm, dense, keyboard-first, instant) while **looking native on
 Omarchy**: it follows the active Omarchy theme, fonts and corner rounding instead of imitating Aqua.
 Every number below comes from the upstream SwiftUI source (`Sources/DigUpApp/*`) unless it is marked
