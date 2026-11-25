@@ -30,6 +30,7 @@ pub fn show(item: &Value) -> String {
 fn group_of(key: &str) -> &'static str {
     match key {
         "llm.primary" | "llm.backup" | "llm.enabled" => "Agents",
+        k if k.starts_with("mcp.") => "What agents may do",
         k if k.starts_with("llm.fallback.") => "opencode",
         k if k.starts_with("llm.") => "Claude",
         k if k.starts_with("jira.") => "Jira",

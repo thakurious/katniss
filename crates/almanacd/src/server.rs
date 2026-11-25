@@ -47,6 +47,8 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
         }
     });
     let mut greeted = false;
+    // Set by a `hello` with `scope: "agent"`: this connection then gets only what `agent::gate` allows (A8).
+    let mut agent: Option<String> = None;
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -69,9 +71,32 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
             Ok(req) if !greeted && req.op != "hello" => {
                 proto::err(Some(req.id), Code::BadRequest, "send hello first")
             }
-            Ok(req) => {
-                let reply = handle(&d, &req, &tx);
-                greeted |= req.op == "hello" && reply["ok"] == json!(true);
+            Ok(mut req) => {
+                let reply = match &agent {
+                    Some(client) if req.op != "hello" => match crate::agent::gate(&d, &req.op) {
+                        // Whatever the agent claims, a preview or an entry it makes carries its own name.
+                        Ok(()) => {
+                            req.params.insert("created_by".into(), json!(format!("agent:{client}")));
+                            handle(&d, &req, &tx)
+                        }
+                        Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
+                    },
+                    _ => handle(&d, &req, &tx),
+                };
+                let said_hello = req.op == "hello" && reply["ok"] == json!(true);
+                greeted |= said_hello;
+                if said_hello && agent.is_none() && req.params.get("scope").and_then(Value::as_str) == Some("agent") {
+                    let name: String = req
+                        .params
+                        .get("client")
+                        .and_then(Value::as_str)
+                        .unwrap_or("agent")
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c))
+                        .take(40)
+                        .collect();
+                    agent = Some(if name.trim().is_empty() { "agent".into() } else { name.trim().to_string() });
+                }
                 reply
             }
         };
@@ -268,6 +293,17 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "settings_list" => done(id, crate::settings_ops::list(d)),
         "settings_set" => done(id, crate::settings_ops::set(d, p)),
         "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
+        "features_list" => done(id, crate::agent_ops::features_list(d, p)),
+        "day_get" => done(id, crate::agent_ops::day_get(d, p)),
+        "project_context" => done(id, crate::agent_ops::project_context(d, p)),
+        "activity" => done(id, crate::agent_ops::activity(d, p)),
+        "slack_followed" => done(id, crate::agent_ops::slack_followed(d, p)),
+        "slack_search" => done(id, crate::agent_ops::slack_search(d, p)),
+        "slack_thread" => done(id, crate::agent_ops::slack_thread(d, p)),
+        "mail_search" => done(id, crate::agent_ops::mail_search(d, p)),
+        "mail_thread" => done(id, crate::agent_ops::mail_thread(d, p)),
+        "jira_issues" => done(id, crate::agent_ops::jira_issues(d, p)),
+        "jira_issue" => done(id, crate::agent_ops::jira_issue(d, p)),
         "integrations_status" => done(id, crate::connectors::status(d)),
         "integration_options" => done(id, crate::connectors::options(d, p)),
         "integration_select" => done(id, crate::connectors::select(d, p)),

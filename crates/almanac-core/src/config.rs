@@ -40,6 +40,7 @@ pub struct Config {
     pub jira: Jira,
     pub slack: Slack,
     pub gmail: Gmail,
+    pub mcp: Mcp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -406,6 +407,30 @@ impl Default for Gmail {
     }
 }
 
+/// What agents may do through `almanac mcp` (A8). Reading is always allowed; an agent can never confirm a send,
+/// change a setting or start a sign-in, whatever these say.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Mcp {
+    /// Agents may change Almanac's own data (todos, timers, time entries) and ask for previews of mail and Jira
+    /// comments (which still wait for your ↵).
+    pub allow_writes: bool,
+    /// Agents may start, stop and mark call recordings (off: recording is yours to start).
+    pub allow_recording: bool,
+    /// The most bytes one tool result carries.
+    pub max_result_bytes: u32,
+}
+
+impl Default for Mcp {
+    fn default() -> Self {
+        Self {
+            allow_writes: true,
+            allow_recording: false,
+            max_result_bytes: 20_480,
+        }
+    }
+}
+
 impl Config {
     /// Reads and validates `path`. A missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -584,6 +609,12 @@ impl Config {
             return Err(bad(
                 "slack.first_days",
                 "first_days (slack and gmail) expects 1 to 30 days".into(),
+            ));
+        }
+        if !(2_000..=200_000).contains(&self.mcp.max_result_bytes) {
+            return Err(bad(
+                "mcp.max_result_bytes",
+                "expected 2000 to 200000 bytes".into(),
             ));
         }
         if self.backfill.days > 3650 {

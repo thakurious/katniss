@@ -280,6 +280,22 @@ pub const KEYS: &[Key] = &[
         Ty::Bool,
         Applies::Live,
     ),
+    key(
+        "mcp.allow_writes",
+        "agents",
+        "Agents may change todos, timers and time entries, and ask for previews",
+        "Through `almanac mcp`. A mail or a Jira comment an agent writes is only a preview that waits for your ↵; an agent can never send it, change a setting or sign in.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
+        "mcp.allow_recording",
+        "agents",
+        "Agents may start and stop call recordings",
+        "Off by default: recording audio is yours to start.",
+        Ty::Bool,
+        Applies::Live,
+    ),
     Key {
         choices: &["ask", "auto", "off"],
         ..key(

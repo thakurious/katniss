@@ -17,6 +17,11 @@ pub struct Client {
 
 impl Client {
     pub fn connect(socket: &Path) -> anyhow::Result<Self> {
+        Self::connect_as(socket, json!({"client": "almanac-cli"}))
+    }
+
+    /// `connect` with these fields in the hello: `scope: "agent"` limits the connection to what an agent may do.
+    pub fn connect_as(socket: &Path, who: Value) -> anyhow::Result<Self> {
         let stream = UnixStream::connect(socket).with_context(|| {
             format!(
                 "almanacd isn't running ({}); start it with `systemctl --user start almanacd`",
@@ -30,10 +35,10 @@ impl Client {
             next_id: 1,
             daemon: String::new(),
         };
-        let hello = c.call(
-            "hello",
-            json!({"protocol": almanac_core::proto::PROTOCOL, "client": "almanac-cli", "pid": std::process::id()}),
-        )?;
+        let mut params = who;
+        params["protocol"] = json!(almanac_core::proto::PROTOCOL);
+        params["pid"] = json!(std::process::id());
+        let hello = c.call("hello", params)?;
         c.daemon = hello["daemon"].as_str().unwrap_or("?").to_string();
         Ok(c)
     }

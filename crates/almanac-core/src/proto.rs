@@ -16,6 +16,8 @@ pub enum Code {
     NotReady,
     Cancelled,
     NotFound,
+    /// An agent's connection asked for something only the person may do.
+    Forbidden,
     Io,
     Busy,
     Internal,
@@ -29,6 +31,7 @@ impl Code {
             Self::NotReady => "not_ready",
             Self::Cancelled => "cancelled",
             Self::NotFound => "not_found",
+            Self::Forbidden => "forbidden",
             Self::Io => "io",
             Self::Busy => "busy",
             Self::Internal => "internal",

@@ -4,6 +4,8 @@
 
 mod ask;
 mod capture;
+mod agent;
+mod agent_ops;
 mod connectors;
 mod dayclose;
 mod detect;

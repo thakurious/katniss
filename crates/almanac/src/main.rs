@@ -6,6 +6,7 @@ mod client;
 mod connect;
 mod doctor;
 mod features;
+mod mcp;
 mod meeting;
 mod search;
 mod settings;
@@ -58,6 +59,12 @@ enum SetupCmd {
 }
 
 #[derive(Subcommand)]
+enum McpCmd {
+    /// What the server offers: every tool with what it can do.
+    Tools,
+}
+
+#[derive(Subcommand)]
 enum Cmd {
     /// What the daemon is doing.
     Status,
@@ -82,6 +89,11 @@ enum Cmd {
     Setup {
         #[command(subcommand)]
         cmd: SetupCmd,
+    },
+    /// Serve Almanac to any agent over MCP (stdio). Point a client at `almanac mcp`; `almanac mcp tools` lists what it offers.
+    Mcp {
+        #[command(subcommand)]
+        cmd: Option<McpCmd>,
     },
     /// Run as a Trowel extension (Trowel starts this itself once `almanac setup trowel` has run).
     TrowelExt,
@@ -400,6 +412,8 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Mcp { cmd: None } => return mcp::run(paths),
+        Cmd::Mcp { cmd: Some(McpCmd::Tools) } => return mcp::list(cli),
         Cmd::Integrations { cmd } => return connect::integrations(cli, paths, cmd),
         Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
         Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),
