@@ -224,7 +224,8 @@ pub fn parse_entity_row(row_id: &str) -> Option<(&str, &str)> {
     Some((p.next()?, p.next()?))
 }
 
-/// The preview of an entity from the daemon's `entity_get` answer.
+/// The preview of an entity from the daemon's `entity_get` answer: its title and facts (project, status, …) as a
+/// properties block when the daemon has them, then its note or what the index holds.
 pub fn entity_preview_of(v: &Value) -> Value {
     let md: String = v["markdown"]
         .as_str()
@@ -232,12 +233,42 @@ pub fn entity_preview_of(v: &Value) -> Value {
         .chars()
         .take(60_000)
         .collect();
-    json!({"type": "markdown", "markdown": md})
+    let mut p = json!({"type": "markdown", "markdown": md});
+    if let Some(t) = v["title"].as_str().filter(|t| !t.is_empty()) {
+        p["title"] = json!(t);
+        // The note's own first heading repeats the title drawn above it.
+        if let Some(rest) = md.strip_prefix(&format!("# {t}")) {
+            p["markdown"] = json!(rest.trim_start());
+        }
+    }
+    if let Some(props) = v["properties"].as_array().filter(|a| !a.is_empty()) {
+        p["properties"] = json!(props.iter().take(12).collect::<Vec<_>>());
+    }
+    p
 }
 
-/// What an entity's preview says when it can't be read.
-pub fn entity_error_preview(_kind: &str, error: &str) -> Value {
-    json!({"type": "markdown", "markdown": format!("Can't read this: {error}")})
+/// What an entity's preview says when it can't be read: in words, never the daemon's error code.
+pub fn entity_error_preview(kind: &str, error: &str) -> Value {
+    let what = match kind {
+        "feature" => "this feature",
+        "session" => "this session",
+        "pr" => "this pull request",
+        "meeting" => "this meeting",
+        _ => "this",
+    };
+    let md = if error.contains("(not_found)") {
+        format!("Almanac holds nothing more about {what} yet. It fills in as sessions are summarised and notes are written.")
+    } else if error.contains("isn't running") || error.contains("closed") {
+        "Almanac isn't answering right now. Try again in a moment.".to_string()
+    } else {
+        // The daemon's reason without the code in brackets at its end.
+        let why = error
+            .rsplit_once(" (")
+            .filter(|(_, code)| code.ends_with(')') && !code.contains(' '))
+            .map_or(error, |(why, _)| why);
+        format!("Can't show {what}: {why}.")
+    };
+    json!({"type": "markdown", "markdown": md})
 }
 
 fn action_label(a: &str) -> &str {
@@ -2808,6 +2839,30 @@ mod tests {
         assert_eq!(a[0]["id"], "open-pr");
         assert_eq!(a[0]["keys"], "enter");
         assert_eq!(parse_entity_row("m|pr|h/o/r#1"), Some(("pr", "h/o/r#1")));
+    }
+
+    #[test]
+    fn an_entity_preview_has_its_facts_and_never_an_error_code() {
+        let v = json!({"kind": "feature", "id": "592", "markdown": "# Mandates\n\nRetry flow.",
+                       "title": "Mandates", "properties": [{"label": "Project", "value": "ledger"}]});
+        let p = entity_preview_of(&v);
+        assert_eq!(p["title"], "Mandates");
+        assert_eq!(p["markdown"], "Retry flow.", "the heading isn't repeated");
+        assert_eq!(p["properties"][0]["value"], "ledger");
+        // An older daemon's answer (markdown only) still previews.
+        assert_eq!(
+            entity_preview_of(&json!({"markdown": "x"})),
+            json!({"type": "markdown", "markdown": "x"})
+        );
+        let gone = entity_error_preview("feature", "nothing is stored for feature 592 (not_found)");
+        let md = gone["markdown"].as_str().unwrap();
+        assert!(!md.contains("not_found") && !md.contains("592"), "{md}");
+        assert!(md.contains("this feature"), "{md}");
+        let other = entity_error_preview("pr", "the database is locked (internal)");
+        assert_eq!(
+            other["markdown"],
+            "Can't show this pull request: the database is locked."
+        );
     }
 
     #[test]

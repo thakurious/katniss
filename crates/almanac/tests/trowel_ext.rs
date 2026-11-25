@@ -216,11 +216,8 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     let hp = wait_for("a hit's preview", 10, || {
         rows_for(&trowel, "ext_preview", "request_id", 12)
     });
-    let md = hp["preview"]["markdown"].as_str().unwrap_or("");
-    assert!(
-        md.contains("Mandate retry flow") && !md.contains("setting"),
-        "{hp}"
-    );
+    assert_eq!(hp["preview"]["title"], "Mandate retry flow", "{hp}");
+    assert!(!hp.to_string().contains("setting"), "{hp}");
 
     // 3. The Memory view lists work by day, and previews an entity.
     trowel.push_event(
@@ -240,10 +237,38 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         rows_for(&trowel, "ext_preview", "request_id", 21)
     });
     assert_eq!(prev["preview"]["type"], "markdown");
+    // The title is drawn above the note; the note's text follows.
+    assert_eq!(prev["preview"]["title"], "Mandate retry flow");
     assert!(prev["preview"]["markdown"]
         .as_str()
         .unwrap()
-        .contains("Mandate retry flow"));
+        .contains("retry failed mandates"));
+    // A feature with no note yet (the Features chip): its title and facts, never "Can't read this … (not_found)".
+    // The daemon regroups features as it learns, so the one previewed is the one the chip lists.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 5, "text": "", "filter": "feature"}),
+    );
+    let feature = wait_for("the Features chip", 10, || {
+        trowel.received().into_iter().rev().find_map(|v| {
+            (v["op"] == "ext_view_rows" && v["view_session"] == 5)
+                .then(|| v["rows"][0].clone())
+                .filter(|r| {
+                    r["id"]
+                        .as_str()
+                        .is_some_and(|i| i.starts_with("m|feature|"))
+                })
+        })
+    });
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 22, "row_id": feature["id"], "view_session": 5}));
+    let fp = wait_for("a feature's preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 22)
+    });
+    assert_eq!(fp["preview"]["title"], feature["title"], "{fp}");
+    assert!(
+        fp["preview"]["properties"].to_string().contains("ledger"),
+        "{fp}"
+    );
+    assert!(!fp.to_string().contains("not_found"), "{fp}");
 
     // 4. The Inbox view shows the question; answering it files the session.
     trowel.push_event(

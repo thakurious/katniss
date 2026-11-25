@@ -197,6 +197,9 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             .ok()
             .map(|t| readable(&t))
     });
+    // What the database holds about it (title, project, status, its sessions and PRs): a preview always has these,
+    // and they are the whole text of something without a note or index chunks yet (a fresh feature).
+    let facts = entity_facts(d, &conn, kind, id).map_err(internal)?;
     let markdown = match from_note.filter(|t| !t.is_empty()) {
         Some(t) => t,
         None => {
@@ -209,10 +212,13 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                         .collect::<Result<_, _>>()
                 })
                 .map_err(internal)?;
-            if parts.is_empty() {
-                return Err((Code::NotFound, format!("nothing is stored for {kind} {id}")));
+            match (parts.is_empty(), &facts) {
+                (false, _) => parts.join("\n"),
+                (true, Some(f)) => f["markdown"].as_str().unwrap_or("").to_string(),
+                (true, None) => {
+                    return Err((Code::NotFound, format!("nothing is stored for {kind} {id}")))
+                }
             }
-            parts.join("\n")
         }
     };
     let url: Option<String> = (kind == "pr")
@@ -225,9 +231,216 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         })
         .flatten();
     let vault = d.config.vault.path.clone();
-    Ok(
-        json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url}),
-    )
+    let mut out = json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url});
+    if let Some(f) = facts {
+        out["title"] = f["title"].clone();
+        out["properties"] = f["properties"].clone();
+    }
+    Ok(out)
+}
+
+fn prop(label: &str, value: impl Into<String>) -> Value {
+    json!({"label": label, "value": value.into()})
+}
+
+/// `{title, properties, markdown}` from the database rows of a feature, session or PR; `None` for anything else or
+/// an id that isn't there.
+fn entity_facts(
+    d: &Daemon,
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let day = |ts: Option<i64>| ts.map(|t| d.clock.day_key(t));
+    let span = |a: Option<String>, b: Option<String>| match (a, b) {
+        (Some(a), Some(b)) if a != b => Some(format!("{a} \u{2013} {b}")),
+        (Some(a), _) | (None, Some(a)) => Some(a),
+        _ => None,
+    };
+    match kind {
+        "feature" => {
+            let Ok(fid) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            type Row = (
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+            );
+            let row: Option<Row> = conn
+                .query_row(
+                    "SELECT COALESCE(f.title, f.slug), p.name, f.status, f.summary, f.first_ts, f.last_ts
+                     FROM features f JOIN projects p ON p.id = f.project_id WHERE f.id = ?1",
+                    [fid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )
+                .optional()?;
+            let Some((title, project, status, summary, first, last)) = row else {
+                return Ok(None);
+            };
+            let sessions: Vec<(String, Option<i64>)> = conn
+                .prepare(
+                    "SELECT COALESCE(json_extract(summary, '$.title'), title, '(untitled session)'),
+                            COALESCE(last_at, started_at)
+                     FROM sessions WHERE feature_id = ?1 ORDER BY COALESCE(last_at, started_at) DESC",
+                )?
+                .query_map([fid], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let prs: Vec<(String, Option<String>)> = conn
+                .prepare(
+                    "SELECT COALESCE(title, id), state FROM prs WHERE id IN (
+                       SELECT json_extract(payload, '$.pr') FROM events
+                        WHERE feature_id = ?1 AND kind LIKE 'pr\\_%' ESCAPE '\\')
+                     ORDER BY COALESCE(merged_at, updated_at, created_at) DESC",
+                )?
+                .query_map([fid], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let mut props = vec![
+                json!({"label": "Kind", "value": "Feature", "tone": "muted"}),
+                prop("Project", project),
+            ];
+            if let Some(s) = &status {
+                props.push(json!({"label": "Status", "value": s,
+                    "tone": match s.as_str() { "merged" => "ok", "active" => "accent", _ => "muted" }}));
+            }
+            if let Some(w) = span(day(first), day(last)) {
+                props.push(prop("Worked on", w));
+            }
+            props.push(prop("Sessions", sessions.len().to_string()));
+            if !prs.is_empty() {
+                props.push(prop("Pull requests", prs.len().to_string()));
+            }
+            let mut md = summary.filter(|s| !s.trim().is_empty()).unwrap_or_default();
+            if !sessions.is_empty() {
+                md.push_str("\n\n**Sessions**\n");
+                for (t, ts) in sessions.iter().take(15) {
+                    md.push_str(&format!(
+                        "- {t}{}\n",
+                        day(*ts).map_or(String::new(), |d| format!(" \u{b7} {d}"))
+                    ));
+                }
+                if sessions.len() > 15 {
+                    md.push_str(&format!("- and {} more\n", sessions.len() - 15));
+                }
+            }
+            if !prs.is_empty() {
+                md.push_str("\n\n**Pull requests**\n");
+                for (t, st) in prs.iter().take(15) {
+                    md.push_str(&format!(
+                        "- {t}{}\n",
+                        st.as_deref()
+                            .map_or(String::new(), |s| format!(" \u{b7} {s}"))
+                    ));
+                }
+            }
+            if md.trim().is_empty() {
+                md = "Almanac grouped this work as one feature. Its note appears in Obsidian once a session of it is summarised.".into();
+            }
+            Ok(Some(
+                json!({"title": title, "properties": props, "markdown": md.trim()}),
+            ))
+        }
+        "session" => {
+            type Row = (
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+            );
+            let row: Option<Row> = conn
+                .query_row(
+                    "SELECT COALESCE(json_extract(s.summary, '$.title'), s.title, '(untitled session)'), s.tool, p.name,
+                            s.branch, s.started_at, s.last_at, s.turns, json_extract(s.summary, '$.outcome')
+                     FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+                )
+                .optional()?;
+            let Some((title, tool, project, branch, start, last, turns, outcome)) = row else {
+                return Ok(None);
+            };
+            let mut props = vec![json!({"label": "Kind", "value": "Session", "tone": "muted"})];
+            if let Some(p) = project {
+                props.push(prop("Project", p));
+            }
+            if let Some(t) = tool {
+                props.push(prop("Agent", t));
+            }
+            if let Some(b) = branch {
+                props.push(prop("Branch", b));
+            }
+            if let Some(w) = span(day(start), day(last)) {
+                props.push(prop("When", w));
+            }
+            if let Some(n) = turns.filter(|n| *n > 0) {
+                props.push(prop("Turns", n.to_string()));
+            }
+            let md = outcome.filter(|o| !o.trim().is_empty()).unwrap_or_else(|| {
+                "Not summarised yet: its summary appears here once Almanac has read it.".into()
+            });
+            Ok(Some(
+                json!({"title": title, "properties": props, "markdown": md}),
+            ))
+        }
+        "pr" => {
+            type Row = (
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            );
+            let row: Option<Row> = conn
+                .query_row(
+                    "SELECT COALESCE(r.title, r.id), r.state, p.name, r.branch, r.base, r.body
+                     FROM prs r LEFT JOIN projects p ON p.id = r.project_id WHERE r.id = ?1",
+                    [id],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((title, state, project, branch, base, body)) = row else {
+                return Ok(None);
+            };
+            let mut props =
+                vec![json!({"label": "Kind", "value": "Pull request", "tone": "muted"})];
+            if let Some(p) = project {
+                props.push(prop("Project", p));
+            }
+            if let Some(s) = state {
+                props.push(json!({"label": "State", "value": s,
+                    "tone": match s.as_str() { "merged" => "ok", "open" => "accent", _ => "muted" }}));
+            }
+            match (branch, base) {
+                (Some(b), Some(t)) => props.push(prop("Branch", format!("{b} \u{2192} {t}"))),
+                (Some(b), None) => props.push(prop("Branch", b)),
+                _ => {}
+            }
+            let md = body
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or_else(|| "No description.".into());
+            Ok(Some(
+                json!({"title": title, "properties": props, "markdown": md}),
+            ))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// `inbox_list {state?}`: open items first (default), newest first.
@@ -1422,6 +1635,51 @@ mod tests {
         assert_eq!(r["note"], "Almanac/s.md");
         assert_eq!(
             entity_get(&d, &params_of(json!({"kind": "session", "entity": "nope"})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
+    }
+
+    #[test]
+    fn a_feature_without_a_note_or_chunks_previews_from_its_rows() {
+        let d = daemon("feature-facts");
+        {
+            let c = d.db();
+            c.execute("INSERT INTO features(id, project_id, slug, title, status, first_ts, last_ts) VALUES(592,1,'mandates','PayCo mandates','active',100000,400000)", []).unwrap();
+            c.execute("INSERT INTO prs(id, project_id, number, title, state, created_at, updated_at) VALUES('h/o/r#4',1,4,'Retry mandates','merged',1,2)", []).unwrap();
+            c.execute("INSERT INTO events(ts, day, kind, source, source_ref, project_id, feature_id, payload) VALUES(1,'2026-11-01','pr_open','github','x',1,592,'{\"pr\":\"h/o/r#4\"}')", []).unwrap();
+        }
+        session(&d, "claude:s", 1);
+        d.db()
+            .execute("UPDATE sessions SET feature_id=592 WHERE id='claude:s'", [])
+            .unwrap();
+        let r = entity_get(&d, &params_of(json!({"kind": "feature", "entity": "592"}))).unwrap();
+        assert_eq!(r["title"], "PayCo mandates");
+        let props = r["properties"].as_array().unwrap();
+        let get = |l: &str| {
+            props
+                .iter()
+                .find(|p| p["label"] == l)
+                .map(|p| p["value"].clone())
+        };
+        assert_eq!(get("Project"), Some(json!("ledger")));
+        assert_eq!(get("Status"), Some(json!("active")));
+        assert_eq!(get("Sessions"), Some(json!("1")));
+        let md = r["markdown"].as_str().unwrap();
+        assert!(
+            md.contains("- Fix retries") && md.contains("- Retry mandates · merged"),
+            "{md}"
+        );
+        // A feature with nothing linked yet still reads as something, not an error.
+        d.db().execute("INSERT INTO features(id, project_id, slug, title, status) VALUES(593,1,'new','Fresh work','active')", []).unwrap();
+        let fresh =
+            entity_get(&d, &params_of(json!({"kind": "feature", "entity": "593"}))).unwrap();
+        assert_eq!(fresh["title"], "Fresh work");
+        assert!(!fresh["markdown"].as_str().unwrap().is_empty());
+        // Something that isn't there at all is still not_found.
+        assert_eq!(
+            entity_get(&d, &params_of(json!({"kind": "feature", "entity": "9999"})))
                 .unwrap_err()
                 .0,
             Code::NotFound
