@@ -14,6 +14,13 @@ Item {
   signal actionsClicked
   implicitHeight: Tokens.actionBarHeight
 
+  // The bar paints the panel's own fill, so a curve-rendered icon of a row scrolled just out of the list (Shapes can
+  // paint past the list's clip) is covered instead of drawn over the status line.
+  Rectangle {
+    anchors.fill: parent
+    color: Tokens.window
+  }
+
   readonly property var primary: {
     for (var i = 0; i < root.footerKeys.length; i++)
       if (root.footerKeys[i][0] === "↵")

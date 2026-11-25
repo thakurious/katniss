@@ -279,9 +279,7 @@ FocusScope {
     interactive: contentHeight > height
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    // Lucide icons are Shapes, which the software scene graph (the offscreen harness) draws past a clip; a layer keeps
-    // a half-scrolled field's icons inside the card on every backend.
-    layer.enabled: contentHeight > height
+    // No layer here: a layered Flickable drew its content shifted up (the form opened with its title scrolled away).
     Behavior on contentY {
       enabled: !flick.moving
       NumberAnimation {

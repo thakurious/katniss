@@ -52,6 +52,12 @@ Item {
     }
   }
 
+  // The panel's fill: a row scrolled just above the list can't show through (see ActionBar).
+  Rectangle {
+    anchors.fill: parent
+    color: Tokens.window
+  }
+
   Row {
     id: bar
     anchors.fill: parent

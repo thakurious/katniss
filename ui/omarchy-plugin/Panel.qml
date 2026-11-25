@@ -793,6 +793,7 @@ Item {
         Column {
           id: fieldCol
           width: parent.width
+          z: 1
 
           QueryField {
             id: query
@@ -874,6 +875,11 @@ Item {
           Item {
             width: parent.width
             height: visible ? Tokens.scopeBarHeight : 0
+            // Paints the panel's fill, like the search bar and ActionBar (rows scrolled out of the list).
+            Rectangle {
+              anchors.fill: parent
+              color: Tokens.window
+            }
             visible: root.phase !== "empty" && root.current.toolbar !== null && root.current.toolbarShown
             Item {
               id: toolbarHost
