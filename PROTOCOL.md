@@ -240,8 +240,8 @@ would collide with the envelope). The daemon routes and never interprets rows.
 | `ext_update` `{commands?, sources?, views?}` | extension | partial replace |
 | `ext_rows` `{request_id, rows, done}` | extension | answer to `ext_query`; dropped after the source's `deadline_ms` or when superseded (`{dropped:true}`) |
 | `ext_view_rows` `{view_session, rows, status?}` | extension | replaces a view's list |
-| `ext_preview` `{request_id, preview}` | extension | `markdown`, `text` (streamed), `form`, `image` |
-| `ext_text` `{stream_id, delta?, replace?, done?, error?}` | extension | broadcast to panels |
+| `ext_preview` `{request_id, preview}` | extension | `markdown`, `text` (streamed), `form`, `image`; relayed with `preview.blocks` for markdown (17.D) |
+| `ext_text` `{stream_id, delta?, replace?, done?, error?}` | extension | broadcast to panels with `blocks` of the text so far (17.D) |
 | `ext_toast` `{text, ttl_ms?}` | extension | shown if the panel is open |
 | `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
 | `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
@@ -335,3 +335,11 @@ Additive fields inside protocol v4 (`hello` capabilities gains `ext-ui-2`): row 
 `default_chip`; `ext_view_rows.counts` (`{chip id: n}`); markdown preview `title` and `properties`; `ext_toast.action`
 (`{id, label, keys?}`, answered by `ext_action` with `row_id:"toast"`); keys `ctrl+1`…`ctrl+9`. The daemon cleans each
 (unknown tones, keys and half-filled entries are dropped, never drawn half). Details: `EXTENSIONS.md`.
+
+### Blocks (Phase 17.D, P-D45)
+
+Additive, daemon-written fields inside protocol v4: an `ext_preview` event whose preview has `type:"markdown"` carries
+`preview.blocks` (the markdown parsed by `crates/troweld/src/blocks.rs`; `markdown` is kept), and every `ext_text` event
+carries `blocks` of the stream's whole text so far (`initial`, then deltas, `replace` restarting it; ≤ 64 KiB per stream,
+per extension and `stream_id`, dropped on `done`, `error` or disconnect). Older panels ignore the field. Block shapes and
+the allowed inline HTML: `EXTENSIONS.md` §Blocks.

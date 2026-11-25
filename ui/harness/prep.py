@@ -30,14 +30,17 @@ hooks = """
   function harnessSkipOnboarding() { root.wizardOpen = false; root.configKnown = false; client.configSet({"onboarded": true}) }
   function harnessType(t) { query.text = t; root.queryEdited() }
   function harnessTab(id) { if (root.view === "clipboard") root.views.clipboard.chips.pick(id); else root.search.tabs.pick(id) }
-  function harnessActions() { actions.actions = root.actionsFor(); actions.open() }
+  function harnessActions() { actions.actions = root.actionsFor(); if (actions.actions.length) actions.open() }
   function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
+  function harnessSheet(ok) { if (ok) confirmSheet.confirm(); else confirmSheet.cancel() }
   function harnessExtState() {
     var v = root.views.ext, mainPane = null
     return JSON.stringify({view: root.view, phase: root.phase, selection: root.selection, type: root.selectedType,
       rows: root.shownRows().map(function (r) { return r.rowId }), crumb: root.current.crumb, placeholder: root.current.placeholder,
       status: root.current.statusText, footer: root.current.footerKeys.map(function (k) { return k.join(" ") }),
       session: v.session, closed: v.closed, filter: v.filter, held: v.held.length,
+      sheet: confirmSheet.open, sheetTitle: confirmSheet.spec.title || "", actionsOpen: actions.visible, empty: root.current.emptyTitle,
+      toastStyle: root.toast.style, toastShown: root.toast.shown,
       preview: v.pane.preview ? v.pane.preview.type : null, stream: v.pane.streamText, streaming: v.pane.streaming,
       searchPreview: root.search.children.length ? true : false,
       panelAlpha: Theme.panelAlpha, exts: client.extensions.map(function (e) { return e.id + ":" + e.state }),

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -68,7 +68,23 @@ test("actionForKey: the named key, else the first action for ↵", () => {
 
 test("panelActions shows keys the way the footer does", () => {
   const a = plain(X.panelActions({ actions: [{ id: "a", label: "A", keys: "ctrl+delete" }, { id: "b", label: "B" }] }));
-  assert.deepEqual(a, [{ id: "a", label: "A", keys: "ctrl del" }, { id: "b", label: "B", keys: "" }]);
+  assert.deepEqual(a, [{ id: "a", label: "A", keys: "ctrl del", icon: "", destructive: false }, { id: "b", label: "B", keys: "", icon: "", destructive: false }]);
+});
+
+test("Phase 17.B: the action panel learns an action's icon and destructive style", () => {
+  const a = plain(X.panelActions({ actions: [{ id: "f", label: "Forget", keys: "ctrl+delete", icon: "trash-2", style: "destructive" }] }));
+  assert.deepEqual(a, [{ id: "f", label: "Forget", keys: "ctrl del", icon: "trash-2", destructive: true }]);
+});
+
+test("Phase 17.B (D8): the view key pool is named; Ctrl+N and Space no longer name an action", () => {
+  assert.equal(X.keyName(0x54, true, false), "ctrl+t");
+  assert.equal(X.keyName(0x4c, true, false), "ctrl+l");
+  assert.equal(X.keyName(0x52, true, false), "ctrl+r");
+  assert.equal(X.keyName(0x4e, true, true), "ctrl+shift+n");
+  assert.equal(X.keyName(0x43, true, true), "ctrl+shift+c");
+  assert.equal(X.keyName(0x4e, true, false), "", "Ctrl+N always moves down");
+  assert.equal(X.keyName(0x20, false, false), "", "Space always types");
+  assert.equal(plain(X.panelActions({ actions: [{ id: "t", label: "Timer", keys: "ctrl+t" }] }))[0].keys, "ctrl T");
 });
 
 test("keyName", () => {
@@ -76,7 +92,6 @@ test("keyName", () => {
   assert.equal(X.keyName(0x01000005, true, false), "ctrl+enter");
   assert.equal(X.keyName(0x01000005, false, true), "shift+enter");
   assert.equal(X.keyName(0x01000007, true, false), "ctrl+delete");
-  assert.equal(X.keyName(0x20, false, false), "space");
   assert.equal(X.keyName(0x41, true, false), "");
 });
 
@@ -98,11 +113,13 @@ test("parseDate", () => {
 test("formValues resolves dates and names the first missing field", () => {
   const fields = [{ id: "text", kind: "text", required: true }, { id: "due", kind: "date" }, { id: "project", kind: "choice", value: "p1" }];
   let r = plain(X.formValues(fields, { text: "Send it", due: "tomorrow" }, today));
-  assert.deepEqual(r, { values: { text: "Send it", due: "2026-11-21", project: "p1" }, missing: "" });
+  assert.deepEqual(r, { values: { text: "Send it", due: "2026-11-21", project: "p1" }, missing: "", why: "" });
   r = plain(X.formValues(fields, { text: "", due: "tomorrow" }, today));
   assert.equal(r.missing, "text");
+  assert.equal(r.why, "Fill this in");
   r = plain(X.formValues(fields, { text: "x", due: "nonsense" }, today));
   assert.equal(r.missing, "due");
+  assert.match(r.why, /^Not a date/);
 });
 
 test("grouped headers count their rows and carry a tone; rows keep their chips", () => {
@@ -198,6 +215,78 @@ test("tags: suggestions rank prefix, word start, inside; offer Add for a new nam
   assert.deepEqual(n, [{ name: "Zed", label: "Add \u201cZed\u201d", isNew: true }]);
   assert.equal(plain(X.tagSuggestions(saved, "", [], 2)).length, 2);
   assert.deepEqual(plain(X.tagSuggestions([{ id: "1", label: "Sasha" }], "sa", [], 6)).map((s) => s.name), ["Sasha", "sa"]);
+});
+
+test("17.E: number fields take plain decimals", () => {
+  assert.equal(X.parseNumber("3"), 3);
+  assert.equal(X.parseNumber(" 2.5 "), 2.5);
+  assert.equal(X.parseNumber("1,5"), 1.5);
+  assert.equal(X.parseNumber("-4"), -4);
+  assert.equal(X.parseNumber(7), 7);
+  assert.equal(X.parseNumber("3 points"), null);
+  assert.equal(X.parseNumber(""), null);
+  assert.equal(X.parseNumber("abc"), null);
+});
+
+test("17.E: durations: what is understood, what is submitted", () => {
+  const d = (t) => { const r = X.parseDuration(t); return r ? [r.minutes, r.text, r.label] : null; };
+  assert.deepEqual(d("1h 30m"), [90, "1h 30m", "1 h 30 min"]);
+  assert.deepEqual(d("1h30m"), [90, "1h 30m", "1 h 30 min"]);
+  assert.deepEqual(d("1h30"), [90, "1h 30m", "1 h 30 min"]);
+  assert.deepEqual(d("45m"), [45, "45m", "45 min"]);
+  assert.deepEqual(d("45 min"), [45, "45m", "45 min"]);
+  assert.deepEqual(d("1.5h"), [90, "1h 30m", "1 h 30 min"]);
+  assert.deepEqual(d("2 hours"), [120, "2h", "2 h"]);
+  assert.deepEqual(d("16h"), [960, "16h", "16 h"]);
+  assert.deepEqual(d("90 MIN"), [90, "1h 30m", "1 h 30 min"]);
+  for (const bad of ["", "90", "soon", "1h banana", "0m", "3d"]) assert.equal(X.parseDuration(bad), null, bad);
+});
+
+test("17.E: formValues reads numbers, durations and toggles, and says why a field can't be sent", () => {
+  const fields = [{ id: "points", kind: "number" }, { id: "est", kind: "duration" }, { id: "notify", kind: "toggle", value: true }, { id: "done", kind: "checkbox" }];
+  let r = plain(X.formValues(fields, { points: "3", est: "1.5h" }, today));
+  assert.deepEqual(r, { values: { points: 3, est: "1h 30m", notify: true, done: false }, missing: "", why: "" });
+  r = plain(X.formValues(fields, { points: "", est: "", notify: false, done: true }, today));
+  assert.deepEqual(r.values, { points: "", est: "", notify: false, done: true });
+  r = plain(X.formValues(fields, { points: "three" }, today));
+  assert.deepEqual([r.missing, r.why], ["points", "Not a number"]);
+  r = plain(X.formValues(fields, { est: "a while" }, today));
+  assert.equal(r.missing, "est");
+  assert.match(r.why, /^Not a duration/);
+  r = plain(X.formValues([{ id: "n", kind: "number", required: true }], {}, today));
+  assert.deepEqual([r.missing, r.why], ["n", "Fill this in"]);
+});
+
+test("17.E: options are unique by label and the value is found by id or label", () => {
+  const opts = [{ id: "1", label: "To Do" }, { id: "3", label: "In Progress" }, { id: "31", label: "in progress " }, "Done", { id: 7, label: "QA" }];
+  const u = plain(X.uniqueOptions(opts));
+  assert.deepEqual(u, [{ id: "1", label: "To Do" }, { id: "3", label: "In Progress" }, { id: "Done", label: "Done" }, { id: "7", label: "QA" }]);
+  assert.equal(X.optionIndex(u, "3"), 1);
+  assert.equal(X.optionIndex(u, 7), 3, "a number value names a string id");
+  assert.equal(X.optionIndex(u, "in progress"), 1, "a value given as the label still selects");
+  assert.equal(X.optionIndex(u, "Nope"), -1);
+  assert.equal(X.optionIndex(u, undefined), -1);
+  assert.equal(X.optionIndex(u, null), -1);
+});
+
+test("17.E: a choice of up to five options is segmented, more is a dropdown; v5 kinds are understood", () => {
+  const five = ["a", "b", "c", "d", "e"].map((x) => ({ id: x, label: x.toUpperCase() }));
+  assert.equal(X.fieldMode({ kind: "choice", options: five }), "segmented");
+  assert.equal(X.fieldMode({ kind: "choice", options: five.concat([{ id: "f", label: "F" }]) }), "dropdown");
+  assert.equal(X.fieldMode({ kind: "choice", options: five.concat([{ id: "a2", label: "A" }]) }), "segmented", "a repeated label doesn't count");
+  assert.equal(X.fieldMode({ kind: "dropdown", options: five }), "dropdown");
+  assert.equal(X.fieldMode({ kind: "segmented", options: five }), "segmented");
+  assert.equal(X.fieldMode({ kind: "email" }), "tags");
+  assert.equal(X.fieldMode({}), "text");
+  assert.equal(X.fieldMode({ kind: "wobble" }), "text");
+  for (const k of ["multiline", "date", "number", "duration", "tags", "toggle", "checkbox"]) assert.equal(X.fieldMode({ kind: k }), k);
+});
+
+test("17.E: number and duration fields next to each other share a row, three at most", () => {
+  const f = (k) => ({ kind: k });
+  assert.deepEqual(plain(X.formRows([f("text"), f("choice"), f("number"), f("duration"), f("duration"), f("date")])), [[0], [1], [2, 3, 4], [5]]);
+  assert.deepEqual(plain(X.formRows([f("number"), f("number"), f("number"), f("number"), f("text"), f("duration")])), [[0, 1, 2], [3], [4], [5]]);
+  assert.deepEqual(plain(X.formRows([])), []);
 });
 
 console.log(`extmodel: ${n} tests passed`);

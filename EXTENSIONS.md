@@ -113,6 +113,34 @@ removes the caret; `error` shows the message with a Retry link that sends you
 and you receive it as `YYYY-MM-DD`; Ctrl+↵ submits and you get `ext_action` with
 `action_id` = the submit's id and `form` = `{field: value}`.
 
+#### Blocks (Phase 17.D, P-D45)
+
+You keep sending Markdown; the daemon adds the parsed form for the panel. Every `ext_preview` of `type:"markdown"`
+reaches panels with `preview.blocks` beside the untouched `markdown`, and every `ext_text` reaches them with `blocks`
+of the whole stream so far (the text preview's `initial`, then your deltas, a `replace` starting it again; at most
+64 KiB is kept, and the stream is forgotten after `done`, `error`, or when you disconnect). The field is additive: an
+older panel ignores it and draws `markdown` / the deltas as before. Don't send `blocks` yourself; troweld writes them.
+
+Parsing is CommonMark with GFM tables, task lists and strikethrough. Before parsing, YAML front matter and HTML comments
+(Almanac region markers included) are dropped and `[[path|label]]` / `[[path]]` become links to `obsidian-wiki:path`
+(labelled with the last path segment without `.md` when there is no label); fenced code and code spans are left alone.
+Superscript digit runs (`¹`, `⁶ ¹¹` = 6 and 11, `⁶¹¹` = 611) and `[3]` (digits only; `[3](x)` stays a link) become
+citations.
+
+```json
+{"type":"heading","level":2,"html":"Summary"}
+{"type":"paragraph","html":"<b>25 Aug</b> Paygate was added<cite>1</cite>."}
+{"type":"list","ordered":false,"start":1,"items":[{"html":"Ship","checked":false,"blocks":[]}]}
+{"type":"code","lang":"rust","text":"raw, unescaped"}
+{"type":"quote","blocks":[…]}
+{"type":"table","align":["left","none"],"header":["A","B"],"rows":[["1","2"]]}
+{"type":"divider"}
+```
+An item's `html` is its first paragraph; anything after it (a nested list, more paragraphs) is its `blocks`. `checked`
+is `null` outside task lists. `html` is escaped text (`& < > "`) plus only `<b> <i> <s> <code> <a href> <cite>N</cite>
+<br>`; a soft line break is a space, an image is its alt text, and any other HTML (inline or a block) is shown as
+escaped text.
+
 ### Embeddings
 
 `embed_texts` returns `{"vectors":[base64 …],"dim":768,"model":"embeddinggemma-2"}`: little-endian
@@ -149,6 +177,31 @@ All optional; an older Trowel ignores them. They exist so an extension can look 
   word start, then inside), ↑↓ choose, ↵ takes one, a name that isn't in `options` is offered as "Add “…”", `,` adds what was
   typed, ⌫ on an empty box takes the last name off, ↵ on an empty box saves. The form's `values[id]` is an array of strings.
 - **Keys** `ctrl+1` … `ctrl+9` for numbered actions (snooze choices, the sources of an answer).
+
+## Phase 17 additions (design system, all additive; older panels ignore them)
+
+Spec: the Trowel design system (DECISIONS P-D45). Rows, previews and forms keep their v4 shapes; these fields are new.
+
+**Rows.** `glyph: {kind, tone?, value?}` draws a 14 px status shape instead of the icon: `ring` (to do), `half` (in progress),
+`dashed` (suggested), `tick` (done), `spinner` (working), `progress` (`value` 0–1), `dot`. `tone` is `warning`, `info`,
+`success`, `danger` or `accent` (a `ring` with `warning` is overdue). `keywords: [string]` are matched by the filter but never
+shown (put a ticket key there instead of in the title). Rows are one 36 px line: `title`, then `subtitle` inline (it hides when
+the row is narrow), then at most two `accessories` in a list-detail view (three in a list): send the most important first. Tones
+gain `danger`; `ok`, `warn`, `blue`, `muted` keep working. `icon` may also be any Lucide name (`ui/qml/Trowel/icons/lucide`).
+
+**Previews.** A markdown preview may carry `subtitle` (one line under the title) and `tags: [{text, tone}]` (identity: a key,
+a type, a project); don't repeat what a property row says. Markdown is drawn by Trowel's own renderer from `blocks` (above):
+headings, paragraphs, nested and task lists, code, quotes, tables, links, `[n]` or superscript citations, Obsidian wiki links.
+
+**Forms.** `title` and `description` are drawn above the fields. Fields may set `help`, `placeholder`, `optional` and `error`
+(shown under the field). Kinds gain `number`, `duration` (the parsed value shows under the field) and `toggle`; a `choice` with
+five options or fewer is a segmented control with the current value selected, more is a dropdown (searchable above eight).
+The form draws no button: the action bar's primary shows the submit label and ↵ / Ctrl+↵ / Ctrl+S submit.
+
+**Actions and views.** `style: "destructive"` lists an action last, in red; `confirm: {title, message, confirm_label}` asks
+with a sheet first; `opens: "form"` shows the form's skeleton at once. A view's `empty.by_chip: {chip: {title, subtitle}}`
+gives each chip its own empty text. `ext_toast.style` is `progress`, `success`, `failure` or `neutral`. Keys gain `ctrl+t`,
+`ctrl+l`, `ctrl+r`, `ctrl+s`, `ctrl+g`, `ctrl+shift+n`, `ctrl+shift+c`, `ctrl+shift+p` (`ctrl+n` and `space` no longer run actions).
 
 ## Managed extensions
 

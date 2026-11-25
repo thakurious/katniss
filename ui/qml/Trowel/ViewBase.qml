@@ -161,10 +161,12 @@ Item {
     anchors.right: parent.right
     anchors.bottom: parent.bottom
 
+    // Phase 17.B: the list clips at its own edges, so its last row never runs under the action bar.
     Item {
       id: listHost
       width: view.hasList ? view.panel.listWidth : 0
       height: parent.height
+      clip: true
     }
 
     Item {
@@ -183,10 +185,8 @@ Item {
         anchors.fill: parent
         anchors.margins: 6
         anchors.leftMargin: 4
-        radius: Theme.innerRadius(Theme.panelRadius()) + 2
-        color: Theme.surface
-        border.width: 1
-        border.color: Theme.alpha(Theme.foreground, 0.05)
+        radius: Tokens.radiusMd
+        color: Tokens.surface1
       }
     }
   }

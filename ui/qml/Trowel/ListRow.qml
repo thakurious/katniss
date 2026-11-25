@@ -1,12 +1,13 @@
 import QtQuick
 
-// A row in the Phase 9 views (Timer, Snippets, Omarchy Commands, themes): AppRow's 46 px frame,
-// a glyph tile, title over an optional subtitle, and an accessory on the right (Raycast's list
-// accessory: a countdown, a keyword, "Current").
-Rectangle {
+// Phase 17.C (component ListItem): one 36 px line: a 20 px lead (a status glyph, an icon, or a Nerd Font glyph), the
+// title, the subtitle inline after it (it drops first when space runs out), and at most two tags on the right (the
+// title keeps at least 55 % of the row). Selection is the neutral `selected` fill, no rail. The API is the one the
+// views already use; `glyphSpec` (the protocol's row `glyph`) and `iconName` (a Lucide name) are new.
+Item {
   id: root
   property string glyph: "doc"
-  // A Nerd Font glyph (Omarchy's menu icons, D35) instead of the KindIcon.
+  // A Nerd Font glyph (Omarchy's menu icons, D35) instead of an icon.
   property string textGlyph: ""
   property string title: ""
   property string subtitle: ""
@@ -15,133 +16,157 @@ Rectangle {
   // ok, warn, danger or muted (an extension row's accessory tone).
   property string tone: ""
   property bool mono: false
-  // Phase 14: several capsules on the right, `[{text, tone}]` (replaces `accessory` when present).
+  // Several tags on the right, `[{text, tone}]` (replaces `accessory` when present); at most `maxTags` are drawn.
   property var accessories: []
-  // A todo's circle is drawn bare, without the glyph tile.
-  readonly property bool bare: root.glyph === "circle" || root.glyph === "checkcircle"
+  property int maxTags: 2
+  // {kind, tone, value}: a status glyph (contract §2); a todo's old "circle"/"checkcircle" icons map to it too.
+  property var glyphSpec: null
+  property string iconName: ""
   property bool selected: false
   signal clicked
   signal opened
-  implicitHeight: 46
-  implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.hoverFill : "transparent")
+  implicitHeight: Tokens.rowHeight
+  implicitWidth: Tokens.listWidth
 
-  SelectBar {
-    on: root.selected
+  readonly property var status: {
+    if (root.glyphSpec && root.glyphSpec.kind)
+      return root.glyphSpec
+    if (root.glyph === "circle")
+      return {
+        "kind": "ring",
+        "tone": ""
+      }
+    if (root.glyph === "checkcircle")
+      return {
+        "kind": "tick",
+        "tone": ""
+      }
+    return null
   }
-
-  // A todo's box: a ring, or a filled disc with a tick. Drawn with rectangles, not a Shape: a Shape
-  // can paint outside its list's clip, which showed the box of a row that was scrolled out of sight.
-  Rectangle {
-    id: bareIcon
-    visible: root.bare
-    anchors.left: parent.left
-    anchors.leftMargin: 13
-    anchors.verticalCenter: parent.verticalCenter
-    width: 18
-    height: 18
-    radius: 9
-    color: root.glyph === "checkcircle" ? Theme.tone("ok") : "transparent"
-    border.width: root.glyph === "checkcircle" ? 0 : 1.5
-    border.color: root.selected ? Theme.accentText : Theme.secondary
-    Text {
-      visible: root.glyph === "checkcircle"
-      anchors.centerIn: parent
-      text: "✓"
-      color: Theme.background
-      font.pixelSize: 12
-      font.weight: Font.Bold
-    }
-  }
+  readonly property var tags: (root.accessories || []).slice(0, root.maxTags)
 
   Rectangle {
-    id: tile
-    visible: !root.bare
+    anchors.fill: parent
+    anchors.leftMargin: 0
+    radius: Tokens.radiusMd
+    color: root.selected ? Tokens.selected : (mouse.containsMouse ? Tokens.surface2 : "transparent")
+  }
+
+  Item {
+    id: lead
     anchors.left: parent.left
     anchors.leftMargin: 10
     anchors.verticalCenter: parent.verticalCenter
-    width: 28
-    height: 28
-    radius: Theme.innerRadius(Theme.panelRadius()) + 1
-    color: root.selected ? Theme.alpha(Theme.accent, 0.22) : Theme.keycapFill
-    KindIcon {
+    width: Tokens.rowIconSize
+    height: Tokens.rowIconSize
+    StatusGlyph {
+      visible: root.status !== null
       anchors.centerIn: parent
-      visible: root.textGlyph.length === 0
-      kind: root.glyph
-      side: 16
-      color: root.selected ? Theme.accentText : Theme.secondary
+      kind: root.status ? root.status.kind : "ring"
+      tone: root.status && root.status.tone ? root.status.tone : ""
+      value: root.status && root.status.value !== undefined ? root.status.value : 0
+    }
+    Icon {
+      visible: root.status === null && root.textGlyph.length === 0
+      anchors.centerIn: parent
+      name: root.iconName || root.glyph
+      color: root.selected ? Tokens.text : Tokens.textSecondary
     }
     Text {
+      visible: root.status === null && root.textGlyph.length > 0
       anchors.centerIn: parent
-      visible: root.textGlyph.length > 0
       text: root.textGlyph
-      color: root.selected ? Theme.accentText : Theme.secondary
+      color: root.selected ? Tokens.text : Tokens.textSecondary
       font.family: Theme.monoFamily
-      font.pixelSize: 15
+      font.pixelSize: Tokens.px(15)
     }
   }
 
-  Column {
-    anchors.left: root.bare ? bareIcon.right : tile.right
-    anchors.leftMargin: root.bare ? 11 : 10
-    anchors.right: root.accessories.length ? chips.left : value.left
+  // Title, then the subtitle on the same line; the subtitle hides when fewer than ~8 characters of it would show.
+  Item {
+    id: textBox
+    anchors.left: lead.right
+    anchors.leftMargin: 10
+    anchors.right: rightSide.left
     anchors.rightMargin: 8
     anchors.verticalCenter: parent.verticalCenter
-    spacing: 1
+    height: titleText.implicitHeight
     Text {
-      width: parent.width
+      id: titleText
+      width: Math.min(implicitWidth, textBox.width)
       text: root.title
       elide: Text.ElideRight
-      horizontalAlignment: Text.AlignLeft
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize
+      color: Tokens.text
+      font.family: root.mono ? Type.mono : Type.sans
+      font.pixelSize: Type.rowTitle.size
+      font.weight: root.mono ? Font.Normal : Type.rowTitle.weight
+      font.features: root.mono ? ({}) : Type.features
     }
     Text {
-      width: parent.width
-      visible: root.subtitle.length > 0
+      id: subText
+      readonly property real room: textBox.width - titleText.width - 8
+      visible: root.subtitle.length > 0 && room >= Tokens.px(56)
+      x: titleText.width + 8
+      width: Math.max(0, room)
+      anchors.baseline: titleText.baseline
       text: root.subtitle
       elide: Text.ElideRight
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
+      color: Tokens.textSecondary
+      font.family: Type.sans
+      font.pixelSize: Type.body.size
+      font.features: Type.features
     }
   }
 
-  Row {
-    id: chips
-    visible: root.accessories.length > 0
+  // The right side: up to two tags, or a lone accessory as plain tabular text. Never more than 45 % of the row.
+  Item {
+    id: rightSide
     anchors.right: parent.right
     anchors.rightMargin: 10
     anchors.verticalCenter: parent.verticalCenter
-    spacing: 4
-    layoutDirection: Qt.LeftToRight
-    Repeater {
-      model: root.accessories
-      delegate: AccessoryChip {
-        required property var modelData
-        text: modelData.text || ""
-        tone: modelData.tone || ""
+    width: Math.min(root.width * 0.45, root.tags.length ? tagRow.implicitWidth : (root.accessory.length ? value.implicitWidth : 0))
+    height: Tokens.px(20)
+    clip: true
+    Row {
+      id: tagRow
+      visible: root.tags.length > 0
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: 6
+      Repeater {
+        model: root.tags
+        delegate: AccessoryChip {
+          required property var modelData
+          text: modelData.text || ""
+          tone: modelData.tone || ""
+        }
       }
     }
-  }
-
-  Text {
-    id: value
-    visible: root.accessories.length === 0
-    anchors.right: parent.right
-    anchors.rightMargin: 12
-    anchors.verticalCenter: parent.verticalCenter
-    width: Math.min(implicitWidth, root.width * 0.4)
-    horizontalAlignment: Text.AlignRight
-    text: root.accessory
-    elide: Text.ElideLeft
-    color: root.tone.length ? Theme.tone(root.tone) : (root.accent ? Theme.accentText : Theme.secondary)
-    font.family: root.mono ? Theme.monoFamily : Theme.fontFamily
-    font.pixelSize: Theme.captionSize
-    font.features: {
-      "tnum": 1
+    Text {
+      id: value
+      visible: root.tags.length === 0 && root.accessory.length > 0
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.min(implicitWidth, rightSide.width)
+      horizontalAlignment: Text.AlignRight
+      text: root.accessory
+      elide: Text.ElideLeft
+      color: root.tone.length ? Tokens.tone(({
+          "ok": "success",
+          "warn": "warning",
+          "blue": "info",
+          "muted": ""
+        })[root.tone] !== undefined ? ({
+          "ok": "success",
+          "warn": "warning",
+          "blue": "info",
+          "muted": ""
+        })[root.tone] : root.tone) : (root.accent ? Tokens.accentText : Tokens.textSecondary)
+      font.family: root.mono ? Type.mono : Type.sans
+      font.pixelSize: Type.caption.size
+      font.features: {
+        "tnum": 1
+      }
     }
   }
 

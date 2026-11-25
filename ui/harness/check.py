@@ -118,9 +118,10 @@ steps = [
     {"do": "call", "fn": "openSnippetEditor", "args": [{"name": "n", "body": "b"}], "wait": 500}, {"do": "log", "what": "nav-edit"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-edit-back"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-clip-back"},
-    # Ctrl+N creates a snippet even when the list is empty (it used to do nothing).
+    # Ctrl+Shift+N creates a snippet even when the list is empty (Phase 17.B, D8: Ctrl+N alone always moves down).
     {"do": "command", "id": "snippets", "wait": 700}, {"do": "type", "text": "zzzz", "wait": 400}, {"do": "log", "what": "nav-none"},
-    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
+    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 100663296, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
@@ -143,6 +144,8 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "type", "text": "finance", "wait": 1200}, {"do": "logext", "what": "x-filter"}, {"do": "shot", "name": "x-stream"},
        {"do": "type", "text": "", "wait": 500}, {"do": "logext", "what": "x-all"},
        {"do": "actions", "wait": 300}, {"do": "logext", "what": "x-actions"},
+       # Phase 17.B: Esc closes the action panel first (a real ↵ inside it would have closed it too).
+       {"do": "esc", "wait": 200},
        {"do": "enter", "wait": 700}, {"do": "logext", "what": "x-done"},
        # The form preview: the first row is "New todo".
        {"do": "type", "text": "new", "wait": 1000}, {"do": "logext", "what": "x-form"}, {"do": "shot", "name": "x-form"},
@@ -181,11 +184,43 @@ out += subprocess.run([str(here / "run.sh"), json.dumps(p14b), str(here / "out-p
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14), str(here / "out-p14")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+# Phase 17.E (design system forms): Almanac's Jira edit (ScreenJiraEdit) draws its title and description, the priority as a
+# segmented control with the current value selected, the status as a dropdown (one label given twice drawn once), number
+# and duration fields; the action bar's primary is the submit; a field that can't be read says why under it; ↵ (the
+# primary, with the form holding the keys) sends typed values.
+p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:jira", "wait": 1500}, {"do": "logui", "what": "p17e-list"},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-form"]},
+        {"do": "enter", "wait": 400}, {"do": "logui", "what": "p17e-in"},
+        {"do": "call", "target": "extform", "fn": "openSelect", "args": ["status", ""], "wait": 300},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-dd"]},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["points", "three"]}, {"do": "call", "target": "extform", "fn": "send", "wait": 400},
+        {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-err"]}, {"do": "logui", "what": "p17e-err-ui"},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["points", "5"]}, {"do": "call", "target": "extform", "fn": "set", "args": ["estimate", "1.5h"]},
+        {"do": "call", "target": "extform", "fn": "set", "args": ["priority", "high"]},
+        {"do": "enter", "wait": 900}, {"do": "logui", "what": "p17e-sent"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(p17e), str(here / "out-p17e")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 # 11.12: Ctrl+G in the Process Monitor keeps the selected process selected under the other grouping.
 grp = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "procs", "wait": 2200}, {"do": "down", "wait": 200}, {"do": "log", "what": "grp-before"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-after"},
        {"do": "call", "target": "procs", "fn": "toggleGroup", "wait": 1800}, {"do": "log", "what": "grp-back"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(grp), str(here / "out-grp")], capture_output=True, text=True).stdout
+# Phase 17.B (design system: shell and key map) against the demo extension: Esc closes the action panel before anything
+# else, an action with `confirm` asks with a sheet (Esc cancels, ↵ runs), each chip has its own empty text, an
+# extension toast carries its style, and Ctrl+K on a row with no actions opens nothing.
+ds = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:demo:todos", "wait": 1200},
+      {"do": "type", "text": "finance", "wait": 700}, {"do": "logext", "what": "ds-row"},
+      {"do": "actions", "wait": 300}, {"do": "logext", "what": "ds-actions"},
+      {"do": "esc", "wait": 300}, {"do": "logext", "what": "ds-actions-esc"},
+      {"do": "call", "target": "ext", "fn": "runAction", "args": ["forget"], "wait": 400}, {"do": "logext", "what": "ds-sheet"}, {"do": "shot", "name": "ds-sheet"},
+      {"do": "esc", "wait": 400}, {"do": "logext", "what": "ds-sheet-esc"},
+      {"do": "call", "target": "ext", "fn": "runKey", "args": ["ctrl+delete"], "wait": 400}, {"do": "logext", "what": "ds-sheet-key"},
+      {"do": "call", "fn": "harnessSheet", "args": [True], "wait": 900}, {"do": "logext", "what": "ds-forgot"},
+      {"do": "type", "text": "", "wait": 500},
+      {"do": "call", "target": "ext", "fn": "pickChip", "args": ["later"], "wait": 900}, {"do": "logext", "what": "ds-later"}, {"do": "shot", "name": "ds-later"},
+      {"do": "actions", "wait": 300}, {"do": "logext", "what": "ds-later-actions"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(ds), str(here / "out-ds")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
 # 11.12 mouse: real pointer events through QtTest: click selects, double click runs, outside closes.
 out += subprocess.run([str(here / "run.sh"), "[]", str(here / "out-mouse")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_CLICKS="1")).stdout
@@ -297,7 +332,7 @@ checks = [
     ("a new text caps again", lambda s: "\u0000more-files" in s["short-again"]["rows"]),
     ("Save as snippet opens the editor on top of the clipboard", lambda s: s["nav-edit"]["view"] == "snippet-edit"),
     ("Esc from that editor returns to the clipboard, then the search", lambda s: s["nav-edit-back"]["view"] == "clipboard" and s["nav-clip-back"]["view"] == "search"),
-    ("Ctrl+N creates a snippet from an empty Snippets list", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
+    ("Ctrl+Shift+N creates a snippet from an empty Snippets list; Ctrl+N alone does not", lambda s: s["nav-none"]["rows"] == [] and s["nav-ctrl-n-plain"]["view"] == "snippets" and s["nav-ctrl-n"]["view"] == "snippet-edit" and s["nav-ctrl-n-back"]["view"] == "snippets"),
     ("an extension's command is in the main list and its source is known", lambda s: "demo:connected" in s["x-connected"]["exts"] and "cmd:ext:demo:todos" in s["x-command"]["rows"]),
     ("a prefix makes the field that source's, with only its rows", lambda s: s["x-prefix"]["phase"] == "ext" and s["x-prefix"]["crumb"] == "Echo" and s["x-prefix"]["placeholder"] == "Say something" and s["x-prefix"]["rows"] == ["hdr:x:demo:echo", "x:demo:e1", "x:demo:e2"]),
     ("p14: the view opens on its default chip with counts on the chips", lambda s: s["p14-open"]["filter"] == "open" and s["p14-open"]["counts"] == {"open": 7, "waiting": 1, "done": 12, "suggested": 84}),
@@ -307,8 +342,15 @@ checks = [
     ("p14: Ctrl+K shows the number keys", lambda s: "snooze-tomorrow:ctrl 1" in s["p14-actions"]["actions"] and "snooze-week:ctrl 2" in s["p14-actions"]["actions"]),
     ("p14: Done raises a toast with Undo on Ctrl+Z", lambda s: s["p14-toast"]["toast"] == "Marked done" and s["p14-toast"]["toastAction"] == "undo" and s["p14-toast"]["toastKeys"] == "ctrl+z"),
     ("p14: Edit from the actions leaves the form showing (one preview pane asks, not two)", lambda s: s["p14c-before"]["preview"] == "markdown" and s["p14c-after"]["preview"] == "form"),
-    ("p14: the New row shows the form, and ↵ steps into it", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Fill in the form" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Save"),
+    ("p14: the New row shows the form, and ↵ steps into it; the action bar's primary is the form's submit throughout", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Add todo" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Add todo"),
     ("p14: the date field opens a calendar on the day the words mean", lambda s: s["p14-picker"]["picker"] == "due" and s["p14-picker"]["pickerDay"] == (__import__("datetime").date.today() + __import__("datetime").timedelta(days=(4 - __import__("datetime").date.today().weekday()) % 7 or 7)).isoformat()),
+    ("17.E: a form draws the preview's title and description above its fields", lambda s: s["p17e-form"]["title"] == "Edit AD-2320" and s["p17e-form"]["description"] == "Nothing goes to Jira until you press ↵ on the change."),
+    ("17.E: a choice of five is a segmented control showing the current value selected", lambda s: (lambda f: f["mode"] == "segmented" and f["shown"] == "Medium" and f["options"] == ["Highest", "High", "Medium", "Low", "Lowest"])(s["p17e-form"]["fields"][2])),
+    ("17.E: more is a dropdown showing the current value; a repeated label is drawn once; it opens on its list", lambda s: (lambda f, d: f["mode"] == "dropdown" and f["shown"] == "In Progress" and f["options"].count("In Progress") == 1 and len(f["options"]) == 6 and d["popover"] is True and d["focused"] is True)(s["p17e-form"]["fields"][1], s["p17e-dd"]["fields"][1])),
+    ("17.E: number, duration, date, tags and toggle fields draw their values; a date says what it understood; optional is said", lambda s: [(f["id"], f["mode"], f["shown"], f["understood"], f["optional"]) for f in s["p17e-form"]["fields"][3:9]] == [("points", "number", "3", "", False), ("estimate", "duration", "16h", "", False), ("remaining", "duration", "12h", "", False), ("due", "date", "2026-11-27", "Fri 27 Nov", True), ("labels", "tags", "auth, web", "", True), ("notify", "toggle", True, "", False)] and s["p17e-form"]["fields"][9]["help"].startswith("Markdown is fine")),
+    ("17.E: the action bar's primary is the form's submit label (and Actions), before and inside the form; the form draws no button", lambda s: s["p17e-list"]["footer"] == ["↵ Prepare the change", "ctrl K Actions"] and s["p17e-in"]["footer"] == ["↵ Prepare the change", "ctrl K Actions"] and s["p17e-in"]["formFocus"] is True and s["p17e-form"]["submit"] == "Prepare the change"),
+    ("17.E: a field that can't be read stops the submit and says why under itself", lambda s: s["p17e-err"]["fields"][3]["error"] == "Not a number" and s["p17e-err"]["fields"][3]["focused"] is True and s["p17e-err-ui"]["toast"] == ""),
+    ("17.E: ↵ with the form holding the keys sends typed values: numbers as numbers, durations as 1h 30m, toggles and tags", lambda s: s["p17e-sent"]["toast"].startswith("Prepared ") and (lambda v: v["points"] == 5 and v["estimate"] == "1h 30m" and v["remaining"] == "12h" and v["priority"] == "high" and v["status"] == "3" and v["notify"] is True and v["labels"] == ["auth", "web"] and v["due"] == "2026-11-27")(json.loads(s["p17e-sent"]["toast"][len("Prepared "):]))),
     ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),
     ("a chip filters in the extension", lambda s: s["x-chip-done"]["rows"] == ["xh:Done", "x:demo:t3"] and s["x-chip-done"]["filter"] == "done"),
     ("typing in the view goes to the extension", lambda s: s["x-filter"]["rows"] == ["xh:Open", "x:demo:t2"]),
@@ -326,6 +368,11 @@ checks = [
     ("a click outside the card closes the panel", lambda s: s["outside"]["opened"] is False),
     ("Extensions lists the demo as connected", lambda s: s["x-list"]["view"] == "extensions" and s["x-list"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
     ("↵ turns it off: the daemon drops it", lambda s: s["x-off"]["desk"] == ["extn:demo|Demo 0.1|Off"] and s["x-off"]["exts"] == ["demo:disabled"]),
+    ("17.B: Ctrl+K opens the actions, and Esc closes them before it touches the query or the view", lambda s: s["ds-actions"]["actionsOpen"] is True and s["ds-actions-esc"]["actionsOpen"] is False and s["ds-actions-esc"]["view"] == "ext" and s["ds-actions-esc"]["filter"] == s["ds-row"]["filter"]),
+    ("17.B: an action with confirm asks first; Esc cancels and nothing runs", lambda s: s["ds-sheet"]["sheet"] is True and "Forget" in s["ds-sheet"]["sheetTitle"] and s["ds-sheet-esc"]["sheet"] is False and "x:demo:t2" in s["ds-sheet-esc"]["rows"]),
+    ("17.B: its key asks too, and confirming runs it (the row goes, a success toast says so)", lambda s: s["ds-sheet-key"]["sheet"] is True and s["ds-forgot"]["sheet"] is False and "x:demo:t2" not in s["ds-forgot"]["rows"] and s["ds-forgot"]["toast"] == "Forgot it" and s["ds-forgot"]["toastStyle"] == "success"),
+    ("17.B: an empty chip says why with its own text", lambda s: s["ds-later"]["rows"] == [] and s["ds-later"]["empty"] == "Nothing for later"),
+    ("17.B: Ctrl+K with nothing selected opens nothing", lambda s: s["ds-later-actions"]["actionsOpen"] is False),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0

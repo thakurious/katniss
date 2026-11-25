@@ -34,7 +34,7 @@ QtObject {
       }, {
         "id": "new",
         "label": "Create snippet",
-        "keys": "ctrl N"
+        "keys": "ctrl shift N"
       }, {
         "id": "export",
         "label": "Export to ~/trowel-snippets.json"

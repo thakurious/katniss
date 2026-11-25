@@ -9,10 +9,10 @@ Rectangle {
   property bool selected: false
   signal clicked
   signal opened
-  implicitHeight: 46
+  implicitHeight: Tokens.rowHeight
   implicitWidth: 314
-  radius: Theme.innerRadius(Theme.panelRadius()) || 8
-  color: selected ? Theme.selectedFill : (mouse.containsMouse ? Theme.keycapFill : "transparent")
+  radius: Tokens.radiusMd
+  color: selected ? Tokens.selected : (mouse.containsMouse ? Tokens.surface2 : "transparent")
 
   SelectBar {
     on: root.selected
@@ -26,11 +26,11 @@ Rectangle {
     width: 28
     height: 28
     radius: Theme.innerRadius(Theme.panelRadius()) + 1
-    color: root.selected ? Theme.alpha(Theme.accent, 0.22) : Theme.keycapFill
+    color: "transparent"
     Text {
       anchors.centerIn: parent
       text: root.entry ? root.entry.glyph : ""
-      color: root.selected ? Theme.accentText : Theme.secondary
+      color: root.selected ? Tokens.text : Tokens.textSecondary
       font.family: Theme.monoFamily
       font.pixelSize: 13
     }
@@ -45,9 +45,9 @@ Rectangle {
     anchors.verticalCenter: parent.verticalCenter
     text: root.entry ? root.entry.title : ""
     elide: Text.ElideRight
-    color: Theme.foreground
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.rowTitleSize
+    color: Tokens.text
+    font.family: Type.sans
+    font.pixelSize: Type.rowTitle.size
   }
 
   Text {
@@ -59,9 +59,9 @@ Rectangle {
     horizontalAlignment: Text.AlignRight
     text: root.accessory
     elide: Text.ElideLeft
-    color: root.accessory === "On" ? Theme.accentText : Theme.secondary
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.captionSize
+    color: root.accessory === "On" ? Tokens.accentText : Tokens.textSecondary
+    font.family: Type.sans
+    font.pixelSize: Type.caption.size
   }
 
   MouseArea {

@@ -213,7 +213,7 @@ ViewBase {
     KindChips {
       id: chips
       anchors.left: parent.left
-      anchors.leftMargin: 14
+      anchors.leftMargin: 10
       anchors.verticalCenter: parent.verticalCenter
       onPicked: function (id) {
         view.panel.actions.visible = false
@@ -305,7 +305,7 @@ ViewBase {
         required property string rowId
         required property string title
         width: clipList.width
-        height: rowType === "header" ? 28 : 46
+        height: rowType === "header" ? Tokens.sectionHeight : Tokens.rowHeight
         GroupHeader {
           visible: clipCell.rowType === "header"
           title: clipCell.title

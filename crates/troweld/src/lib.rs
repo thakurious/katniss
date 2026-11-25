@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod apps;
+pub mod blocks;
 pub mod cache;
 pub mod calc;
 pub mod clip;

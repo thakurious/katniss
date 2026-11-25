@@ -26,7 +26,9 @@ todos = [
      "icon": "doc", "accessory": {"text": "Fri", "tone": "warn"},
      "actions": [{"id": "done", "label": "Mark done", "keys": "enter"}, {"id": "snooze", "label": "Snooze to tomorrow"}]},
     {"id": "t2", "title": "Ask finance about the invoice", "subtitle": "from 1:1 · no date", "group": "Open", "state": "open",
-     "icon": "text", "actions": [{"id": "done", "label": "Mark done", "keys": "enter"}]},
+     "icon": "text", "actions": [{"id": "done", "label": "Mark done", "keys": "enter"},
+                                 {"id": "forget", "label": "Forget it", "keys": "ctrl+delete", "style": "destructive",
+                                  "confirm": {"title": "Forget “Ask finance about the invoice”?", "message": "It is gone for good.", "confirm_label": "Forget"}}]},
     {"id": "t3", "title": "Book the offsite venue", "subtitle": "done last week", "group": "Done", "state": "done",
      "icon": "folder", "accessory": {"text": "Done", "tone": "ok"}, "actions": [{"id": "reopen", "label": "Reopen", "keys": "enter"}]},
     {"id": "new", "title": "New todo", "subtitle": "Ctrl+N", "group": "", "state": "open", "icon": "snippet", "actions": []},
@@ -71,8 +73,9 @@ send({"op": "ext_register", "ext": "demo", "name": "Demo", "version": "0.1", "ic
                    {"id": "ping", "name": "Ping Demo", "action": "ping"}],
       "sources": [{"id": "echo", "name": "Echo", "prefix": "!", "placeholder": "Say something", "deadline_ms": 500}],
       "views": [{"id": "todos", "title": "Todos", "placeholder": "Filter todos", "layout": "list-preview",
-                 "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Done"}],
-                 "empty": {"title": "Nothing to do", "subtitle": "Action items from meetings land here"}}]})
+                 "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Done"}, {"id": "later", "label": "Later"}],
+                 "empty": {"title": "Nothing to do", "subtitle": "Action items from meetings land here",
+                           "by_chip": {"later": {"title": "Nothing for later", "subtitle": "Snoozed todos wait here"}}}}]})
 
 for line in rfile:
     msg = json.loads(line)
@@ -111,6 +114,9 @@ for line in rfile:
                 t["state"] = "done" if act == "done" else "open"
                 t["group"] = "Done" if act == "done" else "Open"
                 t["actions"] = [{"id": "reopen" if act == "done" else "done", "label": "Reopen" if act == "done" else "Mark done", "keys": "enter"}]
+        if act == "forget":
+            todos[:] = [t for t in todos if t["id"] != row]
+            send({"op": "ext_toast", "text": "Forgot it", "style": "success"})
         if act == "save" and form:
             todos.insert(0, {"id": "n%d" % len(todos), "title": form["text"], "subtitle": "due " + (form.get("due") or "—") + " · " + form.get("project", ""), "group": "Open", "state": "open", "icon": "doc",
                              "actions": [{"id": "done", "label": "Mark done", "keys": "enter"}]})

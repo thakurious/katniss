@@ -385,6 +385,10 @@ pub enum Op {
         /// extension `ext_action` with `row_id: "toast"` and this `id`.
         #[serde(default)]
         action: Option<Value>,
+        /// Phase 17.B: `progress`, `success`, `failure` or `neutral` (the icon in the action bar); anything else is
+        /// dropped and Trowel reads the style from the words.
+        #[serde(default)]
+        style: Option<String>,
     },
     /// Up to 64 texts of at most 8 KiB each; `purpose` picks EmbeddingGemma's task prefix.
     EmbedTexts {
