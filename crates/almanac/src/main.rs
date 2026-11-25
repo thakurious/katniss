@@ -13,6 +13,7 @@ mod settings;
 mod setup;
 mod time;
 mod todo;
+mod trowel_blocks;
 mod trowel_connect;
 mod trowel_ext;
 mod trowel_jira;
