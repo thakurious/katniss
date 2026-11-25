@@ -230,6 +230,28 @@ pub fn propose(conn: &Connection, n: &NewPending<'_>, now: i64) -> Result<(i64, 
     Ok((conn.last_insert_rowid(), true))
 }
 
+/// Rewrites a waiting action in place (a second edit of the same issue merges into the first), and its Inbox row.
+pub fn replace_pending(
+    conn: &Connection,
+    id: i64,
+    title: &str,
+    preview: &str,
+    payload: &Value,
+) -> Result<(), Error> {
+    let n = conn.execute(
+        "UPDATE pending_actions SET title=?2, preview=?3, payload=?4, error=NULL WHERE id=?1 AND state='pending'",
+        params![id, redact(title).text, preview, payload.to_string()],
+    )?;
+    if n == 0 {
+        return Err(Error::Invalid("this action isn't waiting any more".into()));
+    }
+    conn.execute(
+        "UPDATE inbox SET title=?2, body=?3 WHERE key=?1",
+        params![format!("action:{id}"), redact(title).text, preview],
+    )?;
+    Ok(())
+}
+
 pub fn get(conn: &Connection, id: i64) -> Result<Pending, Error> {
     conn.query_row(
         &format!("SELECT {COLS} FROM pending_actions WHERE id=?1"),

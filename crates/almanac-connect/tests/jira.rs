@@ -81,6 +81,7 @@ fn jira(s: &Server) -> Jira {
 fn opts(clock: &DayClock, write_back: bool) -> Opts<'_> {
     Opts {
         jql: "assignee = currentUser()",
+        active_sprint_only: false,
         worklog_days: 14,
         write_back,
         clock,
@@ -131,9 +132,12 @@ fn an_assigned_issue_is_one_todo_and_nothing_is_sent_by_syncing() {
 }
 
 #[test]
-fn an_issue_that_leaves_the_queue_proposes_closing_and_never_closes_silently() {
+fn an_issue_that_leaves_the_sprint_settles_its_todo_by_itself_and_reopens_when_it_returns() {
     let world = Arc::new(Mutex::new(World {
-        queue: vec![issue("AD-2", "Old thing", "indeterminate", "In Progress")],
+        queue: vec![
+            issue("AD-2", "Old thing", "indeterminate", "In Progress"),
+            issue("AD-3", "Moved on", "indeterminate", "In Progress"),
+        ],
         status: 200,
         ..World::default()
     }));
@@ -141,27 +145,49 @@ fn an_issue_that_leaves_the_queue_proposes_closing_and_never_closes_silently() {
     let c = almanac_core::db::open_in_memory().unwrap();
     let clock = clock();
     sync::sync(&c, &jira(&s), &opts(&clock, false), NOW).unwrap();
+    // AD-2 finished (the fake's `key in` answer says Done), AD-3 just left the sprint (the fake only knows AD-2, so AD-3 is gone).
     world.lock().unwrap().queue.clear();
+    let mut reports = Vec::new();
     for _ in 0..2 {
-        sync::sync(&c, &jira(&s), &opts(&clock, false), NOW + 60).unwrap();
+        reports.push(sync::sync(&c, &jira(&s), &opts(&clock, false), NOW + 60).unwrap());
     }
+    assert_eq!(reports[0].dropped, 2);
     assert_eq!(
-        count(&c, "SELECT count(*) FROM todos WHERE status='open'"),
-        1,
-        "the todo is still open"
+        reports[1].dropped, 0,
+        "the second run has nothing left to settle"
     );
-    let pending = integ::list(&c, "pending").unwrap();
-    assert_eq!(pending.len(), 1, "one proposal, however often it syncs");
-    assert_eq!(pending[0].kind, "close_todo");
-    assert!(pending[0].title.contains("is now Done"));
-    // Only ↵ closes it.
-    let conf = integ::confirm(&c, pending[0].id).unwrap();
-    let out = sync::send(&c, &jira(&s), &conf, NOW + 120);
-    integ::finish(&c, conf, out, NOW + 120).unwrap();
+    let st = |key: &str| -> String {
+        c.query_row("SELECT status FROM todos WHERE jira=?1", [key], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(st("AD-2"), "done", "Jira says done");
+    assert_eq!(st("AD-3"), "dropped", "not in the sprint any more");
     assert_eq!(
-        count(&c, "SELECT count(*) FROM todos WHERE status='done'"),
-        1
+        count(&c, "SELECT count(*) FROM todos"),
+        2,
+        "nothing is deleted"
     );
+    assert_eq!(
+        count(&c, "SELECT count(*) FROM pending_actions"),
+        0,
+        "nothing to confirm"
+    );
+    // AD-3 comes back into the sprint: its todo opens again. A todo the person dropped themselves stays dropped.
+    world.lock().unwrap().queue = vec![issue("AD-3", "Moved on", "indeterminate", "In Progress")];
+    let r = sync::sync(&c, &jira(&s), &opts(&clock, false), NOW + 120).unwrap();
+    assert_eq!(r.reopened, 1);
+    assert_eq!(st("AD-3"), "open");
+    c.execute("UPDATE todos SET status='dropped' WHERE jira='AD-3'", [])
+        .unwrap();
+    c.execute(
+        "UPDATE jira_issues SET closed_by_sync=0 WHERE key='AD-3'",
+        [],
+    )
+    .unwrap();
+    sync::sync(&c, &jira(&s), &opts(&clock, false), NOW + 180).unwrap();
+    assert_eq!(st("AD-3"), "dropped", "the person's own choice is kept");
 }
 
 #[test]

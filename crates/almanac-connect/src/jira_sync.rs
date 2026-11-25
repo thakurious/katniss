@@ -1,7 +1,8 @@
-//! Jira ↔ Almanac (A12.2). In: the issues the JQL finds become todos by rule (no model), an issue that leaves the
-//! queue proposes closing its todo, and my worklogs become time entries (`source = 'jira'`). Out: worklogs of
-//! finished entries, a transition when a todo is done, and comments are *proposed* as pending actions with the exact
-//! text; [`send`] runs one only after the human's confirmation.
+//! Jira ↔ Almanac (A12.2). In: the issues assigned to me in an active sprint become todos by rule (no model) and every
+//! field Jira holds on them is kept (`jira_issues`); an issue that leaves the sprint drops its todo (done if Jira says
+//! done) and one that comes back reopens it; my worklogs become time entries (`source = 'jira'`). Out: worklogs of
+//! finished entries, field edits, moves between statuses and comments are *proposed* as pending actions with the exact
+//! text (`jira_edit`); [`send`] runs one only after the human's confirmation.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -22,6 +23,8 @@ const INTEGRATION: &str = "jira";
 
 pub struct Opts<'a> {
     pub jql: &'a str,
+    /// Only issues in an active sprint (`sprint in openSprints()`), whatever the JQL says.
+    pub active_sprint_only: bool,
     pub worklog_days: u32,
     pub write_back: bool,
     pub clock: &'a DayClock,
@@ -32,6 +35,8 @@ pub struct Report {
     pub issues: usize,
     pub todos_added: usize,
     pub left_queue: usize,
+    pub dropped: usize,
+    pub reopened: usize,
     pub worklogs_in: usize,
     pub proposed: usize,
 }
@@ -71,7 +76,8 @@ pub fn sync(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Re
 fn pass(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Report, Error> {
     let mut rep = Report::default();
     let (me, _) = jira.myself()?;
-    let issues = jira.search(o.jql, 200)?;
+    let jql = effective_jql(o);
+    let issues = jira.search(&jql, 200)?;
     rep.issues = issues.len();
     let seen: HashSet<&str> = issues.iter().map(|i| i.key.as_str()).collect();
 
@@ -87,9 +93,11 @@ fn pass(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Report
         let (todo_id, created) = ensure_todo(conn, i, now)?;
         rep.todos_added += usize::from(created);
         upsert_issue(conn, i, true, Some(todo_id), now)?;
+        rep.reopened += usize::from(follow_status(conn, todo_id, i, now)?);
     }
 
-    // Issues that left my queue: refresh them once (they may be Done, or just reassigned) and propose closing.
+    // Issues that left my sprint: look at each once more (Done? moved on?) and settle its todo, never deleting it:
+    // done when Jira says done, dropped otherwise (it comes back if the issue does).
     let left: Vec<&String> = before
         .iter()
         .filter(|k| !seen.contains(k.as_str()))
@@ -111,29 +119,13 @@ fn pass(conn: &Connection, jira: &Jira, o: &Opts<'_>, now: i64) -> Result<Report
                 }
             }
             rep.left_queue += 1;
-            if let Some(todo) = open_todo_of(conn, k)? {
-                let why = now_issue.map_or("is no longer in your queue".to_string(), |i| {
-                    format!("is now {}", i.status)
-                });
-                let (id, fresh) = integ::propose(
-                    conn,
-                    &NewPending {
-                        integration: INTEGRATION,
-                        kind: "close_todo",
-                        title: &format!("{k} {why}: close the todo?"),
-                        preview: &format!("**{k}** {why}.\n\nMark the todo \"{}\" as done in Almanac (nothing is sent to Jira).", todo.1),
-                        payload: json!({"todo": todo.0, "key": k}),
-                        created_by: "almanac",
-                        todo_id: Some(todo.0),
-                        dedupe: Some(&format!("jira-left:{k}:{}", now_issue.and_then(|i| i.updated.clone()).unwrap_or_default())),
-                    },
-                    now,
-                )
-                .map_err(integ_err)?;
-                if fresh {
-                    rep.proposed += 1;
-                    mirror(conn, id, now)?;
-                }
+            if let Some((todo, _)) = open_todo_of(conn, k)? {
+                let done = now_issue.is_some_and(|i| i.status_category == "done");
+                todos::set_status(conn, todo, if done { "done" } else { "dropped" }, now)
+                    .map_err(|e| Error::Other(e.to_string()))?;
+                conn.execute("UPDATE jira_issues SET closed_by_sync=1 WHERE key=?1", [k])
+                    .map_err(db)?;
+                rep.dropped += 1;
             }
         }
     }
@@ -161,6 +153,49 @@ fn open_todo_of(conn: &Connection, key: &str) -> Result<Option<(i64, String)>, E
     .map_err(db)
 }
 
+/// The JQL that is actually run: the person's own, narrowed to active sprints when that is on.
+pub fn effective_jql(o: &Opts<'_>) -> String {
+    if o.active_sprint_only {
+        format!("({}) AND sprint in openSprints()", o.jql.trim())
+    } else {
+        o.jql.trim().to_string()
+    }
+}
+
+/// Keeps a todo in step with Jira's status: done when Jira is done, and reopened when Jira reopens an issue that the
+/// sync (not the person) had closed or dropped. Returns whether it reopened.
+fn follow_status(conn: &Connection, todo: i64, i: &Issue, now: i64) -> Result<bool, Error> {
+    let (status, by_sync): (String, i64) = conn
+        .query_row(
+            "SELECT t.status, COALESCE(j.closed_by_sync, 0) FROM todos t LEFT JOIN jira_issues j ON j.key=?2 WHERE t.id=?1",
+            params![todo, i.key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(db)?;
+    let fe = |e: todos::Error| Error::Other(e.to_string());
+    if i.status_category == "done" {
+        if matches!(status.as_str(), "open" | "waiting") {
+            todos::set_status(conn, todo, "done", now).map_err(fe)?;
+            conn.execute(
+                "UPDATE jira_issues SET closed_by_sync=1 WHERE key=?1",
+                [&i.key],
+            )
+            .map_err(db)?;
+        }
+        return Ok(false);
+    }
+    if by_sync == 1 && matches!(status.as_str(), "done" | "dropped") {
+        todos::set_status(conn, todo, "open", now).map_err(fe)?;
+        conn.execute(
+            "UPDATE jira_issues SET closed_by_sync=0 WHERE key=?1",
+            [&i.key],
+        )
+        .map_err(db)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// The todo for an issue, made once (`source_kind = jira`, `source_id = key`).
 fn ensure_todo(conn: &Connection, i: &Issue, now: i64) -> Result<(i64, bool), Error> {
     let added = todos::add(
@@ -179,12 +214,17 @@ fn ensure_todo(conn: &Connection, i: &Issue, now: i64) -> Result<(i64, bool), Er
     )
     .map_err(|e| Error::Other(e.to_string()))?;
     if !added.created {
-        // The human's edits to the text stay; the label and a missing due date follow Jira.
+        // A Jira todo mirrors the issue: its words, label and due date follow Jira.
         conn.execute(
-            "UPDATE todos SET source_label=?2, due=COALESCE(due, ?3) WHERE id=?1",
+            "UPDATE todos SET source_label=?2, text=?3, due=?4 WHERE id=?1",
             params![
                 added.id,
                 format!("Jira \u{b7} {}", i.status),
+                redact(&format!("{} {}", i.key, i.summary))
+                    .text
+                    .chars()
+                    .take(400)
+                    .collect::<String>(),
                 i.due.as_ref().filter(|d| d.len() == 10)
             ],
         )
@@ -193,20 +233,25 @@ fn ensure_todo(conn: &Connection, i: &Issue, now: i64) -> Result<(i64, bool), Er
     Ok((added.id, added.created))
 }
 
-fn upsert_issue(
+pub(crate) fn upsert_issue(
     conn: &Connection,
     i: &Issue,
     in_queue: bool,
     todo: Option<i64>,
     now: i64,
 ) -> Result<(), Error> {
+    let sp = i.sprint.as_ref();
     conn.execute(
         "INSERT INTO jira_issues(key, summary, status, status_category, issue_type, project, assignee_me, in_queue, due,
-                                 estimate_secs, spent_secs, url, updated_ts, seen_at, todo_id)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                                 estimate_secs, spent_secs, url, updated_ts, seen_at, todo_id, status_id, sprint_id,
+                                 sprint_name, sprint_state, sprint_start, sprint_end, story_points, remaining_secs, labels,
+                                 priority, description, assignee, reporter, parent_key, parent_summary, components, fix_versions)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)
          ON CONFLICT(key) DO UPDATE SET summary=?2, status=?3, status_category=?4, issue_type=?5, project=?6,
            assignee_me=?7, in_queue=?8, due=?9, estimate_secs=?10, spent_secs=?11, url=?12, updated_ts=?13, seen_at=?14,
-           todo_id=COALESCE(?15, todo_id)",
+           todo_id=COALESCE(?15, todo_id), status_id=?16, sprint_id=?17, sprint_name=?18, sprint_state=?19, sprint_start=?20,
+           sprint_end=?21, story_points=?22, remaining_secs=?23, labels=?24, priority=?25, description=?26, assignee=?27,
+           reporter=?28, parent_key=?29, parent_summary=?30, components=?31, fix_versions=?32",
         params![
             i.key,
             redact(&i.summary).text,
@@ -222,7 +267,24 @@ fn upsert_issue(
             i.url,
             i.updated.as_deref().and_then(jira::parse_started),
             now,
-            todo
+            todo,
+            i.status_id,
+            sp.map(|s| s.id),
+            sp.map(|s| s.name.clone()),
+            sp.map(|s| s.state.clone()),
+            sp.and_then(|s| s.start),
+            sp.and_then(|s| s.end),
+            i.story_points,
+            i.remaining_secs,
+            serde_json::to_string(&i.labels).unwrap_or_default(),
+            i.priority,
+            redact(&i.description).text,
+            i.assignee,
+            i.reporter,
+            i.parent.as_ref().map(|p| p.0.clone()),
+            i.parent.as_ref().map(|p| redact(&p.1).text),
+            serde_json::to_string(&i.components).unwrap_or_default(),
+            serde_json::to_string(&i.fix_versions).unwrap_or_default(),
         ],
     )
     .map_err(db)?;
@@ -580,27 +642,8 @@ pub fn send(conn: &Connection, jira: &Jira, c: &Confirmed, now: i64) -> Result<V
             }
             Ok(json!({"worklogs": sent}))
         }
-        "transition" => {
-            let key = a.payload["key"].as_str().unwrap_or_default();
-            let ts = jira.transitions(key).map_err(|e| e.to_string())?;
-            let done: Vec<_> = ts.iter().filter(|t| t.to_category == "done").collect();
-            let pick = done
-                .iter()
-                .find(|t| {
-                    ["done", "closed", "resolved", "complete", "completed"]
-                        .contains(&t.to_name.to_lowercase().as_str())
-                })
-                .or(done.first())
-                .ok_or_else(|| format!("{key} has no move to a Done status from where it is"))?;
-            jira.transition(c, key, &pick.id)
-                .map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE jira_issues SET status=?2, status_category='done', in_queue=0 WHERE key=?1",
-                params![key, pick.to_name],
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(json!({"moved_to": pick.to_name}))
-        }
+        "transition" => crate::jira_edit::send_transition(conn, jira, c, now),
+        "jira_update" => crate::jira_edit::send_update(conn, jira, c, now),
         "comment" => {
             let id = jira
                 .comment(

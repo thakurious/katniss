@@ -269,13 +269,32 @@ pub fn all() -> Vec<Tool> {
                 let r = b.call("mail_compose", Value::Object(p))?;
                 Ok(json!({"status": "waiting for the person's confirmation: nothing has been sent", "preview_id": r["action"], "preview": r["preview"]}))
             }),
-        op("list_jira_issues", "List Jira issues Almanac holds",
-            "Issues from the person's Jira query (what is assigned to them) and ones their worklogs touched, with status, due date and time spent. This is Almanac's local copy.",
-            object(vec![("query", text("Words in the key or summary.")), ("status", text("A status name or a category (new, indeterminate, done).")), ("project", text("A Jira project key such as AD.")), ("mine", flag("Only issues in the person's queue.")), ("limit", limit(100))], &[]),
+        op("list_jira_issues", "List the person's Jira tasks in the active sprints",
+            "The Jira issues assigned to the person in an active sprint (Almanac syncs nothing else), with every field Jira holds: status, sprint with dates, story points, original and remaining estimate, time spent, priority, labels, due date, epic, and how many changes are waiting for their confirmation. Sorted by sprint. all also lists issues that left the sprint. This is Almanac's local copy of Jira.",
+            object(vec![("query", text("Words in the key, summary, labels, status or sprint name.")), ("status", text("A status name as Jira shows it (In Progress, Done) or a category (new, indeterminate, done).")), ("sprint", text("Part of a sprint name.")), ("label", text("An exact label.")), ("priority", pick(&["Highest", "High", "Medium", "Low", "Lowest"], "Priority.")), ("type", text("Issue type, e.g. Bug, Task, Story.")), ("project", text("A Jira project key such as AD.")), ("all", flag("Also issues that left the active sprint.")), ("limit", limit(200))], &[]),
             Read, "jira_issues", &[]),
-        op("get_jira_issue", "Read a Jira issue with the time logged on it",
-            "One stored issue with the time logged against it in Almanac and in Jira.",
-            object(vec![("key", text("The issue key, e.g. AD-12."))], &["key"]), Read, "jira_issue", &[]),
+        op("get_jira_issue", "Read one Jira task with everything on it",
+            "One issue with description, sprint, story points, estimates, time spent, labels, priority, parent epic, components, fix versions, the time logged against it here and in Jira, and the changes waiting for the person's confirmation.",
+            object(vec![("key", text("The issue key, e.g. AD-12."))], &["key"]),
+            Read, "jira_issue", &[]),
+        op("list_jira_transitions", "Which statuses can this Jira task move to?",
+            "The statuses Jira allows next from where the issue is now (read live from Jira), and the priority names the site uses. Use before move_jira_issue.",
+            object(vec![("key", text("The issue key."))], &["key"]),
+            Read, "jira_options", &[]),
+        custom("edit_jira_issue", "Prepare changes to a Jira task for the person to send",
+            "Change any editable field of a Jira task: summary, description, priority, labels, story points, original or remaining estimate, due date. NOTHING IS CHANGED IN JIRA: this makes a before/after preview that waits for the person's confirmation; several edits to one issue merge into one preview. Estimates are lengths like 2h 30m. Refused if Jira write-back is off, or if Jira changed the same field meanwhile when they confirm. To log time use add_time on the todo; to change status use move_jira_issue.",
+            object(vec![("key", text("The issue key, e.g. AD-12.")), ("summary", text("New one-line summary.")), ("description", text("New description (plain text).")), ("priority", pick(&["Highest", "High", "Medium", "Low", "Lowest"], "New priority.")), ("labels", json!({"type": "array", "items": {"type": "string"}, "description": "The whole new list of labels (single words)."})), ("story_points", json!({"type": ["number", "null"], "description": "New story points, or null to clear."})), ("original_estimate", text("New original estimate, e.g. 2h 30m.")), ("remaining_estimate", text("New remaining estimate, e.g. 45m.")), ("due", text("New due date YYYY-MM-DD, or empty to clear."))], &["key"]),
+            Write, |b, a| {
+                let r = b.call("jira_issue_edit", Value::Object(a.clone()))?;
+                Ok(json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]}))
+            }),
+        custom("move_jira_issue", "Prepare moving a Jira task to another status",
+            "Move a task to a status by the name Jira shows (To Do, In Progress, Done...). NOTHING IS CHANGED IN JIRA: it becomes a preview that waits for the person's confirmation; whether Jira allows the move from where the task is now is checked when they confirm (see list_jira_transitions).",
+            object(vec![("key", text("The issue key.")), ("to", text("The status name."))], &["key", "to"]),
+            Write, |b, a| {
+                let r = b.call("jira_move", Value::Object(a.clone()))?;
+                Ok(json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]}))
+            }),
         custom("comment_on_jira", "Prepare a Jira comment for the person to post",
             "Write a comment on an issue. NOTHING IS POSTED: it becomes a preview that waits for the person's ↵. Refused if Jira write-back is off.",
             object(vec![("key", text("The issue key, e.g. AD-12.")), ("text", text("The comment."))], &["key", "text"]),

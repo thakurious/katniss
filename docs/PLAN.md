@@ -1340,7 +1340,7 @@ The first draft below this note (7 tools) is superseded.
   says `scope: "agent"`. The daemon (`almanacd/src/agent.rs`) allow-lists ops per class (read; write when `mcp.allow_writes`;
   record when `mcp.allow_recording`), refuses everything else with `forbidden` (confirming or discarding a pending action,
   settings, sign-ins, purging, resolving Inbox items, jobs, Ask), and stamps `created_by = agent:<client name>`.
-- 45 tools (`almanac mcp tools`): work history (search, entities, session turns, commits, PRs, features, project context, days,
+- 48 tools (`almanac mcp tools`): work history (search, entities, session turns, commits, PRs, features, project context, days,
   activity), todos, time, meetings and transcripts, Inbox, Slack/Gmail/Jira local stores, pending actions (read only), status;
   writes to Almanac's own data; `compose_mail` and `comment_on_jira` make previews only (A12). New daemon read ops:
   `features_list`, `day_get`, `project_context`, `activity`, `slack_followed|search|thread`, `mail_search|thread`,
@@ -1659,6 +1659,21 @@ day's evidence hash so late mail amends only its day. Known limit: they appear o
 under the original for a reply, or only saved as a Gmail draft. The same op is what A8's MCP tool will call. (8) Settings: chips Integrations (cards
 with on/off, last read, problems; the switches), Follow (pick Slack conversations and Gmail labels), and the `integrations_status`, `integration_*`,
 `pending_*`, `mail_*`, `gmail_connect` ops. `almanac integrations|pending|mail|gmail|jira …` is the CLI.
+
+**A12.2b, built 2026-11-25 (human): Jira tasks as full, two-way Almanac todos.** (1) Only issues assigned to you **in an active sprint** are synced
+(`jira.active_sprint_only`, default on: `(<jql>) AND sprint in openSprints()`; the JQL itself now defaults to `assignee = currentUser()`). Done issues
+of the sprint are kept (as done todos) so the sprint reads whole. An issue that leaves the sprint settles its todo by itself (done if Jira says done,
+else dropped, never deleted) and the todo reopens if the issue returns; a todo you dropped yourself stays dropped. (2) Everything Jira holds is kept in
+`jira_issues` (schema 14): status and its category, sprint (name, dates), story points, original/remaining estimate, time spent, priority, labels,
+due, description, assignee, reporter, parent, components, fix versions. A Jira todo's text, due date and badge follow Jira. (3) Trowel: command and view
+**Jira sprint** (sections per sprint with its days, chips All / To do / In progress / Done / Waiting to send, filter by words, key, label, status,
+sprint); Jira todos everywhere show Jira's own status word in Jira's colours (grey, blue, green), story points, "left of" estimate, priority, labels and
+"N waiting to send"; Ctrl+4 edits any field (form: summary, status, priority, story points, estimates, due, labels, description), Ctrl+5 moves status
+(the statuses Jira allows now), Ctrl+6 comments, Ctrl+7 opens it; the timer and Log time work as on any todo and become Jira worklogs. (4) **Every change
+waits for ↵**, as chosen: edits become one before/after preview per issue (further edits merge into it, setting a field back removes it); it is sent
+only on ↵; sending refuses when Jira changed the same field meanwhile; the issue is read back after. Needs `jira.write_back` (on). (5) The MCP can do
+the same as previews (`edit_jira_issue`, `move_jira_issue`, `list_jira_transitions`). (6) Found and fixed on the way: a confirm over the socket
+panicked the daemon connection (a blocking HTTP client inside the async server); sprint dates carry a `Z`.
 
 ### A12.5 Todos and Inbox changes
 The Todos view gets a source chip (Mine · Jira · Slack · Gmail) and a sync accessory (synced · waiting to send · conflict). The Inbox

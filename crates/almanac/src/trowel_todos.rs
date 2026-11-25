@@ -28,13 +28,16 @@ pub fn due_label(due: &str, today: &str) -> String {
 /// accent when it is today, muted otherwise; "Done" in ok once finished).
 fn accessories(t: &Value, today: &str) -> Vec<Value> {
     let mut out = Vec::new();
-    if let Some(j) = t["jira"].as_str() {
+    if t["jira_issue"].is_object() {
+        // A Jira task shows Jira's own status, points and estimates (its done state is the status badge).
+        out.extend(crate::trowel_jira::accessories(t));
+    } else if let Some(j) = t["jira"].as_str() {
         out.push(json!({"text": j, "tone": "blue"}));
     }
     if let Some(c) = crate::trowel_worklog::row_capsule(t) {
         out.push(c);
     }
-    if t["status"] == "done" {
+    if t["status"] == "done" && !t["jira_issue"].is_object() {
         out.push(json!({"text": "Done", "tone": "ok"}));
     } else if let Some(due) = t["due"].as_str() {
         let (d, t0) = (day(due), day(today));
@@ -123,6 +126,8 @@ fn actions(t: &Value) -> Vec<Value> {
 
 /// A todo's row. `group` is chosen by the caller (due group, or the status for Done and Suggested).
 pub fn todo_row(t: &Value, today: &str, group: &str) -> Value {
+    let mut acts = actions(t);
+    acts.extend(crate::trowel_jira::actions(t));
     let mut r = json!({
         "id": format!("t|{}", t["todo"]),
         "title": t["text"].as_str().unwrap_or(""),
@@ -130,7 +135,7 @@ pub fn todo_row(t: &Value, today: &str, group: &str) -> Value {
         "icon": if t["status"] == "done" { "checkcircle" } else { "circle" },
         "group": group,
         "accessories": accessories(t, today),
-        "actions": actions(t),
+        "actions": acts,
     });
     if group == "Overdue" {
         r["group_tone"] = json!("warn");
@@ -248,7 +253,9 @@ pub fn todo_preview(t: &Value, today: &str) -> Value {
         props.push(json!({"label": "Project", "value": p}));
     }
     props.push(json!({"label": "Owner", "value": match t["owner"].as_str() { Some(o) if o != "me" => o, _ => "You" }}));
-    if let Some(j) = t["jira"].as_str() {
+    if t["jira_issue"].is_object() {
+        props.extend(crate::trowel_jira::preview_props(t));
+    } else if let Some(j) = t["jira"].as_str() {
         props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
     }
     props.extend(crate::trowel_worklog::preview_props(t));

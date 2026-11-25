@@ -180,8 +180,16 @@ pub const KEYS: &[Key] = &[
         "jira.jql",
         "integrations",
         "Jira: which issues become todos",
-        "A JQL query. The default is the issues assigned to you that aren't done.",
+        "A JQL query. The default is every issue assigned to you (narrowed to the active sprint below).",
         Ty::Text,
+        Applies::Live,
+    ),
+    key(
+        "jira.active_sprint_only",
+        "integrations",
+        "Jira: only the active sprint",
+        "Only issues of yours in a sprint that is running now become todos; an issue that leaves the sprint is dropped from the list (done, if Jira says so).",
+        Ty::Bool,
         Applies::Live,
     ),
     key(

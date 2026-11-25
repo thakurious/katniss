@@ -1542,7 +1542,7 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
         "redacted on the way out"
     );
     assert_eq!(
-        m.tool("list_jira_issues", json!({"mine": true})).unwrap()["issues"][0]["key"],
+        m.tool("list_jira_issues", json!({})).unwrap()["issues"][0]["key"],
         "AD-9"
     );
 
@@ -1635,4 +1635,257 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
             json!({"to": "a@b.com", "subject": "x", "body": "y"})
         )
         .is_err());
+}
+
+#[test]
+fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_then() {
+    use almanac_connect::fake::Server;
+    let root = Root::new("jirasprint");
+    seed(&root);
+    let sprint = |id: i64, name: &str| json!({"id": id, "name": name, "state": "active", "startDate": "2026-11-17T04:00:00.000Z", "endDate": "2026-12-01T04:00:00.000Z"});
+    let mk = |key: &str, summary: &str, cat: &str, status: &str, sp: Value| {
+        json!({"key": key, "fields": {"summary": summary, "status": {"id": "1", "name": status, "statusCategory": {"key": cat}},
+            "issuetype": {"name": "Task"}, "project": {"key": "AD"}, "priority": {"name": "Medium"}, "labels": ["backend"],
+            "customfield_10016": 3.0, "timeoriginalestimate": 7200, "timeestimate": 3600, "customfield_10020": [sp]}})
+    };
+    let issues = std::sync::Arc::new(std::sync::Mutex::new(vec![
+        mk(
+            "AD-9",
+            "Wire the fake",
+            "indeterminate",
+            "In Progress",
+            sprint(1, "AD Sprint 9"),
+        ),
+        mk(
+            "AD-10",
+            "Second task",
+            "new",
+            "To Do",
+            sprint(1, "AD Sprint 9"),
+        ),
+        mk(
+            "AD-11",
+            "Cleanup plans",
+            "done",
+            "Done",
+            sprint(2, "New Plans Cleanup"),
+        ),
+    ]));
+    let state = issues.clone();
+    let jira = Server::start(move |m, p, body| {
+        let mut w = state.lock().unwrap();
+        let route = p.split('?').next().unwrap().to_string();
+        match (m, route.as_str()) {
+            ("GET", "/rest/api/3/myself") => (200, json!({"accountId": "me1"}).to_string()),
+            ("POST", "/rest/api/3/search/jql") => (200, json!({"issues": if body.contains("worklogAuthor") { vec![] } else { w.clone() }, "isLast": true}).to_string()),
+            ("GET", r) if r.ends_with("/worklog") => (200, json!({"worklogs": []}).to_string()),
+            ("GET", r) if r.ends_with("/transitions") => (200, json!({"transitions": [{"id": "31", "name": "Finish", "to": {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}}]}).to_string()),
+            ("GET", r) if r.starts_with("/rest/api/3/issue/") => {
+                let k = r.trim_start_matches("/rest/api/3/issue/");
+                w.iter().find(|i| i["key"] == k).map_or((404, "{}".into()), |i| (200, i.to_string()))
+            }
+            ("PUT", r) => {
+                let k = r.trim_start_matches("/rest/api/3/issue/").to_string();
+                let f = serde_json::from_str::<Value>(body).unwrap()["fields"].clone();
+                for i in w.iter_mut().filter(|i| i["key"] == k.as_str()) {
+                    for (n, v) in f.as_object().unwrap() {
+                        i["fields"][n] = v.clone();
+                    }
+                }
+                (204, String::new())
+            }
+            _ => (404, "{}".into()),
+        }
+    });
+    let creds = root.0.join("home/jira.json");
+    std::fs::write(
+        &creds,
+        json!({"host": jira.base, "email": "me@x.com", "api_token": "TOK"}).to_string(),
+    )
+    .unwrap();
+    let cfg_path = root.0.join("config/almanac/config.toml");
+    let mut cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str(&format!(
+        "\n[jira]\nenabled = true\nwrite_back = true\ncredentials = \"{}\"\n",
+        creds.display()
+    ));
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    wait_for("the Jira todos", 40, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row(
+            "SELECT count(*) FROM jira_issues WHERE sprint_name IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()?
+            == 3)
+            .then_some(())
+    });
+
+    // The view: a section per sprint, Jira's status words as badges, points and estimates as capsules.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 40, "view_id": "jira", "params": {}}),
+    );
+    let v = wait_for("the Jira rows", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 40
+                && v["rows"].as_array().is_some_and(|r| r.len() == 3)
+        })
+    });
+    let rows = v["rows"].as_array().unwrap();
+    let groups: Vec<&str> = rows.iter().map(|r| r["group"].as_str().unwrap()).collect();
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.starts_with("AD Sprint 9 \u{b7} 17 Nov"))
+            && groups.iter().any(|g| g.starts_with("New Plans Cleanup")),
+        "{groups:?}"
+    );
+    let first = rows.iter().find(|r| r["title"] == "Wire the fake").unwrap();
+    let chips: Vec<&str> = first["accessories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        chips.contains(&"AD-9")
+            && chips.contains(&"In Progress")
+            && chips.contains(&"3 SP")
+            && chips.contains(&"1h left of 2h"),
+        "{chips:?}"
+    );
+    assert!(first["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["id"] == "jira-edit"));
+    // Filtering by the Done chip and by words.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 40, "text": "", "filter": "done"}),
+    );
+    let done = wait_for("the Done rows", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 40
+                && v["rows"].as_array().is_some_and(|r| r.len() == 1)
+        })
+    });
+    assert_eq!(done["rows"][0]["title"], "Cleanup plans");
+    assert_eq!(
+        done["rows"][0]["accessories"][1],
+        json!({"text": "Done", "tone": "ok"})
+    );
+
+    // Edit AD-9: story points and labels. The form is the preview; saving makes a preview that waits.
+    let todo: i64 = rusqlite::Connection::open(root.db())
+        .unwrap()
+        .query_row("SELECT id FROM todos WHERE jira='AD-9'", [], |r| r.get(0))
+        .unwrap();
+    let rid = format!("t|{todo}");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": rid, "action_id": "jira-edit", "view_session": 40}),
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 95, "row_id": rid, "view_session": 40}));
+    let form = wait_for("the Jira form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 95)
+    });
+    assert_eq!(form["preview"]["type"], "form", "{form}");
+    let ids: Vec<&str> = form["preview"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    for want in [
+        "summary",
+        "status",
+        "priority",
+        "story_points",
+        "original_estimate",
+        "remaining_estimate",
+        "due",
+        "labels",
+        "description",
+    ] {
+        assert!(ids.contains(&want), "{want} in {ids:?}");
+    }
+    trowel.push_event(json!({"event": "ext_action", "row_id": rid, "action_id": "jira-save", "view_session": 40,
+        "form": {"summary": "Wire the fake", "status": "In Progress", "priority": "Medium", "story_points": "8", "original_estimate": "2h", "remaining_estimate": "1h", "due": "", "labels": "backend, urgent", "description": ""}}));
+    toast_with(&trowel, "wait for your");
+    let (id, state): (i64, String) = wait_for("the pending edit", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        c.query_row(
+            "SELECT id, state FROM pending_actions WHERE kind='jira_update'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+    });
+    assert_eq!(state, "pending");
+    assert_eq!(jira.count("PUT"), 0, "nothing is sent by preparing it");
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 96, "row_id": format!("pa|{id}"), "view_session": 40}));
+    let p = wait_for("the preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 96)
+    });
+    let md = p["preview"]["markdown"].as_str().unwrap();
+    assert!(
+        md.contains("Story points**: 3 \u{2192} 8")
+            && md.contains("Labels**: backend \u{2192} backend, urgent"),
+        "{md}"
+    );
+
+    // Now the person presses \u{21b5}: Jira gets it, and the row shows Jira's new values.
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("pa|{id}"), "action_id": "send", "view_session": 40}));
+    // The daemon sends it from inside its async server: this guards that a confirm over the socket does not panic there.
+    wait_for("the PUT", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let err: Option<String> = c
+            .query_row("SELECT error FROM pending_actions WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        assert!(err.is_none(), "sending failed: {err:?}");
+        (jira.count("PUT") == 1).then_some(())
+    });
+    let put = serde_json::from_str::<Value>(
+        &jira
+            .requests()
+            .into_iter()
+            .find(|r| r.line.starts_with("PUT"))
+            .unwrap()
+            .body,
+    )
+    .unwrap();
+    assert_eq!(put["fields"]["customfield_10016"], 8.0);
+    assert_eq!(put["fields"]["labels"], json!(["backend", "urgent"]));
+    wait_for("the snapshot", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row(
+            "SELECT story_points FROM jira_issues WHERE key='AD-9'",
+            [],
+            |r| r.get::<_, f64>(0),
+        )
+        .ok()?
+            == 8.0)
+            .then_some(())
+    });
+    assert_eq!(
+        issues.lock().unwrap()[0]["fields"]["customfield_10016"],
+        8.0
+    );
 }
