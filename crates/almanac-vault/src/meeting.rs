@@ -169,6 +169,96 @@ pub fn build(c: &Ctx<'_>, m: &Meeting, n: &Json, segs: &[Segment]) -> Note {
     }
 }
 
+/// The meeting's notes for a reader that draws Markdown itself (Trowel's preview, an agent through MCP): plain,
+/// standard Markdown without Obsidian callouts, quotes, wiki links or indented lines. Summary, decisions, action items
+/// (a task list), open questions, the notes by topic, then `## Transcript` with one paragraph per line said:
+/// `**Speaker** · 03:12 — text`. At most `max_segments` lines of transcript.
+pub fn preview_markdown(n: &Json, segs: &[Segment], max_segments: usize) -> String {
+    let mut out = String::new();
+    let section = |out: &mut String, heading: &str, items: &[String]| {
+        if items.is_empty() {
+            return;
+        }
+        let _ = write!(out, "## {heading}\n\n");
+        for i in items {
+            let _ = writeln!(out, "- {}", i.replace('\n', " "));
+        }
+        out.push('\n');
+    };
+    section(&mut out, "Summary", &strings(n, "summary"));
+    let decisions: Vec<String> = n["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let text = d["text"].as_str()?;
+            Some(match d["at"].as_str().filter(|a| !a.is_empty()) {
+                Some(at) => format!("{text} · {at}"),
+                None => text.to_string(),
+            })
+        })
+        .collect();
+    section(&mut out, "Decisions", &decisions);
+    let actions: Vec<String> = n["action_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let due = a["due"]
+                .as_str()
+                .map(|d| {
+                    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                        .map_or(d.to_string(), |x| x.format("%a %-d %b").to_string())
+                })
+                .map(|d| format!(" · due {d}"))
+                .unwrap_or_default();
+            Some(format!("[ ] {}{due}", a["text"].as_str()?))
+        })
+        .collect();
+    section(&mut out, "Action items", &actions);
+    section(&mut out, "Open questions", &strings(n, "open_questions"));
+    let topics: Vec<&Json> = n["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["title"].is_string())
+        .collect();
+    if !topics.is_empty() {
+        out.push_str("## Notes\n\n");
+        for t in topics {
+            let span = match (t["from"].as_str(), t["to"].as_str()) {
+                (Some(a), Some(b)) if !a.is_empty() => format!(" · {a}–{b}"),
+                _ => String::new(),
+            };
+            let _ = write!(out, "### {}{span}\n\n", t["title"].as_str().unwrap_or(""));
+            for p in strings(t, "points") {
+                let _ = writeln!(out, "- {}", p.replace('\n', " "));
+            }
+            out.push('\n');
+        }
+    }
+    if !segs.is_empty() {
+        out.push_str("## Transcript\n\n");
+        for s in segs.iter().take(max_segments) {
+            let who = s.speaker.as_deref().unwrap_or(&s.track);
+            let _ = write!(
+                out,
+                "**{who}** · {} — {}\n\n",
+                mmss(s.start_ms),
+                text(s).replace('\n', " ").trim()
+            );
+        }
+        if segs.len() > max_segments {
+            let _ = writeln!(
+                out,
+                "*The first {max_segments} of {} lines; the note in Obsidian has them all.*",
+                segs.len()
+            );
+        }
+    }
+    out.trim_end().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +359,49 @@ mod tests {
             .frontmatter
             .iter()
             .any(|(k, v)| k == "duration_min" && *v == Value::Int(38)));
+    }
+
+    #[test]
+    fn the_preview_is_plain_markdown_with_a_task_list_and_one_paragraph_per_line_said() {
+        let n = json!({"summary": ["We agreed to ship Friday."], "decisions": [{"text": "Ship Friday", "at": "12:05"}],
+          "action_items": [{"text": "Send mapping", "due": "2026-11-27"}, {"text": "Check logs", "due": null}],
+          "open_questions": ["Who owns QA?"],
+          "topics": [{"title": "Release", "from": "00:00", "to": "12:30", "points": ["Friday cut"]}]});
+        let seg = |id, start_ms, who: &str, text: &str| Segment {
+            id,
+            track: "them".into(),
+            start_ms,
+            end_ms: start_ms + 1000,
+            speaker: Some(who.into()),
+            raw: text.into(),
+            clean: None,
+        };
+        let segs = vec![
+            seg(1, 192_000, "Jazer", "so we ship\nfriday"),
+            seg(2, 200_000, "Me", "ok"),
+        ];
+        let md = preview_markdown(&n, &segs, 300);
+        for want in [
+            "## Summary\n\n- We agreed to ship Friday.",
+            "## Decisions\n\n- Ship Friday · 12:05",
+            "## Action items\n\n- [ ] Send mapping · due Fri 27 Nov\n- [ ] Check logs",
+            "## Open questions\n\n- Who owns QA?",
+            "## Notes\n\n### Release · 00:00–12:30\n\n- Friday cut",
+            "## Transcript\n\n**Jazer** · 03:12 — so we ship friday\n\n**Me** · 03:20 — ok",
+        ] {
+            assert!(md.contains(want), "{want}\n---\n{md}");
+        }
+        for line in md.lines() {
+            assert!(!line.starts_with(' '), "an indented line: {line:?}");
+            assert!(!line.starts_with('>'), "a quote: {line:?}");
+            assert!(!line.contains("[["), "a wiki link: {line:?}");
+            assert!(!line.contains('`'), "code marks: {line:?}");
+        }
+        let short = preview_markdown(&json!({}), &segs, 1);
+        assert!(
+            short.starts_with("## Transcript")
+                && short.ends_with("the note in Obsidian has them all.*"),
+            "{short}"
+        );
     }
 }

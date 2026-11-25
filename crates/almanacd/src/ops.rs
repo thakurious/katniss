@@ -705,48 +705,32 @@ pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .map_err(internal)?
         .ok_or_else(|| (Code::NotFound, format!("no meeting {id}")))?;
     let segs = almanac_core::meetings::segments(&conn, id).map_err(internal)?;
-    let mut md = String::new();
-    match (&m.notes, m.state.as_str()) {
-        (Some(n), "done") => {
-            let c = almanac_vault::notes::Ctx {
-                conn: &conn,
-                clock: &d.clock,
-                root: &d.config.vault.root,
-                daybook_dir: &d.config.vault.daybook_dir,
-            };
-            let note = almanac_vault::meeting::build(&c, &m, n, &[]);
-            for (_, body) in note.regions.iter().take(2) {
-                md.push_str(body);
-                md.push('\n');
-            }
-        }
-        (_, "failed") => md.push_str(&format!(
-            "**This meeting stopped at {}.**\n\n{}\n\nRetry it from the actions.\n",
+    // Plain Markdown (no Obsidian callouts or quotes): Trowel's preview and agents draw it themselves.
+    let md = match (&m.notes, m.state.as_str()) {
+        (Some(n), "done") => almanac_vault::meeting::preview_markdown(n, &segs, 300),
+        (_, "failed") => format!(
+            "**This meeting stopped at {}.**\n\n{}\n\nRetry it from the actions.",
             m.failed_step.as_deref().unwrap_or("a step"),
             m.error.as_deref().unwrap_or("")
-        )),
-        (_, s) => md.push_str(&format!(
-            "Almanac is working on this meeting ({s}{}).\n",
-            m.progress
-                .map(|p| format!(", {:.0} %", p * 100.0))
-                .unwrap_or_default()
-        )),
-    }
-    if !segs.is_empty() {
-        md.push_str("\n## Transcript\n");
-        for s in segs.iter().take(300) {
-            let who = s.speaker.as_deref().unwrap_or(&s.track);
-            let text = s
-                .clean
-                .as_deref()
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&s.raw);
-            md.push_str(&format!(
-                "[{}] **{who}:** {text}\n\n",
-                almanac_core::meetings::mmss(s.start_ms)
-            ));
+        ),
+        (_, s) => {
+            let mut md = format!(
+                "Almanac is working on this meeting ({s}{}).",
+                m.progress
+                    .map(|p| format!(", {:.0} %", p * 100.0))
+                    .unwrap_or_default()
+            );
+            if !segs.is_empty() {
+                md.push_str("\n\n");
+                md.push_str(&almanac_vault::meeting::preview_markdown(
+                    &Value::Null,
+                    &segs,
+                    300,
+                ));
+            }
+            md
         }
-    }
+    };
     // The voices told apart on the other side: who the person named, how long each spoke, a few of its words.
     let speakers: Vec<Value> = almanac_core::meetings::speakers(&conn, id)
         .map_err(internal)?
