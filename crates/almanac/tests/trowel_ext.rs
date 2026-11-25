@@ -568,7 +568,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     for n in 0..2 {
         c.execute(
             "INSERT INTO todos(text, owner, status, source_kind, source_id, source_label, notes, created_at, updated_at)
-             VALUES(?1,'me','suggested','meeting',?2,'from Weekly sync','You said: “I will do it”',?3,?3)",
+             VALUES(?1,'me','suggested','meeting',?2,'from Weekly sync','In the meeting at 01:00: “I will do it”',?3,?3)",
             rusqlite::params![format!("Send the mapping {n}"), format!("done1:{n}"), t],
         )
         .unwrap();

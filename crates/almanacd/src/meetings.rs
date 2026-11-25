@@ -735,9 +735,11 @@ pub fn todos_from_notes(
             source_id: Some(format!("{}:{n}", m.id)),
             source_ms: a["at"].as_str().and_then(clock_ms),
             source_label: Some(format!("from {title}")),
-            notes: a["quote"]
-                .as_str()
-                .map(|q| format!("You said: “{}”", q.trim())),
+            // Whoever said it (the person may have been asked to do it), so no "you said".
+            notes: a["quote"].as_str().map(|q| match a["at"].as_str() {
+                Some(at) => format!("In the meeting at {at}: “{}”", q.trim()),
+                None => format!("In the meeting: “{}”", q.trim()),
+            }),
             status: Some("suggested".into()),
             ..NewTodo::default()
         };
@@ -1419,7 +1421,7 @@ esac
         assert_eq!(rows[0].3.as_deref(), Some("2099-01-01"));
         assert_eq!(
             rows[0].4.as_deref(),
-            Some("You said: “I will send it today”")
+            Some("In the meeting at 00:50: “I will send it today”")
         );
         let label: String = conn
             .query_row("SELECT source_label FROM todos WHERE id=1", [], |r| {
