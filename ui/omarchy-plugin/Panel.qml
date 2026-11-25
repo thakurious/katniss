@@ -365,6 +365,15 @@ Item {
     return true
   }
 
+  // An extension view summoned directly (the bar, the Island, `trowel ext`) has no trail behind it, so
+  // Backspace on an empty filter goes to the search instead of doing nothing. Esc still closes.
+  function extToSearch() {
+    if (root.view !== "ext" || viewStack.depth > 0)
+      return false
+    root.navigate("search", {}, "root")
+    return true
+  }
+
   // Escape steps out one level at a time: the query, then the tab, then the view opened from
   // search, then the panel. Closing never leaves a tab to come back to.
   function escapeStep() {
@@ -770,7 +779,7 @@ Item {
               } else if (event.key === Qt.Key_Escape) {
                 root.escapeStep()
                 event.accepted = true
-              } else if (event.key === Qt.Key_Backspace && query.text.length === 0 && (root.goBack() || (root.view === "search" && searchView.codeMode && searchView.leaveTab()))) {
+              } else if (event.key === Qt.Key_Backspace && query.text.length === 0 && (root.goBack() || root.extToSearch() || (root.view === "search" && searchView.codeMode && searchView.leaveTab()))) {
                 event.accepted = true
               } else if (ctrl && event.key === Qt.Key_Comma) {
                 // Ctrl+, opens Settings from anywhere in the panel, as in Raycast.
