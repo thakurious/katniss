@@ -66,7 +66,7 @@ fn say(what: &str, e: &ConnectError) {
 
 pub fn spawn(d: Arc<Daemon>) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(5));
         tick(&d);
     });
 }

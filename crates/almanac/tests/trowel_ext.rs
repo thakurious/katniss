@@ -1175,3 +1175,167 @@ fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
         "{overlay}"
     );
 }
+
+#[test]
+fn integrations_cards_a_jira_todo_and_a_mail_preview_that_waits_for_enter() {
+    use almanac_connect::fake::Server;
+    let root = Root::new("integrations");
+    seed(&root);
+    // A fake Jira with one assigned issue; the credentials file points at it.
+    let jira = Server::start(|m, p, _| {
+        match (m, p.split('?').next().unwrap()) {
+        ("GET", "/rest/api/3/myself") => (200, json!({"accountId": "me1", "displayName": "Me"}).to_string()),
+        ("POST", "/rest/api/3/search/jql") => (
+            200,
+            json!({"issues": [{"key": "AD-9", "fields": {"summary": "Wire the fake", "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+                "issuetype": {"name": "Task"}, "project": {"key": "AD"}}}], "isLast": true})
+            .to_string(),
+        ),
+        ("GET", p) if p.ends_with("/worklog") => (200, json!({"worklogs": []}).to_string()),
+        _ => (404, "{}".into()),
+    }
+    });
+    let creds = root.0.join("home/jira.json");
+    std::fs::write(
+        &creds,
+        json!({"host": jira.base, "email": "me@x.com", "api_token": "TOK"}).to_string(),
+    )
+    .unwrap();
+    let cfg_path = root.0.join("config/almanac/config.toml");
+    let mut cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str(&format!(
+        "\n[jira]\nenabled = true\ncredentials = \"{}\"\n\n[gmail]\ncompose = true\n",
+        creds.display()
+    ));
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "Compose mail" && c["opens_view"] == "mail"));
+
+    // The issue became one todo with no model in the loop, and the Jira card says it read.
+    wait_for("the Jira todo", 40, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        let n: i64 = c
+            .query_row(
+                "SELECT count(*) FROM todos WHERE source_kind='jira' AND jira='AD-9'",
+                [],
+                |r| r.get(0),
+            )
+            .ok()?;
+        (n == 1).then_some(())
+    });
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 30, "view_id": "settings", "params": {}}),
+    );
+    trowel.push_event(json!({"event": "ext_view_query", "view_session": 30, "text": "", "filter": "integrations"}));
+    let v = wait_for("the integration cards", 10, || {
+        trowel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 30
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["id"] == "ig|jira"))
+        })
+    });
+    let ids: Vec<&str> = v["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(&ids[..3], ["ig|jira", "ig|slack", "ig|gmail"], "{ids:?}");
+    assert!(
+        ids.contains(&"s|jira.write_back") && ids.contains(&"s|gmail.compose"),
+        "the switches follow the cards"
+    );
+    let jira_card = &v["rows"][0];
+    assert_eq!(jira_card["accessories"][0]["text"], "on");
+    assert!(
+        jira_card["subtitle"]
+            .as_str()
+            .unwrap()
+            .starts_with("last read"),
+        "{jira_card}"
+    );
+
+    // Writing a mail: the form, then a preview that waits. Nothing is sent by showing it.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 31, "view_id": "mail", "params": {}}),
+    );
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 91, "row_id": "mc|new", "view_session": 31}));
+    let form = wait_for("the composer", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 91)
+    });
+    assert_eq!(form["preview"]["type"], "form");
+    assert_eq!(form["preview"]["submit"]["id"], "compose-preview");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "mc|new", "action_id": "compose-preview", "view_session": 31,
+        "form": {"to": "pia@acme.com", "cc": "", "subject": "Contract", "body": "Hi Pia,\nSigned copy tomorrow.", "mode": "send", "reply_to": ""}}));
+    toast_with(&trowel, "exactly what will go out");
+    let (id, state): (i64, String) = wait_for("the pending action", 10, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        c.query_row(
+            "SELECT id, state FROM pending_actions WHERE kind='mail_send'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+    });
+    assert_eq!(state, "pending");
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 92, "row_id": format!("pa|{id}"), "view_session": 31}));
+    let p = wait_for("the pending preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 92)
+    });
+    assert!(
+        p["preview"]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Signed copy tomorrow."),
+        "{p}"
+    );
+    // The Inbox carries it too, with send and discard.
+    let c = rusqlite::Connection::open(root.db()).unwrap();
+    let actions: String = c
+        .query_row(
+            "SELECT actions FROM inbox WHERE key=?1",
+            [format!("action:{id}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(actions.contains("send") && actions.contains("discard"));
+    // Throwing it away sends nothing and closes the Inbox item.
+    trowel.push_event(json!({"event": "ext_action", "row_id": format!("pa|{id}"), "action_id": "discard", "view_session": 31}));
+    toast_with(&trowel, "Thrown away");
+    let state: String = c
+        .query_row("SELECT state FROM pending_actions WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "discarded");
+    let inbox: String = c
+        .query_row(
+            "SELECT state FROM inbox WHERE key=?1",
+            [format!("action:{id}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(inbox, "dismissed");
+    assert_eq!(
+        jira.count("POST /rest/api/3/issue"),
+        0,
+        "reading Jira never wrote to it"
+    );
+}
