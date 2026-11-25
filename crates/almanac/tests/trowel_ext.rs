@@ -1489,6 +1489,13 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
         )
         .unwrap();
     assert!(!hits["hits"].as_array().unwrap().is_empty(), "{hits}");
+    let turns = m.tool("get_session_turns", json!({"session": "claude:s1"}));
+    assert!(turns.is_ok(), "{turns:?}");
+    assert_eq!(turns.unwrap()["project"], "ledger");
+    assert!(
+        m.tool("list_commits", json!({"limit": 5})).is_ok()
+            && m.tool("list_prs", json!({})).is_ok()
+    );
     let day = m.tool("get_day", json!({})).unwrap();
     assert!(
         day["sessions"]

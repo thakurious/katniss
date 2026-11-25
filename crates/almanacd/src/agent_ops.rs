@@ -626,3 +626,154 @@ pub fn jira_issue(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .collect();
     Ok(json!({"issue": issue, "time": time}))
 }
+
+// ---- sessions, commits, PRs -----------------------------------------------------------------------------------
+
+/// `session_turns {session, role?, offset?, limit?}`: what was said in a coding-agent session, in order, as Almanac
+/// stored it (redacted when stored). Sessions of excluded projects are not readable.
+pub fn session_turns(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let id = s(p, "session")
+        .ok_or_else(|| bad("\"session\" (a session id such as claude:abc) is required"))?;
+    let conn = d.db();
+    /// `(tool, title, branch, project)` of a session.
+    type Head = (String, Option<String>, Option<String>, Option<String>);
+    let head: Option<Head> = conn
+        .query_row(
+            "SELECT s.tool, s.title, s.branch, p.name FROM sessions s LEFT JOIN projects p ON p.id=s.project_id
+             WHERE s.id=?1 AND COALESCE(p.excluded,0)=0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some((tool, title, branch, project)) = head else {
+        return Err((Code::NotFound, format!("no session {id}")));
+    };
+    let mut sql = String::from("SELECT ts, role, text FROM session_turns WHERE session_id=?1");
+    let mut args: Vec<Sql> = vec![id.to_string().into()];
+    if let Some(role) = s(p, "role") {
+        args.push(role.to_string().into());
+        sql.push_str(&format!(" AND role=?{}", args.len()));
+    }
+    args.push(limit(p, 40, 200).into());
+    let n_limit = args.len();
+    args.push(
+        p.get("offset")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0)
+            .into(),
+    );
+    sql.push_str(&format!(
+        " ORDER BY ts, uid LIMIT ?{n_limit} OFFSET ?{}",
+        args.len()
+    ));
+    let mut st = conn.prepare(&sql).map_err(internal)?;
+    let turns: Vec<Value> = st
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({"time": r.get::<_, Option<i64>>(0)?.map(|t| local_time(d, t)), "role": r.get::<_, String>(1)?, "text": r.get::<_, String>(2)?}))
+        })
+        .map_err(internal)?
+        .filter_map(Result::ok)
+        .collect();
+    let total: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM session_turns WHERE session_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    Ok(
+        json!({"session": id, "tool": tool, "title": title, "branch": branch, "project": project, "total_turns": total, "turns": turns}),
+    )
+}
+
+/// `commits_list {project?, text?, since?, until?, limit?}`: commits Almanac saw, newest first (a rewritten copy is hidden).
+pub fn commits_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let (since, until) = range(d, p)?;
+    let mut sql = String::from(
+        "SELECT c.sha, p.name, c.ts, c.subject, c.body, c.files, c.insertions, c.deletions, c.branches, c.by_agent
+         FROM commits c JOIN projects p ON p.id=c.project_id WHERE p.excluded=0 AND c.superseded_by IS NULL",
+    );
+    let mut args: Vec<Sql> = Vec::new();
+    if let Some(sel) = s(p, "project") {
+        let id = project_id(&d.db(), sel)?;
+        args.push(id.into());
+        sql.push_str(&format!(" AND c.project_id=?{}", args.len()));
+    }
+    if let Some(t) = s(p, "text") {
+        args.push(like(t).into());
+        sql.push_str(&format!(
+            " AND (c.subject LIKE ?{0} ESCAPE '\\' OR c.body LIKE ?{0} ESCAPE '\\')",
+            args.len()
+        ));
+    }
+    if let Some(t) = since {
+        args.push(t.into());
+        sql.push_str(&format!(" AND c.ts >= ?{}", args.len()));
+    }
+    if let Some(t) = until {
+        args.push(t.into());
+        sql.push_str(&format!(" AND c.ts < ?{}", args.len()));
+    }
+    args.push(limit(p, 30, 100).into());
+    sql.push_str(&format!(" ORDER BY c.ts DESC LIMIT ?{}", args.len()));
+    let conn = d.db();
+    let mut st = conn.prepare(&sql).map_err(internal)?;
+    let rows: Vec<Value> = st
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({"sha": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "time": local_time(d, r.get::<_, i64>(2)?),
+                "subject": r.get::<_, Option<String>>(3)?, "body": r.get::<_, Option<String>>(4)?, "files": r.get::<_, Option<i64>>(5)?,
+                "insertions": r.get::<_, Option<i64>>(6)?, "deletions": r.get::<_, Option<i64>>(7)?,
+                "branches": r.get::<_, Option<String>>(8)?, "by_agent": r.get::<_, i64>(9)? == 1}))
+        })
+        .map_err(internal)?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!({"commits": rows}))
+}
+
+/// `prs_list {project?, state?, text?, limit?}`: pull requests, newest first.
+pub fn prs_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let mut sql = String::from(
+        "SELECT r.id, p.name, r.number, r.title, r.state, r.author, r.branch, r.base, r.created_at, r.merged_at, r.url, r.review_state, r.additions, r.deletions
+         FROM prs r JOIN projects p ON p.id=r.project_id WHERE p.excluded=0",
+    );
+    let mut args: Vec<Sql> = Vec::new();
+    if let Some(sel) = s(p, "project") {
+        let id = project_id(&d.db(), sel)?;
+        args.push(id.into());
+        sql.push_str(&format!(" AND r.project_id=?{}", args.len()));
+    }
+    if let Some(st) = s(p, "state") {
+        args.push(st.to_string().into());
+        sql.push_str(&format!(" AND r.state=?{}", args.len()));
+    }
+    if let Some(t) = s(p, "text") {
+        args.push(like(t).into());
+        sql.push_str(&format!(
+            " AND (r.title LIKE ?{0} ESCAPE '\\' OR r.body LIKE ?{0} ESCAPE '\\')",
+            args.len()
+        ));
+    }
+    args.push(limit(p, 30, 100).into());
+    sql.push_str(&format!(
+        " ORDER BY COALESCE(r.updated_at, r.created_at) DESC LIMIT ?{}",
+        args.len()
+    ));
+    let conn = d.db();
+    let mut st = conn.prepare(&sql).map_err(internal)?;
+    let rows: Vec<Value> = st
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "number": r.get::<_, i64>(2)?,
+                "title": r.get::<_, Option<String>>(3)?, "state": r.get::<_, Option<String>>(4)?, "author": r.get::<_, Option<String>>(5)?,
+                "branch": r.get::<_, Option<String>>(6)?, "base": r.get::<_, Option<String>>(7)?,
+                "opened": r.get::<_, Option<i64>>(8)?.map(|t| local_time(d, t)), "merged": r.get::<_, Option<i64>>(9)?.map(|t| local_time(d, t)),
+                "url": r.get::<_, Option<String>>(10)?, "review": r.get::<_, Option<String>>(11)?,
+                "additions": r.get::<_, Option<i64>>(12)?, "deletions": r.get::<_, Option<i64>>(13)?}))
+        })
+        .map_err(internal)?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!({"prs": rows}))
+}

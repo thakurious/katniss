@@ -47,6 +47,9 @@ pub fn class_of(op: &str) -> Option<Class> {
         | "slack_thread"
         | "mail_search"
         | "mail_thread"
+        | "session_turns"
+        | "commits_list"
+        | "prs_list"
         | "jira_issues"
         | "jira_issue"
         | "settings_list" => Class::Read,
