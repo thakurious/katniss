@@ -119,7 +119,7 @@ const MEMORY: &str = "SELECT kind, id, title, project, ts, status FROM (
               COALESCE(r.merged_at, r.updated_at, r.created_at, 0), r.state
          FROM prs r LEFT JOIN projects p ON p.id = r.project_id WHERE COALESCE(p.excluded, 0) = 0
        UNION ALL
-       SELECT 'day', d.day, 'Daybook', NULL, COALESCE(d.amended_at, d.closed_at, d.draft_at, 0), d.state
+       SELECT 'day', d.day, 'Daybook', NULL, CAST(strftime('%s', d.day, '+1 day') AS INTEGER) - 1, d.state
          FROM days d WHERE COALESCE(d.state, '') <> ''
        UNION ALL
        SELECT 'meeting', m.id, COALESCE(NULLIF(m.title, ''), 'Meeting'), NULL, COALESCE(m.started_at, 0), m.state
@@ -1711,7 +1711,7 @@ mod tests {
         let items = all["items"].as_array().unwrap();
         assert_eq!(items.len(), 200);
         assert_eq!(all["more"], true);
-        // Newest first: the Daybook (written at 5000), then the meeting, then PRs.
+        // Newest first: the Daybook (at the end of its day), then the meeting, then PRs.
         assert_eq!(
             (
                 items[0]["kind"].clone(),

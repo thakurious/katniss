@@ -590,18 +590,11 @@ impl Ext {
         }
         let items = v["items"].as_array().cloned().unwrap_or_default();
         for it in &items {
-            let mut it = it.clone();
-            // A Daybook's row says which day it is about without an ISO date.
-            if it["kind"] == "day" {
-                it["title"] = json!(format!(
-                    "Daybook · {}",
-                    short_day(it["id"].as_str().unwrap_or(""), &today)
-                ));
-            }
+            // A Daybook is titled "Daybook" under the header of its day.
             rows.push(if self.v5 {
-                entity_row_v5("m", &it, &today, true)
+                entity_row_v5("m", it, &today, true)
             } else {
-                entity_row("m", &it, &today, true)
+                entity_row("m", it, &today, true)
             });
         }
         let more = v["more"] == json!(true);

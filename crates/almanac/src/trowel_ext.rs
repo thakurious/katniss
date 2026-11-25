@@ -335,6 +335,7 @@ fn icon_for(kind: &str) -> &'static str {
         "commit" => "code",
         "meeting" => "audio",
         "todo" => "pin",
+        "day" => "text",
         _ => "doc",
     }
 }
@@ -347,6 +348,7 @@ fn kind_label(kind: &str) -> &'static str {
         "commit" => "Commit",
         "meeting" => "Meeting",
         "todo" => "Todo",
+        "day" => "Daybook",
         _ => "Item",
     }
 }
@@ -858,13 +860,11 @@ pub fn ask_row_v5(q: &str) -> Value {
 /// An earlier question for a Trowel that speaks protocol v5: ↵ opens its stored answer with its stored sources.
 pub fn history_row_v5(item: &Value, today: &str) -> Value {
     let mut r = history_row(item, today);
-    let actions = r["actions"].as_array_mut().expect("actions");
-    actions[0] = push_action(
-        "show",
-        "Show the answer",
-        "answer",
-        json!({"history": item["ask"]}),
-    );
+    // Asking again happens in the answer view (Ctrl+R), where the new answer shows.
+    r["actions"] = json!([
+        push_action("show", "Show the answer", "answer", json!({"history": item["ask"]})),
+        {"id": "copy", "label": "Copy the answer"}
+    ]);
     r
 }
 
