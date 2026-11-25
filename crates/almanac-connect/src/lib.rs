@@ -9,6 +9,7 @@ pub mod gmail;
 pub mod google;
 pub mod http;
 pub mod jira;
+pub mod jira_edit;
 pub mod jira_sync;
 pub mod mcp;
 pub mod slack;
