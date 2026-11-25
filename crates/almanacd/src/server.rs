@@ -330,7 +330,8 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "jira_issues" => done(id, crate::agent_ops::jira_issues(d, p)),
         "jira_issue" => done(id, crate::agent_ops::jira_issue(d, p)),
         "integrations_status" => done(id, crate::connectors::status(d)),
-        "integration_options" => done(id, crate::connectors::options(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "integration_options" => done(id, tokio::task::block_in_place(|| crate::connectors::options(d, p))),
         "integration_select" => done(id, crate::connectors::select(d, p)),
         "integration_purge" => done(id, crate::connectors::purge(d, p)),
         "integration_sync" => {
@@ -339,13 +340,15 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         }
         "gmail_connect" => done(id, crate::connectors::gmail_connect(d, p)),
         "pending_list" => done(id, crate::connectors::pending_list(d, p)),
-        "pending_confirm" => done(id, crate::connectors::pending_confirm(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "pending_confirm" => done(id, tokio::task::block_in_place(|| crate::connectors::pending_confirm(d, p))),
         "pending_discard" => done(id, crate::connectors::pending_discard(d, p)),
         "mail_compose" => done(id, crate::connectors::mail_compose(d, p)),
         "mail_list" => done(id, crate::connectors::mail_list(d, p)),
         "jira_issue_edit" => done(id, crate::connectors::jira_issue_edit(d, p)),
         "jira_move" => done(id, crate::connectors::jira_move(d, p)),
-        "jira_options" => done(id, crate::connectors::jira_options(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "jira_options" => done(id, tokio::task::block_in_place(|| crate::connectors::jira_options(d, p))),
         "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
@@ -376,7 +379,8 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "time_update" => done(id, ops::time_update(d, p)),
         "time_delete" => done(id, ops::time_delete(d, p)),
         "time_day" => done(id, ops::time_day(d, p)),
-        "inbox_resolve" => done(id, ops::inbox_resolve(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "inbox_resolve" => done(id, tokio::task::block_in_place(|| ops::inbox_resolve(d, p))),
         "ask" => ask_start(d, id, p, tx),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
             Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),

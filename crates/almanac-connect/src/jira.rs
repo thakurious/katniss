@@ -490,9 +490,10 @@ pub fn started_at(ts: i64, tz: chrono_tz::Tz) -> String {
         .unwrap_or_default()
 }
 
-/// The Unix time of a Jira `started`.
+/// The Unix time of a Jira timestamp: a worklog's `2026-11-25T10:15:00.000+0530`, or a sprint's `2026-11-17T04:00:00.000Z`.
 pub fn parse_started(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f%z")
+        .or_else(|_| chrono::DateTime::parse_from_rfc3339(s))
         .ok()
         .map(|d| d.timestamp())
 }
@@ -507,6 +508,10 @@ mod tests {
         let s = started_at(1_764_000_000, tz);
         assert!(s.ends_with("+0530"), "{s}");
         assert_eq!(parse_started(&s), Some(1_764_000_000));
+        assert_eq!(
+            parse_started("2026-11-17T04:00:00.000Z"),
+            Some(1_794_888_000)
+        );
         assert_eq!(adf_text(&text_to_adf("a\n\nb")), "a\n\nb");
     }
 }
