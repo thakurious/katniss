@@ -251,7 +251,8 @@ DeskView {
     anchors.fill: parent
     client: view.client
     session: view.session
-    row: view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
+    // Only while this view is on screen (the search view's pane asks for the same row otherwise).
+    row: view.active && view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
     onEscaped: view.query.forceActiveFocus()
   }
 }

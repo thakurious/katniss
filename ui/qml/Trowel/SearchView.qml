@@ -908,7 +908,9 @@ ViewBase {
     anchors.fill: parent
     visible: view.panel.selectedType === "extrow"
     client: view.client
-    row: view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
+    // Only while the search is the view on screen: an extension view has its own pane, and two panes asking the
+    // extension for the same row each show whichever answer arrives last (the plain one hid the edit form).
+    row: view.active && view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
     onEscaped: view.query.forceActiveFocus()
   }
   SnippetPane {
