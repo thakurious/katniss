@@ -1545,6 +1545,33 @@ Each integration is optional and off until set up. Nothing is read by default; o
   message that does not is not a todo; the post tools are never called (the fake fails the test if they are); with Slack Desktop signed
   out the Settings card says so and nothing crashes.
 
+### A12.3b Slack tracking into the Daybook, and a Slack MCP for any agent (human, 2026-11-25)
+- **Tracked list (Settings → Integrations → Slack):** channels and people the human chooses to follow every day. A *person* means the DM (and
+  group DMs) with them, and optionally that person's messages in the tracked channels. Nothing outside the list is stored.
+- **Constant tracking:** while the laptop is on and online, a sync job reads each tracked conversation every few minutes, only what is new
+  (by message timestamp), and stores it in a local table (redacted, with the permalink); it keeps both sides of a DM, because "my
+  conversations with X" is the point. A closed laptop loses nothing: the next sync reads from the last timestamp (limited by how far back
+  the transport can read; the day close says when it could not catch up). Threads are read too.
+- **Daybook:** at day close a *Slack* section lists, per tracked channel and person, who said what that mattered: decisions, asks, answers,
+  links, each with its permalink. Quiet days say so. Counts and names come from the database; the sentences come from one batched model call
+  per day (the call count is stated before the first run). The section is amended within the 7-day window like the rest of the Daybook if late
+  messages arrive. Tracked conversations are also searchable in Trowel's Ask, with the same redaction as everything else.
+- **Transport limits to fix first:** the existing `slack-mcp` has `slack_history(channel, limit)` only: no "since" parameter, no thread
+  replies, no search. Tracking needs `conversations.history` with `oldest` and `conversations.replies`. Either `slack-mcp` gets those tools
+  (it is the human's own tool: **ask before changing it**) or Almanac calls the Slack Web API itself, which with the desktop session means
+  Almanac would read that session on its own (more fragile, and the privacy rule change of D24 then applies to Almanac's own code), or
+  the Slack-app route is used. Decide at the start of A12.3.
+- **A Slack MCP for any agent:** possible, in two parts. (1) The existing `slack-mcp` (stdio) is already usable by any agent that can
+  register an MCP server (opencode has it). (2) A8's Almanac MCP gets Slack tools that read *Almanac's own local store* ("what did X say
+  yesterday", "my DMs with X this week"): offline, fast, redacted, and with no Slack session needed at query time. Posting stays out of
+  any general MCP by default: a tool that posts as the human is only offered when the human switches it on in Settings, and from Almanac
+  it still goes through the confirm-first preview.
+- **Claude's own Slack connector cannot be used by Almanac:** its sign-in belongs to Claude and works only inside Claude, and Slack's official
+  MCP server accepts only registered apps. Not available to Almanac; it stays useful inside Claude sessions.
+- **Acceptance:** with a fake Slack, a tracked DM and a tracked channel sync incrementally (twice: no duplicates); an untracked conversation is
+  never read; after a simulated closed laptop the missed messages are read once; the Daybook section lists the day's items with links and
+  is unchanged on a second close; the Almanac MCP's Slack tools answer from the store with Slack unreachable.
+
 ### A12.4 Gmail
 - **Client:** Gmail REST with the narrowest scope that works: `gmail.readonly` (write-back later asks for `gmail.modify` separately).
   Google sign-in: loopback redirect with PKCE and the refresh token in the keyring (`secret-tool`), using the OAuth client that already

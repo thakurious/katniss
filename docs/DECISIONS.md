@@ -176,6 +176,12 @@ A12.3 (the alternative is a Slack internal app, which needs workspace-admin appr
 project `acme` after the human agrees to its copy, scope `gmail.readonly`; (5) Jira uses REST with the existing `jira-mcp` credentials.
 Write-back to any service stays confirm-first (D19). A12 in `docs/PLAN.md` has the tasks and acceptance.
 
+## D24 amendment (human, 2026-11-25): Slack tracking in the Daybook, and a Slack MCP for any agent
+The human asked for (1) constant daily tracking of chosen Slack channels and people, logged into the Daybook by the end of the day, and (2) a
+Slack MCP on this machine usable by any agent. Both are in A12.3b. Claude's own Slack connector cannot be used by Almanac (it is Claude's
+sign-in); the transport question of D24 point 3 stays open until the start of A12.3 because tracking needs more than the existing
+`slack-mcp` offers (since-timestamp reads, threads).
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD
