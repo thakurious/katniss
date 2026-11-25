@@ -7,5 +7,7 @@ pub mod fake;
 pub mod http;
 pub mod jira;
 pub mod jira_sync;
+pub mod mcp;
+pub mod slack;
 
 pub use http::Error;
