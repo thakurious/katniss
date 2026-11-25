@@ -31,6 +31,8 @@ fn issue(key: &str, summary: &str, cat: &str, status: &str) -> Value {
 struct World {
     queue: Vec<Value>,
     worklogs: Vec<Value>,
+    /// What the worklog query finds, when it differs from the queue.
+    logged: Option<Vec<Value>>,
     status: u16,
 }
 
@@ -47,7 +49,7 @@ fn fake(world: Arc<Mutex<World>>) -> Server {
             ("GET", "/rest/api/3/myself") => (200, json!({"accountId": "me1", "displayName": "Me"}).to_string()),
             ("POST", "/rest/api/3/search/jql") => {
                 let issues: Vec<Value> = if body.contains("worklogAuthor") {
-                    w.queue.clone()
+                    w.logged.clone().unwrap_or_else(|| w.queue.clone())
                 } else if body.contains("key in") {
                     vec![issue("AD-2", "Old thing", "done", "Done")]
                 } else {
@@ -175,6 +177,7 @@ fn a_worklog_made_in_jira_appears_once_and_a_worklog_made_here_is_sent_once_afte
             "In Progress",
         )],
         worklogs: vec![mine, theirs],
+        logged: None,
         status: 200,
     }));
     let s = fake(world);
@@ -304,4 +307,42 @@ fn a_401_is_an_inbox_warning_and_the_token_is_never_in_it() {
     assert!(title.contains("refused") && !format!("{err}{title}{body}").contains("SECRET-TOKEN"));
     let (_, last_error) = integ::health(&c, "jira").unwrap();
     assert!(last_error.unwrap().contains("bad token"));
+}
+
+#[test]
+fn time_logged_on_an_issue_that_is_not_assigned_to_me_makes_no_todo() {
+    let mine = json!({"id": "800", "author": {"accountId": "me1"}, "started": "2025-11-24T10:00:00.000+0530", "timeSpentSeconds": 1800});
+    let world = Arc::new(Mutex::new(World {
+        queue: vec![issue(
+            "AD-1",
+            "Assigned to me",
+            "indeterminate",
+            "In Progress",
+        )],
+        logged: Some(vec![issue(
+            "AD-7",
+            "Someone else's, I helped",
+            "indeterminate",
+            "In Progress",
+        )]),
+        worklogs: vec![mine],
+        status: 200,
+    }));
+    let s = fake(world);
+    let c = almanac_core::db::open_in_memory().unwrap();
+    let clock = clock();
+    sync::sync(&c, &jira(&s), &opts(&clock, false), NOW).unwrap();
+    let keys: Vec<String> = {
+        let mut st = c.prepare("SELECT jira FROM todos").unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(keys, ["AD-1"], "only the assigned issue is a todo");
+    assert_eq!(
+        count(&c, "SELECT count(*) FROM time_entries"),
+        0,
+        "no todo to hold the time"
+    );
 }
