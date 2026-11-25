@@ -1572,6 +1572,25 @@ Each integration is optional and off until set up. Nothing is read by default; o
   never read; after a simulated closed laptop the missed messages are read once; the Daybook section lists the day's items with links and
   is unchanged on a second close; the Almanac MCP's Slack tools answer from the store with Slack unreachable.
 
+**Audit of `~/.local/share/slack-mcp` (2026-11-25, read-only calls only, no message text printed, nothing posted):**
+- *The session has the access we need.* `auth.test` works (workspace ACME, one workspace token on disk; Slack Desktop was running, the cookie
+  and token are files that persist). Working read methods: `users.conversations` (127 memberships: 9 public, 22 private, 35 group DMs, 61 DMs),
+  `conversations.history` with `oldest`, `conversations.replies`, `conversations.info`, `users.info`, `search.messages` (date filters work:
+  `from:me`, `to:me after:…`). 127 history calls took 86 s with no throttling. Volume, last 3 days: 19 active conversations, 488 messages
+  (78 mine), one conversation needed a second page of 200. A daily tracker of a few dozen conversations is cheap.
+- *The tool does not expose it.* `slack_history(channel, limit)` has no `oldest`/`latest`/cursor, drops `thread_ts`, `reply_count`, `subtype`,
+  `bot_id`, `edited`, `reactions` and the permalink, and returns user ids not names; there is no thread-replies, search or user-by-id tool;
+  `slack_list_channels` asks for public and private channels only (no DMs or group DMs), lists every channel in the workspace not just the
+  ones joined, and has no `is_member`. It does have three write tools (`slack_post_message`, `slack_dm`, `slack_upload`) that any agent
+  registered with it can use as the human.
+- *Gotchas:* Slack silently returns **zero** messages (no error) when `oldest` has more than 6 decimals; send an integer or `%.6f`. The token
+  is "the first xoxc in the newest leveldb file": fine with one workspace, ambiguous with several. The login is the Desktop session,
+  not a Slack-sanctioned app, so Slack can invalidate it.
+- *Needed changes (small, in the human's own tool, so ask first):* add read tools `slack_list_conversations(kinds, joined_only)`,
+  `slack_history(channel, oldest, latest, cursor, limit)` returning the full message fields and permalink, `slack_replies(channel, ts)`,
+  `slack_search(query, count)` and `slack_user(id)`; add an environment switch (`SLACK_MCP_READONLY=1`) that removes the write tools, used
+  by Almanac's instance and recommended for agents' instances.
+
 ### A12.4 Gmail
 - **Client:** Gmail REST with the narrowest scope that works: `gmail.readonly` (write-back later asks for `gmail.modify` separately).
   Google sign-in: loopback redirect with PKCE and the refresh token in the keyring (`secret-tool`), using the OAuth client that already
