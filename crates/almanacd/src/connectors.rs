@@ -123,6 +123,7 @@ fn run_jira(d: &Daemon, cfg: &Config) -> Result<(), ConnectError> {
         &jira,
         &Opts {
             jql: &cfg.jira.jql,
+            active_sprint_only: cfg.jira.active_sprint_only,
             worklog_days: cfg.jira.worklog_days,
             write_back: cfg.jira.write_back,
             clock: &d.clock,
@@ -408,6 +409,88 @@ pub fn mail_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(
         json!({"mails": mails, "people": people.iter().map(|(a, n)| json!({"address": a, "name": n})).collect::<Vec<_>>()}),
     )
+}
+
+/// `jira_issue_edit {key, <field>: value, …}` (summary, description, priority, labels, story_points, original_estimate,
+/// remaining_estimate, due): a before/after preview that waits for ↵. Edits to the same issue merge. `due` also takes date words.
+pub fn jira_issue_edit(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let cfg = config(d);
+    if !cfg.jira.write_back {
+        return Err(bad("Jira write-back is off in Settings (Jira: offer to send worklogs, transitions and comments)"));
+    }
+    let key = str_of(p, "key").ok_or_else(|| bad("\"key\" is required"))?;
+    let mut fields = Map::new();
+    for f in almanac_connect::jira_edit::EDITABLE {
+        if let Some(v) = p.get(*f) {
+            let v = match (*f, v.as_str()) {
+                ("due", Some(w)) if !w.trim().is_empty() => {
+                    let today = d.clock.day_of(now());
+                    json!(almanac_core::dates::parse_phrase(w, today)
+                        .map(|x| x.format("%Y-%m-%d").to_string())
+                        .unwrap_or_else(|| w.to_string()))
+                }
+                _ => v.clone(),
+            };
+            fields.insert((*f).to_string(), v);
+        }
+    }
+    if fields.is_empty() {
+        return Err(bad(format!(
+            "name what to change: {}",
+            almanac_connect::jira_edit::EDITABLE.join(", ")
+        )));
+    }
+    let by = str_of(p, "created_by").unwrap_or("trowel");
+    let conn = d.db();
+    match almanac_connect::jira_edit::propose_update(&conn, key, &fields, by, now())
+        .map_err(|e| bad(e.to_string()))?
+    {
+        Some(id) => {
+            let a = integ::get(&conn, id).map_err(internal)?;
+            Ok(json!({"action": id, "preview": a.preview, "title": a.title}))
+        }
+        None => Ok(json!({"action": null, "note": "nothing is waiting for this issue any more"})),
+    }
+}
+
+/// `jira_move {key, to}`: move an issue to a status (by the name Jira shows): a preview that waits for ↵.
+pub fn jira_move(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let cfg = config(d);
+    if !cfg.jira.write_back {
+        return Err(bad("Jira write-back is off in Settings"));
+    }
+    let (Some(key), Some(to)) = (str_of(p, "key"), str_of(p, "to")) else {
+        return Err(bad("\"key\" and \"to\" (a status name) are required"));
+    };
+    let conn = d.db();
+    let id = almanac_connect::jira_edit::propose_transition(
+        &conn,
+        key,
+        to,
+        str_of(p, "created_by").unwrap_or("trowel"),
+        now(),
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    let a = integ::get(&conn, id).map_err(internal)?;
+    Ok(json!({"action": id, "preview": a.preview, "title": a.title}))
+}
+
+/// `jira_options {key?}`: what Jira offers for editing: the statuses the issue can move to from where it is (live, one
+/// read) and the priority names.
+pub fn jira_options(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let cfg = config(d);
+    let jira = jira_client(d, &cfg).map_err(|e| bad(e.to_string()))?;
+    let mut out = json!({"priorities": jira.priorities().unwrap_or_default()});
+    if let Some(key) = str_of(p, "key") {
+        let ts = jira
+            .transitions(&key.to_uppercase())
+            .map_err(|e| bad(e.to_string()))?;
+        out["transitions"] = json!(ts
+            .iter()
+            .map(|t| json!({"name": t.to_name, "via": t.name, "category": t.to_category}))
+            .collect::<Vec<_>>());
+    }
+    Ok(out)
 }
 
 /// `jira_comment {key, text}`: a preview that waits for ↵.

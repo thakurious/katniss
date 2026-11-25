@@ -384,3 +384,253 @@ impl Ext {
         false
     }
 }
+
+// ---- Jira tasks -------------------------------------------------------------------------------------------------
+
+use crate::trowel_jira as jira_ui;
+
+impl Ext {
+    /// The Jira sprint view: your tasks in the active sprints, a section per sprint, filtered by the chip and the typed words.
+    pub(super) fn jira_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let needle = text.trim().to_lowercase();
+        if chip == "waiting" {
+            let v = self.dcall("pending_list", json!({}))?;
+            let rows: Vec<Value> = v["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|a| a["integration"] == "jira")
+                .filter(|a| {
+                    needle.is_empty()
+                        || a["title"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_lowercase()
+                            .contains(&needle)
+                })
+                .map(ui::pending_row)
+                .collect();
+            let n = rows.len();
+            return Ok((rows, format!("{n} waiting · \u{21b5} sends exactly what the preview shows · Ctrl+Delete throws it away"), None));
+        }
+        let issues = self.dcall("jira_issues", json!({"limit": 200}))?;
+        let todos = self.dcall("todo_list", json!({"status": "all", "limit": 500}))?;
+        let today = self.today().format("%Y-%m-%d").to_string();
+        let mut rows = Vec::new();
+        for i in issues["issues"].as_array().into_iter().flatten() {
+            let key = i["key"].as_str().unwrap_or("");
+            let category = i["status_category"].as_str().unwrap_or("");
+            let wanted = match chip {
+                "todo" => category == "new",
+                "doing" => category == "indeterminate",
+                "done" => category == "done",
+                _ => true,
+            };
+            let hay = format!(
+                "{key} {} {} {} {} {} {}",
+                i["summary"].as_str().unwrap_or(""),
+                i["status"].as_str().unwrap_or(""),
+                i["sprint"]["name"].as_str().unwrap_or(""),
+                i["priority"].as_str().unwrap_or(""),
+                i["type"].as_str().unwrap_or(""),
+                i["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .to_lowercase();
+            if !wanted || !(needle.is_empty() || needle.split_whitespace().all(|w| hay.contains(w)))
+            {
+                continue;
+            }
+            let Some(t) = todos["todos"]
+                .as_array()
+                .and_then(|a| a.iter().find(|t| t["jira"] == key))
+            else {
+                continue;
+            };
+            let group = i["sprint"]["name"]
+                .as_str()
+                .map_or("Not in a sprint".to_string(), |n| {
+                    jira_ui::sprint_heading(
+                        n,
+                        i["sprint"]["start"].as_str(),
+                        i["sprint"]["end"].as_str(),
+                    )
+                });
+            let mut row = crate::trowel_todos::todo_row(t, &today, &group);
+            // Jira's own words: the key and summary, the epic and the type under it.
+            row["title"] = json!(i["summary"].as_str().unwrap_or(""));
+            let mut sub: Vec<String> = Vec::new();
+            if let Some(p) = i["parent"]["summary"].as_str() {
+                sub.push(p.to_string());
+            }
+            if let Some(t) = i["type"].as_str() {
+                sub.push(t.to_string());
+            }
+            row["subtitle"] = json!(sub.join(" \u{b7} "));
+            rows.push(row);
+        }
+        let n = rows.len();
+        Ok((
+            rows,
+            format!("{n} tasks in your active sprints · \u{21b5} marks done · Ctrl+4 edits any field · Ctrl+5 moves status · Ctrl+T times it"),
+            None,
+        ))
+    }
+
+    fn jira_key_of(&self, todo: i64) -> Option<String> {
+        self.dcall("todo_get", json!({"todo": todo}))
+            .ok()
+            .and_then(|v| v["todo"]["jira"].as_str().map(str::to_string))
+    }
+
+    /// The form that is open on a Jira todo's preview (edit, move or comment), if any.
+    pub(super) fn jira_form_preview(&self, todo: i64, view: Option<u64>) -> Option<Value> {
+        let mode = view.and_then(|n| {
+            self.views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&n)
+                .and_then(|v| v.setting.clone())
+        })?;
+        let (kind, id) = mode.split_once('|')?;
+        if id.parse::<i64>().ok()? != todo || !["jira", "jirm", "jirc"].contains(&kind) {
+            return None;
+        }
+        let key = self.jira_key_of(todo)?;
+        let md = |m: String| json!({"type": "markdown", "markdown": m});
+        Some(match kind {
+            "jirc" => jira_ui::comment_form(&key),
+            k => match self.dcall("jira_issue", json!({"key": key})) {
+                Ok(issue) => {
+                    let opts = self
+                        .dcall("jira_options", json!({"key": key}))
+                        .unwrap_or(json!({}));
+                    if k == "jira" {
+                        jira_ui::edit_form(&issue, &opts)
+                    } else {
+                        jira_ui::move_form(&issue, &opts)
+                    }
+                }
+                Err(e) => md(format!("Can't read {key}: {e}")),
+            },
+        })
+    }
+
+    fn set_jira_form(self: &Arc<Self>, view: Option<u64>, mode: Option<String>) {
+        {
+            let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            for (n, v) in g.iter_mut() {
+                if view.is_none_or(|only| only == *n) && matches!(v.view.as_str(), "todos" | "jira")
+                {
+                    v.setting = mode.clone();
+                }
+            }
+        }
+        self.refresh_views_of(&["todos", "jira"], None);
+    }
+
+    /// The actions only Jira tasks have. `false` when this isn't one of them.
+    pub(super) fn jira_action(
+        self: &Arc<Self>,
+        row_id: &str,
+        action: &str,
+        view: Option<u64>,
+        form: &Value,
+    ) -> bool {
+        let Some(todo) = row_id
+            .strip_prefix("t|")
+            .and_then(|i| i.parse::<i64>().ok())
+        else {
+            return false;
+        };
+        let Some(key) = self.jira_key_of(todo) else {
+            return false;
+        };
+        match action {
+            "jira-edit" => self.set_jira_form(view, Some(format!("jira|{todo}"))),
+            "jira-move" => self.set_jira_form(view, Some(format!("jirm|{todo}"))),
+            "jira-comment" => self.set_jira_form(view, Some(format!("jirc|{todo}"))),
+            "jira-open" => {
+                if let Ok(v) = self.dcall("jira_issue", json!({"key": key})) {
+                    if let Some(u) = v["issue"]["url"].as_str() {
+                        self.open_url(u);
+                    }
+                }
+            }
+            "jira-save" => {
+                let issue = match self.dcall("jira_issue", json!({"key": key})) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        self.toast(&format!("Can't read {key}: {e}"));
+                        return true;
+                    }
+                };
+                let (changes, status) = jira_ui::changes_from(&issue, form);
+                if changes.is_empty() && status.is_none() {
+                    self.toast("Nothing changed");
+                    return true;
+                }
+                let mut said = Vec::new();
+                if !changes.is_empty() {
+                    let mut p = changes;
+                    p.insert("key".into(), json!(key));
+                    match self.dcall("jira_issue_edit", Value::Object(p)) {
+                        Ok(_) => said.push("the changes"),
+                        Err(e) => {
+                            self.toast(&format!("Not ready: {e}"));
+                            return true;
+                        }
+                    }
+                }
+                if let Some(to) = status {
+                    match self.dcall("jira_move", json!({"key": key, "to": to})) {
+                        Ok(_) => said.push("the move"),
+                        Err(e) => {
+                            self.toast(&format!("Not ready: {e}"));
+                            return true;
+                        }
+                    }
+                }
+                self.toast(&format!(
+                    "{} for {key} wait for your \u{21b5}: see Waiting to send",
+                    said.join(" and ")
+                ));
+                self.set_jira_form(None, None);
+            }
+            "jira-move-save" => {
+                let Some(to) = Self::form_value(form, "to").filter(|t| !t.is_empty()) else {
+                    self.toast("Choose a status");
+                    return true;
+                };
+                match self.dcall("jira_move", json!({"key": key, "to": to})) {
+                    Ok(_) => {
+                        self.toast(&format!(
+                            "Moving {key} to {to} waits for your \u{21b5}: see Waiting to send"
+                        ));
+                        self.set_jira_form(None, None);
+                    }
+                    Err(e) => self.toast(&format!("Not ready: {e}")),
+                }
+            }
+            "jira-comment-save" => {
+                let text = form["text"].as_str().unwrap_or("").to_string();
+                match self.dcall("jira_comment", json!({"key": key, "text": text})) {
+                    Ok(_) => {
+                        self.toast(&format!(
+                            "The comment on {key} waits for your \u{21b5}: see Waiting to send"
+                        ));
+                        self.set_jira_form(None, None);
+                    }
+                    Err(e) => self.toast(&format!("Not ready: {e}")),
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}

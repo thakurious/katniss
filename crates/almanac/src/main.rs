@@ -15,6 +15,7 @@ mod time;
 mod todo;
 mod trowel_connect;
 mod trowel_ext;
+mod trowel_jira;
 mod trowel_meetings;
 mod trowel_settings;
 mod trowel_todos;

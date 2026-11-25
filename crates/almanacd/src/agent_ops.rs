@@ -544,72 +544,128 @@ pub fn mail_thread(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(json!({"thread": rows}))
 }
 
-/// `jira_issues {query?, status?, project?, mine?, limit?}`: the issues Almanac read (those your JQL found, and ones
-/// your worklogs touched).
+const JIRA_COLS: &str = "j.key, j.summary, j.status, j.status_category, j.issue_type, j.project, j.in_queue, j.due, j.estimate_secs,
+    j.remaining_secs, j.spent_secs, j.story_points, j.labels, j.priority, j.sprint_name, j.sprint_state, j.sprint_start, j.sprint_end,
+    j.assignee, j.parent_key, j.parent_summary, j.url, j.todo_id,
+    (SELECT count(*) FROM pending_actions a WHERE a.state='pending' AND a.integration='jira' AND json_extract(a.payload,'$.key')=j.key),
+    j.reporter, j.components, j.fix_versions, j.description";
+
+fn jira_row(d: &Daemon, r: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<Value> {
+    let json_list = |i: usize| -> rusqlite::Result<Value> {
+        Ok(r.get::<_, Option<String>>(i)?
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(json!([])))
+    };
+    let mut v = json!({"key": r.get::<_, String>(0)?, "summary": r.get::<_, String>(1)?, "status": r.get::<_, Option<String>>(2)?,
+        "status_category": r.get::<_, Option<String>>(3)?, "type": r.get::<_, Option<String>>(4)?, "project": r.get::<_, Option<String>>(5)?,
+        "in_my_sprint": r.get::<_, i64>(6)? == 1, "due": r.get::<_, Option<String>>(7)?,
+        "original_estimate_minutes": r.get::<_, Option<i64>>(8)?.map(|s| s / 60), "remaining_estimate_minutes": r.get::<_, Option<i64>>(9)?.map(|s| s / 60),
+        "spent_minutes": r.get::<_, Option<i64>>(10)?.map(|s| s / 60), "story_points": r.get::<_, Option<f64>>(11)?, "labels": json_list(12)?,
+        "priority": r.get::<_, Option<String>>(13)?,
+        "sprint": r.get::<_, Option<String>>(14)?.map(|n| json!({"name": n, "state": r.get::<_, Option<String>>(15).ok().flatten(),
+            "start": r.get::<_, Option<i64>>(16).ok().flatten().map(|t| d.clock.day_key(t)), "end": r.get::<_, Option<i64>>(17).ok().flatten().map(|t| d.clock.day_key(t))})),
+        "assignee": r.get::<_, Option<String>>(18)?,
+        "parent": r.get::<_, Option<String>>(19)?.map(|k| json!({"key": k, "summary": r.get::<_, Option<String>>(20).ok().flatten()})),
+        "url": r.get::<_, Option<String>>(21)?, "todo": r.get::<_, Option<i64>>(22)?, "changes_waiting_to_send": r.get::<_, i64>(23)?});
+    if full {
+        v["reporter"] = json!(r.get::<_, Option<String>>(24)?);
+        v["components"] = json_list(25)?;
+        v["fix_versions"] = json_list(26)?;
+        v["description"] = json!(r.get::<_, Option<String>>(27)?);
+    }
+    Ok(v)
+}
+
+/// `jira_issues {query?, status?, project?, sprint?, label?, priority?, type?, mine?, limit?}`: the issues Almanac holds
+/// (those of yours in an active sprint, and ones that left it), with every field Jira has on them, sprint first.
 pub fn jira_issues(d: &Daemon, p: &Map<String, Value>) -> OpResult {
-    let mut sql = String::from(
-        "SELECT key, summary, status, status_category, issue_type, project, in_queue, due, estimate_secs, spent_secs, url, todo_id
-         FROM jira_issues WHERE 1=1",
-    );
+    let mut sql = format!("SELECT {JIRA_COLS} FROM jira_issues j WHERE 1=1");
     let mut args: Vec<Sql> = Vec::new();
     if let Some(q) = s(p, "query") {
         args.push(like(q).into());
         sql.push_str(&format!(
-            " AND (summary LIKE ?{0} ESCAPE '\\' OR key LIKE ?{0} ESCAPE '\\')",
+            " AND (j.summary LIKE ?{0} ESCAPE '\\' OR j.key LIKE ?{0} ESCAPE '\\' OR j.labels LIKE ?{0} ESCAPE '\\' OR j.status LIKE ?{0} ESCAPE '\\' OR j.sprint_name LIKE ?{0} ESCAPE '\\')",
             args.len()
         ));
     }
     if let Some(v) = s(p, "status") {
         args.push(v.to_string().into());
         sql.push_str(&format!(
-            " AND (status = ?{0} OR status_category = ?{0})",
+            " AND (j.status = ?{0} COLLATE NOCASE OR j.status_category = ?{0})",
             args.len()
         ));
     }
     if let Some(v) = s(p, "project") {
         args.push(v.to_uppercase().into());
-        sql.push_str(&format!(" AND project = ?{}", args.len()));
+        sql.push_str(&format!(" AND j.project = ?{}", args.len()));
     }
-    if p.get("mine").and_then(Value::as_bool) == Some(true) {
-        sql.push_str(" AND in_queue = 1");
+    if let Some(v) = s(p, "sprint") {
+        args.push(like(v).into());
+        sql.push_str(&format!(
+            " AND j.sprint_name LIKE ?{} ESCAPE '\\'",
+            args.len()
+        ));
     }
-    args.push(limit(p, 30, 100).into());
+    if let Some(v) = s(p, "label") {
+        args.push(like(&format!("\"{v}\"")).into());
+        sql.push_str(&format!(" AND j.labels LIKE ?{} ESCAPE '\\'", args.len()));
+    }
+    if let Some(v) = s(p, "priority") {
+        args.push(v.to_string().into());
+        sql.push_str(&format!(" AND j.priority = ?{} COLLATE NOCASE", args.len()));
+    }
+    if let Some(v) = s(p, "type") {
+        args.push(v.to_string().into());
+        sql.push_str(&format!(
+            " AND j.issue_type = ?{} COLLATE NOCASE",
+            args.len()
+        ));
+    }
+    // `mine` (or nothing said): what is in your active sprint now; `all` also lists issues that left it.
+    if p.get("mine").and_then(Value::as_bool) != Some(false)
+        && p.get("all").and_then(Value::as_bool) != Some(true)
+    {
+        sql.push_str(" AND j.in_queue = 1");
+    }
+    args.push(limit(p, 100, 200).into());
     sql.push_str(&format!(
-        " ORDER BY in_queue DESC, COALESCE(updated_ts,0) DESC LIMIT ?{}",
+        " ORDER BY j.in_queue DESC, COALESCE(j.sprint_start, 0) DESC, j.sprint_name,
+          CASE j.status_category WHEN 'indeterminate' THEN 0 WHEN 'new' THEN 1 ELSE 2 END, j.key LIMIT ?{}",
         args.len()
     ));
     let conn = d.db();
     let mut st = conn.prepare(&sql).map_err(internal)?;
     let rows: Vec<Value> = st
-        .query_map(params_from_iter(args.iter()), |r| {
-            Ok(json!({"key": r.get::<_, String>(0)?, "summary": r.get::<_, String>(1)?, "status": r.get::<_, Option<String>>(2)?,
-                "status_category": r.get::<_, Option<String>>(3)?, "type": r.get::<_, Option<String>>(4)?, "project": r.get::<_, Option<String>>(5)?,
-                "in_my_queue": r.get::<_, i64>(6)? == 1, "due": r.get::<_, Option<String>>(7)?,
-                "estimate_minutes": r.get::<_, Option<i64>>(8)?.map(|s| s / 60), "spent_minutes": r.get::<_, Option<i64>>(9)?.map(|s| s / 60),
-                "url": r.get::<_, Option<String>>(10)?, "todo": r.get::<_, Option<i64>>(11)?}))
-        })
+        .query_map(params_from_iter(args.iter()), |r| jira_row(d, r, false))
         .map_err(internal)?
         .filter_map(Result::ok)
         .collect();
-    Ok(json!({"issues": rows}))
+    let mut sprints: Vec<Value> = Vec::new();
+    for r in &rows {
+        if let Some(n) = r["sprint"]["name"].as_str() {
+            if !sprints.iter().any(|x| x["name"] == n) {
+                sprints.push(r["sprint"].clone());
+            }
+        }
+    }
+    Ok(json!({"issues": rows, "sprints": sprints}))
 }
 
-/// `jira_issue {key}`: one issue with its todo and the time logged against it (here and in Jira).
+/// `jira_issue {key}`: one issue with every field, the time logged on it here and in Jira, and what waits to be sent.
 pub fn jira_issue(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let key = s(p, "key")
         .ok_or_else(|| bad("\"key\" is required"))?
         .to_uppercase();
-    let found = jira_issues(
-        d,
-        &serde_json::from_value::<Map<String, Value>>(json!({"query": key, "limit": 5}))
-            .map_err(internal)?,
-    )?;
-    let issue = found["issues"]
-        .as_array()
-        .and_then(|a| a.iter().find(|i| i["key"] == key.as_str()))
-        .cloned()
-        .ok_or_else(|| (Code::NotFound, format!("Almanac holds no issue {key}")))?;
     let conn = d.db();
+    let issue = conn
+        .query_row(
+            &format!("SELECT {JIRA_COLS} FROM jira_issues j WHERE j.key=?1"),
+            [&key],
+            |r| jira_row(d, r, true),
+        )
+        .optional()
+        .map_err(internal)?
+        .ok_or_else(|| (Code::NotFound, format!("Almanac holds no issue {key}")))?;
     let mut st = conn
         .prepare(
             "SELECT e.day, e.seconds, COALESCE(e.note,''), e.source, e.external_id FROM time_entries e JOIN todos t ON t.id=e.todo_id
@@ -624,7 +680,21 @@ pub fn jira_issue(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .map_err(internal)?
         .filter_map(Result::ok)
         .collect();
-    Ok(json!({"issue": issue, "time": time}))
+    let mut st = conn
+        .prepare(
+            "SELECT id, kind, title, preview, created_by FROM pending_actions
+             WHERE state='pending' AND integration='jira' AND json_extract(payload,'$.key')=?1 ORDER BY id",
+        )
+        .map_err(internal)?;
+    let waiting: Vec<Value> = st
+        .query_map([&key], |r| {
+            Ok(json!({"action": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?,
+                      "preview": r.get::<_, String>(3)?, "made_by": r.get::<_, String>(4)?}))
+        })
+        .map_err(internal)?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(json!({"issue": issue, "time": time, "waiting_to_send": waiting}))
 }
 
 // ---- sessions, commits, PRs -----------------------------------------------------------------------------------

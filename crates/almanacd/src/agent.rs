@@ -52,11 +52,11 @@ pub fn class_of(op: &str) -> Option<Class> {
         | "prs_list"
         | "jira_issues"
         | "jira_issue"
+        | "jira_options"
         | "settings_list" => Class::Read,
         "todo_add" | "todo_update" | "todo_status" | "todo_snooze" | "time_start" | "time_stop"
-        | "time_add" | "time_update" | "time_delete" | "mail_compose" | "jira_comment" => {
-            Class::Write
-        }
+        | "time_add" | "time_update" | "time_delete" | "mail_compose" | "jira_comment"
+        | "jira_issue_edit" | "jira_move" => Class::Write,
         "meeting_start" | "meeting_stop" | "meeting_mark" | "meeting_resume" => Class::Record,
         _ => return None,
     })

@@ -328,6 +328,8 @@ pub struct Jira {
     pub enabled: bool,
     /// The issues that become todos. The default is the clear assignment to you.
     pub jql: String,
+    /// Only issues in an active sprint (`sprint in openSprints()` is added to the JQL).
+    pub active_sprint_only: bool,
     /// The `jira-mcp` credentials file (host, email, api_token, daily_worklog_limit_hours).
     pub credentials: String,
     pub sync_minutes: u32,
@@ -341,7 +343,8 @@ impl Default for Jira {
     fn default() -> Self {
         Self {
             enabled: false,
-            jql: "assignee = currentUser() AND statusCategory != Done".into(),
+            jql: "assignee = currentUser()".into(),
+            active_sprint_only: true,
             credentials: "~/.config/jira-mcp/credentials.json".into(),
             sync_minutes: 10,
             write_back: false,

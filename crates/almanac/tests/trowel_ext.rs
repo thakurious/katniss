@@ -1542,7 +1542,7 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
         "redacted on the way out"
     );
     assert_eq!(
-        m.tool("list_jira_issues", json!({"mine": true})).unwrap()["issues"][0]["key"],
+        m.tool("list_jira_issues", json!({})).unwrap()["issues"][0]["key"],
         "AD-9"
     );
 

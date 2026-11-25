@@ -84,6 +84,20 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                     },
                     _ => handle(&d, &req, &tx),
                 };
+                // Time logged or a status changed on a todo: Jira is looked at again at once (worklogs are proposed).
+                if reply["ok"] == json!(true)
+                    && matches!(
+                        req.op.as_str(),
+                        "time_add"
+                            | "time_stop"
+                            | "time_update"
+                            | "time_delete"
+                            | "todo_status"
+                            | "jira_issue_edit"
+                    )
+                {
+                    crate::connectors::sync_now("jira");
+                }
                 let said_hello = req.op == "hello" && reply["ok"] == json!(true);
                 greeted |= said_hello;
                 if said_hello
@@ -329,6 +343,9 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "pending_discard" => done(id, crate::connectors::pending_discard(d, p)),
         "mail_compose" => done(id, crate::connectors::mail_compose(d, p)),
         "mail_list" => done(id, crate::connectors::mail_list(d, p)),
+        "jira_issue_edit" => done(id, crate::connectors::jira_issue_edit(d, p)),
+        "jira_move" => done(id, crate::connectors::jira_move(d, p)),
+        "jira_options" => done(id, crate::connectors::jira_options(d, p)),
         "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),

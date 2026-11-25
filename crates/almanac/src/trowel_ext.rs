@@ -31,6 +31,9 @@ pub fn registration() -> Value {
             {"id": "todos", "name": "Todos", "subtitle": "Your task list: add, finish, snooze",
              "keywords": ["tasks", "task", "to do", "todo", "action items", "reminders", "almanac"],
              "opens_view": "todos", "icon": "clipboard"},
+            {"id": "jira", "name": "Jira sprint", "subtitle": "Your tasks in the active sprints: status, points, estimates; edit them here",
+             "keywords": ["jira", "sprint", "tickets", "tasks", "issues", "story points", "almanac"],
+             "opens_view": "jira", "icon": "clipboard"},
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
@@ -67,6 +70,11 @@ pub fn registration() -> Value {
                        {"id": "done", "label": "Done"}, {"id": "suggested", "label": "Suggested"},
                        {"id": "all", "label": "All"}],
              "empty": {"title": "Nothing to do", "subtitle": "Type + and a todo to add one. Follow-ups from your sessions appear under Suggested."}},
+            {"id": "jira", "title": "Jira sprint", "placeholder": "Filter by key, words, label, status or sprint",
+             "layout": "list-preview", "default_chip": "all",
+             "chips": [{"id": "all", "label": "All"}, {"id": "todo", "label": "To do"}, {"id": "doing", "label": "In progress"},
+                       {"id": "done", "label": "Done"}, {"id": "waiting", "label": "Waiting to send"}],
+             "empty": {"title": "No Jira tasks", "subtitle": "Turn Jira on in Almanac settings; tasks of yours in an active sprint appear here, grouped by sprint"}},
             {"id": "worklog", "title": "Work log", "placeholder": "Filter by todo or note",
              "layout": "list-preview", "default_chip": "today",
              "chips": [{"id": "today", "label": "Today"}, {"id": "yesterday", "label": "Yesterday"},
@@ -757,6 +765,7 @@ impl Ext {
             "worklog" => self.worklog_view_rows(&text, &chip),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
+            "jira" => self.jira_view_rows(&text, &chip),
             "meetings" => match review {
                 Some(id) => self.meeting_review_rows(&id),
                 None => self.meetings_view_rows(&text, &chip),
@@ -899,6 +908,12 @@ impl Ext {
             self.todo_form_preview(None)
         } else if let Some(text) = row_id.strip_prefix("add|") {
             self.add_preview(text)
+        } else if let Some(form) = row_id
+            .strip_prefix("t|")
+            .and_then(|id| id.parse::<i64>().ok())
+            .and_then(|id| self.jira_form_preview(id, body["view_session"].as_u64()))
+        {
+            form
         } else if let Some(id) = row_id.strip_prefix("t|") {
             let (editing, timeform) = body["view_session"]
                 .as_u64()
@@ -1864,7 +1879,9 @@ impl Ext {
         let sessions: Vec<(u64, u64)> = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.iter_mut()
-                .filter(|(_, v)| matches!(v.view.as_str(), "todos" | "meetings" | "worklog"))
+                .filter(|(_, v)| {
+                    matches!(v.view.as_str(), "todos" | "meetings" | "worklog" | "jira")
+                })
                 .map(|(n, v)| {
                     let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     v.gen = gen;
@@ -2241,6 +2258,9 @@ impl Ext {
     }
 
     fn todo_action(self: &Arc<Self>, row_id: &str, action: &str, view: Option<u64>, form: &Value) {
+        if action.starts_with("jira-") && self.jira_action(row_id, action, view, form) {
+            return;
+        }
         let fail = |me: &Self, e: anyhow::Error| me.toast(&format!("Can't do that: {e}"));
         // The New row and `+ text` rows create todos.
         if row_id == "new" || row_id.starts_with("add|") {
@@ -3000,6 +3020,7 @@ mod tests {
             vec![
                 "ask",
                 "todos",
+                "jira",
                 "memory",
                 "worklog",
                 "meetings",

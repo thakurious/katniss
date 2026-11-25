@@ -362,6 +362,28 @@ fn todo_json(conn: &Connection, d: &Daemon, t: &almanac_core::todos::Todo) -> Va
     if let Ok(w) = almanac_core::worklog::totals(conn, t.id, &day, now()) {
         v["time"] = json!({"total": w.total, "today": w.today, "running_since": w.running_since});
     }
+    // A Jira todo carries what Jira holds on its issue, so every view can show Jira's own status and sprint.
+    if let Some(key) = t.jira.as_deref() {
+        let row = conn
+            .query_row(
+                "SELECT status, status_category, sprint_name, story_points, estimate_secs, remaining_secs, spent_secs, priority, labels, due,
+                        (SELECT count(*) FROM pending_actions a WHERE a.state='pending' AND a.integration='jira' AND json_extract(a.payload,'$.key')=j.key)
+                 FROM jira_issues j WHERE key=?1",
+                [key],
+                |r| {
+                    Ok(json!({"key": key, "status": r.get::<_, Option<String>>(0)?, "status_category": r.get::<_, Option<String>>(1)?,
+                        "sprint": r.get::<_, Option<String>>(2)?, "story_points": r.get::<_, Option<f64>>(3)?,
+                        "estimate_secs": r.get::<_, Option<i64>>(4)?, "remaining_secs": r.get::<_, Option<i64>>(5)?,
+                        "spent_secs": r.get::<_, Option<i64>>(6)?, "priority": r.get::<_, Option<String>>(7)?,
+                        "labels": r.get::<_, Option<String>>(8)?.and_then(|l| serde_json::from_str::<Value>(&l).ok()).unwrap_or(json!([])),
+                        "due": r.get::<_, Option<String>>(9)?, "waiting_to_send": r.get::<_, i64>(10)?}))
+                },
+            )
+            .optional();
+        if let Ok(Some(j)) = row {
+            v["jira_issue"] = j;
+        }
+    }
     v
 }
 
