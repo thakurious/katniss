@@ -424,8 +424,10 @@ impl Ext {
             },
             a if a.starts_with("source:") => {
                 let n: u64 = a["source:".len()..].parse().unwrap_or(0);
-                let cite = last_answered.and_then(|(_, s)| {
-                    s.citations
+                // The sources shown last: the newest turn that has any.
+                let cite = turns.iter().rev().find_map(|q| {
+                    self.ask_state(q)
+                        .citations
                         .iter()
                         .find(|c| c["n"].as_u64() == Some(n))
                         .cloned()
@@ -630,8 +632,10 @@ impl Ext {
 
     // ---- Commands and their toasts
 
+    /// A toast that a later one with the same `id` replaces in place (progress → success). The contract calls the field
+    /// `id`, but an op's `id` is the request envelope's (each request has its own), so it travels as `toast_id`.
     fn toast_with(&self, id: &str, style: &str, text: &str, action: Option<Value>, ttl_ms: u64) {
-        let mut t = json!({"id": id, "style": style, "text": text, "ttl_ms": ttl_ms});
+        let mut t = json!({"toast_id": id, "style": style, "text": text, "ttl_ms": ttl_ms});
         if let Some(a) = action {
             t["action"] = a;
         }

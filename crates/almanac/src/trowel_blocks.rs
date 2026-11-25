@@ -587,6 +587,7 @@ pub fn plain(blocks: &[Value]) -> String {
     fn strip(h: &str) -> String {
         let mut o = String::new();
         let mut tag = false;
+        let h = h.replace("<cite>", "[").replace("</cite>", "]");
         for c in h.chars() {
             match c {
                 '<' => tag = true,
@@ -772,7 +773,7 @@ mod tests {
 
     #[test]
     fn plain_text_reads_back_what_the_blocks_say() {
-        let b = from_markdown("## Summary\n\n- a **b**\n\nText & more.");
-        assert_eq!(plain(&b), "## Summary\n\n- a b\n\nText & more.");
+        let b = from_markdown("## Summary\n\n- a **b**\n\nText & more [2].");
+        assert_eq!(plain(&b), "## Summary\n\n- a b\n\nText & more [2].");
     }
 }

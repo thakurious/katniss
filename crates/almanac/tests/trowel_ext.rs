@@ -2104,3 +2104,374 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
         8.0
     );
 }
+
+/// The first request `op` for `view_session` that `pred` accepts, waiting for it.
+fn first_for(
+    m: &MockTrowel,
+    op: &str,
+    session: u64,
+    what: &str,
+    pred: impl Fn(&Value) -> bool,
+) -> Value {
+    wait_for(what, 30, || {
+        m.received()
+            .into_iter()
+            .find(|v| v["op"] == op && v["view_session"] == session && pred(v))
+    })
+}
+
+/// The last request `op` for `view_session` that `pred` accepts, waiting for it.
+fn last_for(
+    m: &MockTrowel,
+    op: &str,
+    session: u64,
+    what: &str,
+    pred: impl Fn(&Value) -> bool,
+) -> Value {
+    wait_for(what, 30, || {
+        m.received()
+            .into_iter()
+            .rev()
+            .find(|v| v["op"] == op && v["view_session"] == session && pred(v))
+    })
+}
+
+/// A Trowel that speaks protocol v5 (`ext-ui-3`): the Ask conversation, a meeting and a Memory item are reading views
+/// pushed on top of their lists, the answer streams its thinking, sources and finish, follow-ups go on in the same
+/// view, an earlier answer opens without asking anything, the transcript filters, Memory has Daybooks and Meetings,
+/// and the commands' toasts carry buttons that open what they made. `wl-copy` and `xdg-open` are fakes.
+#[test]
+fn with_protocol_v5_answers_meetings_and_memory_are_reading_views() {
+    let root = Root::new("e2e-v5");
+    seed(&root);
+    {
+        let c = almanac_core::db::open(&root.db()).unwrap();
+        c.execute(
+            "INSERT INTO meetings(id, title, started_at, ended_at, state, notes) VALUES('mt1','Weekly sync',?1,?2,'done',?3)",
+            rusqlite::params![now() - 3600, now() - 3000, json!({"summary": ["We agreed on the plan."],
+                "action_items": [{"text": "Send the mapping", "due": null}]}).to_string()],
+        )
+        .unwrap();
+        for (n, who, text) in [
+            (0, "Me", "Hello everyone"),
+            (1, "Jazer", "The mandate flow works"),
+        ] {
+            c.execute(
+                "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('mt1','mic',?1,?2,?3,?4)",
+                rusqlite::params![n * 192_000, n * 192_000 + 900, who, text],
+            )
+            .unwrap();
+        }
+        c.execute(
+            "INSERT INTO days(day, state, closed_at, standup) VALUES('2026-11-20','closed',?1,'Shipped the retry flow')",
+            [now() - 100_000],
+        )
+        .unwrap();
+    }
+    install_bin(
+        &root,
+        "wl-copy",
+        "#!/bin/bash\ncat >> \"$(dirname \"$0\")/../copied\"\n",
+    );
+    install_bin(
+        &root,
+        "xdg-open",
+        "#!/bin/bash\necho \"$1\" >> \"$(dirname \"$0\")/../opened\"\n",
+    );
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3"]);
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    wait_for("the index", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+            .ok()?
+            > 0)
+        .then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+
+    // 1. The reading views are registered, and each command has its own icon.
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    for id in ["answer", "meeting", "item"] {
+        let v = reg["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .expect(id);
+        assert_eq!(v["layout"], "detail", "{v}");
+    }
+    let icon = |id: &str| {
+        reg["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()["icon"]
+            .clone()
+    };
+    assert_eq!(
+        (icon("todos"), icon("jira")),
+        (json!("circle-check"), json!("ticket"))
+    );
+    // The Island's Inbox badge opens the Inbox.
+    let badge = trowel
+        .wait_for(Duration::from_secs(10), |v| {
+            v["op"] == "island_post" && v["activity"]["id"] == "almanac-inbox"
+        })
+        .expect("the badge");
+    assert_eq!(badge["activity"]["icon"], "inbox");
+    assert_eq!(badge["activity"]["actions"][0]["opens"]["view_id"], "inbox");
+
+    // 2. The Ask row pushes the answer view; Trowel opens it with the question.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 7, "view_id": "ask", "params": {}}),
+    );
+    let q = "when did I build the mandate retry flow";
+    trowel
+        .push_event(json!({"event": "ext_view_query", "view_session": 7, "text": q, "filter": ""}));
+    let rows = last_for(&trowel, "ext_view_rows", 7, "the Ask row", |v| {
+        v["rows"][0]["id"]
+            .as_str()
+            .is_some_and(|i| i.starts_with("ask|"))
+    });
+    assert_eq!(
+        rows["rows"][0]["actions"][0]["push"],
+        json!({"view_id": "answer", "params": {"question": q}})
+    );
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 40, "view_id": "answer", "params": {"question": q}}),
+    );
+    let first = first_for(&trowel, "ext_view_detail", 40, "the answer view", |_| true);
+    let stream = first["preview"]["stream_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a stream: {first}"))
+        .to_string();
+    assert_eq!(first["preview"]["question"], q);
+    let on_stream = |pred: &dyn Fn(&Value) -> bool| {
+        wait_for("a stream part", 30, || {
+            trowel
+                .received()
+                .into_iter()
+                .find(|v| v["op"] == "ext_text" && v["stream_id"] == stream.as_str() && pred(v))
+        })
+    };
+    assert_eq!(
+        on_stream(&|v| v["status"].is_string())["status"],
+        "Searching your history…"
+    );
+    let finish = on_stream(&|v| v["finish"].is_object());
+    assert!(finish["finish"]["elapsed_ms"].is_u64(), "{finish}");
+    assert_eq!(finish["done"], true);
+    assert_eq!(finish["sources"][0]["n"], 1);
+    assert_eq!(finish["sources"][0]["title"], "Mandate retry flow");
+    assert_eq!(
+        finish["replace"],
+        "You built the mandate retry flow [1] and more."
+    );
+    let done = last_for(&trowel, "ext_view_detail", 40, "the finished answer", |v| {
+        v["preview"]["type"] == "markdown"
+    });
+    let blocks = done["preview"]["blocks"].as_array().unwrap();
+    assert_eq!(blocks[0], json!({"type": "turn", "question": q}));
+    assert!(
+        blocks[1]["html"]
+            .as_str()
+            .unwrap()
+            .contains("<cite>1</cite>"),
+        "{done}"
+    );
+    assert_eq!(blocks.last().unwrap()["type"], "sources");
+    assert!(
+        done["status"].as_str().unwrap().starts_with("Answered in "),
+        "{done}"
+    );
+    assert!(
+        done["status"].as_str().unwrap().contains("1 source"),
+        "{done}"
+    );
+
+    // 3. ↵ with text in the field is a follow-up in the same conversation.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "follow-up", "view_session": 40,
+                             "query": "and what else"}),
+    );
+    let follow = first_for(&trowel, "ext_view_detail", 40, "the follow-up", |v| {
+        v["clear_query"] == true
+    });
+    assert_eq!(follow["preview"]["question"], "and what else");
+    assert_eq!(follow["preview"]["blocks_before"][0]["type"], "turn");
+    let both = last_for(&trowel, "ext_view_detail", 40, "both turns", |v| {
+        v["preview"]["type"] == "markdown"
+            && v["preview"]["blocks"]
+                .as_array()
+                .is_some_and(|b| b.iter().filter(|x| x["type"] == "turn").count() == 2)
+    });
+    assert!(both["status"].as_str().unwrap().starts_with("Answered"));
+    // Ctrl+1 opens source 1: its note in Obsidian, its page, or its own reading view.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "source:1", "view_session": 40}),
+    );
+    wait_for("source 1 to open", 10, || {
+        let opened = std::fs::read_to_string(root.0.join("opened")).unwrap_or_default();
+        let pushed = trowel
+            .received()
+            .into_iter()
+            .any(|v| v["op"] == "ext_push" && v["view_id"] == "item");
+        (!opened.is_empty() || pushed).then_some(())
+    });
+
+    // 4. An earlier answer opens with its stored sources, and nothing is asked.
+    let asks = |root: &Root| -> i64 {
+        rusqlite::Connection::open(root.db())
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM llm_usage WHERE purpose='ask'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let before = asks(&root);
+    let id: i64 = rusqlite::Connection::open(root.db())
+        .unwrap()
+        .query_row(
+            "SELECT id FROM asks WHERE question=?1 ORDER BY id LIMIT 1",
+            [q],
+            |r| r.get(0),
+        )
+        .unwrap();
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 41, "view_id": "answer", "params": {"history": id}}));
+    let stored = last_for(&trowel, "ext_view_detail", 41, "the stored answer", |_| {
+        true
+    });
+    assert_eq!(stored["preview"]["type"], "markdown");
+    assert_eq!(stored["preview"]["blocks"][0]["question"], q);
+    assert!(stored.to_string().contains("\"sources\""), "{stored}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        asks(&root),
+        before,
+        "opening an earlier answer asks nothing"
+    );
+
+    // 5. Meetings: ↵ reads a finished meeting; its view filters the transcript.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 50, "view_id": "meetings", "params": {}}),
+    );
+    let list = last_for(&trowel, "ext_view_rows", 50, "the meetings", |v| {
+        v["rows"].as_array().is_some_and(|r| !r.is_empty())
+    });
+    assert_eq!(
+        list["rows"][0]["actions"][0]["push"],
+        json!({"view_id": "meeting", "params": {"id": "mt1"}})
+    );
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 51, "view_id": "meeting", "params": {"id": "mt1"}}));
+    let m = last_for(&trowel, "ext_view_detail", 51, "the meeting view", |_| true);
+    let mb = m["preview"]["blocks"].as_array().unwrap();
+    assert!(
+        mb.iter()
+            .any(|b| b["type"] == "list" && b["items"][0]["checked"] == false),
+        "{m}"
+    );
+    let t = mb
+        .iter()
+        .find(|b| b["type"] == "transcript")
+        .expect("a transcript");
+    assert_eq!(t["segments"][1]["speaker"], "Jazer");
+    assert_eq!(t["segments"][1]["t"], "03:12");
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 51, "text": "mandate", "filter": ""}),
+    );
+    let f = last_for(
+        &trowel,
+        "ext_view_detail",
+        51,
+        "the filtered transcript",
+        |v| v["status"].as_str().is_some_and(|s| s.contains("match")),
+    );
+    assert_eq!(f["status"], "1 of 2 lines match");
+    let seg = f["preview"]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "transcript")
+        .unwrap()["segments"]
+        .clone();
+    assert_eq!(
+        (seg[0]["hit"].clone(), seg[1]["hit"].clone()),
+        (Value::Null, json!(true))
+    );
+
+    // 6. Memory: Daybooks and meetings with counts; a Daybook reads in full.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 60, "view_id": "memory", "params": {}}),
+    );
+    let mem = last_for(&trowel, "ext_view_rows", 60, "memory", |_| true);
+    let ids: Vec<&str> = mem["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert!(
+        ids.contains(&"m|day|2026-11-20") && ids.contains(&"m|meeting|mt1"),
+        "{ids:?}"
+    );
+    assert_eq!(mem["counts"]["day"], 1);
+    assert_eq!(mem["counts"]["meeting"], 1);
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 61, "view_id": "item",
+                             "params": {"kind": "day", "id": "2026-11-20"}}),
+    );
+    let day = last_for(&trowel, "ext_view_detail", 61, "the Daybook", |_| true);
+    assert!(
+        day["preview"]["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("Daybook · "),
+        "{day}"
+    );
+    assert!(day.to_string().contains("Shipped the retry flow"), "{day}");
+
+    // 7. Copy standup: a success toast whose Show opens the standup; Close the day: a progress toast.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "cmd:copy-standup", "action_id": "copy-standup"}),
+    );
+    let t = toast_with(&trowel, "Standup copied");
+    assert_eq!(t["style"], "success");
+    assert_eq!(
+        t["action"],
+        json!({"id": "show-standup:2026-11-20", "label": "Show"})
+    );
+    wait_for("the copy", 10, || {
+        std::fs::read_to_string(root.0.join("copied"))
+            .ok()
+            .filter(|c| c.contains("Shipped"))
+            .map(|_| ())
+    });
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "toast", "action_id": "show-standup:2026-11-20"}),
+    );
+    let push = trowel
+        .wait_for(Duration::from_secs(10), |v| {
+            v["op"] == "ext_push" && v["params"]["kind"] == "standup"
+        })
+        .expect("the standup pushed");
+    assert_eq!(push["view_id"], "item");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "cmd:close-day", "action_id": "close-day"}),
+    );
+    let t = toast_with(&trowel, "Writing today's Daybook");
+    assert_eq!(
+        (t["toast_id"].clone(), t["style"].clone()),
+        (json!("close-day"), json!("progress"))
+    );
+}
