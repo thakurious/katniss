@@ -170,6 +170,13 @@ p14 = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:tod
 p14b = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200},
         {"do": "down", "wait": 250}, {"do": "down", "wait": 250}, {"do": "down", "wait": 700},
         {"do": "actions", "wait": 400}, {"do": "logui", "what": "p14-actions"}, {"do": "shot", "name": "p14-actions"}]
+# An action that opens a form (Edit, from Ctrl+K or its key) must leave the form on screen: the search view's own preview pane
+# must not also ask the extension and overwrite it with a plain preview.
+p14c = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200},
+        {"do": "down", "wait": 250}, {"do": "down", "wait": 700}, {"do": "logui", "what": "p14c-before"},
+        {"do": "call", "target": "ext", "fn": "runAction", "args": ["edit"], "wait": 1200}, {"do": "logui", "what": "p14c-after"}]
+out += subprocess.run([str(here / "run.sh"), json.dumps(p14c), str(here / "out-p14c")], capture_output=True, text=True,
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14b), str(here / "out-p14b")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14), str(here / "out-p14")], capture_output=True, text=True,
@@ -299,6 +306,7 @@ checks = [
     ("p14: a properties block comes with the preview", lambda s: s["p14-row"]["preview"] == "markdown" and s["p14-row"]["previewTitle"] == "Review PR 1479 blockers" and "Jira=AD-1479" in s["p14-row"]["properties"]),
     ("p14: Ctrl+K shows the number keys", lambda s: "snooze-tomorrow:ctrl 1" in s["p14-actions"]["actions"] and "snooze-week:ctrl 2" in s["p14-actions"]["actions"]),
     ("p14: Done raises a toast with Undo on Ctrl+Z", lambda s: s["p14-toast"]["toast"] == "Marked done" and s["p14-toast"]["toastAction"] == "undo" and s["p14-toast"]["toastKeys"] == "ctrl+z"),
+    ("p14: Edit from the actions leaves the form showing (one preview pane asks, not two)", lambda s: s["p14c-before"]["preview"] == "markdown" and s["p14c-after"]["preview"] == "form"),
     ("p14: the New row shows the form, and ↵ steps into it", lambda s: s["p14-form"]["preview"] == "form" and s["p14-form"]["formFocus"] is False and s["p14-form"]["footer"][0] == "↵ Fill in the form" and s["p14-form-in"]["formFocus"] is True and s["p14-form-in"]["footer"][0] == "↵ Save"),
     ("p14: the date field opens a calendar on the day the words mean", lambda s: s["p14-picker"]["picker"] == "due" and s["p14-picker"]["pickerDay"] == (__import__("datetime").date.today() + __import__("datetime").timedelta(days=(4 - __import__("datetime").date.today().weekday()) % 7 or 7)).isoformat()),
     ("the extension's view opens with its rows grouped", lambda s: s["x-view"]["view"] == "ext" and s["x-view"]["crumb"] == "Todos" and s["x-view"]["rows"] == ["xh:Open", "x:demo:t1", "x:demo:t2", "xh:Done", "x:demo:t3"] and s["x-view"]["status"] == "2 open" and s["x-view"]["selection"] == "x:demo:t1"),

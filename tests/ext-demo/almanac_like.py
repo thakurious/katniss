@@ -72,7 +72,11 @@ def push(session):
           "counts": {"open": 7, "waiting": 1, "done": 12, "suggested": 84}})
 
 
-def preview(rid, row_id):
+def preview(rid, row_id, view_session=None):
+    # Like Almanac: a row being edited shows its form only to the request of the view that is editing it (it carries the
+    # view's session); a request without one (a search result's pane) gets the plain preview.
+    if view_session and sessions.get("edit") and row_id.startswith("t|"):
+        row_id = "edit"
     if row_id == "mr|m1":
         p = {"type": "form", "fields": [
             {"id": "attendees", "label": "Who was there", "kind": "tags", "value": ["Mara Jensen"], "options": PEOPLE},
@@ -120,7 +124,7 @@ for line in rfile:
     elif ev == "ext_view_query":
         push(msg["view_session"])
     elif ev == "ext_preview_request":
-        preview(msg["request_id"], msg["row_id"])
+        preview(msg["request_id"], msg["row_id"], msg.get("view_session"))
     elif ev == "ext_action":
         if msg["action_id"] == "done":
             send({"op": "ext_toast", "text": "Marked done", "action": {"id": "undo", "label": "Undo", "keys": "ctrl+z"}})
