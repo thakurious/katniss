@@ -1511,6 +1511,19 @@ Each integration is optional and off until set up. Nothing is read by default; o
 - **Acceptance:** change primary and backup in Trowel, and the next job goes to the new primary (shown in `llm_usage.provider`);
   a bad value is refused; with the primary failing, the backup answers; with both failing, jobs wait and the Inbox says why.
 
+**Built 2026-11-25 (branch `a12-settings`), what differs from the text above:** (1) `llm.primary` (`claude-code` | `opencode`) and `llm.backup`
+(`opencode` | `claude-code` | `none`) are new keys; the opencode agent's provider and model are the existing `llm.fallback.opencode_provider` /
+`llm.fallback.model` (no key was renamed, so `config.toml` stays valid; `fallback.enabled = false` also makes opencode unusable). Defaults are
+Claude primary and opencode backup (D24 amendment 2). (2) A failing primary now hands the call to the backup; before, only a rate limit or high
+usage did. The Claude usage guard applies whenever Claude is the one asked, as primary or as backup. (3) opencode is called directly when its
+provider has `baseURL` and `apiKey` (as before), otherwise through `opencode run --standalone --format json` with a private `OPENCODE_DB` in
+`llm-runs/` (API-NOTES §4); never through opencode's background service. `llm_usage.provider` is `claude`, `litellm` (opencode through its
+endpoint, the old name kept so history lines up) or `opencode` (through `opencode run`). (4) Settings keys are an allow-list in
+`almanac-core/src/settings.rs`; the daemon applies the `[llm]` section live (`Daemon::llm()`), the others are marked "after a restart". Setting
+the primary to the backup's agent swaps the two in Trowel. (5) The Settings view has the chips Agents, Meetings and time, Usage; *Integrations*
+joins with A12.2. (6) The Test button is `agent_test`, one real call to that agent only, recorded as `settings-test`; `almanac settings
+list|set|reset|test` does the same from the shell; `almanac doctor` has an `agents` line.
+
 ### A12.2 Jira (first; the credentials exist)
 - **Client:** Jira Cloud REST v3 over HTTPS, using `~/.config/jira-mcp/credentials.json` (host, email, API token, read at call time and
   not copied). `daily_worklog_limit_hours` is honoured for write-back. No MCP, no agent.
