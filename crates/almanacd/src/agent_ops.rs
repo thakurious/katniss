@@ -22,11 +22,17 @@ fn bad(m: impl Into<String>) -> (Code, String) {
 }
 
 fn s<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
-    p.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
+    p.get(k)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
 }
 
 fn limit(p: &Map<String, Value>, default: i64, max: i64) -> i64 {
-    p.get("limit").and_then(Value::as_i64).unwrap_or(default).clamp(1, max)
+    p.get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(default)
+        .clamp(1, max)
 }
 
 /// `YYYY-MM-DD`, `today`, `yesterday` or a phrase like `fri`, `-3d`.
@@ -38,26 +44,46 @@ fn day_of(d: &Daemon, word: &str) -> Result<NaiveDate, (Code, String)> {
         w => NaiveDate::parse_from_str(w, "%Y-%m-%d")
             .ok()
             .or_else(|| almanac_core::dates::parse_phrase(w, today))
-            .ok_or_else(|| bad(format!("{w:?} isn't a day (use YYYY-MM-DD, today or yesterday)"))),
+            .ok_or_else(|| {
+                bad(format!(
+                    "{w:?} isn't a day (use YYYY-MM-DD, today or yesterday)"
+                ))
+            }),
     }
 }
 
 /// `[since, until]` as Unix seconds from two day words (both ends inclusive of the whole day).
-pub(crate) fn range(d: &Daemon, p: &Map<String, Value>) -> Result<(Option<i64>, Option<i64>), (Code, String)> {
-    let since = s(p, "since").map(|w| day_of(d, w).map(|x| d.clock.bounds(x).0)).transpose()?;
-    let until = s(p, "until").map(|w| day_of(d, w).map(|x| d.clock.bounds(x).1)).transpose()?;
+pub(crate) fn range(
+    d: &Daemon,
+    p: &Map<String, Value>,
+) -> Result<(Option<i64>, Option<i64>), (Code, String)> {
+    let since = s(p, "since")
+        .map(|w| day_of(d, w).map(|x| d.clock.bounds(x).0))
+        .transpose()?;
+    let until = s(p, "until")
+        .map(|w| day_of(d, w).map(|x| d.clock.bounds(x).1))
+        .transpose()?;
     Ok((since, until))
 }
 
 fn like(text: &str) -> String {
-    format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+    format!(
+        "%{}%",
+        text.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
 }
 
 fn project_id(conn: &Connection, sel: &str) -> Result<i64, (Code, String)> {
     match store::find_project(conn, sel).map_err(internal)? {
         Ok(id) => Ok(id),
-        Err(store::FindError::NotFound) => Err((Code::NotFound, format!("no project matches {sel:?}"))),
-        Err(store::FindError::Ambiguous(keys)) => Err(bad(format!("{sel:?} is ambiguous: {}", keys.join(", ")))),
+        Err(store::FindError::NotFound) => {
+            Err((Code::NotFound, format!("no project matches {sel:?}")))
+        }
+        Err(store::FindError::Ambiguous(keys)) => {
+            Err(bad(format!("{sel:?} is ambiguous: {}", keys.join(", "))))
+        }
     }
 }
 
@@ -117,7 +143,11 @@ pub fn day_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let key = day.format("%Y-%m-%d").to_string();
     let conn = d.db();
     let row: Option<(Option<String>, Option<String>)> = conn
-        .query_row("SELECT state, standup FROM days WHERE day=?1", [&key], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT state, standup FROM days WHERE day=?1",
+            [&key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()
         .map_err(internal)?;
     let markdown = note_path_in(&conn, &format!("day:{key}")).and_then(|rel| {
@@ -149,15 +179,19 @@ pub fn day_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         )
         .map_err(internal)?;
     let commits: Vec<Value> = cst
-        .query_map([start, end], |r| Ok(json!({"project": r.get::<_, String>(0)?, "commits": r.get::<_, i64>(1)?})))
+        .query_map([start, end], |r| {
+            Ok(json!({"project": r.get::<_, String>(0)?, "commits": r.get::<_, i64>(1)?}))
+        })
         .map_err(internal)?
         .filter_map(Result::ok)
         .collect();
     if row.is_none() && markdown.is_none() && sessions.is_empty() && commits.is_empty() {
         return Err((Code::NotFound, format!("nothing is recorded for {key}")));
     }
-    Ok(json!({"day": key, "state": row.as_ref().and_then(|r| r.0.clone()), "standup": row.and_then(|r| r.1),
-              "daybook": markdown, "sessions": sessions, "commits": commits}))
+    Ok(
+        json!({"day": key, "state": row.as_ref().and_then(|r| r.0.clone()), "standup": row.and_then(|r| r.1),
+              "daybook": markdown, "sessions": sessions, "commits": commits}),
+    )
 }
 
 /// `project_context {cwd}`: where a working directory stands: its project, the active features, recent sessions and
@@ -167,15 +201,19 @@ pub fn project_context(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let repo = almanac_core::project::resolve_repo(std::path::Path::new(cwd));
     let conn = d.db();
     let pid: Option<(i64, String, String, bool)> = repo.as_ref().and_then(|r| {
-        conn.query_row("SELECT id, key, name, excluded FROM projects WHERE key=?1", [&r.key], |x| {
-            Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get::<_, i64>(3)? != 0))
-        })
+        conn.query_row(
+            "SELECT id, key, name, excluded FROM projects WHERE key=?1",
+            [&r.key],
+            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get::<_, i64>(3)? != 0)),
+        )
         .optional()
         .ok()
         .flatten()
     });
     let Some((id, key, name, excluded)) = pid else {
-        return Ok(json!({"project": null, "note": if repo.is_some() { "Almanac has no history for this repository yet" } else { "this directory isn't inside a git repository" }}));
+        return Ok(
+            json!({"project": null, "note": if repo.is_some() { "Almanac has no history for this repository yet" } else { "this directory isn't inside a git repository" }}),
+        );
     };
     if excluded {
         return Ok(json!({"project": null, "note": "this project is excluded from Almanac"}));
@@ -216,10 +254,18 @@ pub fn project_context(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             .map_err(internal)?;
         let mut q = st.query([id]).map_err(internal)?;
         while let Some(r) = q.next().map_err(internal)? {
-            let (ts, title, dec): (Option<i64>, Option<String>, Option<String>) =
-                (r.get(0).map_err(internal)?, r.get(1).map_err(internal)?, r.get(2).map_err(internal)?);
-            for t in dec.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).unwrap_or_default() {
-                decisions.push(json!({"day": ts.map(|t| d.clock.day_key(t)), "session": title, "decision": t}));
+            let (ts, title, dec): (Option<i64>, Option<String>, Option<String>) = (
+                r.get(0).map_err(internal)?,
+                r.get(1).map_err(internal)?,
+                r.get(2).map_err(internal)?,
+            );
+            for t in dec
+                .and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok())
+                .unwrap_or_default()
+            {
+                decisions.push(
+                    json!({"day": ts.map(|t| d.clock.day_key(t)), "session": title, "decision": t}),
+                );
             }
         }
         decisions.truncate(15);
@@ -236,16 +282,24 @@ pub fn project_context(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         v
     };
     let commits = rows("SELECT sha, subject, ts FROM commits WHERE project_id=?1 AND superseded_by IS NULL ORDER BY ts DESC LIMIT 8")?;
-    Ok(json!({"project": {"id": id, "key": key, "name": name}, "active_features": features, "recent_sessions": sessions,
-              "recent_decisions": decisions, "open_todos": todos, "recent_commits": commits}))
+    Ok(
+        json!({"project": {"id": id, "key": key, "name": name}, "active_features": features, "recent_sessions": sessions,
+              "recent_decisions": decisions, "open_todos": todos, "recent_commits": commits}),
+    )
 }
 
 /// `activity {since?, until?}`: per project, the minutes in the foreground (not idle) and the sessions and commits of
 /// the days from `since` to `until` (default today). Window titles are never stored or shown: only the project and the app.
 pub fn activity(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let today = d.clock.day_of(now());
-    let from = s(p, "since").map(|w| day_of(d, w)).transpose()?.unwrap_or(today);
-    let to = s(p, "until").map(|w| day_of(d, w)).transpose()?.unwrap_or(from);
+    let from = s(p, "since")
+        .map(|w| day_of(d, w))
+        .transpose()?
+        .unwrap_or(today);
+    let to = s(p, "until")
+        .map(|w| day_of(d, w))
+        .transpose()?
+        .unwrap_or(from);
     let (from, to) = (from.min(to), from.max(to));
     let (start, end) = (d.clock.bounds(from).0, d.clock.bounds(to).1);
     let conn = d.db();
@@ -260,14 +314,18 @@ pub fn activity(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         )
         .map_err(internal)?;
     let mut rows: Vec<(String, i64, i64, i64)> = st
-        .query_map([start, end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .query_map([start, end], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
         .map_err(internal)?
         .filter_map(Result::ok)
         .filter(|r| r.1 > 0 || r.2 > 0 || r.3 > 0)
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1));
-    Ok(json!({"from": from.format("%Y-%m-%d").to_string(), "to": to.format("%Y-%m-%d").to_string(),
-        "projects": rows.iter().map(|(n, secs, s, c)| json!({"project": n, "minutes": secs / 60, "sessions": s, "commits": c})).collect::<Vec<_>>()}))
+    Ok(
+        json!({"from": from.format("%Y-%m-%d").to_string(), "to": to.format("%Y-%m-%d").to_string(),
+        "projects": rows.iter().map(|(n, secs, s, c)| json!({"project": n, "minutes": secs / 60, "sessions": s, "commits": c})).collect::<Vec<_>>()}),
+    )
 }
 
 // ---- Slack, Gmail, Jira stores --------------------------------------------------------------------------------
@@ -299,8 +357,10 @@ pub fn slack_followed(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
         .filter_map(Result::ok)
         .collect();
     let picks = almanac_core::integrations::selected(&conn, "slack").map_err(internal)?;
-    Ok(json!({"followed": picks.iter().map(|x| json!({"kind": x.kind, "ref": x.reference, "label": x.label})).collect::<Vec<_>>(),
-              "conversations": rows}))
+    Ok(
+        json!({"followed": picks.iter().map(|x| json!({"kind": x.kind, "ref": x.reference, "label": x.label})).collect::<Vec<_>>(),
+              "conversations": rows}),
+    )
 }
 
 /// `slack_search {query?, conversation?, person?, mine?, mentions_me?, since?, until?, limit?}`: messages Almanac stored
@@ -323,8 +383,13 @@ pub fn slack_search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         sql.push_str(&format!(" AND text LIKE {n} ESCAPE '\\'"));
     }
     if let Some(c) = s(p, "conversation") {
-        let (id, name) = (bind(&mut args, c.to_string()), bind(&mut args, like(c.trim_start_matches('#'))));
-        sql.push_str(&format!(" AND (channel_id = {id} OR channel_name LIKE {name} ESCAPE '\\')"));
+        let (id, name) = (
+            bind(&mut args, c.to_string()),
+            bind(&mut args, like(c.trim_start_matches('#'))),
+        );
+        sql.push_str(&format!(
+            " AND (channel_id = {id} OR channel_name LIKE {name} ESCAPE '\\')"
+        ));
     }
     if let Some(who) = s(p, "person") {
         let n = bind(&mut args, like(who));
@@ -345,7 +410,10 @@ pub fn slack_search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         sql.push_str(&format!(" AND ts_s < {n}"));
     }
     args.push(limit(p, 30, 100).into());
-    sql.push_str(&format!(" ORDER BY ts_s DESC, ts DESC LIMIT ?{}", args.len()));
+    sql.push_str(&format!(
+        " ORDER BY ts_s DESC, ts DESC LIMIT ?{}",
+        args.len()
+    ));
     let conn = d.db();
     let mut st = conn.prepare(&sql).map_err(internal)?;
     let rows: Vec<Value> = st
@@ -382,7 +450,10 @@ pub fn slack_thread(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .filter_map(Result::ok)
         .collect();
     if rows.is_empty() {
-        return Err((Code::NotFound, "no such thread among the stored messages".into()));
+        return Err((
+            Code::NotFound,
+            "no such thread among the stored messages".into(),
+        ));
     }
     Ok(json!({"thread": rows}))
 }
@@ -419,7 +490,9 @@ pub fn mail_search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     if let Some(f) = s(p, "from") {
         args.push(like(f).into());
         let n = args.len();
-        sql.push_str(&format!(" AND (from_addr LIKE ?{n} ESCAPE '\\' OR from_name LIKE ?{n} ESCAPE '\\')"));
+        sql.push_str(&format!(
+            " AND (from_addr LIKE ?{n} ESCAPE '\\' OR from_name LIKE ?{n} ESCAPE '\\')"
+        ));
     }
     if let Some(v) = s(p, "verdict") {
         args.push(v.to_string().into());
@@ -456,7 +529,9 @@ pub fn mail_thread(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let t = s(p, "thread").ok_or_else(|| bad("\"thread\" is required"))?;
     let conn = d.db();
     let mut st = conn
-        .prepare(&format!("SELECT {MAIL_COLS} FROM gmail_messages WHERE thread_id=?1 ORDER BY ts LIMIT 50"))
+        .prepare(&format!(
+            "SELECT {MAIL_COLS} FROM gmail_messages WHERE thread_id=?1 ORDER BY ts LIMIT 50"
+        ))
         .map_err(internal)?;
     let rows: Vec<Value> = st
         .query_map([t], |r| mail_json(d, r, true))
@@ -479,11 +554,17 @@ pub fn jira_issues(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let mut args: Vec<Sql> = Vec::new();
     if let Some(q) = s(p, "query") {
         args.push(like(q).into());
-        sql.push_str(&format!(" AND (summary LIKE ?{0} ESCAPE '\\' OR key LIKE ?{0} ESCAPE '\\')", args.len()));
+        sql.push_str(&format!(
+            " AND (summary LIKE ?{0} ESCAPE '\\' OR key LIKE ?{0} ESCAPE '\\')",
+            args.len()
+        ));
     }
     if let Some(v) = s(p, "status") {
         args.push(v.to_string().into());
-        sql.push_str(&format!(" AND (status = ?{0} OR status_category = ?{0})", args.len()));
+        sql.push_str(&format!(
+            " AND (status = ?{0} OR status_category = ?{0})",
+            args.len()
+        ));
     }
     if let Some(v) = s(p, "project") {
         args.push(v.to_uppercase().into());
@@ -493,7 +574,10 @@ pub fn jira_issues(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         sql.push_str(" AND in_queue = 1");
     }
     args.push(limit(p, 30, 100).into());
-    sql.push_str(&format!(" ORDER BY in_queue DESC, COALESCE(updated_ts,0) DESC LIMIT ?{}", args.len()));
+    sql.push_str(&format!(
+        " ORDER BY in_queue DESC, COALESCE(updated_ts,0) DESC LIMIT ?{}",
+        args.len()
+    ));
     let conn = d.db();
     let mut st = conn.prepare(&sql).map_err(internal)?;
     let rows: Vec<Value> = st
@@ -512,8 +596,14 @@ pub fn jira_issues(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 
 /// `jira_issue {key}`: one issue with its todo and the time logged against it (here and in Jira).
 pub fn jira_issue(d: &Daemon, p: &Map<String, Value>) -> OpResult {
-    let key = s(p, "key").ok_or_else(|| bad("\"key\" is required"))?.to_uppercase();
-    let found = jira_issues(d, &serde_json::from_value::<Map<String, Value>>(json!({"query": key, "limit": 5})).map_err(internal)?)?;
+    let key = s(p, "key")
+        .ok_or_else(|| bad("\"key\" is required"))?
+        .to_uppercase();
+    let found = jira_issues(
+        d,
+        &serde_json::from_value::<Map<String, Value>>(json!({"query": key, "limit": 5}))
+            .map_err(internal)?,
+    )?;
     let issue = found["issues"]
         .as_array()
         .and_then(|a| a.iter().find(|i| i["key"] == key.as_str()))

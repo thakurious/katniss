@@ -3,6 +3,7 @@
 //! with a connection that says it is an agent, so the daemon, not this file, decides what an agent may do. Nothing but
 //! protocol goes to stdout.
 
+pub mod setup;
 pub mod shape;
 pub mod tools;
 
@@ -32,9 +33,12 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, client_name: "agent".into(), conn: None }
+        Self {
+            socket,
+            client_name: "agent".into(),
+            conn: None,
+        }
     }
-
 }
 
 impl Backend for Daemon {
@@ -46,8 +50,11 @@ impl Backend for Daemon {
         for attempt in 0..2 {
             if self.conn.is_none() {
                 self.conn = Some(
-                    crate::client::Client::connect_as(&self.socket, json!({"scope": "agent", "client": self.client_name}))
-                        .map_err(|e| e.to_string())?,
+                    crate::client::Client::connect_as(
+                        &self.socket,
+                        json!({"scope": "agent", "client": self.client_name}),
+                    )
+                    .map_err(|e| e.to_string())?,
                 );
             }
             let c = self.conn.as_mut().expect("connected");
@@ -57,12 +64,18 @@ impl Backend for Daemon {
                 Ok(v) => return Ok(v),
                 Err(e) => {
                     let m = e.to_string();
-                    if attempt == 0 && (m.contains("closed") || m.contains("Broken pipe") || m.contains("stopped answering")) {
+                    if attempt == 0
+                        && (m.contains("closed")
+                            || m.contains("Broken pipe")
+                            || m.contains("stopped answering"))
+                    {
                         self.conn = None;
                         continue;
                     }
                     // "message (code)": the message is for the model, the code is noise.
-                    return Err(m.rsplit_once(" (").map_or(m.clone(), |(msg, _)| msg.to_string()));
+                    return Err(m
+                        .rsplit_once(" (")
+                        .map_or(m.clone(), |(msg, _)| msg.to_string()));
                 }
             }
         }
@@ -77,7 +90,10 @@ pub struct Server {
 
 impl Server {
     pub fn new(max_bytes: usize) -> Self {
-        Self { tools: tools::all(), max_bytes }
+        Self {
+            tools: tools::all(),
+            max_bytes,
+        }
     }
 
     fn tool_list(&self) -> Value {
@@ -114,7 +130,9 @@ impl Server {
                 shape::redact_all(&mut v);
                 shape::fit(&mut v, self.max_bytes);
                 let text = serde_json::to_string(&v).unwrap_or_default();
-                Ok(json!({"content": [{"type": "text", "text": text}], "structuredContent": v, "isError": false}))
+                Ok(
+                    json!({"content": [{"type": "text", "text": text}], "structuredContent": v, "isError": false}),
+                )
             }
             Err(e) => Ok(failure(&e)),
         }
@@ -148,7 +166,9 @@ impl Server {
         };
         Some(match result {
             Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err((code, message)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+            Err((code, message)) => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+            }
         })
     }
 }
@@ -175,9 +195,14 @@ pub fn serve(
             continue;
         }
         let replies: Vec<Value> = match serde_json::from_str::<Value>(text) {
-            Ok(Value::Array(batch)) => batch.iter().filter_map(|m| server.handle(backend, m)).collect(),
+            Ok(Value::Array(batch)) => batch
+                .iter()
+                .filter_map(|m| server.handle(backend, m))
+                .collect(),
             Ok(m) => server.handle(backend, &m).into_iter().collect(),
-            Err(e) => vec![json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}})],
+            Err(e) => vec![
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}}),
+            ],
         };
         let reply = match replies.len() {
             0 => continue,

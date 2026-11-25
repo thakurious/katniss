@@ -19,13 +19,41 @@ pub enum Class {
 /// The ops an agent connection may call, by class. Everything else is refused.
 pub fn class_of(op: &str) -> Option<Class> {
     Some(match op {
-        "hello" | "status" | "projects_list" | "days_list" | "search" | "memory_list" | "entity_get" | "inbox_list"
-        | "todo_list" | "todo_get" | "meeting_list" | "meeting_get" | "people_list" | "meeting_live" | "time_running"
-        | "time_day" | "pending_list" | "integrations_status" | "mail_list" | "features_list" | "day_get"
-        | "project_context" | "activity" | "slack_followed" | "slack_search" | "slack_thread" | "mail_search"
-        | "mail_thread" | "jira_issues" | "jira_issue" | "settings_list" => Class::Read,
-        "todo_add" | "todo_update" | "todo_status" | "todo_snooze" | "time_start" | "time_stop" | "time_add"
-        | "time_update" | "time_delete" | "mail_compose" | "jira_comment" => Class::Write,
+        "hello"
+        | "status"
+        | "projects_list"
+        | "days_list"
+        | "search"
+        | "memory_list"
+        | "entity_get"
+        | "inbox_list"
+        | "todo_list"
+        | "todo_get"
+        | "meeting_list"
+        | "meeting_get"
+        | "people_list"
+        | "meeting_live"
+        | "time_running"
+        | "time_day"
+        | "pending_list"
+        | "integrations_status"
+        | "mail_list"
+        | "features_list"
+        | "day_get"
+        | "project_context"
+        | "activity"
+        | "slack_followed"
+        | "slack_search"
+        | "slack_thread"
+        | "mail_search"
+        | "mail_thread"
+        | "jira_issues"
+        | "jira_issue"
+        | "settings_list" => Class::Read,
+        "todo_add" | "todo_update" | "todo_status" | "todo_snooze" | "time_start" | "time_stop"
+        | "time_add" | "time_update" | "time_delete" | "mail_compose" | "jira_comment" => {
+            Class::Write
+        }
         "meeting_start" | "meeting_stop" | "meeting_mark" | "meeting_resume" => Class::Record,
         _ => return None,
     })
@@ -55,19 +83,46 @@ mod tests {
     #[test]
     fn an_agent_reads_and_asks_but_never_confirms_or_changes_settings() {
         let mut c = Config::default();
-        for op in ["search", "todo_list", "slack_search", "mail_search", "pending_list", "settings_list"] {
+        for op in [
+            "search",
+            "todo_list",
+            "slack_search",
+            "mail_search",
+            "pending_list",
+            "settings_list",
+        ] {
             assert!(check(&c, op).is_ok(), "{op}");
         }
         for op in ["todo_add", "mail_compose", "jira_comment", "time_start"] {
             assert!(check(&c, op).is_ok(), "{op} is allowed while writes are on");
         }
-        assert!(check(&c, "meeting_start").is_err(), "recording is off by default");
+        assert!(
+            check(&c, "meeting_start").is_err(),
+            "recording is off by default"
+        );
         for op in [
-            "pending_confirm", "pending_discard", "inbox_resolve", "settings_set", "integration_purge", "integration_select",
-            "integration_sync", "gmail_connect", "agent_test", "day_close", "backfill_start", "jobs_retry", "meeting_do",
-            "projects_exclude", "ask", "subscribe", "no_such_op",
+            "pending_confirm",
+            "pending_discard",
+            "inbox_resolve",
+            "settings_set",
+            "integration_purge",
+            "integration_select",
+            "integration_sync",
+            "gmail_connect",
+            "agent_test",
+            "day_close",
+            "backfill_start",
+            "jobs_retry",
+            "meeting_do",
+            "projects_exclude",
+            "ask",
+            "subscribe",
+            "no_such_op",
         ] {
-            assert!(check(&c, op).unwrap_err().contains("only for the person"), "{op}");
+            assert!(
+                check(&c, op).unwrap_err().contains("only for the person"),
+                "{op}"
+            );
         }
         c.mcp.allow_writes = false;
         assert!(check(&c, "todo_add").unwrap_err().contains("switched off"));

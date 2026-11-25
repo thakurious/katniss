@@ -19,11 +19,17 @@ impl Backend for Fake {
             return Err(e.clone());
         }
         Ok(match op {
-            "search" => json!({"hits": [{"kind": "session", "id": "claude:s1", "title": "Mandate retry", "snippet": "token sk-ant-api03-abcdefghijklmnopqrstuvwx"}]}),
+            "search" => {
+                json!({"hits": [{"kind": "session", "id": "claude:s1", "title": "Mandate retry", "snippet": "token sk-ant-api03-abcdefghijklmnopqrstuvwx"}]})
+            }
             "mail_compose" => json!({"action": 7, "preview": "**To:** a@b.com"}),
-            "time_day" => json!({"entries": [{"id": 1, "running": false}, {"id": 2, "running": true, "todo_text": "x"}]}),
+            "time_day" => {
+                json!({"entries": [{"id": 1, "running": false}, {"id": 2, "running": true, "todo_text": "x"}]})
+            }
             "status" => json!({"daemon": "ok"}),
-            "integrations_status" => json!({"integrations": [{"integration": "jira"}], "pending": 1}),
+            "integrations_status" => {
+                json!({"integrations": [{"integration": "jira"}], "pending": 1})
+            }
             _ => json!({"ok": true}),
         })
     }
@@ -36,7 +42,11 @@ fn ask(server: &Server, b: &mut Fake, msgs: &[Value]) -> Vec<Value> {
     let input: String = msgs.iter().map(|m| format!("{m}\n")).collect();
     let mut out = Vec::new();
     serve(server, b, &mut Cursor::new(input.into_bytes()), &mut out).unwrap();
-    String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 fn call(name: &str, args: Value) -> Value {
@@ -62,18 +72,30 @@ fn the_handshake_names_the_client_lists_the_tools_with_hints_and_ignores_notific
     assert_eq!(r.len(), 5, "the notification gets no reply");
     assert_eq!(r[0]["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "almanac");
-    assert!(r[0]["result"]["instructions"].as_str().unwrap().contains("never send anything"));
+    assert!(r[0]["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("never send anything"));
     assert_eq!(b.client, "claude-code");
     let tools = r[1]["result"]["tools"].as_array().unwrap();
     assert!(tools.len() >= 40);
     let by = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap().clone();
     assert_eq!(by("search_memory")["annotations"]["readOnlyHint"], true);
     assert_eq!(by("add_todo")["annotations"]["readOnlyHint"], false);
-    assert_eq!(by("search_memory")["inputSchema"]["additionalProperties"], false);
+    assert_eq!(
+        by("search_memory")["inputSchema"]["additionalProperties"],
+        false
+    );
     assert_eq!(r[2]["result"]["resources"], json!([]));
     assert_eq!(r[3]["error"]["code"], -32601);
     // An unknown version falls back to the newest the server speaks.
-    let r = ask(&server, &mut Fake::default(), &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}})]);
+    let r = ask(
+        &server,
+        &mut Fake::default(),
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}),
+        ],
+    );
     assert_eq!(r[0]["result"]["protocolVersion"], "2025-06-18");
 }
 
@@ -81,21 +103,36 @@ fn the_handshake_names_the_client_lists_the_tools_with_hints_and_ignores_notific
 fn a_tool_call_goes_to_the_daemon_is_redacted_and_returned_as_text_and_structure() {
     let server = Server::new(20_000);
     let mut b = Fake::default();
-    let r = ask(&server, &mut b, &[call("search_memory", json!({"query": "mandates", "since": "yesterday", "kinds": ["session"]}))]);
+    let r = ask(
+        &server,
+        &mut b,
+        &[call(
+            "search_memory",
+            json!({"query": "mandates", "since": "yesterday", "kinds": ["session"]}),
+        )],
+    );
     assert_eq!(b.calls[0].0, "search");
     assert_eq!(b.calls[0].1["since"], "yesterday");
     let res = &r[0]["result"];
     assert_eq!(res["isError"], false);
     let text = res["content"][0]["text"].as_str().unwrap();
-    assert!(!text.contains("sk-ant-api03-abcdefghijklmnopqrstuvwx"), "{text}");
+    assert!(
+        !text.contains("sk-ant-api03-abcdefghijklmnopqrstuvwx"),
+        "{text}"
+    );
     assert_eq!(res["structuredContent"]["hits"][0]["id"], "claude:s1");
     // Renamed arguments reach the daemon under its names.
-    ask(&server, &mut b, &[call("get_entity", json!({"type": "pr", "id": "o/r#7"}))]);
+    ask(
+        &server,
+        &mut b,
+        &[call("get_entity", json!({"type": "pr", "id": "o/r#7"}))],
+    );
     assert_eq!(b.calls[1].1, json!({"kind": "pr", "entity": "o/r#7"}));
 }
 
 #[test]
-fn bad_arguments_and_daemon_refusals_are_tool_errors_the_model_can_read_and_an_unknown_tool_is_a_protocol_error() {
+fn bad_arguments_and_daemon_refusals_are_tool_errors_the_model_can_read_and_an_unknown_tool_is_a_protocol_error(
+) {
     let server = Server::new(20_000);
     let mut b = Fake::default();
     let r = ask(
@@ -109,28 +146,44 @@ fn bad_arguments_and_daemon_refusals_are_tool_errors_the_model_can_read_and_an_u
             call("confirm_pending", json!({})),
         ],
     );
-    for i in 0..4 {
-        assert_eq!(r[i]["result"]["isError"], true, "{i}: {}", r[i]);
+    for (i, reply) in r.iter().enumerate().take(4) {
+        assert_eq!(reply["result"]["isError"], true, "{i}: {reply}");
     }
-    assert!(r[0]["result"]["content"][0]["text"].as_str().unwrap().contains("bad arguments"));
+    assert!(r[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("bad arguments"));
     assert_eq!(r[4]["error"]["code"], -32602);
     assert!(b.calls.is_empty(), "nothing invalid reached the daemon");
     b.fail = Some("the person has switched off agent writes".into());
     let r = ask(&server, &mut b, &[call("add_todo", json!({"text": "x"}))]);
     assert_eq!(r[0]["result"]["isError"], true);
-    assert!(r[0]["result"]["content"][0]["text"].as_str().unwrap().contains("switched off"));
+    assert!(r[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("switched off"));
 }
 
 #[test]
 fn composing_mail_says_nothing_was_sent_and_a_draft_flag_becomes_a_mode() {
     let server = Server::new(20_000);
     let mut b = Fake::default();
-    let r = ask(&server, &mut b, &[call("compose_mail", json!({"to": "a@b.com", "subject": "Hi", "body": "yo", "draft": true}))]);
+    let r = ask(
+        &server,
+        &mut b,
+        &[call(
+            "compose_mail",
+            json!({"to": "a@b.com", "subject": "Hi", "body": "yo", "draft": true}),
+        )],
+    );
     assert_eq!(b.calls[0].0, "mail_compose");
     assert_eq!(b.calls[0].1["mode"], "draft");
     assert!(b.calls[0].1.get("draft").is_none());
     let out = &r[0]["result"]["structuredContent"];
-    assert!(out["status"].as_str().unwrap().contains("nothing has been sent"));
+    assert!(out["status"]
+        .as_str()
+        .unwrap()
+        .contains("nothing has been sent"));
     assert_eq!(out["preview_id"], 7);
 }
 
@@ -138,18 +191,38 @@ fn composing_mail_says_nothing_was_sent_and_a_draft_flag_becomes_a_mode() {
 fn composite_tools_combine_calls_and_a_huge_result_is_cut_to_the_cap() {
     let server = Server::new(2_500);
     let mut b = Fake::default();
-    let r = ask(&server, &mut b, &[call("current_timer", json!({})), call("almanac_status", json!({}))]);
+    let r = ask(
+        &server,
+        &mut b,
+        &[
+            call("current_timer", json!({})),
+            call("almanac_status", json!({})),
+        ],
+    );
     assert_eq!(r[0]["result"]["structuredContent"]["running"]["id"], 2);
-    assert_eq!(r[1]["result"]["structuredContent"]["waiting_for_confirmation"], 1);
+    assert_eq!(
+        r[1]["result"]["structuredContent"]["waiting_for_confirmation"],
+        1
+    );
 
     struct Big;
     impl Backend for Big {
         fn call(&mut self, _: &str, _: Value) -> Result<Value, String> {
-            Ok(json!({"hits": (0..500).map(|i| json!({"id": i, "snippet": "lorem ipsum ".repeat(10)})).collect::<Vec<_>>()}))
+            Ok(
+                json!({"hits": (0..500).map(|i| json!({"id": i, "snippet": "lorem ipsum ".repeat(10)})).collect::<Vec<_>>()}),
+            )
         }
     }
     let mut out = Vec::new();
-    serve(&server, &mut Big, &mut Cursor::new(format!("{}\n", call("search_memory", json!({"query": "x"}))).into_bytes()), &mut out).unwrap();
+    serve(
+        &server,
+        &mut Big,
+        &mut Cursor::new(
+            format!("{}\n", call("search_memory", json!({"query": "x"}))).into_bytes(),
+        ),
+        &mut out,
+    )
+    .unwrap();
     let v: Value = serde_json::from_slice(&out).unwrap();
     let text = v["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.len() <= 2_500, "{}", text.len());
@@ -160,9 +233,23 @@ fn composite_tools_combine_calls_and_a_huge_result_is_cut_to_the_cap() {
 fn garbage_gets_a_parse_error_and_a_batch_gets_a_batch_back() {
     let server = Server::new(20_000);
     let mut out = Vec::new();
-    let input = format!("not json\n[{},{}]\n", json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}), json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}));
-    serve(&server, &mut Fake::default(), &mut Cursor::new(input.into_bytes()), &mut out).unwrap();
-    let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let input = format!(
+        "not json\n[{},{}]\n",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+    );
+    serve(
+        &server,
+        &mut Fake::default(),
+        &mut Cursor::new(input.into_bytes()),
+        &mut out,
+    )
+    .unwrap();
+    let lines: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     assert_eq!(lines[0]["error"]["code"], -32700);
     assert_eq!(lines[1].as_array().unwrap().len(), 2);
 }

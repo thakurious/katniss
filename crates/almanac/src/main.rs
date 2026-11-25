@@ -50,6 +50,18 @@ enum SetupCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Show how to register Almanac's MCP server in Claude Code, Codex, Cursor or opencode; with `--agent X --apply` it does it (asks first, backs the file up).
+    Mcp {
+        /// claude, codex, cursor or opencode.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Make the change (without it nothing is touched).
+        #[arg(long)]
+        apply: bool,
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Bind SUPER+ALT+R (record) and SUPER+ALT+M (mark a moment) in Hyprland (writes ~/.config/hypr/almanac.lua and one line in bindings.lua after asking).
     Keys {
         /// Don't ask.
@@ -380,6 +392,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Setup {
             cmd: SetupCmd::Keys { yes },
         } => return setup::keys(paths, *yes),
+        Cmd::Setup {
+            cmd: SetupCmd::Mcp { agent, apply, yes },
+        } => return mcp::setup::run(paths, agent.as_deref(), *apply, *yes),
         Cmd::TrowelExt => {
             trowel_ext::run(paths)?;
         }
@@ -413,7 +428,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Mcp { cmd: None } => return mcp::run(paths),
-        Cmd::Mcp { cmd: Some(McpCmd::Tools) } => return mcp::list(cli),
+        Cmd::Mcp {
+            cmd: Some(McpCmd::Tools),
+        } => return mcp::list(cli),
         Cmd::Integrations { cmd } => return connect::integrations(cli, paths, cmd),
         Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
         Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),

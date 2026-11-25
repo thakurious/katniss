@@ -76,7 +76,8 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                     Some(client) if req.op != "hello" => match crate::agent::gate(&d, &req.op) {
                         // Whatever the agent claims, a preview or an entry it makes carries its own name.
                         Ok(()) => {
-                            req.params.insert("created_by".into(), json!(format!("agent:{client}")));
+                            req.params
+                                .insert("created_by".into(), json!(format!("agent:{client}")));
                             handle(&d, &req, &tx)
                         }
                         Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
@@ -85,7 +86,10 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                 };
                 let said_hello = req.op == "hello" && reply["ok"] == json!(true);
                 greeted |= said_hello;
-                if said_hello && agent.is_none() && req.params.get("scope").and_then(Value::as_str) == Some("agent") {
+                if said_hello
+                    && agent.is_none()
+                    && req.params.get("scope").and_then(Value::as_str) == Some("agent")
+                {
                     let name: String = req
                         .params
                         .get("client")
@@ -95,7 +99,11 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                         .filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c))
                         .take(40)
                         .collect();
-                    agent = Some(if name.trim().is_empty() { "agent".into() } else { name.trim().to_string() });
+                    agent = Some(if name.trim().is_empty() {
+                        "agent".into()
+                    } else {
+                        name.trim().to_string()
+                    });
                 }
                 reply
             }

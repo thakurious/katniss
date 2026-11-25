@@ -30,7 +30,12 @@ fn size(v: &Value) -> usize {
     serde_json::to_string(v).map_or(0, |s| s.len())
 }
 
-fn walk(v: &Value, path: &mut Vec<Step>, arrays: &mut (usize, Vec<Step>), strings: &mut (usize, Vec<Step>)) {
+fn walk(
+    v: &Value,
+    path: &mut Vec<Step>,
+    arrays: &mut (usize, Vec<Step>),
+    strings: &mut (usize, Vec<Step>),
+) {
     match v {
         Value::Array(a) => {
             if a.len() > 1 && size(v) > arrays.0 {
@@ -120,18 +125,25 @@ mod tests {
     fn secrets_are_redacted_everywhere_in_the_result() {
         let mut v = json!({"a": ["key sk-ant-api03-abcdefghijklmnopqrstuvwx"], "b": {"c": "fine"}});
         redact_all(&mut v);
-        assert!(!v.to_string().contains("sk-ant-api03-abcdefghijklmnopqrstuvwx"));
+        assert!(!v
+            .to_string()
+            .contains("sk-ant-api03-abcdefghijklmnopqrstuvwx"));
         assert_eq!(v["b"]["c"], "fine");
     }
 
     #[test]
     fn a_big_list_loses_its_tail_and_says_so_and_a_big_text_is_cut_not_the_json() {
-        let items: Vec<Value> = (0..400).map(|i| json!({"n": i, "text": "word ".repeat(20)})).collect();
+        let items: Vec<Value> = (0..400)
+            .map(|i| json!({"n": i, "text": "word ".repeat(20)}))
+            .collect();
         let mut v = json!({"hits": items});
         assert!(fit(&mut v, 4000));
         let s = serde_json::to_string(&v).unwrap();
         assert!(s.len() <= 4000, "{}", s.len());
-        assert!(v["hits"].as_array().unwrap().len() < 400 && v["hits"][0]["n"] == 0, "the newest stay");
+        assert!(
+            v["hits"].as_array().unwrap().len() < 400 && v["hits"][0]["n"] == 0,
+            "the newest stay"
+        );
         assert!(v["_truncated"].is_string());
         serde_json::from_str::<Value>(&s).unwrap();
 

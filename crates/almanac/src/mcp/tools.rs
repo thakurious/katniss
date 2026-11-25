@@ -22,7 +22,8 @@ pub trait Backend {
     fn client(&mut self, _name: &str) {}
 }
 
-type Run = Box<dyn Fn(&mut dyn Backend, &Map<String, Value>) -> Result<Value, String> + Send + Sync>;
+type Run =
+    Box<dyn Fn(&mut dyn Backend, &Map<String, Value>) -> Result<Value, String> + Send + Sync>;
 
 pub struct Tool {
     pub name: &'static str,
@@ -51,7 +52,8 @@ fn limit(max: i64) -> Value {
     json!({"type": "integer", "minimum": 1, "maximum": max, "description": format!("How many to return (at most {max}).")})
 }
 fn object(props: Vec<(&str, Value)>, required: &[&str]) -> Value {
-    let properties: Map<String, Value> = props.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let properties: Map<String, Value> =
+        props.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
 }
 
@@ -76,7 +78,10 @@ fn op(
         run: Box::new(move |b, args| {
             let mut p = Map::new();
             for (k, v) in args {
-                let to = rename.iter().find(|(from, _)| from == k).map_or(k.as_str(), |(_, to)| *to);
+                let to = rename
+                    .iter()
+                    .find(|(from, _)| from == k)
+                    .map_or(k.as_str(), |(_, to)| *to);
                 p.insert(to.to_string(), v.clone());
             }
             b.call(daemon_op, Value::Object(p))
@@ -92,7 +97,14 @@ fn custom(
     class: Class,
     f: impl Fn(&mut dyn Backend, &Map<String, Value>) -> Result<Value, String> + Send + Sync + 'static,
 ) -> Tool {
-    Tool { name, title, description: description.to_string(), schema, class, run: Box::new(f) }
+    Tool {
+        name,
+        title,
+        description: description.to_string(),
+        schema,
+        class,
+        run: Box::new(f),
+    }
 }
 
 /// Every tool, in the order a client lists them.
@@ -294,7 +306,11 @@ mod tests {
                 assert!(v["description"].is_string(), "{}.{k} is described", t.name);
             }
             for r in t.schema["required"].as_array().unwrap() {
-                assert!(t.schema["properties"][r.as_str().unwrap()].is_object(), "{} requires a real property", t.name);
+                assert!(
+                    t.schema["properties"][r.as_str().unwrap()].is_object(),
+                    "{} requires a real property",
+                    t.name
+                );
             }
         }
     }
@@ -302,7 +318,16 @@ mod tests {
     #[test]
     fn nothing_that_sends_confirms_or_changes_settings_is_offered() {
         for t in all() {
-            for banned in ["confirm", "settings", "purge", "connect", "discard", "resolve", "send_mail", "sign"] {
+            for banned in [
+                "confirm",
+                "settings",
+                "purge",
+                "connect",
+                "discard",
+                "resolve",
+                "send_mail",
+                "sign",
+            ] {
                 assert!(!t.name.contains(banned), "{} must not exist", t.name);
             }
         }

@@ -2,10 +2,10 @@
 //! serves the socket API, follows sleep/lock/power/network over D-Bus and keeps systemd's watchdog fed.
 //! Collectors (A2), the LLM lanes (A3) and the rest attach to this skeleton.
 
-mod ask;
-mod capture;
 mod agent;
 mod agent_ops;
+mod ask;
+mod capture;
 mod connectors;
 mod dayclose;
 mod detect;
