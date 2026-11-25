@@ -3,6 +3,7 @@
 //! Collectors (A2), the LLM lanes (A3) and the rest attach to this skeleton.
 
 mod ask;
+mod capture;
 mod dayclose;
 mod detect;
 mod embedding;
@@ -104,6 +105,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     idle::spawn(d.clone(), d.config.general.idle_after_secs);
     let runner = runner::start(d.clone());
     todos_watch::spawn(d.clone());
+    capture::spawn(d.clone());
     detect::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));

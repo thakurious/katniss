@@ -1238,6 +1238,10 @@ recording → meeting recovered and processed; suspend mid-recording → handled
 after transcription (`pgrep` empty, RSS returned); a real 30-min Hinglish meeting produces notes the human
 rates useful (record verdict in PROGRESS).
 
+**Built 2026-11-24 (A6 step 2, branch `a6-complete`):** see D21: capture, the bar widget, the Island buttons, the keys, the calendar,
+speaker names, the Daybook's Meetings section, opt-in retention. What is left of A6 is the acceptance run on a real call and the human's answer
+about deleting Meetnotes (A6.11).
+
 **Built 2026-11-24 (A6 step 1, branch `a6-meetings`), and where it differs from the text above:** see D20. Built: the states and
 `meetings` rows (migration 006), adoption of the recorder's (D18) finished folders, the `transcribe:<id>` job (10-minute windows per
 track, silent windows skipped, whisper.cpp as a child, resumable by window, echo removal, glossary prompt), the `meeting_notes:<id>` job

@@ -6,7 +6,6 @@
 //! `meetings.auto_detect`: `auto` records by itself, `ask` and `auto-calendar` only say a call looks to be on
 //! (the Island notice), `off` never looks. A recording the person started themselves is never stopped for them.
 
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -49,20 +48,24 @@ pub fn step(
     apps: &[String],
     rec: &mut dyn Recorder,
     live: &mut Live,
+    calendar_on: bool,
 ) {
     let recording = rec.recording();
     live.app = apps.first().cloned();
     match det.tick(t, !apps.is_empty(), recording) {
-        Action::Start if mode == "auto" => match rec.start() {
-            Ok(()) => {
-                live.auto_started = true;
-                live.error = None;
+        // `auto-calendar` records only while a calendar event is on (PLAN A9.3: never without a match).
+        Action::Start if mode == "auto" || (mode == "auto-calendar" && calendar_on) => {
+            match rec.start() {
+                Ok(()) => {
+                    live.auto_started = true;
+                    live.error = None;
+                }
+                Err(e) => {
+                    det.start_failed(t);
+                    live.error = Some(e);
+                }
             }
-            Err(e) => {
-                det.start_failed(t);
-                live.error = Some(e);
-            }
-        },
+        }
         Action::Start => {
             det.disown();
             live.announced = true;
@@ -84,85 +87,20 @@ pub fn step(
     }
 }
 
-/// The bar script's recorder (`almanac-rec`).
-pub struct Script {
-    pub bin: PathBuf,
-    pub run: PathBuf,
-}
+/// The daemon's own capture (`capture.rs`) as the detector's recorder.
+pub struct Own(pub Arc<Daemon>);
 
-impl Script {
-    pub fn new(home: &Path) -> Self {
-        let run = std::env::var_os("ALMANAC_RUN")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()))
-                    .join("almanac/rec")
-            });
-        let local = home.join(".local/bin/almanac-rec");
-        Self {
-            bin: if local.exists() {
-                local
-            } else {
-                PathBuf::from("almanac-rec")
-            },
-            run,
-        }
-    }
-
-    /// The running recording's folder, as the script tells it: its supervisor is alive.
-    fn current(&self) -> Option<PathBuf> {
-        let pid = std::fs::read_to_string(self.run.join("supervisor.pid")).ok()?;
-        let cmd = std::fs::read(format!("/proc/{}/cmdline", pid.trim())).ok()?;
-        if !String::from_utf8_lossy(&cmd).contains("almanac-rec") {
-            return None;
-        }
-        Some(PathBuf::from(
-            std::fs::read_to_string(self.run.join("current"))
-                .ok()?
-                .trim(),
-        ))
-    }
-
-    /// `(name, started_at)` of the running recording.
-    pub fn info(&self) -> Option<(String, i64)> {
-        let dir = self.current()?;
-        let m: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("meeting.json")).ok()?).ok()?;
-        Some((
-            m["name"].as_str().unwrap_or("Call").to_string(),
-            m["started_at"].as_i64()?,
-        ))
-    }
-
-    fn run_cmd(&self, arg: &str) -> Result<(), String> {
-        let out = Command::new(&self.bin)
-            .arg(arg)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{}: {e}", self.bin.display()))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "almanac-rec {arg}: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .lines()
-                    .last()
-                    .unwrap_or("failed")
-            ))
-        }
-    }
-}
-
-impl Recorder for Script {
+impl Recorder for Own {
     fn recording(&self) -> bool {
-        self.current().is_some()
+        crate::capture::get().recording()
     }
     fn start(&mut self) -> Result<(), String> {
-        self.run_cmd("start")
+        crate::capture::get().start(&self.0, None, true).map(|_| ())
     }
     fn stop(&mut self) -> Result<(), String> {
-        self.run_cmd("stop")
+        crate::capture::get()
+            .stop(&self.0, false, Some("Recording stopped: the call ended"))
+            .map(|_| ())
     }
 }
 
@@ -182,7 +120,7 @@ pub fn spawn(d: Arc<Daemon>) {
     }
     std::thread::spawn(move || {
         let mut det = Detector::default();
-        let mut rec = Script::new(&d.paths.home);
+        let mut rec = Own(d.clone());
         let mut warned = false;
         loop {
             std::thread::sleep(LOOK_EVERY);
@@ -200,9 +138,22 @@ pub fn spawn(d: Arc<Daemon>) {
                     continue;
                 }
             };
+            let calendar_on = mode == "auto-calendar"
+                && almanac_collect::calendar::matching(&d.db(), now())
+                    .ok()
+                    .flatten()
+                    .is_some();
             let mut live = live_cell().lock().unwrap_or_else(|e| e.into_inner());
             let before = (live.in_call, live.auto_started);
-            step(&mut det, now(), &mode, &apps, &mut rec, &mut live);
+            step(
+                &mut det,
+                now(),
+                &mode,
+                &apps,
+                &mut rec,
+                &mut live,
+                calendar_on,
+            );
             if (live.in_call, live.auto_started) != before {
                 eprintln!(
                     "almanacd: call detection: in_call={} app={:?} auto_started={}{}",
@@ -218,16 +169,45 @@ pub fn spawn(d: Arc<Daemon>) {
     });
 }
 
-/// `meeting_live`: what the Island shows (a recording in progress, or a call that looks to be on).
+/// The meeting being worked on (transcribing, cleaning, writing notes), refreshed at most once a second.
+fn processing(d: &Daemon) -> Value {
+    static CACHE: Mutex<(i64, Value)> = Mutex::new((0, Value::Null));
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let t = now();
+    if t - c.0 >= 1 {
+        c.0 = t;
+        c.1 = d
+            .db()
+            .query_row(
+                "SELECT id, COALESCE(title,''), state, progress FROM meetings
+                 WHERE state IN ('queued','transcribing','cleaning','summarizing') ORDER BY started_at LIMIT 1",
+                [],
+                |r| {
+                    Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
+                              "state": r.get::<_, String>(2)?, "progress": r.get::<_, Option<f64>>(3)?}))
+                },
+            )
+            .unwrap_or(Value::Null);
+    }
+    c.1.clone()
+}
+
+/// `meeting_live`: what the Island and the widget show: the recording (levels, elapsed), an undo window, a
+/// notice, and the detector's view of a call.
 pub fn live(d: &Daemon) -> Value {
     let l = live_cell()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let rec = Script::new(&d.paths.home).info();
-    json!({"mode": d.config.meetings.auto_detect, "app": l.app, "in_call": l.in_call,
-           "auto_started": l.auto_started, "announced": l.announced, "error": l.error,
-           "recording": rec.as_ref().map(|(name, started)| json!({"name": name, "started_at": started}))})
+    let mut v = crate::capture::get().status();
+    v["processing"] = processing(d);
+    v["mode"] = json!(d.config.meetings.auto_detect);
+    v["app"] = json!(l.app);
+    v["in_call"] = json!(l.in_call);
+    v["auto_started"] = json!(l.auto_started);
+    v["announced"] = json!(l.announced);
+    v["error"] = json!(l.error);
+    v
 }
 
 #[cfg(test)]
@@ -269,18 +249,18 @@ mod tests {
     fn auto_mode_records_a_call_and_stops_after_it() {
         let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
         for t in [0, 4, 8] {
-            step(&mut det, t, "auto", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "auto", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!(
             (rec.starts, rec.on, live.auto_started, live.in_call),
             (1, true, true, true)
         );
         assert_eq!(live.app.as_deref(), Some("chrome"));
-        for t in (12..=130).step_by(4) {
-            step(&mut det, t, "auto", &[], &mut rec, &mut live);
+        for t in (12..=40).step_by(4) {
+            step(&mut det, t, "auto", &[], &mut rec, &mut live, false);
         }
         assert_eq!(rec.stops, 0, "the call may only be paused");
-        step(&mut det, 140, "auto", &[], &mut rec, &mut live);
+        step(&mut det, 50, "auto", &[], &mut rec, &mut live, false);
         assert_eq!(
             (rec.stops, rec.on, live.auto_started, live.in_call),
             (1, false, false, false)
@@ -291,14 +271,14 @@ mod tests {
     fn ask_mode_only_announces_and_never_stops_a_recording_it_did_not_start() {
         let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
         for t in [0, 4, 8] {
-            step(&mut det, t, "ask", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "ask", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!((rec.starts, live.announced), (0, true));
         rec.on = true; // the person pressed record in the bar
-        step(&mut det, 12, "ask", &meet(), &mut rec, &mut live);
+        step(&mut det, 12, "ask", &meet(), &mut rec, &mut live, false);
         assert!(!live.announced);
         for t in [20, 200, 400] {
-            step(&mut det, t, "ask", &[], &mut rec, &mut live);
+            step(&mut det, t, "ask", &[], &mut rec, &mut live, false);
         }
         assert_eq!(rec.stops, 0);
     }
@@ -314,14 +294,48 @@ mod tests {
             Live::default(),
         );
         for t in [0, 4, 8] {
-            step(&mut det, t, "auto", &meet(), &mut rec, &mut live);
+            step(&mut det, t, "auto", &meet(), &mut rec, &mut live, false);
         }
         assert_eq!(live.error.as_deref(), Some("no space"));
         assert!(!live.in_call);
         rec.fail = false;
-        step(&mut det, 40, "auto", &meet(), &mut rec, &mut live);
+        step(&mut det, 40, "auto", &meet(), &mut rec, &mut live, false);
         assert_eq!(rec.starts, 0, "a minute's cooldown");
-        step(&mut det, 70, "auto", &meet(), &mut rec, &mut live);
+        step(&mut det, 70, "auto", &meet(), &mut rec, &mut live, false);
         assert_eq!((rec.starts, live.error), (1, None));
+    }
+
+    #[test]
+    fn auto_calendar_records_only_while_an_event_is_on() {
+        let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
+        for t in [0, 4, 8] {
+            step(
+                &mut det,
+                t,
+                "auto-calendar",
+                &meet(),
+                &mut rec,
+                &mut live,
+                false,
+            );
+        }
+        assert_eq!(
+            (rec.starts, live.announced),
+            (0, true),
+            "no event: only announced"
+        );
+        let (mut det, mut rec, mut live) = (Detector::default(), Fake::default(), Live::default());
+        for t in [0, 4, 8] {
+            step(
+                &mut det,
+                t,
+                "auto-calendar",
+                &meet(),
+                &mut rec,
+                &mut live,
+                true,
+            );
+        }
+        assert_eq!((rec.starts, live.auto_started), (1, true));
     }
 }

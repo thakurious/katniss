@@ -805,6 +805,8 @@ impl Ext {
                     json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
                 }
             }
+        } else if let Some(rest) = row_id.strip_prefix("ms|") {
+            self.speaker_preview(rest)
         } else if let Some(id) = row_id
             .strip_prefix("mr|")
             .or_else(|| row_id.strip_prefix("mn|"))
@@ -978,7 +980,7 @@ impl Ext {
                 me.meeting_action(id, &action, view);
             } else if let Some((kind, id)) = row_id
                 .split_once('|')
-                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx"))
+                .filter(|(k, _)| matches!(*k, "mr" | "mn" | "ma" | "md" | "mf" | "mx" | "ms"))
             {
                 me.meeting_review_action(kind, id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("i|") {
@@ -1182,10 +1184,40 @@ impl Ext {
             .collect();
         let n = tasks.len();
         Ok((
-            crate::trowel_meetings::review_rows(&m, tasks),
+            crate::trowel_meetings::review_rows(
+                &m,
+                v["speakers"].as_array().map_or(&[][..], |a| a.as_slice()),
+                tasks,
+            ),
             format!("Review · {n} task{} for you", if n == 1 { "" } else { "s" }),
             None,
         ))
+    }
+
+    /// `rest` is `<meeting>|<idx>`: the form that names one voice.
+    fn speaker_preview(&self, rest: &str) -> Value {
+        let (id, idx) = rest.split_once('|').unwrap_or((rest, "0"));
+        let (Ok(v), Ok(idx)) = (
+            self.dcall("meeting_get", json!({"meeting": id})),
+            idx.parse::<i64>(),
+        ) else {
+            return json!({"type": "markdown", "markdown": "Can't read this voice"});
+        };
+        let Some(sp) = v["speakers"]
+            .as_array()
+            .and_then(|a| a.iter().find(|s| s["idx"] == idx))
+        else {
+            return json!({"type": "markdown", "markdown": "This voice is gone"});
+        };
+        let people: Vec<String> = self
+            .dcall("people_list", json!({}))
+            .ok()
+            .and_then(|p| p["names"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect();
+        crate::trowel_meetings::speaker_form(sp, &people)
     }
 
     fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
@@ -1199,7 +1231,19 @@ impl Ext {
                     .iter()
                     .filter_map(|n| n.as_str().map(str::to_string))
                     .collect();
-                crate::trowel_meetings::details_form(&v["meeting"], &people)
+                // The calendar event's guests (their display names) come first: offered, never saved by themselves.
+                let mut options: Vec<String> = v["meeting"]["calendar_guests"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect();
+                for p in people {
+                    if !options.iter().any(|o| o.eq_ignore_ascii_case(&p)) {
+                        options.push(p);
+                    }
+                }
+                crate::trowel_meetings::details_form(&v["meeting"], &options)
             }
             Ok(v) => crate::trowel_meetings::meeting_preview(
                 &v["meeting"],
@@ -1262,6 +1306,18 @@ impl Ext {
                             format!("Saved: {}. Ask about them any time", who.join(", "))
                         });
                     }
+                    Err(e) => self.toast(&format!("Can't save: {e}")),
+                }
+            }
+            ("ms", "save-speaker") => {
+                // `id` is `<meeting>|<idx>` for a voice.
+                let (mid, idx) = id.split_once('|').unwrap_or((id, "0"));
+                let name = form["who"].clone();
+                match self.dcall(
+                    "meeting_do",
+                    json!({"meeting": mid, "action": "speaker", "idx": idx.parse::<i64>().unwrap_or(0), "name": name}),
+                ) {
+                    Ok(v) => self.toast(&format!("Saved: {}", v["label"].as_str().unwrap_or("voice"))),
                     Err(e) => self.toast(&format!("Can't save: {e}")),
                 }
             }
@@ -1620,6 +1676,11 @@ impl Ext {
                 std::thread::spawn(move || me.on_preview(&body));
             }
             "ext_action" => self.on_action(body),
+            "island_action" => {
+                let me = self.clone();
+                let body = body.clone();
+                std::thread::spawn(move || me.on_island_action(&body));
+            }
             _ => {}
         }
     }
@@ -1915,6 +1976,53 @@ pub fn badge(inbox_items: &[Value]) -> Option<Value> {
 }
 
 impl Ext {
+    /// A button on one of the Island notices this owns.
+    fn on_island_action(&self, body: &Value) {
+        let (activity, action) = (
+            body["activity_id"].as_str().unwrap_or(""),
+            body["action"].as_str().unwrap_or(""),
+        );
+        let dismiss = |id: &str| {
+            let _ = self
+                .trowel
+                .send("island_dismiss", json!({"activity_id": id}));
+        };
+        match (activity, action) {
+            ("almanac-recording", "stop") => {
+                if let Err(e) = self.dcall("meeting_stop", json!({})) {
+                    self.toast(&format!("Can't stop: {e}"));
+                }
+            }
+            ("almanac-recording", "mark") => match self.dcall("meeting_mark", json!({})) {
+                Ok(_) => self.toast("Moment marked"),
+                Err(e) => self.toast(&format!("Can't mark: {e}")),
+            },
+            // One question before anything is thrown away.
+            ("almanac-recording", "discard") => {
+                let _ = self.trowel.send(
+                    "island_post",
+                    json!({"activity": {"id": "almanac-discard", "icon": "timer", "priority": 95, "alert": true,
+                        "title": "Discard this recording?", "subtitle": "The audio is deleted and nothing is kept", "ttl": 20,
+                        "actions": [{"id": "discard-yes", "label": "Discard", "danger": true}, {"id": "keep", "label": "Keep"}]}}),
+                );
+            }
+            ("almanac-discard", "discard-yes") => {
+                dismiss("almanac-discard");
+                if let Err(e) = self.dcall("meeting_stop", json!({"discard": true})) {
+                    self.toast(&format!("Can't discard: {e}"));
+                }
+            }
+            ("almanac-discard", "keep") => dismiss("almanac-discard"),
+            ("almanac-undo", "undo") => {
+                dismiss("almanac-undo");
+                if let Err(e) = self.dcall("meeting_resume", json!({})) {
+                    self.toast(&format!("Can't carry on: {e}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The Island's "Meeting notes ready to review" with a button that opens the review; it bounces once.
     fn review_notice(&self) {
         let items = self
@@ -1985,28 +2093,52 @@ impl Ext {
     }
 }
 
-/// The Island notice while a call is being recorded, or a call looks to be on and nothing records (`meeting_live`).
-pub fn recording_activity(live: &Value, now: i64) -> Option<Value> {
-    if let Some(r) = live["recording"].as_object() {
+/// The Island's side of recording (PLAN A6.2): while recording "● 12:41 Weekly sync" with Stop / Mark moment /
+/// Discard; after a stop for silence an Undo; a notice for what happened ("Recording stopped when the laptop
+/// slept"); and, when a call looks to be on and nothing records, a hint. Returns `(id, activity or None)` for
+/// each of the ids this owns, so the ones that no longer apply are dismissed.
+pub fn meeting_activities(live: &Value, now: i64) -> Vec<(&'static str, Option<Value>)> {
+    let recording = live["recording"].as_object().map(|r| {
         let secs = (now - r["started_at"].as_i64().unwrap_or(now)).max(0);
-        let how = if live["auto_started"] == json!(true) {
-            "started by Almanac because a call began · stop it from the bar"
+        let clock = if secs >= 3600 {
+            format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
         } else {
-            "stop it from the bar"
+            format!("{:02}:{:02}", secs / 60, secs % 60)
         };
-        return Some(json!({
-            "id": "almanac-recording", "icon": "timer",
-            "title": format!("● Recording {:02}:{:02}", secs / 60, secs % 60),
-            "subtitle": format!("{} · {how}", r["name"].as_str().unwrap_or("Call")),
-            "ttl": 30, "actions": []
-        }));
-    }
-    (live["announced"] == json!(true)).then(|| {
+        let how = if r["paused"] == json!(true) {
+            "paused while the laptop sleeps".to_string()
+        } else if live["auto_started"] == json!(true) {
+            "started because a call began".to_string()
+        } else {
+            "recording".to_string()
+        };
         json!({
-            "id": "almanac-recording", "icon": "timer", "title": "A call looks to be on",
-            "subtitle": "Almanac isn't recording · start it from the bar", "ttl": 30, "actions": []
+            "id": "almanac-recording", "icon": "timer", "priority": 85,
+            "title": format!("● {clock} {}", r["name"].as_str().unwrap_or("Call")),
+            "subtitle": how,
+            "actions": [{"id": "stop", "label": "Stop"}, {"id": "mark", "label": "Mark moment"},
+                        {"id": "discard", "label": "Discard", "danger": true}],
+            "ttl": 15
         })
-    })
+    });
+    let hint = (live["announced"] == json!(true) && recording.is_none()).then(|| {
+        json!({"id": "almanac-recording", "icon": "timer", "title": "A call looks to be on",
+               "subtitle": "Almanac isn't recording · start it from the bar", "ttl": 15, "actions": []})
+    });
+    let undo = (live["undo"].is_object() && recording.is_none()).then(|| {
+        json!({"id": "almanac-undo", "icon": "timer", "priority": 84, "title": "Stopped: silence",
+               "subtitle": "Carry on in the same meeting?", "ttl": 15,
+               "actions": [{"id": "undo", "label": "Undo"}]})
+    });
+    let notice = live["notice"]["text"]
+        .as_str()
+        .filter(|_| recording.is_none() && live["undo"].is_null() && now - live["notice"]["at"].as_i64().unwrap_or(0) < 60)
+        .map(|t| json!({"id": "almanac-notice", "icon": "timer", "title": t, "ttl": 15, "actions": []}));
+    vec![
+        ("almanac-recording", recording.or(hint)),
+        ("almanac-undo", undo),
+        ("almanac-notice", notice),
+    ]
 }
 
 /// The 16:00 Island reminder for todos due today that are still open; none when there are none.
@@ -2032,6 +2164,8 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     link.call("ext_register", registration())
         .map_err(|e| anyhow::anyhow!("Trowel refused Almanac: {e}"))?;
     let (mut reader, writer): (Reader, Writer) = link.split();
+    // Buttons pressed on the Island arrive as `island_action` events once subscribed.
+    let _ = writer.send("subscribe", json!({"topics": ["island"]}));
     let ext = Arc::new(Ext {
         trowel: writer,
         socket,
@@ -2062,18 +2196,19 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         std::thread::spawn(move || loop {
             ext.review_notice();
             let live = ext.dcall("meeting_live", json!({})).unwrap_or(Value::Null);
-            match recording_activity(&live, now_secs()) {
-                Some(a) => {
-                    let _ = ext.trowel.send("island_post", json!({"activity": a}));
-                }
-                None => {
-                    let _ = ext.trowel.send(
-                        "island_dismiss",
-                        json!({"activity_id": "almanac-recording"}),
-                    );
+            for (id, a) in meeting_activities(&live, now_secs()) {
+                match a {
+                    Some(a) => {
+                        let _ = ext.trowel.send("island_post", json!({"activity": a}));
+                    }
+                    None => {
+                        let _ = ext
+                            .trowel
+                            .send("island_dismiss", json!({"activity_id": id}));
+                    }
                 }
             }
-            std::thread::sleep(Duration::from_secs(10));
+            std::thread::sleep(Duration::from_secs(3));
         });
     }
     loop {
@@ -2287,27 +2422,52 @@ mod tests {
 
     #[test]
     fn the_island_says_when_a_call_is_recording_or_looks_to_be_on() {
-        let rec =
-            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": true});
-        let a = recording_activity(&rec, 1000 + 12 * 60 + 41).unwrap();
-        assert_eq!(a["title"], "● Recording 12:41");
-        assert!(a["subtitle"]
-            .as_str()
+        let live = |v: Value| {
+            meeting_activities(&v, 1000 + 12 * 60 + 41)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let rec = json!({"recording": {"name": "Call 10:58", "started_at": 1000, "paused": false}, "auto_started": true, "undo": null, "notice": null});
+        let a = live(rec)[0].1.clone().unwrap();
+        assert_eq!(a["title"], "● 12:41 Call 10:58");
+        assert_eq!(a["subtitle"], "started because a call began");
+        let buttons: Vec<&str> = a["actions"]
+            .as_array()
             .unwrap()
-            .contains("started by Almanac"));
-        let hand =
-            json!({"recording": {"name": "Call 10:58", "started_at": 1000}, "auto_started": false});
-        assert!(!recording_activity(&hand, 1100).unwrap()["subtitle"]
-            .as_str()
-            .unwrap()
-            .contains("started by Almanac"));
-        let ask = json!({"recording": null, "announced": true});
+            .iter()
+            .map(|b| b["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(buttons, ["stop", "mark", "discard"]);
+        assert_eq!(a["actions"][2]["danger"], true);
+        let paused = live(json!({"recording": {"name": "x", "started_at": 1000, "paused": true}}));
         assert_eq!(
-            recording_activity(&ask, 1).unwrap()["title"],
+            paused[0].1.as_ref().unwrap()["subtitle"],
+            "paused while the laptop sleeps"
+        );
+        let hint = live(json!({"recording": null, "announced": true}));
+        assert_eq!(
+            hint[0].1.as_ref().unwrap()["title"],
             "A call looks to be on"
         );
-        assert!(recording_activity(&json!({"recording": null, "announced": false}), 1).is_none());
-        assert!(recording_activity(&Value::Null, 1).is_none());
+        let undo = live(
+            json!({"recording": null, "undo": {"id": "m", "until": 5}, "notice": {"at": 1000 + 12 * 60 + 40, "text": "Stopped: silence since 10:00"}}),
+        );
+        assert_eq!(undo[1].1.as_ref().unwrap()["actions"][0]["id"], "undo");
+        assert!(undo[2].1.is_none(), "the undo notice carries the message");
+        let notice = live(
+            json!({"recording": null, "undo": null, "notice": {"at": 1000 + 12 * 60 + 30, "text": "Recording stopped when the laptop slept"}}),
+        );
+        assert_eq!(
+            notice[2].1.as_ref().unwrap()["title"],
+            "Recording stopped when the laptop slept"
+        );
+        let old =
+            live(json!({"recording": null, "undo": null, "notice": {"at": 1, "text": "old"}}));
+        assert!(
+            old.iter().all(|(_, a)| a.is_none()),
+            "an old notice is gone"
+        );
+        assert!(live(Value::Null).iter().all(|(_, a)| a.is_none()));
     }
 
     #[test]

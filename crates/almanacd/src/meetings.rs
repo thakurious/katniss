@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use almanac_audio::{echo, wav, whisper, window};
+use almanac_audio::{diarize, echo, wav, whisper, window};
 use almanac_core::config::Config;
 use almanac_core::day::DayClock;
 use almanac_core::jobs::{self, Lane, Needs, NewJob};
@@ -36,6 +36,11 @@ pub const SCAN: &str = "meeting_scan";
 pub const SCAN_KEY: &str = "meetings:scan";
 pub const TRANSCRIBE: &str = "transcribe";
 pub const NOTES: &str = "meeting_notes";
+pub const DIARIZE: &str = "diarize";
+pub const CALENDAR: &str = "calendar_sync";
+pub const CALENDAR_KEY: &str = "calendar:sync";
+/// The calendar is read this often while a token exists.
+const CALENDAR_EVERY_SECS: i64 = 600;
 const SCAN_EVERY_SECS: i64 = 30;
 /// Audio quieter than this, over a whole window, is not worth a speech run (PLAN A6.3 uses −50 dBFS).
 const SILENT_DBFS: f64 = -50.0;
@@ -144,6 +149,32 @@ pub fn ensure(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Queues the permanent calendar job (needs the network). Safe on every start.
+pub fn ensure_calendar(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+    jobs::enqueue(
+        conn,
+        &NewJob {
+            kind: CALENDAR.into(),
+            key: CALENDAR_KEY.into(),
+            payload: json!({}),
+            lane: Lane::Io,
+            priority: 1,
+            needs: Needs {
+                network: true,
+                ..Needs::default()
+            },
+            run_at: now,
+        },
+        now,
+    )?;
+    conn.execute(
+        "UPDATE jobs SET state='queued', attempts=0, next_at=?2, error=NULL, updated_at=?2
+         WHERE key=?1 AND state IN ('done','cancelled','dead')",
+        params![CALENDAR_KEY, now],
+    )?;
+    Ok(())
+}
+
 /// The scan: adopt finished recordings, and give any meeting waiting for a step its job.
 pub fn scan(conn: &Connection, dir: &Path, t: i64) -> rusqlite::Result<usize> {
     let mut adopted = 0;
@@ -230,10 +261,23 @@ pub fn whisper_config(
 
 /// Transcribes both tracks of a meeting into `segments`. Resumable: windows whose speech is already stored
 /// are skipped, so a run cut short by sleep continues where it was.
+#[cfg(test)]
 pub fn transcribe_meeting(
     conn: &Connection,
     id: &str,
     wc: &whisper::Config,
+    stop: &AtomicBool,
+    t: i64,
+) -> Result<Transcribed, String> {
+    transcribe_with(conn, id, wc, None, stop, t)
+}
+
+/// `transcribe_meeting`, and (with `dc`) the voices on the other side told apart before the notes are queued.
+pub fn transcribe_with(
+    conn: &Connection,
+    id: &str,
+    wc: &whisper::Config,
+    dc: Option<&diarize::Config>,
     stop: &AtomicBool,
     t: i64,
 ) -> Result<Transcribed, String> {
@@ -338,6 +382,15 @@ pub fn transcribe_meeting(
     if let Some((lang, _)) = langs.into_iter().max_by_key(|(_, n)| *n) {
         let _ = store::set_language(conn, id, &lang);
     }
+    // Voices are told apart before the notes are written, so they can say who said what. A failure here is not the
+    // meeting's failure: the other side stays "Them".
+    if let Some(dc) = dc {
+        match diarize_meeting(conn, id, dc, stop) {
+            Ok(None) => return Ok(Transcribed::Interrupted),
+            Ok(Some(n)) => eprintln!("almanacd: {id}: {n} voice(s) on the other side"),
+            Err(e) => eprintln!("almanacd: {id}: couldn't tell the voices apart: {e}"),
+        }
+    }
     store::set_state(conn, id, "cleaning", t).map_err(|e| e.to_string())?;
     queue_notes(conn, id, t, true).map_err(|e| e.to_string())?;
     Ok(Transcribed::Done)
@@ -379,6 +432,125 @@ pub fn filter_segments(conn: &Connection, id: &str) -> Result<usize, String> {
     Ok(drop.len())
 }
 
+// ---- who spoke
+
+/// Voices that spoke less than this in the whole meeting are not offered for naming.
+const MIN_VOICE_SECS: f64 = 20.0;
+
+pub fn diarize_config(cfg: &Config, paths: &almanac_core::paths::Paths) -> Option<diarize::Config> {
+    let m = &cfg.meetings;
+    if !m.diarize {
+        return None;
+    }
+    let c = diarize::Config {
+        bin: paths.expand(&m.diarize_bin),
+        segmentation: paths.expand(&m.diarize_segmentation),
+        embedding: paths.expand(&m.diarize_embedding),
+        threshold: m.diarize_threshold,
+        threads: 4,
+    };
+    (c.bin.exists() && c.segmentation.exists() && c.embedding.exists()).then_some(c)
+}
+
+/// Tells the voices on the `them` track apart, window by window, joins them across windows by voice, recognises
+/// people whose voice was named before, and labels the transcript lines ("Speaker N", or the name). Idempotent: a
+/// second run replaces the first (a name the person already gave a voice is not kept: run it before they review).
+pub fn diarize_meeting(
+    conn: &Connection,
+    id: &str,
+    dc: &diarize::Config,
+    stop: &AtomicBool,
+) -> Result<Option<usize>, String> {
+    let m = store::get(conn, id)
+        .map_err(|e| e.to_string())?
+        .ok_or("unknown meeting")?;
+    let dir = PathBuf::from(m.audio_dir.ok_or("this meeting has no audio folder")?);
+    let start_ms = m.started_at * 1000;
+    let segs = wav::scan_track(&dir.join("them")).map_err(|e| e.to_string())?;
+    let work = dir.join(".work-diarize");
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let mut clusterer = diarize::Clusterer::default();
+    for (i, w) in window::plan(&segs, window::WINDOW_MS).iter().enumerate() {
+        let rel = w.start_ms - start_ms;
+        if !store::has_segments_between(conn, id, "them", rel.max(0), rel + w.len_ms)
+            .map_err(|e| e.to_string())?
+        {
+            continue;
+        }
+        let wav_path = work.join(format!("them-{i}.wav"));
+        window::render(w, &segs, &wav_path)?;
+        match diarize::run(dc, &wav_path, stop) {
+            Ok(d) => clusterer.add(rel, &d),
+            Err(diarize::RunError::Interrupted) => {
+                let _ = std::fs::remove_dir_all(&work);
+                return Ok(None);
+            }
+            Err(diarize::RunError::Failed(e)) => {
+                let _ = std::fs::remove_dir_all(&work);
+                return Err(e);
+            }
+        }
+        let _ = std::fs::remove_file(&wav_path);
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    // A voice that spoke for a few seconds in a whole meeting is a clustering artefact (a laugh, a cough), not a person
+    // to name: its lines stay "Them".
+    clusterer.drop_short(MIN_VOICE_SECS);
+    if clusterer.globals.is_empty() {
+        let _ = store::save_speakers(conn, id, &[], &[]);
+        return Ok(Some(0));
+    }
+    let rank = clusterer.ranks();
+    // A voice the person named before gets that name (each name once, the closest voice wins).
+    let known = store::voiceprints(conn).map_err(|e| e.to_string())?;
+    let mut names: Vec<Option<String>> = vec![None; clusterer.globals.len()];
+    let mut pairs: Vec<(f32, usize, &String)> = Vec::new();
+    for (g, voice) in clusterer.globals.iter().enumerate() {
+        for (name, vp) in &known {
+            let c = diarize::cosine(&voice.embedding, vp);
+            if c >= diarize::KNOWN_VOICE {
+                pairs.push((c, g, name));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, g, name) in pairs {
+        if names[g].is_none() && !names.iter().flatten().any(|n| n.eq_ignore_ascii_case(name)) {
+            names[g] = Some(name.clone());
+        }
+    }
+    let mut voices: Vec<(i64, f64, Vec<f32>, Option<String>)> = clusterer
+        .globals
+        .iter()
+        .enumerate()
+        .map(|(g, v)| {
+            (
+                rank[g] as i64,
+                v.seconds,
+                v.embedding.clone(),
+                names[g].clone(),
+            )
+        })
+        .collect();
+    voices.sort_by_key(|v| v.0);
+    let lines: Vec<(i64, i64)> = store::segments(conn, id)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|s| s.track == "them")
+        .filter_map(|s| {
+            clusterer
+                .speaker_at(s.start_ms, s.end_ms)
+                .map(|g| (s.id, rank[g] as i64))
+        })
+        .collect();
+    store::save_speakers(conn, id, &voices, &lines).map_err(|e| e.to_string())?;
+    Ok(Some(voices.len()))
+}
+
+pub fn queue_diarize(conn: &Connection, id: &str, t: i64) -> rusqlite::Result<()> {
+    queue(conn, DIARIZE, id, Lane::Cpu, Needs::default(), t, true)
+}
+
 // ---- notes
 
 pub struct Req<'a> {
@@ -400,7 +572,11 @@ fn lines_of(segs: &[store::Segment]) -> Vec<prompt::Line> {
             speaker: if s.track == "me" {
                 "Me".into()
             } else {
-                "Them".into()
+                // A voice told apart (a name or "Speaker N"), else just "Them".
+                s.speaker
+                    .clone()
+                    .filter(|n| !n.is_empty() && n != "Them")
+                    .unwrap_or_else(|| "Them".into())
             },
             text: s
                 .clean
@@ -559,9 +735,11 @@ pub fn todos_from_notes(
             source_id: Some(format!("{}:{n}", m.id)),
             source_ms: a["at"].as_str().and_then(clock_ms),
             source_label: Some(format!("from {title}")),
-            notes: a["quote"]
-                .as_str()
-                .map(|q| format!("You said: “{}”", q.trim())),
+            // Whoever said it (the person may have been asked to do it), so no "you said".
+            notes: a["quote"].as_str().map(|q| match a["at"].as_str() {
+                Some(at) => format!("In the meeting at {at}: “{}”", q.trim()),
+                None => format!("In the meeting: “{}”", q.trim()),
+            }),
             status: Some("suggested".into()),
             ..NewTodo::default()
         };
@@ -716,6 +894,29 @@ pub fn resummarize(conn: &Connection, id: &str, t: i64) -> Result<(), String> {
     queue_notes(conn, id, t, true).map_err(|e| e.to_string())
 }
 
+/// Deletes the recordings of meetings that are done, reviewed and older than `keep_days` (config
+/// `meetings.delete_old_audio`, off by default). Returns how many meetings lost their audio.
+pub fn expire_audio(conn: &Connection, keep_days: u32, t: i64) -> rusqlite::Result<usize> {
+    let cutoff = t - i64::from(keep_days) * 86_400;
+    let ids: Vec<String> = {
+        let mut s = conn.prepare(
+            "SELECT id FROM meetings WHERE state='done' AND reviewed_at IS NOT NULL AND audio_deleted_at IS NULL
+               AND audio_dir IS NOT NULL AND COALESCE(ended_at, started_at) < ?1",
+        )?;
+        let rows = s
+            .query_map([cutoff], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        rows
+    };
+    let mut n = 0;
+    for id in ids {
+        if delete_audio(conn, &id, t).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// Removes the recording from disk, keeping transcript and notes. Returns bytes freed.
 pub fn delete_audio(conn: &Connection, id: &str, t: i64) -> Result<u64, String> {
     let m = store::get(conn, id)
@@ -741,23 +942,92 @@ pub fn delete_audio(conn: &Connection, id: &str, t: i64) -> Result<u64, String> 
     Ok(freed)
 }
 
+impl MeetingHandler {
+    /// Reads today's and tomorrow's events when signed in. Returns the wait until the next look, in seconds.
+    fn calendar_sync(&self, conn: &Connection, t: i64) -> i64 {
+        use almanac_collect::calendar as cal;
+        use cal::Vault as _;
+        let file = cal::client_file(&self.d.paths.config_dir);
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            return 3600;
+        };
+        let (Ok(client), true) = (cal::parse_client(&text), cal::Keyring.load().is_some()) else {
+            return 3600;
+        };
+        let from = self.d.clock.bounds(self.d.clock.day_of(t)).0;
+        let to = from + 2 * 86_400;
+        let result = cal::access_token(&client, &cal::Keyring)
+            .and_then(|tok| cal::fetch_events(&tok, from, to))
+            .and_then(|ev| cal::store(conn, &ev, from, to, t).map_err(|e| e.to_string()));
+        match result {
+            Ok(n) => {
+                eprintln!("almanacd: calendar: {n} event(s) today and tomorrow");
+                CALENDAR_EVERY_SECS
+            }
+            Err(e) => {
+                eprintln!("almanacd: calendar: {e}");
+                // Offline or a bad token: look again in a while, not in a tight loop.
+                CALENDAR_EVERY_SECS
+            }
+        }
+    }
+}
+
 impl Handler for MeetingHandler {
     fn handles(&self, kind: &str) -> bool {
-        matches!(kind, SCAN | TRANSCRIBE | NOTES)
+        matches!(kind, SCAN | TRANSCRIBE | NOTES | CALENDAR | DIARIZE)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
         let d = &self.d;
         let conn = almanac_core::db::open(&d.paths.db_file()).map_err(|e| e.to_string())?;
         let t = now();
+        if job.kind == CALENDAR {
+            return Ok(Outcome::Again(t + self.calendar_sync(&conn, t)));
+        }
         if job.kind == SCAN {
             scan(&conn, &meetings_dir(d), t).map_err(|e| e.to_string())?;
+            if d.config.meetings.delete_old_audio {
+                static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+                if t - LAST.load(Ordering::Relaxed) >= 3600 {
+                    LAST.store(t, Ordering::Relaxed);
+                    match expire_audio(&conn, d.config.meetings.keep_audio_days, t) {
+                        Ok(n) if n > 0 => {
+                            eprintln!("almanacd: deleted the recordings of {n} old meeting(s)")
+                        }
+                        Ok(_) => {}
+                        Err(e) => eprintln!("almanacd: expiring audio: {e}"),
+                    }
+                }
+            }
             return Ok(Outcome::Again(t + SCAN_EVERY_SECS));
         }
         let id = job.payload["meeting"]
             .as_str()
             .ok_or("job without a meeting")?
             .to_string();
+        if job.kind == DIARIZE {
+            // Tell the voices of an already transcribed meeting apart (the audio must still be on disk).
+            let Some(dc) = diarize_config(&d.config, &d.paths) else {
+                eprintln!("almanacd: diarize: not set up (native/build.sh)");
+                return Ok(Outcome::Done);
+            };
+            let id = job.payload["meeting"]
+                .as_str()
+                .ok_or("job without a meeting")?
+                .to_string();
+            return match diarize_meeting(&conn, &id, &dc, ctx.stop) {
+                Ok(None) => Ok(Outcome::Interrupted),
+                Ok(Some(n)) => {
+                    eprintln!("almanacd: {id}: {n} voice(s) on the other side");
+                    Ok(Outcome::Done)
+                }
+                Err(e) => {
+                    eprintln!("almanacd: diarize {id}: {e}");
+                    Ok(Outcome::Done)
+                }
+            };
+        }
         if job.kind == TRANSCRIBE {
             let m = store::get(&conn, &id).map_err(|e| e.to_string())?;
             if !m.is_some_and(|m| ["queued", "transcribing"].contains(&m.state.as_str())) {
@@ -765,7 +1035,8 @@ impl Handler for MeetingHandler {
             }
             let terms = glossary(&conn, &[]);
             let wc = whisper_config(&d.config, &d.paths, whisper_prompt(&terms));
-            return match transcribe_meeting(&conn, &id, &wc, ctx.stop, t) {
+            let dc = diarize_config(&d.config, &d.paths);
+            return match transcribe_with(&conn, &id, &wc, dc.as_ref(), ctx.stop, t) {
                 Ok(Transcribed::Done) => Ok(Outcome::Done),
                 Ok(Transcribed::Interrupted) => Ok(Outcome::Interrupted),
                 Err(e) => {
@@ -1150,7 +1421,7 @@ esac
         assert_eq!(rows[0].3.as_deref(), Some("2099-01-01"));
         assert_eq!(
             rows[0].4.as_deref(),
-            Some("You said: “I will send it today”")
+            Some("In the meeting at 00:50: “I will send it today”")
         );
         let label: String = conn
             .query_row("SELECT source_label FROM todos WHERE id=1", [], |r| {
@@ -1344,5 +1615,183 @@ esac
             .next()
             .is_none());
         assert!(store::get(&conn, &id).unwrap().unwrap().audio_deleted);
+    }
+
+    fn fake_diarizer(dir: &Path) -> diarize::Config {
+        let bin = dir.join("almanac-diarize");
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+printf '%s' '{"seconds":90.0,"segments":[{"start":0.5,"end":9.5,"speaker":0},{"start":40.0,"end":44.0,"speaker":1},{"start":50.0,"end":52.0,"speaker":0}],
+  "speakers":[{"id":0,"seconds":61.0,"embedding":[1.0,0.0,0.0]},{"id":1,"seconds":31.0,"embedding":[0.0,1.0,0.0]}]}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        std::fs::write(dir.join("s.onnx"), b"x").unwrap();
+        std::fs::write(dir.join("e.onnx"), b"x").unwrap();
+        diarize::Config {
+            bin,
+            segmentation: dir.join("s.onnx"),
+            embedding: dir.join("e.onnx"),
+            threshold: 0.5,
+            threads: 1,
+        }
+    }
+
+    fn with_transcript(name: &str) -> (Connection, String) {
+        let conn = db();
+        let (dir, id) = recording(name, 3, 0, 8000);
+        store::adopt(&conn, &dir, 1).unwrap();
+        store::add_segments(
+            &conn,
+            &id,
+            "them",
+            "Them",
+            &[
+                (1000, 5000, "hello everyone".into()),
+                (40_000, 43_000, "send the mapping".into()),
+                (50_500, 51_500, "okay".into()),
+            ],
+        )
+        .unwrap();
+        (conn, id)
+    }
+
+    #[test]
+    fn voices_are_told_apart_labelled_and_a_named_voice_is_recognised_next_time() {
+        let bin = tmp("diar-bin");
+        let dc = fake_diarizer(&bin);
+        let (conn, id) = with_transcript("diar1");
+        assert_eq!(
+            diarize_meeting(&conn, &id, &dc, &AtomicBool::new(false)).unwrap(),
+            Some(2)
+        );
+        let labels: Vec<Option<String>> = store::segments(&conn, &id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.speaker)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                Some("Speaker 1".into()),
+                Some("Speaker 2".into()),
+                Some("Speaker 1".into())
+            ]
+        );
+        let sp = store::speakers(&conn, &id).unwrap();
+        assert_eq!(
+            (sp[0].idx, sp[0].seconds as i64, sp[1].idx),
+            (0, 61, 1),
+            "0 is who spoke most"
+        );
+        // The lines the model sees carry the voices; a name the person gives is used from then on.
+        let lines = lines_of(&store::segments(&conn, &id).unwrap());
+        assert_eq!(lines[0].speaker, "Speaker 1");
+        store::name_speaker(&conn, &id, 0, Some("Sasha"), 9).unwrap();
+        assert_eq!(
+            lines_of(&store::segments(&conn, &id).unwrap())[0].speaker,
+            "Sasha"
+        );
+        // A second run replaces the first.
+        assert_eq!(
+            diarize_meeting(&conn, &id, &dc, &AtomicBool::new(false)).unwrap(),
+            Some(2)
+        );
+        // Another meeting: the same voice is recognised by name, the other stays "Speaker 2".
+        let (c2, id2) = {
+            let (d2, i2) = recording("diar2", 3, 0, 8000);
+            conn.execute("DELETE FROM meetings WHERE id=?1", [&i2]).ok();
+            let c = db();
+            c.execute("INSERT INTO people(name) VALUES('Sasha')", [])
+                .unwrap();
+            let vp: Vec<u8> = [1.0f32, 0.0, 0.0]
+                .iter()
+                .flat_map(|f| f.to_le_bytes())
+                .collect();
+            c.execute("INSERT INTO speakers(name, voiceprint, samples, updated_at) VALUES('Sasha', ?1, 1, 1)", [vp]).unwrap();
+            store::adopt(&c, &d2, 1).unwrap();
+            store::add_segments(
+                &c,
+                &i2,
+                "them",
+                "Them",
+                &[(1000, 5000, "hi".into()), (40_000, 43_000, "yes".into())],
+            )
+            .unwrap();
+            (c, i2)
+        };
+        diarize_meeting(&c2, &id2, &dc, &AtomicBool::new(false)).unwrap();
+        let l: Vec<String> = store::segments(&c2, &id2)
+            .unwrap()
+            .into_iter()
+            .filter_map(|s| s.speaker)
+            .collect();
+        assert_eq!(l, ["Sasha", "Speaker 2"]);
+    }
+
+    #[test]
+    fn a_failing_diarizer_does_not_fail_the_meeting_and_stop_is_honoured() {
+        let bin = tmp("diar-bin2");
+        let mut dc = fake_diarizer(&bin);
+        let (conn, id) = with_transcript("diar3");
+        std::fs::write(&dc.bin, "#!/bin/sh\necho 'models missing' >&2\nexit 4\n").unwrap();
+        let e = diarize_meeting(&conn, &id, &dc, &AtomicBool::new(false)).unwrap_err();
+        assert!(e.contains("models missing"), "{e}");
+        assert!(store::speakers(&conn, &id).unwrap().is_empty());
+        dc.bin = bin.join("almanac-diarize");
+        std::fs::write(&dc.bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        assert_eq!(
+            diarize_meeting(&conn, &id, &dc, &AtomicBool::new(true)).unwrap(),
+            None
+        );
+        assert!(!recording_dir_has_work(&conn, &id), "scratch is removed");
+    }
+
+    fn recording_dir_has_work(conn: &Connection, id: &str) -> bool {
+        let m = store::get(conn, id).unwrap().unwrap();
+        PathBuf::from(m.audio_dir.unwrap())
+            .join(".work-diarize")
+            .exists()
+    }
+
+    #[test]
+    fn old_reviewed_recordings_expire_only_when_asked_and_nothing_else_does() {
+        let conn = db();
+        let mk = |name: &str, state: &str, reviewed: bool, ended: i64| {
+            let (dir, id) = recording(name, 1, 1, 8000);
+            store::adopt(&conn, &dir, 1).unwrap();
+            let id2 = format!("{id}-{name}");
+            conn.execute(
+                "UPDATE meetings SET id=?2, state=?3, ended_at=?4, reviewed_at=?5 WHERE id=?1",
+                params![id, id2, state, ended, reviewed.then_some(5)],
+            )
+            .unwrap();
+            (id2, dir)
+        };
+        let (old_done, d1) = mk("exp1", "done", true, 1000);
+        let (unreviewed, d2) = mk("exp2", "done", false, 1000);
+        let (recent, d3) = mk("exp3", "done", true, 100 * 86_400);
+        let (failed, d4) = mk("exp4", "failed", true, 1000);
+        assert_eq!(expire_audio(&conn, 14, 100 * 86_400 + 10).unwrap(), 1);
+        assert!(std::fs::read_dir(d1.join("them")).unwrap().next().is_none());
+        for d in [&d2, &d3, &d4] {
+            assert!(
+                std::fs::read_dir(d.join("them")).unwrap().next().is_some(),
+                "{}",
+                d.display()
+            );
+        }
+        assert!(store::get(&conn, &old_done).unwrap().unwrap().audio_deleted);
+        for id in [&unreviewed, &recent, &failed] {
+            assert!(!store::get(&conn, id).unwrap().unwrap().audio_deleted);
+        }
+        assert_eq!(
+            expire_audio(&conn, 14, 100 * 86_400 + 10).unwrap(),
+            0,
+            "a second run does nothing"
+        );
     }
 }

@@ -68,6 +68,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
     out.push(vault(paths, &config));
     out.push(trowel());
     out.push(whisper(paths, &config));
+    out.push(diarizer(paths, &config));
     out.push(pipewire());
     out.push(disk(&paths.data_dir));
     out
@@ -507,6 +508,36 @@ fn whisper(paths: &Paths, config: &Config) -> Check {
                 shown(&model)
             ),
         ),
+    }
+}
+
+fn diarizer(paths: &Paths, config: &Config) -> Check {
+    let m = &config.meetings;
+    if !m.diarize {
+        return check(
+            "speakers",
+            Status::Ok,
+            "turned off (meetings.diarize = false)",
+        );
+    }
+    let files = [
+        &m.diarize_bin,
+        &m.diarize_segmentation,
+        &m.diarize_embedding,
+    ]
+    .map(|f| paths.expand(f));
+    if files.iter().all(|f| f.is_file()) {
+        check(
+            "speakers",
+            Status::Ok,
+            format!("{} with its two models", shown(&files[0])),
+        )
+    } else {
+        check(
+            "speakers",
+            Status::Warn,
+            "the voices on a call stay \"Them\": run native/build.sh (see docs/DECISIONS.md D21)",
+        )
     }
 }
 

@@ -43,6 +43,12 @@ enum SetupCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Bind SUPER+ALT+R (record) and SUPER+ALT+M (mark a moment) in Hyprland (writes ~/.config/hypr/almanac.lua and one line in bindings.lua after asking).
+    Keys {
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -60,6 +66,11 @@ enum Cmd {
     Meeting {
         #[command(subcommand)]
         cmd: meeting::MeetingCmd,
+    },
+    /// Google Calendar: meetings take their title from the event they start in.
+    Calendar {
+        #[command(subcommand)]
+        cmd: meeting::CalendarCmd,
     },
     /// Connect Almanac to other programs.
     Setup {
@@ -314,9 +325,13 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         }
         Cmd::Todo { cmd } => return todo::run(cli, paths, cmd),
         Cmd::Meeting { cmd } => return meeting::run(cli, paths, cmd),
+        Cmd::Calendar { cmd } => return meeting::calendar(cli, paths, cmd),
         Cmd::Setup {
             cmd: SetupCmd::Trowel { yes },
         } => return setup::trowel(paths, *yes),
+        Cmd::Setup {
+            cmd: SetupCmd::Keys { yes },
+        } => return setup::keys(paths, *yes),
         Cmd::TrowelExt => {
             trowel_ext::run(paths)?;
         }

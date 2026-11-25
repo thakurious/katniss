@@ -211,10 +211,40 @@ pub fn notes_row(m: &Value) -> Value {
               |_| json!([{"id": "open", "label": "Open in Obsidian", "keys": "enter"}]))})
 }
 
-/// The rows of the review for a meeting. `tasks` are the todo rows already drawn (suggested todos of this meeting).
-pub fn review_rows(m: &Value, tasks: Vec<Value>) -> Vec<Value> {
+/// One voice on the other side of the call, for the person to name: "Speaker 2 · 4 min · “…”". `sp` is one of
+/// `meeting_get`'s `speakers`.
+pub fn speaker_row(meeting: &str, sp: &Value) -> Value {
+    let secs = sp["seconds"].as_f64().unwrap_or(0.0);
+    let spoke = if secs >= 60.0 {
+        format!("{:.0} min", secs / 60.0)
+    } else {
+        format!("{secs:.0} s")
+    };
+    let named = sp["name"].as_str();
+    let words = sp["words"].as_str().filter(|w| !w.is_empty());
+    json!({"id": format!("ms|{meeting}|{}", sp["idx"]),
+           "title": named.map_or_else(|| sp["label"].as_str().unwrap_or("Speaker").to_string(), str::to_string),
+           "subtitle": match words { Some(w) => format!("{spoke} · “{w}”"), None => spoke },
+           "icon": if named.is_some() { "checkcircle" } else { "user" },
+           "group": "Voices on the call",
+           "accessories": if named.is_some() { json!([{"text": "Named", "tone": "ok"}]) } else { json!([{"text": "Who is this?", "tone": "accent"}]) },
+           "actions": [{"id": "form", "label": "Say who this is", "keys": "enter"}]})
+}
+
+/// The form for one voice: a `tags` field over the saved names (the first name is taken).
+pub fn speaker_form(sp: &Value, people: &[String]) -> Value {
+    json!({"type": "form", "fields": [
+        {"id": "who", "label": format!("Who is {}?", sp["label"].as_str().unwrap_or("this voice")), "kind": "tags",
+         "value": sp["name"].as_str().map_or(json!([]), |n| json!([n])), "options": people}
+    ], "submit": {"id": "save-speaker", "label": "Save", "keys": "enter"}})
+}
+
+/// The rows of the review for a meeting. `tasks` are the todo rows already drawn (suggested todos of this meeting);
+/// `speakers` are the voices told apart (may be empty).
+pub fn review_rows(m: &Value, speakers: &[Value], tasks: Vec<Value>) -> Vec<Value> {
     let id = m["id"].as_str().unwrap_or("");
     let mut rows = vec![details_row(m), notes_row(m)];
+    rows.extend(speakers.iter().map(|sp| speaker_row(id, sp)));
     let n = tasks.len();
     if n == 0 {
         rows.push(
@@ -409,7 +439,7 @@ mod tests {
     fn the_review_starts_with_names_then_notes_then_tasks_and_ends_with_done() {
         let task =
             json!({"id": "t|5", "title": "Send the mapping", "group": "Tasks it found for you"});
-        let rows = review_rows(&m(json!({})), vec![task.clone(), task]);
+        let rows = review_rows(&m(json!({})), &[], vec![task.clone(), task]);
         let id: Vec<&str> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
         assert_eq!(
             id,
@@ -429,7 +459,7 @@ mod tests {
         assert_eq!(rows[4]["title"], "Add all 2 to my todos");
         assert_eq!(rows[5]["actions"][0]["id"], "drop_all");
         assert_eq!(rows[6]["actions"][0]["keys"], "enter");
-        let none = review_rows(&m(json!({"attendees": ["Sasha"]})), vec![]);
+        let none = review_rows(&m(json!({"attendees": ["Sasha"]})), &[], vec![]);
         let id: Vec<&str> = none.iter().filter_map(|r| r["id"].as_str()).collect();
         assert_eq!(
             id,
@@ -497,6 +527,43 @@ mod tests {
         assert_eq!(
             review_notice(&[m(json!({"pending_tasks": 0}))], now).unwrap()["subtitle"],
             "Weekly sync · no tasks for you"
+        );
+    }
+
+    #[test]
+    fn a_voice_is_a_row_with_a_form_that_picks_a_saved_name() {
+        let sp = json!({"idx": 1, "name": null, "label": "Speaker 2", "seconds": 245.0, "words": "so the release is on friday"});
+        let r = speaker_row("m1", &sp);
+        assert_eq!(r["id"], "ms|m1|1");
+        assert_eq!(
+            (r["title"].clone(), r["group"].clone()),
+            (json!("Speaker 2"), json!("Voices on the call"))
+        );
+        assert_eq!(r["subtitle"], "4 min · “so the release is on friday”");
+        assert_eq!(r["accessories"][0]["text"], "Who is this?");
+        let named = speaker_row(
+            "m1",
+            &json!({"idx": 0, "name": "Sasha", "label": "Sasha", "seconds": 30.0, "words": ""}),
+        );
+        assert_eq!(
+            (
+                named["title"].clone(),
+                named["subtitle"].clone(),
+                named["accessories"][0]["text"].clone()
+            ),
+            (json!("Sasha"), json!("30 s"), json!("Named"))
+        );
+        let f = speaker_form(&sp, &["Mara".to_string()]);
+        assert_eq!(f["fields"][0]["kind"], "tags");
+        assert_eq!(f["fields"][0]["label"], "Who is Speaker 2?");
+        assert_eq!(f["fields"][0]["options"], json!(["Mara"]));
+        assert_eq!(f["submit"]["id"], "save-speaker");
+        let rows = review_rows(&m(json!({})), &[sp], vec![]);
+        let ids: Vec<&str> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
+        assert_eq!(
+            ids,
+            ["mr|m1", "mn|m1", "ms|m1|1", "mx|m1", "mf|m1"],
+            "voices come right after the notes"
         );
     }
 }

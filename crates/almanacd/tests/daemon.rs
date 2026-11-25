@@ -209,9 +209,10 @@ fn socket_contract() {
         .map(|j| j["kind"].as_str().unwrap())
         .collect();
     assert!(
-        kinds
-            .iter()
-            .all(|k| matches!(*k, "collect" | "index" | "vault" | "embed" | "meeting_scan")),
+        kinds.iter().all(|k| matches!(
+            *k,
+            "collect" | "index" | "vault" | "embed" | "meeting_scan" | "calendar_sync"
+        )),
         "{r}"
     );
     assert!(

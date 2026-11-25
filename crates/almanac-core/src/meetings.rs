@@ -426,6 +426,170 @@ pub fn people_names(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     rows
 }
 
+// ---- who spoke
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Speaker {
+    pub idx: i64,
+    /// The name the person gave (or a remembered voice recognised).
+    pub name: Option<String>,
+    pub seconds: f64,
+    /// What the transcript says: the name, or "Speaker N".
+    pub label: String,
+    #[serde(skip)]
+    pub embedding: Vec<f32>,
+}
+
+pub fn speaker_label(idx: i64, name: Option<&str>) -> String {
+    name.filter(|n| !n.trim().is_empty())
+        .map_or_else(|| format!("Speaker {}", idx + 1), str::to_string)
+}
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|f| f.to_le_bytes()).collect()
+}
+
+fn unblob(b: &[u8]) -> Vec<f32> {
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
+}
+
+pub fn speakers(conn: &Connection, id: &str) -> rusqlite::Result<Vec<Speaker>> {
+    let mut s = conn.prepare(
+        "SELECT idx, name, seconds, embedding FROM meeting_speakers WHERE meeting_id=?1 ORDER BY idx",
+    )?;
+    let rows = s
+        .query_map([id], |r| {
+            let name: Option<String> = r.get(1)?;
+            let idx: i64 = r.get(0)?;
+            Ok(Speaker {
+                idx,
+                label: speaker_label(idx, name.as_deref()),
+                name,
+                seconds: r.get(2)?,
+                embedding: r
+                    .get::<_, Option<Vec<u8>>>(3)?
+                    .map(|b| unblob(&b))
+                    .unwrap_or_default(),
+            })
+        })?
+        .collect();
+    rows
+}
+
+/// Stores the voices found in a meeting (a second run replaces them) and labels the other side's transcript lines.
+/// `voices` is `(idx, seconds, embedding, name)`; `lines` is `(segment id, idx)`.
+pub fn save_speakers(
+    conn: &Connection,
+    id: &str,
+    voices: &[(i64, f64, Vec<f32>, Option<String>)],
+    lines: &[(i64, i64)],
+) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM meeting_speakers WHERE meeting_id=?1", [id])?;
+    for (idx, secs, e, name) in voices {
+        tx.execute(
+            "INSERT INTO meeting_speakers(meeting_id, idx, name, seconds, embedding) VALUES(?1,?2,?3,?4,?5)",
+            params![id, idx, name, secs, blob(e)],
+        )?;
+    }
+    for (seg, idx) in lines {
+        let name = voices
+            .iter()
+            .find(|v| v.0 == *idx)
+            .and_then(|v| v.3.clone());
+        tx.execute(
+            "UPDATE segments SET speaker=?2 WHERE id=?1",
+            params![seg, speaker_label(*idx, name.as_deref())],
+        )?;
+    }
+    tx.commit()
+}
+
+/// The voices of people the person has named, for recognising them in a later meeting.
+pub fn voiceprints(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<f32>)>> {
+    let mut s = conn.prepare(
+        "SELECT name, voiceprint FROM speakers WHERE name IS NOT NULL AND voiceprint IS NOT NULL",
+    )?;
+    let rows = s
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, unblob(&r.get::<_, Vec<u8>>(1)?)))
+        })?
+        .collect();
+    rows
+}
+
+/// The person says who a voice is (`None` takes the name off). The transcript lines of that voice take the name, the
+/// name joins `people`, and its voice joins that person's remembered voiceprint (averaged over the meetings it was
+/// named in), so the next meeting can recognise it.
+pub fn name_speaker(
+    conn: &Connection,
+    id: &str,
+    idx: i64,
+    name: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    let Some(sp) = speakers(conn, id)?.into_iter().find(|s| s.idx == idx) else {
+        return Ok(false);
+    };
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE segments SET speaker=?3 WHERE meeting_id=?1 AND track='them' AND speaker=?2",
+        params![id, sp.label, speaker_label(idx, name)],
+    )?;
+    tx.execute(
+        "UPDATE meeting_speakers SET name=?3 WHERE meeting_id=?1 AND idx=?2",
+        params![id, idx, name],
+    )?;
+    if let Some(n) = name {
+        tx.execute(
+            "INSERT INTO people(name) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM people WHERE lower(name)=lower(?1))",
+            [n],
+        )?;
+        if !sp.embedding.is_empty() {
+            let old: Option<(Vec<u8>, i64)> = tx
+                .query_row(
+                    "SELECT voiceprint, COALESCE(samples,0) FROM speakers WHERE lower(name)=lower(?1)",
+                    [n],
+                    |r| Ok((r.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default(), r.get(1)?)),
+                )
+                .ok();
+            match old {
+                Some((vp, k)) if !vp.is_empty() && unblob(&vp).len() == sp.embedding.len() => {
+                    let o = unblob(&vp);
+                    let mean: Vec<f32> = o
+                        .iter()
+                        .zip(&sp.embedding)
+                        .map(|(a, b)| (a * k as f32 + b) / (k as f32 + 1.0))
+                        .collect();
+                    tx.execute(
+                        "UPDATE speakers SET voiceprint=?2, samples=?3, updated_at=?4 WHERE lower(name)=lower(?1)",
+                        params![n, blob(&mean), k + 1, now],
+                    )?;
+                }
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE speakers SET voiceprint=?2, samples=1, updated_at=?3 WHERE lower(name)=lower(?1)",
+                        params![n, blob(&sp.embedding), now],
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO speakers(name, voiceprint, samples, updated_at) VALUES(?1, ?2, 1, ?3)",
+                        params![n, blob(&sp.embedding), now],
+                    )?;
+                }
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
 pub fn mark_reviewed(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
     Ok(conn.execute(
         "UPDATE meetings SET reviewed_at=?2, updated_at=?2 WHERE id=?1 AND state='done'",
@@ -721,5 +885,77 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(people_names(&c).unwrap(), ["Mara", "Sasha", "Ronan"]);
+    }
+
+    #[test]
+    fn a_named_voice_labels_its_lines_and_is_remembered_for_the_next_meeting() {
+        let c = db();
+        adopt(&c, &folder("spk", true, true), 1).unwrap();
+        let id = "20261119-151020";
+        replace_segments(
+            &c,
+            id,
+            "them",
+            "Them",
+            &[
+                (0, 1000, "a".into()),
+                (2000, 3000, "b".into()),
+                (4000, 5000, "c".into()),
+            ],
+        )
+        .unwrap();
+        let ids: Vec<i64> = segments(&c, id).unwrap().iter().map(|s| s.id).collect();
+        save_speakers(
+            &c,
+            id,
+            &[
+                (0, 20.0, vec![1.0, 0.0], None),
+                (1, 5.0, vec![0.0, 1.0], None),
+            ],
+            &[(ids[0], 0), (ids[1], 1), (ids[2], 0)],
+        )
+        .unwrap();
+        let labels: Vec<String> = segments(&c, id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|s| s.speaker)
+            .collect();
+        assert_eq!(labels, ["Speaker 1", "Speaker 2", "Speaker 1"]);
+        assert!(name_speaker(&c, id, 0, Some(" Sasha "), 9).unwrap());
+        let labels: Vec<String> = segments(&c, id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|s| s.speaker)
+            .collect();
+        assert_eq!(labels, ["Sasha", "Speaker 2", "Sasha"]);
+        assert_eq!(speakers(&c, id).unwrap()[0].label, "Sasha");
+        let vp = voiceprints(&c).unwrap();
+        assert_eq!(vp, vec![("Sasha".to_string(), vec![1.0, 0.0])]);
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM people WHERE name='Sasha'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(n, 1);
+        // Named again in another meeting: the voiceprint is the mean of the two.
+        adopt(&c, &folder("spk2", true, true), 1).ok();
+        c.execute(
+            "INSERT INTO meetings(id, started_at, state) VALUES('m2', 5, 'done')",
+            [],
+        )
+        .unwrap();
+        save_speakers(&c, "m2", &[(0, 9.0, vec![0.0, 1.0], None)], &[]).unwrap();
+        name_speaker(&c, "m2", 0, Some("sasha"), 10).unwrap();
+        assert_eq!(
+            voiceprints(&c).unwrap(),
+            vec![("Sasha".to_string(), vec![0.5, 0.5])]
+        );
+        // Taking the name off goes back to "Speaker N" and keeps the voiceprint.
+        name_speaker(&c, id, 0, None, 11).unwrap();
+        assert_eq!(speakers(&c, id).unwrap()[0].label, "Speaker 1");
+        assert!(
+            !name_speaker(&c, id, 7, Some("x"), 12).unwrap(),
+            "no such voice"
+        );
     }
 }

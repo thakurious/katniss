@@ -217,6 +217,9 @@ impl Default for Fallback {
 #[serde(default, deny_unknown_fields)]
 pub struct Meetings {
     pub keep_audio_days: u32,
+    /// Delete the recording of a finished, reviewed meeting once it is `keep_audio_days` old. Off unless the person
+    /// turns it on: Almanac never deletes their recordings on its own (D20).
+    pub delete_old_audio: bool,
     pub record_mic: bool,
     /// `ask` (say a call was detected), `auto` (start recording when an app opens the microphone for a call),
     /// `auto-calendar` (as `ask` until the calendar exists, A6.10) or `off`.
@@ -232,12 +235,21 @@ pub struct Meetings {
     pub vad_model: String,
     /// whisper.cpp's `whisper-cli` (D13); its shared libraries sit beside it.
     pub whisper_bin: String,
+    /// Tell the voices on the other side of a call apart (A6.5, D21).
+    pub diarize: bool,
+    /// `almanac-diarize` (native/, built against sherpa-onnx); the libraries sit beside it.
+    pub diarize_bin: String,
+    pub diarize_segmentation: String,
+    pub diarize_embedding: String,
+    /// Clustering distance: lower splits voices more eagerly.
+    pub diarize_threshold: f32,
 }
 
 impl Default for Meetings {
     fn default() -> Self {
         Self {
             keep_audio_days: 14,
+            delete_old_audio: false,
             record_mic: true,
             auto_detect: "ask".into(),
             detect_apps: [
@@ -261,6 +273,11 @@ impl Default for Meetings {
             model: "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin".into(),
             vad_model: "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin".into(),
             whisper_bin: "~/.local/share/almanac/whisper/whisper-cli".into(),
+            diarize: true,
+            diarize_bin: "~/.local/share/almanac/sherpa/almanac-diarize".into(),
+            diarize_segmentation: "~/.local/share/almanac/sherpa/segmentation.onnx".into(),
+            diarize_embedding: "~/.local/share/almanac/sherpa/embedding.onnx".into(),
+            diarize_threshold: 0.5,
         }
     }
 }

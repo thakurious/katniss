@@ -568,7 +568,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     for n in 0..2 {
         c.execute(
             "INSERT INTO todos(text, owner, status, source_kind, source_id, source_label, notes, created_at, updated_at)
-             VALUES(?1,'me','suggested','meeting',?2,'from Weekly sync','You said: “I will do it”',?3,?3)",
+             VALUES(?1,'me','suggested','meeting',?2,'from Weekly sync','In the meeting at 01:00: “I will do it”',?3,?3)",
             rusqlite::params![format!("Send the mapping {n}"), format!("done1:{n}"), t],
         )
         .unwrap();
@@ -701,6 +701,67 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         c.query_row(
             "SELECT 1 FROM chunks WHERE entity_type='meeting' AND entity_id='done1'
                AND text LIKE '%Meeting with Sasha, Mara%' AND text LIKE '%Release planning for Ledger%'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+
+    // 5d. Voices: the review offers each voice told apart, and naming one labels its lines and remembers the person.
+    c.execute(
+        "INSERT INTO meetings(id, title, started_at, ended_at, state, notes) VALUES('spk1','Call with voices',?1,?2,'done',?3)",
+        rusqlite::params![t - 2000, t - 500, json!({"summary": ["x"], "decisions": [], "action_items": [], "open_questions": [], "topics": [], "features_mentioned": [], "language_mix": "en"}).to_string()],
+    )
+    .unwrap();
+    let e = |v: f32| -> Vec<u8> { [v, 0.0f32].iter().flat_map(|f| f.to_le_bytes()).collect() };
+    for (idx, secs, vec) in [(0, 300.0, e(1.0)), (1, 80.0, e(0.0))] {
+        c.execute(
+            "INSERT INTO meeting_speakers(meeting_id, idx, seconds, embedding) VALUES('spk1', ?1, ?2, ?3)",
+            rusqlite::params![idx, secs, vec],
+        )
+        .unwrap();
+    }
+    c.execute("INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('spk1','them',1000,3000,'Speaker 1','we ship on friday')", []).unwrap();
+    c.execute("INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('spk1','them',4000,6000,'Speaker 2','ok')", []).unwrap();
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 13, "view_id": "meetings", "params": {"review": "spk1"}}));
+    let sv = wait_for("the review with voices", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 13)
+    });
+    let ids: Vec<&str> = sv["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert_eq!(
+        &ids[..4],
+        ["mr|spk1", "mn|spk1", "ms|spk1|0", "ms|spk1|1"],
+        "{ids:?}"
+    );
+    assert_eq!(sv["rows"][2]["subtitle"], "5 min · “we ship on friday”");
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 70, "row_id": "ms|spk1|0", "view_session": 13}));
+    let vf = wait_for("the voice form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 70)
+    });
+    assert_eq!(
+        (
+            vf["preview"]["type"].clone(),
+            vf["preview"]["fields"][0]["kind"].clone()
+        ),
+        (json!("form"), json!("tags"))
+    );
+    trowel.push_event(json!({"event": "ext_action", "row_id": "ms|spk1|0", "action_id": "save-speaker", "view_session": 13, "form": {"who": ["Sasha"]}}));
+    wait_for("the voice to be named", 10, || {
+        c.query_row(
+            "SELECT 1 FROM segments WHERE meeting_id='spk1' AND speaker='Sasha'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    wait_for("the voiceprint to be remembered", 10, || {
+        c.query_row(
+            "SELECT 1 FROM speakers WHERE name='Sasha' AND voiceprint IS NOT NULL",
             [],
             |r| r.get::<_, i64>(0),
         )

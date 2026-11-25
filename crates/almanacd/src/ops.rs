@@ -2,6 +2,7 @@
 //! timeline, one entity's text, and the Inbox. Each takes the request's parameters and returns the result
 //! object or a protocol error; `server.rs` only routes.
 
+use almanac_collect::calendar::Vault as _;
 use almanac_core::jobs;
 use almanac_core::proto::Code;
 use almanac_index::{hybrid, Filters};
@@ -398,13 +399,50 @@ fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeti
     // On the list: open, waiting or done; waiting for the person's yes: suggested.
     let todos = count("open") + count("waiting") + count("done");
     let pending_tasks = count("suggested");
+    // The names of the guests of the calendar event this meeting started inside: offered, never saved by themselves.
+    let guests: Vec<String> = conn
+        .query_row(
+            "SELECT e.attendees FROM meetings m JOIN calendar_events e ON e.id = m.calendar_event_id WHERE m.id = ?1",
+            [&m.id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|a| serde_json::from_str::<Vec<Value>>(&a).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter(|g| g["self"] != json!(true))
+        .filter_map(|g| g["name"].as_str().map(str::to_string))
+        .collect();
     json!({"id": m.id, "title": m.title, "started_at": m.started_at, "day": d.clock.day_key(m.started_at),
            "minutes": m.ended_at.map_or(0, |e| (e - m.started_at) / 60), "state": m.state,
            "failed_step": m.failed_step, "error": m.error, "progress": m.progress, "language": m.language,
            "attendees": m.attendees, "description": m.description, "reviewed": m.reviewed,
            "details_saved": m.details_saved,
-           "todos": todos, "pending_tasks": pending_tasks, "audio_deleted": m.audio_deleted,
+           "todos": todos, "pending_tasks": pending_tasks, "calendar_guests": guests, "audio_deleted": m.audio_deleted,
            "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
+}
+
+/// `meeting_start {title?}`: begins recording now (the same as the detector does for a call).
+pub fn meeting_start(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let title = str_of(p, "title");
+    tokio::task::block_in_place(|| crate::capture::get().start(d, title, false)).map_err(bad)
+}
+
+/// `meeting_stop {discard?}`: ends the recording and queues it (or throws it away).
+pub fn meeting_stop(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let discard = p.get("discard").and_then(Value::as_bool).unwrap_or(false);
+    tokio::task::block_in_place(|| crate::capture::get().stop(d, discard, None)).map_err(bad)
+}
+
+/// `meeting_mark`: a moment to remember, stored as ms since the start.
+pub fn meeting_mark(_d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    crate::capture::get().mark().map_err(bad)
+}
+
+/// `meeting_resume`: undo a stop for silence, within five minutes.
+pub fn meeting_resume(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    tokio::task::block_in_place(|| crate::capture::get().resume_last(d)).map_err(bad)
 }
 
 /// `meeting_list {limit?}`: newest first.
@@ -425,6 +463,37 @@ pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 
 fn meeting_id(p: &Map<String, Value>) -> Result<&str, (Code, String)> {
     str_of(p, "meeting").ok_or_else(|| bad("\"meeting\" (the meeting id) is required"))
+}
+
+/// `calendar_list`: today's and tomorrow's events as last read from Google.
+pub fn calendar_list(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let from = d.clock.bounds(d.clock.day_of(now())).0;
+    let mut s = conn
+        .prepare("SELECT id, title, start_at, end_at, link FROM calendar_events WHERE end_at >= ?1 ORDER BY start_at")
+        .map_err(internal)?;
+    let events: Vec<Value> = s
+        .query_map([from], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "start": r.get::<_, i64>(2)?,
+                      "end": r.get::<_, i64>(3)?, "link": r.get::<_, Option<String>>(4)?}))
+        })
+        .map_err(internal)?
+        .flatten()
+        .collect();
+    Ok(
+        json!({"events": events, "signed_in": almanac_collect::calendar::Keyring.load().is_some(),
+              "client": almanac_collect::calendar::client_file(&d.paths.config_dir).exists()}),
+    )
+}
+
+/// `calendar_sync`: read the calendar again now (the job runs every ten minutes anyway).
+pub fn calendar_sync(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let _ = conn.execute(
+        "UPDATE jobs SET next_at=?1, state='queued' WHERE key=?2 AND state IN ('queued','done')",
+        params![now(), crate::meetings::CALENDAR_KEY],
+    );
+    Ok(json!({"queued": true}))
 }
 
 /// `people_list`: the names the person has saved, the ones used most first.
@@ -484,8 +553,30 @@ pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             ));
         }
     }
+    // The voices told apart on the other side: who the person named, how long each spoke, a few of its words.
+    let speakers: Vec<Value> = almanac_core::meetings::speakers(&conn, id)
+        .map_err(internal)?
+        .iter()
+        .map(|s| {
+            let words: String = segs
+                .iter()
+                .filter(|g| g.speaker.as_deref() == Some(s.label.as_str()))
+                .map(|g| {
+                    g.clean
+                        .as_deref()
+                        .filter(|c| !c.is_empty())
+                        .unwrap_or(&g.raw)
+                })
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            json!({"idx": s.idx, "name": s.name, "label": s.label, "seconds": s.seconds,
+                   "words": words.chars().take(120).collect::<String>()})
+        })
+        .collect();
     Ok(
-        json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len()}),
+        json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len(),
+              "speakers": speakers}),
     )
 }
 
@@ -528,6 +619,37 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 .map_err(internal)?;
             Ok(json!({"attendees": names, "reviewed": reviewed}))
         }
+        "speaker" => {
+            // The person says who a voice is: its lines take the name and the voice is remembered.
+            let idx = p
+                .get("idx")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| bad("\"idx\" is required"))?;
+            let name = match p.get("name") {
+                Some(Value::Array(a)) => a.iter().find_map(Value::as_str).map(str::to_string),
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => None,
+            };
+            if !almanac_core::meetings::name_speaker(&conn, id, idx, name.as_deref(), t)
+                .map_err(internal)?
+            {
+                return Err((Code::NotFound, format!("no voice {idx} in {id}")));
+            }
+            let _ = conn.execute(
+                "UPDATE jobs SET next_at=?1 WHERE key IN (?2, ?3) AND state='queued'",
+                params![t, crate::vault::KEY, crate::indexing::KEY],
+            );
+            let label = almanac_core::meetings::speakers(&conn, id)
+                .map_err(internal)?
+                .into_iter()
+                .find(|s| s.idx == idx)
+                .map(|s| s.label);
+            Ok(json!({"label": label}))
+        }
+        "diarize" => {
+            crate::meetings::queue_diarize(&conn, id, t).map_err(internal)?;
+            Ok(json!({"queued": "diarize"}))
+        }
         "finish_review" => {
             let done = almanac_core::meetings::mark_reviewed(&conn, id, t).map_err(internal)?;
             Ok(json!({"reviewed": done}))
@@ -562,8 +684,10 @@ pub fn meeting_do(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "forget" => {
             let m = almanac_core::meetings::get(&conn, id).map_err(internal)?;
             if let Some(dir) = m.as_ref().and_then(|m| m.audio_dir.clone()) {
-                if m.is_some_and(|m| ["transcribing", "queued"].contains(&m.state.as_str())) {
-                    return Err(bad("it is being transcribed; wait or cancel the job first"));
+                if m.is_some_and(|m| {
+                    ["transcribing", "queued", "recording", "stopping"].contains(&m.state.as_str())
+                }) {
+                    return Err(bad("it is being recorded or transcribed; stop it first"));
                 }
                 let _ = std::fs::remove_dir_all(dir);
             }
