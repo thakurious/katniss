@@ -56,9 +56,42 @@ fn agent_of<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// The value as a row's capsule: short enough to leave the title its room. A long path is its last folder
+/// (`…/personal-team-2`), other long text is cut; the preview has the whole value.
+pub fn chip_value(item: &Value) -> String {
+    const MAX: usize = 24;
+    let full = show(item);
+    if full.chars().count() <= MAX {
+        return full;
+    }
+    if full.contains('/') {
+        let last = full.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if !last.is_empty() && last.chars().count() < MAX - 1 {
+            return format!("…/{last}");
+        }
+    }
+    let cut: String = full.chars().take(MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// A setting's name on its row: its label, or (for a key without one) the key in words, never empty.
+pub fn title_of(item: &Value) -> String {
+    let label = str_of(item, "label").trim();
+    if !label.is_empty() {
+        return label.to_string();
+    }
+    let key = str_of(item, "key");
+    let words = key.rsplit('.').next().unwrap_or(key).replace('_', " ");
+    let mut c = words.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => "Setting".into(),
+    }
+}
+
 pub fn setting_row(item: &Value, list: &Value) -> Value {
     let key = str_of(item, "key");
-    let mut chips = vec![json!({"text": show(item), "tone": "accent"})];
+    let mut chips = vec![json!({"text": chip_value(item), "tone": "accent"})];
     match str_of(item, "source") {
         "settings.toml" => chips.push(json!({"text": "set here", "tone": "blue"})),
         "config.toml" => chips.push(json!({"text": "config.toml", "tone": "muted"})),
@@ -88,7 +121,7 @@ pub fn setting_row(item: &Value, list: &Value) -> Value {
     if str_of(item, "source") == "settings.toml" {
         actions.push(json!({"id": "reset", "label": "Back to config.toml", "keys": "ctrl+delete"}));
     }
-    json!({"id": format!("s|{key}"), "title": str_of(item, "label"), "subtitle": subtitle,
+    json!({"id": format!("s|{key}"), "title": title_of(item), "subtitle": subtitle,
            "icon": "settings", "group": group_of(key), "accessories": chips, "actions": actions})
 }
 
@@ -236,7 +269,7 @@ pub fn preview(list: &Value, key: &str) -> Value {
         body.push_str("\nNo backup is set: when the primary fails or is out of budget, background work waits and Ask says why.\n");
     }
     body.push_str("\n*Settings never edits config.toml. It writes ~/.config/almanac/settings.toml, which wins key by key.*");
-    json!({"type": "markdown", "title": str_of(item, "label"), "properties": props, "markdown": body})
+    json!({"type": "markdown", "title": title_of(item), "properties": props, "markdown": body})
 }
 
 /// The form that changes one setting.
@@ -259,9 +292,9 @@ pub fn form(list: &Value, key: &str) -> Value {
         _ => "",
     };
     let label = if hint.is_empty() {
-        str_of(item, "label").to_string()
+        title_of(item)
     } else {
-        format!("{} ({hint})", str_of(item, "label"))
+        format!("{} ({hint})", title_of(item))
     };
     let mut field = json!({"id": "value", "label": label, "required": true, "value": current});
     match ty {
@@ -281,7 +314,7 @@ pub fn form(list: &Value, key: &str) -> Value {
         }
         _ => field["kind"] = json!("text"),
     }
-    json!({"type": "form", "title": str_of(item, "label"), "fields": [field],
+    json!({"type": "form", "title": title_of(item), "fields": [field],
            "submit": {"id": "set-save", "label": "Save", "keys": "ctrl+enter"}})
 }
 
@@ -349,6 +382,55 @@ mod tests {
             .iter()
             .any(|a| a["text"] == "after restart"));
         assert_eq!(rows(&l, "agents", "backup", "x").len(), 1, "typing filters");
+    }
+
+    #[test]
+    fn every_setting_row_has_a_title_and_a_capsule_that_leaves_it_room() {
+        // Every key Settings can change, as `settings_list` sends it, with the long path the Claude account really has.
+        let items: Vec<Value> = almanac_core::settings::KEYS
+            .iter()
+            .map(|k| {
+                let value = match k.path {
+                    "llm.claude_config_dir" => {
+                        json!("~/.local/state/omarchy/agents/accounts/claude/personal-team-2")
+                    }
+                    "jira.jql" => json!("assignee = currentUser() AND sprint in openSprints() ORDER BY rank"),
+                    _ => json!("x"),
+                };
+                json!({"key": k.path, "section": k.section, "label": k.label, "help": k.help, "ty": "text",
+                       "choices": [], "applies": "live", "value": value, "source": "default", "base": value})
+            })
+            .collect();
+        let list = json!({"items": items, "agents": {"primary": {"ready": true, "detail": "d"}}});
+        let mut seen = 0;
+        for chip in ["agents", "integrations", "meetings"] {
+            for r in rows(&list, chip, "", "2026-11-25") {
+                seen += 1;
+                let title = r["title"].as_str().unwrap_or("");
+                assert!(!title.trim().is_empty(), "a row without a title: {r}");
+                let cap = r["accessories"][0]["text"].as_str().unwrap();
+                assert!(cap.chars().count() <= 24, "{cap:?} crowds out {title:?}");
+            }
+        }
+        assert_eq!(
+            seen,
+            almanac_core::settings::KEYS.len(),
+            "every key is on a chip"
+        );
+        let claude = rows(&list, "agents", "", "x")
+            .into_iter()
+            .find(|r| r["id"] == "s|llm.claude_config_dir")
+            .unwrap();
+        assert_eq!(claude["title"], "Claude account directory");
+        assert_eq!(claude["accessories"][0]["text"], "…/personal-team-2");
+        // The preview keeps the whole value.
+        assert_eq!(
+            preview(&list, "llm.claude_config_dir")["properties"][0]["value"],
+            "~/.local/state/omarchy/agents/accounts/claude/personal-team-2"
+        );
+        // A key without a label still gets a name.
+        let bare = json!({"key": "worklog.idle_stop_minutes", "label": "", "value": 1});
+        assert_eq!(title_of(&bare), "Idle stop minutes");
     }
 
     #[test]
