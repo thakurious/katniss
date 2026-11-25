@@ -46,6 +46,11 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
         include_str!("../migrations/010_speakers.sql"),
     ),
     (11, "worklog", include_str!("../migrations/011_worklog.sql")),
+    (
+        12,
+        "no_calendar",
+        include_str!("../migrations/012_no_calendar.sql"),
+    ),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;

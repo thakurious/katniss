@@ -155,6 +155,15 @@ and `external_id` so a Jira worklog is the same row and is never sent or fetched
 meetings for the person to confirm) wait for A9.4's time per project, which they need to be right; Jira worklog sync is A12;
 the Daybook does not show time yet.
 
+## D23. No Google Calendar (human, 2026-11-25)
+The human does not want Google Calendar in Almanac: Almanac records the calls itself and names them (`Call HH:MM`, or the title the
+person gives), so a calendar adds nothing. **Removed:** A6.10 (OAuth, keyring token, `calendar_events`, the 10-minute job, `almanac
+calendar`), meeting titles and guest names from events, the `meetings.auto_detect = "auto-calendar"` mode (now `ask | auto | off`),
+`sources.calendar`, A9.3's "calendar match" confidence (a call is detected from the microphone stream alone) and the Today view's
+calendar list. Migration 12 drops the table, `meetings.calendar_event_id` and the job. **Gmail** will be built later as its own
+integration (Google sign-in then, with its own client), not through this code. `~/Projects/meetnotes` and its data and config were
+deleted at the human's request (that included an old Google token and client file).
+
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with
 `-DGGML_VULKAN=1` (spike used commit `cb4da34`), model `ggml-large-v3-turbo-q5_0.bin` (574 MB), Silero v5.1.2 VAD

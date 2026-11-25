@@ -174,26 +174,20 @@ impl Capture {
             .unwrap_or_default();
         let id = t.format("%Y%m%d-%H%M%S").to_string();
         let dir = meetings.join(&id);
-        // A calendar event running now names the meeting (A6.4); otherwise "Call HH:MM".
-        let event = open(d).ok().and_then(|c| {
-            almanac_collect::calendar::matching(&c, started_at)
-                .ok()
-                .flatten()
-        });
+        // The person's title, else "Call HH:MM".
         let title = title
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .or_else(|| event.as_ref().map(|e| e.title.clone()))
             .unwrap_or_else(|| format!("Call {}", t.format("%H:%M")));
         let mic = d.config.meetings.record_mic;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         write_meeting_json(&dir, &id, &title, started_at, None, None);
         let conn = open(d)?;
         conn.execute(
-            "INSERT INTO meetings(id, title, started_at, platform, state, audio_dir, calendar_event_id, updated_at)
-             VALUES(?1, ?2, ?3, 'daemon', 'recording', ?4, ?5, ?3)",
-            params![id, title, started_at, dir.display().to_string(), event.as_ref().map(|e| e.id.clone())],
+            "INSERT INTO meetings(id, title, started_at, platform, state, audio_dir, updated_at)
+             VALUES(?1, ?2, ?3, 'daemon', 'recording', ?4, ?3)",
+            params![id, title, started_at, dir.display().to_string()],
         )
         .map_err(|e| e.to_string())?;
         let recorder = Recorder::start(
@@ -862,48 +856,6 @@ mod tests {
         );
         assert_eq!(row(&e.d, "empty").0, "discarded");
         assert_eq!(recover(&e.d).unwrap(), 0, "nothing to do the second time");
-        let _ = std::fs::remove_dir_all(&e.root);
-    }
-
-    #[test]
-    fn a_calendar_event_running_now_names_the_meeting() {
-        let e = env("calendar", "tone");
-        let c = open(&e.d).unwrap();
-        let t = now();
-        c.execute(
-            "INSERT INTO calendar_events(id, title, start_at, end_at, attendees, updated_at) VALUES('ev1','Sprint planning',?1,?2,?3,1)",
-            params![t - 120, t + 1700, r#"[{"name":"Sasha Kane","self":false},{"name":"Me","self":true}]"#],
-        )
-        .unwrap();
-        let cap = Capture::with_tools(e.tools.clone());
-        let id = cap.start(&e.d, None, true).unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let (title, ev): (String, Option<String>) = c
-            .query_row(
-                "SELECT title, calendar_event_id FROM meetings WHERE id=?1",
-                [&id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(
-            (title.as_str(), ev.as_deref()),
-            ("Sprint planning", Some("ev1"))
-        );
-        cap.stop(&e.d, true, None).unwrap();
-        // A title the person gave wins over the calendar.
-        let id = cap.start(&e.d, Some("Mine"), false).unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let title: String = c
-            .query_row("SELECT title FROM meetings WHERE id=?1", [&id], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(title, "Mine");
-        cap.stop(&e.d, true, None).unwrap();
         let _ = std::fs::remove_dir_all(&e.root);
     }
 }

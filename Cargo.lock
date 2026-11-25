@@ -56,14 +56,11 @@ name = "almanac-collect"
 version = "0.0.1"
 dependencies = [
  "almanac-core",
- "base64 0.22.1",
  "chrono",
  "chrono-tz",
- "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
