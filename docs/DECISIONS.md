@@ -94,7 +94,7 @@ Deviations from the A6 text, each easy to reverse:
   "never auto-record without a calendar match", which needs the calendar of A6.10 that doesn't exist yet). `meetings.auto_detect =
   "auto"` (set in `~/.config/almanac/config.toml`, backup `config.toml.bak.almanac-*`): when a browser, Slack, Zoom, Teams or Discord
   holds a *running microphone stream* in PipeWire for 6 s, the daemon starts the bar recorder; it stops it 30 seconds after the stream
-  is gone (D22; first 2 minutes, which was too slow in the first real call), and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
+  is gone (first 2 minutes, which was too slow in the first real call), and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
   it runs. A browser microphone stream for something that isn't a call (dictation) records too, until 30 seconds after it ends;
   recordings under 45 s are dropped. **This records other people's voices without asking them: use a headset, and say so on calls
   where that matters.** `ask` (the default for everyone else) only shows "A call looks to be on". Turn it off with `auto_detect =
@@ -139,6 +139,21 @@ Deviations from the A6 text, each easy to reverse:
 - **Daybook**: a `## Meetings` section (time, title, the typed names, summary, decisions, link) is written from the database, not by the model;
   a day with meetings gets a new evidence hash, so it is amended once (one Sonnet call per such day within the 7-day amend window).
 - **Retention**: `meetings.delete_old_audio = true` deletes the recording of a done and reviewed meeting after `keep_audio_days`; off by default.
+
+## D22. Time and a daily work log on todos (human, 2026-11-25; the agent built it before A8 at the human's request)
+The human asked for daily work logging and time tracking on todos, to be filled from Jira later (A12) and available for todos
+made by hand. Chosen: (1) **both a timer and typed entries**: start/stop a timer on a todo (Trowel `Ctrl+T`, the Island Stop
+button, `almanac time`) and add or edit entries by hand (`1h 30m`, `45m`, on any day); (2) **entries are per day, on a todo,
+with a note** (what was done); a *Work log* view lists a day with its total; (3) built **before A8**.
+Rules: one timer at a time (starting another stops the first); only open or waiting todos can be timed; finishing or dropping a
+todo stops its timer; a timer under 30 s is dropped; an entry is 1 min to 16 h; a timer stops at the last input after
+`worklog.idle_stop_minutes` (default 15, 0 = never) of idleness, unless a call is being recorded, and when the laptop goes to
+sleep, and the person is told once ("Timer stopped because you were away") with a button to add a note; notes are redacted like
+every stored text; nothing is logged by a model or without the person. Entries have `source` (`timer`, `manual`, later `jira`)
+and `external_id` so a Jira worklog is the same row and is never sent or fetched twice. Table `time_entries` (migration 11).
+**Not built, on purpose:** the *suggested entries* (Almanac drafting "you worked 2 h in ledger today" from sessions, commits and
+meetings for the person to confirm) wait for A9.4's time per project, which they need to be right; Jira worklog sync is A12;
+the Daybook does not show time yet.
 
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
 The human chose speed now and tuning later over finishing the accuracy tests. Engine: whisper.cpp built with

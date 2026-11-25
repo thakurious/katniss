@@ -529,6 +529,9 @@ output_script = "roman"           # "roman" | "devanagari" | "as-spoken"
 
 [backfill]
 days = 120                         # D17
+
+[worklog]
+idle_stop_minutes = 15             # D22: a running timer stops at the last input after this long away (0 = never)
 ```
 
 Validation errors make `almanacd` refuse to start with a clear message (and `almanac doctor`
@@ -1310,6 +1313,22 @@ seconds (shown: the tick arrives in under 4 s in the end-to-end test); text edit
 below it become todos once each. The Island posts "N todos due today" once after 16:00. `almanac todo add|list|done|reopen|waiting|drop|snooze|edit`.
 
 ---
+
+## A7b. Time and the work log (D22)
+
+Built 2026-11-25 (branch `a6b-worklog`), after the human asked for daily work logging and time tracking on todos.
+- **Data:** `time_entries` (migration 11): `todo_id`, `day`, `started_at`/`ended_at` (a running timer has no end), `seconds`, `note`,
+  `source` (`timer`, `manual`, later `jira` with `external_id`), `auto_stopped` (`idle` or `sleep`). One running timer at a time
+  (a unique index). `almanac-core::worklog` has the rules and `parse_duration` (`1h 30m`, `90m`, `1.5h`, `1:30`, `45`).
+- **Daemon:** ops `time_start`, `time_stop`, `time_running`, `time_add`, `time_update`, `time_delete`, `time_day`; `todo_*` answers carry
+  `time {total, today, running_since}`. `almanacd/src/worklog.rs` stops a timer when the person has been idle for
+  `worklog.idle_stop_minutes` (not while a call is being recorded) and when the laptop sleeps, and hands the notice out once.
+- **CLI:** `almanac time start|stop|status|add|log|edit|rm`.
+- **Trowel:** on a todo, `Ctrl+T` starts the timer (or, while it runs, asks "what did you do?" and stops it) and `Ctrl+L` logs time
+  by hand; the row shows "● Timing" or the total, the preview a Time line. New command and view **Work log** (Today · Yesterday · This
+  week; rows by day with the day's total; ↵ edits an entry, Ctrl+Delete deletes it with an Undo). The Island counts the timer up with
+  a Stop button, and after a stop says what was logged with "Add a note".
+- **Later:** suggested entries from sessions/commits/meetings need A9.4; Jira worklog sync is A12; a Daybook "Time" line comes with A9.4.
 
 ## A8. MCP server and agent hooks
 

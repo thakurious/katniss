@@ -354,6 +354,10 @@ pub fn set_status(conn: &Connection, id: i64, status: &str, now: i64) -> Result<
                 snoozed_until=CASE WHEN ?2='open' THEN NULL ELSE snoozed_until END WHERE id=?1",
         params![id, status, now],
     )?;
+    if matches!(status, "done" | "dropped") {
+        // A finished todo can't keep a timer running (D22).
+        let _ = crate::worklog::stop_for_todo(conn, id, now);
+    }
     get(conn, id)
 }
 

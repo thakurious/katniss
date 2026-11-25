@@ -36,6 +36,7 @@ pub struct Config {
     pub llm: Llm,
     pub meetings: Meetings,
     pub backfill: Backfill,
+    pub worklog: Worklog,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,6 +296,22 @@ impl Default for Backfill {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Worklog {
+    /// A running timer is stopped (at the last input) once the keyboard and pointer have been still this long and
+    /// no call is being recorded; `0` never stops it (D22). A timer also stops when the laptop sleeps.
+    pub idle_stop_minutes: u32,
+}
+
+impl Default for Worklog {
+    fn default() -> Self {
+        Self {
+            idle_stop_minutes: 15,
+        }
+    }
+}
+
 impl Config {
     /// Reads and validates `path`. A missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -428,6 +445,12 @@ impl Config {
             return Err(bad(
                 "meetings.language",
                 format!("expected \"auto\" or a two-letter code like \"hi\", got {lang:?}"),
+            ));
+        }
+        if self.worklog.idle_stop_minutes > 1440 {
+            return Err(bad(
+                "worklog.idle_stop_minutes",
+                "at most 1440 (a day), or 0 for never".into(),
             ));
         }
         if self.backfill.days > 3650 {
