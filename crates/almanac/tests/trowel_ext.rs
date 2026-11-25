@@ -351,9 +351,10 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .filter_map(|v| v["replace"].as_str().map(str::to_string))
         .collect::<Vec<_>>()
         .join("|");
+    // Trowel renders the stream itself: it stays Markdown, with the citation as written.
     assert!(
-        !streamed.contains("**"),
-        "a stream shows no Markdown marks: {streamed}"
+        streamed.contains("You built the mandate retry flow [1]"),
+        "the stream keeps its [n]: {streamed}"
     );
     let with_sources = wait_for("the sources", 10, || {
         trowel.received().into_iter().rev().find(|v| {
@@ -384,12 +385,15 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     });
     assert_eq!(p["preview"]["type"], "markdown");
     let md = p["preview"]["markdown"].as_str().unwrap();
-    assert!(!md.contains("## "), "the question is not repeated: {md}");
     assert!(
-        md.contains("You built the mandate retry flow¹ and more."),
+        md.starts_with("You built the mandate retry flow [1] and more."),
+        "the question is not repeated and [1] stays a citation: {md}"
+    );
+    assert!(
+        md.contains("\n\n## Sources\n\n- [1] Mandate retry flow"),
         "{md}"
     );
-    assert!(!md.contains("[9]"), "{md}");
+    assert!(!md.contains("[9]") && !md.contains('\u{a0}'), "{md}");
     // It is kept: a later, empty Ask view lists it under "Earlier".
     trowel.push_event(
         json!({"event": "ext_view_open", "view_session": 8, "view_id": "ask", "params": {}}),
@@ -417,14 +421,13 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
                 .filter(|r| r["id"].as_str().is_some_and(|i| i.starts_with("add|")))
         })
     });
-    assert!(
-        add_row["accessories"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|a| a["tone"] == "accent"),
-        "the date it understood is a capsule: {add_row}"
+    assert_eq!(
+        add_row["accessories"].as_array().unwrap().len(),
+        1,
+        "the date it understood is the one tag: {add_row}"
     );
+    assert_eq!(add_row["accessories"][0]["tone"], "accent");
+    assert_eq!(add_row["glyph"]["kind"], "dashed");
     trowel.push_event(json!({"event": "ext_action", "row_id": add_row["id"], "action_id": "add", "view_session": 9}));
     let todo_id = wait_for("the todo", 10, || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
@@ -589,10 +592,17 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     });
     let md = mp["preview"]["markdown"].as_str().unwrap();
     assert!(
-        md.contains("We settled the release date.")
-            && md.contains("[00:01] **Them:** we ship on friday"),
+        md.contains("## Summary\n\n- We settled the release date.")
+            && md.contains("## Transcript\n\n**Them** · 00:01 — we ship on friday"),
         "{md}"
     );
+    // Clean Markdown for Trowel's renderer: no quotes, callouts or indented lines.
+    for line in md.lines() {
+        assert!(
+            !line.starts_with(' ') && !line.starts_with('>'),
+            "{line:?} in {md}"
+        );
+    }
     assert_eq!(mp["preview"]["title"], "Weekly sync");
     trowel.push_event(json!({"event": "ext_action", "row_id": "mt|bad1", "action_id": "retry", "view_session": 10}));
     wait_for("the retry to be queued", 10, || {
@@ -870,7 +880,20 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .find(|r| r["id"] == tid)
         .unwrap()
         .clone();
-    assert!(row["accessories"].to_string().contains("Timing"), "{row}");
+    // The running timer is the row's one tag ("● 00:00"), and the glyph says it is in progress.
+    assert_eq!(row["accessories"].as_array().unwrap().len(), 1, "{row}");
+    assert!(
+        row["accessories"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("● "),
+        "{row}"
+    );
+    assert_eq!(
+        row["glyph"],
+        json!({"kind": "half", "tone": "info"}),
+        "{row}"
+    );
     assert!(
         row["actions"].to_string().contains("Stop the timer"),
         "{row}"
@@ -946,7 +969,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
     );
     let typed = wrows
         .iter()
-        .find(|r| r["subtitle"] == "call with the accountant")
+        .find(|r| r["keywords"] == json!(["call with the accountant"]))
         .unwrap()["id"]
         .as_str()
         .unwrap()
@@ -1328,7 +1351,10 @@ fn integrations_cards_a_jira_todo_and_a_mail_preview_that_waits_for_enter() {
         "the switches follow the cards"
     );
     let jira_card = &v["rows"][0];
-    assert_eq!(jira_card["accessories"][0]["text"], "on");
+    assert_eq!(
+        jira_card["accessories"][0],
+        json!({"text": "On", "tone": "ok"})
+    );
     assert!(
         jira_card["subtitle"]
             .as_str()
@@ -1721,13 +1747,18 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
             "In Progress",
             sprint(1, "AD Sprint 9"),
         ),
-        mk(
-            "AD-10",
-            "Second task",
-            "new",
-            "To Do",
-            sprint(1, "AD Sprint 9"),
-        ),
+        {
+            let mut i = mk(
+                "AD-10",
+                "Second task",
+                "new",
+                "To Do",
+                sprint(1, "AD Sprint 9"),
+            );
+            i["fields"]["description"] = json!({"type": "doc", "content": [{"type": "paragraph",
+                "content": [{"type": "text", "text": "Retry the upload when it times out."}]}]});
+            i
+        },
         mk(
             "AD-11",
             "Cleanup plans",
@@ -1836,10 +1867,16 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
         .iter()
         .map(|a| a["text"].as_str().unwrap())
         .collect();
-    // The row keeps room for the title: Jira's own status is the capsule, the rest is the subtitle line.
-    assert!(chips.contains(&"In Progress"), "{chips:?}");
-    let sub = first["subtitle"].as_str().unwrap();
-    assert!(sub.starts_with("AD-9") && sub.contains("3 SP"), "{sub}");
+    // The row keeps room for the title: Jira's status is the glyph, the key is inline, and the name, points and
+    // estimates are in the preview (the filter still finds them).
+    assert!(chips.len() <= 1, "{chips:?}");
+    assert!(!chips.contains(&"In Progress"), "{chips:?}");
+    assert_eq!(first["subtitle"], "AD-9");
+    assert_eq!(first["glyph"], json!({"kind": "half", "tone": "info"}));
+    assert!(first["keywords"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("In Progress")));
     assert!(first["actions"]
         .as_array()
         .unwrap()
@@ -1858,9 +1895,35 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
     });
     assert_eq!(done["rows"][0]["title"], "Cleanup plans");
     assert_eq!(
-        done["rows"][0]["accessories"][0],
-        json!({"text": "Done", "tone": "ok"})
+        done["rows"][0]["glyph"],
+        json!({"kind": "tick", "tone": "success"})
     );
+    assert_eq!(done["rows"][0]["accessories"], json!([]));
+
+    // A task's preview: the summary as the title, the key as a tag, Jira's fields as properties, the description.
+    let second: i64 = rusqlite::Connection::open(root.db())
+        .unwrap()
+        .query_row("SELECT id FROM todos WHERE jira='AD-10'", [], |r| r.get(0))
+        .unwrap();
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 94, "row_id": format!("t|{second}"), "view_session": 40}));
+    let jp = wait_for("a Jira task's preview", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 94)
+    });
+    assert_eq!(jp["preview"]["title"], "Second task", "{jp}");
+    assert_eq!(
+        jp["preview"]["tags"][0],
+        json!({"text": "AD-10", "tone": "blue"})
+    );
+    let jmd = jp["preview"]["markdown"].as_str().unwrap();
+    assert!(
+        jmd.contains("## Description\n\nRetry the upload when it times out."),
+        "{jmd}"
+    );
+    assert!(jp["preview"]["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["label"] == "Estimate" && x["value"] == "2 h \u{b7} 1 h left"));
 
     // Edit AD-9: story points and labels. The form is the preview; saving makes a preview that waits.
     let todo: i64 = rusqlite::Connection::open(root.db())

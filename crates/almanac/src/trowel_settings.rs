@@ -89,28 +89,30 @@ pub fn title_of(item: &Value) -> String {
     }
 }
 
+/// A setting's row: its label, what it is inline, and at most two tags, the most important first: the value ("On" in
+/// accent, other values neutral), then the one thing to know about it: the agent isn't ready, it applies after a
+/// restart, or it comes from config.toml. Where else it is set is in the preview; the key finds the row (`keywords`).
 pub fn setting_row(item: &Value, list: &Value) -> Value {
     let key = str_of(item, "key");
-    let mut chips = vec![json!({"text": chip_value(item), "tone": "accent"})];
-    match str_of(item, "source") {
-        "settings.toml" => chips.push(json!({"text": "set here", "tone": "blue"})),
-        "config.toml" => chips.push(json!({"text": "config.toml", "tone": "muted"})),
-        _ => {}
-    }
-    if restart_needed(item) {
-        chips.push(json!({"text": "after restart", "tone": "muted"}));
-    }
+    let value = match &item["value"] {
+        Value::Bool(true) => json!({"text": "On", "tone": "accent"}),
+        Value::Bool(false) => json!({"text": "Off", "tone": "muted"}),
+        _ => json!({"text": chip_value(item), "tone": "muted"}),
+    };
+    let mut chips = vec![value];
     let agent = agent_of(list, key);
     let subtitle = match agent {
         Some(a) if a["ready"] == json!(true) => str_of(a, "detail").to_string(),
         Some(a) => format!("not ready: {}", str_of(a, "detail")),
         None if key == "llm.backup" => "no backup: when the primary fails, the work waits".into(),
-        None => str_of(item, "help").to_string(),
+        None => plain_help(str_of(item, "help")),
     };
-    if let Some(a) = agent {
-        if a["ready"] != json!(true) {
-            chips.push(json!({"text": "not ready", "tone": "warn"}));
-        }
+    if agent.is_some_and(|a| a["ready"] != json!(true)) {
+        chips.push(json!({"text": "Not ready", "tone": "warn"}));
+    } else if restart_needed(item) {
+        chips.push(json!({"text": "After restart", "tone": "warn"}));
+    } else if str_of(item, "source") == "config.toml" {
+        chips.push(json!({"text": "config.toml", "tone": "muted"}));
     }
     let mut actions =
         vec![json!({"id": "edit", "label": "Change", "keys": "enter", "opens": "form"})];
@@ -123,7 +125,8 @@ pub fn setting_row(item: &Value, list: &Value) -> Value {
         actions.push(json!({"id": "reset", "label": "Back to config.toml", "keys": "ctrl+delete"}));
     }
     json!({"id": format!("s|{key}"), "title": title_of(item), "subtitle": subtitle,
-           "icon": "settings", "group": group_of(key), "accessories": chips, "actions": actions})
+           "icon": "settings", "group": group_of(key), "accessories": chips, "keywords": [key],
+           "actions": actions})
 }
 
 fn k(n: i64) -> String {
@@ -155,13 +158,12 @@ pub fn usage_rows(list: &Value, today: &str) -> Vec<Value> {
             d["calls"].as_i64().unwrap_or(0),
             d["failed"].as_i64().unwrap_or(0),
         );
-        let mut chips = vec![
-            json!({"text": format!("{} in", k(d["input"].as_i64().unwrap_or(0))), "tone": "muted"}),
-            json!({"text": format!("{} out", k(d["output"].as_i64().unwrap_or(0))), "tone": "muted"}),
-        ];
+        // Failures first; the tokens are one tag.
+        let mut chips = Vec::new();
         if failed > 0 {
             chips.push(json!({"text": format!("{failed} failed"), "tone": "warn"}));
         }
+        chips.push(json!({"text": format!("{} in \u{b7} {} out", k(d["input"].as_i64().unwrap_or(0)), k(d["output"].as_i64().unwrap_or(0))), "tone": "muted"}));
         rows.push(json!({"id": format!("su|{i}"), "title": provider_name(str_of(d, "provider")),
             "subtitle": format!("{calls} call{}", if calls == 1 { "" } else { "s" }), "icon": "settings",
             "group": crate::trowel_ext::day_label(str_of(d, "day"), today), "accessories": chips}));
@@ -230,6 +232,64 @@ pub fn rows(list: &Value, chip: &str, text: &str, today: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A config key (`meetings.delete_old_audio`), a file (`config.toml`) or a path (`~/.config/…`).
+fn is_key(w: &str) -> bool {
+    if w.starts_with("~/") || w.starts_with('/') && w.len() > 1 && w[1..].contains('/') {
+        return true;
+    }
+    let parts: Vec<&str> = w.split('.').collect();
+    parts.len() >= 2
+        && w.starts_with(|c: char| c.is_ascii_lowercase())
+        && parts.iter().all(|p| {
+            p.len() >= 2
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        })
+}
+
+/// Help on a row (plain text, no Markdown): a config key in it reads as its words ("delete old audio"), other code
+/// loses its backticks.
+pub fn plain_help(text: &str) -> String {
+    text.split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 && is_key(part) && part.contains('_') && !part.starts_with(['~', '/']) {
+                part.rsplit('.').next().unwrap_or(part).replace('_', " ")
+            } else {
+                part.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Help text with every config key, file and path in it as `code` (`meetings.delete_old_audio`, `config.toml`,
+/// `~/.config/opencode/opencode.json`), so no raw `snake_case` name reads as a word in a sentence. Text already in
+/// backticks stays as it is.
+pub fn code_keys(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut in_code = false;
+    for (i, word) in text.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let ticks = word.matches('`').count();
+        if in_code || ticks > 0 {
+            out.push_str(word);
+            in_code ^= ticks % 2 == 1;
+            continue;
+        }
+        let lead = word.len() - word.trim_start_matches(['(', '"', '“']).len();
+        let core = word[lead..].trim_end_matches(['.', ',', ';', ':', ')', '"', '”', '?', '!']);
+        let tail = &word[lead + core.len()..];
+        if is_key(core) {
+            out.push_str(&format!("{}`{core}`{tail}", &word[..lead]));
+        } else {
+            out.push_str(word);
+        }
+    }
+    out
+}
+
 /// A setting's preview: its value, where it comes from, when it applies.
 pub fn preview(list: &Value, key: &str) -> Value {
     let Some(item) = list["items"]
@@ -253,7 +313,7 @@ pub fn preview(list: &Value, key: &str) -> Value {
     } else {
         json!({"label": "Applies", "value": "from the next job"})
     });
-    let mut body = format!("{}\n", str_of(item, "help"));
+    let mut body = format!("{}\n", code_keys(str_of(item, "help")));
     if let Some(a) = agent_of(list, key) {
         body.push_str(&format!(
             "\n**{}** — {}\n",
@@ -269,7 +329,7 @@ pub fn preview(list: &Value, key: &str) -> Value {
     if str_of(item, "key") == "llm.backup" && list["agents"]["backup"].is_null() {
         body.push_str("\nNo backup is set: when the primary fails or is out of budget, background work waits and Ask says why.\n");
     }
-    body.push_str("\n*Settings never edits config.toml. It writes ~/.config/almanac/settings.toml, which wins key by key.*");
+    body.push_str("\nSettings never edits `config.toml`. It writes `~/.config/almanac/settings.toml`, which wins key by key.");
     json!({"type": "markdown", "title": title_of(item), "properties": props, "markdown": body})
 }
 
@@ -357,14 +417,16 @@ mod tests {
             .unwrap()
             .iter()
             .any(|a| a["id"] == "test"));
-        // The backup is changed here, not ready, and can be reset.
+        // The backup is changed here (the preview says so), not ready (its second tag), and can be reset.
         let texts: Vec<&str> = r[1]["accessories"]
             .as_array()
             .unwrap()
             .iter()
             .map(|a| a["text"].as_str().unwrap())
             .collect();
-        assert_eq!(texts, ["opencode", "set here", "not ready"]);
+        assert_eq!(texts, ["opencode", "Not ready"]);
+        assert_eq!(r[1]["accessories"][1]["tone"], "warn");
+        assert_eq!(r[1]["keywords"], json!(["llm.backup"]));
         let ids: Vec<&str> = r[1]["actions"]
             .as_array()
             .unwrap()
@@ -372,16 +434,19 @@ mod tests {
             .map(|a| a["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["edit", "test", "reset"]);
-        // A fraction reads as a percent; a bool as on/off.
+        // A fraction reads as a percent; a bool as On (accent) or Off.
         assert_eq!(r[2]["accessories"][0]["text"], "60 %");
-        assert_eq!(r[3]["accessories"][0]["text"], "on");
+        assert_eq!(
+            r[3]["accessories"][0],
+            json!({"text": "On", "tone": "accent"})
+        );
         let m = rows(&l, "meetings", "", "2026-11-25");
         assert_eq!(m.len(), 1);
         assert!(m[0]["accessories"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|a| a["text"] == "after restart"));
+            .any(|a| a["text"] == "After restart" && a["tone"] == "warn"));
         assert_eq!(rows(&l, "agents", "backup", "x").len(), 1, "typing filters");
     }
 
@@ -411,6 +476,18 @@ mod tests {
                 assert!(!title.trim().is_empty(), "a row without a title: {r}");
                 let cap = r["accessories"][0]["text"].as_str().unwrap();
                 assert!(cap.chars().count() <= 24, "{cap:?} crowds out {title:?}");
+                assert!(r["accessories"].as_array().unwrap().len() <= 2, "{r}");
+                // Help in a sentence never shows a raw config key.
+                let help = preview(&list, r["id"].as_str().unwrap().trim_start_matches("s|"))
+                    ["markdown"]
+                    .clone();
+                for word in help.as_str().unwrap().split_whitespace() {
+                    let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '`');
+                    assert!(
+                        bare.starts_with('`') || !(bare.contains('_') && bare.contains('.')),
+                        "{bare:?} in {help}"
+                    );
+                }
             }
         }
         assert_eq!(
@@ -432,6 +509,32 @@ mod tests {
         // A key without a label still gets a name.
         let bare = json!({"key": "worklog.idle_stop_minutes", "label": "", "value": 1});
         assert_eq!(title_of(&bare), "Idle stop minutes");
+    }
+
+    #[test]
+    fn keys_files_and_paths_in_help_are_code() {
+        assert_eq!(
+            plain_help("Deleted only if `meetings.delete_old_audio` is on in config.toml. Run `almanac gmail connect`."),
+            "Deleted only if delete old audio is on in config.toml. Run almanac gmail connect."
+        );
+        assert_eq!(
+            code_keys("Deleted only if meetings.delete_old_audio is on."),
+            "Deleted only if `meetings.delete_old_audio` is on."
+        );
+        assert_eq!(
+            code_keys("A provider from ~/.config/opencode/opencode.json, e.g. acme-litellm."),
+            "A provider from `~/.config/opencode/opencode.json`, e.g. acme-litellm."
+        );
+        assert_eq!(code_keys("Edit (config.toml)"), "Edit (`config.toml`)");
+        // Already code, numbers and ordinary words stay.
+        for same in [
+            "Sign in: `almanac gmail connect`.",
+            "e.g. 0.6 for 60 %",
+            "Answers first. claude-code is fine.",
+            "`a.b c.d` stays",
+        ] {
+            assert_eq!(code_keys(same), same);
+        }
     }
 
     #[test]
@@ -475,7 +578,7 @@ mod tests {
             .iter()
             .map(|a| a["text"].as_str().unwrap())
             .collect();
-        assert_eq!(chips, ["120 k in", "4 k out", "1 failed"]);
+        assert_eq!(chips, ["1 failed", "120 k in \u{b7} 4 k out"]);
         assert_eq!(
             usage_preview(&l, "0", "2026-11-25")["properties"][1]["value"],
             "12"

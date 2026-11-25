@@ -43,18 +43,18 @@ fn what_is_missing(card: &Value) -> Option<&'static str> {
     }
 }
 
+/// A connected service's row: its name, how its reading goes inline, and at most two tags: its state (On green, Off
+/// neutral, Needs setup warn, Problem red), then what waits for you there (changes to send), else how much it follows.
 pub fn card_row(card: &Value, now: i64) -> Value {
     let which = str_of(card, "integration");
     let enabled = card["enabled"] == json!(true);
-    let mut chips = vec![
-        json!({"text": if enabled { "on" } else { "off" }, "tone": if enabled { "ok" } else { "muted" }}),
-    ];
+    let mut chips = Vec::new();
     let subtitle = if let Some(why) = what_is_missing(card).filter(|_| enabled || which == "gmail")
     {
-        chips.push(json!({"text": "needs setup", "tone": "warn"}));
+        chips.push(json!({"text": "Needs setup", "tone": "warn"}));
         why.to_string()
     } else if let Some(e) = card["error"].as_str() {
-        chips.push(json!({"text": "problem", "tone": "warn"}));
+        chips.push(json!({"text": "Problem", "tone": "danger"}));
         e.chars().take(120).collect()
     } else if let Some(t) = card["last_ok"].as_i64() {
         format!("last read {}", ago(t, now))
@@ -63,16 +63,17 @@ pub fn card_row(card: &Value, now: i64) -> Value {
     } else {
         "off: nothing is read".into()
     };
+    if chips.is_empty() {
+        chips.push(json!({"text": if enabled { "On" } else { "Off" }, "tone": if enabled { "ok" } else { "muted" }}));
+    }
     let picked = card["selected"].as_array().map_or(0, Vec::len);
-    if which != "jira" {
-        chips.push(json!({"text": if picked == 0 { "nothing followed".to_string() } else { format!("{picked} followed") }, "tone": "muted"}));
-    }
     let pending = card["pending"].as_i64().unwrap_or(0);
-    if pending > 0 {
-        chips.push(json!({"text": format!("{pending} waiting to send"), "tone": "accent"}));
-    }
     let waiting = card["waiting_for_model"].as_i64().unwrap_or(0);
-    if waiting > 0 {
+    if pending > 0 {
+        chips.push(json!({"text": format!("{pending} waiting"), "tone": "accent"}));
+    } else if which != "jira" && enabled {
+        chips.push(json!({"text": if picked == 0 { "Nothing followed".to_string() } else { format!("{picked} followed") }, "tone": "muted"}));
+    } else if waiting > 0 {
         chips.push(json!({"text": format!("{waiting} to understand"), "tone": "muted"}));
     }
     let mut actions = vec![json!({"id": "sync", "label": "Read now", "keys": "enter"})];
@@ -156,7 +157,7 @@ pub fn pick_row(integration: &str, opt: &Value, followed: &[String]) -> Value {
                _ => "a label".to_string(),
            },
            "icon": if on { "checkcircle" } else { "circle" }, "group": name_of(integration),
-           "accessories": if on { json!([{"text": "following", "tone": "ok"}]) } else { json!([]) },
+           "accessories": if on { json!([{"text": "Following", "tone": "ok"}]) } else { json!([]) },
            "actions": [{"id": "toggle", "label": if on { "Stop following" } else { "Follow" }, "keys": "enter"}]})
 }
 
@@ -173,19 +174,20 @@ pub fn pick_preview(integration: &str, opt: &Value, on: bool) -> Value {
 
 // ---- pending actions ------------------------------------------------------------------------------------------
 
+/// Something waiting to be sent: its words, where it goes inline, and at most two tags: "Not sent" (warn, or
+/// "Couldn't send" after a failed try), then which agent asked for it.
 pub fn pending_row(a: &Value) -> Value {
     let id = a["action"].as_i64().unwrap_or(0);
-    let mut chips = vec![json!({"text": name_of(str_of(a, "integration")), "tone": "muted"})];
-    if a["created_by"]
+    let mut chips = vec![if a["error"].is_string() {
+        json!({"text": "Couldn't send", "tone": "warn"})
+    } else {
+        json!({"text": "Not sent", "tone": "warn"})
+    }];
+    if let Some(agent) = a["created_by"]
         .as_str()
-        .is_some_and(|c| c.starts_with("agent:"))
+        .and_then(|c| c.strip_prefix("agent:"))
     {
-        chips.push(
-            json!({"text": format!("asked by {}", &str_of(a, "created_by")[6..]), "tone": "blue"}),
-        );
-    }
-    if a["error"].is_string() {
-        chips.push(json!({"text": "not sent", "tone": "warn"}));
+        chips.push(json!({"text": format!("Asked by {agent}"), "tone": "blue"}));
     }
     let kind = str_of(a, "kind");
     let send_label = if kind == "close_todo" {
@@ -194,7 +196,7 @@ pub fn pending_row(a: &Value) -> Value {
         "Send"
     };
     json!({"id": format!("pa|{id}"), "title": str_of(a, "title"),
-           "subtitle": a["error"].as_str().map_or("waiting for your ↵ \u{2014} nothing has been sent".to_string(), |e| format!("couldn't send: {e}")),
+           "subtitle": a["error"].as_str().map_or_else(|| name_of(str_of(a, "integration")).to_string(), |e| format!("{}: {e}", name_of(str_of(a, "integration")))),
            "icon": "inbox", "group": "Waiting to send", "accessories": chips,
            "actions": [{"id": "send", "label": send_label, "keys": "enter"},
                        {"id": "discard", "label": "Discard", "keys": "ctrl+delete", "style": "destructive"}]})
@@ -209,7 +211,7 @@ pub fn pending_preview(a: &Value) -> Value {
         props.push(json!({"label": "Last try", "value": e, "tone": "warn"}));
     }
     json!({"type": "markdown", "title": str_of(a, "title"), "properties": props,
-           "markdown": format!("{}\n\n*This is exactly what will be sent. **↵** sends it, **Ctrl+Delete** throws it away.*", str_of(a, "preview"))})
+           "markdown": format!("{}\n\nThis is exactly what will be sent. **↵** sends it, **Ctrl+Delete** throws it away.", crate::trowel_ext::tidy_markdown(str_of(a, "preview")))})
 }
 
 // ---- the composer --------------------------------------------------------------------------------------------
@@ -226,10 +228,16 @@ pub fn mail_row(m: &Value, now: i64) -> Value {
     } else {
         str_of(m, "from_name")
     };
-    json!({"id": format!("mc|r|{}", str_of(m, "id")), "title": str_of(m, "subject"),
-           "subtitle": format!("{who} \u{b7} {}", ago(m["ts"].as_i64().unwrap_or(0), now)), "icon": "inbox",
-           "group": "Reply to", "accessories": if str_of(m, "verdict") == "important" { json!([{"text": "important", "tone": "accent"}]) } else { json!([]) },
-           "actions": []})
+    let mut row = json!({"id": format!("mc|r|{}", str_of(m, "id")), "title": str_of(m, "subject"),
+           "subtitle": who, "icon": "inbox", "group": "Reply to",
+           "accessories": [{"text": ago(m["ts"].as_i64().unwrap_or(0), now), "tone": "muted"}],
+           "keywords": [str_of(m, "from"), str_of(m, "verdict")],
+           "actions": []});
+    // An important mail's dot in place of the icon.
+    if str_of(m, "verdict") == "important" {
+        row["glyph"] = json!({"kind": "dot", "tone": "accent"});
+    }
+    row
 }
 
 /// The composer as a form. `reply` is the mail being answered (None for a new mail).
@@ -281,9 +289,13 @@ mod tests {
             .iter()
             .map(|c| c["text"].as_str().unwrap())
             .collect();
+        // Two tags, the most important first: its state, then what waits for you there.
+        assert_eq!(chips, ["On", "2 waiting"]);
+        let mut calm = card("slack");
+        calm["pending"] = json!(0);
         assert_eq!(
-            chips,
-            ["on", "1 followed", "2 waiting to send", "3 to understand"]
+            card_row(&calm, 1000)["accessories"],
+            json!([{"text": "On", "tone": "ok"}, {"text": "1 followed", "tone": "muted"}])
         );
         let mut g = card("gmail");
         g["setup"]["signed_in"] = json!(false);
@@ -295,7 +307,14 @@ mod tests {
         );
         let mut e = card("jira");
         e["error"] = json!("Jira refused the sign-in: bad token");
-        assert_eq!(card_row(&e, 1000)["accessories"][1]["text"], "problem");
+        assert_eq!(
+            card_row(&e, 1000)["accessories"][0],
+            json!({"text": "Problem", "tone": "danger"})
+        );
+        assert_eq!(
+            card_row(&g, 1000)["accessories"][0],
+            json!({"text": "Needs setup", "tone": "warn"})
+        );
         let off = json!({"integration": "slack", "enabled": false, "selected": [], "setup": {"server": false}});
         assert_eq!(card_row(&off, 5)["subtitle"], "off: nothing is read");
     }
@@ -309,7 +328,7 @@ mod tests {
         assert_eq!(off["id"], "ip|slack|channel|C1");
         let on = pick_row("slack", &opt, &["channel|C1".to_string()]);
         assert_eq!(on["actions"][0]["label"], "Stop following");
-        assert_eq!(on["accessories"][0]["text"], "following");
+        assert_eq!(on["accessories"][0]["text"], "Following");
     }
 
     #[test]
@@ -318,7 +337,11 @@ mod tests {
                        "preview": "**To:** p@x.com\n\nhello", "created_by": "agent:claude", "error": null});
         let r = pending_row(&a);
         assert_eq!(r["id"], "pa|7");
-        assert_eq!(r["accessories"][1]["text"], "asked by claude");
+        assert_eq!(
+            r["accessories"],
+            json!([{"text": "Not sent", "tone": "warn"}, {"text": "Asked by claude", "tone": "blue"}])
+        );
+        assert_eq!(r["subtitle"], "Gmail");
         assert_eq!(r["actions"][0]["keys"], "enter");
         assert!(pending_preview(&a)["markdown"]
             .as_str()
@@ -332,7 +355,11 @@ mod tests {
         assert!(pending_row(&failed)["subtitle"]
             .as_str()
             .unwrap()
-            .starts_with("couldn't send"));
+            .starts_with("Jira: x"));
+        assert_eq!(
+            pending_row(&failed)["accessories"][0]["text"],
+            "Couldn't send"
+        );
     }
 
     #[test]
@@ -349,6 +376,18 @@ mod tests {
         assert_eq!(f["submit"]["id"], "compose-preview");
         let new = compose_form(None, &[]);
         assert_eq!(new["fields"][0]["value"], "");
-        assert_eq!(mail_row(&m, 61)["subtitle"], "Pia \u{b7} 1 min ago");
+        let r = mail_row(&m, 61);
+        assert_eq!(r["subtitle"], "Pia");
+        assert_eq!(
+            r["accessories"],
+            json!([{"text": "1 min ago", "tone": "muted"}])
+        );
+        assert_eq!(
+            r["glyph"],
+            json!({"kind": "dot", "tone": "accent"}),
+            "important"
+        );
+        let plain = json!({"id": "g2", "from": "a@b.c", "subject": "s", "ts": 1});
+        assert!(mail_row(&plain, 61).get("glyph").is_none());
     }
 }

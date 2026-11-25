@@ -128,6 +128,30 @@ fn actions(m: &Value) -> Vec<Value> {
     a
 }
 
+/// The state glyph: a green tick when the notes are ready, a progress ring while transcribing (when it knows how
+/// far), a spinner while any other step runs, a red dot when it stopped.
+pub fn state_glyph(m: &Value) -> Value {
+    use crate::trowel_ext::glyph;
+    match m["state"].as_str().unwrap_or("") {
+        "done" => glyph("tick", "success"),
+        "failed" => glyph("dot", "danger"),
+        "recording" => glyph("dot", "accent"),
+        "transcribing" if m["progress"].is_f64() => json!({"kind": "progress", "tone": "accent",
+            "value": m["progress"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0)}),
+        _ => glyph("spinner", "accent"),
+    }
+}
+
+/// `14:05`, the local time a meeting started.
+fn started(m: &Value) -> String {
+    chrono::DateTime::from_timestamp(m["started_at"].as_i64().unwrap_or(0), 0)
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// A meeting's row: the state glyph, the title, "14:05 · with Jazer" inline, and at most two tags, the most important
+/// first: "Needs review" (accent) or what it found for you (blue), then how long it was; a step in progress or where
+/// it stopped while it isn't done.
 pub fn meeting_row(m: &Value, today: &str) -> Value {
     let state = m["state"].as_str().unwrap_or("");
     let mut chips: Vec<Value> = Vec::new();
@@ -135,9 +159,8 @@ pub fn meeting_row(m: &Value, today: &str) -> Value {
         "done" => {
             if m["reviewed"] != json!(true) {
                 chips.push(json!({"text": "Needs review", "tone": "accent"}));
-            }
-            if let Some(n) = m["pending_tasks"].as_i64().filter(|n| *n > 0) {
-                chips.push(json!({"text": format!("{n} task{} to review", if n == 1 { "" } else { "s" }), "tone": "blue"}));
+            } else if let Some(n) = m["pending_tasks"].as_i64().filter(|n| *n > 0) {
+                chips.push(json!({"text": format!("{n} task{}", if n == 1 { "" } else { "s" }), "tone": "blue"}));
             } else if let Some(n) = m["todos"].as_i64().filter(|n| *n > 0) {
                 chips.push(json!({"text": format!("{n} todo{}", if n == 1 { "" } else { "s" }), "tone": "blue"}));
             }
@@ -146,36 +169,57 @@ pub fn meeting_row(m: &Value, today: &str) -> Value {
         "failed" => chips.push(json!({"text": state_text(m), "tone": "warn"})),
         _ => chips.push(json!({"text": state_text(m), "tone": "accent"})),
     }
-    let started = m["started_at"].as_i64().unwrap_or(0);
-    let at = chrono::DateTime::from_timestamp(started, 0)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_default();
+    let at = started(m);
     let subtitle = match names(m) {
-        Some(w) => format!("{at} · with {w}"),
+        Some(w) if !at.is_empty() => format!("{at} · with {w}"),
+        Some(w) => format!("with {w}"),
         None => at,
     };
+    let mut keywords: Vec<String> = m["attendees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    keywords.extend(m["description"].as_str().map(str::to_string));
     json!({
         "id": format!("mt|{}", m["id"].as_str().unwrap_or("")),
-        "title": m["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Meeting"),
+        "title": title_of(m),
         "subtitle": subtitle,
         "icon": if state == "done" { "checkcircle" } else { "audio" },
+        "glyph": state_glyph(m),
         "group": day_label(m["day"].as_str().unwrap_or(""), today),
         "accessories": chips,
+        "keywords": keywords,
         "actions": actions(m),
     })
 }
 
-/// The preview: a properties block, then the notes and transcript the daemon wrote as Markdown.
+/// "Wed 25 Nov · 13:36 · 4 min": when a meeting was, for its preview.
+fn when(m: &Value) -> String {
+    let day = chrono::NaiveDate::parse_from_str(m["day"].as_str().unwrap_or(""), "%Y-%m-%d")
+        .map(|d| d.format("%a %-d %b").to_string())
+        .unwrap_or_default();
+    [day, started(m), minutes(m)]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The preview: "Wed 25 Nov · 13:36 · 4 min · with Jazer" under the title, a properties block, then the notes and
+/// the transcript the daemon wrote as Markdown (made clean for the renderer).
 pub fn meeting_preview(m: &Value, markdown: &str) -> Value {
     let mut props = vec![
-        json!({"label": "When", "value": format!("{} · {}", m["day"].as_str().unwrap_or(""), minutes(m))}),
+        json!({"label": "When", "value": when(m)}),
         json!({"label": "State", "value": state_text(m),
                "tone": match m["state"].as_str().unwrap_or("") { "failed" => "warn", "done" => "ok", _ => "accent" }}),
     ];
     if let Some(a) = names(m) {
-        props.push(json!({"label": "With", "value": a}));
+        props.push(json!({"label": "People", "value": a}));
     }
-    if let Some(d) = m["description"].as_str() {
+    if let Some(d) = m["description"].as_str().filter(|d| !d.trim().is_empty()) {
         props.push(json!({"label": "Note", "value": d}));
     }
     if let Some(l) = m["language"].as_str() {
@@ -187,8 +231,12 @@ pub fn meeting_preview(m: &Value, markdown: &str) -> Value {
     if m["audio_deleted"] == json!(true) {
         props.push(json!({"label": "Recording", "value": "deleted", "tone": "muted"}));
     }
-    json!({"type": "markdown", "title": m["title"].as_str().unwrap_or("Meeting"),
-           "properties": props, "markdown": markdown})
+    let mut subtitle = when(m);
+    if let Some(a) = names(m) {
+        subtitle.push_str(&format!(" · with {a}"));
+    }
+    json!({"type": "markdown", "title": title_of(m), "subtitle": subtitle,
+           "properties": props, "markdown": crate::trowel_ext::tidy_markdown(markdown)})
 }
 
 // ---- the review
@@ -337,10 +385,12 @@ mod tests {
             (r["id"].as_str(), r["title"].as_str(), r["group"].as_str()),
             (Some("mt|m1"), Some("Weekly sync"), Some("Today"))
         );
+        // Two tags, the most important first: it needs review, then how long it was.
         assert_eq!(
             r["accessories"],
-            json!([{"text": "Needs review", "tone": "accent"}, {"text": "2 tasks to review", "tone": "blue"}, {"text": "38 min", "tone": "muted"}])
+            json!([{"text": "Needs review", "tone": "accent"}, {"text": "38 min", "tone": "muted"}])
         );
+        assert_eq!(r["glyph"], json!({"kind": "tick", "tone": "success"}));
         assert_eq!(r["actions"][0]["id"], "review");
         assert_eq!(r["actions"][0]["keys"], "enter");
         assert_eq!(
@@ -385,6 +435,15 @@ mod tests {
             r["accessories"],
             json!([{"text": "3 todos", "tone": "blue"}, {"text": "38 min", "tone": "muted"}])
         );
+        let tasks = meeting_row(
+            &m(json!({"reviewed": true, "pending_tasks": 2})),
+            "2026-11-24",
+        );
+        assert_eq!(
+            tasks["accessories"][0],
+            json!({"text": "2 tasks", "tone": "blue"})
+        );
+        assert!(r["keywords"].as_array().unwrap().contains(&json!("Sasha")));
         assert_eq!(ids(&r)[..2], ["open", "review"]);
         assert_eq!(r["actions"][1]["keys"], "ctrl+e");
         assert!(r["subtitle"].as_str().unwrap().contains("with Sasha"));
@@ -400,6 +459,12 @@ mod tests {
             r["accessories"],
             json!([{"text": "Transcribing 42 %", "tone": "accent"}])
         );
+        assert_eq!(
+            r["glyph"],
+            json!({"kind": "progress", "tone": "accent", "value": 0.42})
+        );
+        let cleaning = meeting_row(&m(json!({"state": "cleaning", "note": null})), "2026-11-24");
+        assert_eq!(cleaning["glyph"]["kind"], "spinner");
         assert_eq!(r["actions"], json!([]));
         let q = meeting_row(&m(json!({"state": "queued", "note": null})), "2026-11-24");
         assert_eq!(q["actions"][0]["id"], "retry-now");
@@ -417,6 +482,7 @@ mod tests {
             json!([{"text": "Stopped at transcribing", "tone": "warn"}])
         );
         assert_eq!(r["group"], "Yesterday");
+        assert_eq!(r["glyph"], json!({"kind": "dot", "tone": "danger"}));
         assert_eq!(ids(&r), ["retry", "retry-now", "forget"]);
         let notes = meeting_row(
             &m(json!({"state": "failed", "failed_step": "summarizing", "note": null})),
@@ -445,9 +511,27 @@ mod tests {
             &m(
                 json!({"language": "en", "audio_deleted": true, "attendees": ["Sasha", "Mara"], "description": "Release planning", "todos": 2}),
             ),
-            "## Summary\n- x",
+            "## Summary\n\n- x\n\n  Wed 25 Nov 12:12 · 8 min",
         );
         assert_eq!(p["title"], "Weekly sync");
+        assert!(
+            p["subtitle"].as_str().unwrap().starts_with("Tue 24 Nov · "),
+            "{p}"
+        );
+        assert!(
+            p["subtitle"]
+                .as_str()
+                .unwrap()
+                .ends_with(" · 38 min · with Sasha, Mara"),
+            "{p}"
+        );
+        assert!(
+            !p["properties"][0]["value"]
+                .as_str()
+                .unwrap()
+                .contains("2026"),
+            "never ISO: {p}"
+        );
         let labels: Vec<&str> = p["properties"]
             .as_array()
             .unwrap()
@@ -459,7 +543,7 @@ mod tests {
             [
                 "When",
                 "State",
-                "With",
+                "People",
                 "Note",
                 "Language",
                 "Todos",
@@ -467,7 +551,11 @@ mod tests {
             ]
         );
         assert_eq!(p["properties"][2]["value"], "Sasha, Mara");
-        assert_eq!(p["markdown"], "## Summary\n- x");
+        // Clean for the renderer: no indented line.
+        assert_eq!(
+            p["markdown"],
+            "## Summary\n\n- x\n\nWed 25 Nov 12:12 · 8 min"
+        );
     }
 
     #[test]

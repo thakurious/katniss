@@ -24,66 +24,135 @@ pub fn due_label(due: &str, today: &str) -> String {
     }
 }
 
-/// The capsules on a row, left to right: the Jira alias (blue), then the due date (warn when it has passed,
-/// accent when it is today, muted otherwise; "Done" in ok once finished).
-fn accessories(t: &Value, today: &str) -> Vec<Value> {
-    let mut out = Vec::new();
-    if t["jira_issue"].is_object() {
-        // A Jira task shows Jira's own status, points and estimates (its done state is the status badge).
-        out.extend(crate::trowel_jira::accessories(t));
-    } else if let Some(j) = t["jira"].as_str() {
-        out.push(json!({"text": j, "tone": "blue"}));
-    }
-    // A Jira row says its time in the subtitle; only a running timer is worth a capsule there.
-    if let Some(c) = crate::trowel_worklog::row_capsule(t)
-        .filter(|_| !t["jira_issue"].is_object() || t["time"]["running_since"].is_i64())
-    {
-        out.push(c);
-    }
-    if t["status"] == "done" && !t["jira_issue"].is_object() {
-        out.push(json!({"text": "Done", "tone": "ok"}));
-    } else if let Some(due) = t["due"].as_str() {
-        let (d, t0) = (day(due), day(today));
-        let tone = match (d, t0) {
-            (Some(d), Some(t)) if d < t => "warn",
-            (Some(d), Some(t)) if d == t => "accent",
-            _ => "muted",
-        };
-        out.push(json!({"text": due_label(due, today), "tone": tone}));
-    }
-    out
+/// The Jira key a todo carries: its issue's, else the alias typed with it.
+pub fn jira_key(t: &Value) -> Option<&str> {
+    t["jira_issue"]["key"]
+        .as_str()
+        .or_else(|| t["jira"].as_str())
+        .filter(|k| !k.is_empty())
 }
 
-fn subtitle(t: &Value) -> String {
-    // A Jira task's own line: its status is already a capsule, so the time and labels fill it.
-    if t["jira_issue"].is_object() && t["owner"].as_str().is_none_or(|o| o == "me") {
-        return crate::trowel_jira::detail(t);
+/// The todo's words without a leading Jira key ("AD-2335 Metrix API" is "Metrix API"): the key is a tag and a
+/// keyword, never the first words of a title.
+pub fn title_of(t: &Value) -> String {
+    let text = t["text"].as_str().unwrap_or("").trim();
+    let Some(key) = jira_key(t) else {
+        return text.to_string();
+    };
+    let starts = text
+        .get(..key.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(key))
+        && !text[key.len()..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric);
+    if !starts {
+        return text.to_string();
     }
-    let mut s: Vec<String> = Vec::new();
-    if let Some(p) = t["project"].as_str() {
-        s.push(p.to_string());
+    let rest = text[key.len()..].trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ':' | '-' | '–' | '—' | '·' | '|' | ']' | ')')
+    });
+    if rest.is_empty() {
+        text.to_string()
+    } else {
+        rest.to_string()
     }
-    if let Some(l) = t["source_label"].as_str() {
-        s.push(l.to_string());
+}
+
+fn overdue(t: &Value, today: &str) -> bool {
+    t["status"] != "done"
+        && t["due"]
+            .as_str()
+            .and_then(day)
+            .zip(day(today))
+            .is_some_and(|(d, t)| d < t)
+}
+
+/// The row's status glyph: an empty ring to do, a half ring in progress (Jira's "in progress", or its timer runs), a
+/// dashed ring suggested, a green tick done, a warning ring overdue. A Jira todo takes Jira's status category.
+pub fn status_glyph(t: &Value, today: &str) -> Value {
+    use crate::trowel_ext::glyph;
+    match t["status"].as_str().unwrap_or("open") {
+        "done" => return glyph("tick", "success"),
+        "suggested" => return glyph("dashed", ""),
+        _ => {}
     }
-    if t["owner"].as_str().is_some_and(|o| o != "me") {
-        let w = if t["status"] == "waiting" {
-            "waiting on"
-        } else {
-            "for"
-        };
-        s.push(format!("{w} {}", t["owner"].as_str().unwrap_or("")));
+    match t["jira_issue"]["status_category"].as_str() {
+        Some("done") => return glyph("tick", "success"),
+        Some("indeterminate") if !overdue(t, today) => return glyph("half", "info"),
+        _ => {}
     }
-    let also: Vec<&str> = t["also_in"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !also.is_empty() {
-        s.push(format!("also in {}", also.join(", ")));
+    if overdue(t, today) {
+        glyph("ring", "warning")
+    } else if t["time"]["running_since"].is_i64() {
+        glyph("half", "info")
+    } else {
+        glyph("ring", "")
     }
-    s.join(" · ")
+}
+
+/// The due date as a row's tag: warn once it has passed, accent today, neutral otherwise.
+pub fn due_tag(due: &str, today: &str) -> Value {
+    let tone = match (day(due), day(today)) {
+        (Some(d), Some(t)) if d < t => "warn",
+        (Some(d), Some(t)) if d == t => "accent",
+        _ => "muted",
+    };
+    json!({"text": crate::trowel_ext::short_day(due, today), "tone": tone})
+}
+
+/// A Jira status that blocks the work, said by its name ("Blocked", warn): the one state the glyph can't show.
+pub fn blocked_tag(t: &Value) -> Option<Value> {
+    let s = t["jira_issue"]["status"].as_str()?;
+    let l = s.to_lowercase();
+    (l.contains("block") || l.contains("on hold") || l.contains("impediment"))
+        .then(|| json!({"text": s, "tone": "warn"}))
+}
+
+/// The one tag on a todo's row, the most important first: the running timer, else the due date, else a state the
+/// glyph can't say (a blocking Jira status, waiting on someone). Points, estimates, time, labels: the preview only.
+fn tag(t: &Value, today: &str, now: i64) -> Option<Value> {
+    if let Some(c) = crate::trowel_worklog::timer_tag(t, now) {
+        return Some(c);
+    }
+    if t["status"] == "done" {
+        return None;
+    }
+    if let Some(due) = t["due"].as_str() {
+        return Some(due_tag(due, today));
+    }
+    if let Some(b) = blocked_tag(t) {
+        return Some(b);
+    }
+    (t["status"] == "waiting").then(|| json!({"text": "Waiting", "tone": "muted"}))
+}
+
+/// What the filter matches on a row without showing it: the Jira key and status, labels, who it waits on, where it came
+/// from, where else it was mentioned.
+pub fn keywords(t: &Value) -> Vec<String> {
+    let mut k: Vec<String> = Vec::new();
+    k.extend(jira_key(t).map(str::to_string));
+    let j = &t["jira_issue"];
+    for f in ["status", "sprint", "priority"] {
+        k.extend(j[f].as_str().map(str::to_string));
+    }
+    for list in [&j["labels"], &t["also_in"]] {
+        k.extend(
+            list.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string),
+        );
+    }
+    k.extend(
+        t["owner"]
+            .as_str()
+            .filter(|o| *o != "me")
+            .map(str::to_string),
+    );
+    k.extend(t["source_label"].as_str().map(str::to_string));
+    k
 }
 
 fn actions(t: &Value) -> Vec<Value> {
@@ -134,15 +203,22 @@ fn actions(t: &Value) -> Vec<Value> {
 
 /// A todo's row. `group` is chosen by the caller (due group, or the status for Done and Suggested).
 pub fn todo_row(t: &Value, today: &str, group: &str) -> Value {
+    todo_row_at(t, today, group, chrono::Utc::now().timestamp())
+}
+
+/// A todo's row at `now`: the status glyph, its words (without a Jira key), the project inline, and one tag.
+pub fn todo_row_at(t: &Value, today: &str, group: &str, now: i64) -> Value {
     let mut acts = actions(t);
     acts.extend(crate::trowel_jira::actions(t));
     let mut r = json!({
         "id": format!("t|{}", t["todo"]),
-        "title": t["text"].as_str().unwrap_or(""),
-        "subtitle": subtitle(t),
+        "title": title_of(t),
+        "subtitle": t["project"].as_str().unwrap_or(""),
         "icon": if t["status"] == "done" { "checkcircle" } else { "circle" },
+        "glyph": status_glyph(t, today),
         "group": group,
-        "accessories": accessories(t, today),
+        "accessories": tag(t, today, now).into_iter().collect::<Vec<_>>(),
+        "keywords": keywords(t),
         "actions": acts,
     });
     if group == "Overdue" {
@@ -161,28 +237,32 @@ pub fn group_for(t: &Value, chip: &str) -> String {
     }
 }
 
-/// `+ send invoice fri #ledger @ronan` typed in the field: a row that adds it, with capsules for what was understood
-/// (`q` is the daemon's `todo_parse` answer).
+/// `+ send invoice fri #ledger @ronan` typed in the field: a row that adds it (`q` is the daemon's `todo_parse`
+/// answer). The words that became fields leave the title; the date is the tag, the rest is inline and in the preview.
 pub fn add_row(typed: &str, q: &Value, today: &str) -> Value {
-    let mut chips = Vec::new();
-    if let Some(j) = q["jira"].as_str() {
-        chips.push(json!({"text": j, "tone": "blue"}));
-    }
+    let mut sub: Vec<String> = Vec::new();
     if let Some(p) = q["project"].as_str() {
-        chips.push(json!({"text": p, "tone": "muted"}));
+        sub.push(p.to_string());
     }
     if let Some(o) = q["owner"].as_str() {
-        chips.push(json!({"text": format!("for {o}"), "tone": "ok"}));
+        sub.push(format!("for {o}"));
     }
-    if let Some(d) = q["due"].as_str() {
-        chips.push(json!({"text": due_label(d, today), "tone": "accent"}));
+    if let Some(j) = q["jira"].as_str() {
+        sub.push(j.to_string());
     }
+    let chips: Vec<Value> = q["due"]
+        .as_str()
+        .map(|d| json!({"text": crate::trowel_ext::short_day(d, today), "tone": "accent"}))
+        .into_iter()
+        .collect();
     let words = q["text"]
         .as_str()
         .filter(|t| !t.is_empty())
         .unwrap_or(typed);
-    json!({"id": format!("add|{typed}"), "title": words, "subtitle": "↵ adds it and clears the field for the next one",
-           "icon": "circle", "group": "", "accessories": chips,
+    let title = title_of(&json!({"text": words, "jira": q["jira"]}));
+    json!({"id": format!("add|{typed}"), "title": title,
+           "subtitle": if sub.is_empty() { "↵ adds it".to_string() } else { sub.join(" · ") },
+           "icon": "circle", "glyph": crate::trowel_ext::glyph("dashed", ""), "group": "", "accessories": chips,
            "actions": [{"id": "add", "label": "Add todo", "keys": "enter"}]})
 }
 
@@ -229,17 +309,51 @@ pub fn todo_form(todo: Option<&Value>, projects: &[(i64, String)]) -> Value {
     ], "submit": {"id": "save", "label": if todo.is_some() { "Save" } else { "Add todo" }, "keys": "ctrl+enter"}})
 }
 
-/// The preview of a todo row: its words as the title, a properties block (status, due, project, owner, Jira alias,
-/// where it came from), then its notes.
-pub fn todo_preview(t: &Value, today: &str) -> Value {
+/// The preview of a todo row: its words as the title (a Jira task's summary), the Jira key, project and source as
+/// tags under it, a properties block (status, due, who, time, where it came from, Jira's fields), then its notes,
+/// the Jira description and where else it was mentioned, as clean Markdown. `issue` is the daemon's `jira_issue`
+/// answer for a Jira todo, when it could be read.
+pub fn todo_preview(t: &Value, today: &str, issue: Option<&Value>) -> Value {
     let status = t["status"].as_str().unwrap_or("open");
-    let mut props = vec![json!({"label": "Status", "value": match status {
-        "done" => "Done", "waiting" => "Waiting on someone", "suggested" => "Suggested", _ => "Open"},
-        "tone": if status == "done" { "ok" } else { "muted" }})];
+    let i = issue.map(|v| &v["issue"]);
+    let title = i
+        .and_then(|i| i["summary"].as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map_or_else(|| title_of(t), str::to_string);
+    let mut tags: Vec<Value> = Vec::new();
+    if let Some(k) = jira_key(t) {
+        tags.push(json!({"text": k, "tone": "blue"}));
+    }
+    if let Some(ty) = i.and_then(|i| i["type"].as_str()) {
+        tags.push(json!({"text": ty, "tone": "muted"}));
+    }
+    if let Some(p) = t["jira_issue"]["priority"]
+        .as_str()
+        .filter(|p| matches!(*p, "Highest" | "High"))
+    {
+        tags.push(json!({"text": p, "tone": "warn"}));
+    }
+    if let Some(p) = t["project"].as_str() {
+        tags.push(json!({"text": p, "tone": "muted"}));
+    }
+    if let Some(l) = t["source_label"].as_str() {
+        tags.push(json!({"text": l, "tone": "muted"}));
+    }
+    let mut props = Vec::new();
+    if t["jira_issue"].is_object() {
+        props.extend(crate::trowel_jira::preview_props(t, i));
+    } else {
+        props.push(json!({"label": "Status", "value": match status {
+            "done" => "Done", "waiting" => "Waiting on someone", "suggested" => "Suggested", _ => "Open"},
+            "tone": if status == "done" { "ok" } else { "muted" }}));
+    }
     if let Some(due) = t["due"].as_str() {
         let parsed = day(due);
-        let overdue = parsed.zip(day(today)).is_some_and(|(a, b)| a < b) && status != "done";
-        let tone = if overdue {
+        let late = parsed
+            .zip(day(today))
+            .map(|(d, t)| (t - d).num_days())
+            .filter(|n| *n > 0 && status != "done");
+        let tone = if late.is_some() {
             "warn"
         } else if due == today {
             "accent"
@@ -248,31 +362,62 @@ pub fn todo_preview(t: &Value, today: &str) -> Value {
         };
         let label = due_label(due, today);
         let mut p = json!({"label": "Due", "value": label, "tone": tone});
-        // The full date beside a relative word ("Today · Mon 23 Nov").
-        if let Some(full) = parsed
+        // The full date beside a relative word ("Today · Mon 23 Nov"), and how late it is.
+        let mut note: Vec<String> = parsed
             .map(|x| x.format("%a %-d %b").to_string())
             .filter(|f| *f != label)
-        {
-            p["note"] = json!(full);
+            .into_iter()
+            .collect();
+        if let Some(n) = late {
+            note.push(format!("{n} day{} overdue", if n == 1 { "" } else { "s" }));
+        }
+        if !note.is_empty() {
+            p["note"] = json!(note.join(" · "));
         }
         props.push(p);
+    }
+    if let Some(o) = t["owner"].as_str().filter(|o| *o != "me") {
+        props.push(
+            json!({"label": if status == "waiting" { "Waiting on" } else { "For" }, "value": o}),
+        );
     }
     if let Some(p) = t["project"].as_str() {
         props.push(json!({"label": "Project", "value": p}));
     }
-    props.push(json!({"label": "Owner", "value": match t["owner"].as_str() { Some(o) if o != "me" => o, _ => "You" }}));
-    if t["jira_issue"].is_object() {
-        props.extend(crate::trowel_jira::preview_props(t));
-    } else if let Some(j) = t["jira"].as_str() {
-        props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
+    if !t["jira_issue"].is_object() {
+        if let Some(j) = t["jira"].as_str() {
+            props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
+        }
     }
     props.extend(crate::trowel_worklog::preview_props(t));
     if let Some(l) = t["source_label"].as_str() {
         props.push(json!({"label": "From", "value": l}));
     }
-    let mut body = String::new();
-    if let Some(n) = t["notes"].as_str() {
-        body.push_str(n);
+    let mut body: Vec<String> = Vec::new();
+    if let Some(n) = t["notes"].as_str().filter(|n| !n.trim().is_empty()) {
+        body.push(crate::trowel_ext::tidy_markdown(n));
+    }
+    if let Some(d) = i
+        .and_then(|i| i["description"].as_str())
+        .filter(|d| !d.trim().is_empty())
+    {
+        body.push(format!(
+            "## Description\n\n{}",
+            crate::trowel_ext::tidy_markdown(d)
+        ));
+    }
+    if let Some(w) = issue
+        .and_then(|v| v["waiting_to_send"].as_array())
+        .filter(|w| !w.is_empty())
+    {
+        let items: Vec<String> = w
+            .iter()
+            .map(|a| format!("- {}", a["title"].as_str().unwrap_or("A change")))
+            .collect();
+        body.push(format!(
+            "## Waiting to send\n\n{}\n\nNothing has gone to Jira yet: each one waits for your ↵.",
+            items.join("\n")
+        ));
     }
     let also: Vec<&str> = t["also_in"]
         .as_array()
@@ -281,12 +426,11 @@ pub fn todo_preview(t: &Value, today: &str) -> Value {
         .filter_map(Value::as_str)
         .collect();
     if !also.is_empty() {
-        if !body.is_empty() {
-            body.push_str("\n\n");
-        }
-        body.push_str(&format!("Also mentioned in {}.", also.join(", ")));
+        body.push(format!("Also mentioned in {}.", also.join(", ")));
     }
-    json!({"type": "markdown", "title": t["text"].as_str().unwrap_or(""), "properties": props, "markdown": body})
+    let subtitle: Vec<&str> = tags.iter().filter_map(|x| x["text"].as_str()).collect();
+    json!({"type": "markdown", "title": title, "subtitle": subtitle.join(" · "), "tags": tags,
+           "properties": props.into_iter().take(12).collect::<Vec<_>>(), "markdown": body.join("\n\n")})
 }
 
 #[cfg(test)]
@@ -312,44 +456,142 @@ mod tests {
     }
 
     #[test]
-    fn a_row_has_a_ring_two_capsules_and_says_where_it_came_from() {
-        let r = todo_row(&todo(json!({"due": "2026-11-20"})), "2026-11-23", "Overdue");
-        assert_eq!(r["id"], "t|4");
-        assert_eq!(r["icon"], "circle");
-        assert_eq!(r["subtitle"], "ledger · from Weekly sync");
-        assert_eq!(
-            r["accessories"],
-            json!([{"text": "AD-2404", "tone": "blue"}, {"text": "Fri 20 Nov", "tone": "warn"}])
+    fn a_row_is_a_status_glyph_the_words_the_project_and_one_tag() {
+        let r = todo_row_at(
+            &todo(json!({"due": "2026-11-20"})),
+            "2026-11-23",
+            "Overdue",
+            0,
         );
+        assert_eq!(r["id"], "t|4");
+        assert_eq!(r["glyph"], json!({"kind": "ring", "tone": "warning"}));
+        assert_eq!(r["subtitle"], "ledger", "the project only");
+        // One tag: the due date (warn once it has passed); the Jira alias is a keyword, not a capsule.
+        assert_eq!(r["accessories"], json!([{"text": "Fri", "tone": "warn"}]));
+        assert!(r["keywords"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("AD-2404")));
+        assert!(r["keywords"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("from Weekly sync")));
         assert_eq!(r["group_tone"], "warn");
         assert_eq!(
             r["actions"][0],
             json!({"id": "done", "label": "Mark done", "keys": "enter"})
         );
-        let today = todo_row(
+        let today = todo_row_at(
             &todo(json!({"due": "2026-11-23", "jira": null})),
             "2026-11-23",
             "Today",
+            0,
         );
         assert_eq!(
             today["accessories"],
             json!([{"text": "Today", "tone": "accent"}])
         );
+        assert_eq!(today["glyph"], json!({"kind": "ring", "tone": ""}));
         assert!(today.get("group_tone").is_none());
-        let later = todo_row(&todo(json!({})), "2026-11-23", "This week");
-        assert_eq!(later["accessories"][1]["tone"], "muted");
-        let nodate = todo_row(
+        let later = todo_row_at(
+            &todo(json!({"due": "2026-12-12"})),
+            "2026-11-23",
+            "Later",
+            0,
+        );
+        assert_eq!(
+            later["accessories"],
+            json!([{"text": "12 Dec", "tone": "muted"}])
+        );
+        let nodate = todo_row_at(
             &todo(json!({"due": null, "jira": null})),
             "2026-11-23",
             "No date",
+            0,
         );
         assert_eq!(nodate["accessories"], json!([]));
-        let done = todo_row(&todo(json!({"status": "done"})), "2026-11-23", "Done");
-        assert_eq!(done["icon"], "checkcircle");
-        assert_eq!(
-            done["accessories"][1],
-            json!({"text": "Done", "tone": "ok"})
+        let done = todo_row_at(&todo(json!({"status": "done"})), "2026-11-23", "Done", 0);
+        assert_eq!(done["glyph"], json!({"kind": "tick", "tone": "success"}));
+        assert_eq!(done["accessories"], json!([]), "the tick says it is done");
+        let suggested = todo_row_at(&todo(json!({"status": "suggested"})), "2026-11-23", "g", 0);
+        assert_eq!(suggested["glyph"]["kind"], "dashed");
+        // A running timer is the one tag, and the glyph says it is in progress.
+        let timing = todo_row_at(
+            &todo(json!({"time": {"total": 900, "today": 900, "running_since": 1000}})),
+            "2026-11-23",
+            "g",
+            1000 + 754,
         );
+        assert_eq!(
+            timing["accessories"],
+            json!([{"text": "● 12:34", "tone": "accent"}])
+        );
+        assert_eq!(timing["glyph"], json!({"kind": "half", "tone": "info"}));
+        // Waiting on someone without a date says so; time logged never reaches the row.
+        let waiting = todo_row_at(
+            &todo(json!({"status": "waiting", "owner": "Ronan", "due": null,
+                         "time": {"total": 18000, "today": 0, "running_since": null}})),
+            "2026-11-23",
+            "g",
+            0,
+        );
+        assert_eq!(
+            waiting["accessories"],
+            json!([{"text": "Waiting", "tone": "muted"}])
+        );
+        assert!(waiting["keywords"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Ronan")));
+    }
+
+    #[test]
+    fn a_jira_todo_drops_the_key_from_its_title_and_takes_its_glyph_from_jira() {
+        let jira = |status: &str, category: &str| {
+            todo(
+                json!({"text": "AD-2335 Metrix API: retry the upload", "jira": "AD-2335", "due": null,
+                "jira_issue": {"key": "AD-2335", "status": status, "status_category": category, "story_points": 4.0,
+                               "labels": ["backend"], "waiting_to_send": 0}}),
+            )
+        };
+        let r = todo_row_at(&jira("In Progress", "indeterminate"), "2026-11-23", "g", 0);
+        assert_eq!(r["title"], "Metrix API: retry the upload");
+        assert_eq!(r["glyph"], json!({"kind": "half", "tone": "info"}));
+        assert_eq!(
+            r["accessories"],
+            json!([]),
+            "no status, points or time on the row"
+        );
+        let kw = r["keywords"].as_array().unwrap();
+        for k in ["AD-2335", "In Progress", "backend"] {
+            assert!(kw.contains(&json!(k)), "{k}");
+        }
+        assert_eq!(
+            todo_row_at(&jira("To Do", "new"), "2026-11-23", "g", 0)["glyph"]["kind"],
+            "ring"
+        );
+        assert_eq!(
+            todo_row_at(&jira("Done", "done"), "2026-11-23", "g", 0)["glyph"]["kind"],
+            "tick"
+        );
+        assert_eq!(
+            todo_row_at(&jira("Blocked", "indeterminate"), "2026-11-23", "g", 0)["accessories"],
+            json!([{"text": "Blocked", "tone": "warn"}])
+        );
+        // Only a whole key at the very start goes; other text stays as typed.
+        for (text, want) in [
+            ("ad-2335 - lower case", "lower case"),
+            ("AD-23350 another issue", "AD-23350 another issue"),
+            ("Fix AD-2335 later", "Fix AD-2335 later"),
+            ("AD-2335", "AD-2335"),
+            ("[AD-2335] bracketed", "[AD-2335] bracketed"),
+        ] {
+            assert_eq!(
+                title_of(&json!({"text": text, "jira": "AD-2335"})),
+                want,
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -375,15 +617,6 @@ mod tests {
         assert!(keys.contains(&("snooze-tomorrow".into(), "ctrl+1".into())));
         assert!(keys.contains(&("snooze-week".into(), "ctrl+2".into())));
         assert!(keys.contains(&("waiting".into(), "ctrl+3".into())));
-        let waiting = todo_row(
-            &todo(json!({"status": "waiting", "owner": "Ronan"})),
-            "2026-11-23",
-            "g",
-        );
-        assert!(waiting["subtitle"]
-            .as_str()
-            .unwrap()
-            .contains("waiting on Ronan"));
         let manual = todo_row(&todo(json!({"source_kind": "manual"})), "2026-11-23", "g");
         assert!(!manual["actions"]
             .as_array()
@@ -393,16 +626,17 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_are_one_row_that_says_where_else_it_was_mentioned() {
+    fn duplicates_are_one_row_found_by_where_else_it_was_mentioned() {
         let r = todo_row(
             &todo(json!({"also_in": ["Weekly sync", "the session “Fix”"]})),
             "2026-11-23",
             "g",
         );
-        assert!(r["subtitle"]
-            .as_str()
+        assert!(r["keywords"]
+            .as_array()
             .unwrap()
-            .ends_with("also in Weekly sync, the session “Fix”"));
+            .contains(&json!("the session “Fix”")));
+        assert_eq!(r["subtitle"], "ledger");
     }
 
     #[test]
@@ -431,10 +665,10 @@ mod tests {
             "2026-11-23",
         );
         assert_eq!(r["title"], "call the accountant AD-77");
-        assert_eq!(
-            r["accessories"],
-            json!([{"text": "AD-77", "tone": "blue"}, {"text": "ledger", "tone": "muted"}, {"text": "for Ronan", "tone": "ok"}, {"text": "Fri 27 Nov", "tone": "accent"}])
-        );
+        // The parsed date is the one tag; the other fields are inline and in the preview.
+        assert_eq!(r["accessories"], json!([{"text": "Fri", "tone": "accent"}]));
+        assert_eq!(r["subtitle"], "ledger · for Ronan · AD-77");
+        assert_eq!(r["glyph"]["kind"], "dashed");
         let p = add_preview("x", &q, "2026-11-23");
         assert_eq!(p["title"], "call the accountant AD-77");
         assert!(p["properties"]
@@ -448,6 +682,7 @@ mod tests {
             "2026-11-23",
         );
         assert_eq!(plain["accessories"], json!([]));
+        assert_eq!(plain["subtitle"], "↵ adds it");
         assert!(
             add_preview(
                 "think",
@@ -485,9 +720,12 @@ mod tests {
         let p = todo_preview(
             &todo(json!({"notes": "ask finance first", "also_in": ["Weekly sync"]})),
             "2026-11-23",
+            None,
         );
         assert_eq!(p["type"], "markdown");
         assert_eq!(p["title"], "Send invoice to Ronan");
+        assert_eq!(p["subtitle"], "AD-2404 · ledger · from Weekly sync");
+        assert_eq!(p["tags"][0], json!({"text": "AD-2404", "tone": "blue"}));
         let props: Vec<(String, String)> = p["properties"]
             .as_array()
             .unwrap()
@@ -516,10 +754,76 @@ mod tests {
             p["markdown"],
             "ask finance first\n\nAlso mentioned in Weekly sync."
         );
-        // Today and overdue say so in their capsule's tone.
-        let today = todo_preview(&todo(json!({"due": "2026-11-23"})), "2026-11-23");
+        // Today and overdue say so in their capsule's tone; overdue says by how much.
+        let today = todo_preview(&todo(json!({"due": "2026-11-23"})), "2026-11-23", None);
         assert_eq!(today["properties"][1]["tone"], "accent");
-        let late = todo_preview(&todo(json!({"due": "2026-11-20"})), "2026-11-23");
+        let late = todo_preview(&todo(json!({"due": "2026-11-20"})), "2026-11-23", None);
         assert_eq!(late["properties"][1]["tone"], "warn");
+        assert_eq!(late["properties"][1]["note"], "3 days overdue");
+    }
+
+    #[test]
+    fn a_jira_preview_is_titled_by_the_summary_and_shows_the_description_as_markdown() {
+        let t = todo(
+            json!({"text": "AD-2335 Metrix API", "jira": "AD-2335", "notes": null, "jira_issue": {
+            "key": "AD-2335", "status": "In Progress", "status_category": "indeterminate", "story_points": 4.0,
+            "estimate_secs": 57600, "remaining_secs": 43200, "spent_secs": 14400, "labels": ["api"], "priority": "High",
+            "sprint": "AD Sprint 9", "waiting_to_send": 1}}),
+        );
+        let issue = json!({"issue": {"key": "AD-2335", "summary": "Metrix API: retry uploads", "type": "Story",
+            "description": "The upload fails on large files.\n\n  Steps:\n  1. upload\n\u{a0}\n",
+            "parent": {"key": "AD-2000", "summary": "Uploads"}},
+            "waiting_to_send": [{"title": "AD-2335: status → Done"}]});
+        let p = todo_preview(&t, "2026-11-23", Some(&issue));
+        assert_eq!(p["title"], "Metrix API: retry uploads");
+        let tags: Vec<&str> = p["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["text"].as_str())
+            .collect();
+        assert_eq!(
+            tags,
+            ["AD-2335", "Story", "High", "ledger", "from Weekly sync"]
+        );
+        let labels: Vec<&str> = p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["label"].as_str())
+            .collect();
+        for l in [
+            "Status",
+            "Sprint",
+            "Story points",
+            "Estimate",
+            "Priority",
+            "Labels",
+            "Parent",
+            "Due",
+        ] {
+            assert!(labels.contains(&l), "{l} in {labels:?}");
+        }
+        let est = p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["label"] == "Estimate")
+            .unwrap();
+        assert_eq!(est["value"], "16 h \u{b7} 12 h left \u{b7} 4 h logged");
+        let md = p["markdown"].as_str().unwrap();
+        assert!(
+            md.starts_with(
+                "## Description\n\nThe upload fails on large files.\n\nSteps:\n  1. upload"
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("## Waiting to send\n\n- AD-2335: status → Done"),
+            "{md}"
+        );
+        assert!(!md.contains('\u{a0}'), "{md}");
+        // Without the issue (it couldn't be read): the todo's words without the key.
+        assert_eq!(todo_preview(&t, "2026-11-23", None)["title"], "Metrix API");
     }
 }

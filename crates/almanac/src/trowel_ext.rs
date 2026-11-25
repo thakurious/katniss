@@ -180,6 +180,80 @@ pub fn day_label(day: &str, today: &str) -> String {
     }
 }
 
+/// A day on a row or in a subtitle, by the design system's date rules: `Today`, `Yesterday`, `Tomorrow`, the
+/// weekday within six days either way (`Fri`), else `27 Nov`, or `27 Nov 2025` in another year. Never ISO.
+pub fn short_day(day: &str, today: &str) -> String {
+    use chrono::{Datelike, NaiveDate};
+    let (Ok(d), Ok(t)) = (
+        NaiveDate::parse_from_str(day, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) else {
+        return day.to_string();
+    };
+    match (d - t).num_days() {
+        0 => "Today".into(),
+        -1 => "Yesterday".into(),
+        1 => "Tomorrow".into(),
+        -6..=6 => d.format("%a").to_string(),
+        _ if d.year() == t.year() => d.format("%-d %b").to_string(),
+        _ => d.format("%-d %b %Y").to_string(),
+    }
+}
+
+/// Markdown from elsewhere (a Jira description, a note, a mail) made clean for Trowel's renderer: a line indented by
+/// spaces outside a code block and not a nested list item loses its indent (it would draw as an indented block or a
+/// code block), lines holding only no-break spaces (spacing hacks) become blank, and runs of blank lines become one.
+pub fn tidy_markdown(md: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in md.lines() {
+        let t = line.trim_start();
+        if let Some(f) = fence {
+            out.push(line.to_string());
+            if t.starts_with(f) {
+                fence = None;
+            }
+            continue;
+        }
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = Some(&t[..3]);
+            out.push(t.to_string());
+            continue;
+        }
+        let blank = t.chars().all(|c| c.is_whitespace() || c == '\u{a0}');
+        if blank {
+            if out.last().is_some_and(|l: &String| !l.is_empty()) {
+                out.push(String::new());
+            }
+            continue;
+        }
+        if line.starts_with(' ') && !is_list_item(t) {
+            out.push(t.to_string());
+        } else {
+            out.push(line.trim_end_matches('\u{a0}').to_string());
+        }
+    }
+    while out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// `- x`, `* x`, `+ x`, `1. x`, `1) x`: a list item's marker at the start of a trimmed line.
+fn is_list_item(t: &str) -> bool {
+    if ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m)) {
+        return true;
+    }
+    let digits = t.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && (t[digits..].starts_with(". ") || t[digits..].starts_with(") "))
+}
+
+/// A row's status glyph (it replaces the icon in a Trowel that knows it): `ring` to do, `half` in progress,
+/// `dashed` suggested, `tick` done, `spinner` working, `dot` a state; `tone` colours it (`""` neutral).
+pub fn glyph(kind: &str, tone: &str) -> Value {
+    json!({"kind": kind, "tone": tone})
+}
+
 /// `obsidian://open?vault=<name>&file=<note without .md>`, percent-encoded.
 pub fn obsidian_url(vault_path: &str, note_rel: &str) -> String {
     let vault = std::path::Path::new(vault_path.trim_end_matches('/'))
@@ -226,21 +300,30 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// A row for one entity of the Memory view or a "From your work" search hit.
-pub fn entity_row(prefix: &str, it: &Value, today: Option<&str>) -> Value {
+/// The tag a Memory row gets for its status, only when it says something: merged (green), active or open (blue).
+fn status_tag(status: &str) -> Option<Value> {
+    match status.to_lowercase().as_str() {
+        "merged" => Some(json!({"text": "Merged", "tone": "ok"})),
+        "active" | "open" | "in progress" | "in_progress" => {
+            let mut c = status.chars();
+            let word: String = c
+                .next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default();
+            Some(json!({"text": word.replace('_', " "), "tone": "blue"}))
+        }
+        _ => None,
+    }
+}
+
+/// A row for one entity of the Memory view (`grouped`: under its day, the project inline and a status tag only
+/// when it means something) or a "From your work" search hit ("Commit · almanac" inline and its day as the tag).
+pub fn entity_row(prefix: &str, it: &Value, today: &str, grouped: bool) -> Value {
     let kind = it["kind"].as_str().unwrap_or("");
     let id = it["id"].as_str().unwrap_or("");
-    let mut sub = vec![kind_label(kind).to_string()];
-    if let Some(p) = it["project"].as_str() {
-        sub.push(p.to_string());
-    }
-    if let Some(s) = it["status"].as_str().filter(|_| kind != "session") {
-        sub.push(s.to_string());
-    }
+    let project = it["project"].as_str().filter(|p| !p.is_empty());
+    let status = it["status"].as_str().filter(|_| kind != "session");
     let day = it["day"].as_str().unwrap_or("");
-    if today.is_none() {
-        sub.push(day.to_string());
-    }
     let mut actions = Vec::new();
     if it["note"].as_str().is_some() {
         actions.push(json!({"id": "open", "label": "Open in Obsidian", "keys": "enter"}));
@@ -252,15 +335,34 @@ pub fn entity_row(prefix: &str, it: &Value, today: Option<&str>) -> Value {
     if it["note"].as_str().is_some() {
         actions.push(json!({"id": "copy-link", "label": "Copy Obsidian link"}));
     }
+    let mut keywords: Vec<&str> = vec![kind_label(kind)];
+    keywords.extend(status);
+    let (subtitle, accessories) = if grouped {
+        (
+            project.unwrap_or("").to_string(),
+            status.and_then(status_tag).into_iter().collect::<Vec<_>>(),
+        )
+    } else {
+        let mut sub = vec![kind_label(kind)];
+        sub.extend(project);
+        let acc = if day.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"text": short_day(day, today), "tone": "muted"})]
+        };
+        (sub.join(" · "), acc)
+    };
     let mut row = json!({
         "id": format!("{prefix}|{kind}|{id}"),
-        "title": it["title"].as_str().unwrap_or("(untitled)"),
-        "subtitle": sub.join(" · "),
+        "title": it["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("(untitled)"),
+        "subtitle": subtitle,
         "icon": icon_for(kind),
+        "accessories": accessories,
+        "keywords": keywords,
         "actions": actions,
     });
-    if let Some(t) = today {
-        row["group"] = json!(day_label(day, t));
+    if grouped {
+        row["group"] = json!(day_label(day, today));
     }
     row
 }
@@ -288,12 +390,12 @@ pub fn entity_preview_of(v: &Value) -> Value {
         .chars()
         .take(60_000)
         .collect();
-    let mut p = json!({"type": "markdown", "markdown": md});
+    let mut p = json!({"type": "markdown", "markdown": tidy_markdown(&md)});
     if let Some(t) = v["title"].as_str().filter(|t| !t.is_empty()) {
         p["title"] = json!(t);
         // The note's own first heading repeats the title drawn above it.
         if let Some(rest) = md.strip_prefix(&format!("# {t}")) {
-            p["markdown"] = json!(rest.trim_start());
+            p["markdown"] = json!(tidy_markdown(rest.trim_start()));
         }
     }
     if let Some(props) = v["properties"].as_array().filter(|a| !a.is_empty()) {
@@ -376,26 +478,88 @@ pub fn inbox_row(it: &Value) -> Value {
         ),
         _ => (None, None),
     };
-    let subtitle = match it["kind"].as_str().unwrap_or("") {
+    let kind = it["kind"].as_str().unwrap_or("");
+    let subtitle = match kind {
         "feature_guess" => feature.map_or("Which feature is this work part of?".to_string(), |f| {
             format!("Part of “{f}”?")
         }),
-        "vault_edit" => "You edited a generated note".to_string(),
-        "vault_conflict" => "Sync conflict in the vault".to_string(),
-        "job_dead" => "A background job keeps failing".to_string(),
-        "collector_format" => "A source's format changed".to_string(),
-        "pending_action" => "Waiting for your \u{21b5}: nothing has been sent".to_string(),
-        "integration" => "A connected service needs you".to_string(),
-        _ => "Almanac".to_string(),
+        k => inbox_kind_words(k).to_string(),
+    };
+    let tag = if open {
+        inbox_kind_tag(kind)
+    } else {
+        json!({"text": "Resolved", "tone": "muted"})
     };
     json!({
         "id": format!("i|{}", it["id"]),
         "title": title.unwrap_or_else(|| it["title"].as_str().unwrap_or("(no title)").to_string()),
         "subtitle": subtitle,
         "icon": if open { "inbox" } else { "checkcircle" },
-        "accessories": if open { json!([]) } else { json!([{"text": it["state"], "tone": "muted"}]) },
+        "accessories": [tag],
         "actions": actions,
     })
+}
+
+/// What an Inbox item is, in a few words (its row's subtitle and its preview's "What happened").
+fn inbox_kind_words(kind: &str) -> &'static str {
+    match kind {
+        "feature_guess" => "Which feature is this work part of?",
+        "vault_edit" => "You edited a generated note",
+        "vault_conflict" => "Sync conflict in the vault",
+        "job_dead" => "A background job keeps failing",
+        "collector_format" => "A source's format changed",
+        "pending_action" => "Waiting for your \u{21b5}: nothing has been sent",
+        "integration" => "A connected service needs you",
+        _ => "Almanac needs you",
+    }
+}
+
+/// The one tag on an open Inbox row: what kind of thing it is.
+fn inbox_kind_tag(kind: &str) -> Value {
+    let (text, tone) = match kind {
+        "feature_guess" => ("Question", "blue"),
+        "pending_action" => ("Not sent", "warn"),
+        "vault_edit" => ("Your edit", "muted"),
+        "vault_conflict" => ("Conflict", "warn"),
+        "job_dead" => ("Failing", "warn"),
+        "collector_format" => ("Format changed", "warn"),
+        "integration" => ("Needs you", "warn"),
+        _ => ("Almanac", "muted"),
+    };
+    json!({"text": text, "tone": tone})
+}
+
+/// The properties and Markdown of an Inbox item Almanac raised by itself (a failing job, a changed format, a sync
+/// conflict, a service): a sentence saying what happened and what to do, with the detail as a quote or a property,
+/// never a raw code block.
+pub fn inbox_detail(kind: &str, body: &str) -> (Vec<Value>, String) {
+    let mut props = vec![json!({"label": "What happened", "value": inbox_kind_words(kind)})];
+    let sentence = match kind {
+        "job_dead" => "Almanac tried this job several times and stopped. **Retry** runs it again; **Dismiss** leaves it.",
+        "collector_format" => "Almanac couldn't read this source the way it used to, so nothing new was taken from it. Its tool may have changed how it stores its files.",
+        "vault_conflict" => "Your sync tool made a conflict copy beside a note Almanac writes. Keep the version you want in Obsidian and delete the other.",
+        "integration" => "A connected service stopped answering the way Almanac expects. Open Almanac settings, Integrations, to see why.",
+        _ => "Almanac stopped here and needs you to decide.",
+    };
+    let body = body.trim();
+    let mut md = sentence.to_string();
+    if kind == "vault_conflict" && !body.is_empty() && !body.contains('\n') {
+        props.push(json!({"label": "Copy", "value": body}));
+    } else if !body.is_empty() {
+        let quoted: Vec<String> = tidy_markdown(body)
+            .lines()
+            .map(|l| {
+                if l.is_empty() {
+                    ">".to_string()
+                } else {
+                    format!("> {l}")
+                }
+            })
+            .collect();
+        md.push_str("\n\n");
+        md.push_str(&quoted.join("\n"));
+    }
+    (props, md)
 }
 
 /// The start of a note for a decision: whole paragraphs up to about `max` characters (a single long
@@ -479,70 +643,48 @@ pub fn superscript(n: usize) -> String {
         .collect()
 }
 
-/// `[1]` and `[2][3]` as small raised numbers (`¹`, `² ³`): quieter on screen than brackets. Only whole
-/// markers change; a `[` that is not a marker stays as written.
-pub fn raise_markers(text: &str) -> String {
-    const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '[' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j].is_ascii_digit() {
-                j += 1;
-            }
-            if (2..=4).contains(&(j - i)) && chars.get(j) == Some(&']') {
-                let n: usize = chars[i + 1..j]
-                    .iter()
-                    .collect::<String>()
-                    .parse()
-                    .unwrap_or(0);
-                while out.ends_with(' ') {
-                    out.pop();
-                }
-                if out.chars().last().is_some_and(|c| RAISED.contains(c)) {
-                    out.push('\u{2009}');
-                }
-                out.push_str(&superscript(n));
-                i = j + 1;
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
-}
-
-/// A streamed answer in progress as plain text: Markdown's marks are removed (the finished answer is
-/// drawn as Markdown, so the marks would show as stray asterisks until then).
+/// A streamed answer in progress, as Markdown: Trowel parses the text so far into blocks itself, so the marks stay.
+/// Only a mark cut in half at the end of a chunk (`**`, `` ` ``, `_`) is held back until its other half arrives.
 pub fn clean_stream(raw: &str) -> String {
-    let t = raw.replace("**", "").replace("__", "").replace('`', "");
-    let t = t.trim_end_matches('*');
-    raise_markers(
-        &t.lines()
-            .map(|l| match l.strip_prefix("- ") {
-                Some(r) => format!("• {r}"),
-                None => l.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    raw.trim_end_matches(['*', '`', '_']).to_string()
 }
 
-/// The answer as the preview pane draws it: paragraphs, with the source markers raised. The question is
-/// not repeated; it is in the field and on the row.
-pub fn answer_markdown(answer: &str) -> String {
-    // Qt draws paragraphs with almost no space between them; a line holding one no-break space opens a gap.
-    let paras: Vec<String> = answer
+/// The answer as the preview pane draws it: clean Markdown paragraphs with the citations kept as `[n]` (Trowel draws
+/// them as chips), then the sources it cites. The question is not repeated; it is in the field and on the row.
+/// Spacing is the renderer's: no filler lines.
+pub fn answer_markdown(answer: &str, citations: &[Value], today: &str) -> String {
+    let paras: Vec<&str> = answer
         .trim()
         .split("\n\n")
         .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(raise_markers)
+        .filter(|p| !p.is_empty() && p.chars().any(|c| !c.is_whitespace() && c != '\u{a0}'))
         .collect();
-    paras.join("\n\n\u{a0}\n\n")
+    let mut md = paras.join("\n\n");
+    if citations.iter().any(|c| c["title"].is_string()) {
+        md.push_str("\n\n## Sources\n\n");
+        for c in citations.iter().filter(|c| c["title"].is_string()) {
+            let mut meta = vec![kind_label(c["kind"].as_str().unwrap_or("")).to_string()];
+            meta.extend(
+                c["project"]
+                    .as_str()
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string),
+            );
+            meta.extend(
+                c["day"]
+                    .as_str()
+                    .filter(|d| !d.is_empty())
+                    .map(|d| short_day(d, today)),
+            );
+            md.push_str(&format!(
+                "- [{}] {} · {}\n",
+                c["n"],
+                c["title"].as_str().unwrap_or(""),
+                meta.join(" · ")
+            ));
+        }
+    }
+    md.trim_end().to_string()
 }
 
 /// What the `ask|…` row needs to know about its question.
@@ -587,9 +729,9 @@ pub fn ask_row(q: &str, p: AskProgress, group: &str) -> Value {
            "group": group, "actions": actions})
 }
 
-/// A source of an answer, numbered as the answer cites it.
-pub fn source_row(c: &Value) -> Value {
-    let mut r = entity_row("src", c, None);
+/// A source of an answer, numbered as the answer cites it: "Session · ledger" inline, its day as the tag.
+pub fn source_row(c: &Value, today: &str) -> Value {
+    let mut r = entity_row("src", c, today, false);
     let n = c["n"].as_u64().unwrap_or(0) as usize;
     r["title"] = json!(format!(
         "{} {}",
@@ -597,12 +739,6 @@ pub fn source_row(c: &Value) -> Value {
         c["title"].as_str().unwrap_or("")
     ));
     r["group"] = json!("Sources");
-    // The kind and the day as capsules, the project as the subtitle.
-    r["subtitle"] = json!(c["project"].as_str().unwrap_or(""));
-    r["accessories"] = json!([
-        {"text": kind_label(c["kind"].as_str().unwrap_or("")), "tone": "muted"},
-        {"text": c["day"].as_str().unwrap_or(""), "tone": "muted"},
-    ]);
     r
 }
 
@@ -612,8 +748,8 @@ pub fn history_row(item: &Value, today: &str) -> Value {
     json!({
         "id": format!("h|{}", item["ask"]),
         "title": item["question"].as_str().unwrap_or(""),
-        "subtitle": format!("{n} sources"),
-        "accessories": [{"text": day_label(item["day"].as_str().unwrap_or(""), today), "tone": "muted"}],
+        "subtitle": match n { 0 => "no sources".to_string(), 1 => "1 source".to_string(), n => format!("{n} sources") },
+        "accessories": [{"text": short_day(item["day"].as_str().unwrap_or(""), today), "tone": "muted"}],
         "icon": "sparkles", "group": "Earlier",
         "actions": [
             {"id": "show", "label": "Show the answer", "keys": "enter"},
@@ -805,6 +941,7 @@ impl Ext {
     fn on_query(self: &Arc<Self>, body: &Value) {
         let request_id = body["request_id"].as_u64().unwrap_or(0);
         let text = body["text"].as_str().unwrap_or("").trim();
+        let today = self.today_key();
         let rows = match self.dcall(
             "search",
             json!({"query": text, "limit": 3, "semantic": false}),
@@ -813,7 +950,7 @@ impl Ext {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|h| entity_row(HIT, h, None))
+                .map(|h| entity_row(HIT, h, &today, false))
                 .collect(),
             Err(_) => Vec::new(),
         };
@@ -845,7 +982,7 @@ impl Ext {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|it| entity_row("m", it, Some(&today)))
+                    .map(|it| entity_row("m", it, &today, true))
                     .collect();
                 let n = rows.len();
                 (rows, format!("{n} items"), None)
@@ -978,7 +1115,7 @@ impl Ext {
                 json!({"type": "text", "stream_id": st.stream,
                        "initial": if st.partial.is_empty() { "Searching your history…".to_string() } else { st.partial.clone() }})
             } else if let Some(a) = &st.answer {
-                json!({"type": "markdown", "markdown": answer_markdown(a)})
+                json!({"type": "markdown", "markdown": answer_markdown(a, &st.citations, &self.today_key())})
             } else if let Some(e) = &st.error {
                 json!({"type": "markdown", "markdown": format!("## {q}\n\nCouldn't answer: {e}\n\nPress **↵** to try again.")})
             } else {
@@ -1066,7 +1203,11 @@ impl Ext {
                 match self.dcall("todo_get", json!({"todo": want})) {
                     Ok(v) => {
                         let today = self.clock.day_key(now_secs());
-                        crate::trowel_todos::todo_preview(&v["todo"], &today)
+                        // A Jira task's preview has the issue's summary and description.
+                        let issue = crate::trowel_todos::jira_key(&v["todo"])
+                            .filter(|_| v["todo"]["jira_issue"].is_object())
+                            .and_then(|k| self.dcall("jira_issue", json!({"key": k})).ok());
+                        crate::trowel_todos::todo_preview(&v["todo"], &today, issue.as_ref())
                     }
                     Err(e) => {
                         json!({"type": "markdown", "markdown": format!("Can't read this todo: {e}")})
@@ -1084,7 +1225,11 @@ impl Ext {
                     .find(|i| i["ask"] == id.parse::<i64>().unwrap_or(-1))
                 {
                     Some(it) => {
-                        json!({"type": "markdown", "markdown": answer_markdown(it["answer"].as_str().unwrap_or(""))})
+                        let cites = it["citations"].as_array().cloned().unwrap_or_default();
+                        let today = v["today"]
+                            .as_str()
+                            .map_or_else(|| self.today_key(), str::to_string);
+                        json!({"type": "markdown", "markdown": answer_markdown(it["answer"].as_str().unwrap_or(""), &cites, &today)})
                     }
                     None => json!({"type": "markdown", "markdown": "That question is gone."}),
                 },
@@ -1142,25 +1287,25 @@ impl Ext {
                 json!({"label": "Asked because", "value": "Almanac wasn't sure", "tone": "muted"}),
             );
             match self.dcall("entity_get", json!({"kind": "session", "entity": sid})) {
-                Ok(v) => md.push_str(&first_paragraphs(v["markdown"].as_str().unwrap_or(""), 900)),
-                Err(_) => md.push_str("(the session can't be read any more)"),
+                Ok(v) => md.push_str(&tidy_markdown(&first_paragraphs(
+                    v["markdown"].as_str().unwrap_or(""),
+                    900,
+                ))),
+                Err(_) => md.push_str("The session can't be read any more."),
             }
             props.push(
                 json!({"label": "Choose", "value": "↵ yes · Ctrl+2 new feature · Ctrl+3 skip"}),
             );
         } else if it["kind"] == "pending_action" {
             props.push(json!({"label": "Choose", "value": "\u{21b5} send exactly this \u{b7} Ctrl+2 throw it away"}));
-            md.push_str(body);
+            md.push_str(&tidy_markdown(body));
         } else if it["kind"] == "vault_edit" {
             props.push(json!({"label": "What happened", "value": "You edited generated text"}));
             md.push_str("**Keep my edits** freezes that part of the note; **Regenerate it** replaces it at the next sync.");
         } else {
-            props.push(
-                json!({"label": "What happened", "value": it["kind"].as_str().unwrap_or("")}),
-            );
-            if !body.is_empty() {
-                md.push_str(&format!("```\n{body}\n```"));
-            }
+            let (p, m) = inbox_detail(it["kind"].as_str().unwrap_or(""), body);
+            props.extend(p);
+            md.push_str(&m);
         }
         json!({"type": "markdown", "title": title, "properties": props, "markdown": md})
     }
@@ -1652,12 +1797,13 @@ impl Ext {
         if let Some(c) = current {
             let st = self.ask_state(c);
             rows.push(ask_row(c, st.progress(), "Answer"));
-            rows.extend(st.citations.iter().map(source_row));
+            let today = self.today_key();
+            rows.extend(st.citations.iter().map(|c| source_row(c, &today)));
         }
         if with_hits && text.chars().count() >= 3 && Some(text) != current {
             if let Ok(v) = self.dcall("search", json!({"query": text, "limit": 8})) {
                 for h in v["hits"].as_array().into_iter().flatten() {
-                    let mut r = entity_row(HIT, h, None);
+                    let mut r = entity_row(HIT, h, &self.today_key(), false);
                     r["group"] = json!("Found in your work");
                     rows.push(r);
                 }
@@ -1929,6 +2075,11 @@ impl Ext {
 }
 
 impl Ext {
+    /// Today as `YYYY-MM-DD`, Almanac's day key.
+    fn today_key(&self) -> String {
+        self.today().format("%Y-%m-%d").to_string()
+    }
+
     fn today(&self) -> chrono::NaiveDate {
         self.clock.day_of(now_secs())
     }
@@ -2892,6 +3043,34 @@ mod tests {
     }
 
     #[test]
+    fn a_day_on_a_row_follows_the_date_rules_and_is_never_iso() {
+        let t = "2026-11-25";
+        for (day, want) in [
+            ("2026-11-25", "Today"),
+            ("2026-11-24", "Yesterday"),
+            ("2026-11-26", "Tomorrow"),
+            ("2026-11-20", "Fri"),
+            ("2026-11-30", "Mon"),
+            ("2026-11-18", "18 Nov"),
+            ("2026-12-02", "2 Dec"),
+            ("2025-11-27", "27 Nov 2025"),
+            ("2027-01-04", "4 Jan 2027"),
+        ] {
+            assert_eq!(short_day(day, t), want, "{day}");
+        }
+    }
+
+    #[test]
+    fn markdown_from_elsewhere_loses_its_indents_and_spacing_hacks_but_keeps_lists_and_code() {
+        let md = "  Wed 25 Nov 12:12 · 8 min\n\n\u{a0}\n\n\n- a\n  - nested\n   continued\n\n```\n  kept as is\n```\n";
+        assert_eq!(
+            tidy_markdown(md),
+            "Wed 25 Nov 12:12 · 8 min\n\n- a\n  - nested\ncontinued\n\n```\n  kept as is\n```"
+        );
+        assert!(is_list_item("12. x") && is_list_item("* x") && !is_list_item("12 x"));
+    }
+
+    #[test]
     fn obsidian_links_use_the_vault_folder_name_and_encode_the_path() {
         assert_eq!(
             obsidian_url("/home/u/Documents/Obsidian Vault", "Almanac/Sessions/2026/11/a b · c.md"),
@@ -2903,16 +3082,37 @@ mod tests {
     fn an_entity_row_offers_only_what_it_can_do() {
         let session = json!({"kind": "session", "id": "claude:a", "title": "Fix retries", "project": "ledger",
                              "day": "2026-11-22", "note": "Almanac/Sessions/x.md", "status": "claude"});
-        let r = entity_row("m", &session, Some("2026-11-23"));
+        let r = entity_row("m", &session, "2026-11-23", true);
         assert_eq!(r["id"], "m|session|claude:a");
         assert_eq!(r["group"], "Yesterday");
-        assert_eq!(r["subtitle"], "Session · ledger");
+        // Memory: the project inline; the kind and status find it but aren't drawn.
+        assert_eq!(r["subtitle"], "ledger");
+        assert_eq!(r["accessories"], json!([]));
+        assert_eq!(r["keywords"], json!(["Session"]));
+        // A search hit: "Session · ledger" inline and its day as the one tag, never ISO.
+        let hit = entity_row(HIT, &session, "2026-11-25", false);
+        assert_eq!(hit["subtitle"], "Session · ledger");
+        assert_eq!(
+            hit["accessories"],
+            json!([{"text": "Sun", "tone": "muted"}])
+        );
+        assert!(hit.get("group").is_none());
+        // A status tag only when it says something.
+        let tag = |status: &str| {
+            entity_row("m", &json!({"kind": "pr", "id": "1", "title": "t", "day": "2026-11-22", "status": status}), "2026-11-23", true)["accessories"].clone()
+        };
+        assert_eq!(tag("merged"), json!([{"text": "Merged", "tone": "ok"}]));
+        assert_eq!(tag("open"), json!([{"text": "Open", "tone": "blue"}]));
+        assert_eq!(tag("closed"), json!([]));
         assert_eq!(r["actions"][0]["id"], "open");
         assert_eq!(r["actions"][0]["keys"], "enter");
         let commit = json!({"kind": "commit", "id": "abc", "title": "fix", "day": "2026-11-22"});
-        assert_eq!(entity_row(HIT, &commit, None)["actions"], json!([]));
+        assert_eq!(
+            entity_row(HIT, &commit, "2026-11-23", false)["actions"],
+            json!([])
+        );
         let pr = json!({"kind": "pr", "id": "h/o/r#1", "title": "PR", "day": "2026-11-22"});
-        let a = entity_row(HIT, &pr, None)["actions"].clone();
+        let a = entity_row(HIT, &pr, "2026-11-23", false)["actions"].clone();
         assert_eq!(a[0]["id"], "open-pr");
         assert_eq!(a[0]["keys"], "enter");
         assert_eq!(parse_entity_row("m|pr|h/o/r#1"), Some(("pr", "h/o/r#1")));
@@ -2945,7 +3145,7 @@ mod tests {
     #[test]
     fn a_search_hit_is_an_entity_row_and_never_a_settings_row() {
         let f = json!({"kind": "feature", "id": "592", "title": "Mandates", "day": "2026-11-22"});
-        let hit = entity_row(HIT, &f, None);
+        let hit = entity_row(HIT, &f, "2026-11-23", false);
         let id = hit["id"].as_str().unwrap();
         assert_eq!(id, "hit|feature|592");
         assert!(
@@ -2982,8 +3182,33 @@ mod tests {
         );
         assert_eq!(r["actions"][1]["keys"], "ctrl+2");
         assert_eq!(r["actions"][2]["keys"], "ctrl+3");
+        assert_eq!(
+            r["accessories"],
+            json!([{"text": "Question", "tone": "blue"}])
+        );
         let done = json!({"id": 4, "kind": "feature_guess", "title": "t", "state": "done", "actions": ["yes"]});
         assert_eq!(inbox_row(&done)["actions"], json!([]));
+        assert_eq!(
+            inbox_row(&done)["accessories"],
+            json!([{"text": "Resolved", "tone": "muted"}])
+        );
+    }
+
+    #[test]
+    fn an_inbox_item_is_a_sentence_and_a_quote_never_a_raw_code_block() {
+        let (props, md) = inbox_detail("job_dead", "  summarize claude:a: exit 1\n    at step 2");
+        assert_eq!(props[0]["value"], "A background job keeps failing");
+        assert!(!md.contains("```"), "{md}");
+        assert!(
+            md.ends_with("\n\n> summarize claude:a: exit 1\n> at step 2"),
+            "{md}"
+        );
+        assert!(md.starts_with("Almanac tried this job"), "{md}");
+        let (props, md) = inbox_detail("vault_conflict", "/v/Almanac/x (conflict).md");
+        assert_eq!(props[1]["label"], "Copy");
+        assert!(!md.contains('>'), "the path is a property: {md}");
+        let (_, md) = inbox_detail("collector_format", "");
+        assert!(!md.contains('\n'), "{md}");
     }
 
     #[test]
@@ -2997,35 +3222,38 @@ mod tests {
     }
 
     #[test]
-    fn a_streaming_answer_loses_its_markdown_marks_and_bullets_become_dots() {
+    fn a_streaming_answer_stays_markdown_and_only_holds_back_a_half_mark() {
+        // Trowel renders the text so far itself: the marks and the [n] citations stay.
         assert_eq!(
             clean_stream("**12 Nov** built it [1]\n- **13 Nov** fixed"),
-            "12 Nov built it¹\n• 13 Nov fixed"
+            "**12 Nov** built it [1]\n- **13 Nov** fixed"
         );
-        // A bold mark split across two chunks never shows a lone asterisk.
         assert_eq!(clean_stream("Built it *"), "Built it ");
-    }
-
-    #[test]
-    fn source_markers_become_small_raised_numbers() {
-        assert_eq!(
-            raise_markers("Built it [1]. Then more [2][3] and [12]."),
-            "Built it¹. Then more²\u{2009}³ and¹²."
-        );
-        assert_eq!(raise_markers("a [1] [2]"), "a¹\u{2009}²");
-        assert_eq!(
-            raise_markers("Use a[i] and [see docs] and [x1]."),
-            "Use a[i] and [see docs] and [x1]."
-        );
+        assert_eq!(clean_stream("Built `x"), "Built `x");
         assert_eq!(superscript(407), "⁴⁰⁷");
     }
 
     #[test]
-    fn the_answer_is_short_paragraphs_with_raised_sources_and_no_repeated_question() {
-        let m = answer_markdown("You built it on **12 Nov** [1].\n\n**13 Nov** Fixed it [2][3].\n");
+    fn the_answer_is_clean_markdown_with_its_citations_and_sources_and_no_filler_lines() {
+        let cites = vec![
+            json!({"n": 1, "kind": "session", "title": "Mandates", "project": "ledger", "day": "2026-11-24"}),
+            json!({"n": 2, "kind": "pr", "title": "Fix retry", "day": "2025-10-02"}),
+        ];
+        let m = answer_markdown(
+            "You built it on **12 Nov** [1].\n\n\u{a0}\n\n**13 Nov** Fixed it [2][1].\n",
+            &cites,
+            "2026-11-25",
+        );
         assert_eq!(
             m,
-            "You built it on **12 Nov**¹.\n\n\u{a0}\n\n**13 Nov** Fixed it²\u{2009}³."
+            "You built it on **12 Nov** [1].\n\n**13 Nov** Fixed it [2][1].\n\n## Sources\n\n\
+             - [1] Mandates · Session · ledger · Yesterday\n- [2] Fix retry · PR · 2 Oct 2025"
+        );
+        assert!(!m.contains('\u{a0}') && !m.contains('¹'), "{m}");
+        // Stored citations that are only numbers (an older answer) add no Sources section.
+        assert_eq!(
+            answer_markdown("A [1].", &[json!(1)], "2026-11-25"),
+            "A [1]."
         );
     }
 
@@ -3074,18 +3302,30 @@ mod tests {
     fn sources_and_earlier_questions_are_rows_in_their_own_groups() {
         let c = json!({"n": 2, "kind": "session", "id": "claude:a", "title": "Mandates", "project": "ledger",
                        "day": "2026-11-12", "note": "Almanac/x.md"});
-        let r = source_row(&c);
+        let r = source_row(&c, "2026-11-25");
         assert_eq!(
             (r["title"].as_str().unwrap(), r["group"].as_str().unwrap()),
             ("² Mandates", "Sources")
         );
         assert_eq!(r["id"], "src|session|claude:a");
+        assert_eq!(r["subtitle"], "Session · ledger");
+        assert_eq!(
+            r["accessories"],
+            json!([{"text": "12 Nov", "tone": "muted"}])
+        );
         let h = history_row(
             &json!({"ask": 7, "question": "when?", "day": "2026-11-22", "citations": [1, 2]}),
             "2026-11-23",
         );
         assert_eq!(h["id"], "h|7");
         assert_eq!(h["subtitle"], "2 sources");
+        assert_eq!(
+            history_row(
+                &json!({"ask": 8, "question": "q", "day": "2026-11-23", "citations": [1]}),
+                "2026-11-23"
+            )["subtitle"],
+            "1 source"
+        );
         assert_eq!(h["accessories"][0]["text"], "Yesterday");
         assert_eq!(h["group"], "Earlier");
     }
@@ -3272,8 +3512,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_action_almanac_sends_uses_a_key_trowel_accepts() {
+    /// A sample of everything the extension sends (rows, forms, previews), for the walks below.
+    fn everything_sent() -> Vec<(&'static str, Value)> {
         use crate::{trowel_connect as c, trowel_jira as j, trowel_meetings as mt};
         use crate::{trowel_settings as st, trowel_todos as td, trowel_worklog as wl};
         let today = "2026-11-24";
@@ -3281,8 +3521,8 @@ mod tests {
         // Memory, search hits, Ask.
         for kind in ["feature", "session", "pr", "commit", "meeting"] {
             let it = json!({"kind": kind, "id": "x", "title": "t", "day": today, "note": "Almanac/x.md"});
-            sent.push(("memory", entity_row("m", &it, Some(today))));
-            sent.push(("hit", entity_row(HIT, &it, None)));
+            sent.push(("memory", entity_row("m", &it, today, true)));
+            sent.push(("hit", entity_row(HIT, &it, today, false)));
         }
         for p in [
             AskProgress::default(),
@@ -3307,7 +3547,10 @@ mod tests {
         }
         sent.push((
             "ask",
-            source_row(&json!({"n": 1, "kind": "session", "id": "a", "title": "t", "note": "n"})),
+            source_row(
+                &json!({"n": 1, "kind": "session", "id": "a", "title": "t", "note": "n"}),
+                today,
+            ),
         ));
         sent.push((
             "ask",
@@ -3342,7 +3585,7 @@ mod tests {
             let t = json!({"todo": 1, "text": "t", "status": status, "source_kind": "meeting", "jira_issue": issue,
                            "time": {"total": 600, "today": 60, "running_since": if timing { json!(5) } else { Value::Null }}});
             sent.push(("todos", td::todo_row(&t, today, "Today")));
-            sent.push(("todo preview", td::todo_preview(&t, today)));
+            sent.push(("todo preview", td::todo_preview(&t, today, None)));
         }
         sent.push((
             "todos",
@@ -3429,7 +3672,101 @@ mod tests {
         sent.push(("review", json!(mt::review_rows(&m, &[], vec![]))));
         sent.push(("names form", mt::details_form(&m, &[])));
         sent.push(("voice form", mt::speaker_form(&voice, &[])));
+        // Dates other than today, so a row that printed an ISO day would show it.
+        for day in ["2026-11-20", "2026-11-02", "2025-10-01", "2026-12-24"] {
+            for kind in ["feature", "pr", "session"] {
+                let it = json!({"kind": kind, "id": "x", "title": "t", "day": day, "project": "ledger", "status": "merged"});
+                sent.push(("memory", entity_row("m", &it, today, true)));
+                sent.push(("hit", entity_row(HIT, &it, today, false)));
+                sent.push((
+                    "ask",
+                    source_row(
+                        &json!({"n": 2, "kind": kind, "id": "x", "title": "t", "day": day}),
+                        today,
+                    ),
+                ));
+            }
+            sent.push((
+                "ask",
+                history_row(
+                    &json!({"ask": 2, "question": "q", "day": day, "citations": [1]}),
+                    today,
+                ),
+            ));
+            let t = json!({"todo": 3, "text": "AD-2335 Metrix API", "status": "open", "due": day, "project": "ledger",
+                "jira": "AD-2335", "owner": "me", "source_label": "from Weekly sync", "also_in": ["x"],
+                "time": {"total": 18000, "today": 3600, "running_since": null},
+                "jira_issue": {"key": "AD-2335", "status": "In Progress", "status_category": "indeterminate",
+                    "story_points": 4.0, "estimate_secs": 3600, "remaining_secs": 600, "spent_secs": 3000,
+                    "labels": ["a", "b"], "priority": "High", "sprint": "AD Sprint 9", "waiting_to_send": 2, "due": day}});
+            sent.push(("todos", td::todo_row(&t, today, "Overdue")));
+            let issue = json!({"key": "AD-2335", "summary": "Metrix API", "status_category": "indeterminate", "due": day});
+            sent.push(("jira", j::issue_row(&issue, &t, today, "AD Sprint 9", 0)));
+            let mut plain = t.clone();
+            plain["jira_issue"] = Value::Null;
+            sent.push(("todos", td::todo_row(&plain, today, "Overdue")));
+            sent.push(("todos", td::add_row("x", &json!({"text": "x", "due": day, "project": "p", "owner": "Ronan", "jira": "AD-1"}), today)));
+            let full = json!({"issue": {"key": "AD-2335", "summary": "Metrix API", "type": "Story",
+                "description": "Steps:\n  one\n\u{a0}\n    two", "parent": {"key": "AD-1", "summary": "Uploads"}},
+                "waiting_to_send": [{"title": "AD-2335: status → Done"}]});
+            sent.push(("todo preview", td::todo_preview(&t, today, Some(&full))));
+            let mt_ = json!({"id": "m", "title": "Sync", "state": "done", "day": day, "started_at": 1_795_600_000,
+                "minutes": 8, "attendees": ["Jazer"], "reviewed": true, "todos": 2, "pending_tasks": 1});
+            sent.push(("meetings", mt::meeting_row(&mt_, today)));
+            sent.push(("meeting preview", mt::meeting_preview(&mt_, "## Summary\n\n- a\n  Wed 25 Nov 12:12 · 8 min\n\n## Transcript\n\n**Jazer** · 03:12 — hi")));
+            let e = json!({"entry": 1, "todo_text": "t", "seconds": 600, "day": day, "running": false, "note": "n\n  m"});
+            sent.push(("worklog", wl::entry_row(&e, &day_label(day, today))));
+            sent.push(("worklog preview", wl::entry_preview(&e, today)));
+        }
+        // Previews of the other views.
+        sent.push((
+            "entity preview",
+            entity_preview_of(
+                &json!({"title": "T", "markdown": "# T\n\n  Label:\n  - item\n\u{a0}\n"}),
+            ),
+        ));
+        for kind in [
+            "job_dead",
+            "collector_format",
+            "vault_conflict",
+            "integration",
+            "other",
+        ] {
+            let (props, md) = inbox_detail(kind, "  error: boom\n    at line 2");
+            sent.push((
+                "inbox preview",
+                json!({"type": "markdown", "properties": props, "markdown": md}),
+            ));
+        }
+        sent.push((
+            "answer",
+            json!({"type": "markdown", "markdown": answer_markdown(
+            "A [1].\n\n\u{a0}\n\nB [2].",
+            &[json!({"n": 1, "kind": "pr", "title": "t", "day": "2025-01-02"})], today)}),
+        ));
+        let help_items: Vec<Value> = almanac_core::settings::KEYS
+            .iter()
+            .map(|k| json!({"key": k.path, "section": k.section, "label": k.label, "help": k.help, "ty": "text", "value": "v", "source": "config.toml"}))
+            .collect();
+        let help_list =
+            json!({"items": help_items, "agents": {"primary": {"ready": true, "detail": "d"}}});
+        for k in almanac_core::settings::KEYS {
+            sent.push(("settings preview", st::preview(&help_list, k.path)));
+        }
+        let card = json!({"integration": "slack", "enabled": true, "selected": [{"label": "#dev"}], "error": "boom"});
+        sent.push(("card preview", c::card_preview(&card, 0)));
+        sent.push((
+            "pending preview",
+            c::pending_preview(
+                &json!({"integration": "jira", "title": "t", "preview": "  **To:** x\n\n  body"}),
+            ),
+        ));
+        sent
+    }
 
+    #[test]
+    fn every_action_almanac_sends_uses_a_key_trowel_accepts() {
+        let sent = everything_sent();
         let mut all = Vec::new();
         for (what, v) in &sent {
             actions_in(v, what, &mut all);
@@ -3472,6 +3809,157 @@ mod tests {
         assert!(keys.contains(&"ctrl+t") && keys.contains(&"ctrl+l"));
         // The Island's own buttons have no keys; the toast's Ctrl+Z is a toast's only key, not a row's.
         assert!(!keys.contains(&"ctrl+z"));
+    }
+
+    /// Every row in `v` (a row is an object with an `id` and a `title`), with where it was found.
+    fn rows_in<'a>(v: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
+        match v {
+            Value::Object(o) => {
+                if o.contains_key("id") && o.contains_key("title") && !o.contains_key("fields") {
+                    out.push((at.to_string(), v));
+                }
+                for (k, x) in o {
+                    rows_in(x, &format!("{at}.{k}"), out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| rows_in(x, at, out)),
+            _ => {}
+        }
+    }
+
+    /// `2026-11-25` anywhere in a text.
+    fn has_iso_day(s: &str) -> bool {
+        let b = s.as_bytes();
+        (0..b.len().saturating_sub(9)).any(|i| {
+            let w = &b[i..i + 10];
+            w[4] == b'-'
+                && w[7] == b'-'
+                && w.iter()
+                    .enumerate()
+                    .all(|(j, c)| j == 4 || j == 7 || c.is_ascii_digit())
+        })
+    }
+
+    #[test]
+    fn every_row_almanac_sends_follows_the_row_anatomy() {
+        let sent = everything_sent();
+        let mut rows = Vec::new();
+        for (what, v) in &sent {
+            if !what.contains("preview") && *what != "answer" {
+                rows_in(v, what, &mut rows);
+            }
+        }
+        assert!(rows.len() > 100, "{}", rows.len());
+        let tones = ["ok", "warn", "muted", "accent", "blue", "danger", ""];
+        let glyphs = [
+            "ring", "half", "dashed", "tick", "spinner", "progress", "dot",
+        ];
+        let glyph_tones = ["warning", "info", "success", "danger", "accent", ""];
+        let mut todo_rows = 0;
+        for (at, r) in &rows {
+            let acc = r["accessories"].as_array().cloned().unwrap_or_default();
+            assert!(
+                acc.len() <= 2,
+                "{at}: at most two tags, the most important first: {r}"
+            );
+            for a in &acc {
+                assert!(
+                    tones.contains(&a["tone"].as_str().unwrap_or("")),
+                    "{at}: tone of {a}"
+                );
+                assert!(
+                    a["text"].as_str().is_some_and(|t| !t.is_empty()),
+                    "{at}: {a}"
+                );
+            }
+            let texts = [&r["title"], &r["subtitle"]]
+                .into_iter()
+                .chain(acc.iter().map(|a| &a["text"]))
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            for t in texts {
+                assert!(!has_iso_day(t), "{at}: an ISO date on a row: {t:?} in {r}");
+            }
+            if let Some(g) = r.get("glyph") {
+                assert!(
+                    glyphs.contains(&g["kind"].as_str().unwrap_or("?")),
+                    "{at}: {g}"
+                );
+                assert!(
+                    glyph_tones.contains(&g["tone"].as_str().unwrap_or("?")),
+                    "{at}: {g}"
+                );
+            }
+            if let Some(k) = r.get("keywords") {
+                assert!(
+                    k.as_array().is_some_and(|k| k.iter().all(Value::is_string)),
+                    "{at}: {k}"
+                );
+            }
+            if r["id"].as_str().is_some_and(|i| i.starts_with("t|")) {
+                todo_rows += 1;
+                assert!(
+                    r["glyph"].is_object(),
+                    "{at}: a todo row has a status glyph: {r}"
+                );
+                let title = r["title"].as_str().unwrap();
+                assert!(
+                    !title.starts_with("AD-"),
+                    "{at}: the Jira key is a keyword, not the title: {r}"
+                );
+                for gone in [" SP", "logged", "In Progress"] {
+                    assert!(
+                        !acc.iter()
+                            .any(|a| a["text"].as_str().unwrap_or("").contains(gone)),
+                        "{at}: {gone} on {r}"
+                    );
+                    assert!(
+                        !r["subtitle"].as_str().unwrap_or("").contains(gone),
+                        "{at}: {gone} in {r}"
+                    );
+                }
+            }
+        }
+        assert!(todo_rows >= 15, "{todo_rows}");
+    }
+
+    #[test]
+    fn every_preview_almanac_sends_is_clean_markdown() {
+        let sent = everything_sent();
+        let mut n = 0;
+        for (what, p) in &sent {
+            let Some(md) = p["markdown"].as_str() else {
+                continue;
+            };
+            n += 1;
+            assert!(!md.contains("```"), "{what}: a raw code block: {md}");
+            assert!(
+                !md.contains('\u{a0}'),
+                "{what}: a no-break-space spacing hack: {md:?}"
+            );
+            for line in md.lines() {
+                if line.starts_with(' ') {
+                    let t = line.trim_start();
+                    assert!(
+                        is_list_item(t),
+                        "{what}: an indented line that isn't a nested list item: {line:?} in\n{md}"
+                    );
+                }
+            }
+            // Help never shows a raw `snake_case.key` as a word of a sentence.
+            if *what == "settings preview" {
+                assert!(!md.contains(" meetings.delete_old_audio"), "{md}");
+            }
+            if let Some(t) = p["title"].as_str() {
+                assert!(!has_iso_day(t), "{what}: {t}");
+            }
+            for prop in p["properties"].as_array().into_iter().flatten() {
+                let v = prop["value"].as_str().unwrap_or("");
+                assert!(!has_iso_day(v), "{what}: an ISO date in {prop}");
+            }
+        }
+        assert!(n > 40, "{n}");
+        assert!(has_iso_day("due 2026-11-25.") && !has_iso_day("25 Nov 2026"));
     }
 
     fn action<'a>(row: &'a Value, id: &str) -> &'a Value {

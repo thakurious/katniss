@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 
 use crate::trowel_ext::day_label;
 
-fn clock(secs: i64) -> String {
+/// `12:34` (or `1:02:03` past an hour): a running timer's time.
+pub fn clock(secs: i64) -> String {
     let secs = secs.max(0);
     if secs >= 3600 {
         format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
@@ -16,13 +17,10 @@ fn clock(secs: i64) -> String {
     }
 }
 
-/// The capsule on a todo's row: "Timing" (accent) while its timer runs, else what it has taken so far.
-pub fn row_capsule(t: &Value) -> Option<Value> {
-    if t["time"]["running_since"].is_i64() {
-        return Some(json!({"text": "● Timing", "tone": "accent"}));
-    }
-    let total = t["time"]["total"].as_i64().unwrap_or(0);
-    (total >= 60).then(|| json!({"text": short(total), "tone": "muted"}))
+/// The tag on a todo's row while its timer runs: "● 12:34" (accent), the time since it started at `now`.
+pub fn timer_tag(t: &Value, now: i64) -> Option<Value> {
+    let since = t["time"]["running_since"].as_i64()?;
+    Some(json!({"text": format!("● {}", clock(now - since)), "tone": "accent"}))
 }
 
 /// The two actions a todo you can work on gets: the timer and "log time".
@@ -124,7 +122,9 @@ fn why_stopped(e: &Value) -> Option<&'static str> {
     }
 }
 
-/// One work-log entry's row. `group` is the day's heading with its total.
+/// One work-log entry's row: the timer icon, the todo's words and how long, one tag ("● 12:34" while it runs). The
+/// note and how it ended are in the preview; the note's words still find the row (`keywords`). `group` is the day's
+/// heading with its total.
 pub fn entry_row(e: &Value, group: &str) -> Value {
     let running = e["running"] == json!(true);
     let secs = e["seconds"].as_i64().unwrap_or(0);
@@ -133,14 +133,8 @@ pub fn entry_row(e: &Value, group: &str) -> Value {
     } else {
         json!({"text": short(secs), "tone": "muted"})
     };
-    let mut sub: Vec<String> = Vec::new();
-    match e["note"].as_str() {
-        Some(n) => sub.push(n.lines().next().unwrap_or("").to_string()),
-        None => sub.push("no note yet".into()),
-    }
-    if let Some(w) = why_stopped(e) {
-        sub.push(w.into());
-    }
+    let mut keywords: Vec<&str> = e["note"].as_str().into_iter().collect();
+    keywords.extend(why_stopped(e));
     let actions = if running {
         json!([{"id": "stop", "label": "Stop the timer", "keys": "enter"}])
     } else {
@@ -148,7 +142,7 @@ pub fn entry_row(e: &Value, group: &str) -> Value {
                {"id": "delete", "label": "Delete", "keys": "ctrl+delete", "style": "destructive"}])
     };
     json!({"id": format!("w|{}", e["entry"]), "title": e["todo_text"].as_str().unwrap_or(""),
-           "subtitle": sub.join(" · "), "icon": "timer",
+           "subtitle": "", "icon": "timer", "keywords": keywords,
            "group": group, "accessories": [capsule], "actions": actions})
 }
 
@@ -190,7 +184,8 @@ pub fn entry_preview(e: &Value, today: &str) -> Value {
     props.push(json!({"label": "How", "value": match e["source"].as_str() {
         Some("timer") => "Timer", Some("jira") => "From Jira", _ => "Typed" }}));
     json!({"type": "markdown", "title": e["todo_text"].as_str().unwrap_or(""), "properties": props,
-           "markdown": e["note"].as_str().unwrap_or("*No note. Press ↵ to say what you did.*")})
+           "markdown": e["note"].as_str().filter(|n| !n.trim().is_empty())
+               .map_or_else(|| "*No note. Press ↵ to say what you did.*".to_string(), crate::trowel_ext::tidy_markdown)})
 }
 
 /// The Island's timer while one runs: "● 12:34 Write the royalty scope" with Stop. `running` is `time_running`'s entry.
@@ -236,25 +231,21 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_it_is_being_timed_or_what_it_has_taken() {
-        assert_eq!(row_capsule(&todo(json!({}))), None);
+    fn a_running_timer_is_a_clock_tag_and_nothing_else_is() {
+        assert_eq!(timer_tag(&todo(json!({})), 1000), None);
         assert_eq!(
-            row_capsule(&todo(
-                json!({"time": {"total": 30, "today": 30, "running_since": null}})
-            )),
+            timer_tag(
+                &todo(json!({"time": {"total": 7800, "today": 600, "running_since": null}})),
+                1000
+            ),
             None
         );
         assert_eq!(
-            row_capsule(&todo(
-                json!({"time": {"total": 7800, "today": 600, "running_since": null}})
-            )),
-            Some(json!({"text": "2 h 10 m", "tone": "muted"}))
-        );
-        assert_eq!(
-            row_capsule(&todo(
-                json!({"time": {"total": 100, "today": 100, "running_since": 5}})
-            )),
-            Some(json!({"text": "● Timing", "tone": "accent"}))
+            timer_tag(
+                &todo(json!({"time": {"total": 100, "today": 100, "running_since": 1000}})),
+                1000 + 754
+            ),
+            Some(json!({"text": "● 12:34", "tone": "accent"}))
         );
     }
 
@@ -346,11 +337,13 @@ mod tests {
         );
         assert_eq!(rows[0]["group"], "Today · 2 h");
         assert_eq!(rows[2]["group"], "Yesterday · 10 m");
-        assert_eq!(rows[0]["subtitle"], "scoping");
-        assert_eq!(
-            rows[1]["subtitle"],
-            "no note yet · stopped when you went away"
-        );
+        // The note and why it ended are the preview's; the row is the todo and how long.
+        assert_eq!(rows[0]["subtitle"], "");
+        assert_eq!(rows[0]["keywords"], json!(["scoping\nmore"]));
+        assert_eq!(rows[1]["keywords"], json!(["stopped when you went away"]));
+        assert!(rows
+            .iter()
+            .all(|r| r["accessories"].as_array().unwrap().len() == 1));
         assert_eq!(rows[0]["accessories"][0]["text"], "1 h 30 m");
         assert_eq!(rows[0]["actions"][1]["id"], "delete");
         let running = entry_row(

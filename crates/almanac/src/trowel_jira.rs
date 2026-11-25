@@ -35,66 +35,38 @@ fn points(p: f64) -> String {
     }
 }
 
-/// The capsules on a Jira todo's row: Jira's own status, a high priority, and what waits to be sent.
-/// Few on purpose: the title gets the width that is left, so the key, the time and the labels are the subtitle
-/// (`detail`) and the whole of it is in the preview. The due date and a running timer are added by the todo row.
-pub fn accessories(t: &Value) -> Vec<Value> {
-    let j = &t["jira_issue"];
-    let mut out = Vec::new();
-    if let Some(s) = j["status"].as_str() {
-        out.push(json!({"text": s, "tone": tone(str_of(j, "status_category"))}));
+/// A row of the Jira sprint view: the status glyph from Jira's category, the summary, the key inline, and one tag, the
+/// most important first: the running timer, "N waiting" (changes wait to be sent), a blocking status by name, the due
+/// date. Jira's status name, points, estimates and labels are in the preview. `i` is one of `jira_issues`' issues and
+/// `t` the todo that carries it.
+pub fn issue_row(i: &Value, t: &Value, today: &str, group: &str, now: i64) -> Value {
+    let mut row = crate::trowel_todos::todo_row_at(t, today, group, now);
+    let key = str_of(i, "key");
+    if let Some(s) = i["summary"].as_str().filter(|s| !s.trim().is_empty()) {
+        row["title"] = json!(s);
     }
-    // A finished task's priority no longer matters on a row (the preview still has it).
-    if matches!(j["priority"].as_str(), Some("Highest" | "High"))
-        && str_of(j, "status_category") != "done"
-    {
-        out.push(json!({"text": str_of(j, "priority"), "tone": "warn"}));
+    row["subtitle"] = json!(key);
+    let waiting = t["jira_issue"]["waiting_to_send"]
+        .as_i64()
+        .or_else(|| i["changes_waiting_to_send"].as_i64())
+        .filter(|n| *n > 0);
+    let due = i["due"].as_str().or_else(|| t["due"].as_str());
+    let tag = crate::trowel_worklog::timer_tag(t, now)
+        .or_else(|| waiting.map(|n| json!({"text": format!("{n} waiting"), "tone": "accent"})))
+        .or_else(|| crate::trowel_todos::blocked_tag(t))
+        .or_else(|| {
+            due.filter(|_| str_of(i, "status_category") != "done")
+                .map(|d| crate::trowel_todos::due_tag(d, today))
+        });
+    row["accessories"] = json!(tag.into_iter().collect::<Vec<_>>());
+    if let Some(k) = row["keywords"].as_array_mut() {
+        for f in [&i["type"], &i["parent"]["summary"], &i["parent"]["key"]] {
+            if let Some(x) = f.as_str() {
+                k.push(json!(x));
+            }
+        }
     }
-    if let Some(n) = j["waiting_to_send"].as_i64().filter(|n| *n > 0) {
-        out.push(json!({"text": format!("{n} waiting to send"), "tone": "accent"}));
-    }
-    out
-}
-
-/// The subtitle of a Jira todo's row: its key (when the title doesn't start with it), story points, time logged and left, labels.
-pub fn detail(t: &Value) -> String {
-    let j = &t["jira_issue"];
-    let mut s: Vec<String> = Vec::new();
-    let key = str_of(j, "key");
-    if !key.is_empty()
-        && !t["text"]
-            .as_str()
-            .is_some_and(|x| x.to_uppercase().starts_with(key))
-    {
-        s.push(key.to_string());
-    }
-    if let Some(p) = j["story_points"].as_f64() {
-        s.push(points(p));
-    }
-    let logged = t["time"]["total"].as_i64().unwrap_or(0);
-    if logged >= 60 {
-        s.push(format!("{} logged", almanac_core::worklog::short(logged)));
-    }
-    match (j["remaining_secs"].as_i64(), j["estimate_secs"].as_i64()) {
-        (Some(r), Some(e)) => s.push(format!("{} left of {}", hm(r), hm(e))),
-        (None, Some(e)) => s.push(format!("est {}", hm(e))),
-        (Some(r), None) => s.push(format!("{} left", hm(r))),
-        _ => {}
-    }
-    let labels: Vec<&str> = j["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .take(3)
-        .collect();
-    if !labels.is_empty() {
-        s.push(labels.join(", "));
-    }
-    if s.is_empty() {
-        s.push("Jira".into());
-    }
-    s.join(" \u{b7} ")
+    row
 }
 
 /// The actions only a Jira task has.
@@ -122,15 +94,16 @@ pub fn sprint_heading(name: &str, start: Option<&str>, end: Option<&str>) -> Str
     }
 }
 
-/// The properties and text a Jira todo's preview gets, from `jira_issue` (the todo's own) and, when asked for, the whole
-/// issue (`jira_issue` op).
-pub fn preview_props(t: &Value) -> Vec<Value> {
+/// The properties a Jira todo's preview gets, from `jira_issue` (the todo's own) and, when it could be read, the whole
+/// issue (`issue`, the `jira_issue` op's `issue`): Jira's status in its colours, sprint, points, the estimate, remaining
+/// and logged time on one line, priority, labels, the parent, and what waits to be sent.
+pub fn preview_props(t: &Value, issue: Option<&Value>) -> Vec<Value> {
     let j = &t["jira_issue"];
     if j.is_null() {
         return Vec::new();
     }
     let mut p = vec![
-        json!({"label": "Jira status", "value": str_of(j, "status"), "tone": tone(str_of(j, "status_category"))}),
+        json!({"label": "Status", "value": str_of(j, "status"), "tone": tone(str_of(j, "status_category"))}),
     ];
     if let Some(s) = j["sprint"].as_str() {
         p.push(json!({"label": "Sprint", "value": s}));
@@ -138,14 +111,13 @@ pub fn preview_props(t: &Value) -> Vec<Value> {
     if let Some(x) = j["story_points"].as_f64() {
         p.push(json!({"label": "Story points", "value": points(x).trim_end_matches(" SP")}));
     }
-    for (label, k) in [
-        ("Original estimate", "estimate_secs"),
-        ("Remaining", "remaining_secs"),
-        ("Logged in Jira", "spent_secs"),
-    ] {
-        if let Some(s) = j[k].as_i64().filter(|s| *s > 0) {
-            p.push(json!({"label": label, "value": short(s)}));
-        }
+    let secs = |k: &str| j[k].as_i64().filter(|s| *s > 0);
+    let mut est: Vec<String> = Vec::new();
+    est.extend(secs("estimate_secs").map(short));
+    est.extend(secs("remaining_secs").map(|s| format!("{} left", short(s))));
+    est.extend(secs("spent_secs").map(|s| format!("{} logged", short(s))));
+    if !est.is_empty() {
+        p.push(json!({"label": "Estimate", "value": est.join(" \u{b7} ")}));
     }
     if let Some(x) = j["priority"].as_str() {
         p.push(json!({"label": "Priority", "value": x, "tone": if matches!(x, "Highest" | "High") { "warn" } else { "muted" }}));
@@ -158,6 +130,14 @@ pub fn preview_props(t: &Value) -> Vec<Value> {
         .collect();
     if !labels.is_empty() {
         p.push(json!({"label": "Labels", "value": labels.join(", ")}));
+    }
+    if let Some(parent) = issue.map(|i| &i["parent"]).filter(|x| x.is_object()) {
+        let k = str_of(parent, "key");
+        let v = match parent["summary"].as_str() {
+            Some(s) if !s.is_empty() => format!("{k} {s}"),
+            _ => k.to_string(),
+        };
+        p.push(json!({"label": "Parent", "value": v}));
     }
     if let Some(n) = j["waiting_to_send"].as_i64().filter(|n| *n > 0) {
         p.push(json!({"label": "Waiting for your \u{21b5}", "value": format!("{n} change{}", if n == 1 { "" } else { "s" }), "tone": "accent",
@@ -342,38 +322,59 @@ mod tests {
     }
 
     #[test]
-    fn the_badge_uses_jiras_words_and_colours_and_the_capsules_say_the_rest() {
+    fn a_jira_row_is_a_glyph_the_summary_the_key_and_one_tag() {
         assert_eq!(
             (tone("new"), tone("indeterminate"), tone("done")),
             ("muted", "blue", "ok")
         );
-        let a = accessories(&todo());
-        let texts: Vec<&str> = a.iter().map(|c| c["text"].as_str().unwrap()).collect();
-        assert_eq!(texts, ["In Progress", "High", "2 waiting to send"]);
-        assert_eq!(a[0]["tone"], "blue");
-        assert_eq!(a[1]["tone"], "warn");
-        // The title already starts with the key, so the subtitle leaves it out: points, time, labels.
+        let i = json!({"key": "AD-5", "summary": "Wire the thing", "status_category": "indeterminate", "type": "Story",
+                       "parent": {"key": "AD-1", "summary": "Payments"}, "due": "2026-11-20"});
+        let r = issue_row(&i, &todo(), "2026-11-25", "AD Sprint 9", 0);
+        assert_eq!(r["title"], "Wire the thing");
+        assert_eq!(r["subtitle"], "AD-5");
+        assert_eq!(r["glyph"], json!({"kind": "half", "tone": "info"}));
+        // What waits to be sent beats the due date; Jira's status name, points and labels are not on the row.
         assert_eq!(
-            detail(&todo()),
-            "5 SP \u{b7} 1h left of 2h \u{b7} backend, urgent, x"
+            r["accessories"],
+            json!([{"text": "2 waiting", "tone": "accent"}])
         );
+        let kw = r["keywords"].to_string();
+        for k in ["AD-5", "In Progress", "backend", "Story", "Payments"] {
+            assert!(kw.contains(k), "{k} in {kw}");
+        }
+        // A running timer is the tag; then a blocking status by its name; then the due date.
         let mut timed = todo();
-        timed["time"] = json!({"total": 5400});
+        timed["time"] = json!({"running_since": 100});
         assert_eq!(
-            detail(&timed),
-            "5 SP \u{b7} 1 h 30 m logged \u{b7} 1h left of 2h \u{b7} backend, urgent, x"
+            issue_row(&i, &timed, "2026-11-25", "g", 100 + 754)["accessories"],
+            json!([{"text": "● 12:34", "tone": "accent"}])
         );
-        let renamed =
-            json!({"text": "Wire it up", "jira_issue": {"key": "AD-5", "estimate_secs": 3600}});
-        assert_eq!(detail(&renamed), "AD-5 \u{b7} est 1h");
+        let mut blocked = todo();
+        blocked["jira_issue"]["waiting_to_send"] = json!(0);
+        blocked["jira_issue"]["status"] = json!("Blocked");
         assert_eq!(
-            detail(&json!({"text": "AD-1 x", "jira_issue": {"key": "AD-1"}})),
-            "Jira"
+            issue_row(&i, &blocked, "2026-11-25", "g", 0)["accessories"],
+            json!([{"text": "Blocked", "tone": "warn"}])
         );
-        let done = json!({"jira_issue": {"key": "AD-1", "status": "Done/Prod", "status_category": "done"}});
+        blocked["jira_issue"]["status"] = json!("In Progress");
         assert_eq!(
-            accessories(&done)[0],
-            json!({"text": "Done/Prod", "tone": "ok"})
+            issue_row(&i, &blocked, "2026-11-25", "g", 0)["accessories"],
+            json!([{"text": "Fri", "tone": "warn"}])
+        );
+        let done = json!({"todo": 9, "text": "AD-1 x", "status": "open", "jira": "AD-1",
+                          "jira_issue": {"key": "AD-1", "status": "Done/Prod", "status_category": "done"}});
+        let d = issue_row(
+            &json!({"key": "AD-1", "summary": "x", "status_category": "done", "due": "2026-11-01"}),
+            &done,
+            "2026-11-25",
+            "g",
+            0,
+        );
+        assert_eq!(d["glyph"], json!({"kind": "tick", "tone": "success"}));
+        assert_eq!(
+            d["accessories"],
+            json!([]),
+            "a finished task's due date says nothing"
         );
     }
 
@@ -393,14 +394,21 @@ mod tests {
             actions(&json!({"todo": 1})).is_empty(),
             "a plain todo has none"
         );
-        let props = preview_props(&todo());
+        let issue = json!({"key": "AD-5", "parent": {"key": "AD-1", "summary": "Payments"}});
+        let props = preview_props(&todo(), Some(&issue));
         assert_eq!(
             props[0],
-            json!({"label": "Jira status", "value": "In Progress", "tone": "blue"})
+            json!({"label": "Status", "value": "In Progress", "tone": "blue"})
+        );
+        // Estimate, remaining and logged on one line.
+        assert!(
+            props.iter().any(|p| p["label"] == "Estimate"
+                && p["value"] == "2 h \u{b7} 1 h left \u{b7} 30 m logged"),
+            "{props:?}"
         );
         assert!(props
             .iter()
-            .any(|p| p["label"] == "Original estimate" && p["value"] == "2 h"));
+            .any(|p| p["label"] == "Parent" && p["value"] == "AD-1 Payments"));
         assert!(props
             .iter()
             .any(|p| p["label"] == "Waiting for your \u{21b5}"));

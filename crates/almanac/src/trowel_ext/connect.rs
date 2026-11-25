@@ -540,27 +540,7 @@ impl Ext {
                         i["sprint"]["end"].as_str(),
                     )
                 });
-            let mut row = crate::trowel_todos::todo_row(t, &today, &group);
-            // Jira's own words: the key and summary, the epic and the type under it.
-            row["title"] = json!(i["summary"].as_str().unwrap_or(""));
-            let mut sub: Vec<String> = vec![key.to_string()];
-            if let Some(p) = i["story_points"].as_f64() {
-                sub.push(format!(
-                    "{} SP",
-                    if p.fract() == 0.0 {
-                        format!("{p:.0}")
-                    } else {
-                        p.to_string()
-                    }
-                ));
-            }
-            if let Some(p) = i["parent"]["summary"].as_str() {
-                sub.push(p.to_string());
-            }
-            if let Some(t) = i["type"].as_str() {
-                sub.push(t.to_string());
-            }
-            row["subtitle"] = json!(sub.join(" \u{b7} "));
+            let row = jira_ui::issue_row(i, t, &today, &group, now_secs());
             rows.push(row);
         }
         let n = rows.len();
