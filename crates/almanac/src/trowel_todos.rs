@@ -299,7 +299,8 @@ pub fn todo_form(todo: Option<&Value>, projects: &[(i64, String)]) -> Value {
             .iter()
             .map(|(id, n)| json!({"id": id.to_string(), "label": n})),
     );
-    json!({"type": "form", "fields": [
+    json!({"type": "form", "title": if todo.is_some() { "Edit todo" } else { "New todo" },
+           "description": "Due takes fri, tomorrow, +3d or 12 dec; leave Whose blank for your own.", "fields": [
         {"id": "text", "label": "Todo", "kind": "text", "required": true, "value": get("text")},
         {"id": "due", "label": "Due", "kind": "date", "value": get("due")},
         {"id": "owner", "label": "Whose (blank = mine)", "kind": "text", "value": if get("owner") == "me" { String::new() } else { get("owner") }},
@@ -320,24 +321,16 @@ pub fn todo_preview(t: &Value, today: &str, issue: Option<&Value>) -> Value {
         .and_then(|i| i["summary"].as_str())
         .filter(|s| !s.trim().is_empty())
         .map_or_else(|| title_of(t), str::to_string);
+    // The tags are its identity (the Jira key, its type, the project); everything else is a property, said once.
     let mut tags: Vec<Value> = Vec::new();
     if let Some(k) = jira_key(t) {
         tags.push(json!({"text": k, "tone": "blue"}));
     }
-    if let Some(ty) = i.and_then(|i| i["type"].as_str()) {
+    if let Some(ty) = i.and_then(|i| i["type"].as_str()).filter(|x| !x.is_empty()) {
         tags.push(json!({"text": ty, "tone": "muted"}));
     }
-    if let Some(p) = t["jira_issue"]["priority"]
-        .as_str()
-        .filter(|p| matches!(*p, "Highest" | "High"))
-    {
-        tags.push(json!({"text": p, "tone": "warn"}));
-    }
-    if let Some(p) = t["project"].as_str() {
+    if let Some(p) = t["project"].as_str().filter(|x| !x.is_empty()) {
         tags.push(json!({"text": p, "tone": "muted"}));
-    }
-    if let Some(l) = t["source_label"].as_str() {
-        tags.push(json!({"text": l, "tone": "muted"}));
     }
     let mut props = Vec::new();
     if t["jira_issue"].is_object() {
@@ -381,16 +374,12 @@ pub fn todo_preview(t: &Value, today: &str, issue: Option<&Value>) -> Value {
             json!({"label": if status == "waiting" { "Waiting on" } else { "For" }, "value": o}),
         );
     }
-    if let Some(p) = t["project"].as_str() {
-        props.push(json!({"label": "Project", "value": p}));
-    }
-    if !t["jira_issue"].is_object() {
-        if let Some(j) = t["jira"].as_str() {
-            props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
-        }
-    }
     props.extend(crate::trowel_worklog::preview_props(t));
-    if let Some(l) = t["source_label"].as_str() {
+    // Where it came from; a Jira task's "Jira · <status>" only repeats the key tag and the Status row.
+    if let Some(l) = t["source_label"]
+        .as_str()
+        .filter(|_| t["source_kind"] != "jira")
+    {
         props.push(json!({"label": "From", "value": l}));
     }
     let mut body: Vec<String> = Vec::new();
@@ -428,8 +417,7 @@ pub fn todo_preview(t: &Value, today: &str, issue: Option<&Value>) -> Value {
     if !also.is_empty() {
         body.push(format!("Also mentioned in {}.", also.join(", ")));
     }
-    let subtitle: Vec<&str> = tags.iter().filter_map(|x| x["text"].as_str()).collect();
-    json!({"type": "markdown", "title": title, "subtitle": subtitle.join(" · "), "tags": tags,
+    json!({"type": "markdown", "title": title, "tags": tags,
            "properties": props.into_iter().take(12).collect::<Vec<_>>(), "markdown": body.join("\n\n")})
 }
 
@@ -724,8 +712,12 @@ mod tests {
         );
         assert_eq!(p["type"], "markdown");
         assert_eq!(p["title"], "Send invoice to Ronan");
-        assert_eq!(p["subtitle"], "AD-2404 · ledger · from Weekly sync");
-        assert_eq!(p["tags"][0], json!({"text": "AD-2404", "tone": "blue"}));
+        // Identity in the tags, nothing repeated: no subtitle, and no Project or Jira row beside the tags.
+        assert!(p.get("subtitle").is_none(), "{p}");
+        assert_eq!(
+            p["tags"],
+            json!([{"text": "AD-2404", "tone": "blue"}, {"text": "ledger", "tone": "muted"}])
+        );
         let props: Vec<(String, String)> = p["properties"]
             .as_array()
             .unwrap()
@@ -739,16 +731,10 @@ mod tests {
             .collect();
         assert_eq!(props[0], ("Status".into(), "Open".into()));
         assert!(props.contains(&("Due".into(), "Fri 27 Nov".into())));
-        assert!(props.contains(&("Jira".into(), "AD-2404".into())));
-        let jira = p["properties"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|x| x["label"] == "Jira")
-            .unwrap();
-        assert_eq!(
-            (jira["tone"].as_str(), jira["note"].as_str()),
-            (Some("blue"), Some("alias"))
+        assert!(props.contains(&("From".into(), "from Weekly sync".into())));
+        assert!(
+            !props.iter().any(|(l, _)| l == "Jira" || l == "Project"),
+            "{props:?}"
         );
         assert_eq!(
             p["markdown"],
@@ -782,10 +768,13 @@ mod tests {
             .iter()
             .filter_map(|x| x["text"].as_str())
             .collect();
-        assert_eq!(
-            tags,
-            ["AD-2335", "Story", "High", "ledger", "from Weekly sync"]
-        );
+        assert_eq!(tags, ["AD-2335", "Story", "ledger"]);
+        // A task synced from Jira doesn't say "From Jira · In Progress": the key and the Status row say it.
+        let mut synced = t.clone();
+        synced["source_kind"] = json!("jira");
+        synced["source_label"] = json!("Jira · In Progress");
+        let sp = todo_preview(&synced, "2026-11-23", Some(&issue));
+        assert!(!sp.to_string().contains("Jira · In Progress"), "{sp}");
         let labels: Vec<&str> = p["properties"]
             .as_array()
             .unwrap()

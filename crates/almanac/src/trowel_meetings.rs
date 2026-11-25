@@ -211,11 +211,9 @@ fn when(m: &Value) -> String {
 /// The preview: "Wed 25 Nov · 13:36 · 4 min · with Jazer" under the title, a properties block, then the notes and
 /// the transcript the daemon wrote as Markdown (made clean for the renderer).
 pub fn meeting_preview(m: &Value, markdown: &str) -> Value {
-    let mut props = vec![
-        json!({"label": "When", "value": when(m)}),
-        json!({"label": "State", "value": state_text(m),
-               "tone": match m["state"].as_str().unwrap_or("") { "failed" => "warn", "done" => "ok", _ => "accent" }}),
-    ];
+    // "When" is the subtitle; the properties are what it doesn't say.
+    let mut props = vec![json!({"label": "State", "value": state_text(m),
+               "tone": match m["state"].as_str().unwrap_or("") { "failed" => "warn", "done" => "ok", _ => "accent" }})];
     if let Some(a) = names(m) {
         props.push(json!({"label": "People", "value": a}));
     }
@@ -231,11 +229,7 @@ pub fn meeting_preview(m: &Value, markdown: &str) -> Value {
     if m["audio_deleted"] == json!(true) {
         props.push(json!({"label": "Recording", "value": "deleted", "tone": "muted"}));
     }
-    let mut subtitle = when(m);
-    if let Some(a) = names(m) {
-        subtitle.push_str(&format!(" · with {a}"));
-    }
-    json!({"type": "markdown", "title": title_of(m), "subtitle": subtitle,
+    json!({"type": "markdown", "title": title_of(m), "subtitle": when(m),
            "properties": props, "markdown": crate::trowel_ext::tidy_markdown(markdown)})
 }
 
@@ -258,7 +252,8 @@ pub fn details_row(m: &Value) -> Value {
 
 /// The form: who was there (a `tags` field over the saved names, `people`), a note, the title.
 pub fn details_form(m: &Value, people: &[String]) -> Value {
-    json!({"type": "form", "fields": [
+    json!({"type": "form", "title": "Who was there",
+           "description": "Names are only what you type: Almanac doesn't guess them.", "fields": [
         {"id": "attendees", "label": "Who was there", "kind": "tags",
          "value": m["attendees"].clone(), "options": people},
         {"id": "description", "label": "A note about this meeting (searchable)", "kind": "multiline",
@@ -297,7 +292,8 @@ pub fn speaker_row(meeting: &str, sp: &Value) -> Value {
 
 /// The form for one voice: a `tags` field over the saved names (the first name is taken).
 pub fn speaker_form(sp: &Value, people: &[String]) -> Value {
-    json!({"type": "form", "fields": [
+    json!({"type": "form", "title": format!("Who is {}?", sp["label"].as_str().unwrap_or("this voice")),
+           "description": "This voice's lines in the transcript take the name.", "fields": [
         {"id": "who", "label": format!("Who is {}?", sp["label"].as_str().unwrap_or("this voice")), "kind": "tags",
          "value": sp["name"].as_str().map_or(json!([]), |n| json!([n])), "options": people}
     ], "submit": {"id": "save-speaker", "label": "Save", "keys": "enter"}})
@@ -518,20 +514,10 @@ mod tests {
             p["subtitle"].as_str().unwrap().starts_with("Tue 24 Nov · "),
             "{p}"
         );
-        assert!(
-            p["subtitle"]
-                .as_str()
-                .unwrap()
-                .ends_with(" · 38 min · with Sasha, Mara"),
-            "{p}"
-        );
-        assert!(
-            !p["properties"][0]["value"]
-                .as_str()
-                .unwrap()
-                .contains("2026"),
-            "never ISO: {p}"
-        );
+        // When is the subtitle (never ISO); who was there is a property, said once.
+        let sub = p["subtitle"].as_str().unwrap();
+        assert!(sub.ends_with(" · 38 min") && !sub.contains("2026"), "{p}");
+        assert!(!sub.contains("Sasha"), "{p}");
         let labels: Vec<&str> = p["properties"]
             .as_array()
             .unwrap()
@@ -540,17 +526,9 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            [
-                "When",
-                "State",
-                "People",
-                "Note",
-                "Language",
-                "Todos",
-                "Recording"
-            ]
+            ["State", "People", "Note", "Language", "Todos", "Recording"]
         );
-        assert_eq!(p["properties"][2]["value"], "Sasha, Mara");
+        assert_eq!(p["properties"][1]["value"], "Sasha, Mara");
         // Clean for the renderer: no indented line.
         assert_eq!(
             p["markdown"],
