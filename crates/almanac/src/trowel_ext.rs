@@ -3223,6 +3223,257 @@ mod tests {
         }
     }
 
+    /// The action keys Trowel accepts (EXTENSIONS.md, as Trowel is extending it). `ctrl+n` and `space` are kept there
+    /// only for older extensions; anything else is dropped without a word, as Ctrl+T and Ctrl+L once were.
+    const TROWEL_KEYS: &[&str] = &[
+        "enter",
+        "ctrl+enter",
+        "shift+enter",
+        "ctrl+delete",
+        "ctrl+e",
+        "ctrl+d",
+        "ctrl+t",
+        "ctrl+l",
+        "ctrl+r",
+        "ctrl+s",
+        "ctrl+g",
+        "ctrl+shift+n",
+        "ctrl+shift+c",
+        "ctrl+shift+p",
+        "ctrl+1",
+        "ctrl+2",
+        "ctrl+3",
+        "ctrl+4",
+        "ctrl+5",
+        "ctrl+6",
+        "ctrl+7",
+        "ctrl+8",
+        "ctrl+9",
+    ];
+
+    /// Every action object (an entry of `actions`, a form's `submit`) anywhere in `v`, with where it was found.
+    fn actions_in(v: &Value, at: &str, out: &mut Vec<(String, Value)>) {
+        match v {
+            Value::Object(o) => {
+                if let Some(a) = o.get("actions").and_then(Value::as_array) {
+                    out.extend(a.iter().map(|x| (at.to_string(), x.clone())));
+                }
+                if let Some(s) = o.get("submit") {
+                    out.push((format!("{at} submit"), s.clone()));
+                }
+                for (k, x) in o {
+                    if k != "actions" {
+                        actions_in(x, &format!("{at}.{k}"), out);
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| actions_in(x, at, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_action_almanac_sends_uses_a_key_trowel_accepts() {
+        use crate::{trowel_connect as c, trowel_jira as j, trowel_meetings as mt};
+        use crate::{trowel_settings as st, trowel_todos as td, trowel_worklog as wl};
+        let today = "2026-11-24";
+        let mut sent: Vec<(&str, Value)> = vec![("registration", registration())];
+        // Memory, search hits, Ask.
+        for kind in ["feature", "session", "pr", "commit", "meeting"] {
+            let it = json!({"kind": kind, "id": "x", "title": "t", "day": today, "note": "Almanac/x.md"});
+            sent.push(("memory", entity_row("m", &it, Some(today))));
+            sent.push(("hit", entity_row(HIT, &it, None)));
+        }
+        for p in [
+            AskProgress::default(),
+            AskProgress {
+                running: true,
+                ..AskProgress::default()
+            },
+            AskProgress {
+                answered: true,
+                sources: 3,
+                has_note: true,
+                running: false,
+            },
+            AskProgress {
+                answered: true,
+                sources: 9,
+                has_note: false,
+                running: false,
+            },
+        ] {
+            sent.push(("ask", ask_row("q", p, "Ask")));
+        }
+        sent.push((
+            "ask",
+            source_row(&json!({"n": 1, "kind": "session", "id": "a", "title": "t", "note": "n"})),
+        ));
+        sent.push((
+            "ask",
+            history_row(
+                &json!({"ask": 1, "question": "q", "day": today, "citations": []}),
+                today,
+            ),
+        ));
+        // Inbox: more answers than number keys.
+        let many: Vec<String> = (0..11).map(|i| format!("a{i}")).collect();
+        for (kind, acts) in [
+            ("feature_guess", json!(["yes", "new_feature", "skip"])),
+            ("pending_action", json!(["send", "discard"])),
+            ("vault_edit", json!(["keep", "regenerate"])),
+            ("job_dead", json!(many)),
+        ] {
+            let it = json!({"id": 1, "kind": kind, "title": "t", "state": "open", "actions": acts});
+            sent.push(("inbox", inbox_row(&it)));
+        }
+        // Todos (and the Jira view, whose rows are todo rows).
+        let jira =
+            json!({"key": "AD-5", "status": "In Progress", "status_category": "indeterminate"});
+        for (status, timing, issue) in [
+            ("open", false, Value::Null),
+            ("open", true, Value::Null),
+            ("waiting", false, Value::Null),
+            ("done", false, Value::Null),
+            ("suggested", false, Value::Null),
+            ("open", true, jira.clone()),
+            ("done", false, jira.clone()),
+        ] {
+            let t = json!({"todo": 1, "text": "t", "status": status, "source_kind": "meeting", "jira_issue": issue,
+                           "time": {"total": 600, "today": 60, "running_since": if timing { json!(5) } else { Value::Null }}});
+            sent.push(("todos", td::todo_row(&t, today, "Today")));
+            sent.push(("todo preview", td::todo_preview(&t, today)));
+        }
+        sent.push((
+            "todos",
+            td::add_row("x fri", &json!({"text": "x", "due": today}), today),
+        ));
+        sent.push(("todos", td::new_row()));
+        sent.push(("todo form", td::todo_form(None, &[(1, "ledger".into())])));
+        // Work log.
+        for running in [true, false] {
+            let e = json!({"entry": 1, "todo_text": "t", "seconds": 60, "day": today, "running": running});
+            sent.push(("worklog", wl::entry_row(&e, "Today")));
+            sent.push(("entry form", wl::entry_form(&e)));
+        }
+        sent.push(("log form", wl::log_form("t", today, false)));
+        sent.push(("stop form", wl::log_form("t", today, true)));
+        // Jira forms.
+        let issue = json!({"issue": {"key": "AD-5", "status": "To Do"}});
+        let opts = json!({"transitions": [{"name": "Done"}], "priorities": ["High"]});
+        sent.push(("jira edit", j::edit_form(&issue, &opts)));
+        sent.push(("jira move", j::move_form(&issue, &opts)));
+        sent.push(("jira comment", j::comment_form("AD-5")));
+        // Settings: every key, usage, the cards, what to follow.
+        let items: Vec<Value> = almanac_core::settings::KEYS
+            .iter()
+            .map(|k| json!({"key": k.path, "section": k.section, "label": k.label, "ty": "text", "value": "v", "source": "settings.toml"}))
+            .collect();
+        let list = json!({"items": items, "agents": {"primary": {"ready": true}, "backup": {"ready": false}},
+                          "usage": {"days": [{"day": today, "provider": "claude", "calls": 1}], "utilization": {"value": 0.5}}});
+        for chip in ["agents", "integrations", "meetings", "usage"] {
+            sent.push(("settings", json!(st::rows(&list, chip, "", today))));
+        }
+        sent.push(("settings form", st::form(&list, "llm.primary")));
+        for which in ["jira", "slack", "gmail"] {
+            let card = json!({"integration": which, "enabled": true, "selected": [], "pending": 1, "setup": {"signed_in": false}});
+            sent.push(("settings", c::card_row(&card, 0)));
+            sent.push((
+                "follow",
+                c::pick_row(
+                    which,
+                    &json!({"kind": "channel", "ref": "C1", "label": "#x"}),
+                    &[],
+                ),
+            ));
+        }
+        // Mail and what waits to be sent.
+        sent.push(("mail", c::compose_row(true)));
+        sent.push((
+            "mail",
+            c::mail_row(
+                &json!({"id": "g1", "subject": "s", "from": "a@b.c", "ts": 0}),
+                0,
+            ),
+        ));
+        sent.push(("mail form", c::compose_form(None, &[])));
+        sent.push((
+            "waiting",
+            c::pending_row(&json!({"action": 1, "integration": "jira", "title": "t"})),
+        ));
+        // Meetings and their review.
+        for m in [
+            json!({"id": "m", "state": "done", "reviewed": false, "note": "n"}),
+            json!({"id": "m", "state": "done", "reviewed": true, "note": "n"}),
+            json!({"id": "m", "state": "failed", "failed_step": "transcribing"}),
+            json!({"id": "m", "state": "queued"}),
+            json!({"id": "m", "state": "transcribing"}),
+        ] {
+            sent.push(("meetings", mt::meeting_row(&m, today)));
+        }
+        let m = json!({"id": "m", "title": "Sync", "note": "n"});
+        let task = td::todo_row(
+            &json!({"todo": 2, "text": "t", "status": "suggested"}),
+            today,
+            "Tasks",
+        );
+        let voice = json!({"idx": 0, "label": "Speaker 1", "seconds": 90.0});
+        sent.push((
+            "review",
+            json!(mt::review_rows(
+                &m,
+                std::slice::from_ref(&voice),
+                vec![task]
+            )),
+        ));
+        sent.push(("review", json!(mt::review_rows(&m, &[], vec![]))));
+        sent.push(("names form", mt::details_form(&m, &[])));
+        sent.push(("voice form", mt::speaker_form(&voice, &[])));
+
+        let mut all = Vec::new();
+        for (what, v) in &sent {
+            actions_in(v, what, &mut all);
+        }
+        assert!(
+            all.len() > 120,
+            "the walk reached every view: {}",
+            all.len()
+        );
+        for (at, a) in &all {
+            if let Some(k) = a.get("keys") {
+                let k = k.as_str().unwrap_or("");
+                assert!(
+                    TROWEL_KEYS.contains(&k),
+                    "{at}: {k:?} would be dropped by Trowel: {a}"
+                );
+            }
+            // The additive fields, when present, are only what Trowel knows.
+            if let Some(s) = a.get("style") {
+                assert_eq!(s, "destructive", "{at}: {a}");
+            }
+            if let Some(o) = a.get("opens") {
+                assert!(o == "form" || o.is_object(), "{at}: {a}");
+            }
+            if let Some(c) = a.get("confirm") {
+                for f in ["title", "message", "confirm_label"] {
+                    assert!(
+                        c[f].as_str().is_some_and(|s| !s.is_empty()),
+                        "{at}: {f} in {a}"
+                    );
+                }
+                assert_eq!(
+                    a["style"], "destructive",
+                    "{at}: a question comes with red: {a}"
+                );
+            }
+        }
+        // Ctrl+T and Ctrl+L, once dropped, are what the timer and Log time use.
+        let keys: Vec<&str> = all.iter().filter_map(|(_, a)| a["keys"].as_str()).collect();
+        assert!(keys.contains(&"ctrl+t") && keys.contains(&"ctrl+l"));
+        // The Island's own buttons have no keys; the toast's Ctrl+Z is a toast's only key, not a row's.
+        assert!(!keys.contains(&"ctrl+z"));
+    }
+
     fn action<'a>(row: &'a Value, id: &str) -> &'a Value {
         row["actions"]
             .as_array()
