@@ -21,7 +21,62 @@ pub const EXT_ID: &str = "almanac";
 
 // ---------------------------------------------------------------- pure parts
 
+/// What an empty chip says: `(view, chip, title, subtitle)`, why that chip is empty, in the person's words. Sent as
+/// each view's `empty.by_chip` (Trowel draws it instead of the view's own `empty` while that chip is selected).
+const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
+    ("todos", "open", "Nothing to do", "Type + and a todo to add one, or take one from Suggested."),
+    ("todos", "waiting", "Not waiting on anyone", "Todos you mark as waiting on someone else (Ctrl+3) wait here."),
+    ("todos", "done", "Nothing done yet", "Todos you finish show up here."),
+    ("todos", "suggested", "No suggestions", "Follow-ups from your sessions, meetings and Slack appear here."),
+    ("todos", "all", "No todos yet", "Type + and a todo to add your first one."),
+    ("jira", "all", "No sprint tasks", "Your tasks in an active sprint appear here, grouped by sprint. If Jira is off, turn it on in Almanac settings."),
+    ("jira", "todo", "Nothing to start", "Sprint tasks you haven't started yet appear here."),
+    ("jira", "doing", "Nothing in progress", "Sprint tasks you've started appear here."),
+    ("jira", "done", "Nothing done yet", "Sprint tasks you finish appear here."),
+    ("jira", "waiting", "Nothing waiting", "Edits, moves and comments you prepare wait here until you press ↵."),
+    ("worklog", "today", "Nothing logged today", "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)."),
+    ("worklog", "yesterday", "Nothing logged yesterday", "Time you logged yesterday shows up here."),
+    ("worklog", "week", "Nothing logged this week", "Time you log on your todos over the last seven days shows up here."),
+    ("settings", "agents", "No agent settings match", "Clear the filter to see every agent setting."),
+    ("settings", "integrations", "No integrations match", "Clear the filter to see Jira, Slack and Gmail."),
+    ("settings", "follow", "Nothing to follow yet", "Turn on Slack or Gmail under Integrations, then pick what Almanac may read here."),
+    ("settings", "meetings", "No settings match", "Clear the filter to see the call and time settings."),
+    ("settings", "usage", "No model calls yet", "Every call Almanac makes to Claude or opencode is counted here."),
+    ("mail", "write", "Nothing to write from", "Turn on Gmail and its compose switch in Almanac settings, then write a mail here."),
+    ("mail", "waiting", "Nothing waiting to send", "Mail you prepare waits here until you press ↵ on it."),
+    ("memory", "all", "Nothing yet", "Your work appears here as Almanac learns about it."),
+    ("memory", "feature", "No features yet", "Almanac groups your sessions into features as it summarises them."),
+    ("memory", "session", "No sessions yet", "Your coding-agent sessions appear here once Almanac has read them."),
+    ("memory", "pr", "No pull requests yet", "Your pull requests appear here once Almanac has read GitHub."),
+    ("meetings", "all", "No meetings yet", "Record a call from the bar; its notes and todos appear here."),
+    ("meetings", "processing", "Nothing in progress", "Meetings being transcribed or written up show here until their notes are ready."),
+    ("meetings", "failed", "Nothing stopped", "A meeting whose transcript or notes failed shows here, ready to try again."),
+    ("inbox", "open", "Nothing needs you", "Almanac asks here when it isn't sure."),
+    ("inbox", "done", "Nothing resolved yet", "Questions you answer move here."),
+];
+
 pub fn registration() -> Value {
+    let mut r = registration_base();
+    for v in r["views"].as_array_mut().into_iter().flatten() {
+        let id = v["id"].as_str().unwrap_or("").to_string();
+        let by_chip: serde_json::Map<String, Value> = CHIP_EMPTY
+            .iter()
+            .filter(|(view, ..)| *view == id)
+            .map(|(_, chip, title, subtitle)| {
+                (
+                    chip.to_string(),
+                    json!({"title": title, "subtitle": subtitle}),
+                )
+            })
+            .collect();
+        if !by_chip.is_empty() {
+            v["empty"]["by_chip"] = Value::Object(by_chip);
+        }
+    }
+    r
+}
+
+fn registration_base() -> Value {
     json!({
         "ext": EXT_ID, "name": "Almanac", "version": env!("CARGO_PKG_VERSION"), "icon": "timer",
         "commands": [
@@ -3144,5 +3199,67 @@ mod tests {
                 assert!(r["views"].as_array().unwrap().iter().any(|x| x["id"] == v));
             }
         }
+    }
+
+    #[test]
+    fn every_chip_of_every_view_says_why_it_is_empty() {
+        let r = registration();
+        let mut chips_seen = 0;
+        for v in r["views"].as_array().unwrap() {
+            let id = v["id"].as_str().unwrap();
+            let chips = v["chips"].as_array().cloned().unwrap_or_default();
+            let by_chip = v["empty"]["by_chip"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for c in &chips {
+                chips_seen += 1;
+                let chip = c["id"].as_str().unwrap();
+                let e = by_chip
+                    .get(chip)
+                    .unwrap_or_else(|| panic!("{id}/{chip} has no empty text"));
+                let (t, s) = (
+                    e["title"].as_str().unwrap(),
+                    e["subtitle"].as_str().unwrap(),
+                );
+                for text in [t, s] {
+                    let first = text.chars().next().unwrap();
+                    assert!(first.is_uppercase(), "{id}/{chip}: sentence case: {text:?}");
+                }
+                assert!(s.ends_with('.'), "{id}/{chip}: a sentence: {s:?}");
+                assert!(t.len() < s.len(), "{id}/{chip}: a short title");
+            }
+            // No text for a chip that doesn't exist.
+            for k in by_chip.keys() {
+                assert!(
+                    chips.iter().any(|c| c["id"] == k.as_str()),
+                    "{id}/{k} is not a chip"
+                );
+            }
+            // The view's own empty text stays for an older Trowel.
+            assert!(v["empty"]["title"].is_string(), "{id}");
+        }
+        assert!(chips_seen >= 29, "{chips_seen}");
+        // The examples: Jira's Waiting chip no longer says to turn Jira on.
+        let jira = r["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "jira")
+            .unwrap();
+        assert_eq!(
+            jira["empty"]["by_chip"]["waiting"]["title"],
+            "Nothing waiting"
+        );
+        let inbox = r["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "inbox")
+            .unwrap();
+        assert_eq!(
+            inbox["empty"]["by_chip"]["done"],
+            json!({"title": "Nothing resolved yet", "subtitle": "Questions you answer move here."})
+        );
     }
 }
