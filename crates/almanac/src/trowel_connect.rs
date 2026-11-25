@@ -84,9 +84,31 @@ pub fn card_row(card: &Value, now: i64) -> Value {
         actions[1] = json!({"id": "sync", "label": "Read now", "keys": "ctrl+r"});
         actions.push(json!({"id": "connect-compose", "label": "Sign in again, allowing compose", "keys": "ctrl+g"}));
     }
-    actions.push(json!({"id": "purge", "label": "Forget what was read", "keys": "ctrl+delete"}));
+    actions.push(
+        json!({"id": "purge", "label": "Forget what was read", "keys": "ctrl+delete",
+        "style": "destructive", "confirm": purge_confirm(which)}),
+    );
     json!({"id": format!("ig|{which}"), "title": name_of(which), "subtitle": subtitle, "icon": "settings",
            "group": "Connected services", "accessories": chips, "actions": actions})
+}
+
+/// The question Trowel asks before "Forget what was read" (`integration_purge`): what goes, in that service's words.
+pub fn purge_confirm(which: &str) -> Value {
+    let (title, message) = match which {
+        "jira" => (
+            "Forget what Almanac read from Jira?",
+            "The Jira issues Almanac stored are deleted. Nothing changes in Jira, and your todos and work log stay.",
+        ),
+        "slack" => (
+            "Forget what Almanac read from Slack?",
+            "The Slack messages Almanac stored and the conversations you follow are deleted. Nothing changes in Slack, and your todos stay.",
+        ),
+        _ => (
+            "Forget what Almanac read from Gmail?",
+            "The mail Almanac stored and the labels you follow are deleted. Nothing changes in Gmail, and your todos stay.",
+        ),
+    };
+    json!({"title": title, "message": message, "confirm_label": "Forget"})
 }
 
 pub fn card_preview(card: &Value, now: i64) -> Value {
@@ -175,7 +197,7 @@ pub fn pending_row(a: &Value) -> Value {
            "subtitle": a["error"].as_str().map_or("waiting for your ↵ \u{2014} nothing has been sent".to_string(), |e| format!("couldn't send: {e}")),
            "icon": "inbox", "group": "Waiting to send", "accessories": chips,
            "actions": [{"id": "send", "label": send_label, "keys": "enter"},
-                       {"id": "discard", "label": "Discard", "keys": "ctrl+delete"}]})
+                       {"id": "discard", "label": "Discard", "keys": "ctrl+delete", "style": "destructive"}]})
 }
 
 pub fn pending_preview(a: &Value) -> Value {

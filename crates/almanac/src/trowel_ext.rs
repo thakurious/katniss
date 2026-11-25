@@ -352,6 +352,10 @@ pub fn inbox_row(it: &Value) -> Value {
             .enumerate()
             .map(|(i, a)| {
                 let mut v = json!({"id": a, "label": action_label(a)});
+                // As on the Waiting to send list: red, without a question (nothing was sent, it can be prepared again).
+                if a == "discard" {
+                    v["style"] = json!("destructive");
+                }
                 // ↵ is the first answer; the others are Ctrl+2, Ctrl+3 (one key each).
                 if i == 0 {
                     v["keys"] = json!("enter");
@@ -3198,6 +3202,72 @@ mod tests {
             if let Some(v) = c["opens_view"].as_str() {
                 assert!(r["views"].as_array().unwrap().iter().any(|x| x["id"] == v));
             }
+        }
+    }
+
+    fn action<'a>(row: &'a Value, id: &str) -> &'a Value {
+        row["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} in {row}"))
+    }
+
+    #[test]
+    fn deletes_are_red_and_only_the_ones_without_undo_ask_first() {
+        // Asked first: forgetting a meeting, deleting its recording, forgetting what a service read.
+        let m = json!({"id": "m1", "title": "Weekly sync", "state": "done", "reviewed": true, "day": "2026-11-24"});
+        let row = crate::trowel_meetings::meeting_row(&m, "2026-11-24");
+        for (id, label) in [("forget", "Forget"), ("delete-audio", "Delete")] {
+            let a = action(&row, id);
+            assert_eq!(a["style"], "destructive", "{a}");
+            assert_eq!(a["confirm"]["confirm_label"], label, "{a}");
+            assert!(a["confirm"]["title"]
+                .as_str()
+                .unwrap()
+                .contains("“Weekly sync”"));
+            assert!(a["confirm"]["message"].as_str().unwrap().ends_with('.'));
+        }
+        for which in ["jira", "slack", "gmail"] {
+            let card = json!({"integration": which, "enabled": true, "selected": [], "setup": {}});
+            let a = action(&crate::trowel_connect::card_row(&card, 0), "purge").clone();
+            assert_eq!(a["style"], "destructive");
+            assert_eq!(a["confirm"]["confirm_label"], "Forget");
+            let name = crate::trowel_connect::name_of(which);
+            assert!(
+                a["confirm"]["title"].as_str().unwrap().contains(name),
+                "{a}"
+            );
+            assert!(
+                a["confirm"]["message"].as_str().unwrap().contains(name),
+                "{a}"
+            );
+        }
+        // Red without a question: what the toast's Undo takes back, or what was never sent.
+        let todo = |status: &str| json!({"todo": 1, "text": "x", "status": status});
+        let entry = json!({"entry": 3, "todo_text": "x", "seconds": 600, "day": "2026-11-24"});
+        let pending = json!({"action": 7, "integration": "jira", "title": "t"});
+        let inbox = json!({"id": 2, "kind": "pending_action", "state": "open", "title": "t", "actions": ["send", "discard"]});
+        for (row, id) in [
+            (
+                crate::trowel_todos::todo_row(&todo("open"), "2026-11-24", "Today"),
+                "drop",
+            ),
+            (
+                crate::trowel_todos::todo_row(&todo("suggested"), "2026-11-24", "Suggested"),
+                "drop",
+            ),
+            (crate::trowel_worklog::entry_row(&entry, "Today"), "delete"),
+            (crate::trowel_connect::pending_row(&pending), "discard"),
+            (inbox_row(&inbox), "discard"),
+        ] {
+            let a = action(&row, id);
+            assert_eq!(a["style"], "destructive", "{a}");
+            assert!(
+                a["confirm"].is_null(),
+                "an undoable delete asks nothing: {a}"
+            );
         }
     }
 

@@ -71,8 +71,16 @@ fn names(m: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn title_of(m: &Value) -> &str {
+    m["title"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .unwrap_or("Meeting")
+}
+
 fn actions(m: &Value) -> Vec<Value> {
     let state = m["state"].as_str().unwrap_or("");
+    let title = title_of(m);
     let mut a = Vec::new();
     match state {
         "done" => {
@@ -90,10 +98,14 @@ fn actions(m: &Value) -> Vec<Value> {
             a.push(
                 json!({"id": "resummarize", "label": "Write the notes again", "keys": "ctrl+2"}),
             );
-            if m["audio_deleted"] != json!(true) {
-                a.push(json!({"id": "delete-audio", "label": "Delete the recording, keep the notes", "keys": "ctrl+3"}));
-            }
             a.push(json!({"id": "copy", "label": "Copy the summary"}));
+            if m["audio_deleted"] != json!(true) {
+                a.push(json!({"id": "delete-audio", "label": "Delete the recording, keep the notes", "keys": "ctrl+3",
+                    "style": "destructive",
+                    "confirm": {"title": format!("Delete the recording of “{title}”?"),
+                                "message": "The audio is deleted; the notes and transcript stay.",
+                                "confirm_label": "Delete"}}));
+            }
         }
         "failed" => {
             a.push(json!({"id": "retry", "label": "Try again", "keys": "enter"}));
@@ -107,7 +119,11 @@ fn actions(m: &Value) -> Vec<Value> {
         _ => {}
     }
     if !processing(state) || state == "queued" {
-        a.push(json!({"id": "forget", "label": "Forget this meeting", "keys": "ctrl+delete"}));
+        a.push(json!({"id": "forget", "label": "Forget this meeting", "keys": "ctrl+delete",
+            "style": "destructive",
+            "confirm": {"title": format!("Forget “{title}”?"),
+                        "message": "Its notes, transcript and recording are deleted. Todos you added from it stay.",
+                        "confirm_label": "Forget"}}));
     }
     a
 }
@@ -333,11 +349,30 @@ mod tests {
                 "review",
                 "open",
                 "resummarize",
-                "delete-audio",
                 "copy",
+                "delete-audio",
                 "forget"
             ]
         );
+        // What deletes something is listed last, in red, and Trowel asks first.
+        let forget = &r["actions"][5];
+        assert_eq!(forget["style"], "destructive");
+        assert_eq!(
+            forget["confirm"],
+            json!({"title": "Forget “Weekly sync”?",
+                   "message": "Its notes, transcript and recording are deleted. Todos you added from it stay.",
+                   "confirm_label": "Forget"})
+        );
+        let audio = &r["actions"][4];
+        assert_eq!(audio["style"], "destructive");
+        assert_eq!(
+            audio["confirm"]["title"],
+            "Delete the recording of “Weekly sync”?"
+        );
+        assert_eq!(audio["confirm"]["confirm_label"], "Delete");
+        assert!(r["actions"].as_array().unwrap()[..4]
+            .iter()
+            .all(|a| a["style"].is_null() && a["confirm"].is_null()));
     }
 
     #[test]

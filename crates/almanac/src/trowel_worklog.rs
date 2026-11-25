@@ -140,7 +140,7 @@ pub fn entry_row(e: &Value, group: &str) -> Value {
         json!([{"id": "stop", "label": "Stop the timer", "keys": "enter"}])
     } else {
         json!([{"id": "edit", "label": "Edit", "keys": "enter"},
-               {"id": "delete", "label": "Delete", "keys": "ctrl+delete"}])
+               {"id": "delete", "label": "Delete", "keys": "ctrl+delete", "style": "destructive"}])
     };
     json!({"id": format!("w|{}", e["entry"]), "title": e["todo_text"].as_str().unwrap_or(""),
            "subtitle": sub.join(" · "), "icon": "timer",

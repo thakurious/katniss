@@ -102,7 +102,8 @@ fn actions(t: &Value) -> Vec<Value> {
                 );
             }
             a.push(json!({"id": "edit", "label": "Edit first", "keys": "ctrl+e"}));
-            a.push(json!({"id": "drop", "label": "Not a todo: dismiss", "keys": "ctrl+delete"}));
+            // Undoable from the toast: red, but no question first.
+            a.push(json!({"id": "drop", "label": "Not a todo: dismiss", "keys": "ctrl+delete", "style": "destructive"}));
         }
         status => {
             a.push(json!({"id": "done", "label": "Mark done", "keys": "enter"}));
@@ -125,7 +126,7 @@ fn actions(t: &Value) -> Vec<Value> {
                 );
             }
             a.push(json!({"id": "copy", "label": "Copy the text"}));
-            a.push(json!({"id": "drop", "label": "Drop it", "keys": "ctrl+delete"}));
+            a.push(json!({"id": "drop", "label": "Drop it", "keys": "ctrl+delete", "style": "destructive"}));
         }
     }
     a
