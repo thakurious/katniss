@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
+mod connect;
+
 pub const EXT_ID: &str = "almanac";
 
 // ---------------------------------------------------------------- pure parts
@@ -42,6 +44,9 @@ pub fn registration() -> Value {
              "keywords": ["settings", "preferences", "config", "agent", "agents", "claude", "opencode", "model", "backup",
                           "usage", "almanac"],
              "opens_view": "settings", "icon": "settings"},
+            {"id": "mail", "name": "Compose mail", "subtitle": "Write or answer a mail; you see it whole before it is sent",
+             "keywords": ["email", "gmail", "write", "reply", "send", "compose", "almanac"],
+             "opens_view": "mail", "icon": "text"},
             {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
              "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
@@ -69,9 +74,14 @@ pub fn registration() -> Value {
              "empty": {"title": "Nothing logged", "subtitle": "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)"}},
             {"id": "settings", "title": "Almanac settings", "placeholder": "Filter settings",
              "layout": "list-preview", "default_chip": "agents",
-             "chips": [{"id": "agents", "label": "Agents"}, {"id": "meetings", "label": "Meetings and time"},
+             "chips": [{"id": "agents", "label": "Agents"}, {"id": "integrations", "label": "Integrations"},
+                       {"id": "follow", "label": "Follow"}, {"id": "meetings", "label": "Meetings and time"},
                        {"id": "usage", "label": "Usage"}],
              "empty": {"title": "Nothing matches", "subtitle": "Settings are saved in ~/.config/almanac/settings.toml; config.toml is never rewritten"}},
+            {"id": "mail", "title": "Compose mail", "placeholder": "Filter recent mail, or the actions waiting",
+             "layout": "list-preview", "default_chip": "write",
+             "chips": [{"id": "write", "label": "Write"}, {"id": "waiting", "label": "Waiting to send"}],
+             "empty": {"title": "Nothing here", "subtitle": "Turn on Gmail and its compose switch in Almanac settings, then write a mail here"}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview", "default_chip": "all",
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
@@ -208,6 +218,8 @@ fn action_label(a: &str) -> &str {
         "regenerate" => "Regenerate it",
         "retry" => "Retry",
         "dismiss" => "Dismiss",
+        "send" => "Send it",
+        "discard" => "Throw it away",
         other => other,
     }
 }
@@ -251,6 +263,8 @@ pub fn inbox_row(it: &Value) -> Value {
         "vault_conflict" => "Sync conflict in the vault".to_string(),
         "job_dead" => "A background job keeps failing".to_string(),
         "collector_format" => "A source's format changed".to_string(),
+        "pending_action" => "Waiting for your \u{21b5}: nothing has been sent".to_string(),
+        "integration" => "A connected service needs you".to_string(),
         _ => "Almanac".to_string(),
     };
     json!({
@@ -742,6 +756,7 @@ impl Ext {
             "todos" => self.todos_view_rows(&text, &chip),
             "worklog" => self.worklog_view_rows(&text, &chip),
             "settings" => self.settings_view_rows(&text, &chip),
+            "mail" => self.mail_view_rows(&text, &chip),
             "meetings" => match review {
                 Some(id) => self.meeting_review_rows(&id),
                 None => self.meetings_view_rows(&text, &chip),
@@ -783,6 +798,8 @@ impl Ext {
                         "today"
                     } else if view == "settings" {
                         "agents"
+                    } else if view == "mail" {
+                        "write"
                     } else {
                         "all"
                     };
@@ -863,6 +880,8 @@ impl Ext {
             .or_else(|| row_id.strip_prefix("mn|"))
         {
             self.meeting_review_preview(id, row_id.starts_with("mr|"))
+        } else if let Some(p) = self.connect_preview(&row_id) {
+            p
         } else if let Some(key) = row_id.strip_prefix("s|") {
             self.settings_preview(key, body["view_session"].as_u64())
         } else if let Some(id) = row_id.strip_prefix("su|") {
@@ -998,6 +1017,9 @@ impl Ext {
             props.push(
                 json!({"label": "Choose", "value": "↵ yes · Ctrl+2 new feature · Ctrl+3 skip"}),
             );
+        } else if it["kind"] == "pending_action" {
+            props.push(json!({"label": "Choose", "value": "\u{21b5} send exactly this \u{b7} Ctrl+2 throw it away"}));
+            md.push_str(body);
         } else if it["kind"] == "vault_edit" {
             props.push(json!({"label": "What happened", "value": "You edited generated text"}));
             md.push_str("**Keep my edits** freezes that part of the note; **Regenerate it** replaces it at the next sync.");
@@ -1058,6 +1080,8 @@ impl Ext {
                 me.history_action(id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if me.connect_action(&row_id, &action, &form) {
+                // an integration card, something to follow, a pending action or the composer
             } else if let Some(key) = row_id.strip_prefix("s|") {
                 me.settings_action(key, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("w|") {
@@ -1881,12 +1905,21 @@ impl Ext {
 
     /// The Settings view: one chip of settings, or the usage.
     fn settings_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        if chip == "follow" {
+            return self.follow_rows(text);
+        }
         let list = self.dcall("settings_list", json!({}))?;
         let today = self.today().format("%Y-%m-%d").to_string();
-        let rows = crate::trowel_settings::rows(&list, chip, text, &today);
+        let mut rows = if chip == "integrations" {
+            self.integration_cards(text)?
+        } else {
+            Vec::new()
+        };
+        rows.extend(crate::trowel_settings::rows(&list, chip, text, &today));
         let n = rows.len();
         let status = match chip {
             "usage" => format!("{n} lines · every model call is counted here"),
+            "integrations" => format!("{n} rows · ↵ on a service reads it now · the switches below are saved in settings.toml"),
             _ => format!("{n} settings · ↵ changes one · saved in settings.toml, config.toml is never rewritten"),
         };
         Ok((rows, status, None))
@@ -2971,6 +3004,7 @@ mod tests {
                 "worklog",
                 "meetings",
                 "settings",
+                "mail",
                 "inbox",
                 "close-day",
                 "copy-standup"

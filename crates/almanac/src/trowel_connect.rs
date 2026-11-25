@@ -1,0 +1,332 @@
+//! What Trowel draws for the integrations (A12): the Jira, Slack and Gmail cards in Settings, the list of what can be
+//! followed, the mail composer and the "waiting to send" list. Pure functions over the daemon's JSON; the actions
+//! that change things are in `trowel_ext`. Row ids: `ig|<integration>` a card, `ip|<integration>|<kind>|<ref>` a
+//! pickable item, `mc|new` and `mc|r|<mail id>` the composer, `pa|<action id>` a pending action.
+
+use serde_json::{json, Value};
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+pub fn name_of(integration: &str) -> &'static str {
+    match integration {
+        "jira" => "Jira",
+        "slack" => "Slack",
+        _ => "Gmail",
+    }
+}
+
+/// `14 min ago`, `just now`, `3 h ago`, `2 d ago`.
+pub fn ago(ts: i64, now: i64) -> String {
+    let s = (now - ts).max(0);
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", s / 60),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
+}
+
+fn what_is_missing(card: &Value) -> Option<&'static str> {
+    let setup = &card["setup"];
+    match str_of(card, "integration") {
+        "jira" if setup["credentials"] == json!(false) => {
+            Some("no credentials file (jira-mcp configure)")
+        }
+        "slack" if setup["server"] == json!(false) => Some("slack-mcp isn't where Settings says"),
+        "gmail" if setup["client_file"] == json!(false) => Some("no Google client file yet"),
+        "gmail" if setup["signed_in"] == json!(false) => {
+            Some("not signed in: press ↵ on this card")
+        }
+        _ => None,
+    }
+}
+
+pub fn card_row(card: &Value, now: i64) -> Value {
+    let which = str_of(card, "integration");
+    let enabled = card["enabled"] == json!(true);
+    let mut chips = vec![
+        json!({"text": if enabled { "on" } else { "off" }, "tone": if enabled { "ok" } else { "muted" }}),
+    ];
+    let subtitle = if let Some(why) = what_is_missing(card).filter(|_| enabled || which == "gmail")
+    {
+        chips.push(json!({"text": "needs setup", "tone": "warn"}));
+        why.to_string()
+    } else if let Some(e) = card["error"].as_str() {
+        chips.push(json!({"text": "problem", "tone": "warn"}));
+        e.chars().take(120).collect()
+    } else if let Some(t) = card["last_ok"].as_i64() {
+        format!("last read {}", ago(t, now))
+    } else if enabled {
+        "waiting for the first read".into()
+    } else {
+        "off: nothing is read".into()
+    };
+    let picked = card["selected"].as_array().map_or(0, Vec::len);
+    if which != "jira" {
+        chips.push(json!({"text": if picked == 0 { "nothing followed".to_string() } else { format!("{picked} followed") }, "tone": "muted"}));
+    }
+    let pending = card["pending"].as_i64().unwrap_or(0);
+    if pending > 0 {
+        chips.push(json!({"text": format!("{pending} waiting to send"), "tone": "accent"}));
+    }
+    let waiting = card["waiting_for_model"].as_i64().unwrap_or(0);
+    if waiting > 0 {
+        chips.push(json!({"text": format!("{waiting} to understand"), "tone": "muted"}));
+    }
+    let mut actions = vec![json!({"id": "sync", "label": "Read now", "keys": "enter"})];
+    if which == "gmail" {
+        actions.insert(
+            0,
+            json!({"id": "connect", "label": "Sign in to Google (read mail)", "keys": "enter"}),
+        );
+        actions[1] = json!({"id": "sync", "label": "Read now", "keys": "ctrl+r"});
+        actions.push(json!({"id": "connect-compose", "label": "Sign in again, allowing compose", "keys": "ctrl+g"}));
+    }
+    actions.push(json!({"id": "purge", "label": "Forget what was read", "keys": "ctrl+delete"}));
+    json!({"id": format!("ig|{which}"), "title": name_of(which), "subtitle": subtitle, "icon": "settings",
+           "group": "Connected services", "accessories": chips, "actions": actions})
+}
+
+pub fn card_preview(card: &Value, now: i64) -> Value {
+    let which = str_of(card, "integration");
+    let mut props = vec![
+        json!({"label": "State", "value": if card["enabled"] == json!(true) { "on" } else { "off" }}),
+    ];
+    if let Some(t) = card["last_ok"].as_i64() {
+        props.push(json!({"label": "Last read", "value": ago(t, now)}));
+    }
+    if let Some(e) = card["error"].as_str() {
+        props.push(json!({"label": "Problem", "value": e, "tone": "warn"}));
+    }
+    if let Some(why) = what_is_missing(card) {
+        props.push(json!({"label": "Setup", "value": why, "tone": "warn"}));
+    }
+    props.push(json!({"label": "Sending", "value": if card["write"] == json!(true) { "allowed, always after your ↵" } else { "off" }}));
+    let mut md = match which {
+        "jira" => "Issues from your JQL become todos and your worklogs come into the work log. Worklogs, moves to Done and comments are sent only after you press ↵ on a preview, and only if write-back is on.".to_string(),
+        "slack" => "Follows only the channels and people you pick (the **Follow** chip), through your own slack-mcp with its write tools switched off. Nothing outside the list is stored.".to_string(),
+        _ => "Reads only the labels you pick (the **Follow** chip). Marketing and automated mail is recognised from its headers and never read by a model. Important mail gets a notification and a line in the Daybook.".to_string(),
+    };
+    let picked: Vec<String> = card["selected"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| format!("- {}", str_of(s, "label")))
+        .collect();
+    if !picked.is_empty() {
+        md.push_str(&format!("\n\n**Following**\n{}", picked.join("\n")));
+    }
+    json!({"type": "markdown", "title": name_of(which), "properties": props, "markdown": md})
+}
+
+/// One pickable conversation or label, ticked when it is followed.
+pub fn pick_row(integration: &str, opt: &Value, followed: &[String]) -> Value {
+    let (kind, reference) = (str_of(opt, "kind"), str_of(opt, "ref"));
+    let on = followed.iter().any(|f| f == &format!("{kind}|{reference}"));
+    json!({"id": format!("ip|{integration}|{kind}|{reference}"), "title": str_of(opt, "label"),
+           "subtitle": match (integration, str_of(opt, "conversation")) {
+               ("slack", "im") => "a person: your DM with them".to_string(),
+               ("slack", "mpim") => "a group conversation".to_string(),
+               ("slack", "private") => "a private channel".to_string(),
+               ("slack", _) => "a channel".to_string(),
+               _ => "a label".to_string(),
+           },
+           "icon": if on { "checkcircle" } else { "circle" }, "group": name_of(integration),
+           "accessories": if on { json!([{"text": "following", "tone": "ok"}]) } else { json!([]) },
+           "actions": [{"id": "toggle", "label": if on { "Stop following" } else { "Follow" }, "keys": "enter"}]})
+}
+
+pub fn pick_preview(integration: &str, opt: &Value, on: bool) -> Value {
+    let what = if integration == "gmail" {
+        "Only mail with this label is read; marketing and automated mail is dropped before any model sees it."
+    } else {
+        "Its new messages are read every few minutes (the first read goes back a few days) and listed in the Daybook with links. Nothing else in Slack is stored."
+    };
+    json!({"type": "markdown", "title": str_of(opt, "label"),
+           "properties": [{"label": "Following", "value": if on { "yes" } else { "no" }, "tone": if on { "ok" } else { "muted" }}],
+           "markdown": format!("{what}\n\nPress **↵** to {}.", if on { "stop following it" } else { "follow it" })})
+}
+
+// ---- pending actions ------------------------------------------------------------------------------------------
+
+pub fn pending_row(a: &Value) -> Value {
+    let id = a["action"].as_i64().unwrap_or(0);
+    let mut chips = vec![json!({"text": name_of(str_of(a, "integration")), "tone": "muted"})];
+    if a["created_by"]
+        .as_str()
+        .is_some_and(|c| c.starts_with("agent:"))
+    {
+        chips.push(
+            json!({"text": format!("asked by {}", &str_of(a, "created_by")[6..]), "tone": "blue"}),
+        );
+    }
+    if a["error"].is_string() {
+        chips.push(json!({"text": "not sent", "tone": "warn"}));
+    }
+    let kind = str_of(a, "kind");
+    let send_label = if kind == "close_todo" {
+        "Close the todo"
+    } else {
+        "Send"
+    };
+    json!({"id": format!("pa|{id}"), "title": str_of(a, "title"),
+           "subtitle": a["error"].as_str().map_or("waiting for your ↵ \u{2014} nothing has been sent".to_string(), |e| format!("couldn't send: {e}")),
+           "icon": "inbox", "group": "Waiting to send", "accessories": chips,
+           "actions": [{"id": "send", "label": send_label, "keys": "enter"},
+                       {"id": "discard", "label": "Discard", "keys": "ctrl+delete"}]})
+}
+
+pub fn pending_preview(a: &Value) -> Value {
+    let mut props = vec![
+        json!({"label": "Goes to", "value": name_of(str_of(a, "integration"))}),
+        json!({"label": "Made by", "value": str_of(a, "created_by")}),
+    ];
+    if let Some(e) = a["error"].as_str() {
+        props.push(json!({"label": "Last try", "value": e, "tone": "warn"}));
+    }
+    json!({"type": "markdown", "title": str_of(a, "title"), "properties": props,
+           "markdown": format!("{}\n\n*This is exactly what will be sent. **↵** sends it, **Ctrl+Delete** throws it away.*", str_of(a, "preview"))})
+}
+
+// ---- the composer --------------------------------------------------------------------------------------------
+
+pub fn compose_row(mail_enabled: bool) -> Value {
+    json!({"id": "mc|new", "title": "Write a new mail", "icon": "text", "group": "Write",
+           "subtitle": if mail_enabled { "to anyone; you see exactly what will be sent before it goes" } else { "switch on \"Gmail: compose and send\" in Almanac settings first" },
+           "actions": []})
+}
+
+pub fn mail_row(m: &Value, now: i64) -> Value {
+    let who = if str_of(m, "from_name").is_empty() {
+        str_of(m, "from")
+    } else {
+        str_of(m, "from_name")
+    };
+    json!({"id": format!("mc|r|{}", str_of(m, "id")), "title": str_of(m, "subject"),
+           "subtitle": format!("{who} \u{b7} {}", ago(m["ts"].as_i64().unwrap_or(0), now)), "icon": "inbox",
+           "group": "Reply to", "accessories": if str_of(m, "verdict") == "important" { json!([{"text": "important", "tone": "accent"}]) } else { json!([]) },
+           "actions": []})
+}
+
+/// The composer as a form. `reply` is the mail being answered (None for a new mail).
+pub fn compose_form(reply: Option<&Value>, people: &[Value]) -> Value {
+    let hint = people
+        .iter()
+        .take(6)
+        .filter_map(|p| p["address"].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let subject = reply.map_or(String::new(), |m| {
+        let s = str_of(m, "subject");
+        if s.to_lowercase().starts_with("re:") {
+            s.to_string()
+        } else {
+            format!("Re: {s}")
+        }
+    });
+    json!({"type": "form", "title": if reply.is_some() { "Reply" } else { "New mail" }, "fields": [
+        {"id": "to", "label": if hint.is_empty() { "To".to_string() } else { format!("To (people you've mailed: {hint})") },
+         "kind": "text", "required": true, "value": reply.map_or("", |m| str_of(m, "from"))},
+        {"id": "cc", "label": "Cc", "kind": "text", "value": ""},
+        {"id": "subject", "label": "Subject", "kind": "text", "required": true, "value": subject},
+        {"id": "body", "label": "Message", "kind": "multiline", "required": true, "value": ""},
+        {"id": "mode", "label": "When you press ↵ on the preview", "kind": "choice", "value": "send",
+         "options": [{"id": "send", "label": "send it"}, {"id": "draft", "label": "only save it as a draft in Gmail"}]},
+        {"id": "reply_to", "label": "In reply to (mail id)", "kind": "text", "value": reply.map_or("", |m| str_of(m, "id"))}
+    ], "submit": {"id": "compose-preview", "label": "Show the preview", "keys": "ctrl+enter"}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(which: &str) -> Value {
+        json!({"integration": which, "enabled": true, "write": false, "last_ok": 940, "error": null, "pending": 2,
+               "selected": [{"kind": "channel", "ref": "C1", "label": "#dev"}], "waiting_for_model": 3,
+               "setup": {"credentials": true, "server": true, "client_file": true, "signed_in": true}})
+    }
+
+    #[test]
+    fn a_card_says_what_it_is_doing_and_what_is_missing() {
+        let r = card_row(&card("slack"), 1000);
+        assert_eq!(r["id"], "ig|slack");
+        assert_eq!(r["subtitle"], "last read 1 min ago");
+        let chips: Vec<&str> = r["accessories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            chips,
+            ["on", "1 followed", "2 waiting to send", "3 to understand"]
+        );
+        let mut g = card("gmail");
+        g["setup"]["signed_in"] = json!(false);
+        let r = card_row(&g, 1000);
+        assert!(r["subtitle"].as_str().unwrap().contains("not signed in"));
+        assert_eq!(
+            r["actions"][0]["id"], "connect",
+            "signing in is the first thing to do"
+        );
+        let mut e = card("jira");
+        e["error"] = json!("Jira refused the sign-in: bad token");
+        assert_eq!(card_row(&e, 1000)["accessories"][1]["text"], "problem");
+        let off = json!({"integration": "slack", "enabled": false, "selected": [], "setup": {"server": false}});
+        assert_eq!(card_row(&off, 5)["subtitle"], "off: nothing is read");
+    }
+
+    #[test]
+    fn picks_toggle_and_say_whether_they_are_followed() {
+        let opt =
+            json!({"kind": "channel", "ref": "C1", "label": "#dev", "conversation": "public"});
+        let off = pick_row("slack", &opt, &[]);
+        assert_eq!(off["actions"][0]["label"], "Follow");
+        assert_eq!(off["id"], "ip|slack|channel|C1");
+        let on = pick_row("slack", &opt, &["channel|C1".to_string()]);
+        assert_eq!(on["actions"][0]["label"], "Stop following");
+        assert_eq!(on["accessories"][0]["text"], "following");
+    }
+
+    #[test]
+    fn a_pending_action_shows_the_exact_text_and_who_asked() {
+        let a = json!({"action": 7, "integration": "gmail", "kind": "mail_send", "title": "Mail to p@x.com: Hi",
+                       "preview": "**To:** p@x.com\n\nhello", "created_by": "agent:claude", "error": null});
+        let r = pending_row(&a);
+        assert_eq!(r["id"], "pa|7");
+        assert_eq!(r["accessories"][1]["text"], "asked by claude");
+        assert_eq!(r["actions"][0]["keys"], "enter");
+        assert!(pending_preview(&a)["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("hello"));
+        let failed = json!({"action": 8, "integration": "jira", "kind": "close_todo", "title": "t", "preview": "p", "created_by": "almanac", "error": "x"});
+        assert_eq!(
+            pending_row(&failed)["actions"][0]["label"],
+            "Close the todo"
+        );
+        assert!(pending_row(&failed)["subtitle"]
+            .as_str()
+            .unwrap()
+            .starts_with("couldn't send"));
+    }
+
+    #[test]
+    fn the_composer_prefills_a_reply_and_offers_known_people() {
+        let m = json!({"id": "g1", "from": "p@acme.com", "from_name": "Pia", "subject": "Contract", "ts": 1, "verdict": "important"});
+        let f = compose_form(Some(&m), &[json!({"address": "r@c.io", "name": "Remy"})]);
+        let fields = f["fields"].as_array().unwrap();
+        let v = |id: &str| fields.iter().find(|x| x["id"] == id).unwrap()["value"].clone();
+        assert_eq!(
+            (v("to"), v("subject"), v("reply_to")),
+            (json!("p@acme.com"), json!("Re: Contract"), json!("g1"))
+        );
+        assert!(fields[0]["label"].as_str().unwrap().contains("r@c.io"));
+        assert_eq!(f["submit"]["id"], "compose-preview");
+        let new = compose_form(None, &[]);
+        assert_eq!(new["fields"][0]["value"], "");
+        assert_eq!(mail_row(&m, 61)["subtitle"], "Pia \u{b7} 1 min ago");
+    }
+}

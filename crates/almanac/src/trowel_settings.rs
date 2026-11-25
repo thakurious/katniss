@@ -32,6 +32,9 @@ fn group_of(key: &str) -> &'static str {
         "llm.primary" | "llm.backup" | "llm.enabled" => "Agents",
         k if k.starts_with("llm.fallback.") => "opencode",
         k if k.starts_with("llm.") => "Claude",
+        k if k.starts_with("jira.") => "Jira",
+        k if k.starts_with("slack.") => "Slack",
+        k if k.starts_with("gmail.") => "Gmail",
         "meetings.auto_detect" | "meetings.record_mic" | "meetings.keep_audio_days" => "Calls",
         _ => "Time",
     }
@@ -173,10 +176,10 @@ pub fn rows(list: &Value, chip: &str, text: &str, today: &str) -> Vec<Value> {
     if chip == "usage" {
         return usage_rows(list, today);
     }
-    let section = if chip == "meetings" {
-        "meetings"
-    } else {
-        "agents"
+    let section = match chip {
+        "meetings" => "meetings",
+        "integrations" => "integrations",
+        _ => "agents",
     };
     list["items"]
         .as_array()
