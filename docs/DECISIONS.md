@@ -216,3 +216,13 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
+
+## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
+The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
+agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `almanac mcp`, stdio, tools only, a thin client of
+`almanacd` (`docs/MCP.md`); (2) reading is unrestricted (the stores of Slack, Gmail and Jira only hold what the person chose to
+follow); (3) agents may change Almanac's own data (switch `mcp.allow_writes`, default on) and may start recordings only if the person
+allows it (`mcp.allow_recording`, default off); (4) **an agent can only create previews: mail and Jira writes (D19, D24) are sent by the
+person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge and Inbox resolution on any agent connection**;
+(5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
+(`almanac setup mcp --agent X --apply`), never done by Almanac on its own.

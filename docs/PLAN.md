@@ -1332,42 +1332,47 @@ Built 2026-11-25 (branch `a6b-worklog`), after the human asked for daily work lo
 
 ## A8. MCP server and agent hooks
 
-### A8.1 `almanac mcp` (stdio)
+**Rebuilt 2026-11-25 (human): a full, provider- and model-agnostic MCP with everything Almanac has access to; see `docs/MCP.md`.**
+The first draft below this note (7 tools) is superseded.
 
-Tools (read-mostly; JSON Schemas with `additionalProperties:false`):
+### A8.1 `almanac mcp` (stdio), as built
+- `almanac mcp` serves MCP over stdio for any client. It holds no data: each tool asks `almanacd` through a connection whose `hello`
+  says `scope: "agent"`. The daemon (`almanacd/src/agent.rs`) allow-lists ops per class (read; write when `mcp.allow_writes`;
+  record when `mcp.allow_recording`), refuses everything else with `forbidden` (confirming or discarding a pending action,
+  settings, sign-ins, purging, resolving Inbox items, jobs, Ask), and stamps `created_by = agent:<client name>`.
+- 45 tools (`almanac mcp tools`): work history (search, entities, session turns, commits, PRs, features, project context, days,
+  activity), todos, time, meetings and transcripts, Inbox, Slack/Gmail/Jira local stores, pending actions (read only), status;
+  writes to Almanac's own data; `compose_mail` and `comment_on_jira` make previews only (A12). New daemon read ops:
+  `features_list`, `day_get`, `project_context`, `activity`, `slack_followed|search|thread`, `mail_search|thread`,
+  `jira_issues|issue`, `session_turns`, `commits_list`, `prs_list`; `search` also takes day words for `since`/`until`.
+- Output: every string redacted again, capped at `mcp.max_result_bytes` (default 20 KB) by dropping list tails or cutting text,
+  with `_truncated`. Tools carry MCP `annotations`; arguments are validated against strict schemas first.
+- Settings (Almanac settings → Agents): `mcp.allow_writes` (default on), `mcp.allow_recording` (default off).
+- Not built: an `ask` tool (it would spend the person's model subscription on a question the calling agent can answer itself
+  from `search_memory`), an HTTP transport (stdio is local-only and needs no listener), live Slack/Gmail/Jira calls (tools read
+  Almanac's stores), resources and prompts.
 
-| Tool | Input | Output |
-|---|---|---|
-| `search_memory` | `{query, project?, since?, until?, types?, limit≤20}` | hits with entity ids, titles, dates, snippets |
-| `get_entity` | `{type, id}` | full summary JSON + note path |
-| `list_features` | `{project, status?}` | features |
-| `get_day` | `{date}` | that day's Daybook data |
-| `list_todos` | `{status?, project?}` | todos |
-| `add_todo` | `{text, due?, project?}` | id (only write tool; disable with `mcp.allow_writes=false`) |
-| `current_project_context` | `{cwd}` | project, active features, recent decisions, open todos — designed for agents starting a session |
+### A8.2 Registration (`almanac setup mcp`, asks first), as built
+Shows the change for Claude Code, Codex, Cursor and opencode; `--agent X --apply` makes it after asking, with a
+`.bak.almanac-<ts>` backup. Nothing is registered by default (D24 amendment 2: nothing is attached to opencode unasked).
 
-Results are redacted (they already are in the DB) and capped at 20 KB each.
-
-### A8.2 Registration (`almanac setup mcp`, asks first)
-
-Writes the server entry into: each Claude Code config dir's MCP config (`claude mcp add --scope user`
-with that `CLAUDE_CONFIG_DIR`), opencode config, Codex config (`~/.codex/config.toml` `[mcp_servers.almanac]`),
-`~/.cursor/mcp.json`. Backs up each file first (`.bak.almanac-<ts>`), prints a revert command.
-
-### A8.3 Agent inbox via hooks
+### A8.3 Agent inbox via hooks (not built)
+Claude Code `Notification`/`Stop` hooks, the Island "needs you" activity with Focus, and the Codex/opencode equivalents are
+unchanged below and still to do; they are hooks, not MCP, and edit the agents' settings.
 
 - Claude Code `Notification` and `Stop` hooks (user settings, both config dirs; asks first) run
   `almanac ingest agent_notify --tool claude --cwd "$PWD"` with the hook JSON on stdin.
 - Almanac posts an Island activity: "Claude needs you · digup-linux" with **Focus** (finds the window
   by PID ancestry or title via `hyprctl clients -j` and `hyprctl dispatch focuswindow pid:<pid>`) and
   **Dismiss**. `Stop` events with an error status become Inbox rows.
-- Same for Codex (`notify` config hook) and opencode (plugin event hook) if they support it (verify in
-  A0.4).
+- Same for Codex (`notify` config hook) and opencode (plugin event hook) if they support it (verify in A0.4).
 
 ### A8 acceptance
-
-From Claude Code in a test repo: "what did I decide about X last week" uses `search_memory` and cites
-dates; the Notification hook raises the Island within 1 s; Focus focuses the right window.
+Shown by the end-to-end test `any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs_the_person`
+(a real `almanacd`, a real `almanac mcp` process speaking JSON-RPC, seeded Slack, mail and Jira): a search finds a session,
+the day, Slack, mail (redacted) and Jira are read, a todo is added and finished, a mail preview waits and nothing is sent,
+recording is refused, every sending, confirming and settings op is `forbidden` on an agent socket, and switching writes off
+refuses writes and keeps reads. Not shown: a real Claude Code session using it (needs a model call and the person's yes).
 
 ---
 
