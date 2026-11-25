@@ -15,6 +15,8 @@ pub const SLACK_PURPOSE: &str = "digest-slack";
 const PROMPT_VERSION: &str = "digest-1";
 /// The most Slack messages one day's call reads.
 const MAX_SLACK: usize = 150;
+/// The most messages of one conversation one day's call reads (the newest): a busy bot feed must not crowd out your DMs.
+const PER_CONVERSATION: i64 = 30;
 
 fn db(e: rusqlite::Error) -> Ask {
     Ask::Failed(e.to_string())
@@ -195,24 +197,30 @@ pub fn slack(
     type Row = (String, String, String, String, String, String, String);
     let mut s = conn
         .prepare(
-            "SELECT channel_id, ts, COALESCE(channel_name,''), COALESCE(channel_kind,''),
-                    CASE WHEN mine=1 THEN 'me' ELSE COALESCE(NULLIF(user_name,''), user_id, '') END, text,
-                    COALESCE(permalink,'')
-             FROM slack_messages WHERE ts_s >= ?1 AND ts_s < ?2 ORDER BY channel_id, ts_s, ts LIMIT ?3",
+            "SELECT channel_id, ts, name, kind, who, text, link FROM (
+                 SELECT channel_id, ts, ts_s, COALESCE(channel_name,'') AS name, COALESCE(channel_kind,'') AS kind,
+                        CASE WHEN mine=1 THEN 'me' ELSE COALESCE(NULLIF(user_name,''), user_id, '') END AS who,
+                        text, COALESCE(permalink,'') AS link,
+                        row_number() OVER (PARTITION BY channel_id ORDER BY ts_s DESC, ts DESC) AS n
+                 FROM slack_messages WHERE ts_s >= ?1 AND ts_s < ?2)
+             WHERE n <= ?4 ORDER BY channel_id, ts_s, ts LIMIT ?3",
         )
         .map_err(db)?;
     let rows: Vec<Row> = s
-        .query_map(params![start, end, MAX_SLACK as i64], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
-        })
+        .query_map(
+            params![start, end, MAX_SLACK as i64, PER_CONVERSATION],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
         .map_err(db)?
         .collect::<Result<_, _>>()
         .map_err(db)?;
