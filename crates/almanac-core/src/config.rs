@@ -127,8 +127,6 @@ pub struct Sources {
     pub opencode: bool,
     pub cursor: bool,
     pub screenshots_dir: String,
-    /// `google` or `none`.
-    pub calendar: String,
     pub window_tracking: bool,
     pub terminal_hook: bool,
 }
@@ -143,7 +141,6 @@ impl Default for Sources {
             opencode: true,
             cursor: true,
             screenshots_dir: "~/Pictures".into(),
-            calendar: "google".into(),
             window_tracking: true,
             terminal_hook: true,
         }
@@ -222,8 +219,8 @@ pub struct Meetings {
     /// turns it on: Almanac never deletes their recordings on its own (D20).
     pub delete_old_audio: bool,
     pub record_mic: bool,
-    /// `ask` (say a call was detected), `auto` (start recording when an app opens the microphone for a call),
-    /// `auto-calendar` (as `ask` until the calendar exists, A6.10) or `off`.
+    /// `ask` (say a call was detected), `auto` (start recording when an app opens the microphone for a call)
+    /// or `off`.
     pub auto_detect: String,
     /// Apps whose running microphone stream means a call (matched on the binary or application name).
     pub detect_apps: Vec<String>,
@@ -395,12 +392,6 @@ impl Config {
                 ));
             }
         }
-        one_of(
-            "sources.calendar",
-            &self.sources.calendar,
-            &["google", "none"],
-            origin,
-        )?;
         let (bulk, fallback) = (
             self.llm.bulk_max_utilization,
             self.llm.fallback_at_utilization,
@@ -431,7 +422,7 @@ impl Config {
         one_of(
             "meetings.auto_detect",
             &self.meetings.auto_detect,
-            &["ask", "auto", "auto-calendar", "off"],
+            &["ask", "auto", "off"],
             origin,
         )?;
         one_of(
@@ -568,7 +559,6 @@ code_roots = ["~/Projects"]
 exclude = ["github.com/someorg/secret-repo"]
 [sources]
 claude_code_dirs = ["~/.claude", "~/.claude_personal"]
-calendar = "none"
 [llm]
 bulk_max_utilization = 0.5
 fallback_at_utilization = 0.95
@@ -631,7 +621,6 @@ days = 30
                 "[sources]\nclaude_code_dirs = \"all\"",
                 "sources.claude_code_dirs",
             ),
-            ("[sources]\ncalendar = \"outlook\"", "sources.calendar"),
             ("[llm]\nbulk_max_utilization = 60.0", "llm"),
             ("[llm]\nbulk_max_utilization = 0.95", "llm"),
             ("[llm.models]\nsynth = \" \"", "llm.models"),

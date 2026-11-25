@@ -74,11 +74,6 @@ enum Cmd {
         #[command(subcommand)]
         cmd: meeting::MeetingCmd,
     },
-    /// Google Calendar: meetings take their title from the event they start in.
-    Calendar {
-        #[command(subcommand)]
-        cmd: meeting::CalendarCmd,
-    },
     /// Connect Almanac to other programs.
     Setup {
         #[command(subcommand)]
@@ -333,7 +328,6 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Todo { cmd } => return todo::run(cli, paths, cmd),
         Cmd::Time { cmd } => return time::run(cli, paths, cmd),
         Cmd::Meeting { cmd } => return meeting::run(cli, paths, cmd),
-        Cmd::Calendar { cmd } => return meeting::calendar(cli, paths, cmd),
         Cmd::Setup {
             cmd: SetupCmd::Trowel { yes },
         } => return setup::trowel(paths, *yes),

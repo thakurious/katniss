@@ -498,7 +498,6 @@ codex = true
 opencode = true
 cursor = true
 screenshots_dir = "~/Pictures"
-calendar = "google"               # or "none"
 window_tracking = true
 terminal_hook = true
 
@@ -521,7 +520,7 @@ model = "grok-4.7"
 [meetings]
 keep_audio_days = 14
 record_mic = true
-auto_detect = "ask"               # "ask" | "auto-calendar" | "off"
+auto_detect = "ask"               # "ask" | "auto" | "off" (D23: no calendar)
 language = "auto"                 # whisper hint
 model = "~/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin"   # D13
 vad_model = "~/.local/share/almanac/models/ggml-silero-v5.1.2.bin"
@@ -1219,7 +1218,7 @@ date given in the prompt; Almanac re-validates (`due` must be ≥ meeting date).
 open note, retry failed step, re-summarize (e.g. after fixing speaker names), delete audio now, forget
 meeting.
 
-### A6.10 Calendar
+### A6.10 Calendar (REMOVED, D23: the human doesn't want Google Calendar; the text below is history)
 
 Port meetnotes' Google OAuth (desktop loopback flow, PKCE, its own client id from
 `~/Projects/meetnotes/src/meetnotes/google/client_secret.json`, scope `calendar.readonly`) to Rust with
