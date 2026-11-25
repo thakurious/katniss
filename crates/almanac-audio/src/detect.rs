@@ -41,7 +41,7 @@ pub fn calling_apps(pw_dump: &str, apps: &[String]) -> Result<Vec<String>, Strin
 pub struct Timing {
     /// A call must be seen this long before recording starts (a blip is not a call).
     pub start_after_secs: i64,
-    /// The microphone must stay released this long before an automatic recording stops (A6.3: 2 minutes).
+    /// The microphone must stay released this long before an automatic recording stops (30 s; was 2 minutes, which felt too slow on the first real call).
     pub stop_after_secs: i64,
 }
 
@@ -49,7 +49,7 @@ impl Default for Timing {
     fn default() -> Self {
         Self {
             start_after_secs: 6,
-            stop_after_secs: 120,
+            stop_after_secs: 30,
         }
     }
 }
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_stops_two_minutes_after_the_microphone_is_released() {
+    fn the_recording_stops_thirty_seconds_after_the_microphone_is_released() {
         let mut d = Detector::default();
         d.tick(0, true, false);
         assert_eq!(d.tick(6, true, false), Action::Start);
@@ -222,8 +222,8 @@ mod tests {
             "a pause (muted, reconnecting) doesn't end the call"
         );
         assert_eq!(d.tick(200, false, true), Action::None);
-        assert_eq!(d.tick(319, false, true), Action::None);
-        assert_eq!(d.tick(320, false, true), Action::Stop);
+        assert_eq!(d.tick(229, false, true), Action::None);
+        assert_eq!(d.tick(230, false, true), Action::Stop);
         assert!(!d.in_call());
         // The next call is a new session.
         d.tick(400, true, false);

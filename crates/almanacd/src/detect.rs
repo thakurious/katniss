@@ -256,11 +256,11 @@ mod tests {
             (1, true, true, true)
         );
         assert_eq!(live.app.as_deref(), Some("chrome"));
-        for t in (12..=130).step_by(4) {
+        for t in (12..=40).step_by(4) {
             step(&mut det, t, "auto", &[], &mut rec, &mut live, false);
         }
         assert_eq!(rec.stops, 0, "the call may only be paused");
-        step(&mut det, 140, "auto", &[], &mut rec, &mut live, false);
+        step(&mut det, 50, "auto", &[], &mut rec, &mut live, false);
         assert_eq!(
             (rec.stops, rec.on, live.auto_started, live.in_call),
             (1, false, false, false)

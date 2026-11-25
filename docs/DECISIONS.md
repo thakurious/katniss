@@ -93,9 +93,9 @@ Deviations from the A6 text, each easy to reverse:
 - **Calls are detected by themselves and recorded without a calendar match** (the human asked for it, 2026-11-24; A9.3 said
   "never auto-record without a calendar match", which needs the calendar of A6.10 that doesn't exist yet). `meetings.auto_detect =
   "auto"` (set in `~/.config/almanac/config.toml`, backup `config.toml.bak.almanac-*`): when a browser, Slack, Zoom, Teams or Discord
-  holds a *running microphone stream* in PipeWire for 6 s, the daemon starts the bar recorder; it stops it 2 minutes after the stream
-  is gone, and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
-  it runs. A browser microphone stream for something that isn't a call (dictation) records too, until 2 minutes after it ends;
+  holds a *running microphone stream* in PipeWire for 6 s, the daemon starts the bar recorder; it stops it 30 seconds after the stream
+  is gone (D22; first 2 minutes, which was too slow in the first real call), and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
+  it runs. A browser microphone stream for something that isn't a call (dictation) records too, until 30 seconds after it ends;
   recordings under 45 s are dropped. **This records other people's voices without asking them: use a headset, and say so on calls
   where that matters.** `ask` (the default for everyone else) only shows "A call looks to be on". Turn it off with `auto_detect =
   "off"`. The app list is `meetings.detect_apps`.
