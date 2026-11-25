@@ -37,6 +37,9 @@ pub struct Config {
     pub meetings: Meetings,
     pub backfill: Backfill,
     pub worklog: Worklog,
+    pub jira: Jira,
+    pub slack: Slack,
+    pub gmail: Gmail,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,6 +320,92 @@ impl Default for Worklog {
     }
 }
 
+/// Jira (A12.2). Off until the person turns it on; credentials are read at call time from the file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Jira {
+    pub enabled: bool,
+    /// The issues that become todos. The default is the clear assignment to you.
+    pub jql: String,
+    /// The `jira-mcp` credentials file (host, email, api_token, daily_worklog_limit_hours).
+    pub credentials: String,
+    pub sync_minutes: u32,
+    /// Offer to send worklogs, transitions and comments (always as a preview that waits for ↵).
+    pub write_back: bool,
+    /// Your own worklogs of the last this many days are read into the work log.
+    pub worklog_days: u32,
+}
+
+impl Default for Jira {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            jql: "assignee = currentUser() AND statusCategory != Done".into(),
+            credentials: "~/.config/jira-mcp/credentials.json".into(),
+            sync_minutes: 10,
+            write_back: false,
+            worklog_days: 14,
+        }
+    }
+}
+
+/// Slack (A12.3, A12.3b): through Almanac's own instance of the human's `slack-mcp`, read tools only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Slack {
+    pub enabled: bool,
+    /// The `slack-mcp` project folder (`uv run --directory … slack-mcp-server`).
+    pub server_dir: String,
+    pub uv_bin: String,
+    pub sync_minutes: u32,
+    /// The first read of a conversation goes back this many days.
+    pub first_days: u32,
+    /// Offer to post a reply (a preview that waits for ↵).
+    pub write_back: bool,
+}
+
+impl Default for Slack {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server_dir: "~/.local/share/slack-mcp".into(),
+            uv_bin: "uv".into(),
+            sync_minutes: 5,
+            first_days: 3,
+            write_back: false,
+        }
+    }
+}
+
+/// Gmail (A12.4): `gmail.readonly`, plus `gmail.compose` once you allow composing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Gmail {
+    pub enabled: bool,
+    pub client_file: String,
+    pub sync_minutes: u32,
+    /// A desktop notification for each important mail.
+    pub notify: bool,
+    /// The first read goes back this many days.
+    pub first_days: u32,
+    /// Compose and send from Trowel (and, later, from any agent through Almanac's MCP; always a preview that
+    /// waits for ↵). Needs the `gmail.compose` permission, asked for separately.
+    pub compose: bool,
+}
+
+impl Default for Gmail {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_file: "~/.config/almanac/google_client.json".into(),
+            sync_minutes: 5,
+            notify: true,
+            first_days: 2,
+            compose: false,
+        }
+    }
+}
+
 impl Config {
     /// Reads and validates `path`. A missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -473,6 +562,28 @@ impl Config {
             return Err(bad(
                 "worklog.idle_stop_minutes",
                 "at most 1440 (a day), or 0 for never".into(),
+            ));
+        }
+        for (key, minutes) in [
+            ("jira.sync_minutes", self.jira.sync_minutes),
+            ("slack.sync_minutes", self.slack.sync_minutes),
+            ("gmail.sync_minutes", self.gmail.sync_minutes),
+        ] {
+            if !(1..=1440).contains(&minutes) {
+                return Err(bad(key, "expected 1 to 1440 minutes".into()));
+            }
+        }
+        if self.jira.enabled && self.jira.jql.trim().is_empty() {
+            return Err(bad("jira.jql", "is empty while Jira is enabled".into()));
+        }
+        if !(1..=90).contains(&self.jira.worklog_days) {
+            return Err(bad("jira.worklog_days", "expected 1 to 90 days".into()));
+        }
+        if !(1..=30).contains(&self.slack.first_days) || !(1..=30).contains(&self.gmail.first_days)
+        {
+            return Err(bad(
+                "slack.first_days",
+                "first_days (slack and gmail) expects 1 to 30 days".into(),
             ));
         }
         if self.backfill.days > 3650 {

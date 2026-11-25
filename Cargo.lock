@@ -64,6 +64,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "almanac-connect"
+version = "0.0.1"
+dependencies = [
+ "almanac-core",
+ "almanac-llm",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "almanac-core"
 version = "0.0.1"
 dependencies = [

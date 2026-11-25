@@ -4,6 +4,7 @@ pub mod config;
 pub mod dates;
 pub mod day;
 pub mod db;
+pub mod integrations;
 pub mod jobs;
 pub mod meetings;
 pub mod paths;

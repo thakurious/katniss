@@ -4,6 +4,7 @@ members = [
     "crates/almanac-core",
     "crates/almanac-collect",
     "crates/almanac-llm",
+    "crates/almanac-connect",
     "crates/almanac-index",
     "crates/almanac-vault",
     "crates/almanac-audio",
@@ -22,6 +23,7 @@ publish = false
 almanac-core = { path = "crates/almanac-core" }
 almanac-collect = { path = "crates/almanac-collect" }
 almanac-llm = { path = "crates/almanac-llm" }
+almanac-connect = { path = "crates/almanac-connect" }
 almanac-index = { path = "crates/almanac-index" }
 almanac-vault = { path = "crates/almanac-vault" }
 almanac-trowel = { path = "crates/almanac-trowel" }
