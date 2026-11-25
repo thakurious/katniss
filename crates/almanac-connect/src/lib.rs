@@ -3,6 +3,7 @@
 //! outside service except through a [`almanac_core::integrations::Confirmed`] action: the one value only a human's
 //! confirmation can make.
 
+pub mod digest;
 pub mod fake;
 pub mod gmail;
 pub mod google;
