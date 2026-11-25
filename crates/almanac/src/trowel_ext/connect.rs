@@ -464,7 +464,17 @@ impl Ext {
             let mut row = crate::trowel_todos::todo_row(t, &today, &group);
             // Jira's own words: the key and summary, the epic and the type under it.
             row["title"] = json!(i["summary"].as_str().unwrap_or(""));
-            let mut sub: Vec<String> = Vec::new();
+            let mut sub: Vec<String> = vec![key.to_string()];
+            if let Some(p) = i["story_points"].as_f64() {
+                sub.push(format!(
+                    "{} SP",
+                    if p.fract() == 0.0 {
+                        format!("{p:.0}")
+                    } else {
+                        p.to_string()
+                    }
+                ));
+            }
             if let Some(p) = i["parent"]["summary"].as_str() {
                 sub.push(p.to_string());
             }
@@ -477,7 +487,7 @@ impl Ext {
         let n = rows.len();
         Ok((
             rows,
-            format!("{n} tasks in your active sprints · \u{21b5} marks done · Ctrl+4 edits any field · Ctrl+5 moves status · Ctrl+T times it"),
+            format!("{n} tasks in your active sprints · Ctrl+K lists what a task can do"),
             None,
         ))
     }

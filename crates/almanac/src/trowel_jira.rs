@@ -35,40 +35,66 @@ fn points(p: f64) -> String {
     }
 }
 
-/// The capsules a Jira todo shows: its key, Jira's status, story points, time, priority and labels.
+/// The capsules on a Jira todo's row: Jira's own status, a high priority, and what waits to be sent.
+/// Few on purpose: the title gets the width that is left, so the key, the time and the labels are the subtitle
+/// (`detail`) and the whole of it is in the preview. The due date and a running timer are added by the todo row.
 pub fn accessories(t: &Value) -> Vec<Value> {
     let j = &t["jira_issue"];
-    let mut out = vec![json!({"text": str_of(j, "key"), "tone": "blue"})];
+    let mut out = Vec::new();
     if let Some(s) = j["status"].as_str() {
         out.push(json!({"text": s, "tone": tone(str_of(j, "status_category"))}));
     }
-    if let Some(p) = j["story_points"].as_f64() {
-        out.push(json!({"text": points(p), "tone": "muted"}));
-    }
-    match (j["remaining_secs"].as_i64(), j["estimate_secs"].as_i64()) {
-        (Some(r), Some(e)) => {
-            out.push(json!({"text": format!("{} left of {}", hm(r), hm(e)), "tone": "muted"}))
-        }
-        (None, Some(e)) => out.push(json!({"text": format!("est {}", hm(e)), "tone": "muted"})),
-        (Some(r), None) => out.push(json!({"text": format!("{} left", hm(r)), "tone": "muted"})),
-        _ => {}
-    }
-    if matches!(j["priority"].as_str(), Some("Highest" | "High")) {
-        out.push(json!({"text": str_of(j, "priority"), "tone": "warn"}));
-    }
-    for l in j["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .take(2)
+    // A finished task's priority no longer matters on a row (the preview still has it).
+    if matches!(j["priority"].as_str(), Some("Highest" | "High"))
+        && str_of(j, "status_category") != "done"
     {
-        out.push(json!({"text": l, "tone": "muted"}));
+        out.push(json!({"text": str_of(j, "priority"), "tone": "warn"}));
     }
     if let Some(n) = j["waiting_to_send"].as_i64().filter(|n| *n > 0) {
         out.push(json!({"text": format!("{n} waiting to send"), "tone": "accent"}));
     }
     out
+}
+
+/// The subtitle of a Jira todo's row: its key (when the title doesn't start with it), story points, time logged and left, labels.
+pub fn detail(t: &Value) -> String {
+    let j = &t["jira_issue"];
+    let mut s: Vec<String> = Vec::new();
+    let key = str_of(j, "key");
+    if !key.is_empty()
+        && !t["text"]
+            .as_str()
+            .is_some_and(|x| x.to_uppercase().starts_with(key))
+    {
+        s.push(key.to_string());
+    }
+    if let Some(p) = j["story_points"].as_f64() {
+        s.push(points(p));
+    }
+    let logged = t["time"]["total"].as_i64().unwrap_or(0);
+    if logged >= 60 {
+        s.push(format!("{} logged", almanac_core::worklog::short(logged)));
+    }
+    match (j["remaining_secs"].as_i64(), j["estimate_secs"].as_i64()) {
+        (Some(r), Some(e)) => s.push(format!("{} left of {}", hm(r), hm(e))),
+        (None, Some(e)) => s.push(format!("est {}", hm(e))),
+        (Some(r), None) => s.push(format!("{} left", hm(r))),
+        _ => {}
+    }
+    let labels: Vec<&str> = j["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(3)
+        .collect();
+    if !labels.is_empty() {
+        s.push(labels.join(", "));
+    }
+    if s.is_empty() {
+        s.push("Jira".into());
+    }
+    s.join(" \u{b7} ")
 }
 
 /// The actions only a Jira task has.
@@ -319,24 +345,30 @@ mod tests {
         );
         let a = accessories(&todo());
         let texts: Vec<&str> = a.iter().map(|c| c["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["In Progress", "High", "2 waiting to send"]);
+        assert_eq!(a[0]["tone"], "blue");
+        assert_eq!(a[1]["tone"], "warn");
+        // The title already starts with the key, so the subtitle leaves it out: points, time, labels.
         assert_eq!(
-            texts,
-            [
-                "AD-5",
-                "In Progress",
-                "5 SP",
-                "1h left of 2h",
-                "High",
-                "backend",
-                "urgent",
-                "2 waiting to send"
-            ]
+            detail(&todo()),
+            "5 SP \u{b7} 1h left of 2h \u{b7} backend, urgent, x"
         );
-        assert_eq!(a[1]["tone"], "blue");
-        assert_eq!(a[4]["tone"], "warn");
+        let mut timed = todo();
+        timed["time"] = json!({"total": 5400});
+        assert_eq!(
+            detail(&timed),
+            "5 SP \u{b7} 1 h 30 m logged \u{b7} 1h left of 2h \u{b7} backend, urgent, x"
+        );
+        let renamed =
+            json!({"text": "Wire it up", "jira_issue": {"key": "AD-5", "estimate_secs": 3600}});
+        assert_eq!(detail(&renamed), "AD-5 \u{b7} est 1h");
+        assert_eq!(
+            detail(&json!({"text": "AD-1 x", "jira_issue": {"key": "AD-1"}})),
+            "Jira"
+        );
         let done = json!({"jira_issue": {"key": "AD-1", "status": "Done/Prod", "status_category": "done"}});
         assert_eq!(
-            accessories(&done)[1],
+            accessories(&done)[0],
             json!({"text": "Done/Prod", "tone": "ok"})
         );
     }
