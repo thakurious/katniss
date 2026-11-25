@@ -12,6 +12,7 @@ pub mod proto;
 pub mod redact;
 pub mod store;
 pub mod todos;
+pub mod worklog;
 
 /// Version of the workspace, shared by every binary and reported by `doctor`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

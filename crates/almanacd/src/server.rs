@@ -289,6 +289,13 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "todo_update" => done(id, ops::todo_update(d, p)),
         "todo_status" => done(id, ops::todo_status(d, p)),
         "todo_snooze" => done(id, ops::todo_snooze(d, p)),
+        "time_start" => done(id, ops::time_start(d, p)),
+        "time_stop" => done(id, ops::time_stop(d, p)),
+        "time_running" => done(id, ops::time_running(d, p)),
+        "time_add" => done(id, ops::time_add(d, p)),
+        "time_update" => done(id, ops::time_update(d, p)),
+        "time_delete" => done(id, ops::time_delete(d, p)),
+        "time_day" => done(id, ops::time_day(d, p)),
         "inbox_resolve" => done(id, ops::inbox_resolve(d, p)),
         "ask" => ask_start(d, id, p, tx),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {

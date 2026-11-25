@@ -19,6 +19,7 @@ mod systemd;
 mod todos_watch;
 mod understand;
 mod vault;
+mod worklog;
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::ExitCode;
@@ -107,6 +108,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     todos_watch::spawn(d.clone());
     capture::spawn(d.clone());
     detect::spawn(d.clone());
+    worklog::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

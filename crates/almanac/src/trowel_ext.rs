@@ -32,6 +32,9 @@ pub fn registration() -> Value {
             {"id": "memory", "name": "Memory", "subtitle": "Everything you worked on, by day",
              "keywords": ["history", "log", "timeline", "sessions", "features", "almanac"],
              "opens_view": "memory", "icon": "files"},
+            {"id": "worklog", "name": "Work log", "subtitle": "Time on your todos: the timer and what you did each day",
+             "keywords": ["time", "timer", "hours", "timesheet", "tracking", "worklog", "log", "almanac"],
+             "opens_view": "worklog", "icon": "timer"},
             {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls: notes, transcripts and todos",
              "keywords": ["calls", "recordings", "transcripts", "notes", "almanac"],
              "opens_view": "meetings", "icon": "audio"},
@@ -55,6 +58,11 @@ pub fn registration() -> Value {
                        {"id": "done", "label": "Done"}, {"id": "suggested", "label": "Suggested"},
                        {"id": "all", "label": "All"}],
              "empty": {"title": "Nothing to do", "subtitle": "Type + and a todo to add one. Follow-ups from your sessions appear under Suggested."}},
+            {"id": "worklog", "title": "Work log", "placeholder": "Filter by todo or note",
+             "layout": "list-preview", "default_chip": "today",
+             "chips": [{"id": "today", "label": "Today"}, {"id": "yesterday", "label": "Yesterday"},
+                       {"id": "week", "label": "This week"}],
+             "empty": {"title": "Nothing logged", "subtitle": "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)"}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview", "default_chip": "all",
              "chips": [{"id": "all", "label": "All"}, {"id": "feature", "label": "Features"},
@@ -484,6 +492,19 @@ enum Undo {
     Due(i64, String),
     /// A todo was added: undoing drops it.
     Added(i64),
+    /// A time entry was deleted: undoing logs it again `(todo, seconds, day, note)`.
+    Time(i64, i64, String, String),
+}
+
+/// The form showing in the Todos or Work log preview, besides a todo's own edit form.
+#[derive(Clone, Copy, PartialEq)]
+enum TimeForm {
+    /// Log time on this todo.
+    Log(i64),
+    /// Stop this todo's timer with a note.
+    Stop(i64),
+    /// Edit this time entry.
+    Entry(i64),
 }
 
 struct ViewState {
@@ -497,6 +518,8 @@ struct ViewState {
     editing: Option<i64>,
     /// The Meetings view: the meeting being reviewed (names, a note, the tasks it found).
     review: Option<String>,
+    /// The Todos and Work log views: the time form showing (log time, stop with a note, edit an entry).
+    timeform: Option<TimeForm>,
 }
 
 #[derive(Default, Clone)]
@@ -697,6 +720,7 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
+            "worklog" => self.worklog_view_rows(&text, &chip),
             "meetings" => match review {
                 Some(id) => self.meeting_review_rows(&id),
                 None => self.meetings_view_rows(&text, &chip),
@@ -734,6 +758,8 @@ impl Ext {
                     let view = body["view_id"].as_str().unwrap_or("").to_string();
                     let chip = if matches!(view.as_str(), "inbox" | "todos") {
                         "open"
+                    } else if view == "worklog" {
+                        "today"
                     } else {
                         "all"
                     };
@@ -747,6 +773,7 @@ impl Ext {
                             current: None,
                             editing: None,
                             review: body["params"]["review"].as_str().map(str::to_string),
+                            timeform: body["params"]["entry"].as_i64().map(TimeForm::Entry),
                         },
                     );
                 }
@@ -817,16 +844,32 @@ impl Ext {
         } else if let Some(text) = row_id.strip_prefix("add|") {
             self.add_preview(text)
         } else if let Some(id) = row_id.strip_prefix("t|") {
-            let editing = body["view_session"].as_u64().and_then(|n| {
-                self.views
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&n)
-                    .and_then(|v| v.editing)
-            });
+            let (editing, timeform) = body["view_session"]
+                .as_u64()
+                .and_then(|n| {
+                    self.views
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&n)
+                        .map(|v| (v.editing, v.timeform))
+                })
+                .unwrap_or((None, None));
             let want = id.parse::<i64>().unwrap_or(-1);
             if editing == Some(want) {
                 self.todo_form_preview(Some(want))
+            } else if let Some(form @ (TimeForm::Log(_) | TimeForm::Stop(_))) =
+                timeform.filter(|f| matches!(f, TimeForm::Log(t) | TimeForm::Stop(t) if *t == want))
+            {
+                let text = self
+                    .dcall("todo_get", json!({"todo": want}))
+                    .ok()
+                    .and_then(|v| v["todo"]["text"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                crate::trowel_worklog::log_form(
+                    &text,
+                    &self.today().format("%Y-%m-%d").to_string(),
+                    matches!(form, TimeForm::Stop(_)),
+                )
             } else {
                 match self.dcall("todo_get", json!({"todo": want})) {
                     Ok(v) => {
@@ -838,6 +881,8 @@ impl Ext {
                     }
                 }
             }
+        } else if let Some(id) = row_id.strip_prefix("w|") {
+            self.entry_preview(id, body["view_session"].as_u64())
         } else if let Some(id) = row_id.strip_prefix("h|") {
             match self.dcall("ask_history", json!({"limit": 200})) {
                 Ok(v) => match v["items"]
@@ -976,6 +1021,8 @@ impl Ext {
                 me.history_action(id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if let Some(id) = row_id.strip_prefix("w|") {
+                me.entry_action(id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("mt|") {
                 me.meeting_action(id, &action, view);
             } else if let Some((kind, id)) = row_id
@@ -1766,13 +1813,19 @@ impl Ext {
         let sessions: Vec<(u64, u64)> = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.iter_mut()
-                .filter(|(_, v)| v.view == "todos" || v.view == "meetings")
+                .filter(|(_, v)| matches!(v.view.as_str(), "todos" | "meetings" | "worklog"))
                 .map(|(n, v)| {
                     let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     v.gen = gen;
                     match editing {
-                        Some((Some(only), e)) if only == *n => v.editing = e,
-                        Some((None, e)) => v.editing = e,
+                        Some((Some(only), e)) if only == *n => {
+                            v.editing = e;
+                            v.timeform = None;
+                        }
+                        Some((None, e)) => {
+                            v.editing = e;
+                            v.timeform = None;
+                        }
                         _ => {}
                     }
                     (*n, gen)
@@ -1782,6 +1835,162 @@ impl Ext {
         for (n, gen) in sessions {
             let me = self.clone();
             std::thread::spawn(move || me.push_view(n, gen, false));
+        }
+    }
+
+    /// Shows a time form in the preview of the row that is selected.
+    fn show_timeform(self: &Arc<Self>, view: Option<u64>, form: TimeForm) {
+        {
+            let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            for (n, v) in g.iter_mut() {
+                if view.is_none_or(|only| only == *n) {
+                    v.timeform = Some(form);
+                    v.editing = None;
+                }
+            }
+        }
+        self.refresh_todo_views(None);
+    }
+
+    /// The Work log: entries by day, newest first, with the day's total in the heading.
+    fn worklog_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let today = self.today();
+        let key = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+        let (from, to) = match chip {
+            "yesterday" => (
+                today - chrono::Duration::days(1),
+                today - chrono::Duration::days(1),
+            ),
+            "week" => (today - chrono::Duration::days(6), today),
+            _ => (today, today),
+        };
+        let v = self.dcall("time_day", json!({"day": key(from), "to": key(to)}))?;
+        let needle = text.trim().to_lowercase();
+        let entries: Vec<Value> = v["entries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| {
+                needle.is_empty()
+                    || e["todo_text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&needle)
+                    || e["note"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&needle)
+            })
+            .collect();
+        let total: i64 = entries
+            .iter()
+            .map(|e| e["seconds"].as_i64().unwrap_or(0))
+            .sum();
+        let rows = crate::trowel_worklog::log_rows(&entries, &key(today));
+        let n = entries.len();
+        Ok((
+            rows,
+            format!(
+                "{n} entr{} · {} in all",
+                if n == 1 { "y" } else { "ies" },
+                almanac_core::worklog::short(total)
+            ),
+            None,
+        ))
+    }
+
+    fn entry_preview(&self, id: &str, view: Option<u64>) -> Value {
+        let want = id.parse::<i64>().unwrap_or(-1);
+        let editing = view.is_some_and(|n| {
+            self.views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&n)
+                .is_some_and(|v| v.timeform == Some(TimeForm::Entry(want)))
+        });
+        let today = self.today().format("%Y-%m-%d").to_string();
+        match self.dcall("time_day", json!({"day": "2000-01-01", "to": today})) {
+            Ok(v) => match v["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["entry"] == want)
+            {
+                Some(e) if editing && e["running"] != true => crate::trowel_worklog::entry_form(e),
+                Some(e) => crate::trowel_worklog::entry_preview(e, &today),
+                None => json!({"type": "markdown", "markdown": "This entry is gone."}),
+            },
+            Err(e) => {
+                json!({"type": "markdown", "markdown": format!("Can't read this entry: {e}")})
+            }
+        }
+    }
+
+    fn entry_action(self: &Arc<Self>, id: &str, action: &str, view: Option<u64>, form: &Value) {
+        let Ok(entry) = id.parse::<i64>() else {
+            return;
+        };
+        match action {
+            "stop" => {
+                match self.dcall("time_stop", json!({})) {
+                    Ok(v) if v["entry"].is_object() => self.toast(&format!(
+                        "{} logged. Press ↵ on it to say what you did",
+                        almanac_core::worklog::short(v["entry"]["seconds"].as_i64().unwrap_or(0))
+                    )),
+                    Ok(_) => self.toast("Under 30 seconds: not kept"),
+                    Err(e) => self.toast(&format!("Can't stop: {e}")),
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
+            "edit" => self.show_timeform(view, TimeForm::Entry(entry)),
+            "entry-save" => {
+                let mut p = json!({"entry": entry});
+                for k in ["duration", "day", "note"] {
+                    if let Some(v) = Self::form_value(form, k) {
+                        if k != "duration" || !v.is_empty() {
+                            p[k] = json!(v);
+                        }
+                    }
+                }
+                match self.dcall("time_update", p) {
+                    Ok(_) => self.toast("Saved"),
+                    Err(e) => {
+                        self.toast(&format!("Can't save: {e}"));
+                        return;
+                    }
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
+            "delete" => {
+                let was = self
+                    .dcall("time_day", json!({"day": "2000-01-01", "to": self.today().format("%Y-%m-%d").to_string()}))
+                    .ok()
+                    .and_then(|v| {
+                        v["entries"]
+                            .as_array()
+                            .and_then(|a| a.iter().find(|e| e["entry"] == entry).cloned())
+                    });
+                match self.dcall("time_delete", json!({"entry": entry})) {
+                    Ok(_) => match was {
+                        Some(e) => self.toast_undo(
+                            "Entry deleted",
+                            Undo::Time(
+                                e["todo"].as_i64().unwrap_or(0),
+                                e["seconds"].as_i64().unwrap_or(0),
+                                e["day"].as_str().unwrap_or("").to_string(),
+                                e["note"].as_str().unwrap_or("").to_string(),
+                            ),
+                        ),
+                        None => self.toast("Entry deleted"),
+                    },
+                    Err(e) => self.toast(&format!("Can't delete: {e}")),
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
+            _ => {}
         }
     }
 
@@ -1818,6 +2027,10 @@ impl Ext {
             Undo::Status(id, was) => self.dcall("todo_status", json!({"todo": id, "status": was})),
             Undo::Due(id, was) => self.dcall("todo_update", json!({"todo": id, "due": was})),
             Undo::Added(id) => self.dcall("todo_status", json!({"todo": id, "status": "dropped"})),
+            Undo::Time(todo, secs, day, note) => self.dcall(
+                "time_add",
+                json!({"todo": todo, "duration": secs, "day": day, "note": note}),
+            ),
         };
         match r {
             Ok(_) => self.toast("Undone"),
@@ -1919,6 +2132,65 @@ impl Ext {
             "snooze-tomorrow" => snooze(self, "tomorrow", "Snoozed to tomorrow"),
             "snooze-week" => snooze(self, "next week", "Snoozed to next week"),
             "edit" => self.refresh_todo_views(Some((view, Some(id)))),
+            "timer" => {
+                let timing = prev
+                    .as_ref()
+                    .is_some_and(|t| t["time"]["running_since"].is_i64());
+                if timing {
+                    // One step before it stops: what was done (the form can be sent empty).
+                    self.show_timeform(view, TimeForm::Stop(id));
+                } else {
+                    match self.dcall("time_start", json!({"todo": id})) {
+                        Ok(v) => {
+                            let was = v["stopped"]["todo_text"].as_str();
+                            self.toast(&match was {
+                                Some(t) => {
+                                    format!("Timer started. Stopped the one on “{}”", short(t))
+                                }
+                                None => "Timer started".to_string(),
+                            });
+                        }
+                        Err(e) => fail(self, e),
+                    }
+                    self.refresh_todo_views(Some((None, None)));
+                }
+            }
+            "log-time" => self.show_timeform(view, TimeForm::Log(id)),
+            "stop-save" => {
+                let mut p = json!({});
+                if let Some(n) = Self::form_value(form, "note").filter(|n| !n.is_empty()) {
+                    p["note"] = json!(n);
+                }
+                match self.dcall("time_stop", p) {
+                    Ok(v) if v["entry"].is_object() => self.toast(&format!(
+                        "{} logged",
+                        almanac_core::worklog::short(v["entry"]["seconds"].as_i64().unwrap_or(0))
+                    )),
+                    Ok(_) => self.toast("Under 30 seconds: not kept"),
+                    Err(e) => fail(self, e),
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
+            "log-save" => {
+                let mut p = json!({"todo": id});
+                for k in ["duration", "day", "note"] {
+                    if let Some(v) = Self::form_value(form, k).filter(|v| !v.is_empty()) {
+                        p[k] = json!(v);
+                    }
+                }
+                match self.dcall("time_add", p) {
+                    Ok(v) => self.toast(&format!(
+                        "{} logged",
+                        almanac_core::worklog::short(v["entry"]["seconds"].as_i64().unwrap_or(0))
+                    )),
+                    Err(e) => {
+                        // The form stays open so the length can be fixed.
+                        fail(self, e);
+                        return;
+                    }
+                }
+                self.refresh_todo_views(Some((None, None)));
+            }
             "save" => {
                 let mut p = json!({"todo": id});
                 for k in ["text", "due", "owner", "jira", "notes", "project"] {
@@ -1977,7 +2249,7 @@ pub fn badge(inbox_items: &[Value]) -> Option<Value> {
 
 impl Ext {
     /// A button on one of the Island notices this owns.
-    fn on_island_action(&self, body: &Value) {
+    fn on_island_action(self: &Arc<Self>, body: &Value) {
         let (activity, action) = (
             body["activity_id"].as_str().unwrap_or(""),
             body["action"].as_str().unwrap_or(""),
@@ -2013,6 +2285,22 @@ impl Ext {
                 }
             }
             ("almanac-discard", "keep") => dismiss("almanac-discard"),
+            ("almanac-timer", "stop") => {
+                match self.dcall("time_stop", json!({})) {
+                    Ok(v) if v["entry"].is_object() => {
+                        let _ = self.trowel.send(
+                            "island_post",
+                            json!({"activity": crate::trowel_worklog::logged_notice(&v["entry"], None)}),
+                        );
+                    }
+                    Ok(_) => self.toast("Under 30 seconds: not kept"),
+                    Err(e) => self.toast(&format!("Can't stop the timer: {e}")),
+                }
+                let _ = self
+                    .trowel
+                    .send("island_dismiss", json!({"activity_id": "almanac-timer"}));
+                self.refresh_todo_views(Some((None, None)));
+            }
             ("almanac-undo", "undo") => {
                 dismiss("almanac-undo");
                 if let Err(e) = self.dcall("meeting_resume", json!({})) {
@@ -2207,6 +2495,25 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
                             .send("island_dismiss", json!({"activity_id": id}));
                     }
                 }
+            }
+            // The timer: counts up on the Island while it runs; a stop nobody clicked is told once.
+            let t = ext.dcall("time_running", json!({})).unwrap_or(Value::Null);
+            match crate::trowel_worklog::timer_activity(&t["entry"], now_secs()) {
+                Some(a) => {
+                    let _ = ext.trowel.send("island_post", json!({"activity": a}));
+                }
+                None => {
+                    let _ = ext
+                        .trowel
+                        .send("island_dismiss", json!({"activity_id": "almanac-timer"}));
+                }
+            }
+            if t["notice"].is_object() {
+                let n = &t["notice"];
+                let entry = json!({"entry": n["entry"], "seconds": n["seconds"], "todo_text": n["todo_text"]});
+                let a = crate::trowel_worklog::logged_notice(&entry, n["text"].as_str());
+                let _ = ext.trowel.send("island_post", json!({"activity": a}));
+                ext.refresh_todo_views(Some((None, None)));
             }
             std::thread::sleep(Duration::from_secs(3));
         });
@@ -2493,6 +2800,7 @@ mod tests {
                 "ask",
                 "todos",
                 "memory",
+                "worklog",
                 "meetings",
                 "inbox",
                 "close-day",

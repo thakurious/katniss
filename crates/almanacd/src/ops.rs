@@ -357,6 +357,10 @@ fn todo_json(conn: &Connection, d: &Daemon, t: &almanac_core::todos::Todo) -> Va
     let mut v = t.to_json();
     v["bucket"] = json!(almanac_core::todos::bucket(t.due.as_deref(), today).label());
     v["also_in"] = json!(almanac_core::todos::also_mentioned_in(conn, t.id).unwrap_or_default());
+    let day = d.clock.day_key(now());
+    if let Ok(w) = almanac_core::worklog::totals(conn, t.id, &day, now()) {
+        v["time"] = json!({"total": w.total, "today": w.today, "running_since": w.running_since});
+    }
     v
 }
 
@@ -838,6 +842,155 @@ pub fn todo_snooze(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let conn = d.db();
     let t = almanac_core::todos::snooze_to(&conn, id, day, &d.clock, now()).map_err(todo_err)?;
     Ok(json!({"todo": todo_json(&conn, d, &t)}))
+}
+
+// ---- time on todos (D22)
+
+fn time_err(e: almanac_core::worklog::Error) -> (Code, String) {
+    use almanac_core::worklog::Error as E;
+    match e {
+        E::Invalid(m) => (Code::BadRequest, m),
+        E::NoTodo(id) => (Code::NotFound, format!("no todo {id}")),
+        E::NotFound(id) => (Code::NotFound, format!("no time entry {id}")),
+        E::Db(e) => internal(e),
+    }
+}
+
+fn entry_id(p: &Map<String, Value>) -> Result<i64, (Code, String)> {
+    p.get("entry")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("\"entry\" (the time entry's id) is required"))
+}
+
+/// A length given as seconds, or as words (`1h 30m`, `90`).
+fn duration_of(p: &Map<String, Value>) -> Result<Option<i64>, (Code, String)> {
+    match p.get("duration") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => Ok(n.as_i64()),
+        Some(v) => {
+            let w = v.as_str().unwrap_or("");
+            almanac_core::worklog::parse_duration(w)
+                .map(Some)
+                .ok_or_else(|| bad(format!("{w:?} isn't a length of time (try 1h 30m or 45m)")))
+        }
+    }
+}
+
+fn day_param(
+    d: &Daemon,
+    p: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<chrono::NaiveDate>, (Code, String)> {
+    match str_of(p, key).filter(|w| !w.is_empty()) {
+        None => Ok(None),
+        Some(w) => almanac_core::dates::parse_phrase(w, d.clock.day_of(now()))
+            .map(Some)
+            .or_else(|| match w {
+                "today" => Some(Some(d.clock.day_of(now()))),
+                "yesterday" => Some(Some(d.clock.day_of(now()) - chrono::Duration::days(1))),
+                _ => None,
+            })
+            .ok_or_else(|| bad(format!("{w:?} isn't a day"))),
+    }
+}
+
+fn entry_json(conn: &Connection, e: &almanac_core::worklog::Entry) -> Value {
+    let mut v = e.to_json(now());
+    v["todo_text"] = conn
+        .query_row("SELECT text FROM todos WHERE id=?1", [e.todo_id], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_or(Value::Null, Value::from);
+    v
+}
+
+/// `time_start {todo}`: starts the timer on a todo; a timer already running on another one is stopped first.
+pub fn time_start(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let (e, stopped) =
+        almanac_core::worklog::start(&conn, &d.clock, todo_id(p)?, now()).map_err(time_err)?;
+    Ok(json!({"entry": entry_json(&conn, &e), "stopped": stopped.map(|s| entry_json(&conn, &s))}))
+}
+
+/// `time_stop {note?}`: stops the running timer. Nothing running, or under 30 s: `entry` is null.
+pub fn time_stop(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let t = now();
+    let e = almanac_core::worklog::stop(&conn, t, str_of(p, "note"), None, t).map_err(time_err)?;
+    Ok(json!({"entry": e.map(|e| entry_json(&conn, &e))}))
+}
+
+/// `time_running`: the running timer (or null) and, once, the notice for a stop the person didn't click.
+pub fn time_running(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let e = almanac_core::worklog::running(&conn).map_err(time_err)?;
+    // A stop nobody clicked is told once, when the person is at the keyboard again.
+    let notice = if d.idle().idle == Some(true) {
+        None
+    } else {
+        crate::worklog::take_notice()
+    };
+    Ok(json!({"entry": e.map(|e| entry_json(&conn, &e)), "notice": notice}))
+}
+
+/// `time_add {todo, duration, day?, note?}`: a typed entry (`duration` is `1h 30m`, `90`, or seconds).
+pub fn time_add(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let secs = duration_of(p)?.ok_or_else(|| bad("\"duration\" is required (1h 30m, 45m)"))?;
+    let day = day_param(d, p, "day")?;
+    let conn = d.db();
+    let e = almanac_core::worklog::add(
+        &conn,
+        &d.clock,
+        todo_id(p)?,
+        secs,
+        day,
+        str_of(p, "note"),
+        now(),
+    )
+    .map_err(time_err)?;
+    Ok(json!({"entry": entry_json(&conn, &e)}))
+}
+
+/// `time_update {entry, duration?, day?, note?}`.
+pub fn time_update(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let patch = almanac_core::worklog::Patch {
+        seconds: duration_of(p)?,
+        day: day_param(d, p, "day")?,
+        note: str_of(p, "note").map(str::to_string),
+    };
+    let conn = d.db();
+    let e = almanac_core::worklog::update(&conn, entry_id(p)?, &patch, now()).map_err(time_err)?;
+    Ok(json!({"entry": entry_json(&conn, &e)}))
+}
+
+/// `time_delete {entry}`.
+pub fn time_delete(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    almanac_core::worklog::delete(&conn, entry_id(p)?).map_err(time_err)?;
+    Ok(json!({"deleted": true}))
+}
+
+/// `time_day {day?, to?}`: the entries of a day (default today), or of the days from `day` to `to`, with the totals.
+pub fn time_day(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let today = d.clock.day_of(now());
+    let from = day_param(d, p, "day")?.unwrap_or(today);
+    let to = day_param(d, p, "to")?.unwrap_or(from);
+    let (from, to) = (from.min(to), from.max(to));
+    let key = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
+    let conn = d.db();
+    let rows = almanac_core::worklog::for_days(&conn, &key(from), &key(to)).map_err(time_err)?;
+    let total: i64 = rows.iter().map(|(e, _)| e.seconds_at(now())).sum();
+    let entries: Vec<Value> = rows
+        .iter()
+        .map(|(e, text)| {
+            let mut v = e.to_json(now());
+            v["todo_text"] = json!(text);
+            v
+        })
+        .collect();
+    Ok(
+        json!({"from": key(from), "to": key(to), "today": key(today), "entries": entries, "total": total}),
+    )
 }
 
 fn resolved(conn: &Connection, id: i64, state: &str, at: i64) -> rusqlite::Result<()> {
@@ -1399,6 +1552,89 @@ mod tests {
         );
         assert_eq!(
             meeting_do(&d, &params_of(json!({"meeting": "m1", "action": "wat"})))
+                .unwrap_err()
+                .0,
+            Code::BadRequest
+        );
+    }
+    #[test]
+    fn time_on_a_todo_runs_from_the_timer_to_the_day_log() {
+        let d = daemon("time");
+        let todo = |text: &str| {
+            todo_add(&d, &params_of(json!({"text": text}))).unwrap()["todo"]["todo"]
+                .as_i64()
+                .unwrap()
+        };
+        let (a, b) = (
+            todo("Write the royalty scope"),
+            todo("Review the webhook fix"),
+        );
+        let t = time_start(&d, &params_of(json!({"todo": a}))).unwrap();
+        assert_eq!(t["entry"]["running"], true);
+        assert_eq!(t["entry"]["todo_text"], "Write the royalty scope");
+        assert_eq!(
+            time_running(&d, &params_of(json!({}))).unwrap()["entry"]["todo"],
+            a
+        );
+        // Starting another stops the first; under 30 s that leaves nothing (a mis-click).
+        let t = time_start(&d, &params_of(json!({"todo": b}))).unwrap();
+        assert!(t["stopped"].is_null());
+        // Typed time, in words, on today and on a named day.
+        let e = time_add(
+            &d,
+            &params_of(json!({"todo": a, "duration": "1h 30m", "note": "scoping"})),
+        )
+        .unwrap();
+        assert_eq!(e["entry"]["seconds"], 5400);
+        let old = time_add(
+            &d,
+            &params_of(json!({"todo": a, "duration": "45m", "day": "yesterday"})),
+        )
+        .unwrap();
+        assert_eq!(
+            time_add(&d, &params_of(json!({"todo": a, "duration": "soon"})))
+                .unwrap_err()
+                .0,
+            Code::BadRequest
+        );
+        let today = time_day(&d, &params_of(json!({}))).unwrap();
+        let rows = today["entries"].as_array().unwrap();
+        assert_eq!(
+            rows.len(),
+            2,
+            "today: the typed hour and a half, and the running timer"
+        );
+        assert!(rows.iter().any(|r| r["note"] == "scoping"));
+        let both = time_day(&d, &params_of(json!({"day": "yesterday", "to": "today"}))).unwrap();
+        assert_eq!(both["entries"].as_array().unwrap().len(), 3);
+        // The todo shows what it has taken.
+        let got = todo_get(&d, &params_of(json!({"todo": a}))).unwrap();
+        assert_eq!(got["todo"]["time"]["total"], 5400 + 2700);
+        assert_eq!(got["todo"]["time"]["today"], 5400);
+        // Editing and deleting.
+        let id = old["entry"]["entry"].as_i64().unwrap();
+        let up = time_update(
+            &d,
+            &params_of(json!({"entry": id, "duration": "1h", "note": "call"})),
+        )
+        .unwrap();
+        assert_eq!(
+            (up["entry"]["seconds"].clone(), up["entry"]["note"].clone()),
+            (json!(3600), json!("call"))
+        );
+        time_delete(&d, &params_of(json!({"entry": id}))).unwrap();
+        assert_eq!(
+            time_delete(&d, &params_of(json!({"entry": id})))
+                .unwrap_err()
+                .0,
+            Code::NotFound
+        );
+        // Finishing the todo that is being timed stops the timer.
+        todo_status(&d, &params_of(json!({"todo": b, "status": "done"}))).unwrap();
+        assert!(time_running(&d, &params_of(json!({}))).unwrap()["entry"].is_null());
+        // A done todo can't be timed.
+        assert_eq!(
+            time_start(&d, &params_of(json!({"todo": b})))
                 .unwrap_err()
                 .0,
             Code::BadRequest

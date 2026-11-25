@@ -768,6 +768,195 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         .ok()
     });
 
+    // 5e. Time on a todo (D22): the timer from the Todos view, a note on stopping, typed time, the Work log, the Island.
+    let tid = format!("t|{todo_id}");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "timer", "view_session": 9}),
+    );
+    wait_for("the timer to start", 10, || {
+        c.query_row(
+            "SELECT 1 FROM time_entries WHERE todo_id=?1 AND source='timer' AND ended_at IS NULL",
+            [todo_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    wait_for("the Island's timer", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "island_post" && v["activity"]["id"] == "almanac-timer")
+    });
+    // The row says it is being timed, and offers to stop it.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 9, "text": "", "filter": "open"}),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let tv = trowel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "ext_view_rows" && v["view_session"] == 9)
+        .unwrap();
+    let row = tv["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == tid)
+        .unwrap()
+        .clone();
+    assert!(row["accessories"].to_string().contains("Timing"), "{row}");
+    assert!(
+        row["actions"].to_string().contains("Stop the timer"),
+        "{row}"
+    );
+    // Stopping asks what was done first; backdate the start so the entry is long enough to keep.
+    c.execute(
+        "UPDATE time_entries SET started_at=started_at-600 WHERE ended_at IS NULL",
+        [],
+    )
+    .unwrap();
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "timer", "view_session": 9}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 80, "row_id": tid, "view_session": 9}),
+    );
+    let sf = wait_for("the stop form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 80)
+    });
+    assert_eq!(sf["preview"]["submit"]["id"], "stop-save");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "stop-save", "view_session": 9,
+        "form": {"note": "read the tax form"}}),
+    );
+    wait_for("the entry with its note", 10, || {
+        c.query_row(
+            "SELECT seconds FROM time_entries WHERE todo_id=?1 AND source='timer' AND note='read the tax form' AND seconds>=600",
+            [todo_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    // Time typed by hand.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "log-time", "view_session": 9}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 81, "row_id": tid, "view_session": 9}),
+    );
+    let lf = wait_for("the log-time form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 81)
+    });
+    assert_eq!(lf["preview"]["fields"][0]["id"], "duration");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "log-save", "view_session": 9,
+        "form": {"duration": "1h 15m", "day": "", "note": "call with the accountant"}}),
+    );
+    wait_for("the typed entry", 10, || {
+        c.query_row(
+            "SELECT 1 FROM time_entries WHERE todo_id=?1 AND source='manual' AND seconds=4500",
+            [todo_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    // The Work log lists both under today, with the day's total.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 14, "view_id": "worklog", "params": {}}),
+    );
+    let wv = wait_for("the Work log", 10, || {
+        rows_for(&trowel, "ext_view_rows", "view_session", 14)
+    });
+    let wrows = wv["rows"].as_array().unwrap();
+    assert_eq!(wrows.len(), 2, "{wv}");
+    assert!(
+        wrows[0]["group"]
+            .as_str()
+            .unwrap()
+            .starts_with("Today · 1 h 25 m"),
+        "{wv}"
+    );
+    let typed = wrows
+        .iter()
+        .find(|r| r["subtitle"] == "call with the accountant")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Edit an entry through its form, then delete it.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": typed, "action_id": "edit", "view_session": 14}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 82, "row_id": typed, "view_session": 14}));
+    let ef = wait_for("the entry form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 82)
+    });
+    assert_eq!(ef["preview"]["fields"][0]["value"], "1h 15m");
+    trowel.push_event(json!({"event": "ext_action", "row_id": typed, "action_id": "entry-save", "view_session": 14,
+        "form": {"duration": "2h", "day": "", "note": "call and paperwork"}}));
+    wait_for("the entry to change", 10, || {
+        c.query_row(
+            "SELECT 1 FROM time_entries WHERE source='manual' AND seconds=7200 AND note='call and paperwork'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": typed, "action_id": "delete", "view_session": 14}),
+    );
+    wait_for("the entry to go", 10, || {
+        let n: i64 = c
+            .query_row(
+                "SELECT count(*) FROM time_entries WHERE source='manual'",
+                [],
+                |r| r.get(0),
+            )
+            .ok()?;
+        (n == 0).then_some(())
+    });
+    // The Island's Stop button stops a timer too, and offers a note.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": tid, "action_id": "timer", "view_session": 9}),
+    );
+    wait_for("the second timer", 10, || {
+        c.query_row(
+            "SELECT 1 FROM time_entries WHERE ended_at IS NULL AND source='timer'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+    });
+    c.execute(
+        "UPDATE time_entries SET started_at=started_at-300 WHERE ended_at IS NULL",
+        [],
+    )
+    .unwrap();
+    trowel.push_event(
+        json!({"event": "island_action", "activity_id": "almanac-timer", "action": "stop"}),
+    );
+    let logged = wait_for("the Island's logged notice", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "island_post" && v["activity"]["id"] == "almanac-timer-logged")
+    });
+    assert_eq!(
+        logged["activity"]["actions"][0]["opens"]["view_id"],
+        "worklog"
+    );
+    assert!(
+        logged["activity"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("5 m logged"),
+        "{logged}"
+    );
+
     // 6. Trowel goes away: the extension leaves (Trowel restarts managed ones).
     trowel.drop_clients();
     let end = Instant::now() + Duration::from_secs(5);

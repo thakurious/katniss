@@ -31,6 +31,9 @@ fn accessories(t: &Value, today: &str) -> Vec<Value> {
     if let Some(j) = t["jira"].as_str() {
         out.push(json!({"text": j, "tone": "blue"}));
     }
+    if let Some(c) = crate::trowel_worklog::row_capsule(t) {
+        out.push(c);
+    }
     if t["status"] == "done" {
         out.push(json!({"text": "Done", "tone": "ok"}));
     } else if let Some(due) = t["due"].as_str() {
@@ -99,6 +102,7 @@ fn actions(t: &Value) -> Vec<Value> {
                 );
             }
             a.push(json!({"id": "edit", "label": "Edit", "keys": "ctrl+e"}));
+            a.extend(crate::trowel_worklog::row_actions(t));
             a.push(
                 json!({"id": "snooze-tomorrow", "label": "Snooze to tomorrow", "keys": "ctrl+1"}),
             );
@@ -247,6 +251,7 @@ pub fn todo_preview(t: &Value, today: &str) -> Value {
     if let Some(j) = t["jira"].as_str() {
         props.push(json!({"label": "Jira", "value": j, "tone": "blue", "note": "alias"}));
     }
+    props.extend(crate::trowel_worklog::preview_props(t));
     if let Some(l) = t["source_label"].as_str() {
         props.push(json!({"label": "From", "value": l}));
     }
