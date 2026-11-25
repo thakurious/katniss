@@ -103,9 +103,9 @@ pub fn actions(t: &Value) -> Vec<Value> {
         return Vec::new();
     }
     vec![
-        json!({"id": "jira-edit", "label": "Edit in Jira…", "keys": "ctrl+4"}),
-        json!({"id": "jira-move", "label": "Move to another status…", "keys": "ctrl+5"}),
-        json!({"id": "jira-comment", "label": "Comment…", "keys": "ctrl+6"}),
+        json!({"id": "jira-edit", "label": "Edit in Jira…", "keys": "ctrl+4", "opens": "form"}),
+        json!({"id": "jira-move", "label": "Move to another status…", "keys": "ctrl+5", "opens": "form"}),
+        json!({"id": "jira-comment", "label": "Comment…", "keys": "ctrl+6", "opens": "form"}),
         json!({"id": "jira-open", "label": "Open in Jira", "keys": "ctrl+7"}),
     ]
 }
@@ -170,9 +170,13 @@ fn field(id: &str, label: &str, kind: &str, value: &str) -> Value {
     json!({"id": id, "label": label, "kind": kind, "value": value})
 }
 
+/// A choice's options, each label once (Jira lists a transition back to the status an issue is in, and the current
+/// status is offered first, so "In Progress" came twice), in the order given; empty names are left out.
 fn options(names: &[String]) -> Value {
+    let mut seen = std::collections::HashSet::new();
     json!(names
         .iter()
+        .filter(|n| !n.trim().is_empty() && seen.insert(n.trim().to_lowercase()))
         .map(|n| json!({"id": n, "label": n}))
         .collect::<Vec<_>>())
 }
@@ -444,6 +448,30 @@ mod tests {
         );
         let mv = move_form(&issue(), &opts);
         assert_eq!(mv["fields"][0]["options"].as_array().unwrap().len(), 2);
+        // Jira's transition back to the current status is not a second "In Progress".
+        let back = json!({"priorities": ["High", "High"], "transitions": [{"name": "Done"}, {"name": "In Progress"}]});
+        let f = edit_form(&issue(), &back);
+        let labels = |id: &str| -> Vec<String> {
+            f["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["id"] == id)
+                .unwrap()["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o["label"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(labels("status"), ["In Progress", "Done"]);
+        assert_eq!(labels("priority"), ["Medium", "High"]);
+        // Before Jira has answered: the stored status and priority, so the form is drawn at once.
+        let f = edit_form(&issue(), &json!({}));
+        assert_eq!(
+            f["fields"][1]["options"],
+            json!([{"id": "In Progress", "label": "In Progress"}])
+        );
         assert_eq!(comment_form("AD-5")["submit"]["id"], "jira-comment-save");
     }
 }

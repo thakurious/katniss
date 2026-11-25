@@ -101,7 +101,7 @@ fn actions(t: &Value) -> Vec<Value> {
                     json!({"id": "open-source", "label": "Open the session", "keys": "ctrl+enter"}),
                 );
             }
-            a.push(json!({"id": "edit", "label": "Edit first", "keys": "ctrl+e"}));
+            a.push(json!({"id": "edit", "label": "Edit first", "keys": "ctrl+e", "opens": "form"}));
             // Undoable from the toast: red, but no question first.
             a.push(json!({"id": "drop", "label": "Not a todo: dismiss", "keys": "ctrl+delete", "style": "destructive"}));
         }
@@ -112,7 +112,7 @@ fn actions(t: &Value) -> Vec<Value> {
                     json!({"id": "open-source", "label": "Open the source", "keys": "ctrl+enter"}),
                 );
             }
-            a.push(json!({"id": "edit", "label": "Edit", "keys": "ctrl+e"}));
+            a.push(json!({"id": "edit", "label": "Edit", "keys": "ctrl+e", "opens": "form"}));
             a.extend(crate::trowel_worklog::row_actions(t));
             a.push(
                 json!({"id": "snooze-tomorrow", "label": "Snooze to tomorrow", "keys": "ctrl+1"}),
@@ -203,7 +203,7 @@ pub fn add_preview(typed: &str, q: &Value, today: &str) -> Value {
 
 pub fn new_row() -> Value {
     json!({"id": "new", "title": "New todo", "subtitle": "Fill the form on the right, or type + and the todo here",
-           "icon": "pin", "group": "", "actions": [{"id": "form", "label": "New todo", "keys": "enter"}]})
+           "icon": "pin", "group": "", "actions": [{"id": "form", "label": "New todo", "keys": "enter", "opens": "form"}]})
 }
 
 /// The form for a new todo (`todo` = `None`) or an existing one; `projects` are `(id, name)`.

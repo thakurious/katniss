@@ -205,7 +205,7 @@ pub fn details_row(m: &Value) -> Value {
            "icon": if saved { "checkcircle" } else { "user" },
            "group": format!("Review · {}", m["title"].as_str().unwrap_or("Meeting")),
            "accessories": if saved { json!([{"text": "Saved", "tone": "ok"}]) } else { json!([{"text": "Names needed", "tone": "accent"}]) },
-           "actions": [{"id": "form", "label": if saved { "Edit names and the note" } else { "Add names and a note" }, "keys": "enter"}]})
+           "actions": [{"id": "form", "label": if saved { "Edit names and the note" } else { "Add names and a note" }, "keys": "enter", "opens": "form"}]})
 }
 
 /// The form: who was there (a `tags` field over the saved names, `people`), a note, the title.
@@ -244,7 +244,7 @@ pub fn speaker_row(meeting: &str, sp: &Value) -> Value {
            "icon": if named.is_some() { "checkcircle" } else { "user" },
            "group": "Voices on the call",
            "accessories": if named.is_some() { json!([{"text": "Named", "tone": "ok"}]) } else { json!([{"text": "Who is this?", "tone": "accent"}]) },
-           "actions": [{"id": "form", "label": "Say who this is", "keys": "enter"}]})
+           "actions": [{"id": "form", "label": "Say who this is", "keys": "enter", "opens": "form"}]})
 }
 
 /// The form for one voice: a `tags` field over the saved names (the first name is taken).

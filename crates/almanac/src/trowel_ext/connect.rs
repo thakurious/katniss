@@ -389,7 +389,86 @@ impl Ext {
 
 use crate::trowel_jira as jira_ui;
 
+/// What Jira offers an issue's forms (`jira_options`: the statuses it can move to, the priorities), by issue key. Asking
+/// is two live Jira calls (seconds), so a form never waits for it: it is drawn at once from what is kept here or from
+/// the stored issue, and redrawn when Jira has answered.
+fn jira_options_cache() -> &'static Cache {
+    static C: OnceLock<Cache> = OnceLock::new();
+    C.get_or_init(Mutex::default)
+}
+
+/// The keys being asked about right now (one question per key at a time).
+fn jira_options_asking() -> &'static Mutex<std::collections::HashSet<String>> {
+    static C: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    C.get_or_init(Mutex::default)
+}
+
+const JIRA_OPTIONS_TTL: Duration = Duration::from_secs(300);
+
 impl Ext {
+    /// What Jira offered for `key` within the last few minutes, if anything; else the priorities of any issue (they
+    /// are the same for every issue).
+    fn jira_options_kept(&self, key: &str) -> (Option<Value>, Option<Value>) {
+        let c = jira_options_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fresh = |v: &&(Instant, Value)| v.0.elapsed() < JIRA_OPTIONS_TTL;
+        let mine = c.get(key).filter(fresh).map(|(_, v)| v.clone());
+        let priorities = c
+            .values()
+            .filter(fresh)
+            .find(|(_, v)| v["priorities"].as_array().is_some_and(|a| !a.is_empty()))
+            .map(|(_, v)| v["priorities"].clone());
+        (mine, priorities)
+    }
+
+    /// Asks Jira (on its own connection, off the view's thread) what `key`'s forms may offer, keeps it, and re-sends
+    /// the Todos and Jira views so Trowel asks for the open form again.
+    fn ask_jira_options(self: &Arc<Self>, key: &str) {
+        if !jira_options_asking()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string())
+        {
+            return;
+        }
+        let (me, key) = (self.clone(), key.to_string());
+        std::thread::spawn(move || {
+            let r = Client::connect(&me.socket).and_then(|mut c| {
+                c.call_slow("jira_options", json!({"key": key}), Duration::from_secs(30))
+            });
+            jira_options_asking()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+            if let Ok(v) = r {
+                jira_options_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key.clone(), (Instant::now(), v));
+                let open = me
+                    .views
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .any(|v| {
+                        v.setting
+                            .as_deref()
+                            .is_some_and(|s| s.starts_with("jira|") || s.starts_with("jirm|"))
+                    });
+                if open {
+                    me.refresh_views_of(&["todos", "jira"], None);
+                }
+            }
+        });
+    }
+
+    fn forget_jira_options(key: &str) {
+        jira_options_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
+    }
     /// The Jira sprint view: your tasks in the active sprints, a section per sprint, filtered by the chip and the typed words.
     pub(super) fn jira_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
         let needle = text.trim().to_lowercase();
@@ -499,7 +578,11 @@ impl Ext {
     }
 
     /// The form that is open on a Jira todo's preview (edit, move or comment), if any.
-    pub(super) fn jira_form_preview(&self, todo: i64, view: Option<u64>) -> Option<Value> {
+    pub(super) fn jira_form_preview(
+        self: &Arc<Self>,
+        todo: i64,
+        view: Option<u64>,
+    ) -> Option<Value> {
         let mode = view.and_then(|n| {
             self.views
                 .lock()
@@ -517,14 +600,22 @@ impl Ext {
             "jirc" => jira_ui::comment_form(&key),
             k => match self.dcall("jira_issue", json!({"key": key})) {
                 Ok(issue) => {
-                    let opts = self
-                        .dcall("jira_options", json!({"key": key}))
-                        .unwrap_or(json!({}));
-                    if k == "jira" {
+                    // The stored issue at once; what Jira allows from its status when Jira has said (it is asked now
+                    // if it wasn't lately, and the form is drawn again then).
+                    let (kept, priorities) = self.jira_options_kept(&key);
+                    let opts = kept.clone().unwrap_or_else(|| {
+                        self.ask_jira_options(&key);
+                        json!({"priorities": priorities.unwrap_or(json!([]))})
+                    });
+                    let mut form = if k == "jira" {
                         jira_ui::edit_form(&issue, &opts)
                     } else {
                         jira_ui::move_form(&issue, &opts)
+                    };
+                    if kept.is_none() {
+                        form["note"] = json!("Asking Jira which statuses it allows from here…");
                     }
+                    form
                 }
                 Err(e) => md(format!("Can't read {key}: {e}")),
             },
@@ -562,8 +653,18 @@ impl Ext {
             return false;
         };
         match action {
-            "jira-edit" => self.set_jira_form(view, Some(format!("jira|{todo}"))),
-            "jira-move" => self.set_jira_form(view, Some(format!("jirm|{todo}"))),
+            "jira-edit" | "jira-move" => {
+                // Jira is asked now, while Trowel draws the form from the stored issue.
+                if self.jira_options_kept(&key).0.is_none() {
+                    self.ask_jira_options(&key);
+                }
+                let kind = if action == "jira-edit" {
+                    "jira"
+                } else {
+                    "jirm"
+                };
+                self.set_jira_form(view, Some(format!("{kind}|{todo}")));
+            }
             "jira-comment" => self.set_jira_form(view, Some(format!("jirc|{todo}"))),
             "jira-open" => {
                 if let Ok(v) = self.dcall("jira_issue", json!({"key": key})) {
@@ -598,6 +699,7 @@ impl Ext {
                     }
                 }
                 if let Some(to) = status {
+                    Self::forget_jira_options(&key);
                     match self.dcall("jira_move", json!({"key": key, "to": to})) {
                         Ok(_) => said.push("the move"),
                         Err(e) => {
@@ -617,6 +719,7 @@ impl Ext {
                     self.toast("Choose a status");
                     return true;
                 };
+                Self::forget_jira_options(&key);
                 match self.dcall("jira_move", json!({"key": key, "to": to})) {
                     Ok(_) => {
                         self.toast(&format!(

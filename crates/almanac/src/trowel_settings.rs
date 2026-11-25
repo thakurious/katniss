@@ -112,7 +112,8 @@ pub fn setting_row(item: &Value, list: &Value) -> Value {
             chips.push(json!({"text": "not ready", "tone": "warn"}));
         }
     }
-    let mut actions = vec![json!({"id": "edit", "label": "Change", "keys": "enter"})];
+    let mut actions =
+        vec![json!({"id": "edit", "label": "Change", "keys": "enter", "opens": "form"})];
     if key == "llm.primary" || (key == "llm.backup" && agent.is_some()) {
         actions.push(
             json!({"id": "test", "label": "Test this agent (one model call)", "keys": "ctrl+t"}),

@@ -31,9 +31,14 @@ pub fn row_actions(t: &Value) -> Vec<Value> {
         return Vec::new();
     }
     let timing = t["time"]["running_since"].is_i64();
+    let mut timer = json!({"id": "timer", "label": if timing { "Stop the timer…" } else { "Start the timer" }, "keys": "ctrl+t"});
+    // Stopping asks what was done first: a form.
+    if timing {
+        timer["opens"] = json!("form");
+    }
     vec![
-        json!({"id": "timer", "label": if timing { "Stop the timer…" } else { "Start the timer" }, "keys": "ctrl+t"}),
-        json!({"id": "log-time", "label": "Log time…", "keys": "ctrl+l"}),
+        timer,
+        json!({"id": "log-time", "label": "Log time…", "keys": "ctrl+l", "opens": "form"}),
     ]
 }
 
@@ -139,7 +144,7 @@ pub fn entry_row(e: &Value, group: &str) -> Value {
     let actions = if running {
         json!([{"id": "stop", "label": "Stop the timer", "keys": "enter"}])
     } else {
-        json!([{"id": "edit", "label": "Edit", "keys": "enter"},
+        json!([{"id": "edit", "label": "Edit", "keys": "enter", "opens": "form"},
                {"id": "delete", "label": "Delete", "keys": "ctrl+delete", "style": "destructive"}])
     };
     json!({"id": format!("w|{}", e["entry"]), "title": e["todo_text"].as_str().unwrap_or(""),

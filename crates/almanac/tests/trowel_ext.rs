@@ -1737,14 +1737,24 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
         ),
     ]));
     let state = issues.clone();
+    // Jira's own pace for what the forms ask live (the statuses an issue can move to, the priorities): about a second
+    // each, which is what made the edit and move forms take seconds to appear.
+    const JIRA_PACE: Duration = Duration::from_millis(1500);
     let jira = Server::start(move |m, p, body| {
-        let mut w = state.lock().unwrap();
         let route = p.split('?').next().unwrap().to_string();
+        if m == "GET" && (route.ends_with("/transitions") || route == "/rest/api/3/priority") {
+            std::thread::sleep(JIRA_PACE);
+        }
+        let mut w = state.lock().unwrap();
         match (m, route.as_str()) {
+            ("GET", "/rest/api/3/priority") => (200, json!([{"name": "High"}, {"name": "Medium"}, {"name": "Low"}]).to_string()),
             ("GET", "/rest/api/3/myself") => (200, json!({"accountId": "me1"}).to_string()),
             ("POST", "/rest/api/3/search/jql") => (200, json!({"issues": if body.contains("worklogAuthor") { vec![] } else { w.clone() }, "isLast": true}).to_string()),
             ("GET", r) if r.ends_with("/worklog") => (200, json!({"worklogs": []}).to_string()),
-            ("GET", r) if r.ends_with("/transitions") => (200, json!({"transitions": [{"id": "31", "name": "Finish", "to": {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}}]}).to_string()),
+            // Jira lists a transition back to the status the issue is in: the form must not offer it twice.
+            ("GET", r) if r.ends_with("/transitions") => (200, json!({"transitions": [
+                {"id": "31", "name": "Finish", "to": {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}},
+                {"id": "21", "name": "Start", "to": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}}}]}).to_string()),
             ("GET", r) if r.starts_with("/rest/api/3/issue/") => {
                 let k = r.trim_start_matches("/rest/api/3/issue/");
                 w.iter().find(|i| i["key"] == k).map_or((404, "{}".into()), |i| (200, i.to_string()))
@@ -1861,12 +1871,92 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
     trowel.push_event(
         json!({"event": "ext_action", "row_id": rid, "action_id": "jira-edit", "view_session": 40}),
     );
-    std::thread::sleep(Duration::from_millis(400));
+    // Trowel asks for the preview as soon as the view is re-sent after the action.
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = Instant::now();
     trowel.push_event(json!({"event": "ext_preview_request", "request_id": 95, "row_id": rid, "view_session": 40}));
     let form = wait_for("the Jira form", 10, || {
         rows_for(&trowel, "ext_preview", "request_id", 95)
     });
+    let took = asked.elapsed();
+    eprintln!(
+        "jira-edit form: {} ms after the preview request (Jira answers in {} ms)",
+        took.as_millis(),
+        JIRA_PACE.as_millis()
+    );
     assert_eq!(form["preview"]["type"], "form", "{form}");
+    assert!(
+        took < Duration::from_millis(700),
+        "the form waits for Jira: {} ms",
+        took.as_millis()
+    );
+    // When Jira has answered, the view is re-sent (so Trowel asks again) and the form offers what Jira allows, once each.
+    wait_for("Jira's statuses", 15, || {
+        trowel.push_event(json!({"event": "ext_preview_request", "request_id": 98, "row_id": rid, "view_session": 40}));
+        std::thread::sleep(Duration::from_millis(300));
+        let f = trowel
+            .received()
+            .into_iter()
+            .rev()
+            .find(|v| v["op"] == "ext_preview" && v["request_id"] == 98)?;
+        let status = f["preview"]["fields"]
+            .as_array()?
+            .iter()
+            .find(|x| x["id"] == "status")?
+            .clone();
+        status["options"]
+            .to_string()
+            .contains("Done")
+            .then_some(status)
+    });
+    let f = trowel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "ext_preview" && v["request_id"] == 98)
+        .unwrap();
+    let fields = f["preview"]["fields"].as_array().unwrap();
+    let labels = |id: &str| -> Vec<String> {
+        fields.iter().find(|x| x["id"] == id).unwrap()["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["label"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        labels("status"),
+        ["In Progress", "Done"],
+        "each status once"
+    );
+    assert!(labels("priority").contains(&"High".to_string()));
+    // The move form, opened later, comes from what was already read: no wait.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": rid, "action_id": "jira-move", "view_session": 40}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = Instant::now();
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 99, "row_id": rid, "view_session": 40}));
+    let mv = wait_for("the move form", 10, || {
+        rows_for(&trowel, "ext_preview", "request_id", 99)
+    });
+    eprintln!("jira-move form: {} ms", asked.elapsed().as_millis());
+    assert!(asked.elapsed() < Duration::from_millis(700));
+    assert_eq!(mv["preview"]["fields"][0]["id"], "to", "{mv}");
+    // Edit, Move and Comment say they open a form (Trowel draws its skeleton at once).
+    for id in ["jira-edit", "jira-move", "jira-comment"] {
+        let a = first["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap();
+        assert_eq!(a["opens"], "form", "{a}");
+    }
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": rid, "action_id": "jira-edit", "view_session": 40}),
+    );
+    std::thread::sleep(Duration::from_millis(300));
     let ids: Vec<&str> = form["preview"]["fields"]
         .as_array()
         .unwrap()
