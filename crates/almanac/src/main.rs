@@ -3,6 +3,7 @@
 
 mod backfill;
 mod client;
+mod connect;
 mod doctor;
 mod features;
 mod meeting;
@@ -151,6 +152,31 @@ enum Cmd {
         /// Look back this many days.
         #[arg(long, default_value_t = 7)]
         days: u32,
+    },
+    /// Jira, Slack and Gmail: status, reading now, forgetting.
+    Integrations {
+        #[command(subcommand)]
+        cmd: connect::IntegrationsCmd,
+    },
+    /// What waits for your ↵ before it is sent to Jira or Gmail.
+    Pending {
+        #[command(subcommand)]
+        cmd: connect::PendingCmd,
+    },
+    /// Write mail (a preview that waits for your ↵).
+    Mail {
+        #[command(subcommand)]
+        cmd: connect::MailCmd,
+    },
+    /// Gmail sign-in.
+    Gmail {
+        #[command(subcommand)]
+        cmd: connect::GmailCmd,
+    },
+    /// Jira: propose a comment (a preview that waits for your ↵).
+    Jira {
+        #[command(subcommand)]
+        cmd: connect::JiraCmd,
     },
     /// Agents and options (the same as Trowel's "Almanac settings"); saved in settings.toml, never in config.toml.
     Settings {
@@ -374,6 +400,11 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Integrations { cmd } => return connect::integrations(cli, paths, cmd),
+        Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
+        Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),
+        Cmd::Gmail { cmd } => return connect::gmail(cli, paths, cmd),
+        Cmd::Jira { cmd } => return connect::jira(cli, paths, cmd),
         Cmd::Backfill {
             days,
             dry_run,

@@ -28,6 +28,7 @@ name = "almanac"
 version = "0.0.1"
 dependencies = [
  "almanac-collect",
+ "almanac-connect",
  "almanac-core",
  "almanac-index",
  "almanac-llm",

@@ -1,4 +1,4 @@
--- A12: Jira, Slack and Gmail (D19, D24, D25). Nothing here is filled until the human enables an integration and
+-- A12: Jira, Slack and Gmail (D19, D24). Nothing here is filled until the human enables an integration and
 -- picks what it may read.
 
 -- What the human chose to read: Slack conversations (`channel`, `person`), Gmail labels (`label`).
