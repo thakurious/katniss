@@ -61,6 +61,11 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
         "jira_fields",
         include_str!("../migrations/014_jira_fields.sql"),
     ),
+    (
+        15,
+        "todo_links",
+        include_str!("../migrations/015_todo_links.sql"),
+    ),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;

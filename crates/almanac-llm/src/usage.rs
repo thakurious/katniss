@@ -162,6 +162,8 @@ pub enum Class {
     Synth,
     /// Ask and voice: Sonnet, never made to wait for Claude below the fallback line.
     Interactive,
+    /// Change with AI: routed like Ask (the person is waiting), with its own model (`llm.models.act`).
+    Act,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

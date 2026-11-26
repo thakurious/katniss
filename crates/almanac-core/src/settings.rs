@@ -121,6 +121,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "llm.models.act",
+        "agents",
+        "Model for Change with AI",
+        "Proposes the changes you ask for on a todo (a Claude Code alias or id; sonnet is Sonnet 5.5).",
+        Ty::Text,
+        Applies::Live,
+    ),
+    key(
         "llm.claude_config_dir",
         "agents",
         "Claude account directory",

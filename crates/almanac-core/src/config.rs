@@ -193,6 +193,8 @@ impl Default for Llm {
 pub struct Models {
     pub bulk: String,
     pub synth: String,
+    /// Change with AI (proposing changes to a todo and, later, other items from a request in words).
+    pub act: String,
 }
 
 impl Default for Models {
@@ -200,6 +202,7 @@ impl Default for Models {
         Self {
             bulk: "haiku".into(),
             synth: "sonnet".into(),
+            act: "sonnet".into(),
         }
     }
 }
@@ -550,7 +553,10 @@ impl Config {
                 ),
             ));
         }
-        if self.llm.models.bulk.trim().is_empty() || self.llm.models.synth.trim().is_empty() {
+        if self.llm.models.bulk.trim().is_empty()
+            || self.llm.models.synth.trim().is_empty()
+            || self.llm.models.act.trim().is_empty()
+        {
             return Err(bad("llm.models", "model names can't be empty".into()));
         }
         let uses_opencode = self.llm.primary == "opencode"

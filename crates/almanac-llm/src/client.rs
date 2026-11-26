@@ -174,6 +174,7 @@ impl Client {
         match class {
             Class::Bulk => &self.cfg.models.bulk,
             Class::Synth | Class::Interactive => &self.cfg.models.synth,
+            Class::Act => &self.cfg.models.act,
         }
     }
 
