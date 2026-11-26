@@ -227,6 +227,17 @@ person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge 
 (5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
 (`almanac setup mcp --agent X --apply`), never done by Almanac on its own.
 
+## D29. Change with AI: say what should change, one ↵ makes the diff (human, 2026-11-26)
+The human asked for an AI way to control each task from inside Almanac, Almanac-only or Jira-synced: type what they want ("add this
+time log", "add this commit from the project") and the model (Sonnet 5.5, changeable in Settings) updates the task in Almanac and, for a
+Jira task, in Jira too. They said this "use AI to control" pattern will be repeated for other things. Chosen by the human: (1) every
+proposed change, Almanac's and Jira's, is shown as a diff first and **one ↵ makes all of it** (D22 and D25 stand: nothing is logged or
+sent without the person); (2) the key is **Shift ↵** (Trowel's global tertiary slot) on every view that offers it; (3) **one structured
+call** with the context Almanac gathers, no tools, so the backup agent works too; (4) the pattern is specified in **Trowel's design
+system** (docs only, Trowel branch `ds-change-with-ai`). Recorded as PLAN A16: a generic engine in the daemon (adapters per kind,
+todos first), `llm.models.act` (default `sonnet`), migration 15 `todo_links`, and no `act_*` op for agents (it spends the subscription
+and its ↵ sends to Jira).
+
 ## D26. Social publishing, LinkedIn and X first (human, 2026-11-26)
 The human wants Almanac to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
 first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so it is an option ticked per post); (2) post text
