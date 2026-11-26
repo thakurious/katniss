@@ -1735,7 +1735,9 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
 - *LinkedIn:* creating a developer app needs a **LinkedIn Page** the human administers (the app is tied to it for good; any Page will
   do). Add the self-serve products "Share on LinkedIn" (`w_member_social`) and "Sign In with LinkedIn using OpenID Connect" (`openid
   profile`); redirect URL `http://127.0.0.1:47823/callback` (fixed port, `social.oauth_port`).
-- *X:* a developer account at console.x.com (a verified phone number is needed to buy credits); credits bought by the human (no minimum
+- *X:* a **new X account made for this** (human, 2026-11-26), and the developer account at console.x.com signed in with that same
+  account, so the app's owner is the poster (that is what makes reading back its own posts the owned-read price, $0.001 a post; a
+  verified phone number is needed to buy credits); credits bought by the human (no minimum
   purchase is documented; the minimum auto-recharge is $5; the first purchase earns a one-time $20 credit that expires after 3 months);
   a spending limit set in the console as a backstop (reported as not always enforced, so Almanac's own cap is the real guard); the
   use-case text says "personal tool, every post approved by me, AI-assisted drafting" (it is binding); an app of type **Native App**
@@ -1894,24 +1896,31 @@ Until the persona is built, A15.2's AI modes use a seed: a short `persona.md` th
 the seeded `rules.toml`.
 
 **Building it** (one guided flow: Trowel "Build persona", `almanac persona build`):
-1. *Samples:* the human points to their own public writing: the LinkedIn data export (`Shares.csv`; the API can't read past posts),
-   the X archive (`tweets.js`), and Markdown or text files they wrote (blog posts, READMEs). Read locally, redacted, ~60 kept (newest and
-   longest first). Nothing from Almanac's work log, agent prompts, Slack or mail is used as a sample.
+1. *Material.* **There are no past posts** (human, 2026-11-26: the X account is new; the LinkedIn account has a profile description and
+   no posts), so the persona is built from: the LinkedIn headline and About (pasted, or `Profile.csv` from LinkedIn's data export); the
+   human's own writing in public projects (READMEs, and the PR descriptions Almanac already holds for projects marked public, P-D27) and
+   any Markdown or text file they point to; and up to ~10 posts by other people the human likes, pasted as **references for shape and
+   tone, never copied** (the prompt says so, and a draft sharing a run of 8+ words with a reference is flagged). Read locally, redacted.
+   Nothing from Almanac's work log, agent prompts, Slack or mail is used.
 2. *Interview:* a form of ~12 questions: who you are in one line; what you build; who should read you; three opinions you'd defend;
    topics you won't post about; words you hate; how you'd tell a friend about your last feature; language mix; emoji and hashtags; how
-   a post should end; writers you like reading and why; anything off limits.
+   a post should end; writers you like reading and why; anything off limits. With no past posts, it ends by asking the human to write
+   **two or three quick posts themselves** (two minutes each, about things they built, unpolished): the best sample of their voice.
 3. *Synthesis:* one Sonnet call drafts `persona.md` and `rules.toml`, saying which samples each rule came from; the human edits and
    saves.
-4. *Calibration:* three briefs (a feature of a public project, a prompt, an as-written text) are drafted for both platforms; the human
-   marks each "sounds like me" or "not me" and edits; one call turns that into a proposed diff to `persona.md`, accepted or not.
-   About 5–7 Sonnet calls in all, stated before the flow starts.
+4. *Calibration (two rounds, because there is no history):* three briefs per round (a feature of a public project, a prompt, an
+   as-written text) are drafted for both platforms; the human marks each "sounds like me" or "not me" and edits; after each round one
+   call turns that into a proposed diff to `persona.md`, accepted or not. About 7–9 Sonnet calls in all, stated before the flow starts.
 - **Learning from edits:** every sent post keeps the model's draft and what the human sent. "Improve persona" (manual, never
   automatic) sends the last N pairs (default 20, redacted) in one call and proposes a diff to `persona.md` and `rules.toml`; nothing
-  changes until the human accepts it.
-- **Profile text:** the flow also proposes a LinkedIn headline and About, and an X bio, in the persona's voice, for the human to paste
+  changes until the human accepts it. With no past posts these edits are the main signal at first, so for the first 30 days the Inbox
+  suggests "Improve persona" after every 5 sent posts (still the human's choice).
+- **Profile text:** the flow also proposes a LinkedIn headline and About (a rewrite of the current one), and for the new X account a
+  display name, bio and a first post introducing it, in the persona's voice, for the human to paste or send through the composer
   (neither API lets this app change the profile).
 
-**Tests:** the sample readers (`Shares.csv`; `tweets.js` with its `window.YTD…` prefix) on trimmed, redacted fixtures; the rules in the
+**Tests:** the material readers (LinkedIn `Profile.csv`; PR bodies and READMEs of public projects only, never of the others; pasted
+references) on trimmed, redacted fixtures; the reference-overlap flag; the rules in the
 deterministic checks; prompt assembly (persona, ≤ 8 examples, brief) snapshot-tested; the build and improve flows with recorded
 responses; a persona file the human edited is never overwritten without an accepted diff.
 
@@ -1920,7 +1929,7 @@ drafts per platform "sounds like me" with only small edits (the human's judgemen
 
 ### A15.4 Order and cost
 A15.0 spike → A15.1 → A15.2 (as written first, then media, then the AI modes on the seed persona) → A15.3. Each step on its own branch
-with fake-server tests and PROGRESS evidence. Model use: 2–3 calls per AI-assisted draft, 5–7 once for the persona, 1 per "Improve
+with fake-server tests and PROGRESS evidence. Model use: 2–3 calls per AI-assisted draft, 7–9 once for the persona, 1 per "Improve
 persona". X money: about $0.015 a text post, $0.030 with one image or video (+$0.015 per extra image, +$0.005 per alt text), $0.20 or
 more with a link; LinkedIn is free.
 

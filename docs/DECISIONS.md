@@ -240,3 +240,10 @@ first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so
 **persona** (profiles; the default is `dev`). Instagram and YouTube come later; GitHub is not treated as a social platform. Recorded
 as PLAN A15. Every post is sent by the human's ↵ (LinkedIn's API Terms §3.1 forbid automated posting; X treats unapproved posting as
 an automated account); agents can only draft (D25). Open: P-D27, P-D28.
+
+## D26 amendment (human, 2026-11-26): no past posts; a new X account
+The human is making a **new X account** for this, and their LinkedIn account has a profile description but **no posts**. So there is no
+archive to learn the voice from: the persona (A15.3) is built from the LinkedIn profile text, the human's public writing (READMEs and PR
+descriptions of public projects), a few posts by others pasted as references (never copied), the interview with two or three quick posts
+the human writes, and two calibration rounds; the human's edits to sent posts carry it from there. The X developer app is created under
+the new account so it owns the app it posts with.
