@@ -818,6 +818,44 @@ impl IndexStore {
         })
     }
 
+    /// Takes back the last `begin_attempt` of a file that was prepared but never committed (the
+    /// run stopped first): `n` goes down by one, and the row's `attempt:` detail with it.
+    pub fn undo_attempt(&self, id: i64) -> Result<(), DbError> {
+        self.db.transaction(|| {
+            let mut n = 0i64;
+            self.db.query(
+                "SELECT n FROM linux_attempts WHERE file_id = ?",
+                &[SqlValue::Int(id)],
+                |row| {
+                    n = row.int(0);
+                    Ok(())
+                },
+            )?;
+            if n <= 1 {
+                self.db.run(
+                    "DELETE FROM linux_attempts WHERE file_id = ?",
+                    &[SqlValue::Int(id)],
+                )?;
+                self.db.run(
+                    "UPDATE files SET detail = NULL WHERE id = ? AND detail LIKE 'attempt:%'",
+                    &[SqlValue::Int(id)],
+                )
+            } else {
+                self.db.run(
+                    "UPDATE linux_attempts SET n = ? WHERE file_id = ?",
+                    &[SqlValue::Int(n - 1), SqlValue::Int(id)],
+                )?;
+                self.db.run(
+                    "UPDATE files SET detail = ? WHERE id = ? AND detail LIKE 'attempt:%'",
+                    &[
+                        SqlValue::Text(format!("attempt:{}", n - 1)),
+                        SqlValue::Int(id),
+                    ],
+                )
+            }
+        })
+    }
+
     pub fn clear_attempts(&self, id: i64) -> Result<(), DbError> {
         self.db.run(
             "DELETE FROM linux_attempts WHERE file_id = ?",

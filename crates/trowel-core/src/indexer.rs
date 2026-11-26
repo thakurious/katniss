@@ -452,13 +452,15 @@ impl Indexer {
         committed: &mut dyn FnMut(usize, &Job, &[(String, Option<String>)], f64),
         skip: &dyn Fn(&Job) -> bool,
     ) -> Result<(), IndexerError> {
-        let mut ahead: Option<mpsc::Receiver<Prepared>> = None;
+        // The next job, prepared while this one is embedded, and the files it journalled an
+        // attempt for (F5c).
+        let mut ahead: Option<(mpsc::Receiver<Prepared>, Vec<i64>)> = None;
         for (index, job) in jobs.iter().enumerate() {
             if should_stop() {
                 break;
             }
             let started = std::time::Instant::now();
-            let prepared = if let Some(rx) = ahead.take() {
+            let prepared = if let Some((rx, _)) = ahead.take() {
                 rx.recv()
                     .map_err(|_| IndexerError::Other("prepare thread died".into()))?
             } else {
@@ -487,16 +489,30 @@ impl Indexer {
             let seconds = started.elapsed().as_secs_f64() / job.files.len().max(1) as f64;
             committed(index, job, &results, seconds);
         }
-        if let Some(rx) = ahead {
+        if let Some((rx, stamped)) = ahead {
+            // Prepared for nothing: the run stopped first (a sync, stop, backfill off). Its
+            // extraction finished, so this was no crash: the attempt is taken back. Kept, it
+            // made the next helper's attempt the second, and an ordinary file "Couldn't be read
+            // safely" (45 code files on 2026-11-26, every one a plain source file, after helpers
+            // restarted all day).
             if let Ok(prepared) = rx.recv() {
                 let _ = std::fs::remove_dir_all(prepared.folder);
+                for id in stamped {
+                    let _ = self.store.undo_attempt(id);
+                    self.in_flight.remove(&id);
+                }
             }
         }
         Ok(())
     }
 
-    fn prepare_ahead(&mut self, job: &Job) -> Result<mpsc::Receiver<Prepared>, IndexerError> {
+    fn prepare_ahead(
+        &mut self,
+        job: &Job,
+    ) -> Result<(mpsc::Receiver<Prepared>, Vec<i64>), IndexerError> {
+        let before = self.in_flight.clone();
         let skip_slots = self.stamp_attempts(job)?;
+        let stamped: Vec<i64> = self.in_flight.difference(&before).copied().collect();
         let (tx, rx) = mpsc::channel();
         let job = job.clone();
         let options = self.options.clone();
@@ -505,7 +521,7 @@ impl Indexer {
         thread::spawn(move || {
             let _ = tx.send(prepare(&job, &options, &folder, &skip_slots));
         });
-        Ok(rx)
+        Ok((rx, stamped))
     }
 
     fn prepare_job(&mut self, job: &Job) -> Result<Prepared, IndexerError> {
