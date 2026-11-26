@@ -1408,3 +1408,196 @@ fn socket_activation_does_not_leak_to_launched_apps() {
         "LISTEN_* leaked to the app: {launched:?}"
     );
 }
+
+/// Helpers of this daemon's index alive right now (pids), from /proc.
+fn helpers_of(index: &Path) -> Vec<u32> {
+    let mark = index.to_string_lossy().into_owned();
+    fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
+                let c = String::from_utf8_lossy(&c).replace('\0', " ");
+                c.contains("index-service") && c.contains(&mark)
+            })
+        })
+        .collect()
+}
+
+/// A helper that ends while a sync is owed is replaced by one helper that troweld keeps track of.
+/// It says "exit" and then (its reader thread) "exited": "exit" started the replacement and
+/// "exited" forgot it (and tried a second start: "not starting the helper: one is starting", 378
+/// times in a day on the live machine). The forgotten helper ran on, and the next sync started
+/// another beside it: two helpers on one index.
+#[test]
+fn a_helper_that_ends_with_a_sync_owed_is_replaced_by_exactly_one() {
+    let root = temp();
+    let files = root.join("files");
+    let more = root.join("more");
+    fs::create_dir_all(&files).unwrap();
+    fs::create_dir_all(&more).unwrap();
+    fs::write(files.join("a.txt"), "the harbour meeting notes\n").unwrap();
+    fs::write(more.join("b.txt"), "a zebra crossing near the station\n").unwrap();
+    write_cfg(&root, true, std::slice::from_ref(&files));
+    let index = root.join("index");
+    // A long linger keeps the first helper running until the change of folders stops it.
+    let d = start_with(root, &[], &[("TROWEL_LINGER", "30")]);
+    let mut stream = connect(&d);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    send(
+        &mut stream,
+        &json!({"id":1,"op":"hello","protocol":2,"client":"test","pid":1}),
+    );
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    assert_eq!(recv(&mut reader)["ok"], true);
+    let mut id = 10;
+    assert!(
+        finds(&mut stream, &mut reader, "harbour", 20, &mut id),
+        "first pass"
+    );
+    // A change of folders stops the running helper and owes a sync: the helper that replaces it
+    // must be the only one.
+    let roots = [files.to_string_lossy(), more.to_string_lossy()];
+    send(
+        &mut stream,
+        &json!({"id":2,"op":"config_set","patch":{"roots": roots}}),
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut most = 0;
+    let mut watch = |secs: u64| {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < deadline {
+            let alive = helpers_of(&index);
+            most = most.max(alive.len());
+            seen.extend(alive);
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    watch(6);
+    assert!(
+        finds(&mut stream, &mut reader, "zebra", 20, &mut id),
+        "the new folder is indexed"
+    );
+    // The replacement lingers (30 s) and troweld knows it: a new file reaches it at once.
+    fs::write(files.join("c.txt"), "a lighthouse keeper's log\n").unwrap();
+    send(&mut stream, &json!({"id":3,"op":"sync","code":false}));
+    let found = finds(&mut stream, &mut reader, "lighthouse", 10, &mut id);
+    watch(1);
+    assert!(found, "a sync after the replacement started was lost");
+    assert_eq!(most, 1, "two helpers ran at once: {seen:?}");
+    // The stopped one (if still seen) and its single replacement.
+    assert!(seen.len() <= 2, "helpers started: {seen:?}");
+}
+
+/// What the panel's badge reads (`status.code`) during a code pass: shown only once the pass has
+/// had files to embed for 2 s, its `done` never going back when a file saved mid-pass joins it,
+/// and not at all for a single saved file the lingering helper embeds at once.
+#[test]
+fn code_progress_is_cumulative_and_only_shown_for_real_work() {
+    let root = temp();
+    let code = root.join("code");
+    fs::create_dir_all(code.join("src")).unwrap();
+    for i in 0..50 {
+        fs::write(
+            code.join(format!("src/m{i:02}.rs")),
+            format!("pub fn handler_{i}(x: u32) -> u32 {{ x + {i} }}\n"),
+        )
+        .unwrap();
+    }
+    let cfg = trowel_proto::Config {
+        roots: vec![],
+        code_roots: vec![code.to_string_lossy().into_owned()],
+        onboarded: true,
+        index_dir: root.join("index").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    troweld::config_file::save(&root.join("config.toml"), &cfg).unwrap();
+    let started = Instant::now();
+    let d = start_with(
+        root,
+        &[],
+        &[("TROWEL_FAKE_DELAY_MS", "80"), ("TROWEL_LINGER", "30")],
+    );
+    let mut stream = connect(&d);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    send(
+        &mut stream,
+        &json!({"id":1,"op":"hello","protocol":2,"client":"test","pid":1}),
+    );
+    send(
+        &mut stream,
+        &json!({"id":2,"op":"subscribe","topics":["status"]}),
+    );
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut shown: Vec<(Duration, u64, u64)> = Vec::new();
+    let mut added = false;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    // The pass: 50 files, 5 more saved once it is under way.
+    while Instant::now() < deadline {
+        let v = recv(&mut reader);
+        if v["event"] != "status" {
+            continue;
+        }
+        let (done, total) = (
+            v["code"]["done"].as_u64().unwrap(),
+            v["code"]["total"].as_u64().unwrap(),
+        );
+        if total > 0 {
+            shown.push((started.elapsed(), done, total));
+            if done >= 10 && !added {
+                for i in 0..5 {
+                    fs::write(
+                        code.join(format!("src/new{i}.rs")),
+                        format!("pub fn fresh_{i}() {{}}\n"),
+                    )
+                    .unwrap();
+                }
+                send(&mut stream, &json!({"id":3,"op":"sync","code":true}));
+                added = true;
+            }
+        } else if added && v["phase"] == "idle" {
+            break;
+        }
+    }
+    assert!(added, "the pass never showed: {shown:?}");
+    assert!(
+        shown[0].0 >= CODE_BADGE_AFTER_TEST,
+        "shown {:?} after start",
+        shown[0].0
+    );
+    for pair in shown.windows(2) {
+        assert!(pair[1].1 >= pair[0].1, "done went back: {pair:?}");
+        assert!(pair[1].2 >= pair[0].2, "total went back: {pair:?}");
+    }
+    assert!(
+        shown.iter().any(|s| s.2 == 55),
+        "the saved files joined the pass: {shown:?}"
+    );
+    // The helper lingers; one saved file is embedded within the 2 s: no badge.
+    fs::write(
+        code.join("src/m00.rs"),
+        "pub fn handler_0(x: u32) -> u32 { x + 100 }\n",
+    )
+    .unwrap();
+    send(&mut stream, &json!({"id":4,"op":"sync","code":true}));
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        let Ok(v) = (|| -> Result<Value, ()> {
+            let mut line = String::new();
+            reader.read_line(&mut line).map_err(|_| ())?;
+            serde_json::from_str(line.trim()).map_err(|_| ())
+        })() else {
+            break;
+        };
+        if v["event"] == "status" {
+            assert_eq!(v["code"]["total"], 0, "a single saved file showed: {v}");
+        }
+    }
+}
+
+const CODE_BADGE_AFTER_TEST: Duration = Duration::from_secs(2);

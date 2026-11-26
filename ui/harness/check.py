@@ -123,6 +123,14 @@ steps = [
     {"do": "key", "key": 78, "mods": 67108864, "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
     {"do": "key", "key": 78, "mods": 100663296, "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
+    # The query field's indexing badge (2026-11-26): what `status` says, as troweld sends it (a code pass shows only
+    # once it has had work for 2 s, with cumulative numbers; between passes, and once a pass is done, nothing).
+    {"do": "esc", "wait": 300}, {"do": "open", "wait": 400},
+    {"do": "call", "fn": "harnessStatus", "args": [{"phase": "indexing", "main": {"done": 0, "total": 0}, "code": {"done": 30, "total": 120}}], "wait": 100}, {"do": "log", "what": "badge-code"},
+    {"do": "call", "fn": "harnessStatus", "args": [{"phase": "indexing", "main": {"done": 2, "total": 8}, "code": {"done": 30, "total": 120}}], "wait": 100}, {"do": "log", "what": "badge-main-first"},
+    {"do": "call", "fn": "harnessStatus", "args": [{"phase": "syncing", "main": {"done": 0, "total": 0}, "code": {"done": 0, "total": 0}}], "wait": 100}, {"do": "log", "what": "badge-sync-only"},
+    {"do": "call", "fn": "harnessStatus", "args": [{"phase": "indexing", "main": {"done": 0, "total": 0}, "code": {"done": 120, "total": 120}}], "wait": 100}, {"do": "log", "what": "badge-code-done"},
+    {"do": "call", "fn": "harnessStatus", "args": [{"phase": "idle", "main": {"done": 0, "total": 0}, "code": {"done": 30, "total": 120}}], "wait": 100}, {"do": "log", "what": "badge-idle"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout
 # 11.4: ↵ typed in the same burst as the text, with the daemon's apps answer 60 ms late (twice: the type step asks twice), still
@@ -505,6 +513,9 @@ checks = [
     ("ext-ui-4: Ctrl+→ opens the tile's detail beside a 3-column grid, in reading focus; Esc closes it", lambda s: s["q-g-detail"]["grid"]["detail"] is True and s["q-g-detail"]["grid"]["cols"] == 3 and s["q-g-detail"]["reading"] is True and s["q-g-detail"]["previewTitle"] == "Screenshot 3" and s["q-g-detail-closed"]["grid"]["detail"] is False and s["q-g-detail-closed"]["grid"]["cols"] == 4 and s["q-g-detail-closed"]["reading"] is False),
     ("ext-ui-4: Esc returns to the search with its query and the hit selected", lambda s: s["q-back"]["view"] == "search" and s["q-back"]["query"] == "shots" and s["q-back"]["selection"] == "x:demo:g1" and s["q-back"]["stack"] == 0),
     ("ext-ui-4: ⌫ on the empty field does the same", lambda s: s["q-grid-again"]["layout"] == "grid" and s["q-back-bs"]["view"] == "search" and s["q-back-bs"]["query"] == "shots" and s["q-back-bs"]["selection"] == "x:demo:g1"),
+    ("badge: a code pass reads \"Indexing code 25%\" from troweld's cumulative numbers", lambda s: s["badge-code"]["badge"] == "Indexing code 25%"),
+    ("badge: the main index's pass comes first", lambda s: s["badge-main-first"]["badge"] == "Indexing 25%"),
+    ("badge: a sync that found nothing, a finished pass and idle show nothing (no 0 % flash)", lambda s: (s["badge-sync-only"]["badge"], s["badge-code-done"]["badge"], s["badge-idle"]["badge"]) == ("", "", "")),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),
 ]
 failed = 0

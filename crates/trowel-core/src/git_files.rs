@@ -64,6 +64,12 @@ unsafe extern "C" {
 pub struct GitRepos {
     files: HashMap<String, Option<HashSet<String>>>,
     repo_of: HashMap<String, Option<String>>,
+    /// Repos at or below a chosen folder: the walk is inside them, so a folder they ignore is not
+    /// walked (`ignores_folder`). A repo above the chosen folder (a dotfiles repo in `~` that
+    /// ignores `*`) only filters files, as upstream does.
+    inner: HashSet<String>,
+    /// Per repo, every folder (relative, no trailing slash) that holds something git keeps.
+    kept_folders: HashMap<String, HashSet<String>>,
 }
 
 impl GitRepos {
@@ -75,6 +81,9 @@ impl GitRepos {
                 self.files
                     .entry(key.clone())
                     .or_insert_with(|| list(&folder));
+                if folder == path {
+                    self.inner.insert(key.clone());
+                }
                 self.repo_of
                     .insert(path.to_string_lossy().into_owned(), Some(key));
                 return;
@@ -95,8 +104,48 @@ impl GitRepos {
         if git.is_dir() {
             let key = path.to_string_lossy().into_owned();
             self.files.entry(key.clone()).or_insert_with(|| list(path));
+            self.inner.insert(key.clone());
             self.repo_of.insert(key.clone(), Some(key));
         }
+    }
+
+    /// Whether the repo the walk is in ignores this folder, so nothing in it is code search's to
+    /// read. Ask before `enter`ing the folder. A nested repo (its own `.git` folder) counts as
+    /// kept when the enclosing repo lists it (`git ls-files --others` names an untracked repo
+    /// `dir/`, a tracked one `dir`) and ignored when its `.gitignore` leaves it out: a vendored
+    /// checkout such as a build script's llama.cpp clone. Any other folder counts as ignored when
+    /// git keeps nothing in it, which drops only files `ignores` would drop one by one. Only repos
+    /// at or below a chosen folder decide (`inner`), and a repo git couldn't list decides nothing.
+    /// A Linux deviation: upstream checks a nested repo against its own rules only
+    /// (`upstream/Sources/DigUpKit/Crawler.swift` `GitRepos.enter`; PORT-MAP §Linux deltas).
+    pub fn ignores_folder(&mut self, path: &Path) -> bool {
+        let Some(parent) = path.parent().map(|p| p.to_string_lossy().into_owned()) else {
+            return false;
+        };
+        let Some(repo) = self.repo_of_folder(&parent) else {
+            return false;
+        };
+        if !self.inner.contains(&repo) {
+            return false;
+        }
+        let Some(Some(kept)) = self.files.get(&repo) else {
+            return false;
+        };
+        let Ok(rel) = path.strip_prefix(&repo) else {
+            return false;
+        };
+        let rel = rel.to_string_lossy().into_owned();
+        if rel.is_empty() {
+            return false;
+        }
+        if path.join(".git").is_dir() {
+            return !(kept.contains(&format!("{rel}/")) || kept.contains(&rel));
+        }
+        let folders = self
+            .kept_folders
+            .entry(repo)
+            .or_insert_with(|| folders_of(kept));
+        !folders.contains(&rel)
     }
 
     fn repo_of_folder(&mut self, folder: &str) -> Option<String> {
@@ -134,4 +183,25 @@ impl GitRepos {
             .unwrap_or_default();
         !kept.contains(&rel)
     }
+}
+
+/// Every folder that holds a kept path, relative to the repo. A nested repo listed as `dir/` is
+/// a folder itself.
+fn folders_of(kept: &HashSet<String>) -> HashSet<String> {
+    let mut folders = HashSet::new();
+    for path in kept {
+        let path = path.trim_end_matches('/');
+        let mut end = if kept.contains(&format!("{path}/")) {
+            Some(path.len())
+        } else {
+            path.rfind('/')
+        };
+        while let Some(at) = end {
+            if !folders.insert(path[..at].to_string()) {
+                break;
+            }
+            end = path[..at].rfind('/');
+        }
+    }
+    folders
 }

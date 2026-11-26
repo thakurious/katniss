@@ -452,13 +452,15 @@ impl Indexer {
         committed: &mut dyn FnMut(usize, &Job, &[(String, Option<String>)], f64),
         skip: &dyn Fn(&Job) -> bool,
     ) -> Result<(), IndexerError> {
-        let mut ahead: Option<mpsc::Receiver<Prepared>> = None;
+        // The next job, prepared while this one is embedded, and the files it journalled an
+        // attempt for (F5c).
+        let mut ahead: Option<(mpsc::Receiver<Prepared>, Vec<i64>)> = None;
         for (index, job) in jobs.iter().enumerate() {
             if should_stop() {
                 break;
             }
             let started = std::time::Instant::now();
-            let prepared = if let Some(rx) = ahead.take() {
+            let prepared = if let Some((rx, _)) = ahead.take() {
                 rx.recv()
                     .map_err(|_| IndexerError::Other("prepare thread died".into()))?
             } else {
@@ -487,16 +489,30 @@ impl Indexer {
             let seconds = started.elapsed().as_secs_f64() / job.files.len().max(1) as f64;
             committed(index, job, &results, seconds);
         }
-        if let Some(rx) = ahead {
+        if let Some((rx, stamped)) = ahead {
+            // Prepared for nothing: the run stopped first (a sync, stop, backfill off). Its
+            // extraction finished, so this was no crash: the attempt is taken back. Kept, it
+            // made the next helper's attempt the second, and an ordinary file "Couldn't be read
+            // safely" (45 code files on 2026-11-26, every one a plain source file, after helpers
+            // restarted all day).
             if let Ok(prepared) = rx.recv() {
                 let _ = std::fs::remove_dir_all(prepared.folder);
+                for id in stamped {
+                    let _ = self.store.undo_attempt(id);
+                    self.in_flight.remove(&id);
+                }
             }
         }
         Ok(())
     }
 
-    fn prepare_ahead(&mut self, job: &Job) -> Result<mpsc::Receiver<Prepared>, IndexerError> {
+    fn prepare_ahead(
+        &mut self,
+        job: &Job,
+    ) -> Result<(mpsc::Receiver<Prepared>, Vec<i64>), IndexerError> {
+        let before = self.in_flight.clone();
         let skip_slots = self.stamp_attempts(job)?;
+        let stamped: Vec<i64> = self.in_flight.difference(&before).copied().collect();
         let (tx, rx) = mpsc::channel();
         let job = job.clone();
         let options = self.options.clone();
@@ -505,7 +521,7 @@ impl Indexer {
         thread::spawn(move || {
             let _ = tx.send(prepare(&job, &options, &folder, &skip_slots));
         });
-        Ok(rx)
+        Ok((rx, stamped))
     }
 
     fn prepare_job(&mut self, job: &Job) -> Result<Prepared, IndexerError> {
@@ -1483,5 +1499,77 @@ mod fingerprint_tests {
         assert!(indexer.store.meta("fingerprint").unwrap().is_none());
         indexer.finish();
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod ignored_folder_tests {
+    use super::*;
+    use crate::embedder::{Embedder, FakeEmbedder};
+    use crate::index_store::IndexStore;
+
+    fn git_init(dir: &Path) {
+        let ok = std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap(), "init", "-q"])
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok);
+    }
+
+    /// Files indexed from a vendored nested repo before its parent's `.gitignore` counted leave
+    /// on the next sync, like any file the crawl no longer walks; a second sync changes nothing.
+    #[test]
+    fn a_nested_repo_the_parent_ignores_leaves_the_index() {
+        let dir = std::env::temp_dir().join(format!(
+            "trowel-ignored-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let code = dir.join("code");
+        let app = code.join("app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::create_dir_all(app.join("cpp/llama/src")).unwrap();
+        std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+        for i in 0..3 {
+            std::fs::write(
+                app.join(format!("cpp/llama/src/part{i}.c")),
+                format!("int part{i}(void) {{ return {i}; }}\n"),
+            )
+            .unwrap();
+        }
+        git_init(&app);
+        git_init(&app.join("cpp/llama/src"));
+        let store = IndexStore::open_named(dir.join("index"), IndexStore::CODE_FILE).unwrap();
+        let options = IndexOptions {
+            code: true,
+            ..IndexOptions::default()
+        };
+        let indexer = Indexer::new(
+            store,
+            options,
+            Box::new(|| Ok(Box::new(FakeEmbedder::new()) as Box<dyn Embedder>)),
+        )
+        .unwrap();
+        let roots = [code.clone()];
+        let first = indexer.sync(&roots).unwrap();
+        assert_eq!(first.added, 4);
+        std::fs::write(app.join(".gitignore"), "/cpp/llama/src/\n").unwrap();
+        let second = indexer.sync(&roots).unwrap();
+        assert_eq!((second.removed, second.added, second.unchanged), (3, 0, 1));
+        let left: Vec<String> = indexer
+            .store
+            .files_under(&[code.to_string_lossy().into_owned()])
+            .unwrap()
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        assert_eq!(left, [app.join("src/main.rs").to_string_lossy()]);
+        let third = indexer.sync(&roots).unwrap();
+        assert_eq!((third.removed, third.added, third.unchanged), (0, 0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

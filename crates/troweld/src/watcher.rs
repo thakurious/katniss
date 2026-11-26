@@ -11,9 +11,12 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use trowel_core::Rules;
 
 pub const DEBOUNCE: Duration = Duration::from_millis(750);
-/// Code watcher: wait until quiet this long, or at most 10 minutes while it keeps changing.
-pub const CODE_QUIET: Duration = Duration::from_secs(2);
+/// Code watcher: wait until quiet (`Quiet`, asked at each change), or at most 10 minutes while it
+/// keeps changing (`upstream/Sources/DigUpApp/Engine.swift` `codeLongestWait`).
 pub const CODE_LONGEST_WAIT: Duration = Duration::from_secs(600);
+
+/// How long a watcher waits for quiet, asked again at each change.
+pub type Quiet = Arc<dyn Fn() -> Duration + Send + Sync>;
 
 /// Whether the crawl goes into this folder once it reached the folder's parent. Hidden folders
 /// below a root are never walked. The watcher puts an inotify watch only where this holds, and a
@@ -35,7 +38,7 @@ impl FolderWatch {
         debounce: Duration,
         on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
     ) -> notify::Result<Self> {
-        start_inner(roots, debounce, None, Arc::new(|_| true), on_change)
+        start_inner(roots, fixed(debounce), None, Arc::new(|_| true), on_change)
     }
 
     /// Only the folders `walks` lets the crawl into.
@@ -45,7 +48,7 @@ impl FolderWatch {
         walks: Walks,
         on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
     ) -> notify::Result<Self> {
-        start_inner(roots, debounce, None, walks, on_change)
+        start_inner(roots, fixed(debounce), None, walks, on_change)
     }
 
     pub fn overflowed(&self) -> bool {
@@ -65,7 +68,7 @@ impl FolderWatch {
 
     pub fn start_code(
         roots: Vec<PathBuf>,
-        quiet: Duration,
+        quiet: Quiet,
         longest: Duration,
         walks: Walks,
         on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
@@ -74,9 +77,13 @@ impl FolderWatch {
     }
 }
 
+fn fixed(quiet: Duration) -> Quiet {
+    Arc::new(move || quiet)
+}
+
 fn start_inner(
     roots: Vec<PathBuf>,
-    debounce: Duration,
+    debounce: Quiet,
     longest: Option<Duration>,
     walks: Walks,
     on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
@@ -195,7 +202,7 @@ fn adds_a_folder(kind: &EventKind) -> bool {
 
 fn debounce_loop(
     rx: mpsc::Receiver<Result<Event, notify::Error>>,
-    debounce: Duration,
+    debounce: Quiet,
     longest: Option<Duration>,
     overflow: Arc<Mutex<bool>>,
     watcher: &Mutex<RecommendedWatcher>,
@@ -249,7 +256,7 @@ fn debounce_loop(
                         if burst.is_none() {
                             burst = Some(now);
                         }
-                        let quiet = now + debounce;
+                        let quiet = now + debounce();
                         deadline = Some(match longest {
                             Some(max) => quiet.min(burst.unwrap() + max),
                             None => quiet,
@@ -394,6 +401,48 @@ mod tests {
         fs::write(dir.join("src/deep/lib.rs"), "fn a() {}").unwrap();
         let second = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(second.iter().any(|p| p.ends_with("lib.rs")), "{second:?}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The code watcher asks how long to wait at each change: short while a helper runs, the
+    /// settle time while none does (`engine::start_watch`).
+    #[test]
+    fn code_quiet_is_asked_at_each_change() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = temp("quiet");
+        let warm = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&warm);
+        let quiet: Quiet = Arc::new(move || {
+            if flag.load(Ordering::SeqCst) {
+                Duration::from_millis(80)
+            } else {
+                Duration::from_millis(1500)
+            }
+        });
+        let (tx, rx) = channel();
+        let _watch = FolderWatch::start_code(
+            vec![dir.clone()],
+            quiet,
+            Duration::from_secs(600),
+            Arc::new(|_| true),
+            move |paths| {
+                let _ = tx.send(paths);
+            },
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(40));
+        fs::write(dir.join("a.rs"), "fn a() {}").unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(700)).is_err(),
+            "cold: waits for the settle time"
+        );
+        assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
+        warm.store(true, Ordering::SeqCst);
+        fs::write(dir.join("b.rs"), "fn b() {}").unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(700)).is_ok(),
+            "warm: the short quiet"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

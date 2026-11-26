@@ -269,7 +269,8 @@ Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_qu
  "phase":"idle|syncing|indexing|finishing_long_files|waiting_for_model|paused|error",
  "paused_reason": null,            // "user" | "battery" | "thermal" | "power_saver"
  "main": {"done":120,"total":900,"current":"~/Pictures/x.png"},
- "code": {"done":0,"total":0},
+ "code": {"done":0,"total":0},   // the running code pass, cumulative (a file saved mid-pass adds to `total`;
+                                 // `done` never goes back); 0/0 between passes and for the first 2 s of one
  "missing_roots": [], "unreadable_roots": [],
  "counts": {"screenshots":120,"images":800,"documents":44,"video":3,"audio":9,"code":0},
  "worker": "down|starting|ready", "vectors_loaded": true,
@@ -298,7 +299,9 @@ onboarded = false
 code_roots = []
 code_excluded = []
 code_editor = ""          # "" = auto/xdg-open
-code_quiet_seconds = 2
+code_quiet_seconds = 2    # "Re-read code after": the code watcher's quiet while a helper runs; with none it
+                          # waits for 60 s of quiet (upstream's codeQuietSeconds) and 5 min after the last
+                          # helper ended. At most 10 min from the first change either way
 index_speed = "gentle"    # D28: "gentle" | "balanced" | "full"; absent = gentle. Paces the GPU,
                           # caps CPU and keeps indexing on efficiency cores; a change restarts the helper
 [ui]

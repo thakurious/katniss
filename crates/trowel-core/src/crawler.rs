@@ -80,6 +80,15 @@ impl Crawler {
                     {
                         walker.skip_current_dir();
                         *report.skipped_folders.entry(reason).or_default() += 1;
+                    } else if options.code && repos.ignores_folder(path) {
+                        // Git ignores it (build output, a vendored nested repo): pruned, and
+                        // what was indexed from it leaves on this sync (Linux deviation,
+                        // PORT-MAP §Linux deltas).
+                        walker.skip_current_dir();
+                        *report
+                            .skipped_folders
+                            .entry("ignored by git".into())
+                            .or_default() += 1;
                     } else if options.code {
                         repos.enter(path);
                     } else if Rules::is_project_root(path) {
@@ -332,6 +341,134 @@ mod tests {
         let main = Crawler::crawl(std::slice::from_ref(&folder), &IndexOptions::default());
         assert!(main.candidates.is_empty());
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "trowel-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git_init(dir: &Path) {
+        let status = std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap(), "init", "-q"])
+            .status()
+            .expect("git");
+        assert!(status.success());
+    }
+
+    fn code_names(root: &Path) -> (Vec<String>, CrawlReport) {
+        let code = IndexOptions {
+            code: true,
+            ..IndexOptions::default()
+        };
+        let report = Crawler::crawl(&[root.to_path_buf()], &code);
+        let mut names: Vec<String> = report
+            .candidates
+            .iter()
+            .map(|c| {
+                Path::new(&c.path)
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        (names, report)
+    }
+
+    /// A build script's checkout (`cpp/llama/src/`, its own `.git` folder) that the project's
+    /// `.gitignore` leaves out is not walked; a nested repo the project doesn't ignore still is,
+    /// and so is every top-level repo directly under the code folder. Git-ignored build or vendor
+    /// folders at any depth are pruned too, with any repo inside them.
+    #[test]
+    fn code_crawl_skips_what_the_enclosing_repo_ignores() {
+        let root = unique_dir("nested");
+        let app = root.join("app");
+        for (path, body) in [
+            ("app/src/main.rs", "fn main() {}\n"),
+            ("app/cpp/llama/src/llama.cpp", "int llama() { return 0; }\n"),
+            (
+                "app/cpp/llama/src/ggml/ggml.c",
+                "int ggml(void) { return 0; }\n",
+            ),
+            ("app/cpp/build-x/gen.c", "int gen(void) { return 0; }\n"),
+            ("app/web/pkg/gen-out/deep/api.ts", "export const a = 1;\n"),
+            ("app/web/pkg/gen-out/sdk/lib.ts", "export const b = 2;\n"),
+            ("app/web/pkg/index.ts", "export const c = 3;\n"),
+            ("app/tools/helper/run.py", "print(1)\n"),
+            ("other/lib.py", "x = 1\n"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+        fs::write(
+            app.join(".gitignore"),
+            "/cpp/llama/src/\n/cpp/build-x/\ngen-out/\n",
+        )
+        .unwrap();
+        git_init(&app);
+        git_init(&app.join("cpp/llama/src"));
+        git_init(&app.join("web/pkg/gen-out/sdk"));
+        git_init(&app.join("tools/helper"));
+        git_init(&root.join("other"));
+        let (names, report) = code_names(&root);
+        assert_eq!(
+            names,
+            [
+                "app/src/main.rs",
+                "app/tools/helper/run.py",
+                "app/web/pkg/index.ts",
+                "other/lib.py"
+            ]
+        );
+        // `app/cpp` keeps nothing git keeps (both its folders are ignored): pruned whole, with
+        // `web/pkg/gen-out`.
+        assert_eq!(
+            report.skipped_folders.get("ignored by git").copied(),
+            Some(2),
+            "{:?}",
+            report.skipped_folders
+        );
+        // The project chosen as the code folder itself: the same.
+        let (names, _) = code_names(&app);
+        assert_eq!(
+            names,
+            ["src/main.rs", "tools/helper/run.py", "web/pkg/index.ts"]
+        );
+        // The checkout chosen on its own is its own repo, read whole.
+        let (names, _) = code_names(&app.join("cpp/llama/src"));
+        assert_eq!(names, ["ggml/ggml.c", "llama.cpp"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A repo above the chosen folder (`~` as a dotfiles repo ignoring `*`) filters files as
+    /// before, but never hides the projects inside it: only repos at or below the chosen folder
+    /// prune.
+    #[test]
+    fn a_repo_above_the_code_folder_prunes_nothing() {
+        let home = unique_dir("dotfiles");
+        fs::write(home.join(".gitignore"), "*\n").unwrap();
+        git_init(&home);
+        let projects = home.join("Projects");
+        let project = projects.join("tool");
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(project.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        git_init(&project);
+        let (names, report) = code_names(&projects);
+        assert_eq!(names, ["tool/src/lib.rs"]);
+        assert_eq!(report.skipped_folders.get("ignored by git"), None);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

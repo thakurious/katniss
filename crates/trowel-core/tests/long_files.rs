@@ -703,6 +703,64 @@ fn poison_file_is_skipped_on_the_second_attempt() {
     assert_eq!(detail.as_deref(), Some("Couldn't be read safely"));
 }
 
+/// A run that stops (a sync asked for, stop, backfill off) has already prepared the next file:
+/// that was no crash, so its attempt is taken back. Before, each stopped run left one, and the
+/// next helper's attempt was the second: a plain file became "Couldn't be read safely".
+#[test]
+fn a_stopped_run_does_not_count_an_attempt_for_the_file_it_prepared_ahead() {
+    let h = Harness::new();
+    for (name, words) in [
+        ("a.txt", "the library summer village lantern\n"),
+        ("b.txt", "the harbour kitchen mountain station\n"),
+        ("c.txt", "the river garden morning letter window\n"),
+    ] {
+        std::fs::write(h.files.join(name), words).unwrap();
+    }
+    for _helper in 0..3 {
+        let embedder = FakeEmbedder::new();
+        let mut indexer = h.indexer(h.store(), embedder.clone(), IndexOptions::default());
+        indexer.sync(std::slice::from_ref(&h.files)).unwrap();
+        // Stop after the first commit, every time (a new helper each round).
+        let committed = Cell::new(0);
+        indexer
+            .run(None, None, &|| committed.get() >= 1, |_| {
+                committed.set(committed.get() + 1)
+            })
+            .unwrap();
+        indexer.finish();
+    }
+    let store = h.store();
+    let mut rows = Vec::new();
+    store
+        .db
+        .query(
+            "SELECT state, detail FROM files ORDER BY path",
+            &[],
+            |row| {
+                rows.push((row.text(0).unwrap_or_default(), row.text(1)));
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("done".to_string(), None),
+            ("done".to_string(), None),
+            ("done".to_string(), None)
+        ]
+    );
+    let mut attempts = -1;
+    store
+        .db
+        .query("SELECT COUNT(*) FROM linux_attempts", &[], |row| {
+            attempts = row.int(0);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(attempts, 0);
+}
+
 #[test]
 fn vanished_root_is_not_deleted() {
     let h = Harness::new();

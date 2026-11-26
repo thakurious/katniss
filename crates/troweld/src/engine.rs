@@ -42,13 +42,55 @@ use crate::power;
 use crate::present;
 use crate::previews;
 use crate::state::{self, StateDb};
-use crate::watcher::{FolderWatch, CODE_LONGEST_WAIT, CODE_QUIET, DEBOUNCE};
+use crate::watcher::{FolderWatch, CODE_LONGEST_WAIT, DEBOUNCE};
 
 const QUEUE_CAP: usize = 256;
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v2: `apps` since L2, `clipboard` since L3; `calc` (D22) has been served since L2c.
 /// How long after a wake from suspend the catch-up sync of the folders waits.
 const WAKE_SYNC_DELAY: Duration = Duration::from_secs(30);
+/// Code changes with no helper running wait until the code folders have been quiet this long
+/// (bounded by `CODE_LONGEST_WAIT`) before a helper starts for them: upstream's
+/// `codeQuietSeconds` default (`upstream/Sources/DigUpApp/AppSettings.swift`). With a helper
+/// running, `config.code_quiet_seconds` (Settings → "Re-read code after") applies.
+/// `TROWEL_CODE_SETTLE` (seconds) overrides it for tests and the churn bench.
+const CODE_SETTLE: Duration = Duration::from_secs(60);
+
+/// With no helper running, code changes don't start one sooner than this after the last helper
+/// ended: an isolated save every minute or two (a coding agent between test runs) shares one
+/// helper and one model load per few minutes instead of one each (`CODE_LONGEST_WAIT` still
+/// bounds the wait from the first change). `TROWEL_CODE_CATCH_UP` overrides it.
+const CODE_CATCH_UP: Duration = Duration::from_secs(300);
+
+fn env_secs(name: &str, default: Duration) -> Duration {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .map(Duration::from_secs_f64)
+        .unwrap_or(default)
+}
+
+fn code_settle() -> Duration {
+    env_secs("TROWEL_CODE_SETTLE", CODE_SETTLE)
+}
+
+fn code_catch_up() -> Duration {
+    env_secs("TROWEL_CODE_CATCH_UP", CODE_CATCH_UP)
+}
+
+/// A code pass shows in `status.code` (the panel's "Indexing code N%") once it has had files to
+/// embed this long: a saved file embedded at once never flashes the badge.
+const CODE_BADGE_AFTER: Duration = Duration::from_secs(2);
+
+/// The helper's running code pass (`code_pass` / `file` `pass_done`/`pass_total` events).
+#[derive(Clone)]
+struct CodePass {
+    since: Instant,
+    done: u64,
+    total: u64,
+    current: Option<String>,
+}
 const CAPABILITIES: &[&str] = &[
     "code",
     "audio",
@@ -89,7 +131,14 @@ struct Engine {
     paused: AtomicBool,
     sync_wanted: AtomicBool,
     helper: Mutex<Option<Arc<Helper>>>,
+    /// Which spawn `helper` is (0: none). Events carry the id of the helper that sent them: the
+    /// one that ended says "exit" and then, from its reader thread, "exited", and an id tells an
+    /// old helper's "exited" from the current one's.
+    helper_id: AtomicU64,
     helper_starting: AtomicBool,
+    code_pass: Mutex<Option<CodePass>>,
+    /// When the last helper ended (`CODE_CATCH_UP`).
+    helper_ended: Mutex<Option<Instant>>,
     subscribers: Mutex<Vec<Arc<Outbox>>>,
     query_cache: QueryCache,
     preview_cache: Mutex<PreviewCache>,
@@ -364,7 +413,10 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         paused: AtomicBool::new(false),
         sync_wanted: AtomicBool::new(false),
         helper: Mutex::new(None),
+        helper_id: AtomicU64::new(0),
         helper_starting: AtomicBool::new(false),
+        code_pass: Mutex::new(None),
+        helper_ended: Mutex::new(None),
         subscribers: Mutex::new(Vec::new()),
         query_cache: QueryCache::default(),
         preview_cache: Mutex::new(PreviewCache::default()),
@@ -2619,6 +2671,14 @@ impl Engine {
         self.start_helper();
     }
 
+    fn helper_running(&self) -> bool {
+        self.helper
+            .lock()
+            .ok()
+            .and_then(|h| h.clone())
+            .is_some_and(|h| h.running())
+    }
+
     fn start_helper(self: &Arc<Self>) {
         if self.paused.load(Ordering::SeqCst) || !self.onboarded() {
             eprintln!(
@@ -2662,8 +2722,12 @@ impl Engine {
             backfill,
             linger: helper::linger_seconds(),
         };
+        static SPAWNS: AtomicU64 = AtomicU64::new(0);
+        let id = SPAWNS.fetch_add(1, Ordering::SeqCst) + 1;
+        // Set before the spawn: the helper's first events can come before `spawn` returns.
+        self.helper_id.store(id, Ordering::SeqCst);
         let eng = Arc::clone(self);
-        match Helper::spawn(opts, &cfg, move |event| eng.on_helper_event(event)) {
+        match Helper::spawn(opts, &cfg, move |event| eng.on_helper_event(id, event)) {
             Ok(h) => {
                 if !backfill {
                     h.send("backfill off");
@@ -2675,6 +2739,7 @@ impl Engine {
                 }
             }
             Err(err) => {
+                self.helper_id.store(0, Ordering::SeqCst);
                 eprintln!("troweld helper: {err}");
                 self.status.lock().expect("status").last_error =
                     Some(format!("Can't start indexing: {err}"));
@@ -2685,10 +2750,20 @@ impl Engine {
         self.broadcast_status();
     }
 
-    fn on_helper_event(self: &Arc<Self>, event: Value) {
+    fn on_helper_event(self: &Arc<Self>, id: u64, event: Value) {
         let Some(kind) = event.get("event").and_then(Value::as_str) else {
             return;
         };
+        if self.helper_id.load(Ordering::SeqCst) != id {
+            // A helper that is no longer the current one. Before ids, its "exited" (which
+            // always follows its "exit") forgot the helper started on that "exit": the new one
+            // ran on unseen, and the next request started a second one beside it (two helpers
+            // on one index, each stamping the other's files' attempts).
+            if kind == "exited" {
+                eprintln!("troweld: an earlier helper ended");
+            }
+            return;
+        }
         let code = event.get("code").and_then(Value::as_bool).unwrap_or(false);
         match kind {
             "sync" => {
@@ -2698,15 +2773,15 @@ impl Engine {
                     // main to 0/N, and nothing about the main index ever corrected it (the
                     // badge and bar sat at 0% while code was indexed).
                     // `upstream/Sources/DigUpApp/Engine.swift` handleCode "sync".
+                    // A code sync no longer touches `status.code` either: it set it to 0/new on
+                    // every save, mid-pass (the badge fell to 0 % and came back); the pass's own
+                    // numbers come with `code_pass` and `file`.
                     let mut status = self.status.lock().expect("status");
                     status.phase = "indexing".into();
-                    let pass = if code {
-                        &mut status.code
-                    } else {
-                        &mut status.main
-                    };
-                    pass.total = new;
-                    pass.done = 0;
+                    if !code {
+                        status.main.total = new;
+                        status.main.done = 0;
+                    }
                 } else {
                     self.status.lock().expect("status").phase = "syncing".into();
                 }
@@ -2719,12 +2794,20 @@ impl Engine {
                     // The helper reads code only once the main index has nothing waiting:
                     // the main pass is over.
                     status.main = Default::default();
-                    status.code.done = event.get("done").and_then(Value::as_u64).unwrap_or(0);
-                    status.code.total = event.get("total").and_then(Value::as_u64).unwrap_or(0);
-                    status.code.current = event
-                        .get("path")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
+                    drop(status);
+                    let field = |pass: &str, run: &str| {
+                        event
+                            .get(pass)
+                            .or_else(|| event.get(run))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0)
+                    };
+                    self.code_pass_update(
+                        field("pass_done", "done"),
+                        field("pass_total", "total"),
+                        event.get("path").and_then(Value::as_str),
+                    );
+                    status = self.status.lock().expect("status");
                 } else {
                     status.main.done = event.get("done").and_then(Value::as_u64).unwrap_or(0);
                     status.main.total = event.get("total").and_then(Value::as_u64).unwrap_or(0);
@@ -2736,12 +2819,21 @@ impl Engine {
                 drop(status);
                 reload_searcher(self, false);
             }
+            "code_pass" => {
+                self.status.lock().expect("status").phase = "indexing".into();
+                self.code_pass_update(
+                    event.get("done").and_then(Value::as_u64).unwrap_or(0),
+                    event.get("total").and_then(Value::as_u64).unwrap_or(0),
+                    None,
+                );
+            }
             "rest" => {
                 self.status.lock().expect("status").phase = "finishing_long_files".into();
                 reload_searcher(self, false);
             }
             "idle" => {
                 self.sync_wanted.store(false, Ordering::SeqCst);
+                *self.code_pass.lock().expect("code_pass") = None;
                 {
                     let mut status = self.status.lock().expect("status");
                     status.phase = "idle".into();
@@ -2772,7 +2864,23 @@ impl Engine {
                 let to = event.get("to").and_then(Value::as_str).unwrap_or("?");
                 eprintln!("troweld indexer: model or settings changed, reindexing (was: {from}; now: {to})");
             }
-            "exit" | "exited" => {
+            "exit" => {
+                // Its last word; the process ends next and "exited" (below) follows from the
+                // reader thread. A restart waits for that, as upstream `helperExited` does: a
+                // helper started now overlapped the one still closing.
+                let mut status = self.status.lock().expect("status");
+                if status.phase == "indexing"
+                    || status.phase == "syncing"
+                    || status.phase == "finishing_long_files"
+                {
+                    status.phase = "idle".into();
+                }
+            }
+            "exited" => {
+                self.helper_id.store(0, Ordering::SeqCst);
+                *self.helper_ended.lock().expect("helper_ended") = Some(Instant::now());
+                *self.code_pass.lock().expect("code_pass") = None;
+                self.status.lock().expect("status").code = Default::default();
                 *self.helper.lock().expect("helper") = None;
                 // Must drop this before start_helper(); otherwise the next
                 // spawn is skipped forever after the first helper exits.
@@ -2794,6 +2902,60 @@ impl Engine {
             _ => {}
         }
         self.broadcast_status();
+    }
+
+    /// The code pass moved on: keep its numbers, and show them in `status.code` once it has had
+    /// work for [`CODE_BADGE_AFTER`] (a status goes out then even if no event comes).
+    fn code_pass_update(self: &Arc<Self>, done: u64, total: u64, current: Option<&str>) {
+        let since = {
+            let mut slot = self.code_pass.lock().expect("code_pass");
+            let fresh = slot.is_none();
+            let pass = slot.get_or_insert_with(|| CodePass {
+                since: Instant::now(),
+                done: 0,
+                total: 0,
+                current: None,
+            });
+            pass.done = pass.done.max(done);
+            pass.total = total.max(pass.done);
+            if let Some(path) = current {
+                pass.current = Some(path.to_string());
+            }
+            fresh.then_some(pass.since)
+        };
+        self.show_code_pass();
+        if let Some(since) = since {
+            let eng = Arc::clone(self);
+            thread::spawn(move || {
+                thread::sleep(CODE_BADGE_AFTER);
+                let same = eng
+                    .code_pass
+                    .lock()
+                    .ok()
+                    .is_some_and(|p| p.as_ref().is_some_and(|p| p.since == since));
+                if same {
+                    eng.show_code_pass();
+                    eng.broadcast_status();
+                }
+            });
+        }
+    }
+
+    /// `status.code` from the running code pass: its cumulative numbers while it has files left
+    /// and has had them for [`CODE_BADGE_AFTER`], else nothing.
+    fn show_code_pass(&self) {
+        let pass = self.code_pass.lock().expect("code_pass").clone();
+        let shown = match pass {
+            Some(p) if p.done < p.total && p.since.elapsed() >= CODE_BADGE_AFTER => {
+                trowel_proto::status::Progress {
+                    done: p.done,
+                    total: p.total,
+                    current: p.current,
+                }
+            }
+            _ => Default::default(),
+        };
+        self.status.lock().expect("status").code = shown;
     }
 
     /// `status.counts`: searchable files per kind in both indexes (PROTOCOL §5).
@@ -2961,17 +3123,40 @@ fn start_watch(engine: &Arc<Engine>) {
     } else {
         let eng = Arc::clone(engine);
         let walks = crawl_walks(&cfg.code_excluded, true);
-        match FolderWatch::start_code(
-            local_code,
-            CODE_QUIET,
-            CODE_LONGEST_WAIT,
-            walks,
-            move |_| {
-                if !eng.paused.load(Ordering::SeqCst) && !eng.sleeping.load(Ordering::SeqCst) {
-                    eng.request_code_sync();
-                }
-            },
-        ) {
+        let quiet_eng = Arc::clone(engine);
+        let settle = code_settle();
+        let catch_up = code_catch_up();
+        // Asked at each change. A running helper (its worker likely warm) takes the change after
+        // the user's quiet; with none, a helper starts once the code has settled, and not sooner
+        // than `CODE_CATCH_UP` after the last helper ended: a save every minute or two (a coding
+        // agent at work) no longer starts a helper and loads the model for each one (275 helper
+        // starts in a day on the live machine, 2026-11-26). The watcher's longest wait (10 min
+        // from the first change) still applies.
+        let quiet: crate::watcher::Quiet = Arc::new(move || {
+            let user = quiet_eng
+                .config
+                .lock()
+                .map(|c| c.code_quiet_seconds)
+                .unwrap_or(2)
+                .clamp(1, 600);
+            let user = Duration::from_secs(user);
+            if quiet_eng.helper_running() {
+                return user;
+            }
+            let since_helper = quiet_eng
+                .helper_ended
+                .lock()
+                .ok()
+                .and_then(|t| *t)
+                .map(|t| catch_up.saturating_sub(t.elapsed()))
+                .unwrap_or_default();
+            user.max(settle).max(since_helper)
+        });
+        match FolderWatch::start_code(local_code, quiet, CODE_LONGEST_WAIT, walks, move |_| {
+            if !eng.paused.load(Ordering::SeqCst) && !eng.sleeping.load(Ordering::SeqCst) {
+                eng.request_code_sync();
+            }
+        }) {
             Ok(watch) => *engine.code_watch.lock().expect("code_watch") = Some(watch),
             Err(err) => eprintln!("troweld code watcher: {err}"),
         }

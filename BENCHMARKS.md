@@ -56,7 +56,43 @@ irrelevant to us.
 | Process sampler (Phase 9 P5) | ≤ 15 ms CPU per 1 s tick at ~400 processes; zero cost when the view is closed | measured 2026-10-26 release, live daemon, 386 processes (all users), 60 steady ticks, thread CPU time: **median 8.6 ms, p95 16.1 ms, max 17.2** (warm-up: first pass 45 ms opening every file, second 10–19 ms). The p95 is **over** budget: slow ticks cluster when the machine is busy (indexing, a process at 95 % CPU) and the sampler thread runs on an efficiency core (3.7 GHz max). Before the optimizations: median 18.6, p95 37.9. Unsubscribed: no thread (`desk-procs` gone, checked). **Accepted 2026-11-18 (human, option a):** the 1 s tick stays; the p95 over 15 ms is accepted because the intent (no burden: ~1 % of one E-core, only while the view is open) holds |
 | `system_run` | command started ≤ 100 ms after ↵ | `system_commands` (16 states probed in parallel, 302 scripts, 24 themes) 66 ms; Keep Awake toggled and back, each waiting for the script and re-reading the state: 22 ms for both (2026-10-26 live) |
 | Timer accuracy (D32) | fires within 500 ms of its end; survives daemon restart and suspend | 10 s timer: fired < 50 ms after its end (live); a 2 min timer kept its `ends_at` across `systemctl --user restart troweld` and came back to the island. Suspend: by design (≤ 2 s ticker polls on the wall clock), **not yet tested across a real suspend** |
+| Code changes → helper starts (2026-11-26) | no model load per isolated save | churn bench (above): 6 → 2 helper starts and model loads, model resident 560 → 156 s over 870 s; badge 36 appearances (30 under 2 s) → 2 (none) |
 | `snippet_query`, 1,000 snippets | p95 < 5 ms | 2026-10-26 release mock, 320 queries (empty, keyword, words, no match) round trip over the socket: p50 1.69 ms, p95 2.57 ms, max 3.96 ms |
+
+## Code indexing churn (2026-11-26, branch `index-efficiency`)
+
+Live evidence: 275 helper starts and as many model loads (3-5 s on the GPU, ~1 GB) in 24 h, the code
+badge near 0 %, 2,909 files of a vendored llama.cpp checkout in the code index, 45 plain source files
+"failed: Couldn't be read safely", a 64 MB code WAL.
+
+`python3 -I scripts/index-churn/bench.py --bin-dir <release dir>`: troweld + helper on a temp code root
+(two repos, 80 files, plus a 300-file nested repo the parent's `.gitignore` excludes) with a fake worker
+(`scripts/index-churn/fake_worker.py`: same protocol, a 4 s "load"), real timings (linger 60 s, quiet
+2 s), `index_speed = "full"`. 870 s scenario: an agent edit every 5 s for 150 s with 40 files rewritten
+at 60 s (a branch switch); 30 s of build output in `target/` and a git-ignored `build-x/`; 6 single
+edits 90 s apart; 240 s quiet. Release builds, four runs in parallel, 2026-11-26:
+
+| | before (`main` fc0a497) | fixes only¹ | + 60 s settle² | final (+ 5 min catch-up) |
+|---|---|---|---|---|
+| helper spawns (most at once) | 6 (1) | 6 (1) | 3 (1) | **2** (1) |
+| model loads | 6 | 6 | 3 | **2** |
+| model resident | 560 s | 560 s | 276 s | **156 s** |
+| inputs embedded | 76 | 76 | 50 | **50** |
+| badge shown / of which < 2 s | 36 / 30 | 6 / 0 | 3 / 0 | **2 / 0** |
+| last change → no helper, no worker | 66 s | 66 s | 62 s | 156 s |
+| code index at the end | 380 done (300 vendored) | 80 done | 80 done | 80 done |
+
+¹ ignored folders, attempt fix, one helper at a time, cumulative passes and the 2 s badge rule, with
+`TROWEL_CODE_SETTLE=0 TROWEL_CODE_CATCH_UP=0` (the old 2 s quiet). ² `TROWEL_CODE_CATCH_UP=0`.
+The price of the final policy is freshness while code keeps changing: the last isolated save was
+embedded ~95 s after it (156 s to idle minus the 60 s linger) instead of ~5 s (bounded by 10 min from the first unsynced change, upstream's
+`codeLongestWait`); while a helper runs, saves still go in after `code_quiet_seconds`. Not measured
+here: GPU time per load on the real worker (the live log shows 2.7-5.6 s per load).
+
+Live index, computed from a read-only copy of `code.sqlite` with the new crawler (2026-11-26 15:23):
+14,820 rows → 11,911; the 2,909 removed are all under `~/Projects/trowel/cpp/llama/src/` (541 done,
+5,587 segments; 2,368 pending), leaving 1 file pending. Code crawl of both roots: 337-369 ms warm
+(was ~0.4 s), 19 folders pruned as ignored by git.
 
 ## What will be *slower* than an Apple Silicon Mac
 

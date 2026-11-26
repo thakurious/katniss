@@ -818,6 +818,60 @@ impl IndexStore {
         })
     }
 
+    /// Folds the write-ahead log into the database and truncates it to zero bytes
+    /// (`PRAGMA wal_checkpoint(TRUNCATE)`). After a sync or pass that rewrote many rows the WAL
+    /// stays as large as its largest burst (64 MB beside the 412 MB code index on 2026-11-26):
+    /// SQLite's automatic checkpoints are PASSIVE and reuse the file without shrinking it. Waits
+    /// for readers up to the busy timeout and gives up quietly. Returns `(busy, wal frames,
+    /// frames checkpointed)`; `busy` 1 means readers kept part of the log.
+    pub fn checkpoint_wal(&self) -> Result<(i64, i64, i64), DbError> {
+        let mut out = (0, 0, 0);
+        self.db
+            .query("PRAGMA wal_checkpoint(TRUNCATE)", &[], |row| {
+                out = (row.int(0), row.int(1), row.int(2));
+                Ok(())
+            })?;
+        Ok(out)
+    }
+
+    /// Takes back the last `begin_attempt` of a file that was prepared but never committed (the
+    /// run stopped first): `n` goes down by one, and the row's `attempt:` detail with it.
+    pub fn undo_attempt(&self, id: i64) -> Result<(), DbError> {
+        self.db.transaction(|| {
+            let mut n = 0i64;
+            self.db.query(
+                "SELECT n FROM linux_attempts WHERE file_id = ?",
+                &[SqlValue::Int(id)],
+                |row| {
+                    n = row.int(0);
+                    Ok(())
+                },
+            )?;
+            if n <= 1 {
+                self.db.run(
+                    "DELETE FROM linux_attempts WHERE file_id = ?",
+                    &[SqlValue::Int(id)],
+                )?;
+                self.db.run(
+                    "UPDATE files SET detail = NULL WHERE id = ? AND detail LIKE 'attempt:%'",
+                    &[SqlValue::Int(id)],
+                )
+            } else {
+                self.db.run(
+                    "UPDATE linux_attempts SET n = ? WHERE file_id = ?",
+                    &[SqlValue::Int(n - 1), SqlValue::Int(id)],
+                )?;
+                self.db.run(
+                    "UPDATE files SET detail = ? WHERE id = ? AND detail LIKE 'attempt:%'",
+                    &[
+                        SqlValue::Text(format!("attempt:{}", n - 1)),
+                        SqlValue::Int(id),
+                    ],
+                )
+            }
+        })
+    }
+
     pub fn clear_attempts(&self, id: i64) -> Result<(), DbError> {
         self.db.run(
             "DELETE FROM linux_attempts WHERE file_id = ?",
@@ -921,6 +975,30 @@ mod tests {
             inode,
             device: 1,
         }
+    }
+
+    /// After many rows changed, a checkpoint leaves a zero-byte WAL and the rows in the file.
+    #[test]
+    fn checkpoint_truncates_the_wal() {
+        let dir = temp();
+        let store = IndexStore::open(&dir).unwrap();
+        let ids: Vec<i64> = (0..400)
+            .map(|i| store.insert(&file(&format!("/a/{i}.png"), i)).unwrap())
+            .collect();
+        for id in &ids[..300] {
+            store.delete(*id).unwrap();
+        }
+        let wal = store.file.with_extension("sqlite-wal");
+        assert!(wal.metadata().unwrap().len() > 0);
+        let (busy, frames, done) = store.checkpoint_wal().unwrap();
+        assert_eq!(busy, 0);
+        assert_eq!(frames, done);
+        assert_eq!(wal.metadata().unwrap().len(), 0);
+        assert_eq!(store.files_under(&["/a".into()]).unwrap().len(), 100);
+        drop(store);
+        let again = IndexStore::open(&dir).unwrap();
+        assert_eq!(again.files_under(&["/a".into()]).unwrap().len(), 100);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

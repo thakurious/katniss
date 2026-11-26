@@ -227,7 +227,7 @@ Prompts (`Prompts`): query `task: search result | query: X`; document `title: T 
   roots, paused, reason), pause/resume, choose folders, check for updates.
 - **Onboarding/Settings**: folder picker with per-folder estimates (`digup estimate`), skips, code
   search opt-in, hotkey recorder, editor picker, battery switch, model download, storage/privacy.
-- **Behaviors**: FSEvents watcher (debounced 0.75 s; code watcher 2 s quiet, ≤10 min max), power
+- **Behaviors**: FSEvents watcher (debounced 0.75 s; code watcher 60 s quiet by default (`codeQuietSeconds`), ≤10 min max), power
   policy (battery/thermal/Low-Power gating of the *backfill* only — new files always index),
   code-editor integration, Quick Look, Sparkle updates, login item.
 
@@ -267,7 +267,16 @@ indexer on a laptop.
   happen only while the helper is stopped.
 - **`trowel index-service`** — Rust. Port of `IndexService.swift` + `Indexer` + extractors. Runs as a
   short-lived process (spawned on change), exits after `linger`. Talks the **same stdin/stdout JSON
-  event protocol** so it can also run headless/testing.
+  event protocol** so it can also run headless/testing. Linux additions to that protocol: a
+  `code_pass` event and `pass_done`/`pass_total` on code `file` events (the code pass's cumulative
+  progress, which a sync mid-pass adds to instead of restarting), and an idle WAL checkpoint after
+  ≥ 500 changed rows (2026-11-26).
+- **Code changes → helper** (2026-11-26): the code watcher waits for `code_quiet_seconds` of quiet
+  while a helper runs (its worker likely warm); when none does, for the code to settle 60 s
+  (upstream's `codeQuietSeconds`) and 5 min after the last helper ended, at most 10 min from the
+  first change; troweld tracks its helper by a spawn
+  id and restarts it only on `exited`, so one helper runs at a time. `status.code` shows a code pass
+  only once it has had files to embed for 2 s, with the pass's cumulative numbers.
 - **`trowel worker`** — C++ (~500 LOC). Port of `LlamaEmbedder.swift` + `ImageSizing.swift` +
   `WorkerService.swift` against llama.cpp (Vulkan) + `mtmd`. **Exactly the upstream JSON-lines
   protocol**, so the Rust engine treats it as one `Embedder` backend and can be swapped.
