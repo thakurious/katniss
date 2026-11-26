@@ -145,7 +145,7 @@ pub fn usage_rows(list: &Value, today: &str) -> Vec<Value> {
     if let Some(u) = list["usage"]["utilization"].as_object() {
         let v = u["value"].as_f64().unwrap_or(0.0);
         rows.push(json!({"id": "su|util", "title": "Claude subscription",
-            "subtitle": "the busier of the 5-hour and the 7-day window, as of the last call", "icon": "settings",
+            "subtitle": "at the last call", "icon": "settings",
             "group": "Now", "accessories": [{"text": format!("{:.0} %", v * 100.0),
                 "tone": if v >= 0.9 { "warn" } else if v >= 0.6 { "accent" } else { "ok" }}]}));
     }
@@ -178,7 +178,7 @@ pub fn usage_rows_ui4(list: &Value, today: &str) -> Vec<Value> {
         rows.insert(
             0,
             json!({"id": "su|util", "title": "Claude subscription",
-            "subtitle": "no reading yet: Almanac reads it with its next call", "icon": "settings",
+            "subtitle": "read with the next call", "icon": "settings",
             "group": "Now", "accessories": []}),
         );
     }
@@ -203,13 +203,13 @@ pub fn usage_metrics(list: &Value, today: &str) -> Value {
         Some(v) => tiles.push(
             json!({"label": "Claude subscription", "value": format!("{:.0} %", v * 100.0),
             "tone": if v >= 0.9 { "danger" } else if v >= 0.6 { "warning" } else { "success" },
-            "hint": "the busier of the 5-hour and 7-day windows"}),
+            "hint": "the busier window"}),
         ),
         None => tiles.push(json!({"label": "Claude subscription", "value": "–",
             "hint": "no reading yet"})),
     }
     let calls = on(today, "calls");
-    let mut c = json!({"label": "Calls today", "value": calls.to_string(), "hint": "every agent, the Test button too"});
+    let mut c = json!({"label": "Calls today", "value": calls.to_string(), "hint": "all agents"});
     if let Ok(t) = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d") {
         let line: Vec<i64> = (0..7)
             .rev()
@@ -224,14 +224,16 @@ pub fn usage_metrics(list: &Value, today: &str) -> Value {
             .collect();
         if line.iter().any(|n| *n > 0) {
             c["sparkline"] = json!(line);
-            c["hint"] = json!("the line is the last 7 days");
+            c["hint"] = json!("last 7 days");
         }
     }
     tiles.push(c);
     let failed = on(today, "failed");
-    tiles.push(json!({"label": "Failures today", "value": failed.to_string(),
+    tiles.push(
+        json!({"label": "Failures today", "value": failed.to_string(),
         "tone": if failed > 0 { "danger" } else { "success" },
-        "hint": if failed > 0 { "their jobs try again by themselves" } else { "every call answered" }}));
+        "hint": if failed > 0 { "their jobs retry" } else { "every call answered" }}),
+    );
     crate::trowel_blocks::metrics(tiles)
 }
 
@@ -240,7 +242,7 @@ pub fn usage_summary_preview(list: &Value, today: &str) -> Value {
     use crate::trowel_blocks as b;
     let blocks = vec![
         usage_metrics(list, today),
-        b::paragraph("Bulk work (summaries, grouping) waits above the first threshold and everything moves to the backup agent above the second; both are under Agents. Each day's calls by agent are the rows below."),
+        b::paragraph("The subscription is the busier of Claude's 5-hour and 7-day windows, read at Almanac's last call. Bulk work (summaries, grouping) waits above the first threshold and everything moves to the backup agent above the second; both are under Agents. Each day's calls by agent are the rows below, the Test button's too."),
     ];
     json!({"type": "markdown", "title": "Usage", "markdown": b::plain(&blocks), "blocks": blocks})
 }

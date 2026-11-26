@@ -2519,7 +2519,19 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
             [noon],
         )
         .unwrap();
+        // That day's Daybook note in the vault.
+        c.execute(
+            "INSERT INTO vault_files(almanac_id, path, written_at) VALUES('day:2026-11-20','Daybook/2026-11-20.md',1)",
+            [],
+        )
+        .unwrap();
     }
+    std::fs::create_dir_all(root.0.join("vault/Daybook")).unwrap();
+    std::fs::write(
+        root.0.join("vault/Daybook/2026-11-20.md"),
+        "---\nkind: daybook\n---\n\n# 2026-11-20\n\n_Updated 18:30_\n\n## Summary\n- Shipped the retry flow. Then the PR. (`abc123`)\n\n## Standup\nShipped the retry flow\n",
+    )
+    .unwrap();
     let trowel = MockTrowel::start(&root.0.join("trowel"));
     trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3", "ext-ui-4"]);
     let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
@@ -2575,15 +2587,21 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
         v["search_accessory"]["value"] == "2026-11-20"
     });
     assert_eq!(st["search_accessory"]["kind"], "date");
+    // No scope tab is selected while a day is picked, and the empty text names the day.
+    assert!(st.get("scope").is_some_and(Value::is_null), "{st}");
+    assert_eq!(st["empty"]["title"], "Nothing logged on Fri 20 Nov", "{st}");
     shows("that day's entries", "Fri 20 Nov · 0 entries");
     pick(Value::Null);
-    last_for(
+    let st = last_for(
         &trowel,
         "ext_view_state",
         80,
         "the accessory cleared",
         |v| v["search_accessory"].is_object() && v["search_accessory"]["value"].is_null(),
     );
+    // Back on the tab that was selected, with its own empty text.
+    assert_eq!(st["scope"], "today", "{st}");
+    assert!(st.get("empty").is_some_and(Value::is_null), "{st}");
     shows("today again", "0 entries");
     pick(json!("2026-11-20"));
     let picked_again = |v: &Value| v["search_accessory"]["value"] == "2026-11-20";
@@ -2607,6 +2625,38 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
             .collect();
         (states.len() == 4 && states[3]["search_accessory"]["value"].is_null()).then_some(())
     });
+    let wl_states = || -> Vec<Value> {
+        trowel
+            .received()
+            .into_iter()
+            .filter(|v| {
+                v["op"] == "ext_view_state"
+                    && v["view_session"] == 80
+                    && v["search_accessory"].is_object()
+            })
+            .collect()
+    };
+    assert_eq!(wl_states()[3]["scope"], "week");
+    // Picked again, typing (no tab selected: no filter) keeps the day; choosing the tab that was selected leaves it.
+    pick(json!("2026-11-20"));
+    wait_for("the third pick", 10, || {
+        (wl_states().len() == 5).then_some(())
+    });
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 80, "text": "retry", "filter": ""}),
+    );
+    shows("the picked day, filtered", "Fri 20 Nov · 0 entries");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(wl_states().len(), 5, "typing didn't leave the day");
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 80, "text": "retry", "filter": "week"}),
+    );
+    wait_for("the same tab to drop the day", 10, || {
+        let s = wl_states();
+        (s.len() == 6 && s[5]["scope"] == "week" && s[5]["search_accessory"]["value"].is_null())
+            .then_some(())
+    });
+    shows("the week again", "0 entries");
     // Something that isn't a day is refused, and nothing changes.
     pick(json!("next tuesday"));
     toast_with(&trowel, "Can't show that day");
@@ -2744,6 +2794,47 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
         json!({"time": "12:05", "title": "Retry mandates", "meta": "Commit · ledger", "icon": "git-commit-horizontal"})
     );
     assert!(day.to_string().contains("Shipped the retry flow"), "{day}");
+    // Its note's ISO heading is gone (the title says the day) and "Updated" is a property.
+    assert!(!day.to_string().contains("2026-11-20"), "{day}");
+    let props = &day["preview"]["blocks"][1];
+    assert_eq!(props["type"], "properties", "{day}");
+    assert!(
+        props.to_string().contains("\"Updated\"") && props.to_string().contains("18:30"),
+        "{props}"
+    );
+
+    // 5b. The Daybooks scope: a row per day titled with it, the first sentence of its summary below, under its week.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 62, "view_id": "memory", "params": {}}),
+    );
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 62, "text": "", "filter": "day"}),
+    );
+    let days = last_for(&trowel, "ext_view_rows", 62, "the Daybooks", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r["id"] == "m|day|2026-11-20"))
+    });
+    let row = days["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "m|day|2026-11-20")
+        .unwrap()
+        .clone();
+    assert_ne!(row["title"], "Daybook", "{row}");
+    assert!(
+        row["title"].as_str().unwrap().contains("20 Nov")
+            || row["title"] == "Today"
+            || row["title"] == "Yesterday",
+        "{row}"
+    );
+    assert_eq!(row["subtitle"], "Shipped the retry flow.", "{row}");
+    assert!(
+        ["This week", "Last week", "Earlier"].contains(&row["group"].as_str().unwrap()),
+        "{row}"
+    );
+    assert_eq!(row["actions"][0]["push"]["view_id"], "item", "{row}");
     trowel.push_event(
         json!({"event": "ext_preview_request", "request_id": 611, "row_id": "m|day|2026-11-20",
                              "view_session": 60}),

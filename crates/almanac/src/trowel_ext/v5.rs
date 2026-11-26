@@ -672,7 +672,12 @@ impl Ext {
         }
         let items = v["items"].as_array().cloned().unwrap_or_default();
         for it in &items {
-            // A Daybook is titled "Daybook" under the header of its day.
+            // The Daybooks scope: a row per day titled with it, under its week. Elsewhere a Daybook is titled
+            // "Daybook" under the header of its day, its summary's first sentence below.
+            if kind == "day" {
+                rows.push(daybook_row(it, &today, self.v5));
+                continue;
+            }
             rows.push(if self.v5 {
                 entity_row_v5("m", it, &today, true)
             } else {

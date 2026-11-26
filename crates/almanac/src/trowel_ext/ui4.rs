@@ -20,6 +20,47 @@ pub fn worklog_accessory(day: Option<&str>) -> Value {
            "placeholder": "Pick a day…"})
 }
 
+/// What the Work log says while a picked day has nothing logged (`ext_view_state.empty`): the day in words, and the
+/// same help as Today's.
+pub fn worklog_empty(day: &str, today: &str) -> Value {
+    let title = match day_title(day, today).as_str() {
+        "Today" => "Nothing logged today".to_string(),
+        "Yesterday" => "Nothing logged yesterday".to_string(),
+        d => format!("Nothing logged on {d}"),
+    };
+    let help = CHIP_EMPTY
+        .iter()
+        .find(|(v, c, ..)| *v == "worklog" && *c == "today")
+        .map_or("", |e| e.3);
+    json!({"title": title, "subtitle": help})
+}
+
+/// The view state of the Work log with a picked day (`Some`): no scope tab selected, the day's own empty text, the
+/// accessory showing it; or back on the scope tab `chip` (`None`): its declared empty text, the accessory cleared.
+pub fn worklog_day_state(day: Option<&str>, chip: &str, today: &str) -> Value {
+    match day {
+        Some(d) => json!({"search_accessory": worklog_accessory(Some(d)), "scope": null,
+                          "empty": worklog_empty(d, today)}),
+        None => json!({"search_accessory": worklog_accessory(None), "scope": chip, "empty": null}),
+    }
+}
+
+/// Whether a Work log query leaves a picked day for the scope tabs. With a day picked Trowel selects no tab, so a
+/// `filter` is the person choosing one: another tab, or the one that was selected before (same text: not a
+/// keystroke; an older Trowel keeps sending that tab's id with each keystroke). No `filter` keeps the day.
+pub fn leaves_picked_day(
+    picked: bool,
+    chip: &str,
+    text: &str,
+    filter: Option<&str>,
+    new_text: &str,
+) -> bool {
+    match filter.filter(|f| !f.is_empty()) {
+        Some(f) => picked && (f != chip || text == new_text),
+        None => false,
+    }
+}
+
 /// A picked day as `YYYY-MM-DD`, or why it isn't one. `null` (the picker was cleared) is `Ok(None)`.
 pub fn picked_day(value: &Value) -> Result<Option<String>, String> {
     match value {
@@ -32,7 +73,8 @@ pub fn picked_day(value: &Value) -> Result<Option<String>, String> {
     }
 }
 
-fn tool_label(tool: &str) -> &str {
+/// A coding agent's name as people say it.
+pub fn tool_label(tool: &str) -> &str {
     match tool {
         "claude" => "Claude Code",
         "codex" => "Codex",
@@ -263,22 +305,24 @@ impl Ext {
             }
         };
         let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let is_worklog = {
+        let chip = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.get_mut(&session)
                 .filter(|v| v.view == "worklog")
                 .map(|v| {
                     v.day = day.clone();
                     v.gen = gen;
+                    v.chip.clone()
                 })
-                .is_some()
         };
-        if !is_worklog {
+        let Some(chip) = chip else {
             return;
-        }
+        };
+        // A picked day: no scope tab is selected and the empty text names the day; cleared: back on the tab that
+        // was selected, with its own empty text.
         self.view_state(
             session,
-            json!({"search_accessory": worklog_accessory(day.as_deref())}),
+            worklog_day_state(day.as_deref(), &chip, &self.today_key()),
         );
         self.push_view(session, gen, false);
     }
@@ -401,6 +445,82 @@ mod tests {
             json!({"kind": "date", "id": "day", "label": "Pick a day", "value": "2026-11-17", "placeholder": "Pick a day…"})
         );
         assert_eq!(worklog_accessory(None)["value"], Value::Null);
+    }
+
+    #[test]
+    fn a_picked_day_selects_no_scope_and_names_the_day_in_the_empty_text() {
+        let today = "2026-11-26";
+        assert_eq!(
+            worklog_day_state(Some("2026-11-24"), "today", today),
+            json!({"search_accessory": {"kind": "date", "id": "day", "label": "Pick a day", "value": "2026-11-24",
+                                        "placeholder": "Pick a day…"},
+                   "scope": null,
+                   "empty": {"title": "Nothing logged on Tue 24 Nov",
+                             "subtitle": "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)."}})
+        );
+        assert_eq!(
+            worklog_empty("2026-11-25", today)["title"],
+            "Nothing logged yesterday"
+        );
+        assert_eq!(
+            worklog_empty("2026-11-26", today)["title"],
+            "Nothing logged today"
+        );
+        assert_eq!(
+            worklog_empty("2026-11-02", today)["title"],
+            "Nothing logged on Mon 2 Nov"
+        );
+        assert_eq!(
+            worklog_empty("2025-11-02", today)["title"],
+            "Nothing logged on Sun 2 Nov 2025"
+        );
+        // Back on a scope tab: that tab, the declared empty text, the accessory cleared.
+        assert_eq!(
+            worklog_day_state(None, "week", today),
+            json!({"search_accessory": {"kind": "date", "id": "day", "label": "Pick a day", "value": null,
+                                        "placeholder": "Pick a day…"},
+                   "scope": "week", "empty": null})
+        );
+    }
+
+    #[test]
+    fn a_scope_tab_chosen_leaves_the_picked_day_and_typing_does_not() {
+        // (picked, chip, text, filter, new text)
+        let cases = [
+            ((true, "today", "", Some("week"), ""), true, "another tab"),
+            (
+                (true, "today", "", Some("today"), ""),
+                true,
+                "the same tab again (no tab was selected)",
+            ),
+            (
+                (true, "today", "", Some(""), "inv"),
+                false,
+                "typing with no tab selected",
+            ),
+            (
+                (true, "today", "", None, "inv"),
+                false,
+                "typing, no filter at all",
+            ),
+            (
+                (true, "today", "", Some("today"), "inv"),
+                false,
+                "typing on an older Trowel that resends the tab",
+            ),
+            (
+                (false, "today", "", Some("week"), ""),
+                false,
+                "no day picked",
+            ),
+        ];
+        for ((picked, chip, text, filter, new_text), want, what) in cases {
+            assert_eq!(
+                leaves_picked_day(picked, chip, text, filter, new_text),
+                want,
+                "{what}"
+            );
+        }
     }
 
     #[test]
