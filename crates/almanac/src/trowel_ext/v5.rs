@@ -57,17 +57,52 @@ fn seconds(ms: u64) -> String {
     format!("{:.1} s", ms as f64 / 1000.0)
 }
 
+/// The stream an answered turn is drawn as with `ext-ui-4`: the one it was answered on, else one named after the
+/// question (an earlier answer reopened), so drawing it again keeps what the panel has.
+fn shown_stream(q: &str, st: &AskState) -> String {
+    if st.stream.is_empty() {
+        format!("ask-done-{}", short(q))
+    } else {
+        st.stream.clone()
+    }
+}
+
 /// The conversation of an answer view: every finished turn as a `turn` and its answer's blocks (prose, sources), and
 /// the turn being answered as a stream (`text` preview with the earlier turns in `blocks_before`). Returns the
-/// preview and the status line.
-fn answer_view(turns: &[(String, AskState)], today: &str) -> (Value, String) {
+/// preview, the status line and, with `ext-ui-4` (`ui4`), the stream parts that finish the last answer when it has
+/// follow-up suggestions: suggestions are a stream part, so that answer stays a (finished) stream with its sources
+/// and chips instead of becoming blocks.
+fn answer_view(
+    turns: &[(String, AskState)],
+    today: &str,
+    ui4: bool,
+) -> (Value, String, Option<Value>) {
     let mut blocks = Vec::new();
     let last = turns.len().saturating_sub(1);
+    let asked: Vec<String> = turns.iter().map(|(q, _)| q.clone()).collect();
     for (i, (q, st)) in turns.iter().enumerate() {
         if i == last && st.running {
             let preview = json!({"type": "text", "stream_id": st.stream, "initial": st.partial,
                                  "question": q, "blocks_before": blocks});
-            return (preview, "Answering…".to_string());
+            return (preview, "Answering…".to_string(), None);
+        }
+        if let (true, true, Some(a)) = (ui4, i == last, &st.answer) {
+            let suggestions = ui4::suggestions(&st.citations, &asked);
+            if !suggestions.is_empty() {
+                let stream = shown_stream(q, st);
+                let preview = json!({"type": "text", "stream_id": stream, "initial": a,
+                                     "question": q, "blocks_before": blocks});
+                let mut parts = json!({"stream_id": stream, "replace": a,
+                                       "sources": source_items(&st.citations, today),
+                                       "suggestions": suggestions, "done": true});
+                if let Some(ms) = st.elapsed_ms {
+                    parts["finish"] = json!({"elapsed_ms": ms});
+                    if let Some(m) = &st.model {
+                        parts["finish"]["model"] = json!(m);
+                    }
+                }
+                return (preview, answered_status(st), Some(parts));
+            }
         }
         blocks.push(b::turn(q));
         match (&st.answer, &st.error) {
@@ -81,27 +116,30 @@ fn answer_view(turns: &[(String, AskState)], today: &str) -> (Value, String) {
         }
     }
     let status = match turns.last().map(|(_, s)| s) {
-        Some(s) if s.answer.is_some() => {
-            let mut parts = Vec::new();
-            if let Some(ms) = s.elapsed_ms {
-                parts.push(format!("Answered in {}", seconds(ms)));
-            } else {
-                parts.push("Answered".to_string());
-            }
-            parts.push(match s.citations.len() {
-                1 => "1 source".to_string(),
-                n => format!("{n} sources"),
-            });
-            parts.extend(s.model.clone());
-            parts.join(" · ")
-        }
+        Some(s) if s.answer.is_some() => answered_status(s),
         Some(s) if s.error.is_some() => {
             format!("Couldn't answer: {}", s.error.clone().unwrap_or_default())
         }
         _ => String::new(),
     };
     let preview = json!({"type": "markdown", "markdown": b::plain(&blocks), "blocks": blocks});
-    (preview, status)
+    (preview, status, None)
+}
+
+/// "Answered in 4.2 s · 3 sources · model".
+fn answered_status(s: &AskState) -> String {
+    let mut parts = Vec::new();
+    if let Some(ms) = s.elapsed_ms {
+        parts.push(format!("Answered in {}", seconds(ms)));
+    } else {
+        parts.push("Answered".to_string());
+    }
+    parts.push(match s.citations.len() {
+        1 => "1 source".to_string(),
+        n => format!("{n} sources"),
+    });
+    parts.extend(s.model.clone());
+    parts.join(" · ")
 }
 
 impl Ext {
@@ -191,8 +229,14 @@ impl Ext {
                     self.stream_ask(&q, &stream, history);
                 }
             }
-            "meeting" => self.meeting_detail(session, gen, &params, &text),
-            "item" => self.item_detail(session, &params),
+            "meeting" => {
+                let _loading = self.loading(Some(session));
+                self.meeting_detail(session, gen, &params, &text)
+            }
+            "item" => {
+                let _loading = self.loading(Some(session));
+                self.item_detail(session, &params)
+            }
             _ => {}
         }
     }
@@ -321,8 +365,22 @@ impl Ext {
             .iter()
             .map(|q| (q.clone(), self.ask_state(q)))
             .collect();
-        let (preview, status) = answer_view(&states, &self.today_key());
+        let (preview, status, finish) = answer_view(&states, &self.today_key(), self.ui4);
         self.send_detail(session, preview, answer_actions(), &status, clear);
+        // The finished answer's parts (its sources, suggestions and finish) on the stream it is drawn as, once per view
+        // and stream: redrawn with the same stream, the panel keeps what it has.
+        if let Some(parts) = finish {
+            let stream = parts["stream_id"].as_str().unwrap_or("").to_string();
+            let fresh = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+                .is_some_and(|v| v.parts_sent.replace(stream.clone()) != Some(stream));
+            if fresh {
+                let _ = self.trowel.send("ext_text", parts);
+            }
+        }
     }
 
     /// Every answer view whose conversation has `q` draws it again (its answer arrived).
@@ -453,7 +511,19 @@ impl Ext {
                     self.push(Some(session), view, params);
                 }
             }
-            // Suggestions are never sent (Almanac has no way to make them without a model call).
+            // A follow-up chip (`ext-ui-4`): the same list the answer shows, made again from its sources.
+            a if a.starts_with("suggest:") => {
+                let i: usize = a["suggest:".len()..].parse().unwrap_or(usize::MAX);
+                let pick = turns
+                    .last()
+                    .map(|q| self.ask_state(q))
+                    .filter(|s| s.answer.is_some())
+                    .and_then(|s| ui4::suggestions(&s.citations, &turns).get(i).cloned());
+                match pick {
+                    Some(q) => self.answer_action(session, "follow-up", &q),
+                    None => self.toast("That suggestion is gone: type a follow-up instead"),
+                }
+            }
             _ => {}
         }
     }
@@ -574,7 +644,17 @@ impl Ext {
                 json!({"id": "copy-title", "label": "Copy the todo", "keys": "ctrl+shift+c"}),
             );
         }
-        self.send_detail(session, detail_of(&p), actions, "", false);
+        let mut detail = detail_of(&p);
+        // A Daybook opens with the timeline of its day, then its sections (`ext-ui-4`).
+        if let Some(t) = (self.ui4 && kind == "day")
+            .then(|| self.day_timeline(id))
+            .flatten()
+        {
+            if let Some(blocks) = detail["blocks"].as_array_mut() {
+                blocks.insert(0, t);
+            }
+        }
+        self.send_detail(session, detail, actions, "", false);
     }
 
     /// One page of Memory: newest first, `PAGE` at a time, a last row that shows the next page and a first row
@@ -592,7 +672,12 @@ impl Ext {
         }
         let items = v["items"].as_array().cloned().unwrap_or_default();
         for it in &items {
-            // A Daybook is titled "Daybook" under the header of its day.
+            // The Daybooks scope: a row per day titled with it, under its week. Elsewhere a Daybook is titled
+            // "Daybook" under the header of its day, its summary's first sentence below.
+            if kind == "day" {
+                rows.push(daybook_row(it, &today, self.v5));
+                continue;
+            }
             rows.push(if self.v5 {
                 entity_row_v5("m", it, &today, true)
             } else {
@@ -781,7 +866,9 @@ mod tests {
         let c = json!({"n": 1, "kind": "session", "id": "claude:s1", "title": "Mandate retry flow",
                        "project": "ledger", "day": "2026-11-24", "note": "Almanac/s.md"});
         let first = answered("You built it **on Monday** [1].", vec![c.clone()]);
-        let (p, status) = answer_view(&[("when?".into(), first.clone())], "2026-11-25");
+        let (p, status, parts) =
+            answer_view(&[("when?".into(), first.clone())], "2026-11-25", false);
+        assert!(parts.is_none(), "without ext-ui-4 no stream parts follow");
         assert_eq!(p["type"], "markdown");
         let blocks = p["blocks"].as_array().unwrap();
         assert_eq!(blocks[0], json!({"type": "turn", "question": "when?"}));
@@ -802,9 +889,10 @@ mod tests {
             partial: "So far".into(),
             ..AskState::default()
         };
-        let (p, status) = answer_view(
+        let (p, status, _) = answer_view(
             &[("when?".into(), first), ("and why?".into(), running)],
             "2026-11-25",
+            false,
         );
         assert_eq!(
             (
@@ -830,12 +918,86 @@ mod tests {
             error: Some("Claude is rate limited until 15:40".into()),
             ..AskState::default()
         };
-        let (p, status) = answer_view(&[("q".into(), failed)], "2026-11-25");
+        let (p, status, _) = answer_view(&[("q".into(), failed.clone())], "2026-11-25", true);
         assert_eq!(p["blocks"][1]["tone"], "danger");
         assert_eq!(
             status,
             "Couldn't answer: Claude is rate limited until 15:40"
         );
+    }
+
+    #[test]
+    fn with_ext_ui_4_an_answer_with_sources_stays_a_finished_stream_with_its_suggestions() {
+        let f = json!({"n": 1, "kind": "feature", "id": "f1", "title": "PayCo mandates", "project": "ledger",
+                       "day": "2026-11-24"});
+        let s = json!({"n": 2, "kind": "session", "id": "claude:s1", "title": "Mandate retry flow",
+                       "project": "ledger", "day": "2026-11-24", "note": "Almanac/s.md"});
+        let mut first = answered("Earlier [1].", vec![f.clone()]);
+        first.stream = "ask-a-1".into();
+        let mut second = answered("Mandates retry [1][2].", vec![f, s]);
+        second.stream = "ask-b-2".into();
+        let turns = [
+            ("what is it?".to_string(), first),
+            ("when did it ship?".to_string(), second.clone()),
+        ];
+        let (p, status, parts) = answer_view(&turns, "2026-11-25", true);
+        assert_eq!(
+            (
+                p["type"].clone(),
+                p["stream_id"].clone(),
+                p["question"].clone(),
+                p["initial"].clone()
+            ),
+            (
+                json!("text"),
+                json!("ask-b-2"),
+                json!("when did it ship?"),
+                json!("Mandates retry [1][2].")
+            ),
+            "the last answer is drawn on the stream it came on"
+        );
+        assert_eq!(
+            p["blocks_before"][0],
+            json!({"type": "turn", "question": "what is it?"})
+        );
+        assert_eq!(status, "Answered in 4.2 s · 2 sources · claude-sonnet");
+        let parts = parts.expect("its parts follow");
+        assert_eq!(parts["stream_id"], "ask-b-2");
+        assert_eq!(parts["replace"], "Mandates retry [1][2].");
+        assert_eq!(parts["sources"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            parts["suggestions"],
+            json!([
+                "What's the status of PayCo mandates?",
+                "What did I do on ledger this week?"
+            ])
+        );
+        assert_eq!(
+            parts["finish"],
+            json!({"elapsed_ms": 4200, "model": "claude-sonnet"})
+        );
+        assert_eq!(parts["done"], true);
+        // Drawn again: the same stream, so the panel keeps what it has.
+        assert_eq!(answer_view(&turns, "2026-11-25", true).2, Some(parts));
+        // Without ext-ui-4 the same conversation is blocks, as before.
+        let (p, _, parts) = answer_view(&turns, "2026-11-25", false);
+        assert_eq!(p["type"], "markdown");
+        assert!(parts.is_none());
+        // An answer without sources has nothing to suggest: blocks, saying it cites nothing.
+        let bare = answered("Probably Monday.", vec![]);
+        let (p, _, parts) = answer_view(&[("q".into(), bare)], "2026-11-25", true);
+        assert_eq!(p["type"], "markdown");
+        assert!(parts.is_none());
+        // An earlier answer reopened (no stream of its own) is named after its question, and has no finish time.
+        let mut past = second;
+        past.stream = String::new();
+        past.elapsed_ms = None;
+        let (p, status, parts) = answer_view(&[("old one?".into(), past)], "2026-11-25", true);
+        let parts = parts.unwrap();
+        assert!(p["stream_id"].as_str().unwrap().starts_with("ask-done-"));
+        assert_eq!(parts["stream_id"], p["stream_id"]);
+        assert!(parts["finish"].is_null() && parts["done"] == true);
+        assert_eq!(status, "Answered · 2 sources · claude-sonnet");
     }
 
     #[test]

@@ -2440,6 +2440,10 @@ fn with_protocol_v5_answers_meetings_and_memory_are_reading_views() {
         "{day}"
     );
     assert!(day.to_string().contains("Shipped the retry flow"), "{day}");
+    assert!(
+        !day.to_string().contains("\"type\":\"timeline\""),
+        "a timeline is only for ext-ui-4: {day}"
+    );
 
     // 7. Copy standup: a success toast whose Show opens the standup; Close the day: a progress toast.
     trowel.push_event(
@@ -2474,4 +2478,385 @@ fn with_protocol_v5_answers_meetings_and_memory_are_reading_views() {
         (t["toast_id"].clone(), t["style"].clone()),
         (json!("close-day"), json!("progress"))
     );
+
+    // 8. This Trowel doesn't list ext-ui-4: none of its shapes was sent.
+    for v in trowel.received() {
+        let s = v.to_string();
+        assert!(v["op"] != "ext_view_state", "{s}");
+        assert!(
+            !s.contains("\"suggestions\"")
+                && !s.contains("search_accessory")
+                && !s.contains("\"type\":\"timeline\"")
+                && !s.contains("\"type\":\"metrics\""),
+            "an ext-ui-4 shape went to an ext-ui-3 Trowel: {s}"
+        );
+    }
+}
+
+/// A Trowel that lists `ext-ui-4` (the Phase 17 completion contract): the Work log has a "Pick a day…" date
+/// accessory that shows the picked day and goes back to the chips; an answer finishes with follow-up suggestions
+/// made from its sources, stays a finished stream when redrawn, and choosing one asks it as a follow-up; Usage opens
+/// on a metrics summary; a Daybook starts with the timeline of its day; a loading bar that shows always ends.
+#[test]
+fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
+    let root = Root::new("e2e-ui4");
+    seed(&root);
+    let noon = chrono::NaiveDate::from_ymd_opt(2026, 11, 20)
+        .unwrap()
+        .and_hms_opt(12, 5, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    {
+        let c = almanac_core::db::open(&root.db()).unwrap();
+        c.execute(
+            "INSERT INTO days(day, state, closed_at, standup) VALUES('2026-11-20','closed',?1,'Shipped the retry flow')",
+            [now() - 100_000],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO commits(sha, project_id, ts, subject) VALUES('abc123',1,?1,'Retry mandates')",
+            [noon],
+        )
+        .unwrap();
+        // That day's Daybook note in the vault.
+        c.execute(
+            "INSERT INTO vault_files(almanac_id, path, written_at) VALUES('day:2026-11-20','Daybook/2026-11-20.md',1)",
+            [],
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(root.0.join("vault/Daybook")).unwrap();
+    std::fs::write(
+        root.0.join("vault/Daybook/2026-11-20.md"),
+        "---\nkind: daybook\n---\n\n# 2026-11-20\n\n_Updated 18:30_\n\n## Summary\n- Shipped the retry flow. Then the PR. (`abc123`)\n\n## Standup\nShipped the retry flow\n",
+    )
+    .unwrap();
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3", "ext-ui-4"]);
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    wait_for("the index", 20, || {
+        let c = rusqlite::Connection::open(root.db()).ok()?;
+        (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
+            .ok()?
+            > 0)
+        .then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+
+    // 1. The Work log carries the date accessory.
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    let wl = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "worklog")
+        .unwrap();
+    assert_eq!(wl["search_accessory"]["kind"], "date");
+    assert_eq!(wl["search_accessory"]["placeholder"], "Pick a day…");
+
+    // 2. Picking a day shows that day; clearing it, or another chip, goes back to the chips.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 80, "view_id": "worklog", "params": {}}),
+    );
+    last_for(&trowel, "ext_view_rows", 80, "the work log", |_| true);
+    // The footer of the newest list sent to the Work log starts with `prefix`.
+    let shows = |what: &str, prefix: &str| {
+        wait_for(what, 10, || {
+            trowel
+                .received()
+                .into_iter()
+                .rev()
+                .find(|v| v["op"] == "ext_view_rows" && v["view_session"] == 80)
+                .filter(|v| v["status"].as_str().is_some_and(|s| s.starts_with(prefix)))
+        })
+    };
+    let pick = |value: Value| {
+        trowel.push_event(json!({"event": "ext_action", "view_id": "worklog", "view_session": 80,
+                                 "row_id": "accessory", "action_id": "day", "value": value, "query": ""}));
+    };
+    pick(json!("2026-11-20"));
+    let st = last_for(&trowel, "ext_view_state", 80, "the accessory", |v| {
+        v["search_accessory"]["value"] == "2026-11-20"
+    });
+    assert_eq!(st["search_accessory"]["kind"], "date");
+    // No scope tab is selected while a day is picked, and the empty text names the day.
+    assert!(st.get("scope").is_some_and(Value::is_null), "{st}");
+    assert_eq!(st["empty"]["title"], "Nothing logged on Fri 20 Nov", "{st}");
+    shows("that day's entries", "Fri 20 Nov · 0 entries");
+    pick(Value::Null);
+    let st = last_for(
+        &trowel,
+        "ext_view_state",
+        80,
+        "the accessory cleared",
+        |v| v["search_accessory"].is_object() && v["search_accessory"]["value"].is_null(),
+    );
+    // Back on the tab that was selected, with its own empty text.
+    assert_eq!(st["scope"], "today", "{st}");
+    assert!(st.get("empty").is_some_and(Value::is_null), "{st}");
+    shows("today again", "0 entries");
+    pick(json!("2026-11-20"));
+    let picked_again = |v: &Value| v["search_accessory"]["value"] == "2026-11-20";
+    wait_for("the second pick", 10, || {
+        (trowel
+            .received()
+            .iter()
+            .filter(|v| v["op"] == "ext_view_state" && v["view_session"] == 80 && picked_again(v))
+            .count()
+            == 2)
+            .then_some(())
+    });
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 80, "text": "", "filter": "week"}),
+    );
+    wait_for("the chip to drop the day", 10, || {
+        let states: Vec<Value> = trowel
+            .received()
+            .into_iter()
+            .filter(|v| v["op"] == "ext_view_state" && v["search_accessory"].is_object())
+            .collect();
+        (states.len() == 4 && states[3]["search_accessory"]["value"].is_null()).then_some(())
+    });
+    let wl_states = || -> Vec<Value> {
+        trowel
+            .received()
+            .into_iter()
+            .filter(|v| {
+                v["op"] == "ext_view_state"
+                    && v["view_session"] == 80
+                    && v["search_accessory"].is_object()
+            })
+            .collect()
+    };
+    assert_eq!(wl_states()[3]["scope"], "week");
+    // Picked again, typing (no tab selected: no filter) keeps the day; choosing the tab that was selected leaves it.
+    pick(json!("2026-11-20"));
+    wait_for("the third pick", 10, || {
+        (wl_states().len() == 5).then_some(())
+    });
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 80, "text": "retry", "filter": ""}),
+    );
+    shows("the picked day, filtered", "Fri 20 Nov · 0 entries");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(wl_states().len(), 5, "typing didn't leave the day");
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 80, "text": "retry", "filter": "week"}),
+    );
+    wait_for("the same tab to drop the day", 10, || {
+        let s = wl_states();
+        (s.len() == 6 && s[5]["scope"] == "week" && s[5]["search_accessory"]["value"].is_null())
+            .then_some(())
+    });
+    shows("the week again", "0 entries");
+    // Something that isn't a day is refused, and nothing changes.
+    pick(json!("next tuesday"));
+    toast_with(&trowel, "Can't show that day");
+
+    // 3. An answer ends with suggestions from its sources; redrawn, it stays the same finished stream.
+    let q = "when did I build the mandate retry flow";
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 40, "view_id": "answer", "params": {"question": q}}),
+    );
+    let first = first_for(&trowel, "ext_view_detail", 40, "the answer view", |_| true);
+    let stream = first["preview"]["stream_id"].as_str().unwrap().to_string();
+    let finish = wait_for("the finish part", 30, || {
+        trowel.received().into_iter().find(|v| {
+            v["op"] == "ext_text" && v["stream_id"] == stream.as_str() && v["finish"].is_object()
+        })
+    });
+    assert_eq!(
+        finish["suggestions"],
+        json!(["What did I do on ledger this week?"])
+    );
+    let done = last_for(&trowel, "ext_view_detail", 40, "the finished answer", |v| {
+        v["status"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Answered"))
+    });
+    assert_eq!(done["preview"]["type"], "text", "{done}");
+    assert_eq!(done["preview"]["stream_id"], stream.as_str());
+    assert_eq!(done["preview"]["question"], q);
+    let parts = wait_for("the parts again", 10, || {
+        let all: Vec<Value> = trowel
+            .received()
+            .into_iter()
+            .filter(|v| {
+                v["op"] == "ext_text"
+                    && v["stream_id"] == stream.as_str()
+                    && v["suggestions"].is_array()
+            })
+            .collect();
+        (all.len() >= 2).then(|| all.last().cloned().unwrap())
+    });
+    assert_eq!(parts["sources"][0]["title"], "Mandate retry flow");
+    assert_eq!(parts["done"], true);
+    // Typing in the follow-up field redraws the view on the same stream, without sending its parts again.
+    let details = |m: &MockTrowel| {
+        m.received()
+            .iter()
+            .filter(|v| v["op"] == "ext_view_detail" && v["view_session"] == 40)
+            .count()
+    };
+    let before = details(&trowel);
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 40, "text": "and wh", "filter": ""}),
+    );
+    wait_for("the redraw", 10, || {
+        (details(&trowel) > before).then_some(())
+    });
+    let again = last_for(&trowel, "ext_view_detail", 40, "the redraw", |_| true);
+    assert_eq!(again["preview"]["stream_id"], stream.as_str());
+    std::thread::sleep(Duration::from_millis(300));
+    let sent_parts = trowel
+        .received()
+        .iter()
+        .filter(|v| {
+            v["op"] == "ext_text"
+                && v["stream_id"] == stream.as_str()
+                && v["suggestions"].is_array()
+        })
+        .count();
+    assert_eq!(sent_parts, 2, "the finish part, then once for the view");
+    // Choosing the chip asks it as a follow-up in the same conversation.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "suggest:0",
+                             "view_session": 40, "query": ""}),
+    );
+    let follow = first_for(
+        &trowel,
+        "ext_view_detail",
+        40,
+        "the suggested follow-up",
+        |v| v["preview"]["question"] == "What did I do on ledger this week?",
+    );
+    assert_eq!(follow["clear_query"], true);
+    assert_eq!(follow["preview"]["blocks_before"][0]["type"], "turn");
+    // A chip that isn't there says so.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "suggest:7",
+                             "view_session": 40, "query": ""}),
+    );
+    toast_with(&trowel, "That suggestion is gone");
+
+    // 4. Usage opens on the summary whose preview is the metrics.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 70, "view_id": "settings", "params": {}}),
+    );
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 70, "text": "", "filter": "usage"}),
+    );
+    let usage = last_for(&trowel, "ext_view_rows", 70, "usage", |v| {
+        v["rows"][0]["id"] == "su|util"
+    });
+    assert_eq!(usage["rows"][0]["group"], "Now");
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 701, "row_id": "su|util",
+                             "view_session": 70}),
+    );
+    let p = wait_for("the usage summary", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "ext_preview" && v["request_id"] == 701)
+    });
+    let m = &p["preview"]["blocks"][0];
+    assert_eq!(m["type"], "metrics", "{p}");
+    assert_eq!(m["items"][1]["label"], "Calls today");
+    assert!(
+        m["items"][1]["value"]
+            .as_str()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            >= 1,
+        "the asks were counted: {m}"
+    );
+
+    // 5. A Daybook starts with the timeline of its day, then its sections; so does its row's preview.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 61, "view_id": "item",
+                             "params": {"kind": "day", "id": "2026-11-20"}}),
+    );
+    let day = last_for(&trowel, "ext_view_detail", 61, "the Daybook", |_| true);
+    let t = &day["preview"]["blocks"][0];
+    assert_eq!(t["type"], "timeline", "{day}");
+    assert_eq!(
+        t["items"][0],
+        json!({"time": "12:05", "title": "Retry mandates", "meta": "Commit · ledger", "icon": "git-commit-horizontal"})
+    );
+    assert!(day.to_string().contains("Shipped the retry flow"), "{day}");
+    // Its note's ISO heading is gone (the title says the day) and "Updated" is a property.
+    assert!(!day.to_string().contains("2026-11-20"), "{day}");
+    let props = &day["preview"]["blocks"][1];
+    assert_eq!(props["type"], "properties", "{day}");
+    assert!(
+        props.to_string().contains("\"Updated\"") && props.to_string().contains("18:30"),
+        "{props}"
+    );
+
+    // 5b. The Daybooks scope: a row per day titled with it, the first sentence of its summary below, under its week.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 62, "view_id": "memory", "params": {}}),
+    );
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 62, "text": "", "filter": "day"}),
+    );
+    let days = last_for(&trowel, "ext_view_rows", 62, "the Daybooks", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r["id"] == "m|day|2026-11-20"))
+    });
+    let row = days["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "m|day|2026-11-20")
+        .unwrap()
+        .clone();
+    assert_ne!(row["title"], "Daybook", "{row}");
+    assert!(
+        row["title"].as_str().unwrap().contains("20 Nov")
+            || row["title"] == "Today"
+            || row["title"] == "Yesterday",
+        "{row}"
+    );
+    assert_eq!(row["subtitle"], "Shipped the retry flow.", "{row}");
+    assert!(
+        ["This week", "Last week", "Earlier"].contains(&row["group"].as_str().unwrap()),
+        "{row}"
+    );
+    assert_eq!(row["actions"][0]["push"]["view_id"], "item", "{row}");
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 611, "row_id": "m|day|2026-11-20",
+                             "view_session": 60}),
+    );
+    let p = wait_for("the Daybook row's preview", 10, || {
+        trowel
+            .received()
+            .into_iter()
+            .find(|v| v["op"] == "ext_preview" && v["request_id"] == 611)
+    });
+    assert_eq!(p["preview"]["blocks"][0]["type"], "timeline", "{p}");
+
+    // 6. Every loading bar that was shown was taken down again, on the same view.
+    std::thread::sleep(Duration::from_millis(500));
+    let mut on: std::collections::HashMap<u64, i64> = Default::default();
+    for v in trowel.received() {
+        if v["op"] == "ext_view_state" {
+            if let Some(l) = v["loading"].as_bool() {
+                *on.entry(v["view_session"].as_u64().unwrap()).or_default() +=
+                    if l { 1 } else { -1 };
+            }
+        }
+    }
+    assert!(on.values().all(|n| *n == 0), "{on:?}");
 }

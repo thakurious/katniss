@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::client::Client;
 
 mod connect;
+mod ui4;
 mod v5;
 
 pub const EXT_ID: &str = "almanac";
@@ -85,7 +86,14 @@ fn icon_of(id: &str, v5: bool) -> &'static str {
 
 /// What Almanac registers. `v5`: Trowel's `hello` listed `ext-ui-3`, so the reading views (`detail` layout: an Ask
 /// conversation, a meeting, a Memory item) exist and icons are Lucide names; an older Trowel gets what it always got.
+#[cfg(test)]
 pub fn registration(v5: bool) -> Value {
+    registration_for(v5, false)
+}
+
+/// The registration for a Trowel that also lists `ext-ui-4` (`ui4`, only with `v5`): the Work log gets its
+/// "Pick a day…" date accessory.
+pub fn registration_for(v5: bool, ui4: bool) -> Value {
     let mut r = registration_base();
     r["icon"] = json!(if v5 { "book" } else { "timer" });
     if v5 {
@@ -108,6 +116,9 @@ pub fn registration(v5: bool) -> Value {
         v["icon"] = json!(icon_of(&id, v5));
         if v5 && v["layout"] == "list-preview" {
             v["layout"] = json!("list-detail");
+        }
+        if v5 && ui4 && id == "worklog" {
+            v["search_accessory"] = ui4::worklog_accessory(None);
         }
         let by_chip: serde_json::Map<String, Value> = CHIP_EMPTY
             .iter()
@@ -401,11 +412,26 @@ pub fn entity_row(prefix: &str, it: &Value, today: &str, grouped: bool) -> Value
     }
     let mut keywords: Vec<&str> = vec![kind_label(kind)];
     keywords.extend(status);
+    let gist = it["summary"].as_str().filter(|_| kind == "day");
     let (subtitle, accessories) = if grouped {
+        // A Daybook still open is the evening's draft.
+        let tag = if kind == "day" {
+            (status == Some("open")).then(|| json!({"text": "Draft", "tone": "muted"}))
+        } else {
+            status.and_then(status_tag)
+        };
         (
-            project.unwrap_or("").to_string(),
-            status.and_then(status_tag).into_iter().collect::<Vec<_>>(),
+            gist.or(project).unwrap_or("").to_string(),
+            tag.into_iter().collect::<Vec<_>>(),
         )
+    } else if kind == "day" {
+        // "Daybook" is its title already; its day is the tag.
+        let acc = if day.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"text": short_day(day, today), "tone": "muted"})]
+        };
+        (gist.unwrap_or("").to_string(), acc)
     } else {
         let mut sub = vec![kind_label(kind)];
         sub.extend(project);
@@ -429,6 +455,165 @@ pub fn entity_row(prefix: &str, it: &Value, today: &str, grouped: bool) -> Value
         row["group"] = json!(day_label(day, today));
     }
     row
+}
+
+/// Usage's footer: how many calls over how many days, not how many rows.
+fn usage_status(list: &Value) -> String {
+    let days = list["usage"]["days"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let calls: i64 = days.iter().map(|d| d["calls"].as_i64().unwrap_or(0)).sum();
+    let n = days
+        .iter()
+        .filter_map(|d| d["day"].as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if calls == 0 {
+        return "every model call is counted here".into();
+    }
+    format!(
+        "{calls} model call{} over {n} day{} · every one is counted here",
+        if calls == 1 { "" } else { "s" },
+        if n == 1 { "" } else { "s" }
+    )
+}
+
+/// A Daybook's day as its title: `Today`, `Yesterday`, else `Tue 24 Nov` (`Mon 2 Nov 2025` in another year).
+pub fn day_title(day: &str, today: &str) -> String {
+    use chrono::{Datelike, NaiveDate};
+    match (
+        NaiveDate::parse_from_str(day, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) {
+        (Ok(d), Ok(t)) if d.year() != t.year() => d.format("%a %-d %b %Y").to_string(),
+        _ => day_label(day, today),
+    }
+}
+
+/// The week a day falls in, weeks starting on Monday: `This week`, `Last week` or `Earlier` (also a day after
+/// today, which only a clock change makes).
+pub fn week_group(day: &str, today: &str) -> &'static str {
+    use chrono::{Datelike, NaiveDate};
+    let (Ok(d), Ok(t)) = (
+        NaiveDate::parse_from_str(day, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) else {
+        return "Earlier";
+    };
+    let monday = t - chrono::Duration::days(i64::from(t.weekday().num_days_from_monday()));
+    if d >= monday && d <= t {
+        "This week"
+    } else if d >= monday - chrono::Duration::days(7) && d < monday {
+        "Last week"
+    } else {
+        "Earlier"
+    }
+}
+
+/// A row of Memory's Daybooks scope: titled with its day, the first sentence of its summary below, under its week.
+/// The id, icon and actions are any Memory row's (`m|day|YYYY-MM-DD`).
+pub fn daybook_row(it: &Value, today: &str, v5: bool) -> Value {
+    let mut row = if v5 {
+        entity_row_v5("m", it, today, true)
+    } else {
+        entity_row("m", it, today, true)
+    };
+    let day = it["day"].as_str().unwrap_or("");
+    row["title"] = json!(day_title(day, today));
+    row["group"] = json!(week_group(day, today));
+    row
+}
+
+/// An entity's preview made to read like the rest of Trowel: days in words (never ISO), the agent's name, a status
+/// as a word; a session's first line (outcome, prompts, agent, times: all said by its properties) becomes its
+/// Outcome; a Daybook loses the ISO heading that repeats its title and says when it was updated as a property.
+pub fn tidy_entity_preview(kind: &str, id: &str, mut p: Value, today: &str) -> Value {
+    let mut md = p["markdown"].as_str().unwrap_or("").to_string();
+    let mut props: Vec<Value> = p["properties"].as_array().cloned().unwrap_or_default();
+    let mut extra: Vec<Value> = Vec::new();
+    if kind == "day" {
+        let mut rest = md.trim_start();
+        if let Some(r) = rest.strip_prefix(&format!("# {id}")) {
+            rest = r.trim_start();
+        }
+        let first = rest.lines().next().unwrap_or("").trim();
+        if let Some(at) = first
+            .strip_prefix("_Updated ")
+            .and_then(|r| r.strip_suffix('_'))
+        {
+            extra.push(json!({"label": "Updated", "value": at}));
+            rest = rest[first.len()..].trim_start();
+        } else if first == "_Draft_" {
+            // The State says it ("Draft").
+            rest = rest[first.len()..].trim_start();
+            if !props.iter().any(|x| x["label"] == "State") {
+                extra.push(json!({"label": "State", "value": "Draft"}));
+            }
+        }
+        md = rest.to_string();
+    }
+    if kind == "session" {
+        let first = md.lines().next().unwrap_or("");
+        let parts: Vec<&str> = first
+            .strip_prefix("> ")
+            .map(|l| l.split(" \u{b7} ").collect())
+            .unwrap_or_default();
+        if parts.len() >= 3 && parts[1].contains("prompt") {
+            let outcome = capitalized(parts[0].trim());
+            if !outcome.is_empty() {
+                extra.push(json!({"label": "Outcome", "value": outcome}));
+            }
+            md = md[first.len()..].trim_start().to_string();
+        }
+    }
+    for x in props.iter_mut() {
+        let label = x["label"].as_str().unwrap_or("").to_string();
+        let Some(v) = x["value"].as_str().map(str::to_string) else {
+            continue;
+        };
+        let nv = match label.as_str() {
+            "Agent" => ui4::tool_label(&v).to_string(),
+            "State" if kind == "day" && v == "open" => "Draft".to_string(),
+            "State" | "Status" => capitalized(&v.replace('_', " ")),
+            "When" | "Worked on" | "Day" => v
+                .split(' ')
+                .map(|w| {
+                    if w.len() == 10 && chrono::NaiveDate::parse_from_str(w, "%Y-%m-%d").is_ok() {
+                        day_title(w, today)
+                    } else {
+                        w.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => v,
+        };
+        x["value"] = json!(nv);
+        if label == "Turns" {
+            x["label"] = json!("Prompts");
+        }
+    }
+    // What the note's first line said goes right after the Kind.
+    let at = props
+        .iter()
+        .position(|x| x["label"] == "Kind")
+        .map_or(0, |i| i + 1);
+    for (i, x) in extra.into_iter().enumerate() {
+        props.insert(at + i, x);
+    }
+    if !props.is_empty() {
+        p["properties"] = json!(props);
+    }
+    p["markdown"] = json!(md);
+    p
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// `push` on an action (protocol v5): running it opens the extension's view `view_id` on top, without a round trip.
@@ -1006,6 +1191,11 @@ struct ViewState {
     composing: Option<String>,
     /// The answer view: the questions of the conversation, oldest first.
     turns: Vec<String>,
+    /// The Work log: the day picked with the date accessory (`ext-ui-4`); `None` shows the chip's days.
+    day: Option<String>,
+    /// The answer view (`ext-ui-4`): the finished stream whose parts this view was last sent, so typing in the
+    /// follow-up field (each keystroke redraws the view) doesn't send them again.
+    parts_sent: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -1041,6 +1231,11 @@ pub struct Ext {
     trowel: Writer,
     /// Trowel's `hello` listed `ext-ui-3` (protocol v5): detail views, `ext_push`, stream parts, Lucide icons.
     v5: bool,
+    /// Trowel's `hello` also listed `ext-ui-4`: timeline and metrics blocks, `ext_view_state`, the date accessory,
+    /// answer suggestions.
+    ui4: bool,
+    /// Views whose loading bar is on, by session: how many slow fetches are running for each.
+    loading: Arc<Mutex<HashMap<u64, u32>>>,
     socket: PathBuf,
     daemon: Mutex<Option<Client>>,
     views: Mutex<HashMap<u64, ViewState>>,
@@ -1172,7 +1367,7 @@ impl Ext {
     }
 
     fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
-        let (view, text, chip, current, review, page) = {
+        let (view, text, chip, current, review, page, day) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
                 Some(v) if v.gen == gen => (
@@ -1182,10 +1377,17 @@ impl Ext {
                     v.current.clone(),
                     v.review.clone(),
                     v.page,
+                    v.day.clone(),
                 ),
                 _ => return,
             }
         };
+        // Reading views answer through `detail_view`.
+        if v5::DETAIL_VIEWS.contains(&view.as_str()) {
+            return;
+        }
+        // A slow fetch (Slack's conversations, a long list) shows the view's loading bar until it ends, error or not.
+        let _loading = self.loading(Some(session));
         let result = match view.as_str() {
             "memory" => self.memory_rows(&text, &chip, page),
             "inbox" => self
@@ -1227,7 +1429,7 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
-            "worklog" => self.worklog_view_rows(&text, &chip),
+            "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
             "jira" => self.jira_view_rows(&text, &chip),
@@ -1263,6 +1465,8 @@ impl Ext {
             return;
         };
         let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // The Work log left a picked day for a scope tab: its accessory, scope and empty text say so.
+        let mut day_dropped: Option<String> = None;
         {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match name {
@@ -1296,13 +1500,21 @@ impl Ext {
                             page: 0,
                             composing: None,
                             turns: Vec::new(),
+                            day: None,
+                            parts_sent: None,
                         },
                     );
                 }
                 "ext_view_query" => {
                     if let Some(v) = g.get_mut(&session) {
                         let text = body["text"].as_str().unwrap_or("").to_string();
-                        if let Some(c) = body["filter"].as_str().filter(|c| !c.is_empty()) {
+                        let filter = body["filter"].as_str();
+                        if ui4::leaves_picked_day(v.day.is_some(), &v.chip, &v.text, filter, &text)
+                        {
+                            v.day = None;
+                            day_dropped = filter.map(str::to_string);
+                        }
+                        if let Some(c) = filter.filter(|c| !c.is_empty()) {
                             if v.chip != c {
                                 v.page = 0;
                                 v.composing = None;
@@ -1321,6 +1533,12 @@ impl Ext {
                     return;
                 }
             }
+        }
+        if let Some(chip) = day_dropped {
+            self.view_state(
+                session,
+                ui4::worklog_day_state(None, &chip, &self.today_key()),
+            );
         }
         let me = self.clone();
         let detail = self
@@ -1344,6 +1562,8 @@ impl Ext {
     fn on_preview(self: &Arc<Self>, body: &Value) {
         let request_id = body["request_id"].as_u64().unwrap_or(0);
         let row_id = body["row_id"].as_str().unwrap_or("").to_string();
+        // A slow preview (a Jira issue, a long note) shows the view's loading bar.
+        let _loading = self.loading(body["view_session"].as_u64());
         let preview = if let Some(q) = row_id.strip_prefix("ask|").filter(|_| self.v5) {
             self.ask_row_preview(q)
         } else if let Some(q) = row_id.strip_prefix("ask|") {
@@ -1362,8 +1582,14 @@ impl Ext {
         } else if let Some(p) = v5::page_row_preview(&row_id) {
             p
         } else if let Some((kind, id)) = parse_entity_row(&row_id) {
-            // Before every other prefix: a hit is the same entity wherever it is listed.
-            self.entity_preview(kind, id)
+            // Before every other prefix: a hit is the same entity wherever it is listed. A Daybook opens with the
+            // timeline of its day (`ext-ui-4`).
+            let p = self.entity_preview(kind, id);
+            if kind == "day" {
+                self.with_timeline(id, p)
+            } else {
+                p
+            }
         } else if let Some(id) = row_id.strip_prefix("mt|") {
             match self.dcall("meeting_get", json!({"meeting": id})) {
                 Ok(v) => crate::trowel_meetings::meeting_preview(
@@ -1392,6 +1618,9 @@ impl Ext {
             self.settings_preview(key, body["view_session"].as_u64())
         } else if let Some(id) = row_id.strip_prefix("su|") {
             match self.dcall("settings_list", json!({})) {
+                Ok(l) if self.ui4 && id == "util" => {
+                    crate::trowel_settings::usage_summary_preview(&l, &self.today_key())
+                }
                 Ok(l) => crate::trowel_settings::usage_preview(
                     &l,
                     id,
@@ -1507,9 +1736,10 @@ impl Ext {
         }
         match self.dcall("entity_get", json!({"kind": kind, "entity": id})) {
             Ok(v) => {
-                let mut p = entity_preview_of(&v);
+                let today = self.today_key();
+                let mut p = tidy_entity_preview(kind, id, entity_preview_of(&v), &today);
                 if kind == "day" {
-                    p["title"] = json!(format!("Daybook · {}", day_label(id, &self.today_key())));
+                    p["title"] = json!(format!("Daybook · {}", day_title(id, &today)));
                 }
                 p
             }
@@ -1607,9 +1837,13 @@ impl Ext {
         let form = body["form"].clone();
         let me = self.clone();
         let query = body["query"].as_str().unwrap_or("").trim().to_string();
+        let value = body["value"].clone();
         std::thread::spawn(move || {
             if row_id == "toast" {
                 me.toast_action(&action, view);
+            } else if row_id == "accessory" {
+                // A search accessory changed (`ext-ui-4`): the Work log's day picker.
+                me.accessory_action(view, &action, &value);
             } else if row_id.is_empty() && view.is_some() {
                 // A detail view's own action (protocol v5): ↵ with text in the field brings it as `query`.
                 me.detail_action(view.unwrap_or(0), &action, &query);
@@ -2387,10 +2621,14 @@ impl Ext {
                     if let Some(m) = &model {
                         finish["model"] = json!(m);
                     }
-                    send(
-                        json!({"replace": text, "sources": source_items(&citations, &self.today_key()),
-                                "finish": finish, "done": true}),
-                    );
+                    let mut parts = json!({"replace": text, "sources": source_items(&citations, &self.today_key()),
+                                           "finish": finish, "done": true});
+                    // Follow-ups from the sources it cites (`ext-ui-4`), made here without a model call.
+                    let suggestions = ui4::suggestions(&citations, &[q.to_string()]);
+                    if self.ui4 && !suggestions.is_empty() {
+                        parts["suggestions"] = json!(suggestions);
+                    }
+                    send(parts);
                 } else {
                     send(json!({"done": true}));
                 }
@@ -2600,10 +2838,14 @@ impl Ext {
         } else {
             Vec::new()
         };
-        rows.extend(crate::trowel_settings::rows(&list, chip, text, &today));
+        if chip == "usage" && self.ui4 {
+            rows.extend(crate::trowel_settings::usage_rows_ui4(&list, &today));
+        } else {
+            rows.extend(crate::trowel_settings::rows(&list, chip, text, &today));
+        }
         let n = rows.len();
         let status = match chip {
-            "usage" => format!("{n} lines · every model call is counted here"),
+            "usage" => usage_status(&list),
             "integrations" => format!("{n} rows · ↵ on a service reads it now · the switches below are saved in settings.toml"),
             _ => format!("{n} settings · ↵ changes one · saved in settings.toml, config.toml is never rewritten"),
         };
@@ -2739,15 +2981,23 @@ impl Ext {
     }
 
     /// The Work log: entries by day, newest first, with the day's total in the heading.
-    fn worklog_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+    fn worklog_view_rows(
+        &self,
+        text: &str,
+        chip: &str,
+        picked: Option<&str>,
+    ) -> anyhow::Result<ViewOut> {
         let today = self.today();
         let key = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-        let (from, to) = match chip {
-            "yesterday" => (
+        // A day picked with the date accessory wins over the chip.
+        let picked = picked.and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        let (from, to) = match (picked, chip) {
+            (Some(d), _) => (d, d),
+            (None, "yesterday") => (
                 today - chrono::Duration::days(1),
                 today - chrono::Duration::days(1),
             ),
-            "week" => (today - chrono::Duration::days(6), today),
+            (None, "week") => (today - chrono::Duration::days(6), today),
             _ => (today, today),
         };
         let v = self.dcall("time_day", json!({"day": key(from), "to": key(to)}))?;
@@ -2777,15 +3027,15 @@ impl Ext {
             .sum();
         let rows = crate::trowel_worklog::log_rows(&entries, &key(today));
         let n = entries.len();
-        Ok((
-            rows,
-            format!(
-                "{n} entr{} · {} in all",
-                if n == 1 { "y" } else { "ies" },
-                almanac_core::worklog::short(total)
-            ),
-            None,
-        ))
+        let mut status = format!("{n} entr{}", if n == 1 { "y" } else { "ies" });
+        // Nothing logged isn't "0 s in all".
+        if total > 0 {
+            status = format!("{status} · {} in all", almanac_core::worklog::short(total));
+        }
+        if let Some(d) = picked {
+            status = format!("{} · {status}", day_label(&key(d), &key(today)));
+        }
+        Ok((rows, status, None))
     }
 
     fn entry_preview(&self, id: &str, view: Option<u64>) -> Value {
@@ -3346,7 +3596,9 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     })?;
     // Protocol v5's views, pushes and stream parts only for a Trowel that says it draws them.
     let v5 = link.has_capability("ext-ui-3");
-    link.call("ext_register", registration(v5))
+    // The Phase 17 completion shapes (timeline, metrics, view state, the date accessory, suggestions) likewise.
+    let ui4 = v5 && link.has_capability("ext-ui-4");
+    link.call("ext_register", registration_for(v5, ui4))
         .map_err(|e| anyhow::anyhow!("Trowel refused Almanac: {e}"))?;
     let (mut reader, writer): (Reader, Writer) = link.split();
     // Buttons pressed on the Island arrive as `island_action` events once subscribed.
@@ -3354,6 +3606,8 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let ext = Arc::new(Ext {
         trowel: writer,
         v5,
+        ui4,
+        loading: Arc::new(Mutex::new(HashMap::new())),
         socket,
         daemon: Mutex::new(None),
         views: Mutex::new(HashMap::new()),
@@ -4006,20 +4260,26 @@ mod tests {
         }
     }
 
-    /// The action keys Trowel accepts (EXTENSIONS.md, as Trowel is extending it). `ctrl+n` and `space` are kept there
-    /// only for older extensions; anything else is dropped without a word, as Ctrl+T and Ctrl+L once were.
+    /// The action keys Trowel accepts: exactly the Phase 17 completion contract §3 (global numbered keys, the View keys
+    /// pool, primary/secondary/tertiary, and the keys with a global meaning). From `ext-ui-4` Trowel refuses a
+    /// view-level action with any other key (`bad_key`) and drops it from a row action, so nothing else is ever sent.
+    /// (`ctrl+c` and `ctrl+z` are allowed by the contract; Almanac uses `ctrl+z` only on its Undo toast.)
     const TROWEL_KEYS: &[&str] = &[
         "enter",
         "ctrl+enter",
         "shift+enter",
         "ctrl+delete",
         "ctrl+e",
+        "ctrl+c",
+        "ctrl+z",
         "ctrl+d",
         "ctrl+t",
         "ctrl+l",
         "ctrl+r",
         "ctrl+s",
         "ctrl+g",
+        "ctrl+up",
+        "ctrl+down",
         "ctrl+shift+n",
         "ctrl+shift+c",
         "ctrl+shift+p",
@@ -4227,6 +4487,44 @@ mod tests {
         sent.push(("voice form", mt::speaker_form(&voice, &[])));
         // Dates other than today, so a row that printed an ISO day would show it.
         for day in ["2026-11-20", "2026-11-02", "2025-10-01", "2026-12-24"] {
+            // Daybooks: in their own scope, in All and as a search hit, with and without a summary, closed or a draft.
+            for (summary, state) in [
+                (json!("Shipped the retry flow."), "closed"),
+                (Value::Null, "open"),
+            ] {
+                let it = json!({"kind": "day", "id": day, "title": "Daybook", "day": day, "status": state,
+                                "summary": summary, "note": "Daybook/x.md"});
+                sent.push(("memory", daybook_row(&it, today, false)));
+                sent.push(("memory v5", daybook_row(&it, today, true)));
+                sent.push(("memory", entity_row("m", &it, today, true)));
+                sent.push(("hit", entity_row(HIT, &it, today, false)));
+            }
+            let note = format!("# {day}\n\n_Updated 15:23_\n\n## Summary\n- Shipped it.");
+            sent.push((
+                "daybook preview",
+                tidy_entity_preview(
+                    "day",
+                    day,
+                    entity_preview_of(&json!({"title": "Daybook", "markdown": note,
+                        "properties": [{"label": "Kind", "value": "Daybook", "tone": "muted"},
+                                       {"label": "State", "value": "Closed"}]})),
+                    today,
+                ),
+            ));
+            sent.push((
+                "session preview",
+                tidy_entity_preview(
+                    "session",
+                    "claude:x",
+                    entity_preview_of(&json!({"title": "Retry flow",
+                        "markdown": "# Retry flow\n> partial · 19 prompts · claude · 16:42 to 22:37\n\n## Goal\nRetry.",
+                        "properties": [{"label": "Kind", "value": "Session", "tone": "muted"},
+                                       {"label": "Agent", "value": "claude"},
+                                       {"label": "When", "value": format!("{day} 16:42 \u{2013} {today} 22:37")},
+                                       {"label": "Turns", "value": "23"}]})),
+                    today,
+                ),
+            ));
             for kind in ["feature", "pr", "session"] {
                 let it = json!({"kind": kind, "id": "x", "title": "t", "day": day, "project": "ledger", "status": "merged"});
                 sent.push(("memory", entity_row("m", &it, today, true)));
@@ -4377,6 +4675,184 @@ mod tests {
     }
 
     /// Every block type the contract names (Trowel ignores anything else).
+    /// A sample of what Almanac sends only to a Trowel whose `hello` lists `ext-ui-4`.
+    fn everything_sent_ui4() -> Vec<(&'static str, Value)> {
+        use crate::trowel_settings as st;
+        let today = "2026-11-25";
+        let list = json!({"usage": {"days": [{"day": today, "provider": "claude", "calls": 3, "failed": 1,
+                                              "input": 10, "output": 2}],
+                                    "utilization": {"value": 0.4, "at": 1}}});
+        let timeline = ui4::timeline_block(&json!({"items": [
+            {"kind": "session", "time": "09:00", "title": "Retry flow", "tool": "claude", "project": "ledger"},
+            {"kind": "meeting", "time": "11:00", "title": "Sync", "minutes": 30},
+            {"kind": "commit", "time": "12:00", "title": "Fix", "project": "ledger"},
+            {"kind": "pr", "time": "13:00", "title": "Retries", "number": 7, "event": "merged", "project": "ledger"}]}))
+        .unwrap();
+        let mut daybook = v5::detail_of(
+            &json!({"type": "markdown", "title": "Daybook · Today", "markdown": "## Summary\n\nShipped it."}),
+        );
+        daybook["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, timeline);
+        vec![
+            ("registration ui4", registration_for(true, true)),
+            (
+                "usage ui4",
+                json!({"rows": st::usage_rows_ui4(&list, today)}),
+            ),
+            ("usage summary", st::usage_summary_preview(&list, today)),
+            ("daybook ui4", daybook),
+            (
+                "worklog accessory",
+                json!({"search_accessory": ui4::worklog_accessory(Some(today))}),
+            ),
+            (
+                "worklog picked day",
+                ui4::worklog_day_state(Some("2026-11-20"), "today", today),
+            ),
+            (
+                "worklog back on a tab",
+                ui4::worklog_day_state(None, "yesterday", today),
+            ),
+        ]
+    }
+
+    #[test]
+    fn ext_ui_4_shapes_go_only_to_a_trowel_that_lists_it_and_are_the_contracts() {
+        // Registration: the date accessory only with ext-ui-4 (and v5), only on the Work log.
+        for r in [
+            registration(false),
+            registration(true),
+            registration_for(false, true),
+        ] {
+            assert!(!r.to_string().contains("search_accessory"), "{r}");
+        }
+        let r = registration_for(true, true);
+        let with: Vec<&Value> = r["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v.get("search_accessory").is_some())
+            .collect();
+        assert_eq!(with.len(), 1);
+        assert_eq!(with[0]["id"], "worklog");
+        assert_eq!(
+            with[0]["search_accessory"],
+            json!({"kind": "date", "id": "day", "label": "Pick a day", "value": null, "placeholder": "Pick a day…"})
+        );
+        // Apart from it, the ext-ui-4 registration is the v5 one.
+        let mut same = r.clone();
+        for v in same["views"].as_array_mut().unwrap() {
+            v.as_object_mut().unwrap().remove("search_accessory");
+        }
+        assert_eq!(same, registration(true));
+        // Nothing an ext-ui-3 Trowel is sent has a timeline, metrics, a view state or suggestions.
+        let mut old = Vec::new();
+        let sent = everything_sent();
+        for (_, v) in &sent {
+            blocks_in(v, &mut old);
+        }
+        assert!(!old
+            .iter()
+            .any(|b| matches!(b["type"].as_str(), Some("timeline" | "metrics"))));
+        for (what, v) in &sent {
+            let s = v.to_string();
+            assert!(
+                !s.contains("search_accessory") && !s.contains("\"suggestions\""),
+                "{what}: {s}"
+            );
+        }
+        // What ext-ui-4 adds is only the contract's shapes.
+        let ui4 = everything_sent_ui4();
+        // A view state carries only the contract's fields; `empty` is `{title, subtitle?, icon?}` or null, `scope` a
+        // declared scope of the Work log or null.
+        let wl_chips: Vec<Value> = r["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "worklog")
+            .unwrap()["chips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].clone())
+            .collect();
+        for (what, v) in ui4.iter().filter(|(w, _)| w.starts_with("worklog")) {
+            for (k, x) in v.as_object().unwrap() {
+                assert!(
+                    ["loading", "status", "search_accessory", "empty", "scope"]
+                        .contains(&k.as_str()),
+                    "{what}: {k}"
+                );
+                if k == "empty" && !x.is_null() {
+                    assert!(
+                        x["title"].as_str().is_some_and(|t| !t.is_empty()),
+                        "{what}: {x}"
+                    );
+                    for f in x.as_object().unwrap().keys() {
+                        assert!(
+                            ["title", "subtitle", "icon"].contains(&f.as_str()),
+                            "{what}: {x}"
+                        );
+                    }
+                }
+                if k == "scope" {
+                    assert!(x.is_null() || wl_chips.contains(x), "{what}: {x}");
+                }
+            }
+        }
+        let mut blocks = Vec::new();
+        for (_, v) in &ui4 {
+            blocks_in(v, &mut blocks);
+        }
+        let kinds: Vec<&str> = blocks.iter().filter_map(|b| b["type"].as_str()).collect();
+        assert!(
+            kinds.contains(&"timeline") && kinds.contains(&"metrics"),
+            "{kinds:?}"
+        );
+        for b in blocks {
+            let t = b["type"].as_str().unwrap_or("?");
+            assert!(
+                BLOCKS.contains(&t) || t == "timeline" || t == "metrics",
+                "{b}"
+            );
+            if t == "timeline" {
+                let items = b["items"].as_array().unwrap();
+                assert!(!items.is_empty() && items.len() <= 500);
+                for it in items {
+                    for k in it.as_object().unwrap().keys() {
+                        assert!(
+                            ["time", "title", "meta", "icon", "tone"].contains(&k.as_str()),
+                            "{it}"
+                        );
+                    }
+                    assert!(it["time"].is_string() && it["title"].is_string(), "{it}");
+                }
+            }
+            if t == "metrics" {
+                let items = b["items"].as_array().unwrap();
+                assert!((1..=4).contains(&items.len()));
+                for it in items {
+                    for k in it.as_object().unwrap().keys() {
+                        assert!(
+                            ["label", "value", "tone", "hint", "sparkline"].contains(&k.as_str()),
+                            "{it}"
+                        );
+                    }
+                    assert!(it["label"].is_string() && it["value"].is_string(), "{it}");
+                    if let Some(s) = it.get("sparkline") {
+                        let s = s.as_array().unwrap();
+                        assert!(s.len() <= 120 && s.iter().all(Value::is_number));
+                    }
+                    if let Some(tone) = it["tone"].as_str() {
+                        assert!(["success", "warning", "danger", "info", "accent"].contains(&tone));
+                    }
+                }
+            }
+        }
+    }
+
     const BLOCKS: &[&str] = &[
         "heading",
         "paragraph",
@@ -4504,7 +4980,8 @@ mod tests {
 
     #[test]
     fn every_action_almanac_sends_uses_a_key_trowel_accepts() {
-        let sent = everything_sent();
+        let mut sent = everything_sent();
+        sent.extend(everything_sent_ui4());
         let mut all = Vec::new();
         for (what, v) in &sent {
             actions_in(v, what, &mut all);
@@ -4566,6 +5043,215 @@ mod tests {
     }
 
     /// `2026-11-25` anywhere in a text.
+    #[test]
+    fn a_daybook_row_is_its_day_with_its_first_sentence_under_its_week() {
+        let today = "2026-11-26"; // a Thursday
+        let row = |day: &str, summary: Value| {
+            let it = json!({"kind": "day", "id": day, "title": "Daybook", "day": day, "status": "closed",
+                            "summary": summary, "note": "Daybook/x.md"});
+            daybook_row(&it, today, true)
+        };
+        let r = row("2026-11-25", json!("Almanac had the heaviest day."));
+        assert_eq!(r["id"], "m|day|2026-11-25", "the id stays");
+        assert_eq!(r["title"], "Yesterday");
+        assert_eq!(r["subtitle"], "Almanac had the heaviest day.");
+        assert_eq!(r["group"], "This week");
+        assert_eq!(
+            r["actions"][0]["push"],
+            json!({"view_id": "item", "params": {"kind": "day", "id": "2026-11-25"}}),
+            "↵ still reads it"
+        );
+        for (day, title, group) in [
+            ("2026-11-26", "Today", "This week"),
+            ("2026-11-23", "Mon 23 Nov", "This week"),
+            ("2026-11-22", "Sun 22 Nov", "Last week"),
+            ("2026-11-16", "Mon 16 Nov", "Last week"),
+            ("2026-11-15", "Sun 15 Nov", "Earlier"),
+            ("2026-11-02", "Mon 2 Nov", "Earlier"),
+            ("2025-11-25", "Tue 25 Nov 2025", "Earlier"),
+        ] {
+            let r = row(day, Value::Null);
+            assert_eq!(
+                (r["title"].as_str(), r["group"].as_str()),
+                (Some(title), Some(group)),
+                "{day}"
+            );
+            assert_eq!(r["subtitle"], "", "no summary, no subtitle: {r}");
+        }
+        // v4: the same title, subtitle and week, with v4's actions.
+        let it = json!({"kind": "day", "id": "2026-11-24", "title": "Daybook", "day": "2026-11-24",
+                        "summary": "Shipped A6.", "note": "Daybook/x.md"});
+        let v4 = daybook_row(&it, today, false);
+        assert_eq!(
+            (
+                v4["title"].as_str(),
+                v4["subtitle"].as_str(),
+                v4["group"].as_str()
+            ),
+            (Some("Tue 24 Nov"), Some("Shipped A6."), Some("This week"))
+        );
+        assert!(v4.to_string().find("\"push\"").is_none());
+        // In All, a Daybook stays "Daybook" under its day, its first sentence below; a draft says so.
+        let mut draft = it.clone();
+        draft["status"] = json!("open");
+        let all = entity_row("m", &draft, today, true);
+        assert_eq!(
+            (
+                all["title"].as_str(),
+                all["subtitle"].as_str(),
+                all["group"].as_str()
+            ),
+            (Some("Daybook"), Some("Shipped A6."), Some("Tue 24 Nov"))
+        );
+        assert_eq!(
+            all["accessories"],
+            json!([{"text": "Draft", "tone": "muted"}])
+        );
+        // A search hit doesn't say "Daybook" twice.
+        let hit = entity_row(HIT, &it, today, false);
+        assert_eq!(
+            (hit["title"].as_str(), hit["subtitle"].as_str()),
+            (Some("Daybook"), Some("Shipped A6."))
+        );
+        assert_eq!(hit["accessories"][0]["text"], "Tue");
+    }
+
+    #[test]
+    fn a_preview_says_days_in_words_and_each_thing_once() {
+        let today = "2026-11-26";
+        // A Daybook: no ISO heading repeating its title; "Updated" is a property after the Kind; the sections stay.
+        let p = tidy_entity_preview(
+            "day",
+            "2026-11-25",
+            entity_preview_of(&json!({"title": "Daybook",
+                "markdown": "# 2026-11-25\n\n_Updated 12:00_\n\n## Summary\n- Almanac had the heaviest day.\n\n## What moved\n### almanac",
+                "properties": [{"label": "Kind", "value": "Daybook", "tone": "muted"}, {"label": "State", "value": "Closed"}]})),
+            today,
+        );
+        assert_eq!(
+            p["properties"],
+            json!([{"label": "Kind", "value": "Daybook", "tone": "muted"}, {"label": "Updated", "value": "12:00"},
+                   {"label": "State", "value": "Closed"}])
+        );
+        let md = p["markdown"].as_str().unwrap();
+        assert!(
+            md.starts_with("## Summary\n- Almanac had the heaviest day."),
+            "{md}"
+        );
+        assert!(
+            md.contains("## What moved") && !md.contains("2026-11-25") && !md.contains("Updated"),
+            "{md}"
+        );
+        // A draft: the State says it, once.
+        let p = tidy_entity_preview(
+            "day",
+            "2026-11-26",
+            entity_preview_of(
+                &json!({"title": "Daybook", "markdown": "# 2026-11-26\n\n_Draft_\n\n## Summary\n- So far.",
+                "properties": [{"label": "Kind", "value": "Daybook"}, {"label": "State", "value": "open"}]}),
+            ),
+            today,
+        );
+        assert_eq!(
+            p["properties"][1],
+            json!({"label": "State", "value": "Draft"})
+        );
+        assert!(
+            p["markdown"].as_str().unwrap().starts_with("## Summary"),
+            "{p}"
+        );
+        // A session: its first line (outcome, prompts, agent, times) is its Outcome; the agent by name; days in words.
+        let p = tidy_entity_preview(
+            "session",
+            "claude:x",
+            entity_preview_of(&json!({"title": "Trowel UI audit",
+                "markdown": "# Trowel UI audit\n> partial · 19 prompts · claude · 16:42 to 22:37\n\n## Goal\nAudit it.",
+                "properties": [{"label": "Kind", "value": "Session", "tone": "muted"}, {"label": "Project", "value": "almanac"},
+                               {"label": "Agent", "value": "claude"}, {"label": "Branch", "value": "main"},
+                               {"label": "When", "value": "2026-11-25 16:42 \u{2013} 2026-11-26 22:37"},
+                               {"label": "Turns", "value": "23"}]})),
+            today,
+        );
+        let props: Vec<(String, String)> = p["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                (
+                    x["label"].as_str().unwrap().into(),
+                    x["value"].as_str().unwrap().into(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("Kind", "Session"),
+            ("Outcome", "Partial"),
+            ("Project", "almanac"),
+            ("Agent", "Claude Code"),
+            ("Branch", "main"),
+            ("When", "Yesterday 16:42 \u{2013} Today 22:37"),
+            ("Prompts", "23"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(props, want);
+        assert_eq!(p["markdown"], "## Goal\nAudit it.");
+        // A note line that isn't the header stays.
+        let q = tidy_entity_preview(
+            "session",
+            "x",
+            json!({"markdown": "> a quote · not a header"}),
+            today,
+        );
+        assert_eq!(q["markdown"], "> a quote · not a header");
+        // A PR's and a feature's state is a word; a feature's span is in days.
+        let p = tidy_entity_preview(
+            "pr",
+            "o/r#1",
+            json!({"markdown": "x",
+            "properties": [{"label": "State", "value": "merged", "tone": "ok"}]}),
+            today,
+        );
+        assert_eq!(
+            p["properties"][0],
+            json!({"label": "State", "value": "Merged", "tone": "ok"})
+        );
+        let p = tidy_entity_preview(
+            "feature",
+            "1",
+            json!({"markdown": "x",
+            "properties": [{"label": "Status", "value": "in_progress"}, {"label": "Worked on", "value": "2026-11-02 \u{2013} 2026-11-24"}]}),
+            today,
+        );
+        assert_eq!(p["properties"][0]["value"], "In progress");
+        assert_eq!(p["properties"][1]["value"], "Mon 2 Nov \u{2013} Tue 24 Nov");
+    }
+
+    #[test]
+    fn usage_says_calls_over_days_and_its_tiles_fit() {
+        let list = json!({"usage": {"days": [
+            {"day": "2026-11-26", "provider": "claude", "calls": 14},
+            {"day": "2026-11-25", "provider": "claude", "calls": 40, "failed": 2},
+            {"day": "2026-11-25", "provider": "litellm", "calls": 3}], "utilization": {"value": 0.13}}});
+        assert_eq!(
+            usage_status(&list),
+            "57 model calls over 2 days · every one is counted here"
+        );
+        assert_eq!(usage_status(&json!({})), "every model call is counted here");
+        let m = crate::trowel_settings::usage_metrics(&list, "2026-11-26");
+        for it in m["items"].as_array().unwrap() {
+            let hint = it["hint"].as_str().unwrap_or("");
+            assert!(hint.chars().count() <= 22, "a hint fits its tile: {hint:?}");
+        }
+        let rows = crate::trowel_settings::usage_rows_ui4(&list, "2026-11-26");
+        assert!(
+            rows[0]["subtitle"].as_str().unwrap().chars().count() <= 20,
+            "{}",
+            rows[0]
+        );
+    }
+
     fn has_iso_day(s: &str) -> bool {
         let b = s.as_bytes();
         (0..b.len().saturating_sub(9)).any(|i| {
