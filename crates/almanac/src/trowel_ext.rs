@@ -1612,6 +1612,11 @@ impl Ext {
             .or_else(|| row_id.strip_prefix("mn|"))
         {
             self.meeting_review_preview(id, row_id.starts_with("mr|"))
+        } else if let Some((kind, id)) = row_id
+            .split_once('|')
+            .filter(|(k, _)| matches!(*k, "mx" | "ma" | "md" | "mf"))
+        {
+            self.review_row_preview(kind, id)
         } else if let Some(p) = self.connect_preview(&row_id, body["view_session"].as_u64()) {
             p
         } else if let Some(key) = row_id.strip_prefix("s|") {
@@ -1708,7 +1713,9 @@ impl Ext {
         } else if let Some(id) = row_id.strip_prefix("i|") {
             self.inbox_preview(id)
         } else {
-            return;
+            // Every request gets an answer: Trowel draws a skeleton until one comes, so a row with nothing to show
+            // would keep it forever.
+            json!({"type": "markdown", "markdown": ""})
         };
         let _ = self.trowel.send(
             "ext_preview",
@@ -2108,16 +2115,8 @@ impl Ext {
         }
         let today = self.clock.day_key(now_secs());
         let tasks: Vec<Value> = self
-            .dcall("todo_list", json!({"status": "suggested", "limit": 300}))?["todos"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|t| {
-                t["source_kind"] == "meeting"
-                    && t["source_id"]
-                        .as_str()
-                        .is_some_and(|s| s.split(':').next() == Some(id))
-            })
+            .meeting_tasks(id)?
+            .iter()
             .map(|t| crate::trowel_todos::todo_row(t, &today, "Tasks it found for you"))
             .collect();
         let n = tasks.len();
@@ -2155,7 +2154,11 @@ impl Ext {
             .iter()
             .filter_map(|n| n.as_str().map(str::to_string))
             .collect();
-        crate::trowel_meetings::speaker_form(sp, &people)
+        crate::trowel_meetings::speaker_form(
+            sp,
+            v["transcript"].as_array().map_or(&[][..], |a| a.as_slice()),
+            &people,
+        )
     }
 
     fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
@@ -2169,7 +2172,7 @@ impl Ext {
                     .iter()
                     .filter_map(|n| n.as_str().map(str::to_string))
                     .collect();
-                crate::trowel_meetings::details_form(&v["meeting"], &people)
+                crate::trowel_meetings::details_form(&v["meeting"], &v["notes"], &people)
             }
             Ok(v) => crate::trowel_meetings::meeting_preview(
                 &v["meeting"],
@@ -2181,6 +2184,42 @@ impl Ext {
                     .unwrap_or(""),
             ),
             Err(e) => {
+                json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
+            }
+        }
+    }
+
+    /// The suggested todos a meeting found for the person (`todo_list` items).
+    fn meeting_tasks(&self, id: &str) -> anyhow::Result<Vec<Value>> {
+        Ok(
+            self.dcall("todo_list", json!({"status": "suggested", "limit": 300}))?["todos"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|t| {
+                    t["source_kind"] == "meeting"
+                        && t["source_id"]
+                            .as_str()
+                            .is_some_and(|s| s.split(':').next() == Some(id))
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// The preview of "No tasks", "Add all", "Discard all" or "Done reviewing" in a meeting's review.
+    fn review_row_preview(&self, kind: &str, id: &str) -> Value {
+        match (
+            self.dcall("meeting_get", json!({"meeting": id})),
+            self.meeting_tasks(id),
+        ) {
+            (Ok(v), Ok(tasks)) => crate::trowel_meetings::review_row_preview(
+                kind,
+                &v["meeting"],
+                v["speakers"].as_array().map_or(&[][..], |a| a.as_slice()),
+                &tasks,
+            ),
+            (Err(e), _) | (_, Err(e)) => {
                 json!({"type": "markdown", "markdown": format!("Can't read this meeting: {e}")})
             }
         }
@@ -4483,8 +4522,8 @@ mod tests {
             )),
         ));
         sent.push(("review", json!(mt::review_rows(&m, &[], vec![]))));
-        sent.push(("names form", mt::details_form(&m, &[])));
-        sent.push(("voice form", mt::speaker_form(&voice, &[])));
+        sent.push(("names form", mt::details_form(&m, &json!(null), &[])));
+        sent.push(("voice form", mt::speaker_form(&voice, &[], &[])));
         // Dates other than today, so a row that printed an ISO day would show it.
         for day in ["2026-11-20", "2026-11-02", "2025-10-01", "2026-12-24"] {
             // Daybooks: in their own scope, in All and as a search hit, with and without a summary, closed or a draft.

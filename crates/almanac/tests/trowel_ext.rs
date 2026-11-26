@@ -672,6 +672,32 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         form["preview"]["fields"][0]["kind"], "tags",
         "names are picked from a saved list"
     );
+    assert_eq!(
+        form["preview"]["fields"][1]["value"], "We settled the release date.",
+        "the note starts as a short summary"
+    );
+    // Every review row answers its preview, even the ones with nothing to fill in (Trowel waits on a skeleton until
+    // an answer comes).
+    for (rid, row) in [
+        (61, "ma|done1"),
+        (62, "md|done1"),
+        (63, "mf|done1"),
+        (64, "zz|nothing"),
+    ] {
+        trowel.push_event(json!({"event": "ext_preview_request", "request_id": rid, "row_id": row, "view_session": 11}));
+        let p = wait_for(row, 10, || {
+            rows_for(&trowel, "ext_preview", "request_id", rid)
+        });
+        assert_eq!(p["preview"]["type"], "markdown", "{p}");
+    }
+    let add = rows_for(&trowel, "ext_preview", "request_id", 61).unwrap();
+    assert!(
+        add["preview"]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Send the mapping"),
+        "{add}"
+    );
     trowel.push_event(json!({"event": "ext_action", "row_id": "mr|done1", "action_id": "save-details", "view_session": 11,
         "form": {"attendees": ["Sasha", "Mara"], "description": "Release planning for Ledger", "title": "Release sync"}}));
     wait_for("the details to be saved", 10, || {
@@ -824,6 +850,10 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
             vf["preview"]["fields"][0]["kind"].clone()
         ),
         (json!("form"), json!("tags"))
+    );
+    assert_eq!(
+        vf["preview"]["fields"][1]["value"], "00:01  Speaker 1: we ship on friday",
+        "what the voice said, to tell who it is"
     );
     trowel.push_event(json!({"event": "ext_action", "row_id": "ms|spk1|0", "action_id": "save-speaker", "view_session": 13, "form": {"who": ["Sasha"]}}));
     wait_for("the voice to be named", 10, || {
