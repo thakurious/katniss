@@ -89,6 +89,10 @@ struct Engine {
     paused: AtomicBool,
     sync_wanted: AtomicBool,
     helper: Mutex<Option<Arc<Helper>>>,
+    /// Which spawn `helper` is (0: none). Events carry the id of the helper that sent them: the
+    /// one that ended says "exit" and then, from its reader thread, "exited", and an id tells an
+    /// old helper's "exited" from the current one's.
+    helper_id: AtomicU64,
     helper_starting: AtomicBool,
     subscribers: Mutex<Vec<Arc<Outbox>>>,
     query_cache: QueryCache,
@@ -364,6 +368,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         paused: AtomicBool::new(false),
         sync_wanted: AtomicBool::new(false),
         helper: Mutex::new(None),
+        helper_id: AtomicU64::new(0),
         helper_starting: AtomicBool::new(false),
         subscribers: Mutex::new(Vec::new()),
         query_cache: QueryCache::default(),
@@ -2662,8 +2667,12 @@ impl Engine {
             backfill,
             linger: helper::linger_seconds(),
         };
+        static SPAWNS: AtomicU64 = AtomicU64::new(0);
+        let id = SPAWNS.fetch_add(1, Ordering::SeqCst) + 1;
+        // Set before the spawn: the helper's first events can come before `spawn` returns.
+        self.helper_id.store(id, Ordering::SeqCst);
         let eng = Arc::clone(self);
-        match Helper::spawn(opts, &cfg, move |event| eng.on_helper_event(event)) {
+        match Helper::spawn(opts, &cfg, move |event| eng.on_helper_event(id, event)) {
             Ok(h) => {
                 if !backfill {
                     h.send("backfill off");
@@ -2675,6 +2684,7 @@ impl Engine {
                 }
             }
             Err(err) => {
+                self.helper_id.store(0, Ordering::SeqCst);
                 eprintln!("troweld helper: {err}");
                 self.status.lock().expect("status").last_error =
                     Some(format!("Can't start indexing: {err}"));
@@ -2685,10 +2695,20 @@ impl Engine {
         self.broadcast_status();
     }
 
-    fn on_helper_event(self: &Arc<Self>, event: Value) {
+    fn on_helper_event(self: &Arc<Self>, id: u64, event: Value) {
         let Some(kind) = event.get("event").and_then(Value::as_str) else {
             return;
         };
+        if self.helper_id.load(Ordering::SeqCst) != id {
+            // A helper that is no longer the current one. Before ids, its "exited" (which
+            // always follows its "exit") forgot the helper started on that "exit": the new one
+            // ran on unseen, and the next request started a second one beside it (two helpers
+            // on one index, each stamping the other's files' attempts).
+            if kind == "exited" {
+                eprintln!("troweld: an earlier helper ended");
+            }
+            return;
+        }
         let code = event.get("code").and_then(Value::as_bool).unwrap_or(false);
         match kind {
             "sync" => {
@@ -2772,7 +2792,20 @@ impl Engine {
                 let to = event.get("to").and_then(Value::as_str).unwrap_or("?");
                 eprintln!("troweld indexer: model or settings changed, reindexing (was: {from}; now: {to})");
             }
-            "exit" | "exited" => {
+            "exit" => {
+                // Its last word; the process ends next and "exited" (below) follows from the
+                // reader thread. A restart waits for that, as upstream `helperExited` does: a
+                // helper started now overlapped the one still closing.
+                let mut status = self.status.lock().expect("status");
+                if status.phase == "indexing"
+                    || status.phase == "syncing"
+                    || status.phase == "finishing_long_files"
+                {
+                    status.phase = "idle".into();
+                }
+            }
+            "exited" => {
+                self.helper_id.store(0, Ordering::SeqCst);
                 *self.helper.lock().expect("helper") = None;
                 // Must drop this before start_helper(); otherwise the next
                 // spawn is skipped forever after the first helper exits.

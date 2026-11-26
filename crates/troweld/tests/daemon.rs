@@ -1408,3 +1408,86 @@ fn socket_activation_does_not_leak_to_launched_apps() {
         "LISTEN_* leaked to the app: {launched:?}"
     );
 }
+
+/// Helpers of this daemon's index alive right now (pids), from /proc.
+fn helpers_of(index: &Path) -> Vec<u32> {
+    let mark = index.to_string_lossy().into_owned();
+    fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
+                let c = String::from_utf8_lossy(&c).replace('\0', " ");
+                c.contains("index-service") && c.contains(&mark)
+            })
+        })
+        .collect()
+}
+
+/// A helper that ends while a sync is owed is replaced by one helper that troweld keeps track of.
+/// It says "exit" and then (its reader thread) "exited": "exit" started the replacement and
+/// "exited" forgot it (and tried a second start: "not starting the helper: one is starting", 378
+/// times in a day on the live machine). The forgotten helper ran on, and the next sync started
+/// another beside it: two helpers on one index.
+#[test]
+fn a_helper_that_ends_with_a_sync_owed_is_replaced_by_exactly_one() {
+    let root = temp();
+    let files = root.join("files");
+    let more = root.join("more");
+    fs::create_dir_all(&files).unwrap();
+    fs::create_dir_all(&more).unwrap();
+    fs::write(files.join("a.txt"), "the harbour meeting notes\n").unwrap();
+    fs::write(more.join("b.txt"), "a zebra crossing near the station\n").unwrap();
+    write_cfg(&root, true, std::slice::from_ref(&files));
+    let index = root.join("index");
+    // A long linger keeps the first helper running until the change of folders stops it.
+    let d = start_with(root, &[], &[("TROWEL_LINGER", "30")]);
+    let mut stream = connect(&d);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    send(
+        &mut stream,
+        &json!({"id":1,"op":"hello","protocol":2,"client":"test","pid":1}),
+    );
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    assert_eq!(recv(&mut reader)["ok"], true);
+    let mut id = 10;
+    assert!(
+        finds(&mut stream, &mut reader, "harbour", 20, &mut id),
+        "first pass"
+    );
+    // A change of folders stops the running helper and owes a sync: the helper that replaces it
+    // must be the only one.
+    let roots = [files.to_string_lossy(), more.to_string_lossy()];
+    send(
+        &mut stream,
+        &json!({"id":2,"op":"config_set","patch":{"roots": roots}}),
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut most = 0;
+    let mut watch = |secs: u64| {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < deadline {
+            let alive = helpers_of(&index);
+            most = most.max(alive.len());
+            seen.extend(alive);
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    watch(6);
+    assert!(
+        finds(&mut stream, &mut reader, "zebra", 20, &mut id),
+        "the new folder is indexed"
+    );
+    // The replacement lingers (30 s) and troweld knows it: a new file reaches it at once.
+    fs::write(files.join("c.txt"), "a lighthouse keeper's log\n").unwrap();
+    send(&mut stream, &json!({"id":3,"op":"sync","code":false}));
+    let found = finds(&mut stream, &mut reader, "lighthouse", 10, &mut id);
+    watch(1);
+    assert!(found, "a sync after the replacement started was lost");
+    assert_eq!(most, 1, "two helpers ran at once: {seen:?}");
+    // The stopped one (if still seen) and its single replacement.
+    assert!(seen.len() <= 2, "helpers started: {seen:?}");
+}
