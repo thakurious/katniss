@@ -590,7 +590,13 @@ mod tests {
         let mut conn = db::open(std::path::Path::new(&path)).unwrap();
         let j = claim(&mut conn, Lane::Llm, &ANY, 100).unwrap().unwrap();
         assert_eq!(j.state, "running");
-        std::process::abort();
+        // SIGKILL, not abort(): it is what kill -9 does, and it leaves no core dump (abort's set off a desktop
+        // "Process crashed" notice on every test run).
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &std::process::id().to_string()])
+            .status();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        unreachable!("SIGKILL did not land");
     }
 
     #[test]
