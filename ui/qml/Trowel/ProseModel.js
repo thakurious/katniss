@@ -828,6 +828,21 @@ function blocksText(blocks, indent) {
         return p.label + ": " + p.value + (p.note ? " (" + p.note + ")" : "")
       }).join("\n")
       break
+    case "timeline":
+      t = (b.items || []).map(function (it) {
+        return (it.time ? it.time + "  " : "") + plain(it.html) + (it.meta ? " · " + it.meta : "")
+      }).concat(b.more > 0 ? [b.more + " more"] : []).join("\n")
+      break
+    case "metrics":
+      t = (b.items || []).map(function (m) {
+        return m.label + ": " + m.value + (m.hint ? " (" + m.hint + ")" : "")
+      }).join("\n")
+      break
+    case "image":
+      if (!b.alt)
+        continue
+      t = "[" + b.alt + "]"
+      break
     default:
       continue
     }
@@ -836,6 +851,35 @@ function blocksText(blocks, indent) {
     }).join("\n") : t)
   }
   return out.join(pad.length ? "\n" : "\n\n")
+}
+
+// Text Qt hands back from a selection, as a reader copies it: its paragraph and line separators as new lines, a
+// citation chip (" N " in no-break spaces) as [N], other no-break spaces as spaces. In code, an empty line (drawn as one
+// no-break space) is empty again and nothing else changes.
+function selectedPlain(t, code) {
+  var s = String(t || "").replace(/[\u2029\u2028]/g, "\n")
+  if (code)
+    return s.split("\n").map(function (l) {
+      return l === "\u00a0" ? "" : l
+    }).join("\n")
+  return s.replace(/\u00a0(\d+)\u00a0/g, "[$1]").replace(/\u00a0/g, " ")
+}
+
+// A selection across blocks as plain text (ProseSelection): `pieces` in reading order, each
+// {text, code, prefix, block, row}: pieces of one block a line apart (cells of one table row a tab apart), blocks a
+// blank line apart; `prefix` (a list marker, a transcript line's time and speaker) goes before the text.
+function joinSelection(pieces) {
+  var out = ""
+  var prev = null
+  for (var i = 0; i < (pieces || []).length; i++) {
+    var p = pieces[i]
+    var t = selectedPlain(p.text, p.code)
+    if (prev !== null)
+      out += p.block !== prev.block ? "\n\n" : (p.row >= 0 && p.row === prev.row ? "\t" : "\n")
+    out += (p.prefix || "") + t
+    prev = p
+  }
+  return out
 }
 
 // Where each link and citation of an inline H sits in the text Qt draws from `rich(html)`: [{href, start, end}] in

@@ -155,16 +155,14 @@ DeskView {
           border.width: 1
           border.color: Tokens.border
           clip: true
-          Image {
+          // The wallpaper inside the 1 px border, its corners following the thumbnail's.
+          RoundedImage {
             id: wall
             anchors.fill: parent
             anchors.margins: 1
+            radius: Math.max(0, thumb.radius - 1)
             source: cell.look.wallpaper ? "file://" + cell.look.wallpaper : ""
-            sourceSize.width: width * 2
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            smooth: true
-            visible: status === Image.Ready
+            sourceSize: Qt.size(width * 2, height * 2)
           }
           Row {
             visible: wall.status !== Image.Ready && cell.colors.length > 2

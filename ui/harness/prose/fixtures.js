@@ -45,3 +45,30 @@ var blocks = [
 ]
 
 var stream = "## Answer\n\nThe webhook was down for **two hours** [1], from 18:40.\n\n- Secret expired\n- Rotated at 20:45 by Jazer"
+
+// Phase 17.Q (`ext-ui-4`): what troweld hands on for a Daybook-like detail: a metrics row, the day's timeline (an icon
+// that is not Lucide's draws a dot), a transcript with two query hits, an image from the repo (`repo` is its absolute
+// path) and one that cannot be read (the error state with its alt text).
+function q(repo) {
+  return [
+    { "type": "metrics", "items": [
+      { "label": "Claude subscription", "value": "62 %", "tone": "warning", "hint": "resets Fri 09:00", "sparkline": [12, 18, 22, 31, 30, 44, 51, 58, 62] },
+      { "label": "Calls today", "value": "41", "sparkline": [2, 5, 3, 8, 6, 9, 4, 7] },
+      { "label": "Failures today", "value": "0", "tone": "success", "hint": "last one Tue" }] },
+    { "type": "heading", "level": 2, "html": "Wed 25 Nov" },
+    { "type": "timeline", "items": [
+      { "time": "09:12", "html": "Session on <b>subscription</b> in <code>acme</code>", "meta": "Claude Code · 42 min", "icon": "terminal" },
+      { "time": "10:00", "html": "Standup with Jazer and Ronan", "meta": "18 min", "icon": "mic", "tone": "info" },
+      { "time": "11:47", "html": "Commit <code>a9fef50</code> trowel-ext: e2e for protocol v5", "icon": "git-commit-horizontal" },
+      { "time": "14:05", "html": "PR <a href=\"https://example.com/pr/1479\">#1479</a> merged: Paygate provider", "meta": "acme-platform", "icon": "git-pull-request", "tone": "success" },
+      { "time": "16:30", "html": "Orbit royalty ingestion scope and webhook outage, a long title that wraps onto a second line in the card", "meta": "1 h 8 min", "icon": "no-such-icon" },
+      { "time": "18:40", "html": "Webhook alert fired", "tone": "danger" }], "more": 37 },
+    { "type": "transcript", "segments": [
+      { "t": "03:12", "speaker": "Jazer", "speaker_index": 1, "html": "The <b>royalty</b> reports are coming in from Orbit already.", "hit": true },
+      { "t": "03:19", "speaker": "Jazer", "speaker_index": 1, "html": "But none of the writers have Madworks accounts yet.", "hit": false },
+      { "t": "03:26", "speaker": "Alex", "speaker_index": 2, "html": "So we hold the statements until the <b>royalty</b> accounts exist.", "hit": true }] },
+    { "type": "image", "path": repo + "/reference/screen.png", "alt": "The search window, 1440 × 900", "max_height": 220 },
+    { "type": "image", "path": repo + "/reference/photo.jpg", "alt": "", "max_height": 120 },
+    { "type": "image", "path": "", "alt": "the whiteboard photo" }
+  ]
+}

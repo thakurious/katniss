@@ -265,12 +265,43 @@ name above the first segment of a run in `speaker-1…4` (from `speaker_index`, 
 A diff strikes the old value through. A `collapsed` mail is one line "From · date · subject" that opens on a click or ↵.
 Property values are plain text.
 
+**Blocks of `ext-ui-4` (Phase 17.Q).** Send these only when `hello` lists `ext-ui-4` (an older panel draws an unknown
+kind as an empty paragraph). troweld cleans them in `crates/troweld/src/ext_blocks.rs`:
+```json
+{"type":"timeline","items":[{"time":"09:12","title":"Session on **subscription**","meta":"Claude Code · 42 min","icon":"terminal","tone":"info"}]}
+{"type":"metrics","items":[{"label":"Claude subscription","value":"62 %","tone":"warning","hint":"resets Fri","sparkline":[12,18,31,44,62]}]}
+{"type":"image","path":"/home/you/Pictures/whiteboard.png","alt":"The whiteboard after standup","max_height":240}
+```
+- `timeline`: 28 px rows: `time` (plain, drawn in the tabular `numeric` style in a column as wide as the widest time), a
+  16 px `icon` (a Lucide name; otherwise, or for a name Trowel doesn't ship, a dot) on a rail joining the rows, `title`
+  (inline Markdown, converted by troweld to H; send `html` with H instead if you already have it) and `meta` (plain,
+  `text-tertiary`, right). `tone` (`accent`, `success`, `warning`, `danger`, `info`, `neutral`; the v4 `ok`, `warn`,
+  `blue`, `muted` are mapped) colours the icon or dot. At most 500 rows: the rest are cut and counted in `more`, drawn
+  as "N more". Rows without a title are dropped. troweld answers with `{time, html, meta?, icon?, tone?}` items.
+- `metrics`: tiles 8 px apart, four to a row (five or more wrap): `label` (caption), `value` (plain, `numeric` 15/20, in
+  the tone's colour when `tone` is set), `hint` (one plain `text-tertiary` line), `sparkline` (numbers; the last 120
+  finite ones are kept) drawn as a line in the tone's colour, else the accent, over its soft fill. Every tile of the block
+  keeps the same height. At most 16 tiles; a tile needs a `label`. The Process Monitor's detail is drawn by the same
+  component.
+- `image`: a local absolute `path` (`file` is read as `path`; a `file://` URL without percent-escapes as its path) to a
+  `png`, `jpg`/`jpeg`, `gif`, `webp` or `bmp` that troweld can `stat` as a file. Anything else (a web URL, a relative
+  path, `..`, a missing file, a folder, another extension) keeps the block with `path: ""`, and Trowel draws the error
+  state ("Can't show <alt>"). The picture is fitted to the reading width (never enlarged past its own size), at most
+  `max_height` px tall (48–1200, default 360), with `radiusMd` corners, a skeleton while it loads, and `alt` (plain) as
+  its caption. Not to be confused with the `image` *preview* type (`{type:"image", file}`), which is unchanged.
+
 **Reading zone.** → on an empty field (or Ctrl+→, or a click on the card) gives the preview or detail card the keys and a
 2 px focus ring: ↑↓ scroll 3 lines, Space / Shift+Space and PgDn / PgUp a page, Home / End, Tab / Shift+Tab walk links,
 citation chips, source rows, suggestion chips and folded mails, ↵ opens the focused one, Ctrl+A selects all text and
 Ctrl+C copies the selection (or, after Ctrl+A or with nothing selected, the whole card as plain text: code fenced, tables
 as Markdown, sources listed); Ctrl+K and your actions' keys still work; Esc, ← or a typed character (which goes to the
-field) give the keys back. A mouse selection stays inside one block; Ctrl+A then Ctrl+C is how to take everything.
+field) give the keys back. Since 17.Q the card is one selectable document: a mouse drag (it also enters the reading
+zone) or Shift+click selects across blocks, and Ctrl+C copies that selection as plain text in block order (code verbatim,
+a table row's cells tab-separated, a list item's marker and a transcript line's time and speaker kept when the start of
+the line is selected, blocks a blank line apart); a plain click clears it. When a `transcript` has segments with
+`hit: true`, the card opens on the first, ↑↓ in the reading zone move to the previous / next hit (no wrap; scrolling stays
+on Space / PgUp / PgDn / Home / End), the hit it is on gets a 2 px focus ring, and a chip at the card's bottom right says
+"2 of 5" (with ↑ ↓ keycaps while reading).
 
 **Forms.** Field `kind: "readonly"` shows its `value` as text (not editable, skipped by Tab); `disabled: true` draws any
 field dimmed and takes no keys. Both are submitted with their value as sent. A form with `dirty_guard: true` asks

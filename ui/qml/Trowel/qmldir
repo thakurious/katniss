@@ -52,7 +52,9 @@ ListRow 1.0 ListRow.qml
 ListPane 1.0 ListPane.qml
 ProcRow 1.0 ProcRow.qml
 ProcPane 1.0 ProcPane.qml
-Sparkline 1.0 Sparkline.qml
+MetricTile 1.0 MetricTile.qml
+Metrics 1.0 Metrics.qml
+RoundedImage 1.0 RoundedImage.qml
 TimerPane 1.0 TimerPane.qml
 SnippetPane 1.0 SnippetPane.qml
 SnippetEditor 1.0 SnippetEditor.qml
@@ -85,6 +87,7 @@ SegmentedField 1.0 SegmentedField.qml
 ToggleField 1.0 ToggleField.qml
 ProseText 1.0 ProseText.qml
 Prose 1.0 Prose.qml
+ProseSelection 1.0 ProseSelection.qml
 DetailFrame 1.0 DetailFrame.qml
 DetailHead 1.0 DetailHead.qml
 PropGrid 1.0 PropGrid.qml

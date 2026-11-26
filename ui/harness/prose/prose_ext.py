@@ -99,6 +99,39 @@ ROWS = [
     {"id": "ask", "title": "Why was the webhook down?", "subtitle": "Ask", "icon": "text", "group": "Notes"},
     {"id": "code", "title": "Release checklist", "subtitle": "Trowel", "icon": "doc", "group": "Notes"},
     {"id": "fail", "title": "An answer that fails", "subtitle": "Ask", "icon": "text", "group": "Notes"},
+    {"id": "day", "title": "Daybook · Wed 25 Nov", "subtitle": "6 sessions · 2 meetings", "icon": "calendar", "group": "Notes"},
+]
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+# Phase 17.Q (ext-ui-4 blocks): a Daybook-like detail with metrics, the day's timeline, an image, and a transcript whose
+# three query hits are far apart (↑↓ in the reading zone move between them).
+TRANSCRIPT = [
+    ("00:04", "Jazer", "Okay, so two things today: Orbit and the webhook."),
+    ("03:12", "Jazer", "The <b>royalty</b> reports are coming in from Orbit already, every week."),
+    ("03:19", "Jazer", "But none of the writers on them have Madworks accounts yet."),
+    ("03:41", "Jazer", "Accounts first, then works, then the rest. Three steps."),
+    ("04:02", "Alex", "And the Metrix webhook was down for about two hours yesterday evening."),
+    ("04:15", "Jazer", "Did we lose anything?"),
+    ("04:18", "Alex", "No, the retries caught up by midnight. I want an alert on it though."),
+    ("04:40", "Jazer", "Who owns the alert?"),
+    ("04:52", "Alex", "I'll take it, with a page after two missed deliveries."),
+    ("05:10", "Alex", "So we hold the statements until the <b>royalty</b> accounts exist."),
+    ("05:22", "Jazer", "Yes. Ronan can register the works in parallel."),
+    ("05:31", "Alex", "I'll send him the mapping today."),
+    ("05:40", "Jazer", "Then the <b>royalty</b> scope is yours for this sprint."),
+]
+DAY = [
+    {"type": "metrics", "items": [
+        {"label": "Sessions", "value": "6", "hint": "3 h 12 min", "sparkline": [1, 0, 2, 1, 1, 0, 1]},
+        {"label": "Commits", "value": "11", "tone": "success", "sparkline": [0, 2, 3, 1, 4, 1]},
+        {"label": "Meetings", "value": "2", "hint": "1 h 26 min"}]},
+    {"type": "timeline", "items": [
+        {"time": "09:12", "title": "Session on **subscription** in `acme`", "meta": "Claude Code · 42 min", "icon": "terminal"},
+        {"time": "10:00", "title": "Standup with Jazer and Ronan", "meta": "18 min", "icon": "mic", "tone": "info"},
+        {"time": "14:05", "title": "PR [#1479](https://example.com/pr/1479) merged", "meta": "acme-platform", "icon": "git-pull-request", "tone": "success"},
+        {"time": "16:30", "title": "Orbit royalty ingestion scope", "meta": "1 h 8 min", "icon": "mic"}]},
+    {"type": "image", "path": os.path.join(REPO, "reference", "screen.png"), "alt": "The search window", "max_height": 160},
+    {"type": "heading", "level": 2, "html": "Orbit call"},
+    {"type": "transcript", "segments": [{"t": t, "speaker": who, "html": h, "hit": "royalty" in h} for t, who, h in TRANSCRIPT]},
 ]
 # How far the Ask answer streams before pausing (HARNESS: a picture mid-stream), then the rest.
 PAUSE_AT = ANSWER.index("3. A replay")
@@ -135,6 +168,8 @@ def preview(rid, row):
              "markdown": MEETING, "footer": "Weekly sync · Wed 25 Nov"}
     elif row == "code":
         p = {"type": "markdown", "title": "Release checklist", "markdown": CODE}
+    elif row == "day":
+        p = {"type": "markdown", "title": "Wed 25 Nov", "subtitle": "Daybook", "markdown": "(blocks)", "blocks": DAY}
     else:
         sid = "s-%s-%d" % (row, rid)
         p = {"type": "text", "stream_id": sid, "initial": ""}
@@ -151,6 +186,6 @@ for line in rfile:
     msg = json.loads(line)
     ev = msg.get("event")
     if ev in ("ext_view_open", "ext_view_query"):
-        send({"op": "ext_view_rows", "view_session": msg["view_session"], "rows": ROWS, "status": "4 notes"})
+        send({"op": "ext_view_rows", "view_session": msg["view_session"], "rows": ROWS, "status": "5 notes"})
     elif ev == "ext_preview_request":
         preview(msg["request_id"], msg["row_id"])

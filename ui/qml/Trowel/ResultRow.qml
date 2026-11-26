@@ -86,16 +86,13 @@ Rectangle {
       name: root.kindIcon
       color: root.selected ? Tokens.text : Tokens.textSecondary
     }
-    Image {
+    // The 20 px thumbnail, cropped, with `radiusXs` corners.
+    RoundedImage {
       id: thumbImg
       anchors.fill: parent
+      radius: Tokens.radiusXs
       source: root.thumbFile.length ? "file://" + root.thumbFile : ""
-      sourceSize.width: Tokens.rowIconSize * 2
-      sourceSize.height: Tokens.rowIconSize * 2
-      asynchronous: true
-      cache: true
-      fillMode: Image.PreserveAspectCrop
-      visible: status === Image.Ready
+      sourceSize: Qt.size(Tokens.rowIconSize * 2, Tokens.rowIconSize * 2)
     }
   }
 

@@ -227,17 +227,15 @@ Item {
       border.color: Tokens.border
       clip: true
 
-      Image {
+      // The picture (an image, a PDF page, a video frame), fitted, with `radiusMd` corners (Quick Look draws this pane too).
+      RoundedImage {
         id: pic
         anchors.fill: parent
         anchors.margins: 1
         visible: root.showPicture
+        fit: true
         source: root.showPicture ? root.fileUrl(root.picturePath()) : ""
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
-        cache: true
-        sourceSize.width: Math.max(Math.round(width), 132)
-        sourceSize.height: Math.max(Math.round(height), 132)
+        sourceSize: Qt.size(Math.max(Math.round(width), 132), Math.max(Math.round(height), 132))
       }
 
       Rectangle {
