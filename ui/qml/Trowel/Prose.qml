@@ -34,6 +34,38 @@ Column {
   // A nested Prose (list item, quote) routes links to the outermost one.
   property var host: null
   readonly property int count: root.blocks ? root.blocks.length : 0
+  // A long document is drawn in batches (Phase 17.Q acceptance: a 64 KiB note swaps within 50 ms): the first
+  // `firstBatch` blocks (more than fill the card) on the frame the blocks arrive, then `batch` more each frame. A
+  // stream (the same document growing) and a nested Prose draw everything at once, as before.
+  readonly property int firstBatch: 24
+  readonly property int batch: 24
+  property int shown: 0
+  property string docKey: ""
+  // Also on creation: a Prose made with its blocks already bound gets no blocksChanged.
+  Component.onCompleted: root.reflow()
+  onBlocksChanged: root.reflow()
+  function reflow() {
+    // `count` may still hold the old length here (its binding updates after this handler), so read the blocks.
+    var n = root.blocks ? root.blocks.length : 0
+    var b0 = n > 0 ? root.blocks[0] : null
+    var key = b0 ? (b0.type || "") + ":" + String(b0.html || b0.text || b0.title || "").slice(0, 80) : ""
+    var sameDoc = key === root.docKey
+    root.docKey = key
+    if (root.host !== null || n <= root.firstBatch)
+      root.shown = n
+    else if (sameDoc && root.shown > 0)
+      root.shown = n // a stream growing, or the same note again: all at once, as before
+    else
+      root.shown = root.firstBatch
+  }
+
+  // The first batch waits ~2 frames so the visible part paints before any more is built.
+  Timer {
+    interval: 32
+    repeat: true
+    running: root.shown < root.count
+    onTriggered: root.shown = Math.min(root.count, root.shown + root.batch)
+  }
   // 64ch of body text, as CSS measures it (the width of "0").
   readonly property real measure: Math.min(width, Math.ceil(zero.advanceWidth * 64))
 
@@ -102,7 +134,14 @@ Column {
     delegate: Loader {
       id: cell
       required property int index
-      readonly property var block: root.blocks[index] || ({})
+      // A cell past `shown` keeps its old block, hidden: nothing is destroyed or laid out again until its batch.
+      property var block: ({})
+      Binding on block {
+        when: cell.index < root.shown
+        value: root.blocks[cell.index] || ({})
+        restoreMode: Binding.RestoreNone
+      }
+      visible: cell.index < root.shown
       readonly property bool withCaret: root.caret && index === root.count - 1
       readonly property bool wide: ["callout", "sources", "transcript", "diff", "mail", "turn", "properties", "timeline", "metrics", "image"].indexOf(cell.block.type) >= 0
       // A selection across blocks finds the block a text belongs to by this.

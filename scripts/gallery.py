@@ -35,7 +35,7 @@ steps = [
     {"do": "open", "payload": {"view": "timers"}, "wait": 800}, {"do": "shot", "name": "timers"},
     {"do": "close", "wait": 200}, {"do": "open", "payload": {"view": "procs"}, "wait": 2200}, {"do": "shot", "name": "procs"},
     {"do": "close", "wait": 200}, {"do": "open", "payload": {"view": "snippets"}, "wait": 800}, {"do": "shot", "name": "snippets"},
-    {"do": "close", "wait": 200}, {"do": "open", "payload": {"view": "themes"}, "wait": 800}, {"do": "shot", "name": "themes"},
+    {"do": "close", "wait": 200}, {"do": "open", "payload": {"view": "themes"}, "wait": 2500}, {"do": "shot", "name": "themes"},
     {"do": "close", "wait": 200}, {"do": "open", "payload": {"view": "menu"}, "wait": 800}, {"do": "shot", "name": "menu"},
     {"do": "close", "wait": 200}, {"do": "command", "id": "lock-keyboard", "wait": 800}, {"do": "shot", "name": "lock-keyboard"},
 ]

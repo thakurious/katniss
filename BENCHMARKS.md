@@ -40,6 +40,7 @@ irrelevant to us.
 | Keyword search (FTS5), 100k segments | ≤ 10 ms p95 | the per-keystroke path; see UI-DESIGN §5 for the end-to-end budget |
 | Hotkey → panel first frame (warm) | ≤ 50 ms | pre-mounted shell plugin |
 | Keystroke → keyword results painted | ≤ 40 ms p95 | |
+| Detail swap, 64 KiB note (Phase 17.Q) | ≤ 50 ms to the frame that draws it | `ui/harness/perf/run.sh gpu` (283 blocks, 20 swaps, GPU headless): measured 2026-11-26 **median 25–32 ms, p95 36–44 ms**; the rest of the note fills in over ~0.4 s (24 blocks a batch, every 32 ms). Before batching: median 61–69 ms, p95 81–95 ms (over). Software renderer is not representative (~2× slower) |
 | UI frame time (open, type, scroll) | p99 ≤ 16.6 ms at 60 Hz, 0 dropped frames/60 s | `QSG_RENDER_TIMING=1` |
 | Thumbnail (cached) | ≤ 5 ms daemon, ≤ 100 ms on screen | |
 | Startup reconcile (warm cache) | ≤ 1 s per 100k files | ROBUSTNESS F1 |
