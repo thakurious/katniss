@@ -3,7 +3,7 @@ import "DeskModel.js" as DeskModel
 import "Fmt.js" as Fmt
 
 // The Process Monitor detail (05-views-trowel → Process Monitor): the name and how many processes, the command line
-// in `code`, a metrics block of four 60 s sparklines (CPU, GPU, memory, disk; from `proc_detail`, refreshed each
+// in `code`, a metrics block (Metrics, as an extension's `metrics` block) of four 60 s sparklines (CPU, GPU, memory, disk; from `proc_detail`, refreshed each
 // sample) with tabular values, then Properties (PSS, Threads, Started, Scope, GPU engines). Ending one asks with the
 // panel's ConfirmSheet (ProcsView); a process Trowel won't end says why here.
 Item {
@@ -99,38 +99,33 @@ Item {
       }
     }
 
-    // The metrics block: four sparklines side by side.
-    Row {
-      id: metrics
+    // The metrics block: four 60 s sparklines side by side, drawn by the `metrics` block's own component (Metrics,
+    // MetricTile), so the Process Monitor and an extension's metrics look the same.
+    Metrics {
       width: parent.width
-      spacing: Tokens.px(12)
-      readonly property real cell: (width - spacing * 3) / 4
-      Sparkline {
-        width: metrics.cell
-        label: "CPU"
-        caption: DeskModel.pct(root.row ? root.row.cpu : null)
-        values: root.series("cpu")
-        max: 100
-      }
-      Sparkline {
-        width: metrics.cell
-        label: "GPU"
-        caption: DeskModel.pct(root.row ? root.row.gpu : null)
-        values: root.series("gpu")
-        max: 100
-      }
-      Sparkline {
-        width: metrics.cell
-        label: "Memory"
-        caption: DeskModel.bytes(root.row ? root.row.ram : null)
-        values: root.series("ram")
-      }
-      Sparkline {
-        width: metrics.cell
-        label: "Disk"
-        caption: root.row ? DeskModel.rate(root.row.disk_read, root.row.disk_write) : "—"
-        values: root.series("disk")
-      }
+      items: [{
+          "label": "CPU",
+          "value": DeskModel.pct(root.row ? root.row.cpu : null),
+          "sparkline": root.series("cpu"),
+          "max": 100,
+          "samples": 60
+        }, {
+          "label": "GPU",
+          "value": DeskModel.pct(root.row ? root.row.gpu : null),
+          "sparkline": root.series("gpu"),
+          "max": 100,
+          "samples": 60
+        }, {
+          "label": "Memory",
+          "value": DeskModel.bytes(root.row ? root.row.ram : null),
+          "sparkline": root.series("ram"),
+          "samples": 60
+        }, {
+          "label": "Disk",
+          "value": root.row ? DeskModel.rate(root.row.disk_read, root.row.disk_write) : "—",
+          "sparkline": root.series("disk"),
+          "samples": 60
+        }]
     }
 
     Rectangle {

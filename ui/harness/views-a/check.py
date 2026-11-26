@@ -18,7 +18,7 @@ for line in out.splitlines():
 steps = json.loads((here / "steps.json").read_text())
 shots = [s["name"] for s in steps if s.get("do") == "shot"]
 mine = ("AppPreview", "PreviewPane", "ClipPreview", "ClipboardView", "Snippet", "Timer", "ProgressRing", "Proc",
-        "Sparkline", "KeyLock", "ListPane", "CalcCard", "WeakerFold", "Banner", "MomentBar", "PlaceBadge", "ResultRow",
+        "Sparkline", "MetricTile", "Metrics", "KeyLock", "ListPane", "CalcCard", "WeakerFold", "Banner", "MomentBar", "PlaceBadge", "ResultRow",
         "SearchView", "DeskView", "DetailFrame", "DetailHead", "PropGrid", "PaneCallout", "ViewEmpty")
 errors = [l for l in out.splitlines() if re.search(r"ERROR|TypeError|ReferenceError|Unable to assign", l) and any(n in l for n in mine)]
 

@@ -52,7 +52,8 @@ ListRow 1.0 ListRow.qml
 ListPane 1.0 ListPane.qml
 ProcRow 1.0 ProcRow.qml
 ProcPane 1.0 ProcPane.qml
-Sparkline 1.0 Sparkline.qml
+MetricTile 1.0 MetricTile.qml
+Metrics 1.0 Metrics.qml
 RoundedImage 1.0 RoundedImage.qml
 TimerPane 1.0 TimerPane.qml
 SnippetPane 1.0 SnippetPane.qml
