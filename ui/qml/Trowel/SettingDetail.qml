@@ -624,7 +624,7 @@ FocusScope {
               y: (Type.body.lineHeight - height) / 2
               width: 6
               height: 6
-              radius: 3
+              radius: height / 2
               color: line.modelData.level === "OK" ? Tokens.success : (line.modelData.level === "WARN" ? Tokens.warning : Tokens.danger)
             }
             Text {

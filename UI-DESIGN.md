@@ -1,6 +1,6 @@
 # UI design & motion spec
 
-> **Phase 17 (P-D45, decision D1):** the Trowel design system, a private Claude Design canvas, is the spec
+> **Phase 17 (P-D45, decision D1):** the Trowel design system, `design/system/` (a copy of a private Claude Design canvas; the repo copy is canonical), is the spec
 > for how Trowel looks and moves (tokens, components, key map, motion, content rendering). Where this file and the design system
 > disagree on visuals, the design system wins; this file still holds the surfaces, behaviour and performance budgets. Code:
 > `ThemeModel.js`, `Tokens.qml`, `Type.qml`, `Motion.qml`, `Icon.qml` (Phase 17.A).

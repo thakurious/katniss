@@ -1051,7 +1051,7 @@ Item {
           required property int index
           width: index === root.step ? 16 : 6
           height: 6
-          radius: 3
+          radius: height / 2
           color: index === root.step ? Tokens.text : Tokens.borderStrong
           Behavior on width {
             NumberAnimation {
@@ -1077,12 +1077,12 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: Tokens.px(96)
         height: 4
-        radius: 2
+        radius: height / 2
         color: Tokens.surface2
         Rectangle {
           width: parent.width * root.modelProgress
           height: parent.height
-          radius: 2
+          radius: height / 2
           color: Tokens.accent
           Behavior on width {
             NumberAnimation {

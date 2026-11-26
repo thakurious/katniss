@@ -33,7 +33,7 @@ Item {
     id: seg
     width: Math.round(root.width * 0.3)
     height: parent.height
-    radius: 1
+    radius: height / 2
     color: Tokens.accent
     opacity: Motion.reduceMotion ? 0.35 : 1
     x: Motion.reduceMotion ? 0 : -width
@@ -42,7 +42,7 @@ Item {
       loops: Animation.Infinite
       from: -seg.width
       to: root.width
-      duration: 1100
+      duration: Motion.loopLoadingBar
       easing.type: Easing.Bezier
       easing.bezierCurve: Motion.easeStandard
     }

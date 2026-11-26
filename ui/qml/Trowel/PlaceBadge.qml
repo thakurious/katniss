@@ -10,7 +10,7 @@ Rectangle {
   implicitWidth: label.implicitWidth + 12
   implicitHeight: Tokens.px(20)
   radius: Tokens.radiusXs
-  color: onImage ? Qt.rgba(0, 0, 0, 0.6) : Tokens.surface2
+  color: onImage ? Qt.rgba(0, 0, 0, 0.6) : Tokens.surface2 // ds-allow: over an image, not a theme surface
   Text {
     id: label
     anchors.centerIn: parent

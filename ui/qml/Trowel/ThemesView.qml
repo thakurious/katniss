@@ -168,7 +168,7 @@ DeskView {
                 radius: width / 2
                 color: modelData
                 border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.12)
+                border.color: Qt.rgba(1, 1, 1, 0.12) // ds-allow: over an image, not a theme surface
               }
             }
           }

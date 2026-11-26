@@ -18,7 +18,7 @@ Item {
   Rectangle {
     anchors.fill: parent
     radius: height / 2
-    color: root.onImage ? Qt.rgba(1, 1, 1, 0.3) : Tokens.borderStrong
+    color: root.onImage ? Qt.rgba(1, 1, 1, 0.3) : Tokens.borderStrong // ds-allow: over an image, not a theme surface
   }
   Rectangle {
     x: parent.width * root.from
@@ -33,7 +33,7 @@ Item {
     y: -2
     width: 2
     height: parent.height + 4
-    radius: 1
+    radius: width / 2
     color: root.onImage ? "white" : Tokens.text
   }
 }

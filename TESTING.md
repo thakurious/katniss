@@ -113,6 +113,9 @@ lookups still work via keyword.
   rose-pine; every QML token must equal the model (catches a property QML leaves at its default), the faces must resolve to
   Inter and JetBrains Mono, every vendored icon must load. Pictures land in `ui/harness/out-tokens/`.
 - `python3 -I scripts/lucide-paths.py --check`: `LucidePaths.js` is generated from `icons/lucide/*.svg` and up to date.
+- `python3 -I scripts/ds-lint.py` (design system, `design/README.md` rule 2; also run as one check of `ui/harness/check.py`):
+  no colour, font-size, font-family, animation-duration or corner-radius literals in `ui/qml/Trowel/*.qml` and
+  `ui/omarchy-plugin/*.qml` outside the token sources and the Island; exceptions carry `// ds-allow: <reason>`.
 - `python3 -I ui/harness/keymap/check.py` (Phase 17.Q round 2; design system → Keyboard, "Verification"): real key events
   (QtTest) drive 15 panel views (Search, Home, Clipboard, Snippets, Timers, Process Monitor, Settings, Omarchy menu,
   Themes, Lock keyboard, Extensions, an extension list-detail view, a detail view, a form, a grid) and Quick Look through

@@ -779,7 +779,7 @@ Column {
                   property: "value"
                   from: 1
                   to: 0.55
-                  duration: 600
+                  duration: Motion.loopShimmer / 2
                   easing.type: Easing.InOutQuad
                 }
                 NumberAnimation {
@@ -787,7 +787,7 @@ Column {
                   property: "value"
                   from: 0.55
                   to: 1
-                  duration: 600
+                  duration: Motion.loopShimmer / 2
                   easing.type: Easing.InOutQuad
                 }
               }

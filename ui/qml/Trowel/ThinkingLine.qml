@@ -70,7 +70,7 @@ Item {
           loops: Animation.Infinite
           from: -band.span / 2
           to: base.implicitWidth + band.span / 2
-          duration: 1600
+          duration: Motion.loopThinking
         }
         Repeater {
           model: 3

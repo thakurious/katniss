@@ -527,6 +527,10 @@ if "--compare" in sys.argv:
             failed += 1
             diff = {f: (want.get(k, {}).get(f), have.get(k, {}).get(f)) for f in set(want.get(k, {})) | set(have.get(k, {})) if want.get(k, {}).get(f) != have.get(k, {}).get(f)}
             print("GOLDEN DIFF " + k + " " + json.dumps(diff))
+# The design-system lint (scripts/ds-lint.py): no colour, font, duration or radius literals in the panel's QML.
+_lint = subprocess.run([sys.executable, "-I", str(here.parent.parent / "scripts" / "ds-lint.py")], capture_output=True, text=True)
+checks.append(("design system: no colour, font, duration or radius literals (scripts/ds-lint.py)" + ("" if _lint.returncode == 0 else "\n" + _lint.stdout.rstrip()),
+               lambda s: _lint.returncode == 0))
 for name, check in checks:
     try:
         ok = check(states)

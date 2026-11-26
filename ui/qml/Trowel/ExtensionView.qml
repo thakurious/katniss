@@ -804,7 +804,7 @@ DeskView {
             anchors.verticalCenter: parent.verticalCenter
             width: Tokens.px(16)
             height: width
-            radius: 4
+            radius: Tokens.radiusXs
             color: Tokens.surface2
           }
           Rectangle {
@@ -812,7 +812,7 @@ DeskView {
             anchors.verticalCenter: parent.verticalCenter
             width: (skRow.width - x - 10) * skRow.modelData
             height: Tokens.px(10)
-            radius: 3
+            radius: height / 2
             color: Tokens.surface2
             clip: true
             Rectangle {
@@ -826,7 +826,7 @@ DeskView {
                 loops: Animation.Infinite
                 from: -skRow.width * 0.25
                 to: skRow.width
-                duration: 1200
+                duration: Motion.loopShimmer
               }
             }
           }

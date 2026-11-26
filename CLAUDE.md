@@ -17,7 +17,7 @@ plan is complete; your job is to execute it. Read this file at the start of **ev
    `PORT-MAP.md`, side by side. Cite `upstream/<path>:<line>` in comments where the port encodes a
    non-obvious upstream decision.
 2. `PORT-MAP.md` §Fidelity invariants for search/index constants, `PROTOCOL.md` for the wire
-   format, `UI-DESIGN.md` for UI numbers and motion, `ROBUSTNESS.md` for failure handling,
+   format, `design/system/` (the design system: how everything looks, moves and is keyed) and `UI-DESIGN.md` for surfaces and budgets, `ROBUSTNESS.md` for failure handling,
    `BENCHMARKS.md` for targets, and `TESTING.md` for gates.
 3. If a plan doc contradicts upstream or reality, **fix the doc in the same commit** and explain why
    in the commit message. Never let code and docs silently diverge.
@@ -38,6 +38,20 @@ plan is complete; your job is to execute it. Read this file at the start of **ev
 - Follow phase order and gates in `EXECUTION-PLAN.md`. Don't start a phase whose gate is red. The
   UI track may run against `troweld --mock` once Phase 1 has frozen the protocol.
 - Only add dependencies the docs name. Ask before adding anything else.
+
+## UI work (any QML, any extension-facing UI)
+
+- **The design system is the spec**: read `design/README.md` (rules, spec → code map), then the relevant sections of
+  `design/system/` (`README.md`, `01-anatomy`, `02-keyboard`, `03-motion`, `04-content-rendering`, `05-views-trowel`,
+  `07-extension-protocol-v5`). Build from the existing components (`ListRow`, `ActionBar`, `ActionPanel`, `Toast`,
+  `ConfirmSheet`, `Prose`, `ExtForm` fields, `DetailFrame`, …); don't hand-roll a row, a toast or text rendering.
+- Colours, fonts, radii and durations come from `Tokens` / `Type` / `Motion`; `scripts/ds-lint.py` (run by
+  `ui/harness/check.py`) fails on literals. Exceptions carry `// ds-allow: <reason>`.
+- Keys go through `KeyRouter.qml`; a view binds only View-pool keys (`design/system/02-keyboard.md`). Add a new view to
+  `ui/harness/keymap/check.py`.
+- Look at what you built: offscreen screenshots (`ui/harness/run.sh`, `scripts/gallery.py`) in light and dark themes.
+  The human signs off before gallery baselines change. If the design must change, change `design/system/` in the same
+  commit and say why.
 
 ## Ask the human before
 

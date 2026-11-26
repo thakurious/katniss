@@ -37,6 +37,12 @@ QtObject {
   readonly property var easeOut: [0.16, 1, 0.3, 1, 1, 1]
   readonly property var easeIn: [0.4, 0, 1, 1, 1, 1]
   readonly property var easeStandard: [0.2, 0, 0, 1, 1, 1]
+  // Loops (design system 03-motion: only progress loops). Not scaled by Reduce Motion: a loop stops instead.
+  readonly property int loopLoadingBar: 1100
+  readonly property int loopShimmer: 1200
+  readonly property int loopThinking: 1600
+  readonly property int loopRecording: 1400
+  readonly property int loopSpinner: 800
 
   function ms(n) {
     return root.reduceMotion ? 0 : n
