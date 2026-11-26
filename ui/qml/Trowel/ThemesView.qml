@@ -39,17 +39,8 @@ DeskView {
     view.panel.closeWithToast("Theme: " + view.panel.selectedRow.title)
   }
 
-  // ←/→ move one cell while the query is empty (the caret has nowhere to go then).
-  function key(event) {
-    if (view.query.composing())
-      return false
-    var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier)
-    if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !mods && !view.query.text.length) {
-      view.panel.moveSelection(event.key === Qt.Key_Left ? -1 : 1)
-      return true
-    }
-    return false
-  }
+  // ←/→ move one cell while the query is empty: KeyRouter does that for every view whose rows step more than one.
+
 
   // A theme's folder: the user's own first (~/.config/omarchy/themes), then Omarchy's; "Tokyo Night" → tokyo-night.
   function readLooks() {
@@ -155,16 +146,14 @@ DeskView {
           border.width: 1
           border.color: Tokens.border
           clip: true
-          Image {
+          // The wallpaper inside the 1 px border, its corners following the thumbnail's.
+          RoundedImage {
             id: wall
             anchors.fill: parent
             anchors.margins: 1
+            radius: Math.max(0, thumb.radius - 1)
             source: cell.look.wallpaper ? "file://" + cell.look.wallpaper : ""
-            sourceSize.width: width * 2
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            smooth: true
-            visible: status === Image.Ready
+            sourceSize: Qt.size(width * 2, height * 2)
           }
           Row {
             visible: wall.status !== Image.Ready && cell.colors.length > 2

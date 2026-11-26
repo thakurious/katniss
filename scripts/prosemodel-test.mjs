@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ProseModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { parse, inline, rich, richCode, plain, blocksOf, escapeHtml, linksOf, blocksText, linkSpans };", M);
+vm.runInNewContext(src + "\nthis.M = { parse, inline, rich, richCode, plain, blocksOf, escapeHtml, linksOf, blocksText, linkSpans, selectedPlain, joinSelection };", M);
 const P = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const parse = (s) => plain(P.parse(s));
@@ -238,6 +238,33 @@ test("17.G: link spans count characters as Qt draws them", () => {
   ]);
   const shown = "You use Stripe & the PR\u00a012\u00a0\u2029next b";
   for (const s of P.linkSpans(h)) assert.ok(s.end <= shown.length);
+});
+
+test("17.Q: a selection across blocks joins as plain text", () => {
+  // A heading, two list items (the first one's marker kept: its start is selected), a table's two cells of one row
+  // and part of the next, a code block verbatim (an empty line drawn as a no-break space), a transcript line.
+  const got = P.joinSelection([
+    { text: "Summary", code: false, prefix: "", block: 0, row: -1 },
+    { text: "Orbit reports\u00a04\u00a0 arrive", code: false, prefix: "- ", block: 1, row: -1 },
+    { text: "Jazer asked", code: false, prefix: "", block: 1, row: -1 },
+    { text: "When", code: false, prefix: "", block: 2, row: 0 },
+    { text: "What", code: false, prefix: "", block: 2, row: 0 },
+    { text: "18:40", code: false, prefix: "", block: 2, row: 1 },
+    { text: "fn main() {\u2029\u00a0\u2029    x\u00a0y\u2029}", code: true, prefix: "", block: 3, row: -1 },
+    { text: "The reports", code: false, prefix: "03:12 Jazer: ", block: 4, row: -1 },
+  ]);
+  assert.equal(got, "Summary\n\n- Orbit reports[4] arrive\nJazer asked\n\nWhen\tWhat\n18:40\n\nfn main() {\n\n    x\u00a0y\n}\n\n03:12 Jazer: The reports");
+  assert.equal(P.joinSelection([]), "");
+  assert.equal(P.selectedPlain("a\u2028b\u00a0c"), "a\nb c");
+});
+
+test("17.Q: timeline, metrics and image blocks copy as text", () => {
+  assert.equal(P.blocksText([
+    { type: "timeline", items: [{ time: "09:12", html: "Session on <b>subscription</b>", meta: "42 min" }, { time: "10:00", html: "Standup" }], more: 3 },
+    { type: "metrics", items: [{ label: "CPU", value: "12 %", hint: "8 cores" }, { label: "Calls", value: "41" }] },
+    { type: "image", path: "/x.png", alt: "The picker" },
+    { type: "image", path: "", alt: "" },
+  ]), "09:12  Session on subscription · 42 min\n10:00  Standup\n3 more\n\nCPU: 12 % (8 cores)\nCalls: 41\n\n[The picker]");
 });
 
 console.log(`prosemodel: ${n} tests passed`);

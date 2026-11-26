@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ListMerge.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { MORE_FILES, home, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands };", M);
+vm.runInNewContext(src + "\nthis.M = { MORE_FILES, home, strongApp, merge, clipRows, selectable, defaultSelection, ago, filterActions, matchCommands, fitTags };", M);
 const L = M.M;
 
 const files = [
@@ -260,6 +260,23 @@ test("extension sections sit before files and under the launcher sections", () =
   assert.deepEqual(ids(rows), ["hdr:apps", "app:firefox", "hdr:x:demo:all", "x:demo:a", ...ids(files)]);
   assert.equal(L.defaultSelection(rows, false), "app:firefox");
   assert.ok(L.selectable(rows, false).includes("x:demo:a"));
+});
+
+test("row tags: they fit as they are, or shrink and elide, never below 36 px (then the last goes)", () => {
+  const plain = (a) => JSON.parse(JSON.stringify(a));
+  // Room for both: natural widths.
+  assert.deepEqual(plain(L.fitTags([40, 50], 200, 6, 36)), [40, 50]);
+  // "Failed" + a long tag in 120 px: the short one keeps its width, the long one takes what is left and elides.
+  assert.deepEqual(plain(L.fitTags([46, 112], 120, 6, 36)), [46, 68]);
+  // Both long: each shrinks to the fair share.
+  assert.deepEqual(plain(L.fitTags([100, 100], 120, 6, 36)), [57, 57]);
+  // A share under 36 px drops the last tag; the first one then has the room.
+  assert.deepEqual(plain(L.fitTags([90, 90], 70, 6, 36)), [70, 0]);
+  // A tag naturally narrower than 36 px ("Fri") is never a reason to drop it.
+  assert.deepEqual(plain(L.fitTags([30, 40], 80, 6, 36)), [30, 40]);
+  // No room at all: nothing is drawn (never a clipped "ailed").
+  assert.deepEqual(plain(L.fitTags([46, 60], 20, 6, 36)), [0, 0]);
+  assert.deepEqual(plain(L.fitTags([], 100, 6, 36)), []);
 });
 
 console.log(`listmerge: ${n} tests passed`);

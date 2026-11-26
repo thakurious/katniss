@@ -16,6 +16,10 @@ DeskView {
   property string notice: ""
   readonly property alias pane: procPane
   sortKey: view.sort
+  // The sort pills are its scope strip (Tab walks them; Esc leaves the sort as it is).
+  scopeIds: DeskModel.SORTS
+  scopeNow: view.sort
+  scopeHome: view.sort
   emptyTitle: view.client.procRows.length ? "No process matches" : "Reading processes…"
   showEmpty: false
   overlayData: [
@@ -211,22 +215,25 @@ DeskView {
   function secondary() {
   }
 
-  function key(event) {
-    var ctrl = event.modifiers & Qt.ControlModifier
-    if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && !ctrl) {
-      view.cycleSort(event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
-      return true
-    }
-    if (ctrl && event.key === Qt.Key_G) {
+  // The sort pills sit in the scope strip: Tab / Shift+Tab walk them.
+  function cycleTabs(step) {
+    view.cycleSort(step)
+    return true
+  }
+  // Ctrl+G (pool: toggle grouping): apps ↔ processes.
+  function viewKey(name) {
+    if (name === "ctrl+g") {
       view.toggleGroup()
       return true
     }
-    if (ctrl && event.key === Qt.Key_C && view.panel.selectedType === "proc" && !view.query.hasSelectedText()) {
-      view.runAction("copypid")
-      return true
-    }
-    return false
+    return view.runLabelled(name)
   }
+  // Ctrl+C: the selected process's PID.
+  function copyKey() {
+    if (view.panel.selectedType === "proc")
+      view.runAction("copypid")
+  }
+
 
   Connections {
     target: view.client

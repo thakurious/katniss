@@ -77,10 +77,64 @@ hooks = """
       sources: p.sources.length, suggestions: p.kind === "text" ? p.stream.suggestions.length : 0, stops: kinds,
       blocks: p.proseBlocks.map(function (b) { return b.type }), paneWidth: p.width, cardWidth: p.cardWidth, contentWidth: p.contentWidth, padX: p.padX, padY: p.padY,
       listShown: v.hasList, fieldShown: v.fieldShown, reading: p.reading, stop: p.stop ? p.stop.kind + ":" + (p.stop.href || (p.stop.n >= 0 ? p.stop.n : p.stop.index)) : "",
-      allSelected: p.allSelected, copied: p.lastCopied, hits: hits,
+      allSelected: p.allSelected, copied: p.lastCopied, hits: hits, hitAt: p.hitAt, hitCount: p.hitCount, scrollY: Math.round(p.scrollY),
       toast: toast.visible ? toast.text : "", toastStyle: toast.style, toastId: toast.toastId, toastInPlace: toast.inPlace,
       sheet: confirmSheet.open, sheetTitle: confirmSheet.spec.title || "", actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : [],
       form: p.kind === "form" ? p.form.describe() : null, formDirty: p.form.dirty, formGuarded: p.form.guarded, formPage: p.form.page})
+  }
+  function harnessPane() { return root.views.ext.pane }
+  // ext-ui-4: the accessory, view state, grid and push-from-search, and the items a real click lands on.
+  function harnessQ() {
+    var v = root.views.ext, a = v.accessoryControl, p = v.pane
+    var tr = a.trigger || ({})
+    return JSON.stringify({view: root.view, crumb: root.current.crumb, layout: v.layout, selection: root.selection, query: query.text,
+      rows: root.shownRows().map(function (r) { return r.rowId }), stack: root.stack.depth, depth: v.innerDepth,
+      loading: !!root.current.loading, status: root.current.statusText, empty: root.current.showEmpty, emptyTitle: root.current.emptyTitle,
+      skeleton: v.skeleton.visible,
+      accessory: a.shown ? {kind: a.kind, text: tr.text || "", open: a.open, value: a.acc && a.acc.value !== undefined ? a.acc.value : null,
+        items: a.items.map(function (i) { return i.label + (i.checked ? "*" : "") }), at: a.at, cursor: a.cursor,
+        menu: a.menuItem.visible, calendar: a.calendarItem.visible, width: query.accessoryWidth} : null,
+      badge: query.countText, grid: v.isGrid ? {cols: v.gridCols, detail: v.gridDetail, cellWidth: v.grid.cellWidth, count: v.grid.count} : null,
+      reading: p.reading, preview: p.preview ? p.preview.type : null, previewTitle: p.preview && p.preview.title ? p.preview.title : "",
+      actionsOpen: actions.visible, actions: actions.visible ? actions.shown.map(function (x) { return x.id + ":" + x.label + ":" + (x.keys || "") }) : [],
+      toast: toast.visible ? toast.text : "", toastStyle: toast.style, caps: client.capabilities})
+  }
+  function harnessPickAction(id) { for (var i = 0; i < actions.shown.length; i++) if (actions.shown[i].id === id) { actions.run(i); return true } return false }
+  function harnessClickTarget(what, index) {
+    var a = root.views.ext.accessoryControl
+    if (what === "accessory") return {"item": a.triggerItem, "x": a.triggerItem.width / 2, "y": a.triggerItem.height / 2}
+    if (what === "option") return {"item": a.menuItem, "x": a.menuItem.width / 2, "y": a.menuItem.padding + (index + 0.5) * a.menuItem.itemHeight}
+    if (what === "tile") { var g = root.views.ext.grid; var c = g.cellWidth; return {"item": g, "x": g.leftMargin + (index % root.views.ext.gridCols + 0.5) * c, "y": g.topMargin + (Math.floor(index / root.views.ext.gridCols) + 0.5) * g.cellHeight - g.contentY} }
+    return null
+  }
+  function harnessHit(what, index) {
+    var t = harnessClickTarget(what, index), w = panel.contentItem, pt = t.item.mapToItem(w, t.x, t.y), it = w, chain = []
+    while (it) { var c = it.childAt(it === w ? pt.x : it.mapFromItem(w, pt.x, pt.y).x, it === w ? pt.y : it.mapFromItem(w, pt.x, pt.y).y); if (!c) break; chain.push(String(c).slice(0, 40)); it = c }
+    console.log("HARNESS hit-" + what + " " + JSON.stringify({pt: [pt.x, pt.y], chain: chain}))
+  }
+  // Phase 17.Q round 2 (ui/harness/keymap): the focus model and what the last key meant, for the keymap check.
+  function harnessKeyReset() { keys.last = ""; keys.lastZone = "" }
+  function harnessKeys() {
+    var v = root.current, acts = root.opened && !confirmSheet.open ? (v.actionsFor() || []) : [], ext = root.view === "ext"
+    var p = ext ? v.pane : null
+    return JSON.stringify({view: root.view, crumb: v.crumb, zone: keys.zone, last: keys.last, lastZone: keys.lastZone, opened: root.opened,
+      selection: root.selection, ids: root.selectableIds(v.calcShown), query: query.text, rowStep: v.rowStep, pageRows: v.pageRows,
+      layout: ext ? v.layout : "", depth: viewStack.depth + v.innerDepth, scope: v.scopeNow, scopes: v.scopeIds, homeScope: v.scopeHome,
+      actionsOpen: actions.visible, actionKeys: acts.map(function (a) { return keys.labelName(a.keys) }), actionCount: acts.length,
+      sheet: confirmSheet.open, toast: toast.visible ? toast.text : "", lastOpened: root.lastOpened, popover: !!v.popoverOpen,
+      scrollY: p ? Math.round(p.scrollY) : 0, hitAt: p ? p.hitAt : -1, hitCount: p ? p.hitCount : 0, reading: p ? p.reading : false,
+      selected: p ? p.selectedText() : "", gridDetail: ext ? v.gridDetail : false, settingsFocus: root.views.settings.detail.activeFocus,
+      snippetArgs: root.views.snippets.pane.editing, copied: p ? p.lastCopied : "", emptyTitle: v.emptyTitle, showEmpty: !!v.showEmpty,
+      tags: harnessTags()})
+  }
+  // The tags each drawn list row shows ("Failed:46" = text:width, width 0 = dropped).
+  function harnessTags() {
+    var lv = root.current.listView, out = []
+    if (!lv || !lv.contentItem)
+      return out
+    var walk = function (it) { if (!it) return; if (it.shownTags !== undefined && it.visible && it.shownTags.length) out.push(it.title + "|" + it.shownTags.join(",")); for (var i = 0; i < it.children.length; i++) walk(it.children[i]) }
+    walk(lv.contentItem)
+    return out
   }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
@@ -100,4 +154,7 @@ hooks = """
   }
 """
 i = src.rstrip().rfind("}")
-(here / "Panel.qml").write_text(src[:i] + hooks + "}\n")
+# Written whole and renamed into place: harness runs started side by side (ui/harness/keymap) never read half a file.
+tmp = here / (".Panel.qml.%d" % __import__("os").getpid())
+tmp.write_text(src[:i] + hooks + "}\n")
+tmp.replace(here / "Panel.qml")

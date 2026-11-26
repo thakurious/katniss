@@ -1,11 +1,12 @@
 //! Blocks an extension sends itself (protocol v5, Phase 17.G; `EXTENSIONS.md` §Protocol v5). troweld writes blocks for
 //! Markdown (`blocks.rs`); an extension may instead send `preview.blocks` with the v5 kinds (callout, sources,
-//! transcript, diff, mail, turn, properties) beside the 17.D ones. They are kept, never replaced, but cleaned here so
+//! transcript, diff, mail, turn, properties, and with `ext-ui-4` timeline, metrics and image) beside the 17.D ones. They are kept, never replaced, but cleaned here so
 //! the panel only ever sees the contract's shapes: unknown kinds and fields are dropped, plain-text fields stay
 //! strings, and every inline `html` is cut down to the contract's tags (`<b> <i> <s> <code> <a href> <cite>N</cite>
 //! <br>`); anything else in it becomes escaped text, so no extension can make Qt's rich text load an image or a style.
 
 use serde_json::{json, Map, Value};
+use std::path::Path;
 
 /// How deep blocks may nest (a list in a quote in a mail …).
 const MAX_DEPTH: usize = 6;
@@ -18,6 +19,14 @@ const CALLOUT_TONES: &[&str] = &["info", "warning", "danger", "neutral"];
 const PROPERTY_TONES: &[&str] = &[
     "ok", "warn", "muted", "accent", "blue", "success", "warning", "info", "danger",
 ];
+/// Rows of one timeline (more are cut and counted in `more`), tiles of one metrics block, samples of one sparkline.
+const MAX_TIMELINE: usize = 500;
+const MAX_METRICS: usize = 16;
+const MAX_SPARKLINE: usize = 120;
+/// An image block's height bounds in px (the panel's 1×; the default is the panel's when absent).
+const IMAGE_HEIGHT: (u64, u64) = (48, 1200);
+/// What an image block may point at: the formats Qt decodes here, by extension.
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 /// Cleans an extension's block list; `None` when it isn't a list.
 pub fn clean_blocks(v: &Value) -> Option<Value> {
@@ -219,8 +228,159 @@ fn block(b: &Value, depth: usize) -> Option<Value> {
                 .collect();
             json!({"type": "properties", "items": items})
         }
+        "timeline" => timeline(b),
+        "metrics" => metrics(b),
+        "image" => image(b),
         _ => return None,
     })
+}
+
+/// The fixed tones of a timeline row or a metric tile (contract 17.Q §1), the v4 names mapped onto them; `None` for
+/// anything else.
+fn tone(v: &Value) -> Option<&'static str> {
+    Some(match v.get("tone")?.as_str()? {
+        "accent" => "accent",
+        "success" | "ok" => "success",
+        "warning" | "warn" => "warning",
+        "danger" => "danger",
+        "info" | "blue" => "info",
+        "neutral" | "muted" => "neutral",
+        _ => return None,
+    })
+}
+
+/// A Lucide icon name as the panel looks it up (lower-case words and dashes), else `None`.
+fn icon_name(v: &Value) -> Option<String> {
+    let name = v.get("icon")?.as_str()?;
+    let ok = !name.is_empty()
+        && name.len() <= 48
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    ok.then(|| name.to_string())
+}
+
+/// Inline Markdown (a timeline title) as H: one paragraph's inline HTML from troweld's own parser, or the text escaped
+/// when it would parse as anything else (`- x`, `# x`, `1. x` stay literal).
+fn inline_markdown(md: &str) -> String {
+    let parsed = crate::blocks::markdown_to_blocks(md);
+    match parsed.as_array().map(Vec::as_slice) {
+        Some([one]) if one["type"] == "paragraph" => {
+            sanitize_inline(one["html"].as_str().unwrap_or(""))
+        }
+        _ => escape(md.trim()),
+    }
+}
+
+/// `timeline`: `{items: [{time, title (inline Markdown) | html (H), meta?, icon?, tone?}]}`, ≤ 500 rows; what is cut
+/// is counted in `more`. Rows without a time and a title are dropped.
+fn timeline(b: &Value) -> Value {
+    let given: Vec<&Value> = arr(b, "items")
+        .iter()
+        .filter(|it| !s(it, "title").trim().is_empty() || !s(it, "html").trim().is_empty())
+        .collect();
+    let items: Vec<Value> = given
+        .iter()
+        .take(MAX_TIMELINE)
+        .map(|it| {
+            let mut out = Map::new();
+            out.insert("time".into(), json!(s(it, "time")));
+            let h = if it.get("html").and_then(Value::as_str).is_some() {
+                html(it, "html")
+            } else {
+                inline_markdown(&s(it, "title"))
+            };
+            out.insert("html".into(), json!(h));
+            let meta = s(it, "meta");
+            if !meta.is_empty() {
+                out.insert("meta".into(), json!(meta));
+            }
+            if let Some(i) = icon_name(it) {
+                out.insert("icon".into(), json!(i));
+            }
+            if let Some(t) = tone(it) {
+                out.insert("tone".into(), json!(t));
+            }
+            Value::Object(out)
+        })
+        .collect();
+    let more = given.len().saturating_sub(MAX_TIMELINE);
+    json!({"type": "timeline", "items": items, "more": more})
+}
+
+/// `metrics`: `{items: [{label, value, tone?, hint?, sparkline?: [number]}]}`, ≤ 16 tiles with a label; a sparkline
+/// keeps its last 120 finite numbers.
+fn metrics(b: &Value) -> Value {
+    let items: Vec<Value> = arr(b, "items")
+        .iter()
+        .filter(|m| !s(m, "label").is_empty())
+        .take(MAX_METRICS)
+        .map(|m| {
+            let mut out = Map::new();
+            out.insert("label".into(), json!(s(m, "label")));
+            out.insert("value".into(), json!(s(m, "value")));
+            if let Some(t) = tone(m) {
+                out.insert("tone".into(), json!(t));
+            }
+            let hint = s(m, "hint");
+            if !hint.is_empty() {
+                out.insert("hint".into(), json!(hint));
+            }
+            let samples: Vec<f64> = arr(m, "sparkline")
+                .iter()
+                .filter_map(Value::as_f64)
+                .filter(|x| x.is_finite())
+                .collect();
+            if !samples.is_empty() {
+                let from = samples.len().saturating_sub(MAX_SPARKLINE);
+                out.insert("sparkline".into(), json!(samples[from..]));
+            }
+            Value::Object(out)
+        })
+        .collect();
+    json!({"type": "metrics", "items": items})
+}
+
+/// `image`: `{path, alt, max_height?}`. Only a local absolute path to a file troweld can `stat`, with an image
+/// extension, is kept (`file` is read as `path`; a `file://` URL as its path); anything else (a URL, a relative
+/// path, a missing file, a folder) keeps the block with `path: ""`, which the panel draws as its error state with the
+/// alt text. `max_height` is clamped to 48–1200 px.
+fn image(b: &Value) -> Value {
+    let given = b
+        .get("path")
+        .or_else(|| b.get("file"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let path = local_image(given).unwrap_or_default();
+    let mut out = Map::new();
+    out.insert("type".into(), json!("image"));
+    out.insert("path".into(), json!(path));
+    out.insert("alt".into(), json!(s(b, "alt")));
+    if let Some(h) = b.get("max_height").and_then(Value::as_f64) {
+        if h.is_finite() {
+            let h = (h.max(0.0).round() as u64).clamp(IMAGE_HEIGHT.0, IMAGE_HEIGHT.1);
+            out.insert("max_height".into(), json!(h));
+        }
+    }
+    Value::Object(out)
+}
+
+fn local_image(given: &str) -> Option<String> {
+    // A `file://` URL is taken as its path only when nothing in it is percent-encoded (no decoding here).
+    let p = match given.strip_prefix("file://") {
+        Some(rest) if rest.contains('%') => return None,
+        Some(rest) => rest,
+        None => given,
+    };
+    if !p.starts_with('/') || p.contains('\0') || p.split('/').any(|seg| seg == "..") {
+        return None;
+    }
+    let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
+    if !IMAGE_EXTS.contains(&ext.as_str()) {
+        return None;
+    }
+    std::fs::metadata(p).ok().filter(|m| m.is_file())?;
+    Some(p.to_string())
 }
 
 /// A list of sources (a `sources` block, or an `ext_text` part): `{n, title, meta?, kind?, target?}`, the title
@@ -443,5 +603,122 @@ mod tests {
             "nesting deeper than {MAX_DEPTH} is cut"
         );
         assert!(clean_blocks(&json!({"type": "paragraph"})).is_none());
+    }
+
+    #[test]
+    fn a_timeline_keeps_its_rows_cleaned_and_counts_what_it_cuts() {
+        let got = clean_blocks(&json!([{"type": "timeline", "items": [
+            {"time": "09:12", "title": "Session on **subscription** in `acme`", "meta": "Claude Code · 42 min", "icon": "terminal", "tone": "ok"},
+            {"time": "10:00", "html": "Standup <img src=x> <b>with</b> Jazer", "icon": "Not An Icon", "tone": "loud"},
+            {"time": "11:30", "title": "- a list marker stays text"},
+            {"time": "12:00", "title": "   "},
+            {"time": 13, "title": "a <script> in Markdown"}
+        ]}]))
+        .unwrap();
+        let t = &got[0];
+        assert_eq!(t["type"], "timeline");
+        let items = t["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4, "a row without a title is dropped: {t}");
+        assert_eq!(
+            items[0],
+            json!({"time": "09:12", "html": "Session on <b>subscription</b> in <code>acme</code>",
+                   "meta": "Claude Code · 42 min", "icon": "terminal", "tone": "success"})
+        );
+        assert_eq!(
+            items[1],
+            json!({"time": "10:00", "html": "Standup &lt;img src=x&gt; <b>with</b> Jazer"}),
+            "a bad icon and an unknown tone are dropped; H is cut"
+        );
+        assert_eq!(items[2]["html"], "- a list marker stays text");
+        assert_eq!(items[3]["time"], "13");
+        assert!(!items[3]["html"].as_str().unwrap().contains("<script>"));
+        assert_eq!(t["more"], 0);
+
+        let many: Vec<Value> = (0..620)
+            .map(|i| json!({"time": format!("{i}"), "title": "x"}))
+            .collect();
+        let got = clean_blocks(&json!([{"type": "timeline", "items": many}])).unwrap();
+        assert_eq!(got[0]["items"].as_array().unwrap().len(), MAX_TIMELINE);
+        assert_eq!(got[0]["more"], 120);
+    }
+
+    #[test]
+    fn metrics_keep_labelled_tiles_and_finite_samples() {
+        let spark: Vec<Value> = (0..150).map(|i| json!(i)).collect();
+        let got = clean_blocks(&json!([{"type": "metrics", "items": [
+            {"label": "Subscription", "value": "62 %", "tone": "warn", "hint": "resets Fri", "sparkline": spark},
+            {"label": "Calls today", "value": 41, "sparkline": [1, "2", null, 3.5]},
+            {"value": "no label"},
+            {"label": "Failures", "value": "0", "tone": "neon", "sparkline": []}
+        ]}]))
+        .unwrap();
+        let items = got[0]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3, "a tile without a label is dropped");
+        assert_eq!(items[0]["tone"], "warning");
+        assert_eq!(items[0]["hint"], "resets Fri");
+        let s0 = items[0]["sparkline"].as_array().unwrap();
+        assert_eq!(s0.len(), MAX_SPARKLINE, "the last 120 samples are kept");
+        assert_eq!(s0[0], json!(30.0));
+        assert_eq!(
+            items[1],
+            json!({"label": "Calls today", "value": "41", "sparkline": [1.0, 3.5]})
+        );
+        assert_eq!(items[2], json!({"label": "Failures", "value": "0"}));
+        let many: Vec<Value> = (0..30)
+            .map(|i| json!({"label": format!("m{i}"), "value": "1"}))
+            .collect();
+        let got = clean_blocks(&json!([{"type": "metrics", "items": many}])).unwrap();
+        assert_eq!(got[0]["items"].as_array().unwrap().len(), MAX_METRICS);
+    }
+
+    #[test]
+    fn an_image_is_a_local_file_troweld_can_stat_or_its_error_state() {
+        let dir = std::env::temp_dir().join(format!("trowel-ext-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("Shot 1.PNG");
+        std::fs::write(&png, b"not really a png").unwrap();
+        let txt = dir.join("secret.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        let png_s = png.to_str().unwrap().to_string();
+        let got = clean_blocks(&json!([
+            {"type": "image", "path": png_s, "alt": "The <b>picker</b>", "max_height": 5000, "junk": 1},
+            {"type": "image", "file": format!("file://{png_s}"), "alt": "by file", "max_height": 2},
+            {"type": "image", "path": "https://example.com/a.png", "alt": "a URL"},
+            {"type": "image", "path": "relative/a.png", "alt": "relative"},
+            {"type": "image", "path": format!("{}/../{}", dir.display(), "x.png"), "alt": "dot-dot"},
+            {"type": "image", "path": txt.to_str().unwrap(), "alt": "not an image"},
+            {"type": "image", "path": dir.join("gone.png").to_str().unwrap(), "alt": "missing"},
+            {"type": "image", "path": dir.to_str().unwrap(), "alt": "a folder"},
+            {"type": "image", "path": format!("file://{}/Shot%201.PNG", dir.display()), "alt": "encoded"}
+        ]))
+        .unwrap();
+        let b = got.as_array().unwrap();
+        assert_eq!(
+            b[0],
+            json!({"type": "image", "path": png_s, "alt": "The <b>picker</b>", "max_height": 1200}),
+            "alt is plain text (drawn as such), the height clamped, junk dropped"
+        );
+        assert_eq!(b[1]["path"], png_s);
+        assert_eq!(b[1]["max_height"], 48);
+        for (i, x) in b.iter().enumerate().skip(2) {
+            assert_eq!(
+                x["path"], "",
+                "block {i} ({}) keeps only its error state",
+                x["alt"]
+            );
+            assert!(x.get("max_height").is_none());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cleaning_twice_gives_the_same_blocks() {
+        let list = json!([
+            {"type": "timeline", "items": [{"time": "09:12", "title": "A **b**", "icon": "mic", "tone": "info"}]},
+            {"type": "metrics", "items": [{"label": "CPU", "value": "12 %", "sparkline": [1, 2, 3]}]},
+            {"type": "image", "path": "/nonexistent/a.png", "alt": "x", "max_height": 200}
+        ]);
+        let once = clean_blocks(&list).unwrap();
+        assert_eq!(clean_blocks(&once).unwrap(), once);
     }
 }

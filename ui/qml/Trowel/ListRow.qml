@@ -1,8 +1,11 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import "ListMerge.js" as ListMerge
 
 // Phase 17.C (component ListItem): one 36 px line: a 20 px lead (a status glyph, an icon, or a Nerd Font glyph), the
 // title, the subtitle inline after it (it drops first when space runs out), and at most two tags on the right (the
-// title keeps at least 55 % of the row). Selection is the neutral `selected` fill, no rail. The API is the one the
+// title keeps at least 55 % of the row: tags that don't fit shrink and elide, one narrower than ~36 px is dropped, never
+// clipped mid-word; ListMerge.fitTags). Selection is the neutral `selected` fill, no rail. The API is the one the
 // views already use; `glyphSpec` (the protocol's row `glyph`) and `iconName` (a Lucide name) are new.
 Item {
   id: root
@@ -118,15 +121,28 @@ Item {
     }
   }
 
-  // The right side: up to two tags, or a lone accessory as plain tabular text. Never more than 45 % of the row.
+  // The right side: up to two tags, or a lone accessory as plain tabular text. Never more than 45 % of the row; tags
+  // that don't fit shrink and elide, and one that would be narrower than 36 px is dropped (ListMerge.fitTags).
+  readonly property real rightBudget: Math.max(0, root.width * 0.45)
+  readonly property var tagWidths: {
+    var nat = []
+    for (var i = 0; i < tagRepeater.count; i++) {
+      var it = tagRepeater.itemAt(i) as AccessoryChip
+      nat.push(it ? it.naturalWidth : 0)
+    }
+    return ListMerge.fitTags(nat, root.rightBudget, tagRow.spacing, Tokens.px(36))
+  }
+  // What the harness reads: the tags drawn and their widths.
+  readonly property var shownTags: root.tags.map(function (t, i) {
+    return (t.text || "") + ":" + (root.tagWidths[i] || 0)
+  })
   Item {
     id: rightSide
     anchors.right: parent.right
     anchors.rightMargin: 10
     anchors.verticalCenter: parent.verticalCenter
-    width: Math.min(root.width * 0.45, root.tags.length ? tagRow.implicitWidth : (root.accessory.length ? value.implicitWidth : 0))
+    width: Math.min(root.rightBudget, root.tags.length ? tagRow.implicitWidth : (root.accessory.length ? value.implicitWidth : 0))
     height: Tokens.px(20)
-    clip: true
     Row {
       id: tagRow
       visible: root.tags.length > 0
@@ -134,11 +150,15 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       spacing: 6
       Repeater {
+        id: tagRepeater
         model: root.tags
         delegate: AccessoryChip {
           required property var modelData
+          required property int index
           text: modelData.text || ""
           tone: modelData.tone || ""
+          maxWidth: root.tagWidths[index] !== undefined ? root.tagWidths[index] : Tokens.px(112)
+          visible: root.tagWidths[index] === undefined || root.tagWidths[index] > 0
         }
       }
     }

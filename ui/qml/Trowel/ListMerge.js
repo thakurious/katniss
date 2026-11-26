@@ -513,3 +513,44 @@ function filterActions(actions, query) {
     return list[s.i]
   })
 }
+
+// A row's tags on its right side (design system → ListItem; Phase 17.Q round 2): `naturals` are the tags' own widths,
+// `budget` the room (45 % of the row, so the title keeps 55 %). When they don't fit, each shrinks (water-filling: a
+// tag narrower than the fair share keeps its width, the rest share what is left) and elides; when a tag would be
+// narrower than `min` (~36 px), the last tag is dropped and the rest fitted again. Returns one width per tag, 0 =
+// dropped.
+function fitTags(naturals, budget, spacing, min) {
+  var all = naturals.length
+  for (var n = all; n > 0; n--) {
+    var room = budget - spacing * (n - 1)
+    var out = []
+    var total = 0
+    for (var i = 0; i < n; i++) {
+      out.push(naturals[i])
+      total += naturals[i]
+    }
+    if (total > room) {
+      var order = out.map(function (w, k) {
+        return k
+      }).sort(function (a, b) {
+        return out[a] - out[b] || a - b
+      })
+      var left = room
+      for (var j = 0; j < order.length; j++) {
+        var share = left / (order.length - j)
+        var k = order[j]
+        out[k] = Math.max(0, Math.min(naturals[k], Math.floor(share)))
+        left -= out[k]
+      }
+    }
+    var smallest = Math.min.apply(null, out)
+    if (smallest >= Math.min(min, Math.min.apply(null, naturals.slice(0, n)))) {
+      while (out.length < all)
+        out.push(0)
+      return out
+    }
+  }
+  return naturals.map(function () {
+    return 0
+  })
+}

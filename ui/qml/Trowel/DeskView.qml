@@ -7,6 +7,8 @@ ViewBase {
   id: desk
   isDesk: true
   property alias rows: deskRows
+  // The plain list (a grid view draws its own and hides this one).
+  readonly property alias plainList: deskList
   // Rows by rowId (the ListModel holds only rowType/rowId/title, as the clipboard does).
   property var index: ({})
   // Omarchy commands, themes and the menu follow the daemon's `system_commands` reply.

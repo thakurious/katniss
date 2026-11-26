@@ -128,15 +128,17 @@ DeskView {
   }
 
   // Ctrl R restarts an extension Trowel runs (design system: Keyboard → view keys).
-  function key(event) {
+  // Ctrl+R (pool: reload / retry): restart the extension Trowel runs.
+  function viewKey(name) {
     var r = view.panel.selectedRow
-    if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_R && r && r.rowType === "extension") {
+    if (name === "ctrl+r" && r && r.rowType === "extension") {
       if (r.managed && r.state !== "disabled")
         view.runAction("restart")
       return true
     }
-    return false
+    return view.runLabelled(name)
   }
+
 
   // ↵ switches the extension on or off.
   function primary() {

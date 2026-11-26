@@ -1,4 +1,5 @@
 import QtQuick
+import "Keys.js" as Keys
 
 // One screen of the panel (PHASE11-PLAN 11.1). A view owns its list, its right-hand pane and the
 // rules for its rows; the Panel owns the field, footer, selection and routing, and talks to
@@ -37,18 +38,38 @@ Item {
   property int innerDepth: 0
   // The strip under the field: an Item the view parents into the shell; `tabHint` labels Tab.
   property Item toolbar: null
+  // ext-ui-4: the search accessory at the right end of the query band (an Item the view parents into the field;
+  // `accessoryShown` says whether it takes room now).
+  property var searchAccessory: null
+  property bool accessoryShown: false
   property bool toolbarShown: true
   property string tabHint: ""
   // What the shell's debugState/harness read.
   property var listView: null
   property string debugList: "list"
-  // ↑/↓ step (a thumbnail grid walks three).
+  // ↑/↓ step (a thumbnail grid walks three; a step over 1 also makes ←/→ on an empty query move one tile).
   property int rowStep: 1
+  // PgUp / PgDn move this many rows (of `rowStep`): what the list shows, less one.
+  property int pageRows: view.listView && view.listView.height > 0 ? Math.max(1, Math.floor(view.listView.height / (view.rowStep > 1 ? Tokens.px(150) : Tokens.rowHeight)) - 1) : 8
+  // ---- The focus model (KeyRouter): which zone has the keys while this view is on screen. ----
+  // "query" (default), "reading" (a detail's reading zone), "form" (a form or a pane editor has the keys).
+  property string focusZone: "query"
+  // A popover hangs from the query band (the search accessory's menu or calendar): it takes the keys first.
+  property bool popoverOpen: false
+  // The scope strip as Tab walks it (ids in order), the one selected ("" = none) and the view's default (Esc's scope
+  // step goes back to it). Views without scopes leave them empty.
+  property var scopeIds: []
+  property string scopeNow: ""
+  property string scopeHome: ""
+  // Ctrl C copies something even with no row selected (a detail view's answer).
+  property bool copiesWithoutRow: false
   // A card above the list (the calculator): its height pushes the list down; it can be selected.
   property real topInset: 0
   property bool calcShown: false
   property string emptyTitle: ""
   property string emptyDetail: ""
+  // The empty state's icon (a Lucide name; "" = the default dashed circle).
+  property string emptyGlyph: ""
   property bool showEmpty: view.model !== null && view.model.count === 0 && !view.calcShown
   property bool bodyVisible: view.hasList ? (view.model !== null && view.model.count > 0) : true
   // Desk views reuse one model; the shell treats them alike where it must.
@@ -85,8 +106,8 @@ Item {
   }
   function secondary() {
   }
+  // Shift+↵: the selection's tertiary action, when it has one (none by default: Shift+↵ never runs the primary).
   function tertiary() {
-    view.panel.openSelected()
   }
   function enterKey(how) {
     if (how === "ctrl")
@@ -96,19 +117,68 @@ Item {
     else
       view.panel.openSelected()
   }
-  // Ctrl+C with a row picked.
+  // ---- What the global keys mean here (KeyRouter calls these; a view never handles a key event itself). ----
+  // Ctrl+C with a row picked: the selection's primary text.
   function copyKey() {
     view.secondary()
   }
+  // Ctrl+Shift+P (pool: pin / unpin).
   function togglePin() {
   }
+  // Ctrl+Delete.
   function deleteRow() {
   }
-  // Keys the field passes on before the shell's own; true = handled.
-  function key(event) {
+  // Ctrl+1…9: the selection's numbered action, as the action panel lists it. True when one ran.
+  function numbered(n) {
+    return view.runLabelled("ctrl+" + n)
+  }
+  // Ctrl+E: edit the selection when it can be edited.
+  function editRow() {
+    return view.runLabelled("ctrl+e")
+  }
+  // Ctrl+Shift+C: copy a link to the selection.
+  function copyLink() {
+    return view.runLabelled("ctrl+shift+c")
+  }
+  // Ctrl+Y: Quick Look the selection. True when it did.
+  function lookKey() {
+    return view.runLabelled("ctrl+y")
+  }
+  // A View keys pool key (Keys.POOL): the view's own meaning for it, else the selection's action that shows it.
+  function viewKey(name) {
+    if (name === "ctrl+shift+p") {
+      view.togglePin()
+      return true
+    }
+    return view.runLabelled(name)
+  }
+  // → on an empty query (`ctrl` false) or Ctrl+→: give the detail the keys (reading). True when it took them.
+  function focusDetail(ctrl) {
     return false
   }
-  // Tab and Shift+Tab (±1), when the view has tabs or chips.
+  // A layout's own use of a global key before the map (a detail view scrolls with ↑↓): true, or a meaning to log.
+  function layoutKey(name, event) {
+    return false
+  }
+  // The open popover's keys (`popoverOpen`): true when used.
+  function popoverKey(event) {
+    return false
+  }
+  // Esc's scope step: back to the view's default scope tab; true when it moved.
+  function leaveScope() {
+    return false
+  }
+  // Runs the selection's action whose shortcut (as the action panel shows it) is `name`; true when there was one.
+  function runLabelled(name) {
+    var acts = view.actionsFor() || []
+    for (var i = 0; i < acts.length; i++)
+      if (Keys.labelName(acts[i].keys) === name) {
+        view.panel.runAction(acts[i].id)
+        return true
+      }
+    return false
+  }
+  // Tab and Shift+Tab (±1), when the view has tabs or chips; true when a tab was picked.
   function cycleTabs(step) {
     return false
   }
@@ -123,6 +193,10 @@ Item {
   function refocus() {
     view.focusField()
     view.query.selectAll()
+  }
+  // Esc's first step: close an open popover (the search accessory's menu or calendar); true when one was closed.
+  function closePopover() {
+    return false
   }
   // ↑/↓ drops a ↵ the view was holding back.
   function cancelEnter() {
@@ -161,6 +235,7 @@ Item {
     width: parent.width - 48
     title: view.emptyTitle
     detail: view.emptyDetail
+    icon: view.emptyGlyph.length ? view.emptyGlyph : "circle-dashed"
   }
 
   Row {
@@ -204,6 +279,14 @@ Item {
   }
 
   Component.onCompleted: {
+    if (view.searchAccessory) {
+      view.searchAccessory.parent = view.panel.accessoryHost
+      if ("popoverParent" in view.searchAccessory)
+        view.searchAccessory.popoverParent = view.panel.popoverHost
+      view.searchAccessory.visible = Qt.binding(function () {
+        return view.active && view.accessoryShown
+      })
+    }
     if (view.toolbar) {
       view.toolbar.parent = view.panel.toolbarHost
       view.toolbar.visible = Qt.binding(function () {

@@ -113,6 +113,16 @@ lookups still work via keyword.
   rose-pine; every QML token must equal the model (catches a property QML leaves at its default), the faces must resolve to
   Inter and JetBrains Mono, every vendored icon must load. Pictures land in `ui/harness/out-tokens/`.
 - `python3 -I scripts/lucide-paths.py --check`: `LucidePaths.js` is generated from `icons/lucide/*.svg` and up to date.
+- `python3 -I ui/harness/keymap/check.py` (Phase 17.Q round 2; design system → Keyboard, "Verification"): real key events
+  (QtTest) drive 15 panel views (Search, Home, Clipboard, Snippets, Timers, Process Monitor, Settings, Omarchy menu,
+  Themes, Lock keyboard, Extensions, an extension list-detail view, a detail view, a form, a grid) and Quick Look through
+  all 28 global keys (plus Ctrl+K again and Esc out of a reading / form zone), and checks each against its documented
+  meaning, computed from the state before the key (the next row, the next scope tab, the Esc order…) or a documented
+  "nothing"; also: no view offers an action on a key outside the global keys and the View keys pool, pool keys, the
+  reading zone's Shift+arrow selection, ↑↓ from a detail view's query walking a transcript's hits, contract §7's
+  no-scope state and empty text, tags never clipped. Lock keyboard never gets ↵ / Ctrl ↵ / Shift ↵ (that would lock the
+  real keyboard). The table of every cell lands in `ui/harness/out/keymap/keymap.txt`.
+- `node scripts/keys-test.mjs`: `Keys.js`, the key map as data (names, meanings, the pool, what an action may bind).
 
 ## 5. CI
 

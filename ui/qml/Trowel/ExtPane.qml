@@ -15,6 +15,10 @@ import "ExtModel.js" as ExtModel
 // ring; ↑↓ scroll 3 lines, Space / PgUp / PgDn a page, Home / End, Tab / Shift+Tab walk links, citations, sources and
 // chips, ↵ opens the focused one, Ctrl+A selects everything and Ctrl+C copies the selection (or everything) as plain
 // text; Esc, ← or a typed character give the keys back to the field.
+//
+// Phase 17.Q: a mouse drag (or Shift+click) selects across blocks (ProseSelection over the card); Ctrl+C copies that
+// selection in block order. When a transcript has query hits, ↑↓ in the reading zone move between them (the card
+// scrolls the hit a third down and rings it) and a chip at the card's bottom right says "2 of 5".
 FocusScope {
   id: root
   required property var client
@@ -33,6 +37,8 @@ FocusScope {
   readonly property string streamError: root.kind === "text" ? root.stream.error : ""
   // Keys the reading zone doesn't take (Ctrl+K, an action's Ctrl+digit): the view's handler, returning true if used.
   property var keyFallback: null
+  // A form field's leftover keys that mean the same everywhere (Ctrl W, Ctrl K): KeyRouter.zoneKey.
+  property var formKeyFallback: null
   signal escaped
   // A character typed in the reading zone: it goes to the query.
   signal typed(string text)
@@ -56,6 +62,7 @@ FocusScope {
       root.stream = ExtModel.newStream({})
       root.expectForm = false
       root.stopAt = -1
+      root.resetHits()
       flick.contentY = 0
       flick.follow = true
     }
@@ -83,6 +90,7 @@ FocusScope {
     root.expectForm = false
     root.shownKey = ""
     root.stopAt = -1
+    root.resetHits()
     flick.contentY = 0
     flick.follow = true
   }
@@ -207,6 +215,7 @@ FocusScope {
   readonly property real contentWidth: root.detail ? Math.min(flick.width, Tokens.px(680)) - 2 * root.padX : flick.width - 2 * root.padX
   // What the harness and the view read about the layout.
   readonly property real cardWidth: root.width - root.cardLeft - root.cardRight
+  readonly property real scrollY: flick.contentY
 
   // ---- The reading zone. ----
   readonly property bool reading: reader.activeFocus
@@ -327,13 +336,9 @@ FocusScope {
     return root.scrollBy(dir * Math.max(Tokens.px(60), flick.height - Tokens.px(40)))
   }
 
+  // Every selectable text on the card in reading order (the texts and code blocks of the Prose).
   function texts() {
-    var out = []
-    root.walk(content, function (it) {
-      if (it.proseText === true)
-        out.push(it)
-    })
-    return out
+    return selection.selectables()
   }
   function selectEverything() {
     var t = root.texts()
@@ -376,17 +381,29 @@ FocusScope {
         }]))
     return parts.join("\n\n")
   }
-  // What Ctrl+C copies: one text's selection, else everything.
+  // The selection across blocks as plain text ("" when nothing is selected).
+  function selectedText() {
+    return selection.text()
+  }
+  // What Ctrl+C copies: the selection (across blocks, in block order), else everything.
   function copyText() {
     if (!root.allSelected) {
-      var t = root.texts()
-      for (var i = 0; i < t.length; i++)
-        if (t[i].selectedText.length)
-          return t[i].selectedText
+      var t = selection.text()
+      if (t.length)
+        return t
     }
     return root.plainText()
   }
   property string lastCopied: ""
+  // Copies a plain string (a row's title from Ctrl+C in the list).
+  function copyPlain(t) {
+    clipboard.text = t
+    clipboard.selectAll()
+    clipboard.copy()
+    clipboard.deselect()
+    root.lastCopied = t
+    return true
+  }
   function copy() {
     var t = root.copyText()
     clipboard.text = t
@@ -402,10 +419,19 @@ FocusScope {
     var ctrl = event.modifiers & Qt.ControlModifier
     var shift = event.modifiers & Qt.ShiftModifier
     var k = event.key
-    if (k === Qt.Key_Escape || (k === Qt.Key_Left && !ctrl)) {
+    if (k === Qt.Key_Escape || (k === Qt.Key_Left && !ctrl && !shift)) {
       root.leaveReading()
       return true
     }
+    // Shift+arrows select across blocks (design system → Content rendering): ↑↓ a line, ←→ a character.
+    if (shift && !ctrl && (k === Qt.Key_Up || k === Qt.Key_Down || k === Qt.Key_Left || k === Qt.Key_Right)) {
+      root.allSelected = false
+      selection.extendBy(k === Qt.Key_Up || k === Qt.Key_Left ? -1 : 1, k === Qt.Key_Up || k === Qt.Key_Down ? "line" : "char")
+      return true
+    }
+    // A transcript with query hits: ↑↓ move between them (no wrap); otherwise they scroll 3 lines.
+    if ((k === Qt.Key_Up || k === Qt.Key_Down) && !ctrl && !shift && root.hitCount > 0)
+      return root.showHit(root.hitAt + (k === Qt.Key_Up ? -1 : 1)) || true
     if (k === Qt.Key_Up)
       return root.scrollBy(-3 * Type.body.lineHeight)
     if (k === Qt.Key_Down)
@@ -443,22 +469,50 @@ FocusScope {
     return false
   }
 
+  // ---- A transcript's query hits (segments with `hit`): which one the card is on, of how many. ----
+  property int hitAt: -1
+  property int hitCount: 0
+  function hitItems() {
+    var out = []
+    root.walk(content, function (it) {
+      if (it.isHit !== undefined) {
+        if (it.isHit === true)
+          out.push(it)
+        else
+          it.hitCurrent = false
+      }
+    })
+    out.sort(function (a, b) {
+      return a.mapToItem(content, 0, 0).y - b.mapToItem(content, 0, 0).y
+    })
+    return out
+  }
+  function resetHits() {
+    root.hitAt = -1
+    root.hitCount = 0
+  }
+  // Goes to hit `i` (clamped): scrolls it a third down the card and rings it. False when there are none.
+  function showHit(i) {
+    var hits = root.hitItems()
+    root.hitCount = hits.length
+    if (!hits.length) {
+      root.hitAt = -1
+      return false
+    }
+    root.hitAt = Math.max(0, Math.min(hits.length - 1, i))
+    for (var k = 0; k < hits.length; k++)
+      hits[k].hitCurrent = k === root.hitAt
+    var y = hits[root.hitAt].mapToItem(content, 0, 0).y + content.y
+    flick.contentY = Math.max(0, Math.min(Math.max(0, flick.contentHeight - flick.height), y - flick.height / 3))
+    flick.follow = false
+    return true
+  }
+
   // Scrolls a query's first hit (a transcript segment with `hit`) into view, a third down the card.
   Timer {
     id: hitTimer
     interval: 30
-    onTriggered: {
-      var first = null
-      root.walk(content, function (it) {
-        if (it.isHit === true && (first === null || it.mapToItem(content, 0, 0).y < first.mapToItem(content, 0, 0).y))
-          first = it
-      })
-      if (first) {
-        var y = first.mapToItem(content, 0, 0).y
-        flick.contentY = Math.max(0, Math.min(Math.max(0, flick.contentHeight - flick.height), y - flick.height / 3))
-        flick.follow = false
-      }
-    }
+    onTriggered: root.showHit(0)
   }
 
   TextEdit {
@@ -584,6 +638,7 @@ FocusScope {
         Prose {
           visible: root.beforeBlocks.length > 0
           width: parent.width
+          selectByMouse: false
           blocks: root.beforeBlocks
           onCiteActivated: n => root.openSource(n)
           onLinkOpened: link => {
@@ -617,6 +672,7 @@ FocusScope {
         Prose {
           id: prose
           width: parent.width
+          selectByMouse: false
           blocks: root.proseBlocks
           caret: root.kind === "text" && root.streaming && (root.stream.gotText || root.thinking.phase === "none")
           focusedSource: root.stop && root.stop.kind === "source" ? root.stop.n : -1
@@ -720,6 +776,64 @@ FocusScope {
       }
     }
 
+    // One selection across the card's blocks: a drag or Shift+click (it also gives the card the keys).
+    ProseSelection {
+      id: selection
+      anchors.fill: flick
+      scope: content
+      scroller: flick
+      onStarted: {
+        if (!root.reading)
+          root.read()
+        root.allSelected = false
+      }
+      onCleared: root.allSelected = false
+    }
+
+    // Which transcript hit the card is on ("2 of 5"), with the keys that move it while reading.
+    Rectangle {
+      id: hitChip
+      visible: root.hitCount > 0 && root.readable
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.rightMargin: Tokens.px(14)
+      anchors.bottomMargin: Tokens.px(10)
+      width: hitRow.implicitWidth + Tokens.px(16)
+      height: Tokens.px(26)
+      radius: Tokens.radiusSm
+      // Opaque (the popover surface): it floats over the text it scrolls past.
+      color: Tokens.raised
+      border.width: 1
+      border.color: Tokens.border
+      z: 2
+      Row {
+        id: hitRow
+        anchors.centerIn: parent
+        spacing: Tokens.px(6)
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: qsTr("%1 of %2").arg(Math.max(1, root.hitAt + 1)).arg(root.hitCount)
+          textFormat: Text.PlainText
+          color: Tokens.textSecondary
+          font.family: Type.caption.family
+          font.pixelSize: Type.caption.size
+          font.features: ({
+              "tnum": 1
+            })
+        }
+        Keycap {
+          visible: root.reading
+          anchors.verticalCenter: parent.verticalCenter
+          label: "↑"
+        }
+        Keycap {
+          visible: root.reading
+          anchors.verticalCenter: parent.verticalCenter
+          label: "↓"
+        }
+      }
+    }
+
     // A click on the card reads it (design system → Keyboard, "clicking the detail card").
     TapHandler {
       acceptedButtons: Qt.LeftButton
@@ -781,17 +895,18 @@ FocusScope {
       root.client.extRun(root.extId, root.itemId, actionId, root.session, values)
     }
     onEscaped: root.escaped()
+    globalKey: root.formKeyFallback
   }
 
-  Image {
+  // An image preview, fitted, with `radiusMd` corners.
+  RoundedImage {
     visible: root.kind === "image"
     anchors.fill: parent
     anchors.topMargin: root.cardTop + root.padY
     anchors.bottomMargin: root.cardTop + root.padY
     anchors.leftMargin: root.cardLeft + root.padX
     anchors.rightMargin: root.cardRight + root.padX
-    fillMode: Image.PreserveAspectFit
-    asynchronous: true
+    fit: true
     source: root.kind === "image" && root.preview.file ? "file://" + root.preview.file : ""
   }
 }

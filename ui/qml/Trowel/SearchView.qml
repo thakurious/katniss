@@ -370,8 +370,16 @@ ViewBase {
   function enterNow(how) {
     if (how === "ctrl")
       view.secondary()
+    else if (how === "shift")
+      view.tertiary()
     else
       view.panel.openSelected()
+  }
+
+  // Shift+↵: an extension hit's tertiary action; nothing else in the search has one.
+  function tertiary() {
+    if (view.panel.selectedType === "extrow")
+      view.runExt("shift+enter")
   }
 
   // Runs a deferred ↵ once nothing it waits for is out (or when its timer gives up).
@@ -476,15 +484,37 @@ ViewBase {
     var a = ExtModel.actionForKey(r, name)
     if (!a)
       return
+    view.runExtAction(r, a)
+  }
+
+  // ext-ui-4 (contract §5): an action that carries `push` opens that extension view on top of the search, with no
+  // round trip; Esc / ⌫ come back to the same query with this hit selected. Any other action runs and closes.
+  function runExtAction(r, a) {
+    if (a.push && a.push.view_id) {
+      view.panel.navigate("ext", {
+        "ext": r.extId,
+        "view_id": a.push.view_id,
+        "params": a.push.params || ({})
+      }, "push")
+      return
+    }
     view.client.extRun(r.extId, r.itemId, a.id, null, null)
     view.panel.dismiss()
   }
 
+  // Ctrl+C: the selection's primary text — a file's path, the calculator's result, a snippet's text, an extension
+  // hit's `ctrl+c` action. An app or a command has none.
   function copyKey() {
-    if (view.panel.selectedType === "row")
+    var t = view.panel.selectedType
+    if (t === "row") {
       view.client.copyPath(view.panel.selectedRow)
-    else
+      view.panel.toast.show("Copied the path")
+    } else if (t === "calc")
+      view.copyCalc("copy")
+    else if (t === "snippet")
       view.secondary()
+    else if (t === "extrow")
+      view.runExt("ctrl+c")
   }
 
   function copyCalc(mode) {
@@ -687,6 +717,10 @@ ViewBase {
     } else if (t === "snippet") {
       snippetOps.run(id)
     } else if (t === "extrow") {
+      var acts = r.actions || []
+      for (var ai = 0; ai < acts.length; ai++)
+        if (acts[ai].id === id)
+          return view.runExtAction(r, acts[ai])
       client.extRun(r.extId, r.itemId, id, null, null)
       panel.dismiss()
     } else if (t === "row") {
@@ -701,44 +735,54 @@ ViewBase {
     }
   }
 
-  // ---- Keys before the shell's own. ----
-  function key(event) {
-    var ctrl = event.modifiers & Qt.ControlModifier
-    var shift = event.modifiers & Qt.ShiftModifier
-    var panel = view.panel
-    var snippet = panel.selectedType === "snippet"
-    if (snippet && ctrl && event.key === Qt.Key_E) {
-      snippetOps.run("edit")
-      return true
-    }
-    if (snippet && ctrl && shift && event.key === Qt.Key_N) {
-      snippetOps.run("new")
-      return true
-    }
-    if (snippet && ctrl && event.key === Qt.Key_Delete) {
+  // ---- What the global keys mean here (KeyRouter; design system → Keyboard). ----
+  // The reading zone of an extension hit's preview (→ on an empty query, Ctrl+→): the only detail here with one.
+  focusZone: hitPane.reading ? "reading" : "query"
+  scopeIds: tabs.ids.filter(function (id) {
+    return !tabs.isEmpty(id)
+  })
+  scopeNow: tabs.current
+  scopeHome: "all"
+  function focusDetail(ctrl) {
+    return view.panel.selectedType === "extrow" && hitPane.read()
+  }
+  // Esc's scope step: back to the All tab.
+  function leaveScope() {
+    return view.leaveTab()
+  }
+  // Ctrl+Delete: a snippet goes (with its own confirm), an extension hit runs its `ctrl+delete` action.
+  function deleteRow() {
+    var t = view.panel.selectedType
+    if (t === "snippet")
       snippetOps.remove()
+    else if (t === "extrow")
+      view.runExt("ctrl+delete")
+  }
+  // Ctrl+↑ / Ctrl+↓ (pool: reorder) move a Home pin; Ctrl+Shift+P pins; the rest are the selection's own pool keys.
+  function viewKey(name) {
+    if (name === "ctrl+up" || name === "ctrl+down")
+      return view.movePinned(name === "ctrl+up" ? -1 : 1) || view.runLabelled(name)
+    if (name === "ctrl+shift+p") {
+      view.togglePin()
       return true
     }
-    if (panel.selectedType === "extrow") {
-      var name = ExtModel.keyName(event.key, ctrl, shift)
-      if (name.length && name !== "enter" && name !== "ctrl+enter" && name !== "shift+enter" && ExtModel.actionForKey(panel.selectedRow, name)) {
-        view.runExt(name)
-        return true
-      }
-    }
-    if (ctrl && shift && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
-      return view.movePinned(event.key === Qt.Key_Up ? -1 : 1)
-    // Phase 17.B (D8): Space always types; Quick Look (and opening the weaker matches) is Ctrl+Y. Ctrl+1…9 no
-    // longer pick kind tabs (Tab does): they run the selected row's numbered actions, above.
-    if (ctrl && event.key === Qt.Key_Y && panel.selection.length) {
-      if (panel.selection === view.client.weakerId) {
-        view.client.showWeaker = !view.client.showWeaker
-        view.showWeaker = view.client.showWeaker
-      } else
-        view.quickLook()
+    return view.runLabelled(name)
+  }
+  // Ctrl+Y: Quick Look the file (or open the weaker matches when the fold is selected). Space always types (D8).
+  function lookKey() {
+    var panel = view.panel
+    if (!panel.selection.length)
+      return false
+    if (panel.selection === view.client.weakerId) {
+      view.client.showWeaker = !view.client.showWeaker
+      view.showWeaker = view.client.showWeaker
       return true
     }
-    return false
+    if (panel.selectedType === "row") {
+      view.quickLook()
+      return true
+    }
+    return view.runLabelled("ctrl+y")
   }
 
   Connections {
@@ -932,13 +976,20 @@ ViewBase {
     now: view.panel.now
   }
   ExtPane {
+    id: hitPane
     anchors.fill: parent
     visible: view.panel.selectedType === "extrow"
     client: view.client
     // Only while the search is the view on screen: an extension view has its own pane, and two panes asking the
     // extension for the same row each show whichever answer arrives last (the plain one hid the edit form).
     row: view.active && view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
+    keyFallback: view.panel.router.readingKey
+    formKeyFallback: view.panel.router.zoneKey
     onEscaped: view.query.forceActiveFocus()
+    onTyped: function (t) {
+      view.query.text = view.query.text + t
+      view.query.forceActiveFocus()
+    }
   }
   SnippetPane {
     id: snippetPane

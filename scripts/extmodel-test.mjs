@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions, viewFrame, shortDay, accessoryOf, accessoryTrigger, accessoryAction, accessoryItems, withAccessoryValue, tiles, emptyText };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -337,6 +337,56 @@ test("17.G: sources from the stream and from blocks; Ctrl+n finds source n; Ctrl
   assert.equal(X.sourceFor(all, 2), null);
   const acts = plain(X.detailActions([{ id: "ask", label: "Follow up", keys: "enter" }, { id: "snooze", label: "Snooze", keys: "ctrl+4" }], all));
   assert.deepEqual(acts.map((a) => a.id + "/" + a.keys), ["ask/↵", "snooze/ctrl 4", "source:1/ctrl 1"]);
+});
+
+test("ext-ui-4: an accessory's trigger, its Ctrl+K entry and its menu", () => {
+  const today = new Date(2026, 10, 26);
+  const dd = { kind: "dropdown", id: "group", label: "Group", options: [{ id: "apps", label: "Apps" }, { id: "procs", label: "Processes" }], value: "procs" };
+  assert.deepEqual(plain(X.accessoryTrigger(dd, today)), { icon: "", text: "Processes", chevron: true, placeholder: false });
+  assert.deepEqual(plain(X.accessoryAction(dd)), { id: "accessory:group", label: "Group…", keys: "", icon: "filter", destructive: false, group: "accessory" });
+  assert.deepEqual(plain(X.accessoryItems(dd, "")).map((i) => i.label + (i.checked ? "✓" : "")), ["Apps", "Processes✓"]);
+  const date = { kind: "date", id: "day", label: "Pick a day", value: null };
+  assert.deepEqual(plain(X.accessoryTrigger(date, today)), { icon: "calendar", text: "Pick a day", chevron: true, placeholder: true });
+  assert.equal(X.accessoryAction(date).label, "Pick a day…");
+  assert.equal(X.accessoryAction({ kind: "date", id: "d", label: "Pick a day…" }).label, "Pick a day…", "no doubled ellipsis");
+  assert.equal(X.accessoryTrigger(X.withAccessoryValue(date, "2026-11-20"), today).text, "Fri 20 Nov");
+  assert.equal(X.shortDay("2025-12-31", today), "Wed 31 Dec 2025");
+  assert.equal(date.value, null, "withAccessoryValue copies");
+  const st = { kind: "status", text: "Indexing 42 %", icon: "refresh-cw" };
+  assert.equal(X.accessoryAction(st), null, "a status word is not an action");
+  assert.equal(X.accessoryTrigger(st, today).chevron, false);
+  assert.equal(X.accessoryOf({ kind: "dropdown", id: "x", options: [] }), null);
+  assert.equal(X.accessoryOf(null), null);
+  const many = { kind: "dropdown", id: "p", options: "abcdefghij".split("").map((c) => ({ id: c, label: "Option " + c })), value: "a" };
+  assert.deepEqual(plain(X.accessoryItems(many, "option c")).map((i) => i.id), ["c"], "more than eight options filter");
+  assert.equal(X.accessoryItems(dd, "zzz").length, 2, "eight or fewer never filter");
+});
+
+test("ext-ui-4: Ctrl+↑/↓ are view keys; a pushed frame keeps the accessory, loading and status", () => {
+  assert.equal(X.keyName(0x01000013, true, false), "ctrl+up");
+  assert.equal(X.keyName(0x01000015, true, false), "ctrl+down");
+  assert.equal(X.keyName(0x01000015, false, false), "");
+  assert.equal(X.panelActions({ actions: [{ id: "u", label: "Up", keys: "ctrl+up" }] })[0].keys, "ctrl ↑");
+  const f = plain(X.viewFrame({ ext: "demo", accessory: { kind: "status", text: "x" }, loading: true, stateStatus: "Busy" }));
+  assert.deepEqual([f.accessory.text, f.loading, f.stateStatus], ["x", true, "Busy"]);
+  assert.equal(plain(X.viewFrame({ ext: "demo" })).stateStatus, null);
+});
+
+test("round 2: ext_view_state.empty replaces the declared empty text until null; frames keep it", () => {
+  const decl = { empty: { title: "Nothing logged", subtitle: "Work you log shows here", by_chip: { all: { title: "Nothing ever" } } } };
+  assert.deepEqual(plain(X.emptyText(decl, "today", null)), { title: "Nothing logged", subtitle: "Work you log shows here", icon: "" });
+  assert.deepEqual(plain(X.emptyText(decl, "all", null)), { title: "Nothing ever", subtitle: "", icon: "" });
+  assert.deepEqual(plain(X.emptyText(decl, "", { title: "Nothing logged on Tue 24 Nov", icon: "calendar" })),
+    { title: "Nothing logged on Tue 24 Nov", subtitle: "", icon: "calendar" });
+  assert.equal(X.emptyText({}, "", null).title, "Nothing here");
+  assert.equal(plain(X.viewFrame({ ext: "demo", stateEmpty: { title: "x" } })).stateEmpty.title, "x");
+  assert.equal(plain(X.viewFrame({ ext: "demo" })).stateEmpty, null);
+});
+
+test("ext-ui-4: grid tiles are rows without section headers", () => {
+  const t = plain(X.tiles("demo", [{ id: "a", title: "A", group: "G", image: "/x.png" }, { id: "b", title: "B", group: "G" }], 3));
+  assert.deepEqual(t.map((r) => r.rowId), ["x:demo:a", "x:demo:b"]);
+  assert.equal(t[0].raw.image, "/x.png");
 });
 
 console.log(`extmodel: ${n} tests passed`);

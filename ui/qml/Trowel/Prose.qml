@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import "ProseModel.js" as PM
+import "LucidePaths.js" as Lucide
 
 // Phase 17.D (design system → Content rendering, components Prose and CodeBlock): draws a list of blocks
 // (contract 17.C/D/E §1: heading, paragraph, list, code, quote, table, divider) with native items and the design
@@ -16,6 +17,12 @@ import "ProseModel.js" as PM
 // (components Callout, Sources, Transcript, ChangeDiff, MailPreview, AskAnswer's turn, Properties). These take the
 // full width; text blocks keep the 64ch measure. A sources row or a link reaches the outermost Prose as
 // `linkOpened("source:N")` / `citeActivated(n)`.
+//
+// Phase 17.Q (`ext-ui-4`): timeline (28 px rows: the time in `numeric` fitted to the widest, a tone icon or dot on a
+// rail, the title, meta in `textTertiary`; "N more" after 500), metrics (Metrics: 1–4 tiles a row, the Process
+// Monitor's component) and image (a local file fitted to the reading width, `radiusMd`, ≤ `max_height`, a skeleton
+// while it loads, an error state with the alt text, the alt as its caption). `selectByMouse: false` hands the mouse to
+// a ProseSelection laid over the surface (one selection across blocks); every text and code block is selectable by it.
 Column {
   id: root
   property var blocks: []
@@ -32,6 +39,9 @@ Column {
 
   // The reading zone's focused source row (a `sources` block draws it selected), handed down to nested Prose.
   property int focusedSource: -1
+  // Each text selects by mouse on its own (true), or a ProseSelection over the surface does it across blocks (false).
+  property bool selectByMouse: true
+  readonly property bool mouseSelects: root.host ? root.host.mouseSelects : root.selectByMouse
   // Any link the reader activates (the outermost Prose only); cite:N also arrives as citeActivated.
   signal linkOpened(string link)
   signal citeActivated(int n)
@@ -79,6 +89,7 @@ Column {
 
   // A stream that has produced nothing yet: the caret alone.
   ProseText {
+    selectByMouse: root.mouseSelects
     visible: root.count === 0 && root.caret && root.host === null
     width: root.measure
     caret: true
@@ -93,7 +104,9 @@ Column {
       required property int index
       readonly property var block: root.blocks[index] || ({})
       readonly property bool withCaret: root.caret && index === root.count - 1
-      readonly property bool wide: ["callout", "sources", "transcript", "diff", "mail", "turn", "properties"].indexOf(cell.block.type) >= 0
+      readonly property bool wide: ["callout", "sources", "transcript", "diff", "mail", "turn", "properties", "timeline", "metrics", "image"].indexOf(cell.block.type) >= 0
+      // A selection across blocks finds the block a text belongs to by this.
+      readonly property bool proseCell: true
       width: cell.wide ? root.width : root.measure
       sourceComponent: {
         switch (cell.block.type) {
@@ -111,6 +124,12 @@ Column {
           return turnC
         case "properties":
           return propertiesC
+        case "timeline":
+          return timelineC
+        case "metrics":
+          return metricsC
+        case "image":
+          return imageC
         case "heading":
           return headingC
         case "list":
@@ -131,6 +150,7 @@ Column {
       Component {
         id: paragraphC
         ProseText {
+          selectByMouse: root.mouseSelects
           html: cell.block.html || ""
           color: root.ink
           caret: cell.withCaret
@@ -145,6 +165,7 @@ Column {
           readonly property int extra: cell.index === 0 ? 0 : Tokens.px(cell.block.level <= 2 ? 8 : 4)
           implicitHeight: headingText.implicitHeight + extra
           ProseText {
+            selectByMouse: root.mouseSelects
             id: headingText
             y: parent.extra
             width: parent.width
@@ -184,6 +205,7 @@ Column {
             y: Tokens.px(10)
             width: callout.width - x - Tokens.px(12)
             ProseText {
+              selectByMouse: root.mouseSelects
               visible: !!cell.block.title
               width: parent.width
               html: cell.block.title || ""
@@ -192,6 +214,7 @@ Column {
               onLinkActivated: link => root.openLink(link)
             }
             ProseText {
+              selectByMouse: root.mouseSelects
               width: parent.width
               html: cell.block.html || ""
               color: root.ink
@@ -241,8 +264,10 @@ Column {
               required property int index
               readonly property var s: tr.segs[index] || ({})
               readonly property bool cont: index > 0 && (tr.segs[index - 1].speaker || "") === (seg.s.speaker || "")
-              // The pane scrolls to the first of these when a query filters the transcript.
+              // The pane scrolls to the first of these when a query filters the transcript; ↑↓ in the reading zone move
+              // between them and the pane marks the one it is on (`hitCurrent`: a 2 px focus ring on its band).
               readonly property bool isHit: seg.s.hit === true
+              property bool hitCurrent: false
               readonly property int pad: seg.isHit ? Tokens.px(2) : 0
               width: tr.width
               implicitHeight: segBody.implicitHeight + 2 * seg.pad
@@ -253,6 +278,8 @@ Column {
                 height: parent.height
                 radius: Tokens.radiusSm
                 color: Tokens.accentSoft
+                border.width: seg.hitCurrent ? 2 : 0
+                border.color: Tokens.focus
               }
               Text {
                 y: seg.pad
@@ -291,6 +318,8 @@ Column {
                   lineHeight: Tokens.px(16)
                 }
                 ProseText {
+                  selectByMouse: root.mouseSelects
+                  copyPrefix: (seg.s.t ? seg.s.t + " " : "") + (seg.s.speaker ? seg.s.speaker + ": " : "")
                   width: parent.width
                   html: seg.s.html || ""
                   color: root.ink
@@ -536,6 +565,233 @@ Column {
         }
       }
 
+      // Timeline: 28 px rows. The time in `numeric` (tabular) in a column as wide as the widest time, a 16 px tone icon
+      // (or a 6 px dot) on a 1 px `border` rail joining the rows, the title (inline H, wraps), then meta in caption
+      // `textTertiary` at the right. Rows past 500 are counted in one "N more" line.
+      Component {
+        id: timelineC
+        Column {
+          id: tl
+          readonly property var items: cell.block.items || []
+          readonly property int more: cell.block.more || 0
+          readonly property real timeW: {
+            var w = 0
+            for (var i = 0; i < tl.items.length; i++)
+              w = Math.max(w, timeMetrics.advanceWidth(String(tl.items[i].time || "")))
+            return Math.ceil(w)
+          }
+          readonly property real railX: tl.timeW + (tl.timeW > 0 ? Tokens.px(12) : 0)
+          readonly property real textX: tl.railX + Tokens.iconSize + Tokens.px(10)
+          FontMetrics {
+            id: timeMetrics
+            font.family: Type.numeric.family
+            font.pixelSize: Type.numeric.size
+            font.weight: Type.numeric.weight
+          }
+          Repeater {
+            model: tl.items.length
+            delegate: Item {
+              id: tli
+              required property int index
+              readonly property var it: tl.items[index] || ({})
+              readonly property bool toned: !!tli.it.tone && tli.it.tone !== "neutral"
+              readonly property bool hasIcon: !!tli.it.icon && Lucide.has(tli.it.icon)
+              readonly property bool last: index === tl.items.length - 1 && tl.more === 0
+              width: tl.width
+              implicitHeight: Math.max(Tokens.px(28), tlTitle.implicitHeight + Tokens.px(8))
+              // The rail: from the row above's marker to the one below, broken around this row's marker.
+              Rectangle {
+                visible: tli.index > 0
+                x: tl.railX + Tokens.iconSize / 2
+                width: 1
+                height: Tokens.px(14) - Tokens.px(10)
+                color: Tokens.border
+              }
+              Rectangle {
+                visible: !tli.last
+                x: tl.railX + Tokens.iconSize / 2
+                y: Tokens.px(14) + Tokens.px(10)
+                width: 1
+                height: parent.height - y
+                color: Tokens.border
+              }
+              Text {
+                width: tl.timeW
+                height: Tokens.px(28)
+                verticalAlignment: Text.AlignVCenter
+                text: String(tli.it.time || "")
+                textFormat: Text.PlainText
+                color: Tokens.textSecondary
+                font.family: Type.numeric.family
+                font.pixelSize: Type.numeric.size
+                font.weight: Type.numeric.weight
+                font.features: ({
+                    "tnum": 1
+                  })
+              }
+              Icon {
+                visible: tli.hasIcon
+                x: tl.railX
+                y: Tokens.px(14) - Tokens.iconSize / 2
+                name: tli.hasIcon ? tli.it.icon : "circle"
+                color: tli.toned ? Tokens.tone(tli.it.tone) : Tokens.textTertiary
+              }
+              Rectangle {
+                visible: !tli.hasIcon
+                x: tl.railX + Tokens.iconSize / 2 - width / 2 + 0.5
+                y: Tokens.px(14) - height / 2
+                width: Tokens.px(7)
+                height: width
+                radius: width / 2
+                color: tli.toned ? Tokens.tone(tli.it.tone) : Tokens.borderStrong
+              }
+              ProseText {
+                id: tlTitle
+                selectByMouse: root.mouseSelects
+                copyPrefix: tli.it.time ? String(tli.it.time) + "  " : ""
+                x: tl.textX
+                y: Tokens.px(4)
+                width: tl.width - x - (tlMeta.visible ? tlMeta.width + Tokens.px(12) : 0)
+                html: tli.it.html || ""
+                color: root.ink
+                onLinkActivated: link => root.openLink(link)
+              }
+              Text {
+                id: tlMeta
+                visible: !!tli.it.meta
+                anchors.right: parent.right
+                y: 0
+                height: Tokens.px(28)
+                width: Math.min(implicitWidth, Math.round(tl.width * 0.36))
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignRight
+                text: tli.it.meta || ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Tokens.textTertiary
+                font.family: Type.caption.family
+                font.pixelSize: Type.caption.size
+                font.features: Type.features
+              }
+            }
+          }
+          Text {
+            visible: tl.more > 0
+            x: tl.textX
+            height: Tokens.px(28)
+            verticalAlignment: Text.AlignVCenter
+            text: tl.more + " more"
+            textFormat: Text.PlainText
+            color: Tokens.textTertiary
+            font.family: Type.caption.family
+            font.pixelSize: Type.caption.size
+            font.features: Type.features
+          }
+        }
+      }
+
+      Component {
+        id: metricsC
+        Metrics {
+          items: cell.block.items || []
+        }
+      }
+
+      // Image: a local file fitted to the reading width (never enlarged past its own size), at most `max_height` tall,
+      // `radiusMd` corners; a `surface2` skeleton while it loads; an error state (icon and the alt text) when it can't
+      // be read; the alt text as a caption under it.
+      Component {
+        id: imageC
+        Column {
+          id: imgBlock
+          readonly property string path: cell.block.path || ""
+          readonly property string alt: cell.block.alt || ""
+          readonly property real maxH: cell.block.max_height ? Tokens.px(cell.block.max_height) : Tokens.px(360)
+          readonly property bool failed: imgBlock.path.length === 0 || pic.status === Image.Error
+          readonly property bool ready: pic.status === Image.Ready
+          spacing: Tokens.px(6)
+          Item {
+            width: imgBlock.width
+            height: imgBlock.ready ? Math.min(imgBlock.maxH, Math.min(imgBlock.width, pic.implicitImageWidth) / Math.max(0.01, pic.ratio)) : (imgBlock.failed ? Tokens.px(72) : Math.min(imgBlock.maxH, Tokens.px(160)))
+            RoundedImage {
+              id: pic
+              anchors.fill: parent
+              fit: true
+              horizontalAlignment: Image.AlignLeft
+              radius: Tokens.radiusMd
+              source: imgBlock.path.length ? "file://" + imgBlock.path : ""
+              sourceSize: Qt.size(Math.round(imgBlock.width * 2), Math.round(imgBlock.maxH * 2))
+            }
+            Rectangle {
+              visible: !imgBlock.ready
+              anchors.fill: parent
+              radius: Tokens.radiusMd
+              color: Tokens.surface2
+              opacity: imgBlock.failed ? 1 : skeletonPulse.value
+              QtObject {
+                id: skeletonPulse
+                property real value: 1
+              }
+              SequentialAnimation {
+                running: !imgBlock.ready && !imgBlock.failed && !Motion.reduceMotion
+                loops: Animation.Infinite
+                NumberAnimation {
+                  target: skeletonPulse
+                  property: "value"
+                  from: 1
+                  to: 0.55
+                  duration: 600
+                  easing.type: Easing.InOutQuad
+                }
+                NumberAnimation {
+                  target: skeletonPulse
+                  property: "value"
+                  from: 0.55
+                  to: 1
+                  duration: 600
+                  easing.type: Easing.InOutQuad
+                }
+              }
+              Row {
+                visible: imgBlock.failed
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - Tokens.px(24))
+                spacing: Tokens.px(8)
+                Icon {
+                  anchors.verticalCenter: parent.verticalCenter
+                  name: "image"
+                  color: Tokens.textTertiary
+                }
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Math.min(implicitWidth, imgBlock.width - Tokens.px(24) - Tokens.iconSize - Tokens.px(8))
+                  text: imgBlock.alt.length ? qsTr("Can't show %1").arg(imgBlock.alt) : qsTr("Can't show this image")
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  color: Tokens.textSecondary
+                  font.family: Type.caption.family
+                  font.pixelSize: Type.caption.size
+                  font.features: Type.features
+                }
+              }
+            }
+          }
+          Text {
+            visible: imgBlock.alt.length > 0 && !imgBlock.failed
+            width: imgBlock.width
+            text: imgBlock.alt
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Tokens.textSecondary
+            font.family: Type.caption.family
+            font.pixelSize: Type.caption.size
+            font.features: Type.features
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Type.caption.lineHeight
+          }
+        }
+      }
+
       Component {
         id: dividerC
         Item {
@@ -664,6 +920,8 @@ Column {
                 width: li.width - li.gutter
                 spacing: Tokens.px(4)
                 ProseText {
+                  selectByMouse: root.mouseSelects
+                  copyPrefix: li.task ? (li.item.checked === true ? "- [x] " : "- [ ] ") : (list.ordered ? (list.start + li.index) + ". " : "- ")
                   visible: li.item.html !== undefined && li.item.html !== ""
                   width: parent.width
                   html: li.item.html || ""
@@ -820,10 +1078,15 @@ Column {
             ScrollBar.horizontal: ThinBar {}
             TextEdit {
               id: code
+              // One selection across blocks (ProseSelection) copies a code block verbatim.
+              readonly property bool proseSelectable: true
+              readonly property string copyKind: "code"
+              readonly property string copyPrefix: ""
+              readonly property int cellRow: -1
               x: Tokens.px(12)
               y: Tokens.px(10)
               readOnly: true
-              selectByMouse: true
+              selectByMouse: root.mouseSelects
               wrapMode: TextEdit.NoWrap
               textFormat: TextEdit.RichText
               text: PM.richCode(cell.block.text, {
@@ -951,6 +1214,8 @@ Column {
                       height: cellText.implicitHeight + Tokens.px(12)
                       ProseText {
                         id: cellText
+                        selectByMouse: root.mouseSelects
+                        cellRow: tr.index
                         y: Tokens.px(6)
                         width: td.width - tf.padR
                         html: tr.cells[td.index] || ""

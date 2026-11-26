@@ -348,19 +348,15 @@ Item {
         }
       }
 
-      // An image, fitted.
-      Image {
+      // An image, fitted, with `radiusMd` corners.
+      RoundedImage {
         id: pic
         anchors.fill: parent
         visible: root.kind === "image"
+        fit: true
         source: root.image ? root.fileUrl(root.pathText(root.image.file)) : ""
-        fillMode: Image.PreserveAspectFit
-        horizontalAlignment: Image.AlignHCenter
-        verticalAlignment: Image.AlignVCenter
-        asynchronous: true
         cache: false
-        sourceSize.width: Math.max(Math.round(width), 132)
-        sourceSize.height: Math.max(Math.round(height), 132)
+        sourceSize: Qt.size(Math.max(Math.round(width), 132), Math.max(Math.round(height), 132))
       }
       Rectangle {
         anchors.fill: parent

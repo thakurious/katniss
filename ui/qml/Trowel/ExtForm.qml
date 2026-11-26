@@ -55,6 +55,8 @@ FocusScope {
   property var cells: ({})
   signal submit(string actionId, var values)
   signal escaped
+  // The keys a field doesn't take that mean the same everywhere (Ctrl W, Ctrl K): KeyRouter.zoneKey.
+  property var globalKey: null
 
   onFormChanged: {
     root.entered = ({})
@@ -177,6 +179,8 @@ FocusScope {
       event.accepted = true
     } else if (cell && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && !ctrl) {
       root.step(cell.fieldIndex, event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+      event.accepted = true
+    } else if (root.globalKey && root.globalKey(event)) {
       event.accepted = true
     }
   }

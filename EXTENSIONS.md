@@ -91,9 +91,9 @@ characters and your rows appear under your header between Applications and Files
 snippet terminal lock app code video audio pdf files clipboard pin settings keyboard process palette
 power`); anything else draws as a document. `group` puts a header before the first row of each
 consecutive group. `tone` is `ok`, `warn` or `muted`. Up to 200 rows per answer, 12 actions per row.
-`keys` is one of `enter`, `ctrl+enter`, `shift+enter`, `ctrl+delete`, `ctrl+e`, `ctrl+n`, `ctrl+d`,
-`ctrl+1` … `ctrl+9`, `space` (space only in a view, and only while the field is empty); anything else is dropped. ↵ runs the
-action named `enter`, else the first; Ctrl+K lists them all.
+`keys` is one of the keys in §ext-ui-4 → Keys (`enter`, `ctrl+enter`, `shift+enter`, `ctrl+1` … `ctrl+9`, the View keys
+pool, `ctrl+e`, `ctrl+c`, `ctrl+shift+c`, `ctrl+delete`, `ctrl+z`); on a row anything else is dropped from the action
+(the action stays). ↵ runs the action named `enter`, else the first; Ctrl+K lists them all.
 
 ### Previews
 
@@ -265,12 +265,43 @@ name above the first segment of a run in `speaker-1…4` (from `speaker_index`, 
 A diff strikes the old value through. A `collapsed` mail is one line "From · date · subject" that opens on a click or ↵.
 Property values are plain text.
 
+**Blocks of `ext-ui-4` (Phase 17.Q).** Send these only when `hello` lists `ext-ui-4` (an older panel draws an unknown
+kind as an empty paragraph). troweld cleans them in `crates/troweld/src/ext_blocks.rs`:
+```json
+{"type":"timeline","items":[{"time":"09:12","title":"Session on **subscription**","meta":"Claude Code · 42 min","icon":"terminal","tone":"info"}]}
+{"type":"metrics","items":[{"label":"Claude subscription","value":"62 %","tone":"warning","hint":"resets Fri","sparkline":[12,18,31,44,62]}]}
+{"type":"image","path":"/home/you/Pictures/whiteboard.png","alt":"The whiteboard after standup","max_height":240}
+```
+- `timeline`: 28 px rows: `time` (plain, drawn in the tabular `numeric` style in a column as wide as the widest time), a
+  16 px `icon` (a Lucide name; otherwise, or for a name Trowel doesn't ship, a dot) on a rail joining the rows, `title`
+  (inline Markdown, converted by troweld to H; send `html` with H instead if you already have it) and `meta` (plain,
+  `text-tertiary`, right). `tone` (`accent`, `success`, `warning`, `danger`, `info`, `neutral`; the v4 `ok`, `warn`,
+  `blue`, `muted` are mapped) colours the icon or dot. At most 500 rows: the rest are cut and counted in `more`, drawn
+  as "N more". Rows without a title are dropped. troweld answers with `{time, html, meta?, icon?, tone?}` items.
+- `metrics`: tiles 8 px apart, four to a row (five or more wrap): `label` (caption), `value` (plain, `numeric` 15/20, in
+  the tone's colour when `tone` is set), `hint` (one plain `text-tertiary` line), `sparkline` (numbers; the last 120
+  finite ones are kept) drawn as a line in the tone's colour, else the accent, over its soft fill. Every tile of the block
+  keeps the same height. At most 16 tiles; a tile needs a `label`. The Process Monitor's detail is drawn by the same
+  component.
+- `image`: a local absolute `path` (`file` is read as `path`; a `file://` URL without percent-escapes as its path) to a
+  `png`, `jpg`/`jpeg`, `gif`, `webp` or `bmp` that troweld can `stat` as a file. Anything else (a web URL, a relative
+  path, `..`, a missing file, a folder, another extension) keeps the block with `path: ""`, and Trowel draws the error
+  state ("Can't show <alt>"). The picture is fitted to the reading width (never enlarged past its own size), at most
+  `max_height` px tall (48–1200, default 360), with `radiusMd` corners, a skeleton while it loads, and `alt` (plain) as
+  its caption. Not to be confused with the `image` *preview* type (`{type:"image", file}`), which is unchanged.
+
 **Reading zone.** → on an empty field (or Ctrl+→, or a click on the card) gives the preview or detail card the keys and a
 2 px focus ring: ↑↓ scroll 3 lines, Space / Shift+Space and PgDn / PgUp a page, Home / End, Tab / Shift+Tab walk links,
 citation chips, source rows, suggestion chips and folded mails, ↵ opens the focused one, Ctrl+A selects all text and
 Ctrl+C copies the selection (or, after Ctrl+A or with nothing selected, the whole card as plain text: code fenced, tables
 as Markdown, sources listed); Ctrl+K and your actions' keys still work; Esc, ← or a typed character (which goes to the
-field) give the keys back. A mouse selection stays inside one block; Ctrl+A then Ctrl+C is how to take everything.
+field) give the keys back. Since 17.Q the card is one selectable document: a mouse drag (it also enters the reading
+zone) or Shift+click selects across blocks, and Ctrl+C copies that selection as plain text in block order (code verbatim,
+a table row's cells tab-separated, a list item's marker and a transcript line's time and speaker kept when the start of
+the line is selected, blocks a blank line apart); a plain click clears it. When a `transcript` has segments with
+`hit: true`, the card opens on the first, ↑↓ in the reading zone move to the previous / next hit (no wrap; scrolling stays
+on Space / PgUp / PgDn / Home / End), the hit it is on gets a 2 px focus ring, and a chip at the card's bottom right says
+"2 of 5" (with ↑ ↓ keycaps while reading).
 
 **Forms.** Field `kind: "readonly"` shows its `value` as text (not editable, skipped by Tab); `disabled: true` draws any
 field dimmed and takes no keys. Both are submitted with their value as sent. A form with `dirty_guard: true` asks
@@ -284,6 +315,70 @@ the visible one updates it in place, words and icon only (`progress` "Sharing…
 and the Island draws an unknown name as circle-help.
 
 `tests/ext-demo/almanac_like.py` uses all of it (views `ask`, `calls`, `meeting`, `note`); `ui/harness/check.py` drives it.
+
+## ext-ui-4 (Phase 17 completion; capability `ext-ui-4` in `hello`; all additive)
+
+Send these only when `hello` lists `ext-ui-4`; a Trowel without it refuses `ext_view_state` and ignores the
+new fields. `tests/ext-demo/demo.py` uses each of them (views `filters`, `days`, `shots`, the `albums` global source) and
+`ui/harness/check.py` drives it.
+
+**View state.** `ext_view_state {view_session, loading?, status?, search_accessory?, empty?, scope?}`; only what you send
+changes.
+`loading: true` shows the 2 px loading bar under the field (after 150 ms) and, while the list is empty, row-shaped
+placeholders instead of the empty state; send `loading: false` when the fetch ends (rows arriving don't end it).
+`status` replaces the action bar's text (`null` gives the view its own back: the `status` of your last `ext_view_rows`,
+or the detail's). `search_accessory` replaces the accessory (`null` removes it). `empty` (`{title, subtitle?, icon?}`)
+replaces the view's declared empty text, e.g. for a day picked in a date accessory (`null` gives the declared one back).
+`scope` selects a scope tab by id, or `null` for none: the strip stays with no tab selected until the user picks one,
+which reaches you as an `ext_view_query` with that `filter`, as always; Tab from no tab picks the first, and Esc's scope
+step goes back to `default_scope`. Both persist across a push and its pop. An unknown `view_session`, or one that isn't
+yours, is `not_found`; a malformed accessory, an `empty` without a `title` or a `scope` the view doesn't declare,
+`bad_request`.
+
+```json
+{"op":"ext_view_state","view_session":7,"loading":true,"status":"Fetching channels…"}
+{"op":"ext_view_state","view_session":7,"loading":false,"status":null}
+{"op":"ext_view_state","view_session":7,"scope":null,"empty":{"title":"Nothing logged on Tue 24 Nov","icon":"calendar"}}
+{"op":"ext_view_state","view_session":7,"empty":null}
+```
+The demo's `Work log` view (`tests/ext-demo/demo.py`) does exactly this with its date accessory.
+
+**Search accessory.** One control at the right end of the query band, declared on the view (`search_accessory`) or sent
+with `ext_view_state`:
+```json
+{"kind":"dropdown","id":"group","label":"Group","options":[{"id":"apps","label":"Apps"},{"id":"procs","label":"Processes"}],"value":"apps"}
+{"kind":"date","id":"day","label":"Pick a day","value":null,"placeholder":"Today"}
+{"kind":"status","text":"Indexing 42 %","icon":"refresh-cw"}
+```
+A dropdown shows its value's label with a chevron and opens a menu (searchable above eight options); a date shows the day
+("Thu 26 Nov") or its `placeholder` / `label` and opens the calendar (arrows a day / a week, PgUp/PgDn a month, T today,
+M tomorrow, W next week, X none, ↵ picks); a status is a word with its icon and opens nothing. Without the mouse: Ctrl+K
+lists it as "<label>…" (a dropdown without a label: "Filter…") in its own group, after the numbered actions and above the
+copy actions; choosing it opens the menu or calendar. Esc closes an open popover before anything else. A pick is shown at
+once and sent as `ext_action {row_id:"accessory", action_id:<accessory id>, value, query, view_session}` (`value`: the
+option id, `YYYY-MM-DD`, or `null` for X); answer with rows, `ext_view_state` or a push. A dropdown `value` that isn't
+one of its options shows the first; a date `value` that isn't a real `YYYY-MM-DD` is refused.
+
+**Keys.** An action's `keys` is one of: `enter`, `ctrl+enter`, `shift+enter` (primary, secondary, tertiary); `ctrl+1` …
+`ctrl+9`; the View keys pool `ctrl+shift+n`, `ctrl+d`, `ctrl+t`, `ctrl+l`, `ctrl+r`, `ctrl+s`, `ctrl+shift+p`, `ctrl+g`,
+`ctrl+up`, `ctrl+down`; and the global keys whose meaning the action carries: `ctrl+e` (edit), `ctrl+c` (copy),
+`ctrl+shift+c` (copy a link), `ctrl+delete` (remove), `ctrl+z` (undo). A view may declare its own `actions` (no row:
+"Refresh", "New…"; `ext_action` arrives with `row_id: ""`; they are listed in Ctrl+K after the selection's): one with any
+other key fails `ext_register` / `ext_update` with error `bad_key`, whose message names the view, the action and the key.
+On a row (or a detail's actions) such a key is dropped and the action kept; Trowel logs it once per view and key.
+v4's `ctrl+n` and `space` are no longer accepted.
+
+**Layout `grid`.** Rows drawn as tiles, four a row: the row's `image` (a local absolute path; URLs and relative paths are
+dropped) or its `icon`, then `title` and `subtitle`; sections are not drawn. ↑/↓ move a row, ←/→ a tile (with an empty
+field), ↵ runs the primary action, a click selects and a double click runs it. Ctrl+→ opens the selected tile's preview
+beside the grid (three a row then) with the keys in its reading zone; Esc or ← closes it. Previews are only asked for
+while it is open. *(The contract said "→"; plain → moves to the next tile in a grid, so the detail is on Ctrl+→, the
+"anywhere" form of the reading-focus key.)*
+
+**Push from the main search.** A row of yours in the main search (a global or prefix source) whose action carries
+`push: {view_id, params}` opens that view on top of the search when the action runs (↵ for the primary, its key, or
+Ctrl+K), with no `ext_action`; you get `ext_view_open` with `params`. Esc or ⌫ on the empty field come back to the search
+with the same query, your hit selected again once your source has answered.
 
 ## Managed extensions
 

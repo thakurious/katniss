@@ -31,7 +31,7 @@ checks = [
     ("Omarchy menu: the top level, crumb Omarchy menu", lambda s: s["menu"]["view"] == "menu" and s["menu"]["crumb"] == "Omarchy menu" and s["menu"]["rows"][0] == "menu:style"),
     ("Omarchy commands keep what ↵ runs in a terminal", lambda s: s["omarchy"]["desk"][2].endswith("|Terminal")),
     ("Extensions lists the demo", lambda s: s["extensions"]["view"] == "extensions" and s["extensions"]["desk"] == ["extn:demo|Demo 0.1|Connected"]),
-    ("Onboarding: five steps, Get started first, Done last", lambda s: s["onboarding-1-welcome"]["continue"] == "Get started" and s["onboarding-5-ready"]["continue"] == "Done" and s["onboarding-1-welcome"]["canGoBack"] is False),
+    ("Onboarding: five steps, Get Started first (upstream copy, onboarding_ui parity), Done last", lambda s: s["onboarding-1-welcome"]["continue"] == "Get Started" and s["onboarding-5-ready"]["continue"] == "Done" and s["onboarding-1-welcome"]["canGoBack"] is False),
     ("the model's download is a real progress (44 %, 71 %)", lambda s: s["onboarding-3-code"]["progress"] == 44 and s["onboarding-4-shortcut"]["progress"] == 71),
     ("a failed download is flagged (the danger callout with Try again)", lambda s: s["onboarding-5-ready"]["failed"] is True),
     ("Back steps back", lambda s: s["onboarding-back"]["step"] == 1),

@@ -19,6 +19,8 @@ DeskView {
   statusText: view.client.snippets.length === 1 ? "1 snippet" : view.client.snippets.length + " snippets"
   footerKeys: [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl shift N", "New"], ["ctrl K", "Actions"], view.panel.backKey]
   readonly property alias pane: snippetPane
+  // A snippet's blanks are being filled in: the form has the keys.
+  focusZone: snippetPane.editing ? "form" : "query"
   readonly property alias ops: snippetOps
 
   SnippetOps {
@@ -59,28 +61,20 @@ DeskView {
       snippetOps.paste(view.panel.selectedRow, "copy")
   }
 
-  function key(event) {
-    var ctrl = event.modifiers & Qt.ControlModifier
-    var r = view.panel.selectedRow
-    var snippet = view.panel.selectedType === "snippet"
-    if (snippet && event.key === Qt.Key_Tab && !ctrl && r.raw.arguments && r.raw.arguments.length) {
-      snippetPane.focusArguments()
-      return true
-    }
-    if (snippet && ctrl && event.key === Qt.Key_E) {
-      view.runAction("edit")
-      return true
-    }
-    if (ctrl && (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_N) {
+  // Ctrl+Delete: the snippet goes (SnippetOps asks first). Ctrl+E edits through its action (KeyRouter).
+  function deleteRow() {
+    if (view.panel.selectedType === "snippet")
+      snippetOps.remove()
+  }
+  // Ctrl+Shift+N (pool: new …): a new snippet, even when nothing is selected or the list is empty.
+  function viewKey(name) {
+    if (name === "ctrl+shift+n") {
       snippetOps.run("new")
       return true
     }
-    if (snippet && ctrl && event.key === Qt.Key_Delete) {
-      snippetOps.remove()
-      return true
-    }
-    return false
+    return view.runLabelled(name)
   }
+
 
   Connections {
     target: view.client

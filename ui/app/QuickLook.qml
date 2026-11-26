@@ -4,7 +4,8 @@ import "Trowel"
 // Quick Look (UI-DESIGN §7; design system: Trowel views → Quick Look): its own 1200 × 800 window with the panel's
 // tokens. A 44 px title bar (the file's name, where the match is as a tag, "Esc closes"), then the preview fitted on
 // `window`. ← / → show the previous / next result (`step`), Space or Esc closes, Ctrl ↵ reveals the file in the file
-// manager, Ctrl C copies its path.
+// manager, Ctrl C copies its path. Phase 17.Q round 2 (design system → Keyboard): ↵ opens the file (the result's primary)
+// and closes, Ctrl W closes from here too; every other global key does nothing (no list, no actions, no scopes).
 Item {
   id: root
   required property var client
@@ -28,9 +29,14 @@ Item {
       root.step(-1)
     } else if (event.key === Qt.Key_Right && !ctrl) {
       root.step(1)
+    } else if (ctrl && event.key === Qt.Key_W) {
+      root.closed()
+    } else if (!ctrl && !(event.modifiers & Qt.ShiftModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+      root.client.openRow(root.row)
+      root.closed()
     } else if (ctrl && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
       root.client.revealRow(root.row)
-    } else if (ctrl && event.key === Qt.Key_C) {
+    } else if (ctrl && !(event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_C) {
       root.client.copyPath(root.row)
     } else {
       return

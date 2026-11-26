@@ -479,7 +479,36 @@ pub enum Op {
         /// Protocol v5: ↵ with text in a `detail` view's field runs its `enter` action with that text.
         #[serde(default)]
         query: Option<String>,
+        /// `ext-ui-4`: the search accessory's new value (`row_id: "accessory"`): an option id, `YYYY-MM-DD` or null.
+        #[serde(default)]
+        value: Option<Value>,
     },
+    /// `ext-ui-4`: a view's loading bar, the action bar's status text and its search accessory. Each field is applied
+    /// only when sent; `status: null` restores the default text, `search_accessory: null` removes the accessory.
+    /// Round 2: `empty` (`{title, subtitle?, icon?}`, null restores the declared empty text) and `scope` (a scope id,
+    /// or null: no scope tab selected).
+    ExtViewState {
+        view_session: u64,
+        #[serde(default)]
+        loading: Option<bool>,
+        #[serde(default, deserialize_with = "present")]
+        status: Option<Option<String>>,
+        #[serde(default, deserialize_with = "present")]
+        search_accessory: Option<Option<Value>>,
+        #[serde(default, deserialize_with = "present")]
+        empty: Option<Option<Value>>,
+        #[serde(default, deserialize_with = "present")]
+        scope: Option<Option<String>>,
+    },
+}
+
+/// A field that may be sent as `null` on purpose: absent is `None`, `null` is `Some(None)`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -608,6 +637,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "ext_restart",
     "ext_push",
     "ext_view_detail",
+    "ext_view_state",
 ];
 
 impl Op {
@@ -689,6 +719,7 @@ impl Op {
                 | Self::ExtRestart { .. }
                 | Self::ExtPush { .. }
                 | Self::ExtViewDetail { .. }
+                | Self::ExtViewState { .. }
         )
     }
 
@@ -778,6 +809,7 @@ impl Op {
             Self::ExtRestart { .. } => "ext_restart",
             Self::ExtPush { .. } => "ext_push",
             Self::ExtViewDetail { .. } => "ext_view_detail",
+            Self::ExtViewState { .. } => "ext_view_state",
         }
     }
 }

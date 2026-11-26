@@ -53,6 +53,13 @@ Item {
   readonly property alias actions: actions
   readonly property alias stack: viewStack
   readonly property alias toolbarHost: toolbarHost
+  readonly property alias accessoryHost: query.accessoryHost
+  // Popovers that hang over the body from the query band (the search accessory's menu and calendar).
+  readonly property alias popoverHost: popoverHost
+  // Phase 17.Q round 2: the focus model and the global key map in one place (Trowel/KeyRouter.qml).
+  readonly property alias router: keys
+  // ext-ui-4: the search hit a pushed view came from, selected again once the search's rows are back.
+  property string keepSelection: ""
   // Views a key binding or the bar can open directly.
   readonly property var summonable: ["clipboard", "settings", "timers", "procs", "snippets", "snippet-edit", "omarchy", "themes", "menu"]
   // The entry point that opened what's on screen (P-D36): "search" for Super+D, else the view a
@@ -99,6 +106,15 @@ Item {
     id: viewStack
   }
 
+  KeyRouter {
+    id: keys
+    panel: root
+    query: root.query
+    actions: root.actions
+    sheet: confirmSheet
+    toast: actionBar.toast
+  }
+
   // Settings → Panel Background.
   Binding {
     target: Theme
@@ -142,6 +158,17 @@ Item {
   // A reply landed: keep the user's pick if it is still there, else the default (the calculator
   // card, a strong app, or the first row).
   function settle() {
+    if (root.keepSelection.length && root.view === "search") {
+      var want = root.keepSelection
+      var m = root.current.model
+      for (var i = 0; i < m.count; i++)
+        if (m.get(i).rowId === want) {
+          root.keepSelection = ""
+          root.selection = want
+          root.navigated = true
+          break
+        }
+    }
     if (!root.navigated || !root.selectionStillPresent())
       root.selection = ListMerge.defaultSelection(root.shownRows(), root.current.calcShown)
     root.pickSelected()
@@ -157,6 +184,7 @@ Item {
     idx = Math.max(0, Math.min(ids.length - 1, idx + step))
     root.selection = ids[idx]
     root.navigated = true
+    root.keepSelection = ""
     root.current.cancelEnter()
     root.pickSelected()
   }
@@ -167,6 +195,7 @@ Item {
 
   // A click on a row.
   function choose(rowId, focusField) {
+    root.keepSelection = ""
     root.selection = rowId
     root.navigated = true
     root.pickSelected()
@@ -280,10 +309,12 @@ Item {
     searchView.stopHybrid()
     unmapTimer.stop()
     actions.visible = false
+    root.keepSelection = ""
     if (mode === "push")
       viewStack.push({
         "view": root.view,
-        "query": query.text
+        "query": query.text,
+        "selection": root.selection
       })
     else if (mode === "root")
       viewStack.clear()
@@ -340,14 +371,17 @@ Item {
       root.navigate("snippets", {}, "replace")
   }
 
-  // Back to the search it came from, with its query.
-  function returnToSearch(text) {
+  // Back to the search it came from, with its query; the row it left from is selected again once the answers that
+  // hold it are back (an extension's hit comes after the apps).
+  function returnToSearch(text, selection) {
     root.setView("search")
     root.selection = ""
     root.selectedRow = null
     root.navigated = false
     query.text = text
     root.queryEdited()
+    root.keepSelection = selection || ""
+    root.settle()
     query.forceActiveFocus()
   }
 
@@ -360,18 +394,9 @@ Item {
     actions.visible = false
     var frame = viewStack.pop()
     if (frame.view === "search")
-      root.returnToSearch(frame.query)
+      root.returnToSearch(frame.query, frame.selection)
     else
       root.navigate(frame.view, {}, "replace")
-    return true
-  }
-
-  // An extension view summoned directly (the bar, the Island, `trowel ext`) has no trail behind it, so
-  // Backspace on an empty filter goes to the search instead of doing nothing. Esc still closes.
-  function extToSearch() {
-    if (root.view !== "ext" || viewStack.depth > 0)
-      return false
-    root.navigate("search", {}, "root")
     return true
   }
 
@@ -411,16 +436,19 @@ Item {
     confirmSheet.ask(spec, fn)
   }
 
-  // Esc, one step at a time (design system → Keyboard): close a sheet or the action panel, clear the query, leave
-  // the kind tab, pop the view, close Trowel.
+  // Esc, one step at a time (design system → Keyboard): close a sheet, the action panel or a popover (a form or the
+  // reading zone leave on their own Esc), clear the query, leave the scope filter for the view's default scope, pop
+  // the view, close Trowel.
   function escapeStep() {
     if (confirmSheet.open)
       confirmSheet.cancel()
     else if (actions.visible)
       actions.close()
+    else if (root.current.closePopover())
+      query.forceActiveFocus()
     else if (query.text.length > 0)
       query.text = ""
-    else if (!(root.view === "search" && searchView.leaveTab()) && !root.goBack())
+    else if (!root.current.leaveScope() && !root.goBack())
       root.dismiss()
   }
 
@@ -441,6 +469,9 @@ Item {
 
   function dismiss() {
     actions.visible = false
+    // A question asked in this session is not asked again on the next open (the sheet would cover a fresh search).
+    if (confirmSheet.open)
+      confirmSheet.cancel()
     // The process sampler runs only while the view is on screen (PHASE9-PLAN §1.2).
     root.current.leave()
     root.stampClose()
@@ -461,6 +492,7 @@ Item {
   function queryEdited() {
     client.filesExpanded = false
     root.navigated = false
+    root.keepSelection = ""
     root.current.queryEdited()
   }
 
@@ -717,6 +749,12 @@ Item {
       readonly property int restY: Math.round(panel.height * root.topFraction)
       y: root.opened ? restY : restY - 8
       layer.enabled: false
+      // A key no focused zone took (a form field, a pane editor, the action panel's filter) bubbles up here: Ctrl W
+      // closes and Ctrl K opens the actions from anywhere.
+      Keys.onPressed: function (event) {
+        if (!root.needsOnboarding && keys.zoneKey(event))
+          event.accepted = true
+      }
 
       Behavior on y {
         NumberAnimation {
@@ -769,6 +807,13 @@ Item {
           }
         }
 
+        // Above the body and the bands, under the action panel and the confirm sheet.
+        Item {
+          id: popoverHost
+          z: 3
+          anchors.fill: parent
+        }
+
         ConfirmSheet {
           id: confirmSheet
           z: 6
@@ -818,7 +863,10 @@ Item {
 
           QueryField {
             id: query
+            // Above the scope strip and the body: the search accessory's popover hangs over them.
+            z: 2
             width: parent.width
+            accessoryWidth: root.current.accessoryShown && root.current.searchAccessory ? root.current.searchAccessory.implicitWidth : 0
             codeMode: searchView.codeMode
             crumb: root.current.crumb
             crumbIcon: root.crumbIconFor(root.view)
@@ -830,65 +878,10 @@ Item {
             countText: root.activityBadge
             placeholder: root.current.placeholder
             onTextEdited: root.queryEdited()
+            // Every key the field gets goes through the key map (KeyRouter); what it doesn't use, the field edits with.
             onKeyPressed: function (event) {
-              var ctrl = event.modifiers & Qt.ControlModifier
-              var shift = event.modifiers & Qt.ShiftModifier
-              if (query.composing() && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_Escape))
-                return
-              // A confirm sheet takes every key while it is open: ↵ confirms, Esc cancels.
-              if (confirmSheet.open) {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                  confirmSheet.confirm()
-                else if (event.key === Qt.Key_Escape)
-                  confirmSheet.cancel()
+              if (keys.queryKey(event))
                 event.accepted = true
-                return
-              }
-              if (ctrl && event.key === Qt.Key_W) {
-                root.dismiss()
-                event.accepted = true
-              } else if (root.current.key(event)) {
-                event.accepted = true
-              } else if (event.key === Qt.Key_Escape) {
-                root.escapeStep()
-                event.accepted = true
-              } else if (event.key === Qt.Key_Backspace && query.text.length === 0 && (root.goBack() || root.extToSearch() || (root.view === "search" && searchView.codeMode && searchView.leaveTab()))) {
-                event.accepted = true
-              } else if (ctrl && event.key === Qt.Key_Comma) {
-                // Ctrl+, opens Settings from anywhere in the panel, as in Raycast.
-                if (root.view !== "settings")
-                  root.navigate("settings", {}, root.view === "search" ? "push" : "root")
-                event.accepted = true
-              } else if (ctrl && event.key === Qt.Key_K) {
-                actions.actions = root.actionsFor()
-                if (actions.actions.length)
-                  actions.open()
-                event.accepted = true
-              } else if (ctrl && shift && event.key === Qt.Key_P) {
-                root.current.togglePin()
-                event.accepted = true
-              } else if (ctrl && event.key === Qt.Key_Delete) {
-                root.current.deleteRow()
-                event.accepted = true
-              } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
-                root.moveSelection(root.current.rowStep)
-                event.accepted = true
-              } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
-                root.moveSelection(-root.current.rowStep)
-                event.accepted = true
-              } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                root.pressEnter(ctrl ? "ctrl" : (shift ? "shift" : "plain"))
-                event.accepted = true
-              } else if (ctrl && event.key === Qt.Key_C && (root.navigated || root.selectedType === "calc") && !query.hasSelectedText()) {
-                root.current.copyKey()
-                event.accepted = true
-              } else if (event.key === Qt.Key_Tab && !ctrl) {
-                root.current.cycleTabs(1)
-                event.accepted = true
-              } else if (event.key === Qt.Key_Backtab) {
-                root.current.cycleTabs(-1)
-                event.accepted = true
-              }
             }
           }
 

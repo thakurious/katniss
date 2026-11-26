@@ -64,16 +64,13 @@ Item {
       border.width: 1
       border.color: Tokens.borderStrong
     }
-    Image {
+    // The 20 px thumbnail, cropped, with `radiusXs` corners.
+    RoundedImage {
       id: thumbImg
       anchors.fill: parent
+      radius: Tokens.radiusXs
       source: root.thumb.length ? "file://" + root.thumb : ""
-      sourceSize.width: 40
-      sourceSize.height: 40
-      asynchronous: true
-      cache: true
-      fillMode: Image.PreserveAspectCrop
-      visible: status === Image.Ready
+      sourceSize: Qt.size(40, 40)
     }
   }
 
