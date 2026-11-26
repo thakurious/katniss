@@ -1758,8 +1758,9 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
   redirect, the fallback is pasting a token from the Developer Portal's token generator (also 60 days).
 - *Identity:* LinkedIn `GET /v2/userinfo` → `sub` → `urn:li:person:<sub>` and the name; X `GET /2/users/me` → id and username. Cached in
   `social_accounts`, never re-read per post.
-- *Keyring:* `service almanac key social-linkedin-client`, `social-linkedin-token`, `social-x-token` (JSON with the expiry). Tokens are
-  read at call time and never printed or logged.
+- *Keyring:* `service almanac key social-linkedin-client-id`, `social-linkedin-client-secret`, `social-x-client-id` (the human stores
+  them with `secret-tool`, `docs/SOCIAL-SETUP.md`), `social-linkedin-token`, `social-x-token` (JSON with the expiry). Read at call time,
+  never printed or logged. The A15.0 spike (`scripts/a15-spike.py`) uses the same keys, so its sign-ins carry over.
 
 **Onboarding** (`almanac social setup`, Trowel "Set up social"; can be run again): (1) connect LinkedIn; (2) connect X (skippable);
 (3) **pick the public projects** (D27): every Almanac project with its last activity, none ticked, excluded projects not listed; the

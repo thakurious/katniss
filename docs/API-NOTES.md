@@ -177,10 +177,22 @@ Rules for Almanac:
   runs `opencode run --standalone --format json` with a private `OPENCODE_DB` under `~/.local/share/almanac/llm-runs/`, cwd in that
   directory, a prompt that demands the JSON, validation and one retry in Rust. Never the background service.
 
-## 5. LinkedIn, posting to a member's own profile (official docs read 2026-11-26 for A15; no call made yet)
+## 5. LinkedIn, posting to a member's own profile (official docs read 2026-11-26 for A15; spike calls below)
 
 Source pages are Microsoft Learn `linkedin/...` at `view=li-lms-2026-11` unless noted. "Unverified" = not stated in the official docs;
 the A15.0 spike settles it.
+
+**Spike, 2026-11-26 (`scripts/a15-spike.py`, the human's own app and account, nothing posted):**
+- `http://127.0.0.1:47823/callback` **works** as the redirect in the standard code flow (with client secret), once it is saved on the
+  app's Auth tab exactly; before that the authorize page says "The redirect_uri does not match the registered value".
+- Asking for `openid profile w_member_social` before both products are added → the callback gets `error=invalid_scope_error` ("The
+  requested permission scope is not valid"). After "Request access" on both, the sign-in went through at once (no review wait).
+- Token answer: `expires_in` ≈ 60 days (printed 59 by floor), `scope` comes back **comma-separated** (`openid,profile,w_member_social`),
+  **no refresh token**. `/v2/userinfo` → `name` and `sub` as documented.
+- Video with `w_member_social` and `Linkedin-Version: 202611`: `initializeUpload` (528 KB file) → 1 part; the PUT returned 200 with an
+  `ETag`; `finalizeUpload` → 200, empty body. **`GET /rest/videos/{urn}` is allowed with `w_member_social`**: `WAITING_UPLOAD` right after
+  finalize, `AVAILABLE` 5 s later for a 4 s clip, with `duration` (ms), `aspectRatioWidth/Height`, `thumbnail`, `downloadUrl` and
+  `downloadUrlExpiresAt`. The unposted test video `urn:li:video:D5610AQGV107YQpYLwA` stays in the account's storage, unseen.
 
 - **App:** creating one needs a LinkedIn **Page** (the app is tied to it for good) ([help a548360](https://www.linkedin.com/help/linkedin/answer/a548360)).
   Self-serve products: "Share on LinkedIn" → `w_member_social`; "Sign In with LinkedIn using OpenID Connect" → `openid profile email`
@@ -188,7 +200,7 @@ the A15.0 spike settles it.
 - **OAuth:** authorization code flow **with client secret**; PKCE (`/oauth/native-pkce/authorization`, loopback) only if LinkedIn enables it
   for the app ([authorization-code-flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow),
   [native](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow-native)). Redirect URLs: absolute, exact
-  match, documented "via HTTPS"; `http://127.0.0.1:<port>` in the standard flow: unverified. Access token 60 days, code 30 min; a different
+  match, documented "via HTTPS"; `http://127.0.0.1:<port>` in the standard flow: works (spike). Access token 60 days, code 30 min; a different
   scope set invalidates earlier tokens. **Refresh tokens only for approved partners**
   ([programmatic-refresh-tokens](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens)).
 - **Person URN:** `GET https://api.linkedin.com/v2/userinfo` → `sub` → `urn:li:person:{sub}` (unique per app). Scopes needed:
@@ -211,7 +223,7 @@ the A15.0 spike settles it.
 - **Videos:** `initializeUpload {owner, fileSizeBytes, uploadCaptions, uploadThumbnail}` → `video` URN, `uploadToken`,
   `uploadInstructions[{firstByte,lastByte,uploadUrl}]` (4 MiB parts; use these ranges); PUT each part (octet-stream, no auth), keep each
   `ETag`; `finalizeUpload {video, uploadToken, uploadedPartIds}` **in part order**. Status `GET /rest/videos/{urn}`: `WAITING_UPLOAD`,
-  `PROCESSING`, `AVAILABLE`, `PROCESSING_FAILED` (allowed with `w_member_social` only: unverified). Limits conflict: API page MP4 3 s–30 min,
+  `PROCESSING`, `AVAILABLE`, `PROCESSING_FAILED` (allowed with `w_member_social`: verified in the spike). Limits conflict: API page MP4 3 s–30 min,
   75 KB–500 MB (and `fileSizeBytes` ≤ 5 GB); member help 3 s–15 min, ≤ 5 GB ([help a548372](https://www.linkedin.com/help/linkedin/answer/a548372)).
   Safe range: MP4, 3 s–15 min, ≤ 500 MB ([videos-api](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api?view=li-lms-2026-11)).
 - **Reading back:** listing a member's posts needs `r_member_social`, **restricted**. No idempotency key. The legacy UGC API answered a
