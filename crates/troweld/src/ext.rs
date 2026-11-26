@@ -148,6 +148,32 @@ fn bad(msg: impl Into<String>) -> (ErrorCode, String) {
     (ErrorCode::BadRequest, msg.into())
 }
 
+/// What one `ext_view_state` carries (each `None` = not sent; `Some(None)` = sent as null).
+struct ViewState {
+    loading: Option<bool>,
+    status: Option<Option<String>>,
+    accessory: Option<Option<Value>>,
+    empty: Option<Option<Value>>,
+    scope: Option<Option<String>>,
+}
+
+/// `ext_view_state.empty`: `{title, subtitle?, icon?}` with a non-empty `title`; `subtitle` and `icon` (a Lucide
+/// name) are kept only as non-empty strings, anything else on it is dropped.
+fn clean_empty(e: &Value) -> Result<Value, (ErrorCode, String)> {
+    let Some(title) = str_of(e, "title") else {
+        return Err(bad(
+            "empty needs a title (or null for the declared empty text)",
+        ));
+    };
+    let mut out = json!({ "title": title });
+    for key in ["subtitle", "icon"] {
+        if let Some(v) = str_of(e, key) {
+            out[key] = json!(v);
+        }
+    }
+    Ok(out)
+}
+
 fn valid_id(id: &str) -> bool {
     let b = id.as_bytes();
     (3..=64).contains(&b.len())
@@ -883,7 +909,19 @@ impl Registry {
                 loading,
                 status,
                 search_accessory,
-            } => self.view_state(sink, view_session, loading, status, search_accessory),
+                empty,
+                scope,
+            } => self.view_state(
+                sink,
+                view_session,
+                ViewState {
+                    loading,
+                    status,
+                    accessory: search_accessory,
+                    empty,
+                    scope,
+                },
+            ),
             _ => return None,
         })
     }
@@ -1505,36 +1543,57 @@ impl Registry {
         Ok(json!({}))
     }
 
-    /// `ext-ui-4` `ext_view_state`: the view's loading bar, the action bar's status (null: the default "N items") and
-    /// its search accessory (null: none). Only the fields sent reach the panel. An unknown session, or one that isn't
-    /// the caller's, is `not_found` (as `ext_push`).
-    fn view_state(
-        &self,
-        sink: &Sink,
-        n: u64,
-        loading: Option<bool>,
-        status: Option<Option<String>>,
-        accessory: Option<Option<Value>>,
-    ) -> OpResult {
+    /// `ext-ui-4` `ext_view_state`: the view's loading bar, the action bar's status (null: the default "N items"), its
+    /// search accessory (null: none), its empty text (`{title, subtitle?, icon?}`; null: the declared one again) and
+    /// its scope (a declared scope id; null: no scope tab selected). Only the fields sent reach the panel. An unknown
+    /// session, or one that isn't the caller's, is `not_found` (as `ext_push`); a malformed field is `bad_request`.
+    fn view_state(&self, sink: &Sink, n: u64, st: ViewState) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
-        let accessory = match accessory {
+        let accessory = match st.accessory {
             Some(Some(a)) if !a.is_null() => Some(clean_accessory(&a)?),
+            Some(_) => Some(Value::Null),
+            None => None,
+        };
+        let empty = match st.empty {
+            Some(Some(e)) if !e.is_null() => Some(clean_empty(&e)?),
             Some(_) => Some(Value::Null),
             None => None,
         };
         let Some(s) = inner.sessions.get(&n).filter(|s| s.ext == ext) else {
             return Err((ErrorCode::NotFound, "no such view session".into()));
         };
+        if let Some(Some(id)) = &st.scope {
+            let decl = inner
+                .exts
+                .get(&ext)
+                .and_then(|e| e.views.iter().find(|v| str_of(v, "id") == Some(&s.view_id)));
+            let declared = decl
+                .and_then(|d| d.get("chips"))
+                .and_then(Value::as_array)
+                .is_some_and(|c| c.iter().any(|c| str_of(c, "id") == Some(id.as_str())));
+            if !declared {
+                return Err(bad(format!(
+                    "view {} has no scope {id} (scope is a declared scope id or null)",
+                    s.view_id
+                )));
+            }
+        }
         let mut line = json!({"event": "ext_view_state", "view_session": n, "ext": ext});
-        if let Some(l) = loading {
+        if let Some(l) = st.loading {
             line["loading"] = json!(l);
         }
-        if let Some(st) = status {
-            line["status"] = json!(st);
+        if let Some(text) = st.status {
+            line["status"] = json!(text);
         }
         if let Some(a) = accessory {
             line["search_accessory"] = a;
+        }
+        if let Some(e) = empty {
+            line["empty"] = e;
+        }
+        if let Some(sc) = st.scope {
+            line["scope"] = json!(sc);
         }
         send(&s.ui, line);
         Ok(json!({}))
@@ -2927,6 +2986,101 @@ mod tests {
             3,
             "nothing reached the panel"
         );
+    }
+
+    #[test]
+    fn ext_view_state_carries_an_empty_text_and_a_scope_or_none() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        v5(
+            &reg,
+            &e,
+            &ui,
+            json!([{"id": "log", "title": "Work log", "scopes": [{"id": "today", "label": "Today"},
+                    {"id": "week", "label": "This week"}], "default_scope": "today"}]),
+        );
+        let n = call(
+            &reg,
+            &ui,
+            json!({"op": "ext_view_open", "ext": "demo", "view_id": "log"}),
+        )
+        .unwrap()["view_session"]
+            .as_u64()
+            .unwrap();
+        // A picked day: no scope tab selected, and the view's own empty text for it (extra keys dropped).
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "scope": null,
+                   "empty": {"title": "Nothing logged on Tue 24 Nov", "subtitle": "Pick another day", "icon": "calendar",
+                             "tone": "danger"}}),
+        )
+        .unwrap();
+        // A scope tab chosen again: its scope, and the declared empty text back.
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "scope": "week", "empty": null}),
+        )
+        .unwrap();
+        // Only what was sent: no empty, no scope.
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "loading": true}),
+        )
+        .unwrap();
+        let ev = ui.events("ext_view_state");
+        assert_eq!(ev.len(), 3);
+        let first = ev[0].as_object().unwrap();
+        assert!(
+            first.contains_key("scope") && ev[0]["scope"].is_null(),
+            "{}",
+            ev[0]
+        );
+        assert_eq!(
+            ev[0]["empty"],
+            json!({"title": "Nothing logged on Tue 24 Nov", "subtitle": "Pick another day", "icon": "calendar"})
+        );
+        assert_eq!(ev[1]["scope"], "week");
+        assert!(ev[1].as_object().unwrap().contains_key("empty") && ev[1]["empty"].is_null());
+        assert!(ev[2].get("scope").is_none() && ev[2].get("empty").is_none());
+        // Refused, and nothing reaches the panel: a scope the view doesn't declare, an empty text without a title.
+        for bad in [
+            json!({"op": "ext_view_state", "view_session": n, "scope": "month"}),
+            json!({"op": "ext_view_state", "view_session": n, "empty": {"subtitle": "no title"}}),
+            json!({"op": "ext_view_state", "view_session": n, "empty": {"title": ""}}),
+            json!({"op": "ext_view_state", "view_session": n, "empty": "Nothing"}),
+        ] {
+            let got = call(&reg, &e, bad.clone());
+            assert_eq!(got.unwrap_err().0, ErrorCode::BadRequest, "{bad}");
+        }
+        assert_eq!(
+            ui.events("ext_view_state").len(),
+            3,
+            "nothing reached the panel"
+        );
+        // A view with no scopes takes no scope id, but null is fine.
+        let plain = call(
+            &reg,
+            &ui,
+            json!({"op": "ext_view_open", "ext": "demo", "view_id": "v"}),
+        )
+        .unwrap()["view_session"]
+            .as_u64()
+            .unwrap();
+        let refused = call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": plain, "scope": "today"}),
+        );
+        assert_eq!(refused.unwrap_err().0, ErrorCode::BadRequest);
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": plain, "scope": null}),
+        )
+        .unwrap();
     }
 
     #[test]

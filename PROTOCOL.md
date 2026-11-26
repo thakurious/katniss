@@ -246,7 +246,7 @@ would collide with the envelope). The daemon routes and never interprets rows.
 | `ext_toast` `{text, ttl_ms?, style?, action?, toast_id?}` | extension | shown if the panel is open; v5: the same `toast_id` replaces the visible toast in place |
 | `ext_push` `{view_session?, view_id, params?}` | extension | v5: event `ext_push {view_session, ext, view_id, params}` to that session's panel (to every panel when `view_session` is absent); `not_found` for an unknown session or view |
 | `ext_view_detail` `{view_session, preview, actions?, status?, clear_query?}` | extension | v5: a `detail` view's surface; event `ext_view_detail` with the cleaned preview (blocks added only when absent), cleaned actions, `status`, `clear_query`; `{dropped:true}` for a session that isn't the caller's |
-| `ext_view_state` `{view_session, loading?, status?, search_accessory?}` | extension | `ext-ui-4`: event `ext_view_state {view_session, ext, …}` to that session's panel carrying only the fields sent: `loading` (bool: the loading bar, and a list skeleton while the list is empty), `status` (string replaces the action bar's text; `null` restores the view's own), `search_accessory` (an Accessory replaces it; `null` removes it). `not_found` for an unknown session or one that isn't the caller's (no `unknown_view` code exists; this matches `ext_push`); `bad_request` for a malformed accessory |
+| `ext_view_state` `{view_session, loading?, status?, search_accessory?, empty?, scope?}` | extension | `ext-ui-4`: event `ext_view_state {view_session, ext, …}` to that session's panel carrying only the fields sent: `loading` (bool: the loading bar, and a list skeleton while the list is empty), `status` (string replaces the action bar's text; `null` restores the view's own), `search_accessory` (an Accessory replaces it; `null` removes it), (round 2) `empty` (`{title, subtitle?, icon?}` replaces the declared empty text; `null` restores it; other keys dropped) and `scope` (a scope id the view declares selects that tab; `null` selects none until the user picks one). All persist across push/pop like the rest. `not_found` for an unknown session or one that isn't the caller's (no `unknown_view` code exists; this matches `ext_push`); `bad_request` for a malformed accessory, an `empty` without a `title`, or a `scope` the view doesn't declare |
 | `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
 | `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
 | `ext_query_main` `{text, gen}` | panel | fans out to the matching sources; reply `{gen, matched:[{ext,source}]}`; answers arrive as `ext_rows` events |
@@ -379,7 +379,8 @@ them only when `hello` lists `ext-ui-4`.
 Additive inside protocol v4; the author's contract is `EXTENSIONS.md` §ext-ui-4. `hello` capabilities gain `ext-ui-4`;
 an extension sends these shapes only when it is listed.
 
-- New extension op `ext_view_state` (table above).
+- New extension op `ext_view_state` (table above). Round 2 (Phase 17.Q, still `ext-ui-4`): it also carries `empty` and
+  `scope` (table above); a Trowel that predates them ignores the two fields.
 - View declarations may carry `search_accessory`, one of `{kind:"dropdown", id, label?, options:[{id,label}], value}`,
   `{kind:"date", id, label?, value:"YYYY-MM-DD"|null, placeholder?}`, `{kind:"status", text, icon?}`. troweld cleans it
   (unknown fields dropped; a dropdown's options without both `id` and `label` dropped, at most 64, `value` outside them

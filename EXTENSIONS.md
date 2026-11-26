@@ -322,17 +322,26 @@ Send these only when `hello` lists `ext-ui-4`; a Trowel without it refuses `ext_
 new fields. `tests/ext-demo/demo.py` uses each of them (views `filters`, `days`, `shots`, the `albums` global source) and
 `ui/harness/check.py` drives it.
 
-**View state.** `ext_view_state {view_session, loading?, status?, search_accessory?}`; only what you send changes.
+**View state.** `ext_view_state {view_session, loading?, status?, search_accessory?, empty?, scope?}`; only what you send
+changes.
 `loading: true` shows the 2 px loading bar under the field (after 150 ms) and, while the list is empty, row-shaped
 placeholders instead of the empty state; send `loading: false` when the fetch ends (rows arriving don't end it).
 `status` replaces the action bar's text (`null` gives the view its own back: the `status` of your last `ext_view_rows`,
-or the detail's). `search_accessory` replaces the accessory (`null` removes it). An unknown `view_session`, or one that
-isn't yours, is `not_found`; a malformed accessory `bad_request`.
+or the detail's). `search_accessory` replaces the accessory (`null` removes it). `empty` (`{title, subtitle?, icon?}`)
+replaces the view's declared empty text, e.g. for a day picked in a date accessory (`null` gives the declared one back).
+`scope` selects a scope tab by id, or `null` for none: the strip stays with no tab selected until the user picks one,
+which reaches you as an `ext_view_query` with that `filter`, as always; Tab from no tab picks the first, and Esc's scope
+step goes back to `default_scope`. Both persist across a push and its pop. An unknown `view_session`, or one that isn't
+yours, is `not_found`; a malformed accessory, an `empty` without a `title` or a `scope` the view doesn't declare,
+`bad_request`.
 
 ```json
 {"op":"ext_view_state","view_session":7,"loading":true,"status":"Fetching channels…"}
 {"op":"ext_view_state","view_session":7,"loading":false,"status":null}
+{"op":"ext_view_state","view_session":7,"scope":null,"empty":{"title":"Nothing logged on Tue 24 Nov","icon":"calendar"}}
+{"op":"ext_view_state","view_session":7,"empty":null}
 ```
+The demo's `Work log` view (`tests/ext-demo/demo.py`) does exactly this with its date accessory.
 
 **Search accessory.** One control at the right end of the query band, declared on the view (`search_accessory`) or sent
 with `ext_view_state`:

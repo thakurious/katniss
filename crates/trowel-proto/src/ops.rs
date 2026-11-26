@@ -485,6 +485,8 @@ pub enum Op {
     },
     /// `ext-ui-4`: a view's loading bar, the action bar's status text and its search accessory. Each field is applied
     /// only when sent; `status: null` restores the default text, `search_accessory: null` removes the accessory.
+    /// Round 2: `empty` (`{title, subtitle?, icon?}`, null restores the declared empty text) and `scope` (a scope id,
+    /// or null: no scope tab selected).
     ExtViewState {
         view_session: u64,
         #[serde(default)]
@@ -493,6 +495,10 @@ pub enum Op {
         status: Option<Option<String>>,
         #[serde(default, deserialize_with = "present")]
         search_accessory: Option<Option<Value>>,
+        #[serde(default, deserialize_with = "present")]
+        empty: Option<Option<Value>>,
+        #[serde(default, deserialize_with = "present")]
+        scope: Option<Option<String>>,
     },
 }
 
