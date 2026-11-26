@@ -2942,3 +2942,186 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
     assert!(on.values().all(|n| *n == 0), "{on:?}");
     rows_follow_the_design_system(&trowel);
 }
+
+/// A `claude` for Change with AI: a proposal call (its schema has `reply`) gets a recorded proposal; anything else
+/// (the daemon's own background work) the plain answer.
+const FAKE_CLAUDE_ACT: &str = r#"#!/bin/bash
+if [[ "$*" == *'"reply"'* ]]; then
+  cat > "$(dirname "$0")/../act-input.txt"
+  echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"structured_output":{"reply":"Logs 1 h 30 min today and links the pacing fix.","changes":[{"op":"log_time","value":null,"minutes":90,"day":null,"ref":null,"note":"Pacing fix"},{"op":"link","value":null,"minutes":null,"day":null,"ref":"a1b2c3d4e5f6","note":null},{"op":"link","value":null,"minutes":null,"day":null,"ref":"ffffffffffff","note":null}]},"usage":{"input_tokens":5,"output_tokens":7}}'
+  exit 0
+fi
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"result":"ok","usage":{"input_tokens":1,"output_tokens":1}}'
+"#;
+
+/// Change with AI (design system: Almanac views › Change with AI): `Shift ↵` on a todo pushes the `change` view; a
+/// request in its field is proposed (Thinking, then the reply and a `diff`); nothing changes before ↵ on an empty field;
+/// ↵ makes it once and the todo shows the linked commit.
+#[test]
+fn change_with_ai_proposes_a_diff_and_enter_on_an_empty_field_makes_it_once() {
+    let root = Root::new("e2e-change");
+    seed(&root);
+    {
+        let c = almanac_core::db::open(&root.db()).unwrap();
+        c.execute("INSERT INTO commits(sha, project_id, ts, subject) VALUES('a1b2c3d4e5f6a7b8', 1, ?1, 'fix: pacing rounding')", [now() - 600]).unwrap();
+        c.execute("INSERT INTO todos(id, text, owner, status, project_id, created_at, updated_at) VALUES(70, 'Pacing report', 'me', 'open', 1, ?1, ?1)", [now()]).unwrap();
+    }
+    install_bin(&root, "claude", FAKE_CLAUDE_ACT);
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3"]);
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    let view = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "change")
+        .expect("the change view");
+    assert_eq!(
+        (view["layout"].as_str(), view["icon"].as_str()),
+        (Some("detail"), Some("sparkles"))
+    );
+
+    // The todo's row has Shift ↵, which pushes the view for this todo.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 3, "view_id": "todos", "params": {}}),
+    );
+    let rows = last_for(&trowel, "ext_view_rows", 3, "the todos", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x["id"] == "t|70"))
+    });
+    let row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "t|70")
+        .unwrap()
+        .clone();
+    let ai = row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "ai")
+        .expect("Change with AI")
+        .clone();
+    assert_eq!(ai["keys"], "shift+enter");
+    assert_eq!(
+        ai["push"],
+        json!({"view_id": "change", "params": {"kind": "todo", "id": "70"}})
+    );
+    // Listed after ↵ (and Ctrl ↵ when the todo has a source), before the rest: the action panel's order.
+    let keys: Vec<&str> = row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["keys"].as_str())
+        .collect();
+    assert_eq!(keys[0], "enter");
+    assert!(
+        keys.iter().position(|k| *k == "shift+enter") < keys.iter().position(|k| *k == "ctrl+e"),
+        "{keys:?}"
+    );
+
+    // Opened: what it can do and reads, no model call yet.
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 50, "view_id": "change", "params": ai["push"]["params"]}));
+    let first = first_for(&trowel, "ext_view_detail", 50, "the intro", |v| {
+        v["preview"]["blocks"].is_array()
+    });
+    assert_eq!(first["preview"]["title"], "Pacing report", "{first}");
+    assert!(first["preview"]["blocks"][0]["html"]
+        .as_str()
+        .unwrap()
+        .contains("nothing changes until you press ↵"));
+    assert_eq!(first["actions"][0]["id"], "propose");
+    assert!(
+        !root.0.join("act-input.txt").exists(),
+        "no call before a request"
+    );
+
+    // A request: Thinking, then the reply and the diff; ↵ now makes it.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "propose", "view_session": 50,
+                             "query": "log 1h30 for the pacing fix and link my last commit"}),
+    );
+    let thinking = first_for(&trowel, "ext_view_detail", 50, "Thinking", |v| {
+        v["preview"]["type"] == "text"
+    });
+    assert_eq!(thinking["clear_query"], true);
+    assert_eq!(thinking["status"], "Proposing…");
+    let proposed = last_for(&trowel, "ext_view_detail", 50, "the proposal", |v| {
+        v["preview"]["blocks"]
+            .as_array()
+            .is_some_and(|b| b.iter().any(|x| x["type"] == "diff"))
+    });
+    let blocks = proposed["preview"]["blocks"].as_array().unwrap();
+    let diff = blocks.iter().find(|b| b["type"] == "diff").unwrap();
+    assert_eq!(
+        diff["rows"][0],
+        json!({"label": "Time · Today", "new": "+ 1 h 30 min · Pacing fix"})
+    );
+    assert_eq!(diff["rows"][1]["new"], "a1b2c3d fix: pacing rounding");
+    assert!(
+        blocks.iter().any(|b| b["tone"] == "warning"),
+        "the unknown commit is not proposed"
+    );
+    assert_eq!(proposed["actions"][0]["id"], "apply");
+    assert_eq!(proposed["actions"][0]["label"], "Make these 2 changes");
+    assert!(proposed["status"]
+        .as_str()
+        .unwrap()
+        .starts_with("2 changes in"));
+    let input = std::fs::read_to_string(root.0.join("act-input.txt")).unwrap();
+    assert!(input.contains("Pacing report") && input.contains("a1b2c3d4e5f6"));
+    let db = rusqlite::Connection::open(root.db()).unwrap();
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70"),
+        0,
+        "nothing before ↵"
+    );
+
+    // ↵ on the empty field makes it, once.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "", "action_id": "apply", "view_session": 50, "query": ""}));
+    toast_with(&trowel, "2 changes made");
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70 AND seconds=5400"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM todo_links WHERE todo_id=70 AND ref='a1b2c3d4e5f6a7b8'"),
+        1
+    );
+    let made = last_for(&trowel, "ext_view_detail", 50, "made", |v| {
+        v["status"] == "Made 2 changes"
+    });
+    assert_eq!(made["actions"][0]["id"], "propose", "nothing left to make");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "", "action_id": "apply", "view_session": 50, "query": ""}));
+    toast_with(&trowel, "Type what should change");
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70"),
+        1,
+        "↵ twice makes it once"
+    );
+
+    // The todo's detail lists the linked commit.
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 900, "row_id": "t|70", "view_session": 3}));
+    let p = wait_for("the todo's preview", 20, || {
+        rows_for(&trowel, "ext_preview", "request_id", 900)
+    });
+    assert!(
+        p.to_string().contains("Linked work")
+            && p.to_string().contains("a1b2c3d fix: pacing rounding"),
+        "{p}"
+    );
+    rows_follow_the_design_system(&trowel);
+}

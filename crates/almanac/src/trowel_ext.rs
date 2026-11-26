@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
+mod change;
 mod connect;
 mod ui4;
 mod v5;
@@ -75,6 +76,7 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("answer", "sparkles", "sparkles"),
     ("meeting", "mic", "audio"),
     ("item", "book", "files"),
+    ("change", "sparkles", "sparkles"),
 ];
 
 fn icon_of(id: &str, v5: bool) -> &'static str {
@@ -106,6 +108,9 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
             json!({"id": "item", "title": "Memory", "layout": "detail", "placeholder": "",
             "empty": {"title": "Nothing to show", "subtitle": "This item is gone from Almanac."}}),
         );
+        views.push(json!({"id": "change", "title": "Change with AI", "layout": "detail",
+            "placeholder": "Say what should change, like log 1h 30m today",
+            "empty": {"title": "This todo is gone", "subtitle": "It was finished elsewhere, merged or forgotten."}}));
     }
     for c in r["commands"].as_array_mut().into_iter().flatten() {
         let id = c["id"].as_str().unwrap_or("").to_string();
@@ -617,6 +622,11 @@ fn capitalized(s: &str) -> String {
 }
 
 /// `push` on an action (protocol v5): running it opens the extension's view `view_id` on top, without a round trip.
+/// The `Shift ↵` **Change with AI…** action of an item's row.
+pub fn change_row_action(kind: &str, id: &str) -> Value {
+    change::row_action(kind, id)
+}
+
 fn push_action(id: &str, label: &str, view: &str, params: Value) -> Value {
     json!({"id": id, "label": label, "keys": "enter", "push": {"view_id": view, "params": params}})
 }
@@ -1530,6 +1540,7 @@ impl Ext {
                 }
                 _ => {
                     g.remove(&session);
+                    change::forget(session);
                     return;
                 }
             }
@@ -2790,11 +2801,15 @@ impl Ext {
         }
         let todos = v["todos"].as_array().cloned().unwrap_or_default();
         for t in &todos {
-            rows.push(crate::trowel_todos::todo_row(
+            let mut row = crate::trowel_todos::todo_row(
                 t,
                 &today_key,
                 &crate::trowel_todos::group_for(t, status),
-            ));
+            );
+            if self.v5 && matches!(t["status"].as_str(), Some("open" | "waiting")) {
+                crate::trowel_todos::add_change_action(&mut row, &t["todo"].to_string());
+            }
+            rows.push(row);
         }
         let n = todos.len();
         Ok((
