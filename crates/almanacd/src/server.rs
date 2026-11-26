@@ -320,6 +320,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "prs_list" => done(id, crate::agent_ops::prs_list(d, p)),
         "features_list" => done(id, crate::agent_ops::features_list(d, p)),
         "day_get" => done(id, crate::agent_ops::day_get(d, p)),
+        "day_timeline" => done(id, crate::agent_ops::day_timeline(d, p)),
         "project_context" => done(id, crate::agent_ops::project_context(d, p)),
         "activity" => done(id, crate::agent_ops::activity(d, p)),
         "slack_followed" => done(id, crate::agent_ops::slack_followed(d, p)),

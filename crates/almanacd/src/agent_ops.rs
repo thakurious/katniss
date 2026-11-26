@@ -194,6 +194,101 @@ pub fn day_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     )
 }
 
+/// The most a day's timeline lists (Trowel's `timeline` block draws at most 500 rows).
+const TIMELINE_MAX: usize = 500;
+
+/// `day_timeline {day}`: what happened on a day, in order: sessions (when they started), meetings, commits and pull
+/// requests opened or merged, each `{ts, time, kind, id, title, project, meta}` with `time` the local `HH:MM`. For
+/// Trowel's Daybook detail. Excluded projects never appear; titles are what Almanac stored (redacted when stored).
+pub fn day_timeline(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let day = day_of(d, s(p, "day").unwrap_or("today"))?;
+    let key = day.format("%Y-%m-%d").to_string();
+    let (start, end) = d.clock.bounds(day);
+    let conn = d.db();
+    let mut items: Vec<(i64, Value)> = Vec::new();
+    let mut add = |sql: &str, f: &dyn Fn(&rusqlite::Row) -> rusqlite::Result<(i64, Value)>| {
+        let mut st = conn.prepare(sql).map_err(internal)?;
+        let rows = st
+            .query_map([start, end], |r| f(r))
+            .map_err(internal)?
+            .filter_map(Result::ok);
+        items.extend(rows);
+        Ok::<(), (Code, String)>(())
+    };
+    add(
+        "SELECT s.id, s.tool, p.name, COALESCE(NULLIF(s.title,''), json_extract(s.summary,'$.outcome'), ''),
+                COALESCE(s.started_at, s.last_at)
+         FROM sessions s JOIN projects p ON p.id=s.project_id
+         WHERE p.excluded=0 AND COALESCE(s.started_at, s.last_at) >= ?1 AND COALESCE(s.started_at, s.last_at) < ?2",
+        &|r| {
+            let ts: i64 = r.get(4)?;
+            Ok((
+                ts,
+                json!({"kind": "session", "id": r.get::<_, String>(0)?, "tool": r.get::<_, String>(1)?,
+                       "project": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?}),
+            ))
+        },
+    )?;
+    add(
+        "SELECT id, COALESCE(title,''), started_at, ended_at FROM meetings
+         WHERE started_at >= ?1 AND started_at < ?2",
+        &|r| {
+            let ts: i64 = r.get(2)?;
+            let ended: Option<i64> = r.get(3)?;
+            Ok((
+                ts,
+                json!({"kind": "meeting", "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?,
+                       "minutes": ended.map(|e| (e - ts).max(0) / 60)}),
+            ))
+        },
+    )?;
+    add(
+        "SELECT c.sha, p.name, COALESCE(c.subject,''), c.ts FROM commits c JOIN projects p ON p.id=c.project_id
+         WHERE p.excluded=0 AND c.superseded_by IS NULL AND c.ts >= ?1 AND c.ts < ?2",
+        &|r| {
+            let ts: i64 = r.get(3)?;
+            Ok((
+                ts,
+                json!({"kind": "commit", "id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?,
+                       "title": r.get::<_, String>(2)?}),
+            ))
+        },
+    )?;
+    for (col, event) in [("created_at", "opened"), ("merged_at", "merged")] {
+        add(
+            &format!(
+                "SELECT x.id, p.name, COALESCE(x.title,''), x.number, x.{col} FROM prs x JOIN projects p ON p.id=x.project_id
+                 WHERE p.excluded=0 AND x.{col} >= ?1 AND x.{col} < ?2"
+            ),
+            &|r| {
+                let ts: i64 = r.get(4)?;
+                Ok((
+                    ts,
+                    json!({"kind": "pr", "id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?,
+                           "title": r.get::<_, String>(2)?, "number": r.get::<_, Option<i64>>(3)?, "event": event}),
+                ))
+            },
+        )?;
+    }
+    items.sort_by_key(|(ts, _)| *ts);
+    let total = items.len();
+    let tz = d.clock.tz;
+    let items: Vec<Value> = items
+        .into_iter()
+        .take(TIMELINE_MAX)
+        .map(|(ts, mut v)| {
+            use chrono::TimeZone;
+            v["ts"] = json!(ts);
+            v["time"] = json!(tz
+                .timestamp_opt(ts, 0)
+                .single()
+                .map_or_else(String::new, |t| t.format("%H:%M").to_string()));
+            v
+        })
+        .collect();
+    Ok(json!({"day": key, "items": items, "more": total.saturating_sub(TIMELINE_MAX)}))
+}
+
 /// `project_context {cwd}`: where a working directory stands: its project, the active features, recent sessions and
 /// decisions, and the open todos. For an agent starting work in a repo.
 pub fn project_context(d: &Daemon, p: &Map<String, Value>) -> OpResult {
@@ -846,4 +941,90 @@ pub fn prs_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .filter_map(Result::ok)
         .collect();
     Ok(json!({"prs": rows}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use almanac_core::config::Config;
+    use almanac_core::paths::Paths;
+    use chrono::NaiveTime;
+
+    fn daemon(name: &str) -> Daemon {
+        let root =
+            std::env::temp_dir().join(format!("almanacd-agentops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cfg = Config::default();
+        cfg.vault.path = root.join("vault").display().to_string();
+        let conn = almanac_core::db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(1,'github.com/o/ledger','ledger',0,0)", []).unwrap();
+        conn.execute("INSERT INTO projects(id, key, name, excluded, created_at) VALUES(2,'github.com/o/secret','secret',1,0)", []).unwrap();
+        Daemon::new(
+            Paths::under(&root),
+            cfg,
+            almanac_core::day::DayClock::new(
+                chrono_tz::Asia::Kolkata,
+                NaiveTime::from_hms_opt(4, 0, 0).unwrap(),
+            ),
+            conn,
+        )
+    }
+
+    fn day_param(day: &str) -> Map<String, Value> {
+        json!({ "day": day }).as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_day_timeline_is_sessions_meetings_commits_and_prs_in_local_order() {
+        let d = daemon("timeline");
+        let day = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let (start, end) = d.clock.bounds(day);
+        // The day starts at 04:00 local.
+        let at = |h: i64, m: i64| start + (h - 4) * 3600 + m * 60;
+        {
+            let c = d.db();
+            c.execute("INSERT INTO sessions(id, tool, project_id, title, started_at, last_at) VALUES('claude:a','claude',1,'Mandate retry flow',?1,?1)", [at(9, 30)]).unwrap();
+            c.execute("INSERT INTO sessions(id, tool, project_id, title, started_at, last_at) VALUES('claude:x','claude',2,'Secret work',?1,?1)", [at(10, 0)]).unwrap();
+            c.execute("INSERT INTO sessions(id, tool, project_id, title, started_at, last_at) VALUES('claude:old','claude',1,'Yesterday',?1,?1)", [start - 60]).unwrap();
+            c.execute("INSERT INTO meetings(id, title, started_at, ended_at, state) VALUES('mt1','Weekly sync',?1,?2,'done')", [at(11, 0), at(11, 32)]).unwrap();
+            c.execute("INSERT INTO commits(sha, project_id, ts, subject) VALUES('abc',1,?1,'Retry mandates')", [at(12, 5)]).unwrap();
+            c.execute("INSERT INTO commits(sha, project_id, ts, subject, superseded_by) VALUES('old',1,?1,'Rebased away','abc')", [at(12, 0)]).unwrap();
+            c.execute("INSERT INTO prs(id, project_id, number, title, created_at, merged_at) VALUES('gh/o/ledger#7',1,7,'Mandate retries',?1,?2)", [at(13, 0), end + 10]).unwrap();
+        }
+        let v = day_timeline(&d, &day_param("2026-11-24")).unwrap();
+        let items = v["items"].as_array().unwrap();
+        let seen: Vec<(&str, &str, &str)> = items
+            .iter()
+            .map(|i| {
+                (
+                    i["time"].as_str().unwrap(),
+                    i["kind"].as_str().unwrap(),
+                    i["title"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("09:30", "session", "Mandate retry flow"),
+                ("11:00", "meeting", "Weekly sync"),
+                ("12:05", "commit", "Retry mandates"),
+                ("13:00", "pr", "Mandate retries"),
+            ],
+            "the excluded project, the rebased commit, yesterday and a merge after the day are not on it"
+        );
+        assert_eq!(items[1]["minutes"], 32);
+        assert_eq!(items[3]["event"], "opened");
+        assert_eq!(items[0]["project"], "ledger");
+        assert_eq!(v["more"], 0);
+        // Asked twice, the same answer.
+        assert_eq!(v, day_timeline(&d, &day_param("2026-11-24")).unwrap());
+        assert!(day_timeline(&d, &day_param("not a day")).is_err());
+        // A day with nothing is an empty timeline, not an error.
+        assert_eq!(
+            day_timeline(&d, &day_param("2026-10-01")).unwrap()["items"],
+            json!([])
+        );
+    }
 }
