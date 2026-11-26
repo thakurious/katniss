@@ -38,7 +38,7 @@ yet approved are marked P-D.
 
 Two repos, one direction of dependency:
 
-- **Trowel** (`~/Projects/digup-linux`) stays standalone and AI-free. Its phases 11–13
+- **Trowel** (`~/Projects/trowel`) stays standalone and AI-free. Its phases 11–13
   (`PHASE11-PLAN.md`) add generic extension points, then a redesign. Almanac uses them.
 - **Almanac** (this repo) depends on Trowel only over Trowel's socket (protocol v4). If Trowel isn't
   running, Almanac still works (CLI, vault, MCP); the Trowel views and the Island simply aren't there,
@@ -66,7 +66,7 @@ Two repos, one direction of dependency:
 | 15 | Almanac | A11 hardening | 7-day soak, packaging |
 | 16 | Almanac | (A12 connectors moved to row 12, D24) | |
 
-Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/digup-linux/EXTENSIONS.md`
+Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/trowel/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
 
 ### 0.2 Facts about this machine (verified 2026-11-18)

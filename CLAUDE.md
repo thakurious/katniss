@@ -10,8 +10,8 @@ job is to execute it. Read this file at the start of **every** session.
 2. Read the section of `docs/PLAN.md` for the current phase, plus §0 and §1 (cross-cutting rules)
    if you haven't read them in this session. Never work from memory of a doc you haven't opened in
    this session.
-3. If the phase touches Trowel (A5 onward), also read `~/Projects/digup-linux/PHASE11-PLAN.md` §Phase 12 and
-   `~/Projects/digup-linux/PROTOCOL.md`. **Never change Trowel from this repo.** Trowel work happens in
+3. If the phase touches Trowel (A5 onward), also read `~/Projects/trowel/PHASE11-PLAN.md` §Phase 12 and
+   `~/Projects/trowel/PROTOCOL.md`. **Never change Trowel from this repo.** Trowel work happens in
    its own repo under its own `CLAUDE.md` rules, and Trowel must stay free of Almanac-specific code.
 
 ## Sources of truth (in order)
