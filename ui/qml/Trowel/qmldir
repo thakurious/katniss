@@ -53,6 +53,7 @@ ListPane 1.0 ListPane.qml
 ProcRow 1.0 ProcRow.qml
 ProcPane 1.0 ProcPane.qml
 Sparkline 1.0 Sparkline.qml
+RoundedImage 1.0 RoundedImage.qml
 TimerPane 1.0 TimerPane.qml
 SnippetPane 1.0 SnippetPane.qml
 SnippetEditor 1.0 SnippetEditor.qml

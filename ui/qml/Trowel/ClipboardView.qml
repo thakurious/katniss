@@ -295,16 +295,12 @@ ViewBase {
             color: Tokens.textTertiary
             visible: cellImg.status !== Image.Ready
           }
-          // The image, cropped to the cell.
-          Image {
+          // The image, cropped to the cell, with the cell's `radiusMd` corners.
+          RoundedImage {
             id: cellImg
             anchors.fill: parent
-            visible: status === Image.Ready
+            radius: tile.radius
             source: cell.thumb.length ? "file://" + cell.thumb : ""
-            sourceSize.width: width
-            sourceSize.height: height
-            asynchronous: true
-            fillMode: Image.PreserveAspectCrop
           }
           // The caption, on selection or hover (11 px `textSecondary`).
           Rectangle {
