@@ -65,6 +65,7 @@ Two repos, one direction of dependency:
 | 14 | Almanac | A10 voice | Push-to-talk commands |
 | 15 | Almanac | A11 hardening | 7-day soak, packaging |
 | 16 | Almanac | (A12 connectors moved to row 12, D24) | |
+| 17 | Almanac | A15 social publishing (D26; planned 2026-11-26, not started) | LinkedIn and X connected; posts with the human's text or AI help and the human's images/video, sent on ↵; a persona |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/trowel/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -1683,6 +1684,252 @@ carries candidates and pending write-backs. Dedupe is A7.1's.
 A12.1 Settings and agents → A12.2 Jira → A12.3 Slack → A12.4 Gmail, each ending with its Settings card, tests with fake services and
 `PROGRESS.md` evidence. Model use: classification is batched (one call per ~20 messages or mails), the count is stated before the first
 real run of each integration, and nothing real is read until the human has chosen the selection in Settings.
+
+---
+
+## A15. Social publishing: LinkedIn and X (D26)
+
+**Plan only (written 2026-11-26), nothing built.** The human wants what they build to be posted in public, in a voice of their own,
+without running social media by hand. The first three steps, in the human's order: **(1)** connect LinkedIn and X (X stays an option
+per post because it is paid), **(2)** post text written by the human or with AI help, with images or a video **the human picks** (no
+AI-made media yet), **(3)** build the human's persona. Instagram and YouTube come later (A15.5); GitHub is not treated as a social
+platform. Platform facts are in `docs/API-NOTES.md` §5 (LinkedIn) and §6 (X): read from the official docs on 2026-11-26, **not yet
+exercised by a real call** (the A15.0 spike does that and corrects this section where it's wrong).
+
+### A15.0 Principles and the spike
+- **A person presses ↵ for every post.** LinkedIn's API Terms §3.1 forbid using the API "to automate posting on the LinkedIn
+  Services"; X counts posting that no human triggered as an automated account (label, bio disclosure), while a human-approved send is
+  ordinary posting (X staff, API-NOTES §6). So there is no scheduled, unattended or agent-triggered sending. Every post is a pending
+  action (A12, D25) holding the exact text and media per platform; ↵ in Trowel (or a typed yes on a terminal) sends it to every platform
+  it names, in one go. Agents can draft (MCP `draft_post`), never send.
+- **What was previewed is what is sent.** Each platform's text is frozen at confirm; media are checked by sha256 and size at send time,
+  and a file that changed since the preview refuses the send.
+- **The human picks the media.** Nothing is generated, trimmed or cropped. The only change Almanac may make to a picked file is a
+  re-encode the human asks for ("Make compatible", A15.2), shown before it is used.
+- **Privacy** (§1.6, §1.10): redaction before every model call. Before sending, each platform's final text goes through the secret
+  detector (a hit **blocks**) and the leak check (A15.2, warns). Posts made from Almanac's own data (a feature, commits, PRs) only draw on
+  projects the human marked public (P-D27). Media never go to the model: it gets file names and the human's own description.
+- **Agent independent, like A12:** Almanac talks to LinkedIn and X itself (`almanac-connect`, blocking `reqwest`, the keyring through
+  `secret-tool`; **no new dependency**: chunks go as raw bytes to LinkedIn and as base64 JSON to X, so `reqwest`'s multipart feature is
+  not needed). The model only writes text. No third-party scheduler, no platform MCP server.
+- **Idempotent and crash-safe:** one job per (post, platform), key `social-publish:<post_id>:<platform>`, I/O lane, needs network.
+  Uploaded media ids are kept and reused. Neither API has an idempotency key, so the outcome of an interrupted send is checked, never
+  guessed (A15.2 *Publish*).
+- **Money is shown before ↵.** X charges per request; the preview shows the estimate, Almanac's own monthly cap refuses a send that
+  would cross it (P-D28), and every charge goes to a ledger.
+
+**Spike A15.0 (first task, with the human; their accounts; ≤ $0.10 of X credits; real posts only with the human's yes and text,
+Connections-only on LinkedIn and deleted afterwards if they want):**
+- LinkedIn: is `http://127.0.0.1:47823/callback` accepted as a redirect URL in the standard (secret) flow? May a `w_member_social` token
+  `GET /rest/videos/{urn}` (status) and `GET /rest/posts/{urn}`? Does a repeat `POST /rest/posts` within ~10 min answer 422 "duplicate of
+  <urn>" (the legacy UGC behaviour)? The `commentary` length limit (send 3 001 characters: an error is expected, nothing is posted)?
+  Delete with `w_member_social`? What does an unescaped `(` do?
+- X: PKCE with the `127.0.0.1` callback; refresh-token rotation; that one media upload shows as one extra Post: Create in the usage
+  numbers; what text counts as "contains a URL" for the $0.20 price (a bare `example.com`?); the duplicate-content 403.
+- Trowel: does the XDG portal file chooser open above Trowel's panel, and does the panel keep its state while it is open?
+- Results go to API-NOTES §5–6, and this section is fixed in the same commit.
+
+### A15.1 Connections (LinkedIn, X)
+
+**Human setup (once; the steps are written to `docs/SOCIAL-SETUP.md` in this step):**
+- *LinkedIn:* creating a developer app needs a **LinkedIn Page** the human administers (the app is tied to it for good; any Page will
+  do). Add the self-serve products "Share on LinkedIn" (`w_member_social`) and "Sign In with LinkedIn using OpenID Connect" (`openid
+  profile`); redirect URL `http://127.0.0.1:47823/callback` (fixed port, `social.oauth_port`).
+- *X:* a developer account at console.x.com (a verified phone number is needed to buy credits); credits bought by the human (no minimum
+  purchase is documented; the minimum auto-recharge is $5; the first purchase earns a one-time $20 credit that expires after 3 months);
+  a spending limit set in the console as a backstop (reported as not always enforced, so Almanac's own cap is the real guard); the
+  use-case text says "personal tool, every post approved by me, AI-assisted drafting" (it is binding); an app of type **Native App**
+  (public client, PKCE, no secret) with callback `http://127.0.0.1:47823/callback` and website `https://x.com/<handle>`.
+
+**Sign-in** (reuses the loopback, PKCE and keyring code of `almanac-connect/src/google.rs`):
+- *X:* authorization code with PKCE (S256), scopes `tweet.read tweet.write users.read media.write offline.access`. The code must be
+  exchanged within 30 s. The access token lives 2 h; the refresh token (~6 months) is **single-use and rotates**, so the new one is written
+  to the keyring before the access token is used, and only `almanacd` refreshes (the CLI asks the daemon): two refreshes can't race and
+  sign the human out. OAuth 1.0a is not used (X retires it on 2027-01-31).
+- *LinkedIn:* authorization code with the client secret (PKCE is not self-serve). The client id and secret go to the keyring when the
+  human enters them (`almanac social connect linkedin` reads them from a terminal without echo, or the Settings form). The access token
+  lives 60 days and **self-serve apps get no refresh token**: Almanac records the expiry, puts "Reconnect LinkedIn" in the Inbox 7 days
+  before, and reconnecting is one browser round trip (LinkedIn skips the consent screen while the human is signed in). Asking for a
+  different scope set invalidates earlier tokens, so the scope set is fixed. If the spike shows LinkedIn refuses the `127.0.0.1`
+  redirect, the fallback is pasting a token from the Developer Portal's token generator (also 60 days).
+- *Identity:* LinkedIn `GET /v2/userinfo` → `sub` → `urn:li:person:<sub>` and the name; X `GET /2/users/me` → id and username. Cached in
+  `social_accounts`, never re-read per post.
+- *Keyring:* `service almanac key social-linkedin-client`, `social-linkedin-token`, `social-x-token` (JSON with the expiry). Tokens are
+  read at call time and never printed or logged.
+
+**Profiles:** `[social.profiles.dev]` is the default (`social.default_profile = "dev"`): the accounts it posts to, the platforms ticked
+by default, its persona (A15.3). One profile is used now; more profiles are config, not code.
+
+**Settings → Integrations:** cards *LinkedIn* and *X*: connected as whom, token expiry, last post, problems; Connect / Reconnect /
+Disconnect (removes the keyring entries and links to the platform's page for revoking the app). The X card shows the month's spend
+against the cap. **CLI:** `almanac social connect linkedin|x`, `almanac social status`, `almanac social disconnect <platform>`.
+`almanac doctor` gets a `social` line (connected, expiry, the pinned LinkedIn version's sunset, ffprobe present).
+
+**Proof of write access (the smallest slice of A15.2):** a text-only post as written, through the same pending action and publish
+job A15.2 uses.
+
+**Tests (fake LinkedIn and X servers, like the fake Jira):** both token exchanges; X refresh rotation (the old refresh token is refused
+after use; a crash between refresh and keyring write leaves a valid token because the write comes first); LinkedIn's expiry gives one
+Inbox item 7 days before, not one per day; a 401 is a "Reconnect" warning, not a crash; disconnect empties the keyring entries.
+
+**Acceptance:** both accounts connected from Settings and from the CLI; `almanac social status` shows the name/handle and expiry; one
+text post written and approved by the human appears on both, with both URLs in PROGRESS.
+
+### A15.2 Posting: text, images, video
+
+**Composer (Trowel command and view "Post"; existing field kinds, no Trowel change):**
+- Fields: *Text* (multiline); *How* (choice: As written · Polish in my voice · Write from my prompt · About a feature); *Feature*
+  (searchable choice of features of public projects, newest first; used with "About a feature"); *Platforms* (tags: LinkedIn, X; the
+  profile's defaults filled in); *Media* (readonly: the picked files); *Alt text* (multiline, one line per image); *LinkedIn visibility*
+  (choice: Public · Connections).
+- Picking media: "Add media…" opens the desktop file chooser through the XDG portal (`org.freedesktop.portal.FileChooser` over `zbus`;
+  this machine has the GTK portal; filters images and videos, several files); "Recent media" pushes a grid view of the newest images and
+  videos in `social.media_dirs` (default `~/Pictures`, `~/Videos`) with thumbnails; a path can also be typed. If the spike shows the
+  portal misbehaves over the panel, the grid and the typed path are the way.
+- Ctrl+↵ *Preview* builds the draft. The preview has one card per platform: the exact text (X with its weighted count, "231/280"),
+  the media (images as `image` blocks; a video as one frame taken by ffmpeg, with duration, size and resolution), the warnings, and X's
+  estimated cost. Actions: Edit LinkedIn text (Ctrl+1), Edit X text (Ctrl+2), Rewrite (Ctrl+R, a new model call), Save draft (Ctrl+S),
+  Send (↵), Discard.
+- View "Posts": chips Drafts · Sent · Problems; a row lists its platforms with their state; Ctrl+3 opens the live post.
+- CLI: `almanac post [--to linkedin,x] [--as-written|--polish|--prompt|--feature <id>] [--media <file>…] [--alt <text>…] <text|->`
+  prints the preview and asks for a typed yes on a terminal (like `pending confirm`); `almanac post list|show|retry|delete`.
+- MCP (D25): `draft_post` (text or prompt, platforms, media paths) creates a draft that shows in "Posts" and the Inbox. Agents can't
+  send, retry or delete.
+
+**Text modes:**
+- *As written:* the human's text, unchanged except the per-platform mechanics (LinkedIn's escaping at send). Too long for X: the preview
+  says so, and X is dropped or the text shortened (by hand, or "Shorten for X", one model call).
+- *Polish in my voice*, *Write from my prompt*, *About a feature:* one call (`synth`, Sonnet, medium) with the profile's persona (A15.3),
+  the brief, the platforms, the human's media descriptions and, for a feature, its redacted note, commit messages and PR titles and
+  bodies (public projects only). Output JSON `{linkedin:{text}, x:{text}, notes}`, validated in Rust; then the deterministic checks;
+  then one critic call (Haiku, low) that compares each text with the persona and the list of AI tells and answers "ok" or a rewrite with
+  reasons (at most one rewrite). So 2 calls per draft, 3 with a rewrite; the composer says so before the first. Usage guard as §1.7.
+- The model writes only from the brief and the sources: numbers, names and claims in its output that aren't in the inputs are flagged
+  in the preview.
+
+**Deterministic checks (each a unit-tested function):**
+- Length: X weighted characters (twitter-text v3 rules: the Latin ranges count 1, other code points and emoji 2, every URL 23, text
+  NFC-normalized) against 280, or the Premium limit when `social.x.premium = true`; LinkedIn ≤ 3 000 characters (the legacy limit; the
+  Posts API publishes none, the spike checks it).
+- X: any URL in the text makes the post cost $0.20 instead of $0.015 (shown); programmatic @mentions of people not already in the
+  conversation are restricted (warned); at most one cashtag; quote posts are not offered (removed from the API in April 2026).
+- Persona rules (`rules.toml`, A15.3): banned phrases, hashtag and emoji limits.
+- Leak check (warns; never changes text silently): names of projects not marked public, Jira keys and names that only appear in the
+  Slack, Gmail or Jira stores, people from `people` (a person is named in public only with the human's say-so), email addresses, private
+  hosts (`social.private_hosts`, seeded from the project remotes' hosts and the Acme domains), paths under `$HOME`. Secrets (§1.6)
+  **block**.
+
+**Media checks** (ffprobe for video and the image header for images; ffmpeg/ffprobe are system tools already installed):
+
+| | LinkedIn | X (account without Premium) |
+|---|---|---|
+| Images | JPG, PNG, GIF; < 36 152 320 px; 1, or 2–20 as a multi-image post; alt text ≤ 4 086 chars | JPG, PNG, WEBP ≤ 5 MB; GIF ≤ 15 MB, ≤ 1280×1080, ≤ 350 frames; at most 4 images or 1 GIF; alt text ≤ 1 000 chars |
+| Video | MP4, 3 s – 15 min, ≤ 500 MB (the safe range: the docs disagree, up to 30 min / 5 GB); title | H.264 High + AAC-LC, yuv420p, ≤ 60 fps, aspect 1:3 – 3:1, 0.5 s – 20 min, ≤ 8 GB |
+| Mixing | images or one video, never both | 1–4 images, or 1 GIF, or 1 video |
+
+- A file outside a platform's limits unticks that platform with the reason. For format or codec problems only, "Make compatible"
+  re-encodes with ffmpeg (H.264 High, AAC-LC, yuv420p, MP4, same length and frame size) into `~/.cache/almanac/social/` and shows the
+  result first. Nothing is trimmed or cropped.
+- More than 4 images with X ticked: the preview asks whether X gets the first 4 or none.
+
+**Publish (after ↵):**
+- Each target moves through persisted states, so a crash, sleep or lost network resumes instead of repeating: `queued → uploading →
+  media_ready → sending → posted | failed | unknown`.
+- *X:* images by the one-request upload; a video by `POST /2/media/upload/initialize` → `/{id}/append` (≤ 4 MB segments, base64 JSON)
+  → `/{id}/finalize` → status polls after `check_after_secs` until `succeeded`; alt text by `POST /2/media/metadata`; then `POST /2/tweets
+  {text, media:{media_ids}}` → `https://x.com/<username>/status/<id>`. Each uploaded media item is billed like a post, so media ids are
+  kept (valid 24 h) and never uploaded again within that window, and the appended segment numbers are kept so a video resumes.
+- *LinkedIn:* images by `POST /rest/images?action=initializeUpload` + PUT (several images: `multiImage`); a video by `POST
+  /rest/videos?action=initializeUpload` (size) + PUT of each part in the byte ranges LinkedIn returns (no auth header; ETags kept in part
+  order) + `finalizeUpload`; then wait until the video is AVAILABLE (status GET if the spike allows it, otherwise by retrying the post on
+  `MEDIA_ASSET_WAITING_UPLOAD` / processing errors, which create nothing); then `POST /rest/posts` with `Linkedin-Version` (pinned in
+  config to the newest active version at build time; `doctor` warns 60 days before its sunset) and `X-Restli-Protocol-Version: 2.0.0` →
+  `x-restli-id` → `https://www.linkedin.com/feed/update/<urn>/`. `commentary` is escaped for the little-text format: every reserved
+  character `| { } @ [ ] ( ) < > # \ * _ ~` gets a backslash (a reported failure mode is the text silently cut at the first `(`).
+- **An interrupted send** (crash, timeout or sleep after `sending` was written): *X* reads the account's last 5 posts since `sending_at`
+  ($0.001 each) and matches the normalized text: found → `posted`; not found → sent again once. *LinkedIn*: a self-serve app can't list
+  the member's posts and a blind retry could post twice, so the target becomes `unknown` and the Inbox asks "Did it post?" with a link to
+  the human's activity page and *It posted* (optionally paste the URL) / *Send again*. If the spike shows a repeat within ~10 minutes is
+  answered with 422 "duplicate of <urn>", a retry inside that window becomes automatic.
+- Errors: 401 → Reconnect warning; X 402 (credits used up) → Inbox "Add X credits", target `failed`, no retry; X 403 (duplicate, "not
+  permitted") → `failed` with the message and **never retried** (X staff warn against repeated 403s); 429 → wait for the reset; 5xx and
+  network errors → the §1.4 backoff. One platform failing never stops the other; *Retry* re-runs only the failed targets.
+- Island: one activity per post while it uploads ("Uploading to LinkedIn · 42 %"), ending with the links, through Trowel as the meeting
+  activities are.
+- Ledger: `social_spend(ts, platform, post_id, kind, usd)` from the price list in config (`social.x.prices`, so a price change is a
+  config edit). The month's total against `social.x.monthly_cap_usd` (P-D28) refuses a send that would cross it, with the reason.
+
+**Storage (schema 15, `015_social.sql`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
+updated_at)`, `posts(id, profile, created_by, mode, brief, source_ref, persona_version, state, created_at, updated_at)`,
+`post_texts(post_id, platform, draft, final, checks JSON)`, `post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height,
+duration_ms, alt)`, `post_targets(post_id, platform, state, remote_media JSON, remote_id, url, sending_at, posted_at, error, cost_usd)`,
+`social_spend`. `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
+`deleted`.
+
+**Tests:** escaping (every reserved character, mentions, URLs, round trip); X weighted counting (cases copied from twitter-text's
+conformance file, Apache-2.0, credited); URL detection; every media rule; the leak check on fixtures; the publish state machine on the
+fake servers: video chunks and ETags in order, a simulated crash at each state resumes (no second upload, no second X post, `unknown` on
+LinkedIn), the 402 / 403 / 429 / 5xx paths, one platform failing while the other posts, run twice → one post per platform; composer →
+preview → confirm through `MockTrowel`; the model steps with recorded responses only.
+
+**Acceptance:** from Trowel, approved by the human before each ↵: one post as written to both platforms, one AI-polished post with two
+images, one post with a video the human picked; URLs and the X ledger in PROGRESS. A send killed during the video upload (`systemctl
+--user kill almanacd`) resumes after restart and posts once.
+
+### A15.3 Persona
+
+A persona is how a profile writes: who it is, for whom, about what, how it sounds and what it never does. It lives in
+`~/.config/almanac/personas/<profile>/`, is the human's to edit, and every saved version is kept (`persona_versions`, by hash), so a
+post records which version wrote it:
+- `persona.md`: identity and audience; topics and stances; voice (sentence length, register, humour, language mix, first person);
+  structure per platform (LinkedIn: the first line carries it, short paragraphs, how it ends; X: one idea per post); what every post
+  carries (what was built, why it matters, one concrete detail); 3–5 example posts.
+- `rules.toml`: the deterministic part: banned phrases (seeded with common AI tells such as "excited to announce", "game-changer",
+  "delve", "in today's fast-paced world", "Here's the thing", "Let that sink in", runs of 🚀🔥), hashtags per platform (LinkedIn ≤ 3,
+  X ≤ 1), emoji policy, em-dash limit, no engagement bait ("Agree?"), no numbers that aren't in the sources.
+- `examples/`: posts the human sent (kept automatically, by platform): the few-shot pool for drafting, ≤ 8 per call, best-rated and
+  newest first.
+
+Until the persona is built, A15.2's AI modes use a seed: a short `persona.md` the human writes (Almanac offers a 10-line template) and
+the seeded `rules.toml`.
+
+**Building it** (one guided flow: Trowel "Build persona", `almanac persona build`):
+1. *Samples:* the human points to their own public writing: the LinkedIn data export (`Shares.csv`; the API can't read past posts),
+   the X archive (`tweets.js`), and Markdown or text files they wrote (blog posts, READMEs). Read locally, redacted, ~60 kept (newest and
+   longest first). Nothing from Almanac's work log, agent prompts, Slack or mail is used as a sample.
+2. *Interview:* a form of ~12 questions: who you are in one line; what you build; who should read you; three opinions you'd defend;
+   topics you won't post about; words you hate; how you'd tell a friend about your last feature; language mix; emoji and hashtags; how
+   a post should end; writers you like reading and why; anything off limits.
+3. *Synthesis:* one Sonnet call drafts `persona.md` and `rules.toml`, saying which samples each rule came from; the human edits and
+   saves.
+4. *Calibration:* three briefs (a feature of a public project, a prompt, an as-written text) are drafted for both platforms; the human
+   marks each "sounds like me" or "not me" and edits; one call turns that into a proposed diff to `persona.md`, accepted or not.
+   About 5–7 Sonnet calls in all, stated before the flow starts.
+- **Learning from edits:** every sent post keeps the model's draft and what the human sent. "Improve persona" (manual, never
+  automatic) sends the last N pairs (default 20, redacted) in one call and proposes a diff to `persona.md` and `rules.toml`; nothing
+  changes until the human accepts it.
+- **Profile text:** the flow also proposes a LinkedIn headline and About, and an X bio, in the persona's voice, for the human to paste
+  (neither API lets this app change the profile).
+
+**Tests:** the sample readers (`Shares.csv`; `tweets.js` with its `window.YTD…` prefix) on trimmed, redacted fixtures; the rules in the
+deterministic checks; prompt assembly (persona, ≤ 8 examples, brief) snapshot-tested; the build and improve flows with recorded
+responses; a persona file the human edited is never overwritten without an accepted diff.
+
+**Acceptance:** the persona is built from the human's samples and interview; for three new briefs, the human marks at least two of the
+drafts per platform "sounds like me" with only small edits (the human's judgement, recorded in PROGRESS with the drafts).
+
+### A15.4 Order and cost
+A15.0 spike → A15.1 → A15.2 (as written first, then media, then the AI modes on the seed persona) → A15.3. Each step on its own branch
+with fake-server tests and PROGRESS evidence. Model use: 2–3 calls per AI-assisted draft, 5–7 once for the persona, 1 per "Improve
+persona". X money: about $0.015 a text post, $0.030 with one image or video (+$0.015 per extra image, +$0.005 per alt text), $0.20 or
+more with a link; LinkedIn is free.
+
+### A15.5 Later (not in this phase)
+Instagram (Creator or Business account; with Instagram Login the media must be at a public URL, with Facebook Login and a Page it can be
+uploaded directly), YouTube (uploads stay private until Google's audit, so ask for it early), Threads, Bluesky; AI-made images
+(rendered cards) and demo videos recorded by an agent in a sandbox with demo data (needs a §1.10 change for screenshots of the demo
+screen only); scheduled posts (LinkedIn's terms rule out unattended posting); comments and analytics (LinkedIn's `r_member_social` is
+restricted; X reads cost money).
 
 ---
 

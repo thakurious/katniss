@@ -216,6 +216,12 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
+- **P-D27 Posts made from Almanac's data use public projects only** (A15). A per-project switch `public` (default off; `almanac project
+  public <key> on|off` and Settings). "About a feature" lists only public projects' features; the leak check warns when a post names a
+  project that isn't public. D2 stands: projects stay the only partition, this is a property of a project, not a work/personal split.
+  Recommended, because Almanac also logs Acme work.
+- **P-D28 Almanac's own X spending cap**: `social.x.monthly_cap_usd = 5` (about ₹470) by default, plus the spending limit in X's console
+  as a backstop (reported as not always enforced). A send that would cross the cap is refused with the reason; the human raises it.
 
 ## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
 The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
@@ -226,3 +232,11 @@ allows it (`mcp.allow_recording`, default off); (4) **an agent can only create p
 person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge and Inbox resolution on any agent connection**;
 (5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
 (`almanac setup mcp --agent X --apply`), never done by Almanac on its own.
+
+## D26. Social publishing, LinkedIn and X first (human, 2026-11-26)
+The human wants Almanac to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
+first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so it is an option ticked per post); (2) post text
+**written by the human or AI-assisted**, with **images or a video the human picks** (no AI-made media for now); (3) build the human's
+**persona** (profiles; the default is `dev`). Instagram and YouTube come later; GitHub is not treated as a social platform. Recorded
+as PLAN A15. Every post is sent by the human's ↵ (LinkedIn's API Terms §3.1 forbid automated posting; X treats unapproved posting as
+an automated account); agents can only draft (D25). Open: P-D27, P-D28.
