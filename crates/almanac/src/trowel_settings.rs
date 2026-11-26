@@ -171,6 +171,80 @@ pub fn usage_rows(list: &Value, today: &str) -> Vec<Value> {
     rows
 }
 
+/// Usage for a Trowel with `ext-ui-4`: it always opens on the summary row ("Now"), whose preview is the metrics.
+pub fn usage_rows_ui4(list: &Value, today: &str) -> Vec<Value> {
+    let mut rows = usage_rows(list, today);
+    if !rows.first().is_some_and(|r| r["id"] == "su|util") {
+        rows.insert(
+            0,
+            json!({"id": "su|util", "title": "Claude subscription",
+            "subtitle": "no reading yet: Almanac reads it with its next call", "icon": "settings",
+            "group": "Now", "accessories": []}),
+        );
+    }
+    rows
+}
+
+/// The tiles on top of Usage (`ext-ui-4` `metrics` block): the Claude subscription reading, today's calls (with a
+/// line of the last seven days) and today's failures, all from what `settings_list` already holds.
+pub fn usage_metrics(list: &Value, today: &str) -> Value {
+    let days = list["usage"]["days"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let on = |day: &str, k: &str| -> i64 {
+        days.iter()
+            .filter(|d| d["day"] == day)
+            .map(|d| d[k].as_i64().unwrap_or(0))
+            .sum()
+    };
+    let mut tiles = Vec::new();
+    match list["usage"]["utilization"]["value"].as_f64() {
+        Some(v) => tiles.push(
+            json!({"label": "Claude subscription", "value": format!("{:.0} %", v * 100.0),
+            "tone": if v >= 0.9 { "danger" } else if v >= 0.6 { "warning" } else { "success" },
+            "hint": "the busier of the 5-hour and 7-day windows"}),
+        ),
+        None => tiles.push(json!({"label": "Claude subscription", "value": "–",
+            "hint": "no reading yet"})),
+    }
+    let calls = on(today, "calls");
+    let mut c = json!({"label": "Calls today", "value": calls.to_string(), "hint": "every agent, the Test button too"});
+    if let Ok(t) = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d") {
+        let line: Vec<i64> = (0..7)
+            .rev()
+            .map(|back| {
+                on(
+                    &(t - chrono::Duration::days(back))
+                        .format("%Y-%m-%d")
+                        .to_string(),
+                    "calls",
+                )
+            })
+            .collect();
+        if line.iter().any(|n| *n > 0) {
+            c["sparkline"] = json!(line);
+            c["hint"] = json!("the line is the last 7 days");
+        }
+    }
+    tiles.push(c);
+    let failed = on(today, "failed");
+    tiles.push(json!({"label": "Failures today", "value": failed.to_string(),
+        "tone": if failed > 0 { "danger" } else { "success" },
+        "hint": if failed > 0 { "their jobs try again by themselves" } else { "every call answered" }}));
+    crate::trowel_blocks::metrics(tiles)
+}
+
+/// The summary row's preview with `ext-ui-4`: the metrics on top, then what the reading means.
+pub fn usage_summary_preview(list: &Value, today: &str) -> Value {
+    use crate::trowel_blocks as b;
+    let blocks = vec![
+        usage_metrics(list, today),
+        b::paragraph("Bulk work (summaries, grouping) waits above the first threshold and everything moves to the backup agent above the second; both are under Agents. Each day's calls by agent are the rows below."),
+    ];
+    json!({"type": "markdown", "title": "Usage", "markdown": b::plain(&blocks), "blocks": blocks})
+}
+
 /// The `llm_usage.provider` values in words.
 fn provider_name(p: &str) -> String {
     match p {
@@ -569,6 +643,58 @@ mod tests {
         assert!(p["markdown"].as_str().unwrap().contains("Not ready"));
         let r = preview(&l, "worklog.idle_stop_minutes");
         assert_eq!(r["properties"][2]["tone"], "warn");
+    }
+
+    #[test]
+    fn usage_metrics_are_the_subscription_todays_calls_and_failures() {
+        let list = json!({"usage": {"days": [
+            {"day": "2026-11-25", "provider": "claude", "calls": 12, "failed": 1},
+            {"day": "2026-11-25", "provider": "litellm", "calls": 3, "failed": 0},
+            {"day": "2026-11-23", "provider": "claude", "calls": 5, "failed": 0}],
+            "utilization": {"value": 0.62, "at": 1}}});
+        let m = usage_metrics(&list, "2026-11-25");
+        assert_eq!(m["type"], "metrics");
+        let items = m["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            (items[0]["value"].clone(), items[0]["tone"].clone()),
+            (json!("62 %"), json!("warning"))
+        );
+        assert_eq!(items[1]["value"], "15");
+        assert_eq!(items[1]["sparkline"], json!([0, 0, 0, 0, 5, 0, 15]));
+        assert_eq!(
+            (items[2]["value"].clone(), items[2]["tone"].clone()),
+            (json!("1"), json!("danger"))
+        );
+        // Nothing recorded: no reading, zero calls, no line.
+        let m = usage_metrics(&json!({"usage": {"days": []}}), "2026-11-25");
+        assert_eq!(m["items"][0]["value"], "–");
+        assert_eq!(m["items"][1]["value"], "0");
+        assert!(m["items"][1]["sparkline"].is_null());
+        assert_eq!(m["items"][2]["tone"], "success");
+        // The summary preview puts them on top.
+        let p = usage_summary_preview(&list, "2026-11-25");
+        assert_eq!(p["blocks"][0]["type"], "metrics");
+        assert_eq!(p["blocks"][1]["type"], "paragraph");
+    }
+
+    #[test]
+    fn with_ext_ui_4_usage_always_opens_on_its_summary_and_without_it_nothing_changes() {
+        let l = list();
+        assert_eq!(
+            usage_rows_ui4(&l, "2026-11-25"),
+            usage_rows(&l, "2026-11-25")
+        );
+        let none = json!({"usage": {"days": [{"day": "2026-11-25", "provider": "claude", "calls": 1, "failed": 0}]}});
+        assert_eq!(usage_rows(&none, "2026-11-25")[0]["id"], "su|0");
+        let r = usage_rows_ui4(&none, "2026-11-25");
+        assert_eq!(
+            (r[0]["id"].clone(), r[0]["group"].clone()),
+            (json!("su|util"), json!("Now"))
+        );
+        assert_eq!(r.len(), 2);
+        // The plain preview of the reading is what an older Trowel still gets.
+        assert!(usage_preview(&l, "util", "2026-11-25")["blocks"].is_null());
     }
 
     #[test]

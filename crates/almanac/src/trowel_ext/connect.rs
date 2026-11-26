@@ -378,6 +378,7 @@ impl Ext {
             let r = match action {
                 "send" => {
                     self.toast("Sending…");
+                    let _loading = self.loading(view);
                     // Sending takes the network's time: its own connection keeps the other views moving.
                     Client::connect(&self.socket).and_then(|mut c| {
                         c.call_slow(
@@ -519,9 +520,20 @@ impl Ext {
         }
         let (me, key) = (self.clone(), key.to_string());
         std::thread::spawn(move || {
+            // Jira takes seconds: the Todos and Jira views show their loading bar until it has answered (or failed).
+            let sessions: Vec<u64> = me
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|(_, v)| matches!(v.view.as_str(), "todos" | "jira"))
+                .map(|(n, _)| *n)
+                .collect();
+            let loading: Vec<_> = sessions.iter().map(|n| me.loading(Some(*n))).collect();
             let r = Client::connect(&me.socket).and_then(|mut c| {
                 c.call_slow("jira_options", json!({"key": key}), Duration::from_secs(30))
             });
+            drop(loading);
             jira_options_asking()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

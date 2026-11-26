@@ -648,10 +648,69 @@ pub fn plain(blocks: &[Value]) -> String {
                     ));
                 }
             }
+            "timeline" => {
+                for it in b["items"].as_array().into_iter().flatten() {
+                    let mut line = format!(
+                        "- {} {}",
+                        it["time"].as_str().unwrap_or(""),
+                        it["title"].as_str().unwrap_or("")
+                    );
+                    if let Some(m) = it["meta"].as_str().filter(|m| !m.is_empty()) {
+                        line.push_str(&format!(" · {m}"));
+                    }
+                    out.push(line);
+                }
+            }
+            "metrics" => {
+                for it in b["items"].as_array().into_iter().flatten() {
+                    out.push(format!(
+                        "- {}: {}",
+                        it["label"].as_str().unwrap_or(""),
+                        it["value"].as_str().unwrap_or("")
+                    ));
+                }
+            }
             _ => out.extend(h),
         }
     }
     out.join("\n\n")
+}
+
+/// The `timeline` block of protocol `ext-ui-4` (a Daybook's day): `{time, title, meta?, icon?, tone?}` rows, `title`
+/// inline Markdown (Almanac's titles are escaped so they draw as written), at most 500 (Trowel's limit).
+pub fn timeline(items: Vec<Value>) -> Value {
+    let items: Vec<Value> = items.into_iter().take(500).collect();
+    json!({"type": "timeline", "items": items})
+}
+
+/// One row of a `timeline`.
+pub fn timeline_item(time: &str, title: &str, meta: &str, icon: &str) -> Value {
+    let mut it = json!({"time": time, "title": escape_md(title)});
+    if !meta.is_empty() {
+        it["meta"] = json!(meta);
+    }
+    if !icon.is_empty() {
+        it["icon"] = json!(icon);
+    }
+    it
+}
+
+/// The `metrics` block of protocol `ext-ui-4`: 1–4 tiles `{label, value, tone?, hint?, sparkline?}`, values plain text.
+pub fn metrics(items: Vec<Value>) -> Value {
+    json!({"type": "metrics", "items": items})
+}
+
+/// Plain text that an inline Markdown renderer draws as written: the punctuation that opens emphasis, code, a link,
+/// strikethrough or HTML is backslashed (CommonMark escapes).
+pub fn escape_md(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
 }
 
 #[cfg(test)]

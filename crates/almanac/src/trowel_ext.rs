@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::client::Client;
 
 mod connect;
+mod ui4;
 mod v5;
 
 pub const EXT_ID: &str = "almanac";
@@ -85,7 +86,14 @@ fn icon_of(id: &str, v5: bool) -> &'static str {
 
 /// What Almanac registers. `v5`: Trowel's `hello` listed `ext-ui-3`, so the reading views (`detail` layout: an Ask
 /// conversation, a meeting, a Memory item) exist and icons are Lucide names; an older Trowel gets what it always got.
+#[cfg(test)]
 pub fn registration(v5: bool) -> Value {
+    registration_for(v5, false)
+}
+
+/// The registration for a Trowel that also lists `ext-ui-4` (`ui4`, only with `v5`): the Work log gets its
+/// "Pick a day…" date accessory.
+pub fn registration_for(v5: bool, ui4: bool) -> Value {
     let mut r = registration_base();
     r["icon"] = json!(if v5 { "book" } else { "timer" });
     if v5 {
@@ -108,6 +116,9 @@ pub fn registration(v5: bool) -> Value {
         v["icon"] = json!(icon_of(&id, v5));
         if v5 && v["layout"] == "list-preview" {
             v["layout"] = json!("list-detail");
+        }
+        if v5 && ui4 && id == "worklog" {
+            v["search_accessory"] = ui4::worklog_accessory(None);
         }
         let by_chip: serde_json::Map<String, Value> = CHIP_EMPTY
             .iter()
@@ -1006,6 +1017,8 @@ struct ViewState {
     composing: Option<String>,
     /// The answer view: the questions of the conversation, oldest first.
     turns: Vec<String>,
+    /// The Work log: the day picked with the date accessory (`ext-ui-4`); `None` shows the chip's days.
+    day: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -1041,6 +1054,11 @@ pub struct Ext {
     trowel: Writer,
     /// Trowel's `hello` listed `ext-ui-3` (protocol v5): detail views, `ext_push`, stream parts, Lucide icons.
     v5: bool,
+    /// Trowel's `hello` also listed `ext-ui-4`: timeline and metrics blocks, `ext_view_state`, the date accessory,
+    /// answer suggestions.
+    ui4: bool,
+    /// Views whose loading bar is on, by session: how many slow fetches are running for each.
+    loading: Arc<Mutex<HashMap<u64, u32>>>,
     socket: PathBuf,
     daemon: Mutex<Option<Client>>,
     views: Mutex<HashMap<u64, ViewState>>,
@@ -1172,7 +1190,7 @@ impl Ext {
     }
 
     fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
-        let (view, text, chip, current, review, page) = {
+        let (view, text, chip, current, review, page, day) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
                 Some(v) if v.gen == gen => (
@@ -1182,10 +1200,17 @@ impl Ext {
                     v.current.clone(),
                     v.review.clone(),
                     v.page,
+                    v.day.clone(),
                 ),
                 _ => return,
             }
         };
+        // Reading views answer through `detail_view`.
+        if v5::DETAIL_VIEWS.contains(&view.as_str()) {
+            return;
+        }
+        // A slow fetch (Slack's conversations, a long list) shows the view's loading bar until it ends, error or not.
+        let _loading = self.loading(Some(session));
         let result = match view.as_str() {
             "memory" => self.memory_rows(&text, &chip, page),
             "inbox" => self
@@ -1227,7 +1252,7 @@ impl Ext {
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
             "todos" => self.todos_view_rows(&text, &chip),
-            "worklog" => self.worklog_view_rows(&text, &chip),
+            "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
             "jira" => self.jira_view_rows(&text, &chip),
@@ -1263,6 +1288,8 @@ impl Ext {
             return;
         };
         let gen = self.gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // The Work log left a picked day for a chip: its accessory says so.
+        let mut day_dropped = false;
         {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match name {
@@ -1296,6 +1323,7 @@ impl Ext {
                             page: 0,
                             composing: None,
                             turns: Vec::new(),
+                            day: None,
                         },
                     );
                 }
@@ -1306,6 +1334,7 @@ impl Ext {
                             if v.chip != c {
                                 v.page = 0;
                                 v.composing = None;
+                                day_dropped = v.day.take().is_some();
                             }
                             v.chip = c.to_string();
                         }
@@ -1321,6 +1350,12 @@ impl Ext {
                     return;
                 }
             }
+        }
+        if day_dropped {
+            self.view_state(
+                session,
+                json!({"search_accessory": ui4::worklog_accessory(None)}),
+            );
         }
         let me = self.clone();
         let detail = self
@@ -1344,6 +1379,8 @@ impl Ext {
     fn on_preview(self: &Arc<Self>, body: &Value) {
         let request_id = body["request_id"].as_u64().unwrap_or(0);
         let row_id = body["row_id"].as_str().unwrap_or("").to_string();
+        // A slow preview (a Jira issue, a long note) shows the view's loading bar.
+        let _loading = self.loading(body["view_session"].as_u64());
         let preview = if let Some(q) = row_id.strip_prefix("ask|").filter(|_| self.v5) {
             self.ask_row_preview(q)
         } else if let Some(q) = row_id.strip_prefix("ask|") {
@@ -1362,8 +1399,14 @@ impl Ext {
         } else if let Some(p) = v5::page_row_preview(&row_id) {
             p
         } else if let Some((kind, id)) = parse_entity_row(&row_id) {
-            // Before every other prefix: a hit is the same entity wherever it is listed.
-            self.entity_preview(kind, id)
+            // Before every other prefix: a hit is the same entity wherever it is listed. A Daybook opens with the
+            // timeline of its day (`ext-ui-4`).
+            let p = self.entity_preview(kind, id);
+            if kind == "day" {
+                self.with_timeline(id, p)
+            } else {
+                p
+            }
         } else if let Some(id) = row_id.strip_prefix("mt|") {
             match self.dcall("meeting_get", json!({"meeting": id})) {
                 Ok(v) => crate::trowel_meetings::meeting_preview(
@@ -1392,6 +1435,9 @@ impl Ext {
             self.settings_preview(key, body["view_session"].as_u64())
         } else if let Some(id) = row_id.strip_prefix("su|") {
             match self.dcall("settings_list", json!({})) {
+                Ok(l) if self.ui4 && id == "util" => {
+                    crate::trowel_settings::usage_summary_preview(&l, &self.today_key())
+                }
                 Ok(l) => crate::trowel_settings::usage_preview(
                     &l,
                     id,
@@ -1607,9 +1653,13 @@ impl Ext {
         let form = body["form"].clone();
         let me = self.clone();
         let query = body["query"].as_str().unwrap_or("").trim().to_string();
+        let value = body["value"].clone();
         std::thread::spawn(move || {
             if row_id == "toast" {
                 me.toast_action(&action, view);
+            } else if row_id == "accessory" {
+                // A search accessory changed (`ext-ui-4`): the Work log's day picker.
+                me.accessory_action(view, &action, &value);
             } else if row_id.is_empty() && view.is_some() {
                 // A detail view's own action (protocol v5): ↵ with text in the field brings it as `query`.
                 me.detail_action(view.unwrap_or(0), &action, &query);
@@ -2387,10 +2437,14 @@ impl Ext {
                     if let Some(m) = &model {
                         finish["model"] = json!(m);
                     }
-                    send(
-                        json!({"replace": text, "sources": source_items(&citations, &self.today_key()),
-                                "finish": finish, "done": true}),
-                    );
+                    let mut parts = json!({"replace": text, "sources": source_items(&citations, &self.today_key()),
+                                           "finish": finish, "done": true});
+                    // Follow-ups from the sources it cites (`ext-ui-4`), made here without a model call.
+                    let suggestions = ui4::suggestions(&citations, &[q.to_string()]);
+                    if self.ui4 && !suggestions.is_empty() {
+                        parts["suggestions"] = json!(suggestions);
+                    }
+                    send(parts);
                 } else {
                     send(json!({"done": true}));
                 }
@@ -2600,7 +2654,11 @@ impl Ext {
         } else {
             Vec::new()
         };
-        rows.extend(crate::trowel_settings::rows(&list, chip, text, &today));
+        if chip == "usage" && self.ui4 {
+            rows.extend(crate::trowel_settings::usage_rows_ui4(&list, &today));
+        } else {
+            rows.extend(crate::trowel_settings::rows(&list, chip, text, &today));
+        }
         let n = rows.len();
         let status = match chip {
             "usage" => format!("{n} lines · every model call is counted here"),
@@ -2739,15 +2797,23 @@ impl Ext {
     }
 
     /// The Work log: entries by day, newest first, with the day's total in the heading.
-    fn worklog_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+    fn worklog_view_rows(
+        &self,
+        text: &str,
+        chip: &str,
+        picked: Option<&str>,
+    ) -> anyhow::Result<ViewOut> {
         let today = self.today();
         let key = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-        let (from, to) = match chip {
-            "yesterday" => (
+        // A day picked with the date accessory wins over the chip.
+        let picked = picked.and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        let (from, to) = match (picked, chip) {
+            (Some(d), _) => (d, d),
+            (None, "yesterday") => (
                 today - chrono::Duration::days(1),
                 today - chrono::Duration::days(1),
             ),
-            "week" => (today - chrono::Duration::days(6), today),
+            (None, "week") => (today - chrono::Duration::days(6), today),
             _ => (today, today),
         };
         let v = self.dcall("time_day", json!({"day": key(from), "to": key(to)}))?;
@@ -2777,15 +2843,15 @@ impl Ext {
             .sum();
         let rows = crate::trowel_worklog::log_rows(&entries, &key(today));
         let n = entries.len();
-        Ok((
-            rows,
-            format!(
-                "{n} entr{} · {} in all",
-                if n == 1 { "y" } else { "ies" },
-                almanac_core::worklog::short(total)
-            ),
-            None,
-        ))
+        let mut status = format!(
+            "{n} entr{} · {} in all",
+            if n == 1 { "y" } else { "ies" },
+            almanac_core::worklog::short(total)
+        );
+        if let Some(d) = picked {
+            status = format!("{} · {status}", day_label(&key(d), &key(today)));
+        }
+        Ok((rows, status, None))
     }
 
     fn entry_preview(&self, id: &str, view: Option<u64>) -> Value {
@@ -3346,7 +3412,9 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     })?;
     // Protocol v5's views, pushes and stream parts only for a Trowel that says it draws them.
     let v5 = link.has_capability("ext-ui-3");
-    link.call("ext_register", registration(v5))
+    // The Phase 17 completion shapes (timeline, metrics, view state, the date accessory, suggestions) likewise.
+    let ui4 = v5 && link.has_capability("ext-ui-4");
+    link.call("ext_register", registration_for(v5, ui4))
         .map_err(|e| anyhow::anyhow!("Trowel refused Almanac: {e}"))?;
     let (mut reader, writer): (Reader, Writer) = link.split();
     // Buttons pressed on the Island arrive as `island_action` events once subscribed.
@@ -3354,6 +3422,8 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let ext = Arc::new(Ext {
         trowel: writer,
         v5,
+        ui4,
+        loading: Arc::new(Mutex::new(HashMap::new())),
         socket,
         daemon: Mutex::new(None),
         views: Mutex::new(HashMap::new()),
@@ -4006,20 +4076,26 @@ mod tests {
         }
     }
 
-    /// The action keys Trowel accepts (EXTENSIONS.md, as Trowel is extending it). `ctrl+n` and `space` are kept there
-    /// only for older extensions; anything else is dropped without a word, as Ctrl+T and Ctrl+L once were.
+    /// The action keys Trowel accepts: exactly the Phase 17 completion contract §3 (global numbered keys, the View keys
+    /// pool, primary/secondary/tertiary, and the keys with a global meaning). From `ext-ui-4` Trowel refuses a
+    /// view-level action with any other key (`bad_key`) and drops it from a row action, so nothing else is ever sent.
+    /// (`ctrl+c` and `ctrl+z` are allowed by the contract; Almanac uses `ctrl+z` only on its Undo toast.)
     const TROWEL_KEYS: &[&str] = &[
         "enter",
         "ctrl+enter",
         "shift+enter",
         "ctrl+delete",
         "ctrl+e",
+        "ctrl+c",
+        "ctrl+z",
         "ctrl+d",
         "ctrl+t",
         "ctrl+l",
         "ctrl+r",
         "ctrl+s",
         "ctrl+g",
+        "ctrl+up",
+        "ctrl+down",
         "ctrl+shift+n",
         "ctrl+shift+c",
         "ctrl+shift+p",
@@ -4377,6 +4453,139 @@ mod tests {
     }
 
     /// Every block type the contract names (Trowel ignores anything else).
+    /// A sample of what Almanac sends only to a Trowel whose `hello` lists `ext-ui-4`.
+    fn everything_sent_ui4() -> Vec<(&'static str, Value)> {
+        use crate::trowel_settings as st;
+        let today = "2026-11-25";
+        let list = json!({"usage": {"days": [{"day": today, "provider": "claude", "calls": 3, "failed": 1,
+                                              "input": 10, "output": 2}],
+                                    "utilization": {"value": 0.4, "at": 1}}});
+        let timeline = ui4::timeline_block(&json!({"items": [
+            {"kind": "session", "time": "09:00", "title": "Retry flow", "tool": "claude", "project": "ledger"},
+            {"kind": "meeting", "time": "11:00", "title": "Sync", "minutes": 30},
+            {"kind": "commit", "time": "12:00", "title": "Fix", "project": "ledger"},
+            {"kind": "pr", "time": "13:00", "title": "Retries", "number": 7, "event": "merged", "project": "ledger"}]}))
+        .unwrap();
+        let mut daybook = v5::detail_of(
+            &json!({"type": "markdown", "title": "Daybook · Today", "markdown": "## Summary\n\nShipped it."}),
+        );
+        daybook["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, timeline);
+        vec![
+            ("registration ui4", registration_for(true, true)),
+            (
+                "usage ui4",
+                json!({"rows": st::usage_rows_ui4(&list, today)}),
+            ),
+            ("usage summary", st::usage_summary_preview(&list, today)),
+            ("daybook ui4", daybook),
+            (
+                "worklog accessory",
+                json!({"search_accessory": ui4::worklog_accessory(Some(today))}),
+            ),
+        ]
+    }
+
+    #[test]
+    fn ext_ui_4_shapes_go_only_to_a_trowel_that_lists_it_and_are_the_contracts() {
+        // Registration: the date accessory only with ext-ui-4 (and v5), only on the Work log.
+        for r in [
+            registration(false),
+            registration(true),
+            registration_for(false, true),
+        ] {
+            assert!(!r.to_string().contains("search_accessory"), "{r}");
+        }
+        let r = registration_for(true, true);
+        let with: Vec<&Value> = r["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v.get("search_accessory").is_some())
+            .collect();
+        assert_eq!(with.len(), 1);
+        assert_eq!(with[0]["id"], "worklog");
+        assert_eq!(
+            with[0]["search_accessory"],
+            json!({"kind": "date", "id": "day", "label": "Pick a day", "value": null, "placeholder": "Pick a day…"})
+        );
+        // Apart from it, the ext-ui-4 registration is the v5 one.
+        let mut same = r.clone();
+        for v in same["views"].as_array_mut().unwrap() {
+            v.as_object_mut().unwrap().remove("search_accessory");
+        }
+        assert_eq!(same, registration(true));
+        // Nothing an ext-ui-3 Trowel is sent has a timeline, metrics, a view state or suggestions.
+        let mut old = Vec::new();
+        let sent = everything_sent();
+        for (_, v) in &sent {
+            blocks_in(v, &mut old);
+        }
+        assert!(!old
+            .iter()
+            .any(|b| matches!(b["type"].as_str(), Some("timeline" | "metrics"))));
+        for (what, v) in &sent {
+            let s = v.to_string();
+            assert!(
+                !s.contains("search_accessory") && !s.contains("\"suggestions\""),
+                "{what}: {s}"
+            );
+        }
+        // What ext-ui-4 adds is only the contract's shapes.
+        let mut blocks = Vec::new();
+        let ui4 = everything_sent_ui4();
+        for (_, v) in &ui4 {
+            blocks_in(v, &mut blocks);
+        }
+        let kinds: Vec<&str> = blocks.iter().filter_map(|b| b["type"].as_str()).collect();
+        assert!(
+            kinds.contains(&"timeline") && kinds.contains(&"metrics"),
+            "{kinds:?}"
+        );
+        for b in blocks {
+            let t = b["type"].as_str().unwrap_or("?");
+            assert!(
+                BLOCKS.contains(&t) || t == "timeline" || t == "metrics",
+                "{b}"
+            );
+            if t == "timeline" {
+                let items = b["items"].as_array().unwrap();
+                assert!(!items.is_empty() && items.len() <= 500);
+                for it in items {
+                    for k in it.as_object().unwrap().keys() {
+                        assert!(
+                            ["time", "title", "meta", "icon", "tone"].contains(&k.as_str()),
+                            "{it}"
+                        );
+                    }
+                    assert!(it["time"].is_string() && it["title"].is_string(), "{it}");
+                }
+            }
+            if t == "metrics" {
+                let items = b["items"].as_array().unwrap();
+                assert!((1..=4).contains(&items.len()));
+                for it in items {
+                    for k in it.as_object().unwrap().keys() {
+                        assert!(
+                            ["label", "value", "tone", "hint", "sparkline"].contains(&k.as_str()),
+                            "{it}"
+                        );
+                    }
+                    assert!(it["label"].is_string() && it["value"].is_string(), "{it}");
+                    if let Some(s) = it.get("sparkline") {
+                        let s = s.as_array().unwrap();
+                        assert!(s.len() <= 120 && s.iter().all(Value::is_number));
+                    }
+                    if let Some(tone) = it["tone"].as_str() {
+                        assert!(["success", "warning", "danger", "info", "accent"].contains(&tone));
+                    }
+                }
+            }
+        }
+    }
+
     const BLOCKS: &[&str] = &[
         "heading",
         "paragraph",
@@ -4504,7 +4713,8 @@ mod tests {
 
     #[test]
     fn every_action_almanac_sends_uses_a_key_trowel_accepts() {
-        let sent = everything_sent();
+        let mut sent = everything_sent();
+        sent.extend(everything_sent_ui4());
         let mut all = Vec::new();
         for (what, v) in &sent {
             actions_in(v, what, &mut all);
