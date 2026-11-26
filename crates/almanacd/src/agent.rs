@@ -119,6 +119,11 @@ mod tests {
             "meeting_do",
             "projects_exclude",
             "ask",
+            // Change with AI is the person's: it spends their subscription and its ↵ sends to Jira.
+            "act_info",
+            "act_plan",
+            "act_apply",
+            "act_discard",
             "subscribe",
             "no_such_op",
         ] {

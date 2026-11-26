@@ -94,6 +94,7 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                             | "time_delete"
                             | "todo_status"
                             | "jira_issue_edit"
+                            | "act_apply"
                     )
                 {
                     crate::connectors::sync_now("jira");
@@ -351,6 +352,12 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         // Network calls (a blocking HTTP client) must not run on the async worker itself.
         "jira_options" => done(id, tokio::task::block_in_place(|| crate::connectors::jira_options(d, p))),
         "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
+        // Change with AI: a proposal is one model call and making it may send to Jira, so neither runs on the async
+        // worker itself.
+        "act_info" => done(id, crate::act::info(d, p)),
+        "act_plan" => done(id, tokio::task::block_in_place(|| crate::act::plan(d, p))),
+        "act_apply" => done(id, tokio::task::block_in_place(|| crate::act::apply(d, p))),
+        "act_discard" => done(id, crate::act::discard(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),

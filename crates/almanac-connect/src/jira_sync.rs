@@ -526,6 +526,95 @@ fn propose_worklogs(
     Ok(made)
 }
 
+/// Seconds of a day's work already in Jira (for the daily limit).
+pub fn sent_on(conn: &Connection, day: &str) -> Result<i64, Error> {
+    conn.query_row(
+        "SELECT COALESCE(sum(seconds),0) FROM time_entries WHERE day=?1 AND external_id IS NOT NULL",
+        [day],
+        |r| r.get(0),
+    )
+    .map_err(db)
+}
+
+/// One time entry as its own pending worklog: Change with AI logs time on a Jira-linked todo and sends it with the
+/// person's ↵. Refused when the entry is in Jira already, its todo has no Jira key, or the day would pass
+/// `daily_limit_secs`. A later sync pass never sends the entry twice: sending sets its `external_id`.
+pub fn propose_entry_worklog(
+    conn: &Connection,
+    daily_limit_secs: Option<i64>,
+    tz: chrono_tz::Tz,
+    entry: i64,
+    created_by: &str,
+    now: i64,
+) -> Result<i64, Error> {
+    let (key, seconds, started, note, text, day, sent): (Option<String>, i64, Option<i64>, String, String, String, Option<String>) = conn
+        .query_row(
+            "SELECT t.jira, e.seconds, e.started_at, COALESCE(e.note,''), t.text, e.day, e.external_id
+             FROM time_entries e JOIN todos t ON t.id=e.todo_id WHERE e.id=?1",
+            [entry],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+        )
+        .optional()
+        .map_err(db)?
+        .ok_or_else(|| Error::Other(format!("no time entry {entry}")))?;
+    let key = key.ok_or_else(|| Error::Other("this todo has no Jira issue".into()))?;
+    if sent.is_some() {
+        return Err(Error::Other("this time is in Jira already".into()));
+    }
+    if let Some(limit) = daily_limit_secs {
+        let room = limit - sent_on(conn, &day)?;
+        if seconds > room {
+            return Err(Error::Other(format!(
+                "{} would pass your daily Jira limit of {} ({} is sent for {day})",
+                short(seconds),
+                short(limit),
+                short(limit - room)
+            )));
+        }
+    }
+    let started = started
+        .filter(|s| *s > 0)
+        .unwrap_or_else(|| local_nine(&day, tz));
+    let comment = redact(&note).text;
+    let mut preview = format!(
+        "**Log {} to Jira for {day}**\n\n- **{key}** {}",
+        short(seconds),
+        short(seconds)
+    );
+    if !comment.is_empty() {
+        preview.push_str(&format!(" \u{2014} {comment}"));
+    }
+    preview.push('\n');
+    let payload = json!({"day": day, "items": [{"entry": entry, "key": key, "seconds": seconds,
+        "started": jira::started_at(started, tz), "comment": comment, "todo": text}]});
+    let (id, _) = integ::propose(
+        conn,
+        &NewPending {
+            integration: INTEGRATION,
+            kind: "worklog",
+            title: &format!("Log {} to Jira for {day}", short(seconds)),
+            preview: &preview,
+            payload,
+            created_by,
+            todo_id: todo_of_key(conn, &key)?,
+            dedupe: Some(&format!("jira-wl-entry:{entry}")),
+        },
+        now,
+    )
+    .map_err(integ_err)?;
+    mirror(conn, id, now)?;
+    Ok(id)
+}
+
+fn todo_of_key(conn: &Connection, key: &str) -> Result<Option<i64>, Error> {
+    conn.query_row("SELECT todo_id FROM jira_issues WHERE key=?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map(Option::flatten)
+    .map_err(db)
+}
+
 /// A todo marked done whose issue is still open in Jira proposes the move to Done.
 fn propose_transitions(conn: &Connection, now: i64) -> Result<usize, Error> {
     let rows: Vec<(i64, String, String, i64)> = {

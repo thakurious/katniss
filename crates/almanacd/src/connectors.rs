@@ -109,7 +109,7 @@ pub fn tick(d: &Daemon) {
     }
 }
 
-fn jira_client(d: &Daemon, cfg: &Config) -> Result<Jira, ConnectError> {
+pub(crate) fn jira_client(d: &Daemon, cfg: &Config) -> Result<Jira, ConnectError> {
     Ok(Jira::new(&Creds::load(
         &d.paths.expand(&cfg.jira.credentials),
     )?))

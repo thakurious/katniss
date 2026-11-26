@@ -759,6 +759,16 @@ fn todo_json(conn: &Connection, d: &Daemon, t: &almanac_core::todos::Todo) -> Va
     let mut v = t.to_json();
     v["bucket"] = json!(almanac_core::todos::bucket(t.due.as_deref(), today).label());
     v["also_in"] = json!(almanac_core::todos::also_mentioned_in(conn, t.id).unwrap_or_default());
+    // Commits and PRs linked to it (Change with AI).
+    v["links"] = json!(almanac_core::links::for_todo(conn, t.id)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| {
+            let mut x = l.to_json();
+            x["day"] = json!(l.ts.map(|ts| d.clock.day_key(ts)));
+            x
+        })
+        .collect::<Vec<_>>());
     let day = d.clock.day_key(now());
     if let Ok(w) = almanac_core::worklog::totals(conn, t.id, &day, now()) {
         v["time"] = json!({"total": w.total, "today": w.today, "running_since": w.running_since});
