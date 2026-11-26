@@ -124,6 +124,26 @@ lookups still work via keyword.
   real keyboard). The table of every cell lands in `ui/harness/out/keymap/keymap.txt`.
 - `node scripts/keys-test.mjs`: `Keys.js`, the key map as data (names, meanings, the pool, what an action may bind).
 
+### 4.3 Code indexing churn (2026-11-26)
+
+- `cargo test -p trowel-core --lib crawler` / `ignored_folder`: a folder the enclosing repo ignores (a vendored nested
+  repo with its own `.git` folder, git-ignored build folders at any depth) is not walked and leaves the index on the next
+  sync; a nested repo the project keeps, top-level repos under the code folder and a repo above it (dotfiles) are as
+  before.
+- `cargo test -p trowel-core --test long_files a_stopped_run`: a stopped run takes back the attempt of the file it
+  prepared ahead (three helpers in a row leave every file done, no attempts).
+- `cargo test -p troweld --test daemon a_helper_that_ends`: one helper at a time across a restart; a sync right after
+  reaches the replacement. `code_progress_is_cumulative`: `status.code` never goes back when files join the pass, not
+  before 2 s, not for one saved file. `cargo test -p troweld --lib watcher`: the code quiet is asked at each change.
+- `cargo test -p trowel-cli --test pipeline`: a mid-pass `sync code` adds to the pass (`pass_done` +1 per file); the
+  WAL is truncated when a busy helper goes idle.
+- `python3 -I ui/harness/check.py`: three badge checks (cumulative code %, main first, nothing for a sync, a finished
+  pass or idle).
+- Bench (not a gate, ~16 min, no GPU): `python3 -I scripts/index-churn/bench.py --bin-dir target/release` replays an
+  agent session, a build and isolated saves against troweld + helper + `scripts/index-churn/fake_worker.py`, and
+  prints helper spawns, model loads, resident seconds, inputs embedded, badge behaviour and the code index at the end.
+  Results in `BENCHMARKS.md`.
+
 ## 5. CI
 
 GitHub Actions on an `archlinux` container:
