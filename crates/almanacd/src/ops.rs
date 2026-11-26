@@ -185,8 +185,15 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             } else {
                 d.clock.day_key(ts)
             };
-            json!({"kind": kind, "id": id, "title": title, "project": project, "ts": ts,
-                   "day": day, "status": status, "note": note})
+            let mut it = json!({"kind": kind, "id": id, "title": title, "project": project, "ts": ts,
+                   "day": day, "status": status, "note": note});
+            // A Daybook says what its day was: the first sentence of its summary.
+            if kind == "day" {
+                if let Some(gist) = note.as_ref().and_then(|rel| daybook_gist_of(d, rel)) {
+                    it["summary"] = json!(gist);
+                }
+            }
+            it
         })
         .collect();
     let mut counts = serde_json::Map::new();
@@ -215,6 +222,78 @@ pub fn memory_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         json!({"items": items, "today": d.clock.day_key(now()), "more": more, "offset": offset,
               "counts": counts}),
     )
+}
+
+fn daybook_gist_of(d: &Daemon, rel: &str) -> Option<String> {
+    let root = d.paths.expand(&d.config.vault.path);
+    let text = std::fs::read_to_string(root.join(rel)).ok()?;
+    daybook_gist(&readable(&text))
+}
+
+/// The first sentence of a Daybook's `## Summary` (its first bullet), as plain text without its citations, at most
+/// 140 characters (cut at a word), and redacted again: it is shown on a row. `None` without a summary.
+pub(crate) fn daybook_gist(note: &str) -> Option<String> {
+    let mut lines = note
+        .lines()
+        .skip_while(|l| l.trim() != "## Summary")
+        .skip(1);
+    let first = lines
+        .by_ref()
+        .take_while(|l| !l.starts_with("## "))
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
+    let mut text = first
+        .strip_prefix("- ")
+        .or_else(|| first.strip_prefix("* "))
+        .unwrap_or(first)
+        .trim()
+        .to_string();
+    // The bullet ends with its citations in brackets: ` (`abc123` · [[Feature]])`.
+    if text.ends_with(')') {
+        if let Some(at) = text
+            .rfind(" (")
+            .filter(|at| text[*at..].contains(['[', '`']))
+        {
+            text.truncate(at);
+        }
+    }
+    // The first sentence: up to a full stop, question or exclamation mark followed by a space.
+    let chars: Vec<char> = text.chars().collect();
+    if let Some(i) = (0..chars.len().saturating_sub(1))
+        .find(|&i| matches!(chars[i], '.' | '!' | '?') && chars[i + 1] == ' ')
+    {
+        text = chars[..=i].iter().collect();
+    }
+    // Plain text: wiki links read as their label, no emphasis or code marks.
+    let mut plain = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("[[") {
+        plain.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        match after.find("]]") {
+            Some(end) => {
+                let link = &after[..end];
+                plain.push_str(link.rsplit('|').next().unwrap_or(link));
+                rest = &after[end + 2..];
+            }
+            None => {
+                rest = after;
+            }
+        }
+    }
+    plain.push_str(rest);
+    let plain = plain.replace("**", "").replace('`', "");
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if plain.is_empty() {
+        return None;
+    }
+    let mut out = almanac_core::redact::redact(&plain).text;
+    if out.chars().count() > 140 {
+        let cut: String = out.chars().take(140).collect();
+        let at = cut.rfind(' ').filter(|i| *i > 80).unwrap_or(cut.len());
+        out = format!("{}…", cut[..at].trim_end_matches([' ', ',', ';', ':']));
+    }
+    Some(out)
 }
 
 /// The Markdown of a note file without its frontmatter and region markers.
@@ -437,7 +516,25 @@ fn entity_facts(
             if let Some(b) = branch {
                 props.push(prop("Branch", b));
             }
-            if let Some(w) = span(day(start), day(last)) {
+            // `2026-11-25 16:42 – 2026-11-26 22:37`, or `2026-11-25 16:42 – 18:10` within a day.
+            let at = |ts: Option<i64>| {
+                use chrono::TimeZone;
+                let t = ts?;
+                let hm = d.clock.tz.timestamp_opt(t, 0).single()?.format("%H:%M");
+                Some((d.clock.day_key(t), hm.to_string()))
+            };
+            let when = match (at(start), at(last)) {
+                (Some((d1, t1)), Some((d2, t2))) if d1 == d2 && t1 == t2 => {
+                    Some(format!("{d1} {t1}"))
+                }
+                (Some((d1, t1)), Some((d2, t2))) if d1 == d2 => {
+                    Some(format!("{d1} {t1} \u{2013} {t2}"))
+                }
+                (Some((d1, t1)), Some((d2, t2))) => Some(format!("{d1} {t1} \u{2013} {d2} {t2}")),
+                (Some((d1, t1)), None) | (None, Some((d1, t1))) => Some(format!("{d1} {t1}")),
+                (None, None) => None,
+            };
+            if let Some(w) = when {
                 props.push(prop("When", w));
             }
             if let Some(n) = turns.filter(|n| *n > 0) {
@@ -1750,6 +1847,62 @@ mod tests {
     }
 
     #[test]
+    fn a_daybook_row_says_the_first_sentence_of_its_summary_without_citations_or_secrets() {
+        let note = "# 2026-11-24\n\n_Updated 15:23_\n\n## Summary\n- Almanac: shipped the **A6** meetings pipeline in [[Meetings|the morning]]. Then the recorder landed. (`e6c713d1` \u{b7} [[Almanac A6]])\n- Second bullet.\n\n## What moved\n";
+        assert_eq!(
+            daybook_gist(note).as_deref(),
+            Some("Almanac: shipped the A6 meetings pipeline in the morning.")
+        );
+        // One sentence: its citations go, a bracket of its own stays.
+        assert_eq!(
+            daybook_gist("## Summary\n\n- Fixed the retry flow (finally) ([`abc12345`](https://github.com/o/r/commit/abc))\n").as_deref(),
+            Some("Fixed the retry flow (finally)")
+        );
+        assert_eq!(
+            daybook_gist("## Summary\n- Rotated ghp_abcdefghijklmnopqrstuvwxyz0123456789 today.\n")
+                .as_deref(),
+            Some("Rotated \u{2039}redacted:secret\u{203a} today.")
+        );
+        let long = format!("## Summary\n- {}\n", "word ".repeat(60));
+        let g = daybook_gist(&long).unwrap();
+        assert!(g.ends_with('\u{2026}') && g.chars().count() <= 141, "{g}");
+        assert_eq!(daybook_gist("# 2026-11-24\n\n## Standup\nx\n"), None);
+        assert_eq!(daybook_gist("## Summary\n\n## What moved\n- x\n"), None);
+
+        // memory_list carries it for a Daybook with a note, and nothing for one without.
+        let d = daemon("daybook-gist");
+        {
+            let c = d.db();
+            c.execute(
+                "INSERT INTO days(day, state) VALUES('2026-11-24','closed')",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO days(day, state) VALUES('2026-11-23','closed')",
+                [],
+            )
+            .unwrap();
+            c.execute("INSERT INTO vault_files(almanac_id, path) VALUES('day:2026-11-24','Daybook/2026-11-24.md')", []).unwrap();
+        }
+        let root = d.paths.expand(&d.config.vault.path);
+        std::fs::create_dir_all(root.join("Daybook")).unwrap();
+        std::fs::write(
+            root.join("Daybook/2026-11-24.md"),
+            format!("---\nkind: daybook\n---\n{note}"),
+        )
+        .unwrap();
+        let days = memory_list(&d, &params_of(json!({"kind": "day"}))).unwrap();
+        let items = days["items"].as_array().unwrap();
+        assert_eq!(items[0]["id"], "2026-11-24");
+        assert_eq!(
+            items[0]["summary"],
+            "Almanac: shipped the A6 meetings pipeline in the morning."
+        );
+        assert!(items[1].get("summary").is_none(), "{}", items[1]);
+    }
+
+    #[test]
     fn a_commit_of_a_github_project_has_its_page() {
         let d = daemon("commit-url");
         d.db()
@@ -1820,6 +1973,48 @@ mod tests {
         .unwrap();
         assert_eq!(r["markdown"], "# Note\nFrom the note");
         assert_eq!(r["note"], "Almanac/s.md");
+        // A session's "When" has its times: within a day, and across two (Kolkata, days start at 04:00).
+        let ist = |s: &str| {
+            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M")
+                .unwrap()
+                .and_utc()
+                .timestamp()
+                - 19_800
+        };
+        let when = |start: &str, last: &str| {
+            d.db()
+                .execute("DELETE FROM sessions WHERE id='claude:w'", [])
+                .unwrap();
+            d.db().execute(
+                "INSERT INTO sessions(id, tool, project_id, title, started_at, last_at, turns, settled) VALUES('claude:w','claude',1,'W',?1,?2,3,1)",
+                params![ist(start), ist(last)],
+            ).unwrap();
+            let r = entity_get(
+                &d,
+                &params_of(json!({"kind": "session", "entity": "claude:w"})),
+            )
+            .unwrap();
+            r["properties"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["label"] == "When")
+                .unwrap()["value"]
+                .clone()
+        };
+        assert_eq!(
+            when("2026-11-25 16:42", "2026-11-25 18:10"),
+            "2026-11-25 16:42 \u{2013} 18:10"
+        );
+        assert_eq!(
+            when("2026-11-25 16:42", "2026-11-26 22:37"),
+            "2026-11-25 16:42 \u{2013} 2026-11-26 22:37"
+        );
+        assert_eq!(
+            when("2026-11-25 23:00", "2026-11-26 01:30"),
+            "2026-11-25 23:00 \u{2013} 01:30",
+            "before 04:00 is still that day"
+        );
         assert_eq!(
             entity_get(&d, &params_of(json!({"kind": "session", "entity": "nope"})))
                 .unwrap_err()
