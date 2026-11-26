@@ -226,3 +226,28 @@ allows it (`mcp.allow_recording`, default off); (4) **an agent can only create p
 person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge and Inbox resolution on any agent connection**;
 (5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
 (`almanac setup mcp --agent X --apply`), never done by Almanac on its own.
+
+## D26. Social publishing, LinkedIn and X first (human, 2026-11-26)
+The human wants Almanac to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
+first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so it is an option ticked per post); (2) post text
+**written by the human or AI-assisted**, with **images or a video the human picks** (no AI-made media for now); (3) build the human's
+**persona** (profiles; the default is `dev`). Instagram and YouTube come later; GitHub is not treated as a social platform. Recorded
+as PLAN A15. Every post is sent by the human's ↵ (LinkedIn's API Terms §3.1 forbid automated posting; X treats unapproved posting as
+an automated account); agents can only draft (D25). See D27, D28.
+
+## D26 amendment (human, 2026-11-26): no past posts; a new X account
+The human is making a **new X account** for this, and their LinkedIn account has a profile description but **no posts**. So there is no
+archive to learn the voice from: the persona (A15.3) is built from the LinkedIn profile text, the human's public writing (READMEs and PR
+descriptions of public projects), a few posts by others pasted as references (never copied), the interview with two or three quick posts
+the human writes, and two calibration rounds; the human's edits to sent posts carry it from there. The X developer app is created under
+the new account so it owns the app it posts with.
+
+## D27. Posts made from Almanac's data use public projects only; chosen during onboarding (human, 2026-11-26)
+A per-project switch `projects.public`, default off. The human picks the public projects in the social onboarding (A15.1), and can change
+them later in Settings or with `almanac project public <key> on|off`. "About a feature" and the persona's material use only public
+projects; the leak check warns when a post names a project that isn't public. D2 stands: projects stay the only partition; this is a
+property of a project, not a work/personal split.
+
+## D28. Almanac's own X spending cap, $5 a month (human, 2026-11-26)
+`social.x.monthly_cap_usd = 5` (about ₹470) by default, plus the spending limit in X's console as a backstop (reported as not always
+enforced). A send that would cross the cap is refused with the reason; the human raises it if they want.

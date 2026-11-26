@@ -176,3 +176,88 @@ Rules for Almanac:
   is called directly with `reqwest`, exactly like the LiteLLM fallback today (fast, schema-validated, no session). Any other provider
   runs `opencode run --standalone --format json` with a private `OPENCODE_DB` under `~/.local/share/almanac/llm-runs/`, cwd in that
   directory, a prompt that demands the JSON, validation and one retry in Rust. Never the background service.
+
+## 5. LinkedIn, posting to a member's own profile (official docs read 2026-11-26 for A15; no call made yet)
+
+Source pages are Microsoft Learn `linkedin/...` at `view=li-lms-2026-11` unless noted. "Unverified" = not stated in the official docs;
+the A15.0 spike settles it.
+
+- **App:** creating one needs a LinkedIn **Page** (the app is tied to it for good) ([help a548360](https://www.linkedin.com/help/linkedin/answer/a548360)).
+  Self-serve products: "Share on LinkedIn" → `w_member_social`; "Sign In with LinkedIn using OpenID Connect" → `openid profile email`
+  ([getting-access](https://learn.microsoft.com/en-us/linkedin/shared/authentication/getting-access)). Whether these need the Page *verified*: unverified.
+- **OAuth:** authorization code flow **with client secret**; PKCE (`/oauth/native-pkce/authorization`, loopback) only if LinkedIn enables it
+  for the app ([authorization-code-flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow),
+  [native](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow-native)). Redirect URLs: absolute, exact
+  match, documented "via HTTPS"; `http://127.0.0.1:<port>` in the standard flow: unverified. Access token 60 days, code 30 min; a different
+  scope set invalidates earlier tokens. **Refresh tokens only for approved partners**
+  ([programmatic-refresh-tokens](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens)).
+- **Person URN:** `GET https://api.linkedin.com/v2/userinfo` → `sub` → `urn:li:person:{sub}` (unique per app). Scopes needed:
+  `openid profile w_member_social`.
+- **Posts API:** `POST https://api.linkedin.com/rest/posts`, headers `Linkedin-Version: YYYYMM`, `X-Restli-Protocol-Version: 2.0.0`.
+  Body `{author, commentary, visibility: PUBLIC|CONNECTIONS|…, distribution:{feedDistribution:"MAIN_FEED", targetEntities:[],
+  thirdPartyDistributionChannels:[]}, lifecycleState:"PUBLISHED", isReshareDisabledByAuthor:false}`. 201 with the URN in `x-restli-id`
+  (`urn:li:share:…` or `urn:li:ugcPost:…`); URL `https://www.linkedin.com/feed/update/{urn}/`
+  ([posts-api](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-11)).
+  Versions 202601–202611 active; each supported ≥ 1 year (202611 sunsets 2027-11-16); no or retired version → error
+  ([versioning](https://learn.microsoft.com/en-us/linkedin/marketing/versioning)). Delete: `DELETE /rest/posts/{urn}` → 204 (scope
+  unverified).
+- **`commentary` is little-text format:** escape `| { } @ [ ] ( ) < > # \ * _ ~` with a backslash, always
+  ([little-text-format](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format?view=li-lms-2026-11)).
+  Unescaped: a community report says the text is cut silently at the first `(`. Max length: none published for `/rest/posts` (3 000 in
+  the legacy UGC API).
+- **Images:** `POST /rest/images?action=initializeUpload {initializeUploadRequest:{owner}}` → `uploadUrl`, `image` URN; PUT the bytes.
+  JPG/GIF/PNG, < 36 152 320 px, GIF ≤ 250 frames; alt text `content.media.altText` ≤ 4 086. A `w_member_social` token can't GET
+  `/rest/images`. Multi-image: `content.multiImage.images[{id, altText}]`, 2–20, images only. A post holds images **or** one video.
+- **Videos:** `initializeUpload {owner, fileSizeBytes, uploadCaptions, uploadThumbnail}` → `video` URN, `uploadToken`,
+  `uploadInstructions[{firstByte,lastByte,uploadUrl}]` (4 MiB parts; use these ranges); PUT each part (octet-stream, no auth), keep each
+  `ETag`; `finalizeUpload {video, uploadToken, uploadedPartIds}` **in part order**. Status `GET /rest/videos/{urn}`: `WAITING_UPLOAD`,
+  `PROCESSING`, `AVAILABLE`, `PROCESSING_FAILED` (allowed with `w_member_social` only: unverified). Limits conflict: API page MP4 3 s–30 min,
+  75 KB–500 MB (and `fileSizeBytes` ≤ 5 GB); member help 3 s–15 min, ≤ 5 GB ([help a548372](https://www.linkedin.com/help/linkedin/answer/a548372)).
+  Safe range: MP4, 3 s–15 min, ≤ 500 MB ([videos-api](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api?view=li-lms-2026-11)).
+- **Reading back:** listing a member's posts needs `r_member_social`, **restricted**. No idempotency key. The legacy UGC API answered a
+  repeat within ~10 min with 422 "duplicate of {urn}"; for `/rest/posts`: unverified.
+- **Limits and terms:** older page: 150 requests per member per day, 100 000 per app; the current page says standard limits aren't
+  published (429 when over). [API Terms](https://www.linkedin.com/legal/l/api-terms-of-use) §3.1: no "automate posting on the LinkedIn
+  Services"; pre-filled content must be editable by the user; no impersonation. The User Agreement bans bots that create posts. Reading
+  for A15: AI drafts are fine when the member edits and explicitly sends each post; scheduled or unattended posting is not.
+
+## 6. X API v2, posting to the user's own account (official docs read 2026-11-26 for A15; no call made yet)
+
+Sources: docs.x.com pages and X staff answers on devcommunity.x.com; help.x.com was not readable (Cloudflare).
+
+- **Access and billing:** console.x.com; pay-per-use credits bought up front, no subscription, no free posting
+  ([pricing](https://docs.x.com/x-api/getting-started/pricing)). A verified phone is needed to buy credits; credits don't expire or refund
+  ([ppu-agreement](https://docs.x.com/developer-terms/ppu-agreement)). Minimum auto-recharge $5; one-time $20 after the first purchase,
+  expiring after 3 months ([free-credits](https://docs.x.com/x-api/getting-started/free-credits)). Out of credits: 402
+  `credits-depleted`. A console spending limit exists (per cycle or per day: conflicting; reported as not always enforced).
+- **Prices:** create post $0.015; **create post with a URL $0.200** (any URL in the text, staff
+  [#264451](https://devcommunity.x.com/t/264451/8); media don't trigger it); summoned reply $0.010; media metadata (alt text) $0.005;
+  owned reads (`GET /2/users/{me}/tweets`) $0.001 per post returned; delete: $0.010 or $0.005 (unclear). **Each uploaded media item is
+  billed as one Post: Create** on top of the post (staff [#274646](https://devcommunity.x.com/t/274646/2), 2026-08-31; not on the
+  pricing page; [#279445](https://devcommunity.x.com/t/279445) open). The same resource is charged once per UTC day ("soft guarantee").
+- **OAuth 2.0 + PKCE:** app type Native App = public client, no secret, `client_id` in the token request body
+  ([developer-apps](https://docs.x.com/fundamentals/developer-apps)). Callback: exact match incl. port, ≤ 10 per app; docs say use
+  `http://127.0.0.1` not `localhost`. Authorize `https://x.com/i/oauth2/authorize`, token `POST https://api.x.com/2/oauth2/token`; the code
+  must be exchanged within 30 s. Scopes: `tweet.read tweet.write users.read media.write offline.access`. Access token 2 h; refresh token
+  ~6 months, **single-use, rotates**. OAuth 1.0a user auth retires 2027-01-31.
+- **Media upload v2:** `POST /2/media/upload/initialize` (JSON) → `POST /2/media/upload/{id}/append` (`segment_index` 0–9999, ≤ 5 MB
+  per segment, ≤ 4 MB when base64 in JSON) → `POST /2/media/upload/{id}/finalize`; then `GET /2/media/upload?media_id=` while
+  `processing_info.state` is `pending|in_progress` (wait `check_after_secs`) until `succeeded|failed`; session expires after 24 h. The old
+  `command=INIT/APPEND/FINALIZE` form is not to be used. Images/GIFs can use the one-request `POST /2/media/upload`. `media_category`:
+  `tweet_image`, `tweet_gif`, `tweet_video`. Alt text `POST /2/media/metadata {id, metadata:{alt_text:{text}}}` ≤ 1 000 chars
+  ([chunked](https://docs.x.com/x-api/media/quickstart/media-upload-chunked)).
+- **Media limits** ([media intro](https://docs.x.com/x-api/media/introduction)): up to 4 photos, or 1 GIF, or 1 video. Images JPG, PNG,
+  GIF, WEBP ≤ 5 MB; GIF ≤ 15 MB, ≤ 1280×1080, ≤ 350 frames. Video for an account **without Premium: 0.5 s–20 min, ≤ 8 GB** (Premium:
+  125 min, 16 GB; the old 140 s limit now applies to DMs only, changelog 2026-09-01); H.264 High, AAC-LC, yuv420p, ≤ 60 fps, aspect
+  1:3–3:1, no open GOP. Resolution and bitrate guidance in the docs contradict each other.
+- **Text:** 280 weighted characters without Premium (Latin ranges 1, others and emoji 2, URL 23, NFC)
+  ([counting-characters](https://docs.x.com/fundamentals/counting-characters)); Premium allows long posts.
+- **Create:** `POST /2/tweets {text, media:{media_ids}}` → 201 `data.id`; URL `https://x.com/<username>/status/<id>`. Since 2026-02-23,
+  programmatic replies only where the author summoned you **or you are the author** (self-threads are fine; staff
+  [#278237](https://devcommunity.x.com/t/278237/4)); @mentions only of people already in the conversation; ≤ 1 cashtag; quote posts
+  removed 2026-04-20. No idempotency key; exact duplicates may get 403 (inconsistent). Do not auto-retry a 403.
+- **Rate limits** ([rate-limits](https://docs.x.com/x-api/fundamentals/rate-limits)): `POST /2/tweets` 100 / 15 min per user;
+  `DELETE` 50 / 15 min; upload initialize/append/finalize 1 875 / 15 min; `GET /2/users/:id/tweets` 900 / 15 min.
+- **Automation:** a human-reviewed draft sent only on an explicit click is ordinary posting, not automation (staff
+  [#274315](https://devcommunity.x.com/t/274315/2), [#277741](https://devcommunity.x.com/t/277741/2)); unattended posting needs the
+  Automated label ([developer-guidelines](https://docs.x.com/developer-guidelines)). `made_with_ai` on create is for AI-generated media.
