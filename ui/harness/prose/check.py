@@ -76,7 +76,7 @@ steps = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:notes:not
          {"do": "readkey", "key": 0x01000013, "wait": 250}, {"do": "logdetail", "what": "day-hit2b"},
          {"do": "readkey", "key": 0x01000010, "wait": 300},
          {"do": "drag", "from": [72, 239], "to": [260, 268], "wait": 300}, {"do": "logdetail", "what": "day-drag1"},
-         {"do": "readkey", "key": 0x01000017, "wait": 300}, {"do": "click", "at": [260, 240], "mods": 0x02000000, "wait": 300},
+         {"do": "readkey", "key": 0x01000017, "wait": 300}, {"do": "paneclick", "at": [260, 240], "mods": 0x02000000, "wait": 300},
          {"do": "readkey", "key": 0x43, "mods": 0x04000000, "wait": 250},
          {"do": "logdetail", "what": "day-drag"}, {"do": "shot", "name": "pane-day-select"}]
 r = subprocess.run([str(here.parent / "run.sh"), json.dumps(steps), str(out / "pane")], capture_output=True, text=True,
