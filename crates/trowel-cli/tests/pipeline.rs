@@ -222,3 +222,144 @@ fn eval_reports_recall_and_fold() {
     assert!(body["bench"]["search_s"].as_f64().is_some());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A file saved while the code pass runs joins the pass: the code sync it asks for yields the
+/// run at a batch boundary, and the pass goes on from where it was. `pass_done` only grows (by
+/// one per file), `pass_total` is never below it, and the pass ends with every file, the new ones
+/// included. Before, each yield started the count over (`done`/`total` from 0: the panel's badge
+/// sat near 0 %).
+#[test]
+fn a_code_sync_mid_pass_adds_to_the_pass() {
+    use std::io::{BufRead, BufReader};
+    let root = temp();
+    let code = root.join("code");
+    let index = root.join("index");
+    std::fs::create_dir_all(code.join("src")).unwrap();
+    for i in 0..60 {
+        std::fs::write(
+            code.join(format!("src/m{i:02}.rs")),
+            format!("pub fn handler_{i}(x: u32) -> u32 {{ x + {i} }}\n"),
+        )
+        .unwrap();
+    }
+    let mut child = trowel()
+        .args([
+            "index-service",
+            "--index",
+            index.to_str().unwrap(),
+            "--fake",
+            "--backfill",
+            "--linger",
+            "0.2",
+            "--new-limit",
+            "10",
+            "--code-root",
+            code.to_str().unwrap(),
+        ])
+        .env("TROWEL_FAKE_DELAY_MS", "60")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let mut files = 0;
+    let mut last_done = 0u64;
+    let mut most_total = 0u64;
+    let mut synced_mid_pass = false;
+    let mut sent = false;
+    for line in out.lines() {
+        let v: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        match v["event"].as_str() {
+            Some("file") if v["code"] == true => {
+                files += 1;
+                let done = v["pass_done"].as_u64().expect("pass_done");
+                let total = v["pass_total"].as_u64().expect("pass_total");
+                assert_eq!(done, last_done + 1, "the pass went back: {v}");
+                assert!(total >= done && total <= 65, "{v}");
+                last_done = done;
+                most_total = most_total.max(total);
+                if files == 5 && !sent {
+                    for i in 0..5 {
+                        std::fs::write(
+                            code.join(format!("src/new{i}.rs")),
+                            format!("pub fn fresh_{i}() {{}}\n"),
+                        )
+                        .unwrap();
+                    }
+                    writeln!(stdin, "sync code").unwrap();
+                    stdin.flush().unwrap();
+                    sent = true;
+                }
+            }
+            Some("sync") if v["code"] == true && sent && v["added"] == 5 => {
+                synced_mid_pass = last_done < 60;
+            }
+            Some("idle") => {
+                drop(stdin);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let _ = child.wait();
+    assert!(synced_mid_pass, "the sync came after the pass");
+    assert_eq!((files, last_done, most_total), (65, 65, 65));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Storage hygiene: after a pass that wrote many rows, the helper checkpoints the index's WAL
+/// when it goes idle, so the `-wal` file is truncated instead of staying as big as the burst.
+#[test]
+fn the_wal_is_truncated_when_a_busy_helper_goes_idle() {
+    use std::io::{BufRead, BufReader, Read};
+    let root = temp();
+    let code = root.join("code");
+    let index = root.join("index");
+    std::fs::create_dir_all(code.join("src")).unwrap();
+    for i in 0..520 {
+        std::fs::write(
+            code.join(format!("src/m{i:03}.rs")),
+            format!("pub fn handler_{i}(x: u32) -> u32 {{ x + {i} }}\n"),
+        )
+        .unwrap();
+    }
+    let mut child = trowel()
+        .args([
+            "index-service",
+            "--index",
+            index.to_str().unwrap(),
+            "--fake",
+            "--backfill",
+            "--linger",
+            "0.2",
+            "--code-root",
+            code.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let v: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if v["event"] == "idle" {
+            break;
+        }
+    }
+    let wal = index.join("code.sqlite-wal");
+    let size = wal.metadata().map(|m| m.len()).unwrap_or(0);
+    drop(stdin);
+    let _ = child.wait();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(size, 0, "WAL at idle: {size} bytes; stderr: {err}");
+    assert!(err.contains("rows changed in"), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}

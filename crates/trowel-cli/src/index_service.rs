@@ -46,7 +46,19 @@ pub struct IndexService {
     flags: Arc<Mutex<Flags>>,
     wake: Arc<Condvar>,
     unavailable: BTreeMap<bool, (Vec<String>, Vec<String>)>,
+    /// Files the running code pass has finished (any state), or `None` between passes. A pass
+    /// lasts until the code index has nothing pending: a sync that yields it mid-way (a file
+    /// saved meanwhile) adds files to it instead of starting it over, so its `done` only grows
+    /// and its `total` is `done` + what is pending (`code_pass`, `file` `pass_done`/`pass_total`).
+    /// Upstream reports each run on its own (`done`/`total` from 0); kept as they are.
+    code_pass: Option<u64>,
+    /// Rows each index (false: main, true: code) added, changed or removed since its last WAL
+    /// checkpoint (`checkpoint_if_churned`).
+    churn: BTreeMap<bool, u64>,
 }
+
+/// Rows changed in an index before the helper checkpoints its WAL when it goes idle.
+const CHECKPOINT_AFTER_ROWS: u64 = 500;
 
 impl IndexService {
     #[allow(clippy::too_many_arguments)]
@@ -75,6 +87,8 @@ impl IndexService {
             })),
             wake: Arc::new(Condvar::new()),
             unavailable: BTreeMap::new(),
+            code_pass: None,
+            churn: BTreeMap::new(),
         }
     }
 
@@ -225,6 +239,9 @@ impl IndexService {
             if self.code.is_some() && self.flags.lock().unwrap().code_sync_requested {
                 continue;
             }
+            // troweld ends what it shows of a pass at "idle"; the next code run is a new pass.
+            self.code_pass = None;
+            self.checkpoint_if_churned();
             self.emit_counts("idle", json!({}));
             if !self.model.is_running() || !self.wait_for_work() {
                 break;
@@ -269,36 +286,80 @@ impl IndexService {
     }
 
     fn sync_main(&mut self, new_files: &mut HashSet<i64>) {
-        sync_part(
+        let rows = sync_part(
             &mut self.main,
             new_files,
             self.new_files_limit,
             &mut self.unavailable,
             &self.flags,
         );
+        *self.churn.entry(false).or_default() += rows;
     }
 
     fn sync_code(&mut self, new_files: &mut HashSet<i64>) {
         if let Some(code) = &mut self.code {
-            sync_part(
+            let rows = sync_part(
                 code,
                 new_files,
                 self.new_files_limit,
                 &mut self.unavailable,
                 &self.flags,
             );
+            *self.churn.entry(true).or_default() += rows;
+        }
+    }
+
+    /// Storage hygiene at idle: an index that had many rows added, rewritten or removed since
+    /// its last checkpoint gets its WAL folded in and truncated (`IndexStore::checkpoint_wal`).
+    /// Readers (troweld's searcher) can hold part of it back; that part waits for next time.
+    fn checkpoint_if_churned(&mut self) {
+        for (code, part) in [(false, Some(&self.main)), (true, self.code.as_ref())] {
+            let Some(part) = part else { continue };
+            let rows = self.churn.get(&code).copied().unwrap_or(0);
+            if rows < CHECKPOINT_AFTER_ROWS {
+                continue;
+            }
+            let wal = part.indexer.store.file.with_extension("sqlite-wal");
+            let before = wal.metadata().map(|m| m.len()).unwrap_or(0);
+            match part.indexer.store.checkpoint_wal() {
+                Ok((busy, _, _)) => {
+                    let after = wal.metadata().map(|m| m.len()).unwrap_or(0);
+                    eprintln!(
+                        "[index-service] {} rows changed in {}: WAL {} -> {} bytes{}",
+                        rows,
+                        part.indexer.store.file.display(),
+                        before,
+                        after,
+                        if busy != 0 {
+                            " (readers kept part)"
+                        } else {
+                            ""
+                        }
+                    );
+                    self.churn.insert(code, 0);
+                }
+                Err(err) => eprintln!("[index-service] checkpoint failed: {err}"),
+            }
         }
     }
 
     fn run_main(&mut self, only: Option<HashSet<i64>>) -> bool {
-        run_part(&mut self.main, only, &self.flags)
+        let (ok, rows) = run_part(&mut self.main, only, &self.flags, None);
+        *self.churn.entry(false).or_default() += rows;
+        ok
     }
 
     fn run_code(&mut self, only: Option<HashSet<i64>>) -> bool {
         let Some(code) = self.code.as_mut() else {
             return true;
         };
-        run_part(code, only, &self.flags)
+        let pass = self.code_pass.get_or_insert(0);
+        let (ok, rows) = run_part(code, only, &self.flags, Some(pass));
+        *self.churn.entry(true).or_default() += rows;
+        if code.indexer.store.pending_count().unwrap_or(1) == 0 {
+            self.code_pass = None;
+        }
+        ok
     }
 
     fn left_main(&self, files: &HashSet<i64>) -> HashSet<i64> {
@@ -433,13 +494,14 @@ impl IndexService {
     }
 }
 
+/// Syncs one index; returns the rows it added, changed, moved or removed.
 fn sync_part(
     part: &mut Part,
     new_files: &mut HashSet<i64>,
     new_files_limit: usize,
     unavailable: &mut BTreeMap<bool, (Vec<String>, Vec<String>)>,
     flags: &Arc<Mutex<Flags>>,
-) {
+) -> u64 {
     let started = Instant::now();
     let _yield_later = YieldAfter { started, flags };
     let started_unix = std::time::SystemTime::now()
@@ -464,6 +526,7 @@ fn sync_part(
                 "ms": started.elapsed().as_millis() as u64,
                 "started": started_unix,
             }));
+            (summary.added + summary.changed + summary.moved + summary.removed) as u64
         }
         Err(err) => {
             emit(&json!({
@@ -471,6 +534,7 @@ fn sync_part(
                 "message": format!("sync failed: {err}"),
                 "code": part.code,
             }));
+            0
         }
     }
 }
@@ -534,10 +598,33 @@ fn available_roots(
     available
 }
 
-fn run_part(part: &mut Part, only: Option<HashSet<i64>>, flags: &Arc<Mutex<Flags>>) -> bool {
+fn run_part(
+    part: &mut Part,
+    only: Option<HashSet<i64>>,
+    flags: &Arc<Mutex<Flags>>,
+    pass: Option<&mut u64>,
+) -> (bool, u64) {
     let started = Instant::now();
     let is_new = only.is_some();
     let code = part.code;
+    // The code pass this run belongs to: what it finished before, and what is pending now
+    // (this run's files and the rest). Said before the worker loads, so troweld can tell a pass
+    // with real work from a sync that found nothing.
+    let base = pass.as_ref().map(|p| **p);
+    let pending_now = if base.is_some() {
+        part.indexer.store.pending_count().unwrap_or(0).max(0) as u64
+    } else {
+        0
+    };
+    if let Some(base) = base {
+        emit(&json!({
+            "event": "code_pass",
+            "code": true,
+            "done": base,
+            "total": base + pending_now,
+        }));
+    }
+    let mut finished = 0u64;
     let stop = {
         let flags = flags.clone();
         move || {
@@ -546,8 +633,9 @@ fn run_part(part: &mut Part, only: Option<HashSet<i64>>, flags: &Arc<Mutex<Flags
         }
     };
     let only_ref = only.as_ref();
-    match part.indexer.run(None, only_ref, &stop, |event| {
-        emit(&json!({
+    let result = part.indexer.run(None, only_ref, &stop, |event| {
+        finished = event.done as u64;
+        let mut fields = json!({
             "event": "file",
             "new": is_new,
             "done": event.done,
@@ -558,8 +646,17 @@ fn run_part(part: &mut Part, only: Option<HashSet<i64>>, flags: &Arc<Mutex<Flags
             "seconds": event.seconds,
             "note": event.note.unwrap_or_default(),
             "code": code,
-        }));
-    }) {
+        });
+        if let Some(base) = base {
+            fields["pass_done"] = json!(base + event.done as u64);
+            fields["pass_total"] = json!(base + pending_now.max(event.total as u64));
+        }
+        emit(&fields);
+    });
+    if let Some(pass) = pass {
+        *pass += finished;
+    }
+    let ok = match result {
         Ok(states) => {
             if !states.is_empty() {
                 emit(&json!({
@@ -582,7 +679,8 @@ fn run_part(part: &mut Part, only: Option<HashSet<i64>>, flags: &Arc<Mutex<Flags
             }));
             false
         }
-    }
+    };
+    (ok, finished)
 }
 
 fn left(part: &Part, files: &HashSet<i64>, flags: &Arc<Mutex<Flags>>) -> HashSet<i64> {

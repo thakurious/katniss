@@ -1491,3 +1491,113 @@ fn a_helper_that_ends_with_a_sync_owed_is_replaced_by_exactly_one() {
     // The stopped one (if still seen) and its single replacement.
     assert!(seen.len() <= 2, "helpers started: {seen:?}");
 }
+
+/// What the panel's badge reads (`status.code`) during a code pass: shown only once the pass has
+/// had files to embed for 2 s, its `done` never going back when a file saved mid-pass joins it,
+/// and not at all for a single saved file the lingering helper embeds at once.
+#[test]
+fn code_progress_is_cumulative_and_only_shown_for_real_work() {
+    let root = temp();
+    let code = root.join("code");
+    fs::create_dir_all(code.join("src")).unwrap();
+    for i in 0..50 {
+        fs::write(
+            code.join(format!("src/m{i:02}.rs")),
+            format!("pub fn handler_{i}(x: u32) -> u32 {{ x + {i} }}\n"),
+        )
+        .unwrap();
+    }
+    let cfg = trowel_proto::Config {
+        roots: vec![],
+        code_roots: vec![code.to_string_lossy().into_owned()],
+        onboarded: true,
+        index_dir: root.join("index").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    troweld::config_file::save(&root.join("config.toml"), &cfg).unwrap();
+    let started = Instant::now();
+    let d = start_with(
+        root,
+        &[],
+        &[("TROWEL_FAKE_DELAY_MS", "80"), ("TROWEL_LINGER", "30")],
+    );
+    let mut stream = connect(&d);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    send(
+        &mut stream,
+        &json!({"id":1,"op":"hello","protocol":2,"client":"test","pid":1}),
+    );
+    send(
+        &mut stream,
+        &json!({"id":2,"op":"subscribe","topics":["status"]}),
+    );
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut shown: Vec<(Duration, u64, u64)> = Vec::new();
+    let mut added = false;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    // The pass: 50 files, 5 more saved once it is under way.
+    while Instant::now() < deadline {
+        let v = recv(&mut reader);
+        if v["event"] != "status" {
+            continue;
+        }
+        let (done, total) = (
+            v["code"]["done"].as_u64().unwrap(),
+            v["code"]["total"].as_u64().unwrap(),
+        );
+        if total > 0 {
+            shown.push((started.elapsed(), done, total));
+            if done >= 10 && !added {
+                for i in 0..5 {
+                    fs::write(
+                        code.join(format!("src/new{i}.rs")),
+                        format!("pub fn fresh_{i}() {{}}\n"),
+                    )
+                    .unwrap();
+                }
+                send(&mut stream, &json!({"id":3,"op":"sync","code":true}));
+                added = true;
+            }
+        } else if added && v["phase"] == "idle" {
+            break;
+        }
+    }
+    assert!(added, "the pass never showed: {shown:?}");
+    assert!(
+        shown[0].0 >= CODE_BADGE_AFTER_TEST,
+        "shown {:?} after start",
+        shown[0].0
+    );
+    for pair in shown.windows(2) {
+        assert!(pair[1].1 >= pair[0].1, "done went back: {pair:?}");
+        assert!(pair[1].2 >= pair[0].2, "total went back: {pair:?}");
+    }
+    assert!(
+        shown.iter().any(|s| s.2 == 55),
+        "the saved files joined the pass: {shown:?}"
+    );
+    // The helper lingers; one saved file is embedded within the 2 s: no badge.
+    fs::write(
+        code.join("src/m00.rs"),
+        "pub fn handler_0(x: u32) -> u32 { x + 100 }\n",
+    )
+    .unwrap();
+    send(&mut stream, &json!({"id":4,"op":"sync","code":true}));
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        let Ok(v) = (|| -> Result<Value, ()> {
+            let mut line = String::new();
+            reader.read_line(&mut line).map_err(|_| ())?;
+            serde_json::from_str(line.trim()).map_err(|_| ())
+        })() else {
+            break;
+        };
+        if v["event"] == "status" {
+            assert_eq!(v["code"]["total"], 0, "a single saved file showed: {v}");
+        }
+    }
+}
+
+const CODE_BADGE_AFTER_TEST: Duration = Duration::from_secs(2);

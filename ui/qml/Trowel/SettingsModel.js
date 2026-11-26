@@ -138,7 +138,7 @@ var CATALOG = [{
     key: "code_quiet_seconds",
     title: "Re-read code after",
     glyph: "",
-    detail: "A changed file is read again once it has been quiet for this long after a save.",
+    detail: "While Trowel is indexing, a changed file is read again once it has been quiet for this long after a save. Otherwise changes are gathered and read within 10 minutes: a minute after the last save if Trowel has been idle for 5 minutes.",
     keywords: ["save", "delay", "quiet", "debounce"],
     options: [1, 2, 3, 5, 10, 30].map(function (n) {
       return {

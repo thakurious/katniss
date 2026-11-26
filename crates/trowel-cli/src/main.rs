@@ -480,9 +480,54 @@ fn options_from(
 
 fn make_embedder(fake: bool) -> Result<Box<dyn Embedder>, String> {
     if fake {
+        // Tests: `TROWEL_FAKE_DELAY_MS` makes each fake request take that long, so a pass lasts
+        // long enough for a sync to come in mid-way.
+        let delay = std::env::var("TROWEL_FAKE_DELAY_MS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        if delay > 0 {
+            return Ok(Box::new(SlowFake {
+                inner: FakeEmbedder::new(),
+                delay: std::time::Duration::from_millis(delay),
+            }));
+        }
         return Ok(Box::new(FakeEmbedder::new()));
     }
     WorkerEmbedder::spawn(default_backend(), false).map(|w| Box::new(w) as Box<dyn Embedder>)
+}
+
+/// [`FakeEmbedder`] that sleeps before every request (`TROWEL_FAKE_DELAY_MS`).
+struct SlowFake {
+    inner: FakeEmbedder,
+    delay: std::time::Duration,
+}
+
+impl Embedder for SlowFake {
+    fn info(&self) -> trowel_core::WorkerInfo {
+        self.inner.info()
+    }
+
+    fn embed_texts(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        std::thread::sleep(self.delay);
+        self.inner.embed_texts(texts)
+    }
+
+    fn embed_images(
+        &mut self,
+        paths: &[PathBuf],
+        budget: i32,
+    ) -> Result<Vec<trowel_core::Embedding>, String> {
+        std::thread::sleep(self.delay);
+        self.inner.embed_images(paths, budget)
+    }
+
+    fn embed_audio(&mut self, paths: &[PathBuf]) -> Result<Vec<trowel_core::Embedding>, String> {
+        std::thread::sleep(self.delay);
+        self.inner.embed_audio(paths)
+    }
+
+    fn close(&mut self) {}
 }
 
 fn main() {

@@ -51,6 +51,8 @@ QtObject {
   property var kinds: []
   // The indexing pass that is running: the main index's, else the code index's (the helper
   // reads code only once the main index has nothing waiting). {done, total, code} or null.
+  // troweld fills `status.code` only for a code pass that has had files to embed for 2 s, with
+  // numbers cumulative over the pass, so a saved file never flashes "Indexing code 0%".
   readonly property var activePass: {
     var st = root.status || {}
     if (st.phase !== "indexing" && st.phase !== "syncing")
@@ -63,7 +65,7 @@ QtObject {
         "code": false
       }
     var code = st.code || {}
-    if (code.total > 0)
+    if (code.total > 0 && code.done < code.total)
       return {
         "done": code.done,
         "total": code.total,

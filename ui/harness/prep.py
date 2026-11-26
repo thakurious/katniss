@@ -32,6 +32,7 @@ hooks = """
   function harnessTab(id) { if (root.view === "clipboard") root.views.clipboard.chips.pick(id); else root.search.tabs.pick(id) }
   function harnessActions() { actions.actions = root.actionsFor(); if (actions.actions.length) actions.open() }
   function harnessCall(target, fn, args) { var o = ({"detail": root.views.settings.detail, "editor": root.views["snippet-edit"].editor, "snippet": root.views.snippets.pane, "proc": root.views.procs.pane, "client": client, "ext": root.views.ext, "extform": root.views.ext.pane.form, "pane": root.views.ext.pane, "search": root.search, "snippets": root.views.snippets, "settings": root.views.settings, "procs": root.views.procs})[target] || root; o[fn].apply(o, args) }
+  function harnessStatus(st) { client.status = st }
   function harnessSheet(ok) { if (ok) confirmSheet.confirm(); else confirmSheet.cancel() }
   function harnessExtState() {
     var v = root.views.ext, mainPane = null
@@ -146,7 +147,7 @@ hooks = """
       actions: actions.visible ? actions.shown.map(function (a) { return a.id }) : [],
       setting: st.selected ? st.selected.id : null, detailFocus: st.detail.activeFocus, cursor: st.detail.cursor,
       completions: st.detail.completions, items: st.detail.items.map(function (i) { return i.kind + (i.label ? ":" + i.label : "") }), cfg: client.config,
-      opened: root.opened, lastOpened: root.lastOpened, pending: client.launcherPending, appsGen: client.appsGen, appsAnswered: client.appsAnswered, calcGen: client.calcGen, calcAnswered: client.calcAnswered, armed: root.search.armedCommand, procSort: pr.sort, procArmed: pr.armed, procNotice: pr.notice,
+      opened: root.opened, lastOpened: root.lastOpened, badge: root.activityBadge, pending: client.launcherPending, appsGen: client.appsGen, appsAnswered: client.appsAnswered, calcGen: client.calcGen, calcAnswered: client.calcAnswered, armed: root.search.armedCommand, procSort: pr.sort, procArmed: pr.armed, procNotice: pr.notice,
       accessory: root.selectedRow && root.selectedRow.accessory !== undefined ? root.selectedRow.accessory : null,
       title: root.selectedRow && root.selectedRow.title !== undefined ? root.selectedRow.title : null,
       snippetEditing: root.views.snippets.pane.editing, menuNode: mn.node, menuStack: mn.trail, island: client.island.map(function (a) { return a.id }),
