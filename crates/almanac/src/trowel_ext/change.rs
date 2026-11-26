@@ -45,6 +45,8 @@ struct Conv {
     info: Option<Value>,
     /// Why the item can't be shown (it is gone).
     gone: Option<String>,
+    /// The title as the item's own row and detail show it (a todo's words without its Jira key prefix).
+    title: Option<String>,
     /// Tags under the title (the Jira key, the project), from the item itself.
     tags: Vec<Value>,
     turns: Vec<Turn>,
@@ -171,11 +173,15 @@ fn intro(info: &Value) -> Vec<Value> {
 fn render(c: &Conv, text: &str) -> (Value, String, Vec<Value>) {
     let mut blocks: Vec<Value> = Vec::new();
     let title = c
-        .info
-        .as_ref()
-        .and_then(|i| i["title"].as_str())
-        .unwrap_or("Change with AI")
-        .to_string();
+        .title
+        .clone()
+        .or_else(|| {
+            c.info
+                .as_ref()
+                .and_then(|i| i["title"].as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "Change with AI".to_string());
     if let Some(g) = &c.gone {
         blocks.push(b::callout(
             "neutral",
@@ -472,9 +478,10 @@ impl Ext {
             let _loading = self.loading(Some(session));
             match self.dcall("act_info", json!({"kind": kind, "item": id})) {
                 Ok(info) => {
-                    let tags = self.change_tags(&kind, &id);
+                    let (title, tags) = self.change_head(&kind, &id);
                     self.with_conv(session, |c| {
                         c.info = Some(info);
+                        c.title = title;
                         c.tags = tags;
                     });
                 }
@@ -493,25 +500,35 @@ impl Ext {
         self.change_draw(session, false);
     }
 
-    /// The tags the item's own detail has: a todo's Jira key and project.
-    fn change_tags(&self, kind: &str, id: &str) -> Vec<Value> {
+    /// The head the item's own detail has: a todo's title as its row shows it (the Jira key is a tag, never part of the
+    /// title), then the Jira key and project as tags.
+    fn change_head(&self, kind: &str, id: &str) -> (Option<String>, Vec<Value>) {
         if kind != "todo" {
-            return Vec::new();
+            return (None, Vec::new());
         }
         let Ok(v) = self.dcall("todo_get", json!({"todo": id.parse::<i64>().unwrap_or(0)})) else {
-            return Vec::new();
+            return (None, Vec::new());
         };
-        let t = &v["todo"];
-        let mut tags = Vec::new();
-        if let Some(k) = t["jira"].as_str() {
-            tags.push(json!({"text": k, "tone": "blue"}));
-        }
-        if let Some(p) = t["project"].as_str().filter(|p| !p.is_empty()) {
-            tags.push(json!({"text": p, "tone": "muted"}));
-        }
-        tags
+        (
+            Some(crate::trowel_todos::title_of(&v["todo"])),
+            todo_tags(&v["todo"]),
+        )
     }
+}
 
+/// A todo's tags under the title: its Jira key, then its project.
+fn todo_tags(t: &Value) -> Vec<Value> {
+    let mut tags = Vec::new();
+    if let Some(k) = t["jira"].as_str() {
+        tags.push(json!({"text": k, "tone": "blue"}));
+    }
+    if let Some(p) = t["project"].as_str().filter(|p| !p.is_empty()) {
+        tags.push(json!({"text": p, "tone": "muted"}));
+    }
+    tags
+}
+
+impl Ext {
     pub(super) fn change_action(self: &Arc<Self>, session: u64, action: &str, query: &str) {
         let Some(c) = self.conv(session) else { return };
         if c.gone.is_some() {
@@ -830,6 +847,30 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("This todo is gone"));
+    }
+
+    #[test]
+    fn a_jira_todos_key_is_a_tag_and_never_part_of_the_title() {
+        let t = json!({"text": "TD-74 No invoice reminder when user has already paid", "jira": "TD-74", "project": "billing"});
+        assert_eq!(
+            crate::trowel_todos::title_of(&t),
+            "No invoice reminder when user has already paid"
+        );
+        assert_eq!(
+            todo_tags(&t),
+            [
+                json!({"text": "TD-74", "tone": "blue"}),
+                json!({"text": "billing", "tone": "muted"})
+            ]
+        );
+        let c = Conv {
+            title: Some(crate::trowel_todos::title_of(&t)),
+            tags: todo_tags(&t),
+            ..conv_with(State::Failed("x".into()))
+        };
+        let (p, _, _) = render(&c, "");
+        assert_eq!(p["title"], "No invoice reminder when user has already paid");
+        assert_eq!(p["tags"][0]["text"], "TD-74");
     }
 
     #[test]
