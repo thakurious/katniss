@@ -476,6 +476,20 @@ ViewBase {
     var a = ExtModel.actionForKey(r, name)
     if (!a)
       return
+    view.runExtAction(r, a)
+  }
+
+  // ext-ui-4 (contract §5): an action that carries `push` opens that extension view on top of the search, with no
+  // round trip; Esc / ⌫ come back to the same query with this hit selected. Any other action runs and closes.
+  function runExtAction(r, a) {
+    if (a.push && a.push.view_id) {
+      view.panel.navigate("ext", {
+        "ext": r.extId,
+        "view_id": a.push.view_id,
+        "params": a.push.params || ({})
+      }, "push")
+      return
+    }
     view.client.extRun(r.extId, r.itemId, a.id, null, null)
     view.panel.dismiss()
   }
@@ -687,6 +701,10 @@ ViewBase {
     } else if (t === "snippet") {
       snippetOps.run(id)
     } else if (t === "extrow") {
+      var acts = r.actions || []
+      for (var ai = 0; ai < acts.length; ai++)
+        if (acts[ai].id === id)
+          return view.runExtAction(r, acts[ai])
       client.extRun(r.extId, r.itemId, id, null, null)
       panel.dismiss()
     } else if (t === "row") {

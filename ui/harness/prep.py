@@ -82,6 +82,35 @@ hooks = """
       sheet: confirmSheet.open, sheetTitle: confirmSheet.spec.title || "", actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : [],
       form: p.kind === "form" ? p.form.describe() : null, formDirty: p.form.dirty, formGuarded: p.form.guarded, formPage: p.form.page})
   }
+  // ext-ui-4: the accessory, view state, grid and push-from-search, and the items a real click lands on.
+  function harnessQ() {
+    var v = root.views.ext, a = v.accessoryControl, p = v.pane
+    var tr = a.trigger || ({})
+    return JSON.stringify({view: root.view, crumb: root.current.crumb, layout: v.layout, selection: root.selection, query: query.text,
+      rows: root.shownRows().map(function (r) { return r.rowId }), stack: root.stack.depth, depth: v.innerDepth,
+      loading: !!root.current.loading, status: root.current.statusText, empty: root.current.showEmpty, emptyTitle: root.current.emptyTitle,
+      skeleton: v.skeleton.visible,
+      accessory: a.shown ? {kind: a.kind, text: tr.text || "", open: a.open, value: a.acc && a.acc.value !== undefined ? a.acc.value : null,
+        items: a.items.map(function (i) { return i.label + (i.checked ? "*" : "") }), at: a.at, cursor: a.cursor,
+        menu: a.menuItem.visible, calendar: a.calendarItem.visible, width: query.accessoryWidth} : null,
+      badge: query.countText, grid: v.isGrid ? {cols: v.gridCols, detail: v.gridDetail, cellWidth: v.grid.cellWidth, count: v.grid.count} : null,
+      reading: p.reading, preview: p.preview ? p.preview.type : null, previewTitle: p.preview && p.preview.title ? p.preview.title : "",
+      actionsOpen: actions.visible, actions: actions.visible ? actions.shown.map(function (x) { return x.id + ":" + x.label + ":" + (x.keys || "") }) : [],
+      toast: toast.visible ? toast.text : "", toastStyle: toast.style, caps: client.capabilities})
+  }
+  function harnessPickAction(id) { for (var i = 0; i < actions.shown.length; i++) if (actions.shown[i].id === id) { actions.run(i); return true } return false }
+  function harnessClickTarget(what, index) {
+    var a = root.views.ext.accessoryControl
+    if (what === "accessory") return {"item": a.triggerItem, "x": a.triggerItem.width / 2, "y": a.triggerItem.height / 2}
+    if (what === "option") return {"item": a.menuItem, "x": a.menuItem.width / 2, "y": a.menuItem.padding + (index + 0.5) * a.menuItem.itemHeight}
+    if (what === "tile") { var g = root.views.ext.grid; var c = g.cellWidth; return {"item": g, "x": g.leftMargin + (index % root.views.ext.gridCols + 0.5) * c, "y": g.topMargin + (Math.floor(index / root.views.ext.gridCols) + 0.5) * g.cellHeight - g.contentY} }
+    return null
+  }
+  function harnessHit(what, index) {
+    var t = harnessClickTarget(what, index), w = panel.contentItem, pt = t.item.mapToItem(w, t.x, t.y), it = w, chain = []
+    while (it) { var c = it.childAt(it === w ? pt.x : it.mapFromItem(w, pt.x, pt.y).x, it === w ? pt.y : it.mapFromItem(w, pt.x, pt.y).y); if (!c) break; chain.push(String(c).slice(0, 40)); it = c }
+    console.log("HARNESS hit-" + what + " " + JSON.stringify({pt: [pt.x, pt.y], chain: chain}))
+  }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
     var st = root.views.settings, pr = root.views.procs, mn = root.views.menu

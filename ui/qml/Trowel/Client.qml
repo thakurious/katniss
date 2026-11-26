@@ -208,6 +208,8 @@ QtObject {
   // Protocol v5 (17.G): an extension pushes a view onto one of this panel's sessions; a detail view's surface.
   signal extPush(var msg)
   signal extViewDetail(var msg)
+  // ext-ui-4: a view's loading bar, status text and search accessory.
+  signal extViewState(var msg)
 
   property ListModel rows: ListModel {}
   property ListModel clipModel: ListModel {}
@@ -970,7 +972,7 @@ QtObject {
   }
 
   // `query` (protocol v5): ↵ with text in a detail view's field sends it with the `enter` action.
-  function extRun(ext, rowId, actionId, session, form, query) {
+  function extRun(ext, rowId, actionId, session, form, query, value) {
     var req = {
       ext: ext,
       row_id: rowId,
@@ -980,6 +982,9 @@ QtObject {
     }
     if (query !== undefined && query !== null)
       req.query = String(query)
+    // ext-ui-4: the search accessory's change (`row_id: "accessory"`) carries its value, null when cleared.
+    if (value !== undefined)
+      req.value = value
     return sendRouted("ext_run", req)
   }
 
@@ -1213,6 +1218,8 @@ QtObject {
         root.extPush(msg)
       else if (msg.event === "ext_view_detail")
         root.extViewDetail(msg)
+      else if (msg.event === "ext_view_state")
+        root.extViewState(msg)
       else if (msg.event === "proc") {
         root.procRows = msg.rows || []
         root.procTotals = msg.totals || ({})

@@ -42,7 +42,8 @@ with upstream.
 
 - `id` is a client-chosen positive integer, unique per connection.
 - Error `code`s are a closed set: `bad_request`, `unknown_op`, `not_ready`, `cancelled`, `superseded`,
-  `not_found`, `io`, `busy`, `internal`. UIs map codes to copy and never show raw `message`s except
+  `not_found`, `io`, `busy`, `internal`, plus `not_allowed` (v3) and `bad_key` (`ext-ui-4`: an extension view's
+  action claims a key outside the key pool). UIs map codes to copy and never show raw `message`s except
   in a "Details" disclosure.
 - Unknown fields are ignored (forward compatibility). Missing optional fields take the documented
   defaults.
@@ -245,19 +246,20 @@ would collide with the envelope). The daemon routes and never interprets rows.
 | `ext_toast` `{text, ttl_ms?, style?, action?, toast_id?}` | extension | shown if the panel is open; v5: the same `toast_id` replaces the visible toast in place |
 | `ext_push` `{view_session?, view_id, params?}` | extension | v5: event `ext_push {view_session, ext, view_id, params}` to that session's panel (to every panel when `view_session` is absent); `not_found` for an unknown session or view |
 | `ext_view_detail` `{view_session, preview, actions?, status?, clear_query?}` | extension | v5: a `detail` view's surface; event `ext_view_detail` with the cleaned preview (blocks added only when absent), cleaned actions, `status`, `clear_query`; `{dropped:true}` for a session that isn't the caller's |
+| `ext_view_state` `{view_session, loading?, status?, search_accessory?}` | extension | `ext-ui-4`: event `ext_view_state {view_session, ext, …}` to that session's panel carrying only the fields sent: `loading` (bool: the loading bar, and a list skeleton while the list is empty), `status` (string replaces the action bar's text; `null` restores the view's own), `search_accessory` (an Accessory replaces it; `null` removes it). `not_found` for an unknown session or one that isn't the caller's (no `unknown_view` code exists; this matches `ext_push`); `bad_request` for a malformed accessory |
 | `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
 | `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
 | `ext_query_main` `{text, gen}` | panel | fans out to the matching sources; reply `{gen, matched:[{ext,source}]}`; answers arrive as `ext_rows` events |
 | `ext_view_open` `{ext, view_id, params?}` | panel | `{view_session, view}` |
 | `ext_view_query` `{view_session, text, filter?}` · `ext_view_close` `{view_session}` | panel | |
 | `ext_select` `{ext, row_id, view_session?}` | panel | asks for a preview; `{request_id}` |
-| `ext_run` `{ext, row_id, action_id, view_session?, form?, query?}` | panel | forwarded as `ext_action` (`query` only when sent: ↵ with text in a detail view) |
+| `ext_run` `{ext, row_id, action_id, view_session?, form?, query?, value?}` | panel | forwarded as `ext_action` (`query` only when sent: ↵ with text in a detail view; `ext-ui-4`: `value` always with `row_id:"accessory"`, `null` when absent, else only when non-null) |
 | `ext_restart` `{ext}` | panel | managed extensions only |
 
 Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_query`, `ext_view_close`,
 `ext_preview_request`, `ext_action`. Events to a panel: `ext_changed`, `ext_rows` (with `gen`, `ext`,
 `source`), `ext_view_rows`, `ext_view_closed`, `ext_preview`, `ext_text`, `ext_toast`, and (v5) `ext_push`,
-`ext_view_detail`. Config adds
+`ext_view_detail`, and (`ext-ui-4`) `ext_view_state`. Config adds
 `[extensions.<id>] enabled`.
 
 ### `status` event
@@ -354,10 +356,37 @@ New extension ops `ext_push` and `ext_view_detail` (table above); `ext_text` gai
 (`[{n, title, meta?, kind?, target?}]`, title required, `n` defaulting to the position, ≤ 64), `suggestions` (strings,
 ≤ 3) and `finish` (`{elapsed_ms, model?}`, ending the stream); `ext_toast` gains `toast_id`; `ext_run` / `ext_action` gain
 `query`. View declarations are normalised at `ext_register` / `ext_update`: `layout` is `list-detail` (default; v4
-`list-preview` is rewritten to it), `detail` or `list`, anything else is `bad_request`; `scopes` / `default_scope` are
+`list-preview` is rewritten to it), `detail` or `list` (`ext-ui-4` adds `grid`), anything else is `bad_request`; `scopes` / `default_scope` are
 copied to `chips` / `default_chip` when those are absent; a non-string `icon` is dropped. A row's or a detail's action
 may carry `push: {view_id, params}` (kept only with a `view_id`; `params` default `{}`). Previews keep extension-sent
 `blocks` and a text preview's `blocks_before`, cleaned by `crates/troweld/src/ext_blocks.rs` (kinds of 17.D plus
 callout, sources, transcript, diff, mail with `collapsed`, turn, properties; inline HTML cut to the 17.D tag set; ≤ 6
 deep; ≤ 256 KiB JSON else `bad_request`); troweld adds `blocks` from `markdown` only when there are none. `island_post`
 `icon` is passed through untouched (a Lucide name).
+
+### `ext-ui-4` (Phase 17 completion contract)
+
+Additive inside protocol v4; the author's contract is `EXTENSIONS.md` §ext-ui-4. `hello` capabilities gain `ext-ui-4`;
+an extension sends these shapes only when it is listed.
+
+- New extension op `ext_view_state` (table above).
+- View declarations may carry `search_accessory`, one of `{kind:"dropdown", id, label?, options:[{id,label}], value}`,
+  `{kind:"date", id, label?, value:"YYYY-MM-DD"|null, placeholder?}`, `{kind:"status", text, icon?}`. troweld cleans it
+  (unknown fields dropped; a dropdown's options without both `id` and `label` dropped, at most 64, `value` outside them
+  becomes the first option's id; a date `value` must be a real `YYYY-MM-DD` or null); a missing `id`/`text`/`options`,
+  an unknown `kind` or a bad date is `bad_request` naming the view. The same cleaning applies to `ext_view_state`.
+  A change in the panel is `ext_run {row_id:"accessory", action_id:<accessory id>, value, query, view_session}` →
+  `ext_action` with the same fields.
+- Keys: an action's `keys` is one of `enter`, `ctrl+enter`, `shift+enter`, `ctrl+1`…`ctrl+9`, `ctrl+shift+n`, `ctrl+d`,
+  `ctrl+t`, `ctrl+l`, `ctrl+r`, `ctrl+s`, `ctrl+shift+p`, `ctrl+g`, `ctrl+up`, `ctrl+down`, `ctrl+e`, `ctrl+c`,
+  `ctrl+shift+c`, `ctrl+delete`, `ctrl+z`. View declarations may carry view-level `actions` (`[{id, label, keys?, icon?,
+  style?, confirm?, push?}]`, run by the panel with `row_id:""`); one whose `keys` is anything else (v4's `ctrl+n` and
+  `space` included, or a non-string) fails `ext_register` / `ext_update` with `bad_key` and a message naming the view,
+  the action and the key. A row's (or `ext_view_detail`'s, or a main-search row's) action with such a key keeps the
+  action without `keys`; troweld logs the drop to its stderr (the journal) once per (extension, view, key), the view
+  being the view id, or `source:<id>` for a main-search source.
+- `layout:"grid"` is accepted. A row may carry `image`: a local absolute path (no URL, no `file://`, no `..`); anything
+  else is dropped from the row.
+- A main-search row's action with `push` (already kept since v5) is run by the panel as a push of that view on top of
+  the search (no `ext_action`).
+

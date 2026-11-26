@@ -37,6 +37,10 @@ Item {
   property int innerDepth: 0
   // The strip under the field: an Item the view parents into the shell; `tabHint` labels Tab.
   property Item toolbar: null
+  // ext-ui-4: the search accessory at the right end of the query band (an Item the view parents into the field;
+  // `accessoryShown` says whether it takes room now).
+  property var searchAccessory: null
+  property bool accessoryShown: false
   property bool toolbarShown: true
   property string tabHint: ""
   // What the shell's debugState/harness read.
@@ -124,6 +128,10 @@ Item {
     view.focusField()
     view.query.selectAll()
   }
+  // Esc's first step: close an open popover (the search accessory's menu or calendar); true when one was closed.
+  function closePopover() {
+    return false
+  }
   // ↑/↓ drops a ↵ the view was holding back.
   function cancelEnter() {
   }
@@ -204,6 +212,14 @@ Item {
   }
 
   Component.onCompleted: {
+    if (view.searchAccessory) {
+      view.searchAccessory.parent = view.panel.accessoryHost
+      if ("popoverParent" in view.searchAccessory)
+        view.searchAccessory.popoverParent = view.panel.popoverHost
+      view.searchAccessory.visible = Qt.binding(function () {
+        return view.active && view.accessoryShown
+      })
+    }
     if (view.toolbar) {
       view.toolbar.parent = view.panel.toolbarHost
       view.toolbar.visible = Qt.binding(function () {

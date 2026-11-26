@@ -95,3 +95,4 @@ PropertyRows 1.0 PropertyRows.qml
 ThinkingLine 1.0 ThinkingLine.qml
 SourceList 1.0 SourceList.qml
 SuggestionChips 1.0 SuggestionChips.qml
+SearchAccessory 1.0 SearchAccessory.qml

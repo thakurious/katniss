@@ -170,7 +170,11 @@ function panelActions(row) {
     "ctrl+g": "ctrl G",
     "ctrl+shift+n": "ctrl shift N",
     "ctrl+shift+c": "ctrl shift C",
-    "ctrl+shift+p": "ctrl shift P"
+    "ctrl+shift+p": "ctrl shift P",
+    "ctrl+up": "ctrl ↑",
+    "ctrl+down": "ctrl ↓",
+    "ctrl+c": "ctrl C",
+    "ctrl+z": "ctrl Z"
   }
   for (var n = 1; n <= 9; n++)
     shown["ctrl+" + n] = "ctrl " + n
@@ -203,6 +207,9 @@ function keyName(key, ctrl, shift) {
     return ctrl ? "ctrl+enter" : (shift ? "shift+enter" : "enter")
   if (ctrl && key === KEY_DELETE)
     return "ctrl+delete"
+  // ext-ui-4: Ctrl+↑ / Ctrl+↓ (reorder) are in the View keys pool.
+  if (ctrl && !shift && (key === 0x01000013 || key === 0x01000015))
+    return key === 0x01000013 ? "ctrl+up" : "ctrl+down"
   if (ctrl && key === KEY_E)
     return "ctrl+e"
   // Phase 17.B (D8): Ctrl+N always moves down and Space always types, so neither names an action any more.
@@ -817,6 +824,9 @@ function detailActions(actions, sources) {
 function viewFrame(v) {
   return {
     ext: v.ext,
+    accessory: v.accessory || null,
+    loading: !!v.loading,
+    stateStatus: v.stateStatus === undefined ? null : v.stateStatus,
     session: v.session,
     decl: v.decl,
     held: v.held,
@@ -830,4 +840,113 @@ function viewFrame(v) {
     detail: v.detail,
     pane: v.pane
   }
+}
+
+// ---- ext-ui-4: the search accessory (a dropdown, a date or a status word at the right end of the query band). ----
+
+var SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+var SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+// "2026-11-26" → "Thu 26 Nov" (the year only when it isn't this one).
+function shortDay(isoText, today) {
+  var d = dateOf(isoText)
+  if (!d)
+    return ""
+  var now = today || new Date()
+  return SHORT_DAYS[d.getDay()] + " " + d.getDate() + " " + SHORT_MONTHS[d.getMonth()] + (d.getFullYear() !== now.getFullYear() ? " " + d.getFullYear() : "")
+}
+
+// An accessory as troweld sent it, or null when there is none (or it can't be drawn).
+function accessoryOf(spec) {
+  if (!spec || typeof spec !== "object")
+    return null
+  if (spec.kind === "status")
+    return spec.text ? spec : null
+  if ((spec.kind === "dropdown" && (spec.options || []).length) || spec.kind === "date")
+    return spec.id ? spec : null
+  return null
+}
+
+// What the trigger in the query band shows: {icon, text, chevron, placeholder}.
+function accessoryTrigger(acc, today) {
+  acc = accessoryOf(acc)
+  if (!acc)
+    return null
+  if (acc.kind === "status")
+    return {
+      icon: acc.icon || "",
+      text: acc.text,
+      chevron: false,
+      placeholder: false
+    }
+  if (acc.kind === "dropdown") {
+    var label = optionLabel(acc.options, acc.value)
+    return {
+      icon: "",
+      text: label || acc.label || "",
+      chevron: true,
+      placeholder: !label
+    }
+  }
+  var shown = acc.value ? shortDay(acc.value, today) : ""
+  return {
+    icon: "calendar",
+    text: shown || acc.placeholder || acc.label || "Pick a date",
+    chevron: true,
+    placeholder: !shown
+  }
+}
+
+// Ctrl+K lists it as "<label>…" in its own group (above copy actions); a status word is not an action.
+function accessoryAction(acc) {
+  acc = accessoryOf(acc)
+  if (!acc || acc.kind === "status")
+    return null
+  var label = acc.label || (acc.kind === "date" ? (acc.placeholder || "Pick a date") : "Filter")
+  return {
+    id: "accessory:" + acc.id,
+    label: label.replace(/[.…]+$/, "") + "…",
+    keys: "",
+    icon: acc.kind === "date" ? "calendar" : "filter",
+    destructive: false,
+    group: "accessory"
+  }
+}
+
+// A dropdown accessory's menu rows ({id, label, checked}), filtered by what was typed when it has more than eight.
+function accessoryItems(acc, typed) {
+  acc = accessoryOf(acc)
+  if (!acc || acc.kind !== "dropdown")
+    return []
+  var opts = acc.options
+  var t = String(typed || "").toLowerCase()
+  if (t.length && opts.length > 8)
+    opts = opts.filter(function (o) {
+      return String(o.label).toLowerCase().indexOf(t) >= 0
+    })
+  return opts.map(function (o) {
+    return {
+      id: o.id,
+      label: o.label,
+      checked: o.id === acc.value
+    }
+  })
+}
+
+// The accessory with a new value (what the panel shows at once, before the extension answers).
+function withAccessoryValue(acc, value) {
+  var out = {}
+  for (var k in acc)
+    out[k] = acc[k]
+  out.value = value
+  return out
+}
+
+// ---- ext-ui-4: layout `grid`. ----
+
+// Rows for a grid: no section headers (tiles flow), each row as a list item.
+function tiles(ext, rows, where) {
+  return (rows || []).map(function (r) {
+    return rowItem(ext, r, where)
+  })
 }
