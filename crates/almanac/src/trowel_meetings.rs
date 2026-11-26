@@ -250,14 +250,64 @@ pub fn details_row(m: &Value) -> Value {
            "actions": [{"id": "form", "label": if saved { "Edit names and the note" } else { "Add names and a note" }, "keys": "enter", "opens": "form"}]})
 }
 
-/// The form: who was there (a `tags` field over the saved names, `people`), a note, the title.
-pub fn details_form(m: &Value, people: &[String]) -> Value {
+/// `s` cut to at most `max` characters at a word, with "…" when something was cut.
+fn cut(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let head: String = s.chars().take(max.saturating_sub(1)).collect();
+    let head = match head.rfind(' ') {
+        Some(i) if i > max / 2 => &head[..i],
+        _ => head.as_str(),
+    };
+    format!("{}…", head.trim_end_matches([',', ';', ':', ' ']))
+}
+
+/// A short summary of the meeting to start its note from: the first sentence of each of the notes' first summary
+/// points (at most three), until it says enough (about two lines), cut at a word. Empty when there are no notes.
+pub fn summary_gist(notes: &Value) -> String {
+    let mut out = String::new();
+    for point in notes["summary"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(3)
+    {
+        let point = point.trim();
+        // The first sentence: up to the first ". " (or the whole point).
+        let first = point.find(". ").map_or(point, |i| &point[..=i]).trim();
+        if first.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(first);
+        if !first.ends_with(['.', '!', '?']) {
+            out.push('.');
+        }
+        if out.chars().count() >= 120 {
+            break;
+        }
+    }
+    cut(&out, 280)
+}
+
+/// The form: who was there (a `tags` field over the saved names, `people`), a note, the title. The note starts as a
+/// short summary from the meeting's `notes` until the person writes their own.
+pub fn details_form(m: &Value, notes: &Value, people: &[String]) -> Value {
+    let note = m["description"]
+        .as_str()
+        .filter(|d| !d.trim().is_empty())
+        .map_or_else(|| summary_gist(notes), str::to_string);
     json!({"type": "form", "title": "Who was there",
            "description": "Names are only what you type: Almanac doesn't guess them.", "fields": [
         {"id": "attendees", "label": "Who was there", "kind": "tags",
          "value": m["attendees"].clone(), "options": people},
         {"id": "description", "label": "A note about this meeting (searchable)", "kind": "multiline",
-         "value": m["description"].as_str().unwrap_or("")},
+         "value": note},
         {"id": "title", "label": "Title", "kind": "text", "value": m["title"].as_str().unwrap_or("")}
     ], "submit": {"id": "save-details", "label": "Save", "keys": "enter"}})
 }
@@ -290,13 +340,153 @@ pub fn speaker_row(meeting: &str, sp: &Value) -> Value {
            "actions": [{"id": "form", "label": "Say who this is", "keys": "enter", "opens": "form"}]})
 }
 
-/// The form for one voice: a `tags` field over the saved names (the first name is taken).
-pub fn speaker_form(sp: &Value, people: &[String]) -> Value {
-    json!({"type": "form", "title": format!("Who is {}?", sp["label"].as_str().unwrap_or("this voice")),
-           "description": "This voice's lines in the transcript take the name.", "fields": [
-        {"id": "who", "label": format!("Who is {}?", sp["label"].as_str().unwrap_or("this voice")), "kind": "tags",
-         "value": sp["name"].as_str().map_or(json!([]), |n| json!([n])), "options": people}
-    ], "submit": {"id": "save-speaker", "label": "Save", "keys": "enter"}})
+/// The moments of a meeting to show when the person names a voice.
+const VOICE_MOMENTS: usize = 8;
+
+/// What one voice said, enough to tell who it is: up to eight moments spread over the meeting, each the line said
+/// just before it by someone else (what it answered) and the voice's own line, `12:04  Me: …`, a blank line apart.
+/// Lines of a few words ("Yes.") are only shown when there aren't eight longer ones. `transcript` is `meeting_get`'s.
+pub fn voice_excerpt(transcript: &[Value], label: &str) -> String {
+    use crate::trowel_blocks::clock;
+    let said = |i: usize| transcript[i]["text"].as_str().unwrap_or("").trim();
+    let who = |i: usize| transcript[i]["speaker"].as_str().unwrap_or("");
+    let line = |i: usize, max: usize| {
+        format!(
+            "{}  {}: {}",
+            clock(transcript[i]["t_ms"].as_i64().unwrap_or(0)),
+            who(i),
+            cut(said(i), max)
+        )
+    };
+    let mine: Vec<usize> = (0..transcript.len())
+        .filter(|&i| who(i) == label && !said(i).is_empty())
+        .collect();
+    let long: Vec<usize> = mine
+        .iter()
+        .copied()
+        .filter(|&i| said(i).split_whitespace().count() >= 4)
+        .collect();
+    let want = VOICE_MOMENTS.min(mine.len());
+    let spread = |from: &[usize], k: usize| -> Vec<usize> {
+        (0..k).map(|j| from[j * from.len() / k]).collect()
+    };
+    let pool = if long.len() >= want {
+        long
+    } else {
+        let short: Vec<usize> = mine.iter().copied().filter(|i| !long.contains(i)).collect();
+        let mut pool = spread(&short, want - long.len());
+        pool.extend(long);
+        pool.sort_unstable();
+        pool
+    };
+    let mut picked = spread(&pool, want);
+    picked.dedup();
+    let mut out: Vec<String> = Vec::new();
+    let mut last: Option<usize> = None;
+    for i in picked {
+        let mut moment = Vec::new();
+        // What it answered, unless that line is already shown just above.
+        if i > 0 && who(i - 1) != label && !said(i - 1).is_empty() && last != Some(i - 1) {
+            moment.push(line(i - 1, 160));
+        }
+        moment.push(line(i, 240));
+        if last.is_some_and(|l| l + 1 == i || (l + 2 == i && moment.len() == 2)) {
+            // Right after the previous moment: the same exchange, no blank line between.
+            if let Some(prev) = out.last_mut() {
+                prev.push('\n');
+                prev.push_str(&moment.join("\n"));
+            }
+        } else {
+            out.push(moment.join("\n"));
+        }
+        last = Some(i);
+    }
+    out.join("\n\n")
+}
+
+/// The form for one voice: a `tags` field over the saved names (the first name is taken), then what the voice said
+/// (`transcript` is `meeting_get`'s), so the person can tell who it is.
+pub fn speaker_form(sp: &Value, transcript: &[Value], people: &[String]) -> Value {
+    let label = sp["label"].as_str().unwrap_or("this voice");
+    let mut fields = vec![
+        json!({"id": "who", "label": format!("Who is {label}?"), "kind": "tags",
+         "value": sp["name"].as_str().map_or(json!([]), |n| json!([n])), "options": people}),
+    ];
+    let heard = voice_excerpt(transcript, label);
+    if !heard.is_empty() {
+        fields.push(
+            json!({"id": "heard", "label": format!("What {label} said"), "kind": "readonly",
+            "value": heard, "help": "With the line just before each, to show what it answered"}),
+        );
+    }
+    json!({"type": "form", "title": format!("Who is {label}?"),
+           "description": "Read what this voice said, then type the name. Its lines in the transcript take it.",
+           "fields": fields, "submit": {"id": "save-speaker", "label": "Save", "keys": "enter"}})
+}
+
+/// The preview of a review row that has no form: what it does, or what there is to it. `tasks` are this meeting's
+/// suggested todos (`todo_list` items).
+pub fn review_row_preview(kind: &str, m: &Value, speakers: &[Value], tasks: &[Value]) -> Value {
+    let titles: Vec<String> = tasks
+        .iter()
+        .filter_map(|t| t["text"].as_str())
+        .map(|t| format!("- {}", crate::trowel_blocks::escape_md(t)))
+        .collect();
+    let n = tasks.len();
+    let (title, md) = match kind {
+        "mx" => (
+            "No tasks for you",
+            "Almanac only proposes a task when you said you would do something in the meeting, and it heard \
+             nothing like that here.\n\nThe action items for everyone are in the notes."
+                .to_string(),
+        ),
+        "ma" => (
+            "Add them all to your todos",
+            format!(
+                "{} go on your list as open todos:\n\n{}",
+                if n == 1 { "This one".to_string() } else { format!("These {n}") },
+                titles.join("\n")
+            ),
+        ),
+        "md" => (
+            "Discard them all",
+            format!(
+                "Nothing is added; {} go away:\n\n{}",
+                if n == 1 { "this suggestion".to_string() } else { format!("these {n} suggestions") },
+                titles.join("\n")
+            ),
+        ),
+        _ => {
+            let mut left = Vec::new();
+            if m["details_saved"] != json!(true) {
+                left.push("- Nobody is named as being there yet".to_string());
+            }
+            let unnamed = speakers.iter().filter(|s| s["name"].is_null()).count();
+            if unnamed > 0 {
+                left.push(format!(
+                    "- {unnamed} voice{} not named yet",
+                    if unnamed == 1 { " is" } else { "s are" }
+                ));
+            }
+            if n > 0 {
+                left.push(format!(
+                    "- {n} task{} still waiting for an answer: they stay suggested",
+                    if n == 1 { " is" } else { "s are" }
+                ));
+            }
+            let md = if left.is_empty() {
+                "Everything is reviewed. This closes the review and the notice in the Island.".to_string()
+            } else {
+                format!(
+                    "This closes the review and the notice in the Island. You can come back to it with \
+                     **Ctrl E** on the meeting.\n\nStill open:\n\n{}",
+                    left.join("\n")
+                )
+            };
+            ("Done reviewing", md)
+        }
+    };
+    json!({"type": "markdown", "title": title, "markdown": md})
 }
 
 /// The rows of the review for a meeting. `tasks` are the todo rows already drawn (suggested todos of this meeting);
@@ -924,6 +1114,7 @@ mod tests {
     fn the_form_picks_names_from_the_saved_list_adds_a_note_and_a_title_and_enter_saves() {
         let f = details_form(
             &m(json!({"attendees": ["Sasha", "Mara"], "description": "Plan"})),
+            &json!({"summary": ["We agreed to ship Friday."]}),
             &[
                 "Mara".to_string(),
                 "Sasha".to_string(),
@@ -1000,7 +1191,12 @@ mod tests {
             ),
             (json!("Sasha"), json!("30 s"), json!("Named"))
         );
-        let f = speaker_form(&sp, &["Mara".to_string()]);
+        let f = speaker_form(&sp, &[], &["Mara".to_string()]);
+        assert_eq!(
+            f["fields"].as_array().unwrap().len(),
+            1,
+            "no transcript, nothing to read"
+        );
         assert_eq!(f["fields"][0]["kind"], "tags");
         assert_eq!(f["fields"][0]["label"], "Who is Speaker 2?");
         assert_eq!(f["fields"][0]["options"], json!(["Mara"]));
@@ -1012,5 +1208,159 @@ mod tests {
             ["mr|m1", "mn|m1", "ms|m1|1", "mx|m1", "mf|m1"],
             "voices come right after the notes"
         );
+    }
+
+    #[test]
+    fn the_note_starts_as_a_short_summary_until_the_person_writes_one() {
+        let notes = json!({"summary": [
+            "V3 is deployed and being monitored. Takedowns seem to work, but no Dolby release came in.",
+            "You showed a first prototype of phone-number sign-in. It uses the same session logic.",
+            "Open issues: duplicate phone numbers in the database. PayCo needs an email.",
+            "A fourth point that is never reached."]});
+        let gist = summary_gist(&notes);
+        assert_eq!(
+            gist,
+            "V3 is deployed and being monitored. You showed a first prototype of phone-number sign-in. \
+             Open issues: duplicate phone numbers in the database."
+        );
+        assert!(gist.chars().count() <= 280);
+        let empty = m(json!({"description": null}));
+        assert_eq!(
+            details_form(&empty, &notes, &[])["fields"][1]["value"],
+            gist
+        );
+        assert_eq!(
+            details_form(&m(json!({"description": "  "})), &notes, &[])["fields"][1]["value"],
+            gist,
+            "a blank note is no note"
+        );
+        assert_eq!(
+            details_form(&m(json!({"description": "Mine"})), &notes, &[])["fields"][1]["value"],
+            "Mine",
+            "what the person wrote is kept"
+        );
+        assert_eq!(
+            details_form(&empty, &json!(null), &[])["fields"][1]["value"],
+            ""
+        );
+        // One long point is cut at a word.
+        let long = summary_gist(&json!({"summary": ["word ".repeat(100)]}));
+        assert!(
+            long.ends_with("word…") && long.chars().count() <= 280,
+            "{long}"
+        );
+    }
+
+    fn line(ms: i64, who: &str, text: &str) -> Value {
+        json!({"t_ms": ms, "speaker": who, "text": text})
+    }
+
+    #[test]
+    fn naming_a_voice_shows_what_it_said_and_what_it_answered() {
+        let t = vec![
+            line(0, "Me", "Hello, can you hear me?"),
+            line(2_000, "Speaker 1", "Yes."),
+            line(4_000, "Me", "Did the V3 deploy go through?"),
+            line(6_000, "Speaker 1", "It did, we are monitoring it today."),
+            line(
+                8_000,
+                "Speaker 1",
+                "Takedowns and deliveries both look fine.",
+            ),
+            line(65_000, "Them", "Who is on the release this week?"),
+            line(70_000, "Speaker 1", "I will take the Dolby release myself."),
+        ];
+        let x = voice_excerpt(&t, "Speaker 1");
+        // Few lines: all of them, in one block (they follow each other), each with what it answered.
+        assert_eq!(
+            x,
+            "00:00  Me: Hello, can you hear me?\n\
+             00:02  Speaker 1: Yes.\n\
+             00:04  Me: Did the V3 deploy go through?\n\
+             00:06  Speaker 1: It did, we are monitoring it today.\n\
+             00:08  Speaker 1: Takedowns and deliveries both look fine.\n\
+             01:05  Them: Who is on the release this week?\n\
+             01:10  Speaker 1: I will take the Dolby release myself."
+        );
+        assert_eq!(voice_excerpt(&t, "Speaker 9"), "");
+        // A long meeting: eight moments spread from start to end, each its own block, no "Yes." while longer lines exist.
+        let many: Vec<Value> = (0..100)
+            .flat_map(|i| {
+                [
+                    line(i * 20_000, "Me", &format!("question {i}?")),
+                    line(
+                        i * 20_000 + 5_000,
+                        "Speaker 1",
+                        &format!("point number {i} of the talk"),
+                    ),
+                    line(i * 20_000 + 9_000, "Speaker 1", "Yes."),
+                ]
+            })
+            .collect();
+        let x = voice_excerpt(&many, "Speaker 1");
+        assert_eq!(x.matches("Speaker 1:").count(), 8);
+        assert_eq!(x.matches("\n\n").count(), 7, "{x}");
+        assert!(!x.contains("Yes."), "{x}");
+        assert!(
+            x.starts_with("00:00  Me: question 0?\n00:05  Speaker 1: point number 0"),
+            "{x}"
+        );
+        assert!(x.contains("point number 87"), "{x}");
+
+        let sp =
+            json!({"idx": 0, "name": null, "label": "Speaker 1", "seconds": 60.0, "words": "Yes."});
+        let f = speaker_form(&sp, &t, &[]);
+        assert_eq!(f["fields"][0]["id"], "who", "the name comes first");
+        assert_eq!(
+            (
+                f["fields"][1]["kind"].clone(),
+                f["fields"][1]["label"].clone()
+            ),
+            (json!("readonly"), json!("What Speaker 1 said"))
+        );
+        assert!(f["fields"][1]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Dolby release"));
+    }
+
+    #[test]
+    fn every_review_row_without_a_form_has_a_preview() {
+        let tasks = [
+            json!({"text": "Send the *QC* notes"}),
+            json!({"text": "Fix SSO"}),
+        ];
+        let speakers = [json!({"idx": 0, "name": null, "label": "Speaker 1"})];
+        let mx = review_row_preview("mx", &m(json!({})), &speakers, &[]);
+        assert_eq!(mx["title"], "No tasks for you");
+        let ma = review_row_preview("ma", &m(json!({})), &speakers, &tasks);
+        assert_eq!(
+            ma["markdown"],
+            "These 2 go on your list as open todos:\n\n- Send the \\*QC\\* notes\n- Fix SSO"
+        );
+        let md = review_row_preview("md", &m(json!({})), &speakers, &tasks[..1]);
+        assert!(md["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nothing is added; this suggestion go"));
+        let mf = review_row_preview("mf", &m(json!({})), &speakers, &tasks);
+        let text = mf["markdown"].as_str().unwrap();
+        for want in [
+            "Nobody is named",
+            "1 voice is not named",
+            "2 tasks are still waiting",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        let done = review_row_preview(
+            "mf",
+            &m(json!({"details_saved": true})),
+            &[json!({"idx": 0, "name": "Jazer"})],
+            &[],
+        );
+        assert!(done["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("Everything is reviewed"));
     }
 }
