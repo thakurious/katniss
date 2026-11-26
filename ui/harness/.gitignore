@@ -8,3 +8,4 @@ out-tokens/
 out-ds/
 out-prose/
 out-p17g/
+.Panel.qml.*

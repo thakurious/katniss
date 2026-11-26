@@ -41,6 +41,9 @@ DeskView {
   // ext-ui-4 `ext_view_state`: the loading bar; the status that replaces the view's own (null: none); the accessory.
   property bool loading: false
   property var stateStatus: null
+  // Round 2 (`ext_view_state.empty`): the empty text that replaces the declared one ({title, subtitle?, icon?}; null:
+  // the declaration's). `scope: null` clears `filter` (no scope tab selected until the user picks one).
+  property var stateEmpty: null
   property var accessory: null
   searchAccessory: accessoryItem
   accessoryShown: accessoryItem.shown
@@ -82,14 +85,12 @@ DeskView {
   crumb: view.decl.title || ""
   placeholder: view.decl.placeholder || "Search"
   tabHint: (view.decl.chips || []).length ? "Filter" : ""
-  // Phase 17.B: `empty.by_chip` gives each chip its own reason to be empty (else the view's).
-  readonly property var emptyNow: {
-    var e = view.decl.empty || {}
-    var byChip = e.by_chip || e.by_scope || {}
-    return byChip[view.filter] || e
-  }
-  emptyTitle: view.closed ? view.extName + " stopped" : (view.emptyNow.title || "Nothing here")
-  emptyDetail: view.closed ? "Its rows are gone until it runs again." : (view.emptyNow.subtitle || "")
+  // Phase 17.B: `empty.by_chip` gives each chip its own reason to be empty (else the view's); `ext_view_state.empty`
+  // replaces both while it is set.
+  readonly property var emptyNow: ExtModel.emptyText(view.decl, view.filter, view.stateEmpty)
+  emptyTitle: view.closed ? view.extName + " stopped" : view.emptyNow.title
+  emptyDetail: view.closed ? "Its rows are gone until it runs again." : view.emptyNow.subtitle
+  emptyGlyph: view.closed ? "" : view.emptyNow.icon
   statusText: view.closed ? view.extName + " is not running" : (view.stateStatus !== null && view.stateStatus !== undefined ? String(view.stateStatus) : (view.isDetail ? (view.detailStatus || extPane.answerStatus) : view.status))
   statusIcon: view.isDetail && !view.closed && view.statusText.length ? view.crumbIcon : ""
   footerKeys: {
@@ -149,6 +150,7 @@ DeskView {
     view.detailStatus = ""
     view.loading = false
     view.stateStatus = null
+    view.stateEmpty = null
     view.accessory = null
     view.gridDetail = false
     view.gridWantsRead = false
@@ -221,7 +223,8 @@ DeskView {
         "pane": extPane.snapshot(),
         "accessory": view.accessory,
         "loading": view.loading,
-        "stateStatus": view.stateStatus
+        "stateStatus": view.stateStatus,
+        "stateEmpty": view.stateEmpty
       })])
     view.reset()
     if (ext)
@@ -270,6 +273,7 @@ DeskView {
     view.accessory = f.accessory
     view.loading = f.loading
     view.stateStatus = f.stateStatus
+    view.stateEmpty = f.stateEmpty
     view.gridDetail = false
     view.gridWantsRead = false
     accessoryItem.close()
@@ -487,57 +491,79 @@ DeskView {
     view.client.extRun(view.ext, view.panel.selectedRow.itemId, id, view.session, null)
   }
 
-  // Keys the reading zone passes on: Ctrl+K and the actions' keys.
-  function readerFallback(event) {
-    var ctrl = event.modifiers & Qt.ControlModifier
-    if (ctrl && event.key === Qt.Key_K) {
-      view.panel.openActions()
-      return true
-    }
-    var name = ExtModel.keyName(event.key, ctrl, event.modifiers & Qt.ShiftModifier)
-    if (name === "ctrl+z")
-      return view.panel.toast.triggerKey("ctrl+z")
-    if (name === "" || name === "enter" || name === "shift+enter")
+  // ---- What the global keys mean here (KeyRouter; design system → Keyboard). The keys an action claims run it. ----
+  focusZone: extPane.reading ? "reading" : (extPane.form.activeFocus ? "form" : "query")
+  popoverOpen: accessoryItem.open
+  copiesWithoutRow: view.isDetail
+  scopeIds: (view.decl.chips || []).map(function (c) {
+    return c.id
+  })
+  scopeNow: view.filter
+  scopeHome: view.decl.default_chip || ""
+  function popoverKey(event) {
+    return accessoryItem.key(event)
+  }
+  // A detail view has no list: ↑↓ scroll it from the field, or, while the query has hits in a transcript, move
+  // between them (as in the reading zone); PgUp / PgDn scroll a page.
+  function layoutKey(name, event) {
+    if (!view.isDetail)
       return false
+    if (name === "up" || name === "down") {
+      if (view.query.text.length && extPane.showHit(extPane.hitAt + (name === "up" ? -1 : 1)))
+        return "hit"
+      return extPane.scrollBy((name === "up" ? -3 : 3) * Type.body.lineHeight) && "scroll"
+    }
+    if (name === "pageup" || name === "pagedown")
+      return extPane.page(name === "pageup" ? -1 : 1) && "scroll"
+    return false
+  }
+  // → on an empty query or Ctrl+→ anywhere: the reading zone; in a grid, Ctrl+→ opens the tile's detail beside it.
+  function focusDetail(ctrl) {
+    if (view.isGrid)
+      return ctrl && view.openGridDetail()
+    return extPane.read()
+  }
+  // Ctrl+n opens source n of the detail on screen before any action claims the key.
+  function numbered(n) {
+    return extPane.openSource(n) || view.runKey("ctrl+" + n)
+  }
+  function editRow() {
+    return view.runKey("ctrl+e")
+  }
+  function copyLink() {
+    return view.runKey("ctrl+shift+c")
+  }
+  function lookKey() {
+    return view.runKey("ctrl+y")
+  }
+  function viewKey(name) {
     return view.runKey(name)
   }
-
-  function key(event) {
-    var ctrl = event.modifiers & Qt.ControlModifier
-    var shift = event.modifiers & Qt.ShiftModifier
-    // An open accessory popover takes the keys first (Esc closes it before anything else).
-    if (accessoryItem.key(event))
-      return true
-    // A grid: ←/→ move a tile on an empty field (↑/↓ move a row through `rowStep`); Ctrl+→ opens the tile's detail.
-    if (view.isGrid && !shift && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
-      if (ctrl && event.key === Qt.Key_Right)
-        return view.openGridDetail()
-      if (!ctrl && view.query.text.length === 0 && !view.query.composing()) {
-        view.panel.moveSelection(event.key === Qt.Key_Left ? -1 : 1)
-        return true
+  // Ctrl+C: the selection's `ctrl+c` action; else a detail view's answer, or the row's title ("Copied").
+  function copyKey() {
+    if (view.runKey("ctrl+c"))
+      return
+    if (view.isDetail) {
+      if (extPane.readable) {
+        extPane.copy()
+        view.panel.toast.show("Copied")
       }
+      return
+    }
+    var r = view.panel.selectedRow
+    if (view.panel.selectedType === "extrow" && r && r.title) {
+      extPane.copyPlain(String(r.title))
+      view.panel.toast.show("Copied")
+    }
+  }
+  // Esc's scope step: back to the view's default scope (its `default_chip`; none selected counts as away from it).
+  function leaveScope() {
+    var chips = view.decl.chips || []
+    var home = view.decl.default_chip || ""
+    if (!chips.length || view.filter === home)
       return false
-    }
-    // The reading zone: → on an empty field, or Ctrl+→ anywhere.
-    if (event.key === Qt.Key_Right && !shift && (ctrl || view.query.text.length === 0) && extPane.read())
-      return true
-    // A detail view scrolls from the field: there is no list to walk.
-    if (view.isDetail && !ctrl) {
-      if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
-        return extPane.scrollBy((event.key === Qt.Key_Up ? -3 : 3) * Type.body.lineHeight)
-      if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
-        return extPane.page(event.key === Qt.Key_PageUp ? -1 : 1)
-    }
-    // Ctrl+n opens source n of the detail on screen before any action claims the key.
-    if (ctrl && !shift && event.key >= Qt.Key_1 && event.key <= Qt.Key_9 && extPane.openSource(event.key - Qt.Key_0))
-      return true
-    var name = ExtModel.keyName(event.key, ctrl, shift)
-    // Ctrl+Z runs the toast's button (Undo) while it is up.
-    if (name === "ctrl+z")
-      return view.panel.toast.triggerKey("ctrl+z")
-    if (name === "" || name === "enter" || name === "ctrl+enter" || name === "shift+enter" || name === "ctrl+delete")
-      return event.key === Qt.Key_Tab && !ctrl && extPane.focusForm()
-    return view.runKey(name)
+    view.pickChip(home)
+    return true
   }
 
   function cycleTabs(step) {
@@ -656,6 +682,14 @@ DeskView {
         target.stateStatus = msg.status === undefined ? null : msg.status
       if (msg.hasOwnProperty("search_accessory"))
         target.accessory = msg.search_accessory || null
+      if (msg.hasOwnProperty("empty"))
+        target.stateEmpty = msg.empty || null
+      // A scope id selects that tab; null selects none (the strip stays, with no tab on, until the user picks one).
+      if (msg.hasOwnProperty("scope")) {
+        target.filter = msg.scope === null || msg.scope === undefined ? "" : String(msg.scope)
+        if (target === view)
+          view.sync()
+      }
     }
     function onExtViewClosed(n) {
       var f = view.frameFor(n)
@@ -701,7 +735,8 @@ DeskView {
     detail: view.isDetail
     // Only while this view is on screen (the search view's pane asks for the same row otherwise).
     row: view.active && !view.isDetail && !view.listOnly && (!view.isGrid || view.gridDetail) && view.panel.selectedType === "extrow" ? view.panel.selectedRow : null
-    keyFallback: view.readerFallback
+    keyFallback: view.panel.router.readingKey
+    formKeyFallback: view.panel.router.zoneKey
     onEscaped: {
       // A grid's detail closes with its reading zone: the grid takes the whole body again.
       if (view.isGrid)

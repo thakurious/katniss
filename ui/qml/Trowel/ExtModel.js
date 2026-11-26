@@ -820,6 +820,25 @@ function detailActions(actions, sources) {
   return out
 }
 
+// The empty state a view shows: `ext_view_state.empty` while one is set ({title, subtitle?, icon?}), else the
+// declaration's (`empty.by_chip[filter]`, else `empty`); `title` falls back to "Nothing here".
+function emptyText(decl, filter, stateEmpty) {
+  if (stateEmpty && stateEmpty.title)
+    return {
+      title: String(stateEmpty.title),
+      subtitle: stateEmpty.subtitle ? String(stateEmpty.subtitle) : "",
+      icon: stateEmpty.icon ? String(stateEmpty.icon) : ""
+    }
+  var e = (decl && decl.empty) || {}
+  var byChip = e.by_chip || e.by_scope || {}
+  var pick = byChip[filter] || e
+  return {
+    title: pick.title ? String(pick.title) : "Nothing here",
+    subtitle: pick.subtitle ? String(pick.subtitle) : "",
+    icon: pick.icon ? String(pick.icon) : ""
+  }
+}
+
 // What a saved view in the push trail keeps: enough to draw it again without asking the extension.
 function viewFrame(v) {
   return {
@@ -827,6 +846,7 @@ function viewFrame(v) {
     accessory: v.accessory || null,
     loading: !!v.loading,
     stateStatus: v.stateStatus === undefined ? null : v.stateStatus,
+    stateEmpty: v.stateEmpty || null,
     session: v.session,
     decl: v.decl,
     held: v.held,

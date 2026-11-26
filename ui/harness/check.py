@@ -120,8 +120,8 @@ steps = [
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-clip-back"},
     # Ctrl+Shift+N creates a snippet even when the list is empty (Phase 17.B, D8: Ctrl+N alone always moves down).
     {"do": "command", "id": "snippets", "wait": 700}, {"do": "type", "text": "zzzz", "wait": 400}, {"do": "log", "what": "nav-none"},
-    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 67108864, "key": 78}], "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
-    {"do": "call", "target": "snippets", "fn": "key", "args": [{"modifiers": 100663296, "key": 78}], "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
+    {"do": "key", "key": 78, "mods": 67108864, "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
+    {"do": "key", "key": 78, "mods": 100663296, "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
 ]
 out = subprocess.run([str(here / "run.sh"), json.dumps(steps)], capture_output=True, text=True).stdout

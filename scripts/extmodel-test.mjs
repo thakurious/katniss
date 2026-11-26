@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions, viewFrame, shortDay, accessoryOf, accessoryTrigger, accessoryAction, accessoryItems, withAccessoryValue, tiles };", M);
+vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions, viewFrame, shortDay, accessoryOf, accessoryTrigger, accessoryAction, accessoryItems, withAccessoryValue, tiles, emptyText };", M);
 const X = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 let n = 0;
@@ -370,6 +370,17 @@ test("ext-ui-4: Ctrl+↑/↓ are view keys; a pushed frame keeps the accessory, 
   const f = plain(X.viewFrame({ ext: "demo", accessory: { kind: "status", text: "x" }, loading: true, stateStatus: "Busy" }));
   assert.deepEqual([f.accessory.text, f.loading, f.stateStatus], ["x", true, "Busy"]);
   assert.equal(plain(X.viewFrame({ ext: "demo" })).stateStatus, null);
+});
+
+test("round 2: ext_view_state.empty replaces the declared empty text until null; frames keep it", () => {
+  const decl = { empty: { title: "Nothing logged", subtitle: "Work you log shows here", by_chip: { all: { title: "Nothing ever" } } } };
+  assert.deepEqual(plain(X.emptyText(decl, "today", null)), { title: "Nothing logged", subtitle: "Work you log shows here", icon: "" });
+  assert.deepEqual(plain(X.emptyText(decl, "all", null)), { title: "Nothing ever", subtitle: "", icon: "" });
+  assert.deepEqual(plain(X.emptyText(decl, "", { title: "Nothing logged on Tue 24 Nov", icon: "calendar" })),
+    { title: "Nothing logged on Tue 24 Nov", subtitle: "", icon: "calendar" });
+  assert.equal(X.emptyText({}, "", null).title, "Nothing here");
+  assert.equal(plain(X.viewFrame({ ext: "demo", stateEmpty: { title: "x" } })).stateEmpty.title, "x");
+  assert.equal(plain(X.viewFrame({ ext: "demo" })).stateEmpty, null);
 });
 
 test("ext-ui-4: grid tiles are rows without section headers", () => {

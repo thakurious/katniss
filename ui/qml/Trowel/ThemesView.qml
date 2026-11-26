@@ -39,17 +39,8 @@ DeskView {
     view.panel.closeWithToast("Theme: " + view.panel.selectedRow.title)
   }
 
-  // ←/→ move one cell while the query is empty (the caret has nowhere to go then).
-  function key(event) {
-    if (view.query.composing())
-      return false
-    var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier)
-    if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !mods && !view.query.text.length) {
-      view.panel.moveSelection(event.key === Qt.Key_Left ? -1 : 1)
-      return true
-    }
-    return false
-  }
+  // ←/→ move one cell while the query is empty: KeyRouter does that for every view whose rows step more than one.
+
 
   // A theme's folder: the user's own first (~/.config/omarchy/themes), then Omarchy's; "Tokyo Night" → tokyo-night.
   function readLooks() {

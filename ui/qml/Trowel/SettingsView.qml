@@ -7,6 +7,8 @@ import "SettingsModel.js" as SettingsModel
 // back. Tab never moves into the card. An action that cannot be undone asks with the panel's ConfirmSheet.
 ViewBase {
   id: view
+  // The setting's editor has the keys (its own map: ↑↓, ←/→, ↵ / Space, Esc).
+  focusZone: detail.focused ? "form" : "query"
   viewId: "settings"
   crumb: "Settings"
   placeholder: "Search settings"
@@ -118,17 +120,14 @@ ViewBase {
 
   // Keys the query field passes on: → on an empty query hands the keys to the editor (design system: Keyboard, Settings).
   // Tab does not (there are no scopes here, and Tab never moves into the card).
-  function key(event) {
-    if (view.query.composing())
-      return false
-    var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier)
-    if (event.key === Qt.Key_Right && !mods && !view.query.text.length) {
-      if (view.selected)
-        detail.enter()
-      return true
-    }
-    return false
+  // → on an empty query or Ctrl+→ (design system → Keyboard: Tab no longer moves into the pane): the setting's editor
+  // takes the keys.
+  function focusDetail(ctrl) {
+    if (view.selected)
+      detail.enter()
+    return true
   }
+
 
   // The hotkey as the row shows it: "SUPER + D" → "Super D".
   function prettyChord(chord) {

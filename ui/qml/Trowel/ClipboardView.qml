@@ -24,6 +24,9 @@ ViewBase {
   // The Images chip shows the history as a 3-column thumbnail grid (Raycast does this).
   readonly property bool gridMode: view.active && chips.current === "image"
   readonly property alias chips: chips
+  scopeIds: chips.ids
+  scopeNow: chips.current
+  scopeHome: "all"
   property var content: ({})
   readonly property bool paused: view.client.clipPausedAt(view.panel.now)
   statusText: {
@@ -60,6 +63,13 @@ ViewBase {
 
   function cycleTabs(step) {
     chips.cycle(step)
+    return true
+  }
+  // Esc's scope step: back to the All chip.
+  function leaveScope() {
+    if (chips.current === "all")
+      return false
+    chips.pick("all")
     return true
   }
 

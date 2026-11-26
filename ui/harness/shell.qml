@@ -9,6 +9,8 @@ ShellRoot {
   property int step: 0
   property bool walked: false
   property var steps: []
+  // A "press" step's name: its state is logged (":post") on the next tick.
+  property string pending: ""
   readonly property string out: Quickshell.env("HARNESS_OUT")
 
   Panel {
@@ -69,6 +71,10 @@ ShellRoot {
     id: timer
     interval: 400
     onTriggered: {
+      if (shell.pending.length) {
+        console.log("HARNESS " + shell.pending + ":post " + panel.harnessKeys())
+        shell.pending = ""
+      }
       if (shell.step >= shell.steps.length) {
         // HARNESS_CLICKS: the pointer test below runs (and ends the app) instead of quitting.
         if (Quickshell.env("HARNESS_CLICKS"))
@@ -144,6 +150,16 @@ ShellRoot {
           tc.mouseDoubleClickSequence(t.item, t.x, t.y)
       } else if (s.do === "logui")
         console.log("HARNESS " + s.what + " " + panel.harnessUiState())
+      else if (s.do === "press") {
+        // A real key event (QtTest) into the panel's window, wherever focus is (Phase 17.Q round 2: the keymap check);
+        // the state before is logged now (":pre"), after on the next tick (":post").
+        if (s.what)
+          console.log("HARNESS " + s.what + ":pre " + panel.harnessKeys())
+        panel.harnessKeyReset()
+        tc.keyClick(s.key, s.mods || 0)
+        shell.pending = s.what || ""
+      } else if (s.do === "logkeys")
+        console.log("HARNESS " + s.what + " " + panel.harnessKeys())
       else if (s.do === "shot")
         panel.harnessShot(shell.out + "/" + s.name + ".png")
       timer.interval = wait

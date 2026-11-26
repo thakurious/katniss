@@ -1,0 +1,1 @@
+../../app/QuickLook.qml

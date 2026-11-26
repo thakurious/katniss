@@ -13,6 +13,8 @@ DeskView {
   footerKeys: [["↵", "Save"], ["tab", "Next field"], ["esc", "Cancel"]]
   showEmpty: false
   readonly property alias editor: form
+  // A form layout: the form has the keys (the query field is hidden).
+  focusZone: "form"
 
   function setup(params) {
     form.load(params && params.snippet ? params.snippet : null)
@@ -49,6 +51,7 @@ DeskView {
   SnippetEditor {
     id: form
     anchors.fill: parent
+    globalKey: view.panel.router.zoneKey
     onSave: function (snippet) {
       form.error = ""
       view.client.snippetSave(snippet)

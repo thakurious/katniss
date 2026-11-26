@@ -33,6 +33,8 @@ Item {
   }
 
   // `line`: a one-line field, where a plain ↵ saves too.
+  // The keys a field doesn't take that mean the same everywhere (Ctrl W, Ctrl K): KeyRouter.zoneKey.
+  property var globalKey: null
   function keys(event, line) {
     var ctrl = event.modifiers & Qt.ControlModifier
     var enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
@@ -41,6 +43,8 @@ Item {
       event.accepted = true
     } else if (event.key === Qt.Key_Escape) {
       root.cancel()
+      event.accepted = true
+    } else if (root.globalKey && root.globalKey(event)) {
       event.accepted = true
     }
   }

@@ -112,6 +112,30 @@ hooks = """
     while (it) { var c = it.childAt(it === w ? pt.x : it.mapFromItem(w, pt.x, pt.y).x, it === w ? pt.y : it.mapFromItem(w, pt.x, pt.y).y); if (!c) break; chain.push(String(c).slice(0, 40)); it = c }
     console.log("HARNESS hit-" + what + " " + JSON.stringify({pt: [pt.x, pt.y], chain: chain}))
   }
+  // Phase 17.Q round 2 (ui/harness/keymap): the focus model and what the last key meant, for the keymap check.
+  function harnessKeyReset() { keys.last = ""; keys.lastZone = "" }
+  function harnessKeys() {
+    var v = root.current, acts = root.opened && !confirmSheet.open ? (v.actionsFor() || []) : [], ext = root.view === "ext"
+    var p = ext ? v.pane : null
+    return JSON.stringify({view: root.view, crumb: v.crumb, zone: keys.zone, last: keys.last, lastZone: keys.lastZone, opened: root.opened,
+      selection: root.selection, ids: root.selectableIds(v.calcShown), query: query.text, rowStep: v.rowStep, pageRows: v.pageRows,
+      layout: ext ? v.layout : "", depth: viewStack.depth + v.innerDepth, scope: v.scopeNow, scopes: v.scopeIds, homeScope: v.scopeHome,
+      actionsOpen: actions.visible, actionKeys: acts.map(function (a) { return keys.labelName(a.keys) }), actionCount: acts.length,
+      sheet: confirmSheet.open, toast: toast.visible ? toast.text : "", lastOpened: root.lastOpened, popover: !!v.popoverOpen,
+      scrollY: p ? Math.round(p.scrollY) : 0, hitAt: p ? p.hitAt : -1, hitCount: p ? p.hitCount : 0, reading: p ? p.reading : false,
+      selected: p ? p.selectedText() : "", gridDetail: ext ? v.gridDetail : false, settingsFocus: root.views.settings.detail.activeFocus,
+      snippetArgs: root.views.snippets.pane.editing, copied: p ? p.lastCopied : "", emptyTitle: v.emptyTitle, showEmpty: !!v.showEmpty,
+      tags: harnessTags()})
+  }
+  // The tags each drawn list row shows ("Failed:46" = text:width, width 0 = dropped).
+  function harnessTags() {
+    var lv = root.current.listView, out = []
+    if (!lv || !lv.contentItem)
+      return out
+    var walk = function (it) { if (!it) return; if (it.shownTags !== undefined && it.visible && it.shownTags.length) out.push(it.title + "|" + it.shownTags.join(",")); for (var i = 0; i < it.children.length; i++) walk(it.children[i]) }
+    walk(lv.contentItem)
+    return out
+  }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
     var st = root.views.settings, pr = root.views.procs, mn = root.views.menu
@@ -130,4 +154,7 @@ hooks = """
   }
 """
 i = src.rstrip().rfind("}")
-(here / "Panel.qml").write_text(src[:i] + hooks + "}\n")
+# Written whole and renamed into place: harness runs started side by side (ui/harness/keymap) never read half a file.
+tmp = here / (".Panel.qml.%d" % __import__("os").getpid())
+tmp.write_text(src[:i] + hooks + "}\n")
+tmp.replace(here / "Panel.qml")

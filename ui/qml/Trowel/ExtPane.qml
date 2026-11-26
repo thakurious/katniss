@@ -37,6 +37,8 @@ FocusScope {
   readonly property string streamError: root.kind === "text" ? root.stream.error : ""
   // Keys the reading zone doesn't take (Ctrl+K, an action's Ctrl+digit): the view's handler, returning true if used.
   property var keyFallback: null
+  // A form field's leftover keys that mean the same everywhere (Ctrl W, Ctrl K): KeyRouter.zoneKey.
+  property var formKeyFallback: null
   signal escaped
   // A character typed in the reading zone: it goes to the query.
   signal typed(string text)
@@ -379,6 +381,10 @@ FocusScope {
         }]))
     return parts.join("\n\n")
   }
+  // The selection across blocks as plain text ("" when nothing is selected).
+  function selectedText() {
+    return selection.text()
+  }
   // What Ctrl+C copies: the selection (across blocks, in block order), else everything.
   function copyText() {
     if (!root.allSelected) {
@@ -389,6 +395,15 @@ FocusScope {
     return root.plainText()
   }
   property string lastCopied: ""
+  // Copies a plain string (a row's title from Ctrl+C in the list).
+  function copyPlain(t) {
+    clipboard.text = t
+    clipboard.selectAll()
+    clipboard.copy()
+    clipboard.deselect()
+    root.lastCopied = t
+    return true
+  }
   function copy() {
     var t = root.copyText()
     clipboard.text = t
@@ -404,8 +419,14 @@ FocusScope {
     var ctrl = event.modifiers & Qt.ControlModifier
     var shift = event.modifiers & Qt.ShiftModifier
     var k = event.key
-    if (k === Qt.Key_Escape || (k === Qt.Key_Left && !ctrl)) {
+    if (k === Qt.Key_Escape || (k === Qt.Key_Left && !ctrl && !shift)) {
       root.leaveReading()
+      return true
+    }
+    // Shift+arrows select across blocks (design system → Content rendering): ↑↓ a line, ←→ a character.
+    if (shift && !ctrl && (k === Qt.Key_Up || k === Qt.Key_Down || k === Qt.Key_Left || k === Qt.Key_Right)) {
+      root.allSelected = false
+      selection.extendBy(k === Qt.Key_Up || k === Qt.Key_Left ? -1 : 1, k === Qt.Key_Up || k === Qt.Key_Down ? "line" : "char")
       return true
     }
     // A transcript with query hits: ↑↓ move between them (no wrap); otherwise they scroll 3 lines.
@@ -874,6 +895,7 @@ FocusScope {
       root.client.extRun(root.extId, root.itemId, actionId, root.session, values)
     }
     onEscaped: root.escaped()
+    globalKey: root.formKeyFallback
   }
 
   // An image preview, fitted, with `radiusMd` corners.

@@ -104,13 +104,12 @@ DeskView {
     }
   }
 
-  function key(event) {
-    if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_Delete && view.panel.selectedType === "timer") {
+  // Ctrl+Delete: cancel the timer.
+  function deleteRow() {
+    if (view.panel.selectedType === "timer")
       view.runAction("cancel")
-      return true
-    }
-    return false
   }
+
 
   Connections {
     target: view.client

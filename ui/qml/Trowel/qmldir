@@ -63,6 +63,7 @@ ViewStack 1.0 ViewStack.qml
 SelectList 1.0 SelectList.qml
 SnippetOps 1.0 SnippetOps.qml
 ViewBase 1.0 ViewBase.qml
+KeyRouter 1.0 KeyRouter.qml
 DeskView 1.0 DeskView.qml
 SearchView 1.0 SearchView.qml
 ClipboardView 1.0 ClipboardView.qml
