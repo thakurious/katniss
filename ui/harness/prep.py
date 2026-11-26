@@ -77,11 +77,12 @@ hooks = """
       sources: p.sources.length, suggestions: p.kind === "text" ? p.stream.suggestions.length : 0, stops: kinds,
       blocks: p.proseBlocks.map(function (b) { return b.type }), paneWidth: p.width, cardWidth: p.cardWidth, contentWidth: p.contentWidth, padX: p.padX, padY: p.padY,
       listShown: v.hasList, fieldShown: v.fieldShown, reading: p.reading, stop: p.stop ? p.stop.kind + ":" + (p.stop.href || (p.stop.n >= 0 ? p.stop.n : p.stop.index)) : "",
-      allSelected: p.allSelected, copied: p.lastCopied, hits: hits,
+      allSelected: p.allSelected, copied: p.lastCopied, hits: hits, hitAt: p.hitAt, hitCount: p.hitCount, scrollY: Math.round(p.scrollY),
       toast: toast.visible ? toast.text : "", toastStyle: toast.style, toastId: toast.toastId, toastInPlace: toast.inPlace,
       sheet: confirmSheet.open, sheetTitle: confirmSheet.spec.title || "", actions: actions.visible ? actions.shown.map(function (a) { return a.id + ":" + a.keys }) : [],
       form: p.kind === "form" ? p.form.describe() : null, formDirty: p.form.dirty, formGuarded: p.form.guarded, formPage: p.form.page})
   }
+  function harnessPane() { return root.views.ext.pane }
   function harnessShot(path) { card.grabToImage(function (r) { r.saveToFile(path) }) }
   function harnessState() {
     var st = root.views.settings, pr = root.views.procs, mn = root.views.menu

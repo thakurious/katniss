@@ -120,6 +120,15 @@ ShellRoot {
         console.log("HARNESS " + s.what + " " + panel.harnessDetail())
       else if (s.do === "key")
         panel.harnessKey(s.key, s.mods || 0, s.text || "")
+      else if (s.do === "drag") {
+        // A real mouse drag over the extension pane (pane coordinates), in steps; `mods` on the press (Shift).
+        var it = panel.harnessPane(), f = s.from, t = s.to
+        tc.mousePress(it, f[0], f[1], Qt.LeftButton, s.mods || 0)
+        for (var k = 1; k <= 4; k++)
+          tc.mouseMove(it, f[0] + (t[0] - f[0]) * k / 4, f[1] + (t[1] - f[1]) * k / 4)
+        tc.mouseRelease(it, t[0], t[1], Qt.LeftButton, s.mods || 0)
+      } else if (s.do === "click")
+        tc.mouseClick(panel.harnessPane(), s.at[0], s.at[1], Qt.LeftButton, s.mods || 0)
       else if (s.do === "readkey")
         panel.harnessReaderKey(s.key, s.mods || 0, s.text || "")
       else if (s.do === "logui")
