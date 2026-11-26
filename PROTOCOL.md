@@ -361,3 +361,14 @@ may carry `push: {view_id, params}` (kept only with a `view_id`; `params` defaul
 callout, sources, transcript, diff, mail with `collapsed`, turn, properties; inline HTML cut to the 17.D tag set; ≤ 6
 deep; ≤ 256 KiB JSON else `bad_request`); troweld adds `blocks` from `markdown` only when there are none. `island_post`
 `icon` is passed through untouched (a Lucide name).
+
+### Blocks of `ext-ui-4` (Phase 17.Q)
+
+Extension blocks gain `timeline` (`items[{time, title (inline Markdown → H) | html (H), meta?, icon?, tone?}]`, ≤ 500,
+the rest counted in `more`), `metrics` (`items[{label, value, tone?, hint?, sparkline?: [number]}]`, ≤ 16 tiles, ≤ 120
+finite samples each) and `image` (`{path, alt, max_height?}`: kept only when `path` (or `file`, or a `file://` URL with
+no percent-escapes) is an absolute path without `..` to a png/jpg/jpeg/gif/webp/bmp that troweld can `stat` as a file,
+else `path: ""` (the panel's error state); `max_height` clamped to 48–1200). Tones are `accent`, `success`, `warning`,
+`danger`, `info`, `neutral` (v4 `ok`/`warn`/`blue`/`muted` mapped; anything else dropped); an icon is kept when it looks
+like a Lucide name. Cleaning is idempotent. Shapes: `EXTENSIONS.md` §Protocol v5, "Blocks of ext-ui-4". An extension sends
+them only when `hello` lists `ext-ui-4`.
