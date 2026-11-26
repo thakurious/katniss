@@ -14,6 +14,21 @@ job is to execute it. Read this file at the start of **every** session.
    `~/Projects/trowel/PROTOCOL.md`. **Never change Trowel from this repo.** Trowel work happens in
    its own repo under its own `CLAUDE.md` rules, and Trowel must stay free of Almanac-specific code.
 
+## Almanac inside Trowel (any change to `trowel_ext*`, Island posts, previews, forms)
+
+- **The Trowel design system is the spec for every Almanac screen**: `~/Projects/trowel/design/README.md` (rules), then
+  `~/Projects/trowel/design/system/06-views-almanac.md` (Almanac's views: rows, details, forms, empty texts, keys),
+  `04-content-rendering.md` (blocks), `07-extension-protocol-v5.md` and `~/Projects/trowel/EXTENSIONS.md` (wire shapes,
+  incl. `ext-ui-4`). Read them before building a view; follow them, don't invent UI.
+- Rows: one line, at most two accessories, a status glyph instead of a status word, keys/IDs in `keywords` not the title,
+  dates in words ("Today", "Tue 24 Nov"; ISO only in an accessory's `date` field for Trowel to format). The detail says
+  each thing once (no subtitle or tags repeated in the body). Text goes as Markdown/blocks, never pre-formatted for Qt.
+- Keys: only the contract's list (`TROWEL_KEYS` in `trowel_ext.rs`); new shapes are sent only when Trowel's `hello`
+  lists the capability (`ext-ui-3`, `ext-ui-4`), with the older path unchanged.
+- Checked by `crates/almanac/tests/trowel_ext.rs` (`rows_follow_the_design_system` over every e2e) and the key test;
+  look at the result with the offscreen Trowel harness (`~/Projects/trowel/ui/harness/run.sh` + `almanac trowel-ext`)
+  before calling a screen done. If the design must change, that is a Trowel change: ask, and change it there.
+
 ## Sources of truth (in order)
 
 1. `docs/DECISIONS.md` (approved decisions) over `docs/PLAN.md` (the plan) over anything else.

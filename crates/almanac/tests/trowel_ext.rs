@@ -155,6 +155,51 @@ fn seed(root: &Root) {
     .unwrap();
 }
 
+/// The design system's row rules (`~/Projects/trowel/design/system/01-anatomy.md`, ListItem; `06-views-almanac.md`) over
+/// every row Almanac sent in a test: one line, at most two accessories, and the fields Almanac formats (subtitle,
+/// accessories) never carry a raw ISO date (`2026-11-25`) — dates are words ("Today", "Tue 24 Nov"). Titles are
+/// the person's own text (a note or commit title may contain a date), so they are not checked.
+fn rows_follow_the_design_system(m: &MockTrowel) {
+    fn has_iso_date(s: &str) -> bool {
+        let b = s.as_bytes();
+        b.windows(10).enumerate().any(|(i, w)| {
+            let digits = |r: std::ops::Range<usize>| r.into_iter().all(|k| w[k].is_ascii_digit());
+            digits(0..4)
+                && w[4] == b'-'
+                && digits(5..7)
+                && w[7] == b'-'
+                && digits(8..10)
+                && (i == 0 || !b[i - 1].is_ascii_digit())
+                && b.get(i + 10).is_none_or(|c| !c.is_ascii_digit())
+        })
+    }
+    let mut seen = 0;
+    for msg in m.received().iter().filter(|v| v["op"] == "ext_view_rows") {
+        for row in msg["rows"].as_array().into_iter().flatten() {
+            seen += 1;
+            let acc = row["accessories"].as_array().cloned().unwrap_or_default();
+            assert!(acc.len() <= 2, "a row has at most two accessories: {row}");
+            let mut formatted: Vec<String> =
+                vec![row["subtitle"].as_str().unwrap_or("").to_string()];
+            formatted.push(row["accessory"].as_str().unwrap_or("").to_string());
+            for a in &acc {
+                for k in ["tag", "text"] {
+                    if let Some(s) = a[k].as_str() {
+                        formatted.push(s.to_string());
+                    }
+                }
+            }
+            for f in formatted {
+                assert!(
+                    !has_iso_date(&f),
+                    "dates on a row are words, not ISO: {f:?} in {row}"
+                );
+            }
+        }
+    }
+    assert!(seen > 0 || m.received().iter().all(|v| v["op"] != "ext_view_rows"));
+}
+
 fn rows_for(m: &MockTrowel, op: &str, key: &str, val: u64) -> Option<Value> {
     m.received()
         .into_iter()
@@ -1085,6 +1130,7 @@ fn almanac_in_trowel_registers_answers_asks_and_leaves_with_trowel() {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+    rows_follow_the_design_system(&trowel);
 }
 
 const FAKE_OPENCODE: &str = r#"#!/bin/bash
@@ -1292,6 +1338,7 @@ fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
         !overlay.contains("nova-pro") && overlay.contains("bedrock"),
         "{overlay}"
     );
+    rows_follow_the_design_system(&trowel);
 }
 
 #[test]
@@ -1459,6 +1506,7 @@ fn integrations_cards_a_jira_todo_and_a_mail_preview_that_waits_for_enter() {
         0,
         "reading Jira never wrote to it"
     );
+    rows_follow_the_design_system(&trowel);
 }
 
 /// One `almanac mcp` process speaking JSON-RPC over pipes.
@@ -1756,6 +1804,7 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
             json!({"to": "a@b.com", "subject": "x", "body": "y"})
         )
         .is_err());
+    rows_follow_the_design_system(&trowel);
 }
 
 #[test]
@@ -2133,6 +2182,7 @@ fn jira_tasks_are_sectioned_by_sprint_edits_wait_for_enter_and_go_to_jira_only_t
         issues.lock().unwrap()[0]["fields"]["customfield_10016"],
         8.0
     );
+    rows_follow_the_design_system(&trowel);
 }
 
 /// The first request `op` for `view_session` that `pred` accepts, waiting for it.
@@ -2521,6 +2571,7 @@ fn with_protocol_v5_answers_meetings_and_memory_are_reading_views() {
             "an ext-ui-4 shape went to an ext-ui-3 Trowel: {s}"
         );
     }
+    rows_follow_the_design_system(&trowel);
 }
 
 /// A Trowel that lists `ext-ui-4` (the Phase 17 completion contract): the Work log has a "Pick a day…" date
@@ -2889,4 +2940,5 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
         }
     }
     assert!(on.values().all(|n| *n == 0), "{on:?}");
+    rows_follow_the_design_system(&trowel);
 }
