@@ -24,26 +24,15 @@ const DEFAULT_DEADLINE_MS: u64 = 150;
 const MAX_DEADLINE_MS: u64 = 1000;
 /// A global source answers queries of at least this many characters.
 const GLOBAL_MIN_CHARS: usize = 3;
-/// Keys an action may name; anything else is dropped from the row. Phase 17.B (design system → Keyboard, view key
-/// pool): ctrl+t/l/r/s/g and ctrl+shift+n/c/p join; ctrl+n and space stay accepted for v4 extensions only (D8: Ctrl+N
-/// always moves down and Space always types, so the panel no longer runs them).
+/// Keys an action may name (`ext-ui-4`, design system → Keyboard): the primary / secondary / tertiary, the global
+/// numbered keys, the View keys pool, and the global keys whose meaning an action may carry (Ctrl+E edit, Ctrl+C copy,
+/// Ctrl+Shift+C copy a link, Ctrl+Delete remove, Ctrl+Z undo). A view-level action with any other key fails
+/// `ext_register` / `ext_update` with `bad_key`; a row's action keeps the action and loses the key (logged once per view
+/// and key). v4's `ctrl+n` and `space` are no longer in it (D8: Ctrl+N moves down, Space types).
 const KEYS: &[&str] = &[
     "enter",
     "ctrl+enter",
     "shift+enter",
-    "ctrl+delete",
-    "ctrl+e",
-    "ctrl+n",
-    "ctrl+d",
-    "space",
-    "ctrl+t",
-    "ctrl+l",
-    "ctrl+r",
-    "ctrl+s",
-    "ctrl+g",
-    "ctrl+shift+n",
-    "ctrl+shift+c",
-    "ctrl+shift+p",
     "ctrl+1",
     "ctrl+2",
     "ctrl+3",
@@ -53,6 +42,21 @@ const KEYS: &[&str] = &[
     "ctrl+7",
     "ctrl+8",
     "ctrl+9",
+    "ctrl+shift+n",
+    "ctrl+d",
+    "ctrl+t",
+    "ctrl+l",
+    "ctrl+r",
+    "ctrl+s",
+    "ctrl+shift+p",
+    "ctrl+g",
+    "ctrl+up",
+    "ctrl+down",
+    "ctrl+e",
+    "ctrl+c",
+    "ctrl+shift+c",
+    "ctrl+delete",
+    "ctrl+z",
 ];
 /// Toast styles the action bar draws.
 const TOAST_STYLES: &[&str] = &["progress", "success", "failure", "neutral"];
@@ -62,8 +66,10 @@ const TONES: &[&str] = &["ok", "warn", "muted", "accent", "blue"];
 const MAX_ACCESSORIES: usize = 4;
 const MAX_PROPERTIES: usize = 12;
 const PREVIEW_TYPES: &[&str] = &["markdown", "text", "form", "image"];
-/// Protocol v5 view layouts; v4's `list-preview` (and no layout) is `list-detail`.
-const LAYOUTS: &[&str] = &["list-detail", "detail", "list"];
+/// Protocol v5 view layouts; v4's `list-preview` (and no layout) is `list-detail`. `grid` is `ext-ui-4`.
+const LAYOUTS: &[&str] = &["list-detail", "detail", "list", "grid"];
+/// Search accessory (`ext-ui-4`): a dropdown's options, at most.
+const MAX_ACCESSORY_OPTIONS: usize = 64;
 /// Extension-sent blocks are kept up to this much JSON (four times the Markdown cap: blocks are wordier).
 const MAX_BLOCKS_JSON: usize = 4 * MAX_MARKDOWN;
 /// Follow-up chips under an answer.
@@ -90,6 +96,8 @@ struct Pending {
 struct Session {
     ext: String,
     ui: Sink,
+    /// The view this session shows (the extension log names it when a row's key is dropped).
+    view_id: String,
 }
 
 #[derive(Default)]
@@ -104,8 +112,13 @@ struct Inner {
     previews: HashMap<u64, (String, Sink)>,
     /// Streamed text so far per (extension, stream_id), for `ext_text.blocks`; dropped on done, error or disconnect.
     streams: HashMap<(String, String), Stream>,
+    /// (extension, view, key) whose drop from a row's action was logged already: each is logged once.
+    dropped_keys: HashSet<(String, String, String)>,
     next: u64,
 }
+
+/// At most this many dropped keys are remembered (and logged); an extension can't grow the set without bound.
+const MAX_DROPPED_KEYS: usize = 1024;
 
 /// A stream's text so far (≤ 64 KiB, like a markdown preview) and when it started, to evict the oldest.
 struct Stream {
@@ -169,9 +182,9 @@ fn check_decls(kind: &str, list: &[Value], need: &[&str]) -> Result<(), (ErrorCo
     Ok(())
 }
 
-/// A row from an extension: `id` and `title` are required; unknown action keys are dropped and
-/// actions are capped, so a row can never claim a key Trowel owns.
-fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
+/// A row from an extension: `id` and `title` are required; an action key Trowel doesn't let a row claim is dropped
+/// (and returned, for the extension log) and actions are capped, so a row can never claim a key Trowel owns.
+fn clean_row(row: &Value) -> Result<(Value, Vec<String>), (ErrorCode, String)> {
     let Some(obj) = row.as_object() else {
         return Err(bad("a row is an object"));
     };
@@ -179,8 +192,20 @@ fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
         return Err(bad("a row needs id and title"));
     }
     let mut out = obj.clone();
+    let mut dropped = Vec::new();
     if let Some(Value::Array(actions)) = out.get("actions").cloned() {
-        out.insert("actions".into(), Value::Array(clean_actions(&actions)));
+        let (actions, lost) = clean_actions(&actions);
+        dropped = lost;
+        out.insert("actions".into(), Value::Array(actions));
+    }
+    // `ext-ui-4` grid tiles: `image` is a local absolute path; anything else (a URL, a relative path) is not drawn.
+    if out.contains_key("image")
+        && !out
+            .get("image")
+            .and_then(Value::as_str)
+            .is_some_and(local_path)
+    {
+        out.remove("image");
     }
     // Several chips on one row: `{text, tone?}` each; anything else is dropped, never drawn half.
     if let Some(Value::Array(list)) = out.get("accessories").cloned() {
@@ -203,22 +228,36 @@ fn clean_row(row: &Value) -> Result<Value, (ErrorCode, String)> {
             .collect();
         out.insert("accessories".into(), Value::Array(cleaned));
     }
-    Ok(Value::Object(out))
+    Ok((Value::Object(out), dropped))
+}
+
+/// A local absolute path (no URL, no `..`), as a grid tile's `image`.
+fn local_path(p: &str) -> bool {
+    p.starts_with('/') && !p.split('/').any(|seg| seg == "..") && !p.contains('\0')
 }
 
 /// A row's (or a detail view's) actions: each needs an id and a label, at most `MAX_ACTIONS`; a key Trowel doesn't let
-/// an action claim is dropped, and so is a `push` (protocol v5) that doesn't name a view.
-fn clean_actions(actions: &[Value]) -> Vec<Value> {
-    actions
+/// an action claim is dropped (and returned), and so is a `push` (protocol v5) that doesn't name a view.
+fn clean_actions(actions: &[Value]) -> (Vec<Value>, Vec<String>) {
+    let mut dropped = Vec::new();
+    let kept = actions
         .iter()
         .filter(|a| str_of(a, "id").is_some() && str_of(a, "label").is_some())
         .take(MAX_ACTIONS)
         .map(|a| {
             let mut a = a.clone();
-            let keys_ok = a
-                .get("keys")
+            let key = a.get("keys").cloned();
+            let keys_ok = key
+                .as_ref()
                 .and_then(Value::as_str)
                 .is_some_and(|k| KEYS.contains(&k));
+            if !keys_ok {
+                match &key {
+                    Some(Value::String(k)) if !k.is_empty() => dropped.push(k.clone()),
+                    Some(Value::Null) | None => {}
+                    Some(other) => dropped.push(other.to_string()),
+                }
+            }
             let push = a.get("push").map(|p| {
                 str_of(p, "view_id").map(|v| {
                     let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -241,12 +280,116 @@ fn clean_actions(actions: &[Value]) -> Vec<Value> {
             }
             a
         })
-        .collect()
+        .collect();
+    (kept, dropped)
 }
 
-/// Protocol v5 view declarations: `layout` is `list-detail` (the default; v4's `list-preview` too), `detail` or
-/// `list`, anything else is refused; `scopes` / `default_scope` are aliases of `chips` / `default_chip`; `icon` is a
-/// Lucide name for the breadcrumb.
+/// `ext-ui-4` search accessory (on a view declaration or `ext_view_state`): `{kind:"dropdown", id, label?,
+/// options:[{id,label}], value}`, `{kind:"date", id, label?, value:"YYYY-MM-DD"|null, placeholder?}` or
+/// `{kind:"status", text, icon?}`. Returns the cleaned accessory; a malformed one is refused, never drawn half.
+fn clean_accessory(acc: &Value) -> Result<Value, (ErrorCode, String)> {
+    let Some(kind) = str_of(acc, "kind") else {
+        return Err(bad("search_accessory needs a kind"));
+    };
+    let text = |key: &str| str_of(acc, key).map(|s| json!(s));
+    let mut out = Map::new();
+    out.insert("kind".into(), json!(kind));
+    match kind {
+        "dropdown" | "date" => {
+            let Some(id) = str_of(acc, "id") else {
+                return Err(bad(format!("a {kind} search_accessory needs an id")));
+            };
+            out.insert("id".into(), json!(id));
+            if let Some(l) = text("label") {
+                out.insert("label".into(), l);
+            }
+        }
+        "status" => {
+            let Some(t) = text("text") else {
+                return Err(bad("a status search_accessory needs text"));
+            };
+            out.insert("text".into(), t);
+            if let Some(i) = text("icon") {
+                out.insert("icon".into(), i);
+            }
+            return Ok(Value::Object(out));
+        }
+        other => {
+            return Err(bad(format!(
+                "search_accessory kind {other} is not dropdown, date or status"
+            )))
+        }
+    }
+    if kind == "dropdown" {
+        let options: Vec<Value> = acc
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|o| {
+                        Some(json!({"id": str_of(o, "id")?, "label": str_of(o, "label")?}))
+                    })
+                    .take(MAX_ACCESSORY_OPTIONS)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if options.is_empty() {
+            return Err(bad(
+                "a dropdown search_accessory needs options [{id, label}]",
+            ));
+        }
+        // The value is one of the options; anything else shows the first.
+        let value = str_of(acc, "value")
+            .filter(|v| options.iter().any(|o| o["id"] == *v))
+            .map_or_else(|| options[0]["id"].clone(), |v| json!(v));
+        out.insert("options".into(), Value::Array(options));
+        out.insert("value".into(), value);
+    } else {
+        let value = match acc.get("value") {
+            None | Some(Value::Null) => Value::Null,
+            Some(Value::String(d)) if iso_day(d) => json!(d),
+            Some(_) => return Err(bad("a date search_accessory's value is YYYY-MM-DD or null")),
+        };
+        out.insert("value".into(), value);
+        if let Some(p) = text("placeholder") {
+            out.insert("placeholder".into(), p);
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// `YYYY-MM-DD` with a real month and day.
+fn iso_day(d: &str) -> bool {
+    let b = d.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| d.get(r).and_then(|s| s.parse::<u32>().ok());
+    let (Some(y), Some(m), Some(day)) = (num(0..4), num(5..7), num(8..10)) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    (1..=12).contains(&m) && day >= 1 && day <= days[(m - 1) as usize]
+}
+
+/// Protocol v5 view declarations: `layout` is `list-detail` (the default; v4's `list-preview` too), `detail`, `list` or
+/// (`ext-ui-4`) `grid`, anything else is refused; `scopes` / `default_scope` are aliases of `chips` / `default_chip`;
+/// `icon` is a Lucide name for the breadcrumb. `ext-ui-4`: `search_accessory` is cleaned (a malformed one is refused),
+/// and a view-level action (`actions`) whose `keys` Trowel doesn't give actions fails with `bad_key`.
 fn clean_views(views: &mut [Value]) -> Result<(), (ErrorCode, String)> {
     for v in views.iter_mut() {
         let id = str_of(v, "id").unwrap_or_default().to_string();
@@ -256,14 +399,57 @@ fn clean_views(views: &mut [Value]) -> Result<(), (ErrorCode, String)> {
             Some(Value::String(l)) if LAYOUTS.contains(&l.as_str()) => l.clone(),
             Some(_) => {
                 return Err(bad(format!(
-                    "view {id}: layout is list-detail, detail or list"
+                    "view {id}: layout is list-detail, detail, list or grid"
                 )))
             }
+        };
+        let accessory = match v.get("search_accessory") {
+            None | Some(Value::Null) => None,
+            Some(a) => Some(
+                clean_accessory(a).map_err(|(code, msg)| (code, format!("view {id}: {msg}")))?,
+            ),
+        };
+        let actions = match v.get("actions") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(list)) => {
+                for a in list {
+                    let Some(k) = a.get("keys").filter(|k| !k.is_null()) else {
+                        continue;
+                    };
+                    if !k.as_str().is_some_and(|k| KEYS.contains(&k)) {
+                        let key = k.as_str().map_or_else(|| k.to_string(), str::to_string);
+                        let action = str_of(a, "id").unwrap_or("?");
+                        return Err((
+                            ErrorCode::BadKey,
+                            format!(
+                                "view {id}: action {action} claims {key}, which is not a key a view may bind \
+                                 (ctrl+1…ctrl+9, the View keys pool, enter, ctrl+enter, shift+enter, ctrl+e, ctrl+c, \
+                                 ctrl+shift+c, ctrl+delete, ctrl+z)"
+                            ),
+                        ));
+                    }
+                }
+                Some(clean_actions(list).0)
+            }
+            Some(_) => return Err(bad(format!("view {id}: actions is a list"))),
         };
         let Some(m) = v.as_object_mut() else {
             continue;
         };
         m.insert("layout".into(), json!(layout));
+        match accessory {
+            Some(a) => {
+                m.insert("search_accessory".into(), a);
+            }
+            None => {
+                m.remove("search_accessory");
+            }
+        }
+        if let Some(a) = actions {
+            m.insert("actions".into(), Value::Array(a));
+        } else {
+            m.remove("actions");
+        }
         if !m.contains_key("chips") {
             if let Some(scopes) = m.get("scopes").cloned() {
                 m.insert("chips".into(), scopes);
@@ -302,11 +488,23 @@ fn clean_properties(list: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn clean_rows(rows: &[Value]) -> Result<Vec<Value>, (ErrorCode, String)> {
+/// Rows, and the keys their actions lost (each once).
+fn clean_rows(rows: &[Value]) -> Result<(Vec<Value>, Vec<String>), (ErrorCode, String)> {
     if rows.len() > MAX_ROWS {
         return Err(bad(format!("at most {MAX_ROWS} rows per answer")));
     }
-    rows.iter().map(clean_row).collect()
+    let mut out = Vec::with_capacity(rows.len());
+    let mut dropped: Vec<String> = Vec::new();
+    for row in rows {
+        let (r, lost) = clean_row(row)?;
+        out.push(r);
+        for k in lost {
+            if !dropped.contains(&k) {
+                dropped.push(k);
+            }
+        }
+    }
+    Ok((out, dropped))
 }
 
 fn clean_preview(preview: &Value) -> Result<Value, (ErrorCode, String)> {
@@ -379,6 +577,24 @@ fn push_capped(buf: &mut String, more: &str) {
 
 fn send(sink: &Sink, value: Value) {
     sink.send(value.to_string());
+}
+
+/// Logs, once per (extension, view, key), that a row's action lost a key Trowel doesn't let it claim (`ext-ui-4`).
+fn log_dropped(inner: &mut Inner, ext: &str, view: &str, keys: &[String]) {
+    for k in keys {
+        if inner.dropped_keys.len() >= MAX_DROPPED_KEYS {
+            return;
+        }
+        if inner
+            .dropped_keys
+            .insert((ext.to_string(), view.to_string(), k.clone()))
+        {
+            eprintln!(
+                "troweld: extension {ext}: view {view}: an action's key {k:?} is not one an action may claim; \
+                 the action stays without it"
+            );
+        }
+    }
 }
 
 impl Registry {
@@ -660,7 +876,14 @@ impl Registry {
                 view_session,
                 form,
                 query,
-            } => self.run(&ext, &row_id, &action_id, view_session, form, query),
+                value,
+            } => self.run(&ext, &row_id, &action_id, view_session, form, query, value),
+            Op::ExtViewState {
+                view_session,
+                loading,
+                status,
+                search_accessory,
+            } => self.view_state(sink, view_session, loading, status, search_accessory),
             _ => return None,
         })
     }
@@ -901,7 +1124,14 @@ impl Registry {
     fn rows(&self, sink: &Sink, request_id: u64, rows: &[Value], done: bool) -> OpResult {
         let mut inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
-        let rows = clean_rows(rows)?;
+        let (rows, lost) = clean_rows(rows)?;
+        let Some(p) = inner.queries.get(&request_id) else {
+            return Ok(json!({"dropped": true}));
+        };
+        if !lost.is_empty() {
+            let view = format!("source:{}", p.source);
+            log_dropped(&mut inner, &ext, &view, &lost);
+        }
         let Some(p) = inner.queries.get(&request_id) else {
             return Ok(json!({"dropped": true}));
         };
@@ -940,6 +1170,7 @@ impl Registry {
             Session {
                 ext: ext.to_string(),
                 ui: ui.clone(),
+                view_id: view_id.to_string(),
             },
         );
         send(
@@ -993,9 +1224,9 @@ impl Registry {
         clear_query: bool,
         done: bool,
     ) -> OpResult {
-        let inner = self.inner.lock().expect("ext");
+        let mut inner = self.inner.lock().expect("ext");
         let ext = Self::owner(&inner, sink)?;
-        let rows = clean_rows(rows)?;
+        let (rows, lost) = clean_rows(rows)?;
         // Chip counts are `{chip id: number}`; anything else is not drawn.
         let counts = counts.and_then(|c| c.as_object().cloned()).map(|m| {
             Value::Object(
@@ -1005,6 +1236,13 @@ impl Registry {
             )
         });
         let Some(s) = inner.sessions.get(&n).filter(|s| s.ext == ext) else {
+            return Ok(json!({"dropped": true}));
+        };
+        if !lost.is_empty() {
+            let view = s.view_id.clone();
+            log_dropped(&mut inner, &ext, &view, &lost);
+        }
+        let Some(s) = inner.sessions.get(&n) else {
             return Ok(json!({"dropped": true}));
         };
         send(
@@ -1207,6 +1445,7 @@ impl Registry {
         Ok(json!({}))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         ext: &str,
@@ -1215,6 +1454,7 @@ impl Registry {
         view_session: Option<u64>,
         form: Option<Value>,
         query: Option<String>,
+        value: Option<Value>,
     ) -> OpResult {
         let inner = self.inner.lock().expect("ext");
         let Some(e) = inner.exts.get(ext) else {
@@ -1224,6 +1464,10 @@ impl Registry {
                               "view_session": view_session, "form": form});
         if let Some(q) = query {
             line["query"] = json!(q);
+        }
+        // `ext-ui-4`: the search accessory's change always carries `value` (null: a date cleared).
+        if row_id == "accessory" || value.as_ref().is_some_and(|v| !v.is_null()) {
+            line["value"] = value.unwrap_or(Value::Null);
         }
         send(&e.sink, line);
         Ok(json!({}))
@@ -1261,6 +1505,41 @@ impl Registry {
         Ok(json!({}))
     }
 
+    /// `ext-ui-4` `ext_view_state`: the view's loading bar, the action bar's status (null: the default "N items") and
+    /// its search accessory (null: none). Only the fields sent reach the panel. An unknown session, or one that isn't
+    /// the caller's, is `not_found` (as `ext_push`).
+    fn view_state(
+        &self,
+        sink: &Sink,
+        n: u64,
+        loading: Option<bool>,
+        status: Option<Option<String>>,
+        accessory: Option<Option<Value>>,
+    ) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let ext = Self::owner(&inner, sink)?;
+        let accessory = match accessory {
+            Some(Some(a)) if !a.is_null() => Some(clean_accessory(&a)?),
+            Some(_) => Some(Value::Null),
+            None => None,
+        };
+        let Some(s) = inner.sessions.get(&n).filter(|s| s.ext == ext) else {
+            return Err((ErrorCode::NotFound, "no such view session".into()));
+        };
+        let mut line = json!({"event": "ext_view_state", "view_session": n, "ext": ext});
+        if let Some(l) = loading {
+            line["loading"] = json!(l);
+        }
+        if let Some(st) = status {
+            line["status"] = json!(st);
+        }
+        if let Some(a) = accessory {
+            line["search_accessory"] = a;
+        }
+        send(&s.ui, line);
+        Ok(json!({}))
+    }
+
     /// Protocol v5 `ext_view_detail`: a `detail` view's whole surface (any preview kind), its actions and status.
     fn view_detail(
         &self,
@@ -1283,7 +1562,15 @@ impl Registry {
             return Ok(json!({"dropped": true}));
         };
         let preview = Self::prepare(&mut inner, &ext, preview);
-        let actions = clean_actions(&actions.unwrap_or_default());
+        let (actions, lost) = clean_actions(&actions.unwrap_or_default());
+        if !lost.is_empty() {
+            let view = inner
+                .sessions
+                .get(&n)
+                .map(|s| s.view_id.clone())
+                .unwrap_or_default();
+            log_dropped(&mut inner, &ext, &view, &lost);
+        }
         send(
             &ui,
             json!({"event": "ext_view_detail", "view_session": n, "ext": ext, "preview": preview,
@@ -1558,9 +1845,10 @@ mod tests {
         let r = clean_row(&json!({"id": "a", "title": "T",
             "accessories": [{"text": "Fri", "tone": "warn"}, {"text": "AD-1", "tone": "purple"}, {"tone": "ok"},
                             {"text": "3"}, {"text": "4"}, {"text": "5"}],
-            "actions": [{"id": "x", "label": "X", "keys": "ctrl+3"}, {"id": "y", "label": "Y", "keys": "ctrl+z"},
+            "actions": [{"id": "x", "label": "X", "keys": "ctrl+3"}, {"id": "y", "label": "Y", "keys": "ctrl+n"},
                         {"id": "z", "label": "Z", "keys": "ctrl+9"}]}))
-        .unwrap();
+        .unwrap()
+        .0;
         let acc = r["accessories"].as_array().unwrap();
         assert_eq!(
             acc.len(),
@@ -1581,7 +1869,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![Some("ctrl+3"), None, Some("ctrl+9")],
-            "ctrl+z belongs to toasts, not rows"
+            "ctrl+n moves down (D8): no action may claim it"
         );
     }
 
@@ -1609,7 +1897,8 @@ mod tests {
             {"id": "q", "label": "Quit", "keys": "ctrl+q"},
             {"id": "f", "label": "Forget", "keys": "ctrl+delete", "style": "destructive",
              "confirm": {"title": "Forget it?", "message": "Gone for good.", "confirm_label": "Forget"}}]}))
-        .unwrap();
+        .unwrap()
+        .0;
         let acts = r["actions"].as_array().unwrap();
         let keys: Vec<Option<&str>> = acts.iter().map(|a| a["keys"].as_str()).collect();
         assert_eq!(
@@ -2152,7 +2441,7 @@ mod tests {
         let bad = call(
             &reg,
             &e,
-            json!({"op": "ext_update", "views": [{"id": "g", "title": "G", "layout": "grid"}]}),
+            json!({"op": "ext_update", "views": [{"id": "g", "title": "G", "layout": "carousel"}]}),
         );
         assert_eq!(
             bad.unwrap_err().0,
@@ -2166,6 +2455,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(opened["view"]["layout"], "detail");
+        // ext-ui-4: `grid` is a layout.
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_update", "views": [{"id": "g", "title": "G", "layout": "grid"}]}),
+        )
+        .unwrap();
+        assert_eq!(reg.list()["extensions"][0]["views"][0]["layout"], "grid");
     }
 
     #[test]
@@ -2547,5 +2844,305 @@ mod tests {
                    "preview": {"type": "text", "stream_id": "t3", "blocks_before": "nope"}}),
         );
         assert!(bad.is_err());
+    }
+
+    // ---- ext-ui-4 (Phase 17 completion contract). ----
+
+    #[test]
+    fn ext_view_state_reaches_the_sessions_panel_with_only_what_was_sent() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "loading": true}),
+        )
+        .unwrap();
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "loading": false, "status": "Fetched 4 channels",
+                   "search_accessory": {"kind": "status", "text": "Synced 2 min ago", "icon": "refresh-cw"}}),
+        )
+        .unwrap();
+        call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "status": null, "search_accessory": null}),
+        )
+        .unwrap();
+        let ev = ui.events("ext_view_state");
+        assert_eq!(ev.len(), 3);
+        assert_eq!(ev[0]["loading"], true);
+        assert!(
+            ev[0].get("status").is_none() && ev[0].get("search_accessory").is_none(),
+            "only what was sent: {}",
+            ev[0]
+        );
+        assert_eq!(ev[0]["ext"], "demo");
+        assert_eq!(ev[1]["loading"], false);
+        assert_eq!(ev[1]["status"], "Fetched 4 channels");
+        assert_eq!(
+            ev[1]["search_accessory"],
+            json!({"kind": "status", "text": "Synced 2 min ago", "icon": "refresh-cw"})
+        );
+        assert!(ev[2].get("loading").is_none());
+        assert!(
+            ev[2]["status"].is_null() && ev[2].as_object().unwrap().contains_key("status"),
+            "null restores the default"
+        );
+        assert!(
+            ev[2]["search_accessory"].is_null()
+                && ev[2].as_object().unwrap().contains_key("search_accessory")
+        );
+        // An unknown session (or a session that isn't this extension's) is not_found; a malformed accessory is refused.
+        let unknown = call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": 4242, "loading": true}),
+        );
+        assert_eq!(unknown.unwrap_err().0, ErrorCode::NotFound);
+        let other = Wire::new();
+        reg.handle(
+            op(json!({"op": "ext_register", "ext": "other", "name": "Other"})),
+            &other.sink,
+        )
+        .unwrap()
+        .unwrap();
+        let foreign = call(
+            &reg,
+            &other,
+            json!({"op": "ext_view_state", "view_session": n, "loading": true}),
+        );
+        assert_eq!(foreign.unwrap_err().0, ErrorCode::NotFound);
+        let bad = call(
+            &reg,
+            &e,
+            json!({"op": "ext_view_state", "view_session": n, "search_accessory": {"kind": "slider", "id": "x"}}),
+        );
+        assert_eq!(bad.unwrap_err().0, ErrorCode::BadRequest);
+        assert_eq!(
+            ui.events("ext_view_state").len(),
+            3,
+            "nothing reached the panel"
+        );
+    }
+
+    #[test]
+    fn search_accessories_are_cleaned_on_views_and_refused_when_malformed() {
+        let dd = clean_accessory(&json!({"kind": "dropdown", "id": "group", "label": "Group",
+            "options": [{"id": "apps", "label": "Apps"}, {"id": "procs", "label": "Processes"}, {"id": "x"}],
+            "value": "nope", "extra": 1}))
+        .unwrap();
+        assert_eq!(
+            dd,
+            json!({"kind": "dropdown", "id": "group", "label": "Group", "value": "apps",
+                   "options": [{"id": "apps", "label": "Apps"}, {"id": "procs", "label": "Processes"}]}),
+            "a value outside the options shows the first; an option without a label goes; unknown fields go"
+        );
+        let date = clean_accessory(
+            &json!({"kind": "date", "id": "day", "label": "Pick a day", "value": "2026-11-26",
+                                           "placeholder": "Today"}),
+        )
+        .unwrap();
+        assert_eq!(date["value"], "2026-11-26");
+        assert_eq!(date["placeholder"], "Today");
+        assert!(clean_accessory(&json!({"kind": "date", "id": "day"})).unwrap()["value"].is_null());
+        for wrong in [
+            json!({"kind": "date", "id": "day", "value": "2026-02-30"}),
+            json!({"kind": "date", "id": "day", "value": "26 Nov"}),
+            json!({"kind": "date", "value": null}),
+            json!({"kind": "dropdown", "id": "g", "options": []}),
+            json!({"kind": "status"}),
+            json!({"text": "no kind"}),
+        ] {
+            assert!(clean_accessory(&wrong).is_err(), "{wrong}");
+        }
+        assert!(iso_day("2028-02-29") && !iso_day("2026-02-29") && !iso_day("2026-13-01"));
+        // On a declaration: cleaned, or the registration is refused naming the view.
+        let reg = Registry::new();
+        let e = Wire::new();
+        let ok = call(
+            &reg,
+            &e,
+            json!({"op": "ext_register", "ext": "demo", "name": "Demo", "views": [
+                {"id": "day", "title": "Day", "search_accessory": {"kind": "date", "id": "day", "label": "Pick a day"}},
+                {"id": "plain", "title": "Plain", "search_accessory": null}]}),
+        );
+        assert!(ok.is_ok());
+        let views = reg.list()["extensions"][0]["views"].clone();
+        assert_eq!(views[0]["search_accessory"]["kind"], "date");
+        assert!(views[1].get("search_accessory").is_none());
+        let refused = call(
+            &reg,
+            &e,
+            json!({"op": "ext_update", "views": [{"id": "day", "title": "Day",
+                   "search_accessory": {"kind": "date", "id": "day", "value": "tomorrow"}}]}),
+        )
+        .unwrap_err();
+        assert_eq!(refused.0, ErrorCode::BadRequest);
+        assert!(refused.1.contains("view day"), "{}", refused.1);
+    }
+
+    #[test]
+    fn a_view_level_action_outside_the_key_pool_is_refused_with_bad_key() {
+        let reg = Registry::new();
+        let e = Wire::new();
+        let decl = |keys: &str| {
+            json!({"op": "ext_register", "ext": "demo", "name": "Demo", "views": [
+                {"id": "todos", "title": "Todos", "actions": [
+                    {"id": "new", "label": "New todo", "keys": "ctrl+shift+n"},
+                    {"id": "odd", "label": "Odd", "keys": keys}]}]})
+        };
+        for key in ["ctrl+q", "ctrl+n", "space", "alt+x", "ctrl+shift+z"] {
+            let err = call(&reg, &e, decl(key)).unwrap_err();
+            assert_eq!(err.0, ErrorCode::BadKey, "{key}");
+            assert!(
+                err.1.contains(key) && err.1.contains("view todos"),
+                "{}",
+                err.1
+            );
+            assert_eq!(err.0.as_str(), "bad_key");
+        }
+        for key in KEYS {
+            assert!(
+                call(&reg, &e, decl(key)).is_ok(),
+                "{key} is a key a view may bind"
+            );
+        }
+        let kept = reg.list()["extensions"][0]["views"][0]["actions"].clone();
+        assert_eq!(kept[0]["keys"], "ctrl+shift+n");
+        // ext_update is checked the same way and leaves the registration as it was.
+        let err = call(
+            &reg,
+            &e,
+            json!({"op": "ext_update", "views": [{"id": "todos", "title": "Todos",
+                   "actions": [{"id": "x", "label": "X", "keys": "ctrl+o"}]}]}),
+        )
+        .unwrap_err();
+        assert_eq!(err.0, ErrorCode::BadKey);
+        assert_eq!(
+            reg.list()["extensions"][0]["views"][0]["actions"][0]["id"],
+            "new"
+        );
+        // A key that is not a string is refused too.
+        let err = call(
+            &reg,
+            &e,
+            json!({"op": "ext_update", "views": [{"id": "t", "title": "T",
+            "actions": [{"id": "x", "label": "X", "keys": 5}]}]}),
+        )
+        .unwrap_err();
+        assert_eq!(err.0, ErrorCode::BadKey);
+    }
+
+    #[test]
+    fn a_row_action_with_a_key_outside_the_pool_keeps_the_action_and_the_drop_is_logged_once() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        let rows = json!([{"id": "a", "title": "A", "actions": [
+            {"id": "open", "label": "Open", "keys": "enter"},
+            {"id": "quit", "label": "Quit", "keys": "ctrl+q"},
+            {"id": "pg", "label": "Page", "keys": "space"}]},
+            {"id": "b", "title": "B", "actions": [{"id": "quit", "label": "Quit", "keys": "ctrl+q"},
+                                                  {"id": "up", "label": "Move up", "keys": "ctrl+up"}]}]);
+        for _ in 0..2 {
+            call(
+                &reg,
+                &e,
+                json!({"op": "ext_view_rows", "view_session": n, "rows": rows}),
+            )
+            .unwrap();
+        }
+        let got = ui.events("ext_view_rows")[0]["rows"].clone();
+        assert_eq!(
+            got[0]["actions"].as_array().unwrap().len(),
+            3,
+            "the actions stay"
+        );
+        assert!(
+            got[0]["actions"][1].get("keys").is_none()
+                && got[0]["actions"][2].get("keys").is_none()
+        );
+        assert_eq!(got[1]["actions"][1]["keys"], "ctrl+up");
+        let inner = reg.inner.lock().unwrap();
+        let mut logged: Vec<_> = inner.dropped_keys.iter().cloned().collect();
+        logged.sort();
+        assert_eq!(
+            logged,
+            vec![
+                ("demo".to_string(), "v".to_string(), "ctrl+q".to_string()),
+                ("demo".to_string(), "v".to_string(), "space".to_string())
+            ],
+            "once per (view, key), however often the rows come"
+        );
+    }
+
+    #[test]
+    fn an_accessory_change_reaches_the_extension_with_its_value() {
+        let reg = Registry::new();
+        let (e, ui) = (Wire::new(), Wire::new());
+        let n = v5(&reg, &e, &ui, json!([]));
+        call(
+            &reg,
+            &ui,
+            json!({"op": "ext_run", "ext": "demo", "row_id": "accessory", "action_id": "day",
+                               "view_session": n, "value": "2026-11-20", "query": ""}),
+        )
+        .unwrap();
+        call(
+            &reg,
+            &ui,
+            json!({"op": "ext_run", "ext": "demo", "row_id": "accessory", "action_id": "day",
+                               "view_session": n, "value": null}),
+        )
+        .unwrap();
+        call(
+            &reg,
+            &ui,
+            json!({"op": "ext_run", "ext": "demo", "row_id": "t1", "action_id": "done"}),
+        )
+        .unwrap();
+        let a = e.events("ext_action");
+        assert_eq!(
+            (
+                a[0]["row_id"].as_str(),
+                a[0]["action_id"].as_str(),
+                a[0]["value"].as_str(),
+                a[0]["query"].as_str()
+            ),
+            (Some("accessory"), Some("day"), Some("2026-11-20"), Some(""))
+        );
+        assert_eq!(a[0]["view_session"], n);
+        assert!(
+            a[1]["value"].is_null() && a[1].as_object().unwrap().contains_key("value"),
+            "a cleared date is null"
+        );
+        assert!(a[2].get("value").is_none(), "a row action carries no value");
+    }
+
+    #[test]
+    fn a_grid_tile_keeps_a_local_image_and_drops_anything_else() {
+        let ok = clean_row(&json!({"id": "a", "title": "A", "image": "/home/u/Pictures/shot.png"}))
+            .unwrap()
+            .0;
+        assert_eq!(ok["image"], "/home/u/Pictures/shot.png");
+        for bad in [
+            "https://x/y.png",
+            "file:///tmp/x.png",
+            "pics/x.png",
+            "/tmp/../etc/x.png",
+        ] {
+            let r = clean_row(&json!({"id": "a", "title": "A", "image": bad}))
+                .unwrap()
+                .0;
+            assert!(r.get("image").is_none(), "{bad}");
+        }
+        let r = clean_row(&json!({"id": "a", "title": "A", "image": 3}))
+            .unwrap()
+            .0;
+        assert!(r.get("image").is_none());
     }
 }

@@ -153,6 +153,7 @@ mod tests {
             r#"{"id":1,"op":"ext_push","view_session":2,"view_id":"answer","params":{"q":"x"}}"#,
             r#"{"id":1,"op":"ext_push","view_id":"answer"}"#,
             r#"{"id":1,"op":"ext_view_detail","view_session":2,"preview":{"type":"markdown","markdown":"x"}}"#,
+            r#"{"id":1,"op":"ext_view_state","view_session":2,"loading":true,"status":null}"#,
         ];
         let mut seen = std::collections::HashSet::new();
         for raw in samples {

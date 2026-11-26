@@ -60,6 +60,7 @@ const CAPABILITIES: &[&str] = &[
     "extensions",
     "ext-ui-2",
     "ext-ui-3",
+    "ext-ui-4",
 ];
 const SEARCHER_REFRESH: Duration = Duration::from_secs(2);
 

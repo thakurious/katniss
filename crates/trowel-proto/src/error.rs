@@ -16,6 +16,8 @@ pub enum ErrorCode {
     Internal,
     /// v3: a process the kill policy protects (P-D30).
     NotAllowed,
+    /// `ext-ui-4`: an extension view declared an action key outside the key pool (`ext_register` / `ext_update`).
+    BadKey,
 }
 
 impl ErrorCode {
@@ -31,6 +33,7 @@ impl ErrorCode {
             Self::Busy => "busy",
             Self::Internal => "internal",
             Self::NotAllowed => "not_allowed",
+            Self::BadKey => "bad_key",
         }
     }
 }
