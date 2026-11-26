@@ -30,13 +30,36 @@ Ask Almanac (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
 - **"New todo…"** is an action (Ctrl Shift N), not a permanent first row. It pushes the `form` layout.
 - **Sections** Overdue (`warning` header), Today, This week, Later, No date, Waiting on others (All), Done, Suggested from sessions, Suggested from meetings.
 - **Row** status glyph (empty ring to do, half `info` ring in progress, `warning` ring overdue, dashed suggested, `success` tick done; a Jira-linked todo takes its glyph from Jira's status category) · todo text · project inline (drops first) · Acc. one tag: the running timer "● 12:34" (`accent`), else the due date (`warning` overdue, `accent` today, neutral otherwise), else a state the glyph cannot say ("Blocked" `warning`). Nothing else: no "N SP", "5 h logged", key, Jira status name or labels in the row.
-- **Detail** title = todo text (no Jira key prefix; the key is a tag in the subtitle line), subtitle line: tags for Jira key (`info`), project, source; then Properties: Status, Due ("Sat 21 Nov · 4 days overdue"), Waiting on, Time ("5 h in all · 4 h today"), From (a link to the session, meeting, Slack message or mail); for Jira-linked: Sprint, Story points, Estimate / Remaining / Logged, Priority, Labels; then Notes (Prose); then "Also mentioned in" as a `sources` block.
-- **Actions (open)** ↵ Mark done · Ctrl ↵ Open the source · Ctrl E Edit… · Ctrl T Start timer / Stop timer… · Ctrl L Log time… · Ctrl 1 Snooze to tomorrow · Ctrl 2 Snooze to next week · Ctrl 3 Waiting on someone… · Ctrl C Copy text · Ctrl Delete Drop (undoable). Jira-linked add Ctrl 4 Edit in Jira… · Ctrl 5 Move… · Ctrl 6 Comment… · Ctrl 7 Open in Jira.
+- **Detail** title = todo text (no Jira key prefix; the key is a tag in the subtitle line), subtitle line: tags for Jira key (`info`), project, source; then Properties: Status, Due ("Sat 21 Nov · 4 days overdue"), Waiting on, Time ("5 h in all · 4 h today"), From (a link to the session, meeting, Slack message or mail); for Jira-linked: Sprint, Story points, Estimate / Remaining / Logged, Priority, Labels; then Notes (Prose); then "Linked work" (commits and PRs linked to the todo) and "Also mentioned in", each a `sources` block.
+- **Actions (open)** ↵ Mark done · Ctrl ↵ Open the source · Ctrl E Edit… · Ctrl T Start timer / Stop timer… · Ctrl L Log time… · Ctrl 1 Snooze to tomorrow · Ctrl 2 Snooze to next week · Ctrl 3 Waiting on someone… · Ctrl C Copy text · Shift ↵ Change with AI… · Ctrl Delete Drop (undoable). Jira-linked add Ctrl 4 Edit in Jira… · Ctrl 5 Move… · Ctrl 6 Comment… · Ctrl 7 Open in Jira.
 - **Actions (suggested)** ↵ Add to my todos · Ctrl E Edit, then add… · Ctrl ↵ Open the session / meeting / message (label names the real source) · Ctrl Delete Not a todo (undoable).
 - **Actions (done)** ↵ Reopen · Ctrl C Copy text.
 - **Forms** Edit (pushed `form`): Todo (text), Due (date), Waiting on (tags over people, optional), Project (dropdown), Jira key (text, optional, validated `ABC-123`), Notes (multi-line). Log time (detail card): How long (duration), Day (date), What did you do (multi-line, optional). Stop timer (detail card): What did you do (optional).
 - **Status** "8 open · 1 overdue · + adds one".
 - **Empty** Open: "Nothing open" · "Type + and a todo to add one, like + send invoice fri #almanac". Suggested: "No suggestions" · "Follow-ups from your sessions, meetings and Slack appear here." Each scope has its own empty text.
+
+## Change with AI (a pattern any Almanac view can offer)
+
+Say in your own words what should change on one item; the model proposes the exact changes; one ↵ makes them. Todos (Almanac-only and Jira-linked) have it first. Any other kind of item (a Jira issue, a meeting, a feature, a mail) gets it later by the same rules, with the same key and the same view: only what the item allows changes.
+
+- **Entry** `Shift ↵` **Change with AI…** (sparkles icon), the selection's tertiary action, on every row that offers it, and in the action panel. It pushes the `detail` view **Change with AI** (crumb "Todos › Change with AI"); Esc pops back to the same row. The key is the same in every view; a view never puts the pattern on another key.
+- **Search bar** is the request box. Placeholder names the kind with an example: "Say what should change, like log 1h 30m today". No scopes.
+- **Detail**
+  - Head: title = the item's title, subtitle tags as in the item's own detail (Jira key `info`, project).
+  - Before the first request: a `callout` info "Say what should change. Claude proposes it here, and nothing changes until you press ↵. One request is one call on your Claude subscription." Then **It can** and **It reads**, each a short Prose list taken from the item's allowed changes and context ("Due date, notes, status, time entries, linked commits and PRs"; "This todo, its time, the project's commits and PRs from the last 14 days"). For a Jira-linked item the Jira changes are listed too, or a `callout` warning says "Jira write-back is off in Settings, so only Almanac changes are proposed".
+  - Each request is a turn: the request as a `turn`, then `Thinking` ("Reading the todo, 3 time entries, 12 commits") while the model works, then:
+    - the model's reply, one or two sentences of Prose;
+    - **Changes** as a `diff` block, one row per change. `label` names the place ("Due", "Notes", "Time · Today", "Linked commit", "Jira · Status", "Jira · Comment", "Jira · Worklog"), `old` is the current value (left out for something new), `new` is what it becomes. Almanac rows come first, then the Jira rows (their labels start with "Jira · ");
+    - anything the model asked for that the item doesn't allow (an unknown commit, a status Jira doesn't offer from here) as a `callout` warning "Not proposed: …". It is never applied;
+    - `actions_hint`: "↵ makes these 3 changes · 2 are sent to Jira · Ctrl Delete throws them away" (without Jira changes the middle part is left out).
+  - A request that changes nothing gets a neutral `callout` with the reply ("Nothing to change: the due date is already Fri 27 Nov").
+  - Only the latest turn's changes can be made. Typing another request refines them (the model sees the earlier requests of the conversation); the earlier turn's diff stays, with the caption "Replaced by the next request" in `text-secondary`.
+  - After ↵: progress toast "Making 3 changes…" → success "3 changes made · 2 sent to Jira". The turn gets a `success` callout "Made: …". If Jira refuses, a failure toast and a `danger` callout "Not sent to Jira: <reason>. It waits in Jira › Waiting to send." The Almanac changes stay made.
+- **Actions** ↵ Propose (the query has text) / Make these changes (empty query and changes to make; the action bar says which) · Ctrl R Propose again (the last request) · Ctrl Delete Throw the changes away · Ctrl C Copy the changes as text.
+- **Status** "Proposing…" / "3 changes in 4.1 s · claude sonnet" / "Made 3 changes" / "Couldn't propose: Claude is rate limited until 15:40".
+- **Changed meanwhile** if the item changed after the proposal (another view, the Jira sync), ↵ makes nothing and toasts "This todo changed since · Ctrl R proposes again".
+- **Empty** (the item is gone) "This todo is gone" · "It was finished elsewhere, merged or forgotten."
+- **Rules for every item kind:** the model sees only what *It reads* lists, after redaction; every proposed change is checked against the item's allowed list before it is shown; nothing is changed, logged or sent without ↵ on the exact diff (time entries included); one model call per request; the model is the Settings row **Model for Change with AI** (Agents scope, default Sonnet), with the backup agent behind it as for every call.
 
 ## Jira sprint
 
@@ -105,6 +128,7 @@ Ask Almanac (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
 - **Detail** title, Properties (Value, From, Applies), help as Prose (keys shown as `code`, never raw `snake_case` in sentences), the readiness state as a callout (`success` Ready · `warning` Not ready), then the editor inline: toggle, segmented, dropdown, text — saving with ↵.
 - **Integrations** rows Jira / Slack / Gmail: brand-neutral icons, Acc. state tag (`success` On, neutral Off, `warning` Needs setup, `danger` Problem) and "Read 8 min ago" in the detail. Actions ↵ Read now · Ctrl 1 Sign in again… · Ctrl Delete Forget what was read… (ConfirmSheet).
 - **Following** rows: channel / person / label icon · name · Acc. `success` check "Following". ↵ Follow / Stop following (undoable). A loading skeleton while the list is fetched.
+- **Agents** include **Model for Change with AI** (`llm.models.act`, default `sonnet`), next to the bulk and synthesis models.
 - **Usage** a `metrics` block on top (Claude subscription %, calls today, failures), then rows per day and provider with tokens in `numeric`.
 
 ## Island activities (Almanac)
