@@ -1019,6 +1019,9 @@ struct ViewState {
     turns: Vec<String>,
     /// The Work log: the day picked with the date accessory (`ext-ui-4`); `None` shows the chip's days.
     day: Option<String>,
+    /// The answer view (`ext-ui-4`): the finished stream whose parts this view was last sent, so typing in the
+    /// follow-up field (each keystroke redraws the view) doesn't send them again.
+    parts_sent: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -1324,6 +1327,7 @@ impl Ext {
                             composing: None,
                             turns: Vec::new(),
                             day: None,
+                            parts_sent: None,
                         },
                     );
                 }

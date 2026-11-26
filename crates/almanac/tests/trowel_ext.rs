@@ -2649,6 +2649,33 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
     });
     assert_eq!(parts["sources"][0]["title"], "Mandate retry flow");
     assert_eq!(parts["done"], true);
+    // Typing in the follow-up field redraws the view on the same stream, without sending its parts again.
+    let details = |m: &MockTrowel| {
+        m.received()
+            .iter()
+            .filter(|v| v["op"] == "ext_view_detail" && v["view_session"] == 40)
+            .count()
+    };
+    let before = details(&trowel);
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 40, "text": "and wh", "filter": ""}),
+    );
+    wait_for("the redraw", 10, || {
+        (details(&trowel) > before).then_some(())
+    });
+    let again = last_for(&trowel, "ext_view_detail", 40, "the redraw", |_| true);
+    assert_eq!(again["preview"]["stream_id"], stream.as_str());
+    std::thread::sleep(Duration::from_millis(300));
+    let sent_parts = trowel
+        .received()
+        .iter()
+        .filter(|v| {
+            v["op"] == "ext_text"
+                && v["stream_id"] == stream.as_str()
+                && v["suggestions"].is_array()
+        })
+        .count();
+    assert_eq!(sent_parts, 2, "the finish part, then once for the view");
     // Choosing the chip asks it as a follow-up in the same conversation.
     trowel.push_event(
         json!({"event": "ext_action", "row_id": "", "action_id": "suggest:0",

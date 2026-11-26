@@ -367,9 +367,19 @@ impl Ext {
             .collect();
         let (preview, status, finish) = answer_view(&states, &self.today_key(), self.ui4);
         self.send_detail(session, preview, answer_actions(), &status, clear);
-        // The finished answer's parts (its sources, suggestions and finish) on the stream it is drawn as.
+        // The finished answer's parts (its sources, suggestions and finish) on the stream it is drawn as, once per view
+        // and stream: redrawn with the same stream, the panel keeps what it has.
         if let Some(parts) = finish {
-            let _ = self.trowel.send("ext_text", parts);
+            let stream = parts["stream_id"].as_str().unwrap_or("").to_string();
+            let fresh = self
+                .views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&session)
+                .is_some_and(|v| v.parts_sent.replace(stream.clone()) != Some(stream));
+            if fresh {
+                let _ = self.trowel.send("ext_text", parts);
+            }
         }
     }
 
