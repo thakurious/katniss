@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "DeskModel.js" as DeskModel
+import "LucidePaths.js" as Lucide
 
 // The Island's drawing (P-D29, PHASE9-PLAN.md §1.1): a near-black pill that grows out of the
 // bar's bottom edge. Pure Item: Island.qml puts it on a layer surface, the harness in a window.
@@ -10,6 +11,8 @@ import "DeskModel.js" as DeskModel
 //              other activities as lines
 //   alert    — expanded with one bounce, back to compact after 4 s
 // Every size change is one spring (UI-DESIGN island section); reduce motion makes it instant.
+// Phase 17.F (design system: Island): a fixed near-black palette in every theme (#0b0b0d, text #f4f4f5 / #a1a1aa),
+// no theme accent; icons are Lucide names (old KindIcon names map), and a name it doesn't know draws circle-help.
 Item {
   id: root
   property var activities: []
@@ -40,9 +43,12 @@ Item {
   readonly property alias pillItem: pill
   readonly property alias bubbleItem: bubble
 
-  readonly property color fill: Qt.rgba(0.035, 0.035, 0.045, 0.97)
+  readonly property color fill: "#0b0b0d"
   readonly property color ink: "#f4f4f5"
   readonly property color dim: "#a1a1aa"
+  readonly property color track: Qt.rgba(1, 1, 1, 0.12)
+  readonly property color dangerFill: Qt.rgba(1, 120 / 255, 110 / 255, 0.18)
+  readonly property color dangerInk: "#ffb4ad"
 
   readonly property int compactHeight: 30
   readonly property int expandedWidth: 380
@@ -83,8 +89,40 @@ Item {
     }
   }
 
+  // Older names (KindIcon, protocol v4 activities) and their Lucide icons.
+  readonly property var iconAliases: ({
+      "progress": "loader-circle",
+      "record": "circle-dot",
+      "sound": "volume-2",
+      "refresh": "refresh-cw",
+      "sleep": "moon",
+      "checkcircle": "circle-check",
+      "audio": "music",
+      "doc": "file-text",
+      "pdf": "file-text",
+      "snippet": "braces",
+      "process": "activity",
+      "app": "layout-grid",
+      "screenshot": "monitor",
+      "bar": "app-window",
+      "settings": "sliders-horizontal",
+      "files": "copy",
+      "html": "code",
+      "touchpad": "square"
+    })
+
+  // The Lucide icon an activity draws: its own name, an old name's icon, bell when it names none, and circle-help
+  // for a name the set doesn't have (a Unicode glyph such as "✎" included).
+  function iconName(a) {
+    var n = a && a.icon ? String(a.icon) : ""
+    if (!n.length)
+      return "bell"
+    if (Lucide.has(n))
+      return n
+    return root.iconAliases[n] || "circle-help"
+  }
   function iconKind(a) {
-    return a && a.icon && a.icon.length > 1 ? a.icon : "bell"
+    return root.iconName(a)
   }
 
   onActivitiesChanged: {
@@ -240,18 +278,19 @@ Item {
           anchors.fill: parent
           fraction: root.fractionOf(root.primary)
         }
-        KindIcon {
+        Icon {
           anchors.centerIn: parent
-          kind: root.iconKind(root.primary)
-          side: root.fractionOf(root.primary) >= 0 ? 11 : 16
-          color: Theme.accent
+          name: root.iconName(root.primary)
+          size: root.fractionOf(root.primary) >= 0 ? 10 : 16
+          color: root.ink
         }
       }
       Text {
         anchors.verticalCenter: parent.verticalCenter
         text: root.primary ? root.primary.title : ""
         color: root.ink
-        font.family: Theme.fontFamily
+        font.family: Type.sans
+        font.features: Type.features
         font.pixelSize: 12
         font.weight: Font.Medium
         elide: Text.ElideRight
@@ -261,10 +300,10 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: text.length > 0
         text: root.valueOf(root.primary)
-        color: Theme.accent
-        font.family: Theme.monoFamily
+        color: root.ink
+        font.family: Type.mono
         font.pixelSize: 12
-        font.weight: Font.DemiBold
+        font.weight: Font.Medium
         font.features: {
           "tnum": 1
         }
@@ -274,6 +313,7 @@ Item {
         visible: root.more > 0 && !root.second
         text: "+" + root.more
         color: root.dim
+        font.family: Type.sans
         font.pixelSize: 11
       }
     }
@@ -298,11 +338,11 @@ Item {
             fraction: root.fractionOf(root.primary)
             thickness: 3
           }
-          KindIcon {
+          Icon {
             anchors.centerIn: parent
-            kind: root.iconKind(root.primary)
-            side: 18
-            color: Theme.accent
+            name: root.iconName(root.primary)
+            size: 18
+            color: root.ink
           }
         }
         Column {
@@ -313,7 +353,8 @@ Item {
             width: parent.width
             text: root.primary ? root.primary.title : ""
             color: root.ink
-            font.family: Theme.fontFamily
+            font.family: Type.sans
+            font.features: Type.features
             font.pixelSize: 14
             font.weight: Font.DemiBold
             elide: Text.ElideRight
@@ -323,8 +364,9 @@ Item {
             visible: text.length > 0
             text: (root.primary && root.primary.subtitle) ? root.primary.subtitle : ""
             color: root.dim
-            font.family: Theme.fontFamily
-            font.pixelSize: 11
+            font.family: Type.sans
+            font.features: Type.features
+            font.pixelSize: 12
             elide: Text.ElideRight
           }
         }
@@ -332,10 +374,10 @@ Item {
           id: bigValue
           anchors.verticalCenter: parent.verticalCenter
           text: root.valueOf(root.primary)
-          color: Theme.accent
-          font.family: Theme.monoFamily
+          color: root.ink
+          font.family: Type.mono
           font.pixelSize: 22
-          font.weight: Font.DemiBold
+          font.weight: Font.Medium
           font.features: {
             "tnum": 1
           }
@@ -347,13 +389,13 @@ Item {
         height: 4
         radius: 2
         visible: root.fractionOf(root.primary) >= 0
-        color: Qt.rgba(1, 1, 1, 0.12)
+        color: root.track
         Rectangle {
           height: parent.height
           radius: 2
           // No animation: it moves once a second, and on first show it must not grow from 0.
           width: parent.width * Math.max(0, root.fractionOf(root.primary))
-          color: Theme.accent
+          color: root.ink
         }
       }
 
@@ -369,13 +411,14 @@ Item {
             width: label.implicitWidth + 24
             height: 26
             radius: 13
-            color: btn.containsMouse ? (chip.modelData.danger ? Theme.urgent : Theme.accent) : Qt.rgba(1, 1, 1, 0.12)
+            color: chip.modelData.danger ? (btn.containsMouse ? Qt.rgba(1, 120 / 255, 110 / 255, 0.3) : root.dangerFill) : Qt.rgba(1, 1, 1, btn.containsMouse ? 0.18 : 0.1)
             Text {
               id: label
               anchors.centerIn: parent
               text: chip.modelData.label
-              color: btn.containsMouse ? root.fill : (chip.modelData.danger ? Qt.lighter(Theme.urgent, 1.4) : root.ink)
-              font.family: Theme.fontFamily
+              color: chip.modelData.danger ? root.dangerInk : root.ink
+              font.family: Type.sans
+              font.features: Type.features
               font.pixelSize: 12
               font.weight: Font.Medium
             }
@@ -402,11 +445,12 @@ Item {
             height: 1
             color: Qt.rgba(1, 1, 1, 0.08)
           }
-          KindIcon {
+          Icon {
             anchors.left: parent.left
             anchors.bottom: parent.bottom
-            kind: root.iconKind(line.modelData)
-            side: 14
+            anchors.bottomMargin: 1
+            name: root.iconName(line.modelData)
+            size: 14
             color: root.dim
           }
           Text {
@@ -417,8 +461,9 @@ Item {
             anchors.bottom: parent.bottom
             text: line.modelData.title + (line.modelData.subtitle ? " · " + line.modelData.subtitle : "")
             color: root.dim
-            font.family: Theme.fontFamily
-            font.pixelSize: 11
+            font.family: Type.sans
+            font.features: Type.features
+            font.pixelSize: 12
             elide: Text.ElideRight
           }
           Text {
@@ -427,8 +472,8 @@ Item {
             anchors.bottom: parent.bottom
             text: root.valueOf(line.modelData)
             color: root.ink
-            font.family: Theme.monoFamily
-            font.pixelSize: 11
+            font.family: Type.mono
+            font.pixelSize: 12
             font.features: {
               "tnum": 1
             }
@@ -469,10 +514,10 @@ Item {
       anchors.margins: 4
       fraction: root.fractionOf(root.second)
     }
-    KindIcon {
+    Icon {
       anchors.centerIn: parent
-      kind: root.iconKind(root.second)
-      side: 12
+      name: root.iconName(root.second)
+      size: root.fractionOf(root.second) >= 0 ? 10 : 14
       color: root.ink
     }
     Text {
@@ -481,6 +526,7 @@ Item {
       visible: root.more > 0
       text: "+" + root.more
       color: root.dim
+      font.family: Type.sans
       font.pixelSize: 8
     }
     MouseArea {
@@ -513,7 +559,7 @@ Item {
       ctx.beginPath()
       ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2)
       ctx.stroke()
-      ctx.strokeStyle = Theme.accent
+      ctx.strokeStyle = "#f4f4f5"
       ctx.beginPath()
       ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, fraction))
       ctx.stroke()

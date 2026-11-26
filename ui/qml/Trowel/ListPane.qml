@@ -1,58 +1,82 @@
 import QtQuick
 
-// The right pane for Omarchy Commands, Omarchy Menu and Pick Theme: what ↵ will do with the selected row.
+// The detail for Omarchy Commands, Omarchy Menu and Pick Theme (05-views-trowel → Omarchy menu, commands, Themes):
+// the title, its description, Properties, and what ↵ will do with it.
 Item {
   id: root
   property var row: null
 
-  Column {
-    anchors.centerIn: parent
-    width: parent.width - 48
-    spacing: 10
-    visible: root.row !== null
+  readonly property string kind: root.row ? (root.row.rowType || "") : ""
+  readonly property var props: {
+    var r = root.row
+    if (!r)
+      return []
+    if (root.kind === "script")
+      return [{
+          "label": "Runs",
+          "value": String(r.rowId || ""),
+          "mono": true
+        }, {
+          "label": "Opens in",
+          "value": r.accessory === "Terminal" ? "A terminal (it asks questions)" : ""
+        }]
+    if (root.kind === "theme")
+      return [{
+          "label": "Status",
+          "value": r.accessory === "Current" ? "Current" : "",
+          "tone": "success"
+        }]
+    if (root.kind === "menu")
+      return [{
+          "label": "Opens",
+          "value": r.opens ? "A submenu" : ""
+        }]
+    return []
+  }
+  readonly property string enterText: {
+    var r = root.row
+    if (!r)
+      return ""
+    if (root.kind === "menu")
+      return r.opens ? "↵ opens this part of Omarchy's menu." : "↵ runs it, as Omarchy's menu does."
+    if (root.kind === "theme")
+      return r.accessory === "Current" ? "This is the theme you have now." : "↵ switches every app, the bar and the wallpaper to it."
+    return r.accessory === "Terminal" ? "It asks questions, so ↵ opens it in a terminal." : "↵ runs it."
+  }
 
-    KindIcon {
-      anchors.horizontalCenter: parent.horizontalCenter
-      kind: root.row ? (root.row.glyph || "terminal") : "terminal"
-      side: 40
-      color: Theme.accent
+  DetailFrame {
+    anchors.fill: parent
+    visible: root.row !== null
+    swapKey: root.row ? root.row.rowId : ""
+
+    DetailHead {
+      width: parent.width
+      title: root.row ? (root.row.title || "") : ""
     }
     Text {
       width: parent.width
-      horizontalAlignment: Text.AlignHCenter
-      text: root.row ? root.row.title : ""
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize + 3
-      font.weight: Font.DemiBold
-      wrapMode: Text.WordWrap
-    }
-    Text {
-      width: parent.width
-      horizontalAlignment: Text.AlignHCenter
       visible: text.length > 0
-      text: root.row ? root.row.subtitle : ""
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
-      wrapMode: Text.WordWrap
+      text: root.row ? (root.row.subtitle || "") : ""
+      wrapMode: Text.Wrap
+      color: Tokens.textSecondary
+      font.family: Type.body.family
+      font.pixelSize: Type.body.size
+      font.features: Type.features
+      lineHeightMode: Text.FixedHeight
+      lineHeight: Type.body.lineHeight
+    }
+    PropGrid {
+      width: parent.width
+      items: root.props
     }
     Text {
       width: parent.width
-      horizontalAlignment: Text.AlignHCenter
-      text: {
-        if (!root.row)
-          return ""
-        if (root.row.rowType === "menu")
-          return root.row.opens ? "↵ opens this part of Omarchy's menu." : "↵ runs it, as Omarchy's menu does."
-        if (root.row.rowType === "theme")
-          return root.row.accessory === "Current" ? "This is the theme you have now." : "↵ switches every app, the bar and the wallpaper to it."
-        return root.row.accessory === "Terminal" ? "It asks questions, so ↵ opens it in a terminal." : "↵ runs it."
-      }
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
-      wrapMode: Text.WordWrap
+      text: root.enterText
+      wrapMode: Text.Wrap
+      color: Tokens.textSecondary
+      font.family: Type.caption.family
+      font.pixelSize: Type.caption.size
+      font.features: Type.features
     }
   }
 }

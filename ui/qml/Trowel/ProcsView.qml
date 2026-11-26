@@ -17,13 +17,20 @@ DeskView {
   readonly property alias pane: procPane
   sortKey: view.sort
   emptyTitle: view.client.procRows.length ? "No process matches" : "Reading processes…"
+  showEmpty: false
+  overlayData: [
+    ViewEmpty {
+      host: view
+      icon: view.client.procRows.length ? "search" : "activity"
+    }
+  ]
   statusText: {
     var pt = view.client.procTotals || {}
     if (!pt.ram_total)
       return "Reading processes…"
     return "CPU " + DeskModel.pct(pt.cpu) + " · GPU " + DeskModel.pct(pt.gpu) + " · " + DeskModel.bytes(pt.ram_used) + " of " + DeskModel.bytes(pt.ram_total)
   }
-  footerKeys: [["↵", view.armed === view.panel.selection && view.panel.selection.length ? "Confirm End" : "End"], ["tab", "Sort"], ["ctrl K", "Actions"], view.panel.backKey]
+  footerKeys: [["↵", "End…"], ["tab", "Sort"], ["ctrl K", "Actions"], view.panel.backKey]
 
   function setup(params) {
     view.armed = ""
@@ -86,8 +93,28 @@ DeskView {
     view.client.procSubscribe(view.sort, view.group)
   }
 
-  // ↵ (or Ctrl+K) on a process: the first ↵ arms, the second ends it; a protected one wants its
-  // name typed in the pane (P-D30); Force quit is SIGKILL.
+  // The panel's ConfirmSheet, found once among the ancestors' children: `armed` follows it (set while it asks about
+  // a process, cleared when it closes either way).
+  property var sheet: null
+  function findSheet() {
+    if (view.sheet)
+      return view.sheet
+    for (var p = view.parent; p; p = p.parent) {
+      var kids = p.children || []
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i]
+        if (c && c !== view && typeof c.ask === "function" && typeof c.confirm === "function" && c.spec !== undefined) {
+          view.sheet = c
+          return c
+        }
+      }
+    }
+    return null
+  }
+
+  // ↵ (or Ctrl+K) on a process asks first with the ConfirmSheet ("End ghostty?"), ↵ there ends it (05-views-trowel →
+  // Process Monitor). A protected one says why in the sheet and offers Force end, which sends its name as the
+  // daemon's confirmation (P-D30); Force quit is SIGKILL. One Trowel won't end only says so.
   function kill(how) {
     var r = view.panel.selectedRow
     if (!r || r.rowType !== "proc")
@@ -96,18 +123,39 @@ DeskView {
       view.panel.toast.show("Trowel won't end " + r.title)
       return
     }
-    if (r.raw.protected && !procPane.typed.length) {
-      procPane.focusConfirm()
+    var sheet = view.findSheet()
+    // ↵ again while the sheet asks about this process (a double click, the harness): the sheet's own ↵.
+    if (sheet && sheet.open && view.armed === r.rowId) {
+      sheet.confirm()
       return
     }
-    if (how === "term" && !r.raw.protected && view.armed !== r.rowId) {
-      view.armed = r.rowId
-      return
+    var n = (r.raw.pids || []).length
+    var force = how === "kill"
+    var spec = {
+      "title": (force ? "Force quit " : "End ") + r.title + "?",
+      "message": r.raw.protected ? "Your session needs " + r.title + ": ending it can close windows or sign you out. Unsaved work is lost." : (force ? "It stops at once, without a chance to save. " : "") + (n > 1 ? n + " processes. " : "") + "Unsaved work is lost.",
+      "confirm_label": r.raw.protected ? "Force end" : (force ? "Force quit" : "End"),
+      "destructive": true
     }
+    var row = r
+    view.armed = r.rowId
+    view.panel.confirm(spec, function () {
+      view.end(row, how)
+    })
+  }
+
+  function end(r, how) {
     view.armed = ""
-    view.client.procKill(r.raw.pids, how === "kill" ? "kill" : "term", r.raw.protected ? procPane.typed : "")
+    view.client.procKill(r.raw.pids, how === "kill" ? "kill" : "term", r.raw.protected ? (r.raw.name || r.title) : "")
     view.notice = ""
     view.panel.toast.show((how === "kill" ? "Force quitting " : "Ending ") + r.title)
+  }
+
+  Connections {
+    target: view.sheet
+    function onFinished() {
+      view.armed = ""
+    }
   }
 
   function actionsFor() {
@@ -118,11 +166,11 @@ DeskView {
     if (!r.raw.kill_refused)
       out.push({
         "id": "term",
-        "label": "End " + r.title,
+        "label": "End " + r.title + "…",
         "keys": "↵"
       }, {
         "id": "kill",
-        "label": "Force quit " + r.title
+        "label": "Force quit " + r.title + "…"
       })
     out.push({
       "id": "copypid",
@@ -200,56 +248,71 @@ DeskView {
     }
   }
 
+  // The scope strip: what the list is sorted by (CPU · GPU · Memory · Disk), then apps or every process.
   toolbar: Item {
     width: parent ? parent.width : 0
     height: parent ? parent.height : 0
-    // What the list is sorted by, and apps or every process.
     Row {
       anchors.left: parent.left
-      anchors.leftMargin: 14
+      anchors.leftMargin: 10
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 6
+      spacing: 2
       Repeater {
         model: DeskModel.SORTS
-        delegate: Rectangle {
-          id: sortPill
+        delegate: ScopeTab {
+          id: sortTab
           required property string modelData
-          implicitHeight: 24
-          implicitWidth: sortLab.implicitWidth + 16
-          radius: 12
-          color: view.sort === modelData ? Theme.selectedFill : Theme.keycapFill
-          Text {
-            id: sortLab
-            anchors.centerIn: parent
-            text: DeskModel.SORT_LABELS[sortPill.modelData]
-            color: Theme.foreground
-            font.pixelSize: Theme.captionSize
-          }
-          MouseArea {
-            anchors.fill: parent
-            onClicked: {
-              view.sort = sortPill.modelData
-              view.client.procSubscribe(view.sort, view.group)
-            }
+          label: DeskModel.SORT_LABELS[sortTab.modelData]
+          on: view.sort === sortTab.modelData
+          onClicked: {
+            view.sort = sortTab.modelData
+            view.client.procSubscribe(view.sort, view.group)
           }
         }
       }
       Rectangle {
-        implicitHeight: 24
-        implicitWidth: groupLab.implicitWidth + 16
-        radius: 12
-        color: Theme.keycapFill
-        border.width: Theme.hairlineWidth()
-        border.color: Theme.hairline
-        Text {
-          id: groupLab
+        width: 1
+        height: Tokens.px(16)
+        anchors.verticalCenter: parent.verticalCenter
+        color: Tokens.border
+      }
+      Item {
+        width: 6
+        height: 1
+      }
+      // Apps or every process (Ctrl+G): a small dropdown-style trigger.
+      Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        implicitHeight: Tokens.px(26)
+        implicitWidth: groupRow.implicitWidth + 16
+        radius: Tokens.radiusSm
+        color: groupMouse.containsMouse ? Tokens.surface2 : "transparent"
+        border.width: 1
+        border.color: Tokens.border
+        Row {
+          id: groupRow
           anchors.centerIn: parent
-          text: view.group === "app" ? "By app" : "Every process"
-          color: Theme.secondary
-          font.pixelSize: Theme.captionSize
+          spacing: 4
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.group === "app" ? "Apps" : "Processes"
+            color: Tokens.textSecondary
+            font.family: Type.label.family
+            font.pixelSize: Type.label.size
+            font.weight: Type.label.weight
+            font.features: Type.features
+          }
+          Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            name: "chevron-down"
+            size: Tokens.px(14)
+            color: Tokens.textTertiary
+          }
         }
         MouseArea {
+          id: groupMouse
           anchors.fill: parent
+          hoverEnabled: true
           onClicked: view.toggleGroup()
         }
       }
@@ -261,7 +324,8 @@ DeskView {
     anchors.fill: parent
     row: view.panel.selectedType === "proc" ? view.panel.selectedRow.raw : null
     detail: view.client.procDetail
-    notice: view.notice.length ? view.notice : (view.armed === view.panel.selection && view.panel.selection.length ? "Press ↵ again to end " + view.panel.selectedRow.title + "." : "")
+    notice: view.notice
+    now: view.panel.now
     onConfirmAccepted: view.kill("term")
     onEscaped: view.query.forceActiveFocus()
   }

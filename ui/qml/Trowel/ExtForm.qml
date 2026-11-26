@@ -18,6 +18,10 @@ import "ExtModel.js" as ExtModel
 // month, ↵ picks, t/m/w/x are today / tomorrow / next week / no date). A tags field is a list of names: type to search
 // the saved ones (↓ lists them all; ↑↓, ↵ takes one, a name that isn't saved is offered as "Add …"), `,` adds what was
 // typed, ⌫ on an empty box takes the last name off, and ↵ on an empty box saves the form.
+// Protocol v5 (17.G): a `readonly` field shows its value as text; a field with `disabled: true` is drawn dimmed and takes
+// no keys (Tab skips both, both submit their value as sent); a form with `dirty_guard: true` reports `guarded` once a
+// value changed (the view asks "Discard your changes?" before leaving it); `layout: "page"` keeps the fields in a
+// column of at most 520 px (a form that is a whole detail view).
 FocusScope {
   id: root
   // {title?, description?, fields: [{id, label, kind, value?, options?, required?, optional?, help?, placeholder?,
@@ -41,6 +45,9 @@ FocusScope {
   property string errorFor: ""
   property string errorWhy: ""
   readonly property string submitLabel: (root.form.submit && root.form.submit.label) || "Save"
+  readonly property bool dirty: ExtModel.isDirty(root.fields, root.entered)
+  readonly property bool guarded: !!root.form.dirty_guard && root.dirty
+  readonly property bool page: root.form.layout === "page"
   readonly property string popFor: root.pickerFor || root.selectFor || root.tagsFor
   // How far below the fields the open popover reaches (the scroller grows to show it).
   property real popReach: 0
@@ -122,16 +129,30 @@ FocusScope {
   }
 
   function focusFirst() {
-    root.focusAt(0)
+    for (var i = 0; i < root.fields.length; i++)
+      if (ExtModel.focusable(root.fields[i]))
+        return root.focusAt(i)
   }
 
-  // Tab and Shift+Tab walk the fields and wrap; a popover closes on the way out.
+  // Forgets what was typed (the user chose to discard it).
+  function discard() {
+    root.entered = ({})
+    root.errorFor = ""
+    root.errorWhy = ""
+    root.error = ""
+  }
+
+  // Tab and Shift+Tab walk the fields that take keys and wrap; a popover closes on the way out.
   function step(index, dir) {
     var n = root.fields.length
     if (!n)
       return
     root.closePopovers()
-    root.focusAt((index + dir + n) % n)
+    for (var k = 1; k <= n; k++) {
+      var i = ((index + dir * k) % n + n) % n
+      if (ExtModel.focusable(root.fields[i]))
+        return root.focusAt(i)
+    }
   }
 
   function closePopovers() {
@@ -290,7 +311,7 @@ FocusScope {
 
     Column {
       id: col
-      width: flick.width
+      width: root.page ? Math.min(flick.width, Tokens.px(520)) : flick.width
       spacing: 14
 
       // The preview's title (heading 15/20) and description (caption, secondary).
@@ -359,6 +380,9 @@ FocusScope {
       readonly property var tags: mode === "tags" ? root.tagsValue(field) : []
       readonly property bool isLine: mode === "text" || mode === "date" || mode === "number" || mode === "duration"
       readonly property bool isToggle: mode === "toggle" || mode === "checkbox"
+      readonly property bool isReadonly: mode === "readonly"
+      readonly property bool disabled: field.disabled === true
+      enabled: !cell.disabled
       // How many fields share this row.
       readonly property int siblings: {
         for (var i = 0; i < root.rows.length; i++)
@@ -424,6 +448,8 @@ FocusScope {
       }
 
       function focusInput() {
+        if (cell.isReadonly || cell.disabled)
+          return
         if (mode === "tags")
           tagInput.forceActiveFocus()
         else if (mode === "multiline")
@@ -439,6 +465,8 @@ FocusScope {
       }
 
       function shown() {
+        if (cell.isReadonly)
+          return readonlyText.text
         if (cell.isLine)
           return line.text
         if (cell.mode === "multiline")
@@ -465,7 +493,8 @@ FocusScope {
             return o.label
           }) : [],
           "popover": cell.mode === "date" ? calendar.visible : (cell.mode === "dropdown" ? menu.visible : (cell.mode === "tags" ? tagMenu.visible : false)),
-          "focused": cell.activeFocus
+          "focused": cell.activeFocus,
+          "disabled": cell.disabled
         }
       }
 
@@ -504,6 +533,7 @@ FocusScope {
         id: body
         width: parent.width
         spacing: 6
+        opacity: cell.disabled ? 0.5 : 1
 
         // The label, and "optional" after it when the field is.
         Row {
@@ -524,6 +554,22 @@ FocusScope {
               Type.apply(this, Type.caption)
             }
           }
+        }
+
+        // A readonly value: plain text in body, wrapping.
+        Text {
+          id: readonlyText
+          visible: cell.isReadonly
+          width: parent.width
+          text: cell.value
+          textFormat: Text.PlainText
+          wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+          color: Tokens.text
+          font.family: Type.body.family
+          font.pixelSize: Type.body.size
+          font.features: Type.features
+          lineHeightMode: Text.FixedHeight
+          lineHeight: Type.body.lineHeight
         }
 
         // Text, number, duration and date share one line edit.

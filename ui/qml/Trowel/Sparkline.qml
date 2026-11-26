@@ -1,31 +1,40 @@
 import QtQuick
 
-// The last 60 samples of one number (Process Monitor pane): a line with a soft fill, scaled to
-// `max` (or the largest sample), the latest value as the caption.
+// One cell of the Process Monitor's metrics block (05-views-trowel → Process Monitor): the label in `caption`
+// `textSecondary`, the latest value in `numeric` (tabular), and the last 60 samples as a line with a soft fill on a
+// `border` baseline, scaled to `max` (or the largest sample).
 Item {
   id: root
   property var values: []
   property real max: 0
   property string label: ""
   property string caption: ""
-  implicitHeight: 52
+  implicitHeight: Tokens.px(16) + Tokens.px(18) + Tokens.px(6) + Tokens.px(32)
 
   Text {
     id: head
     anchors.left: parent.left
-    anchors.top: parent.top
-    text: root.label
-    color: Theme.secondary
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.captionSize
-  }
-  Text {
     anchors.right: parent.right
     anchors.top: parent.top
+    text: root.label
+    elide: Text.ElideRight
+    color: Tokens.textSecondary
+    font.family: Type.caption.family
+    font.pixelSize: Type.caption.size
+    font.features: Type.features
+  }
+  Text {
+    id: value
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: head.bottom
+    anchors.topMargin: 2
     text: root.caption
-    color: Theme.foreground
-    font.family: Theme.monoFamily
-    font.pixelSize: Theme.captionSize
+    elide: Text.ElideRight
+    color: Tokens.text
+    font.family: Type.numeric.family
+    font.pixelSize: Type.body.size
+    font.weight: Type.numeric.weight
     font.features: {
       "tnum": 1
     }
@@ -35,14 +44,14 @@ Item {
     id: canvas
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: head.bottom
-    anchors.topMargin: 4
+    anchors.top: value.bottom
+    anchors.topMargin: Tokens.px(6)
     anchors.bottom: parent.bottom
     onPaint: {
       var ctx = getContext("2d")
       ctx.reset()
       var v = root.values || []
-      ctx.strokeStyle = Theme.hairline
+      ctx.strokeStyle = Tokens.border
       ctx.lineWidth = 1
       ctx.beginPath()
       ctx.moveTo(0, height - 0.5)
@@ -62,17 +71,24 @@ Item {
         else
           ctx.lineTo(x, y)
       }
-      ctx.strokeStyle = Theme.accent
+      ctx.strokeStyle = Tokens.accent
       ctx.lineWidth = 1.5
+      ctx.lineJoin = "round"
       ctx.stroke()
       ctx.lineTo(width, height)
       ctx.lineTo(x0, height)
       ctx.closePath()
-      ctx.fillStyle = Theme.alpha(Theme.accent, 0.12)
+      ctx.fillStyle = Tokens.accentSoft
       ctx.fill()
     }
   }
 
   onValuesChanged: canvas.requestPaint()
   onWidthChanged: canvas.requestPaint()
+  Connections {
+    target: Tokens
+    function onAccentChanged() {
+      canvas.requestPaint()
+    }
+  }
 }

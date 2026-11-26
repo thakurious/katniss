@@ -1,67 +1,38 @@
 import QtQuick
 import "KeyLockModel.js" as KeyLockModel
 
-// The Lock Keyboard view's right pane: what ↵ will do with the duration picked in the list.
+// The Lock Keyboard detail (05-views-trowel → Lock keyboard): what ↵ locks and for how long, an info callout saying
+// what stops working and how to unlock early, and how to ask for another duration.
 Item {
   id: root
   property var row: null
 
-  Column {
+  DetailFrame {
+    anchors.fill: parent
     visible: !!root.row
-    x: 20
-    y: 18
-    width: parent.width - 40
-    spacing: 14
+    swapKey: root.row ? root.row.rowId : ""
 
-    Row {
-      spacing: 12
-      Rectangle {
-        width: 38
-        height: 38
-        radius: Theme.innerRadius(Theme.panelRadius()) + 3
-        color: Theme.alpha(Theme.accent, 0.16)
-        KindIcon {
-          anchors.centerIn: parent
-          kind: "keyboard"
-          side: 20
-        }
-      }
-      Column {
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 2
-        Text {
-          text: root.row ? "Lock for " + KeyLockModel.label(root.row.seconds) : ""
-          color: Theme.foreground
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.rowTitleSize + 3
-          font.weight: Font.DemiBold
-        }
-        Text {
-          text: "Lock Keyboard"
-          color: Theme.secondary
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.captionSize
-        }
-      }
+    DetailHead {
+      width: parent.width
+      title: root.row ? "Lock for " + KeyLockModel.label(root.row.seconds) : ""
+      subtitle: "Every keyboard, so you can wipe it"
+    }
+
+    PaneCallout {
+      width: parent.width
+      tone: "info"
+      title: "Every key is ignored until the countdown ends"
+      text: "Shortcuts stop too, Trowel's included. The countdown shows at the top of the screen; click Unlock there to end it early. The mouse, touchpad and power button keep working."
     }
 
     Text {
       width: parent.width
       wrapMode: Text.Wrap
-      lineHeight: 1.25
-      text: "Every key is ignored until the countdown ends, so you can wipe the keyboard. Your shortcuts don't work either, Trowel's included. The countdown shows at the top of the screen; click Unlock there to end it early. The mouse, touchpad and power button keep working."
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize + 1
-    }
-
-    Text {
-      width: parent.width
-      wrapMode: Text.Wrap
-      text: "Type a duration for one that isn't listed, like 45 or 3m (up to 30 minutes)."
-      color: Theme.alpha(Theme.foreground, 0.45)
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
+      text: "Type a duration that isn't listed, like 45 or 3m (up to 30 minutes)."
+      color: Tokens.textSecondary
+      font.family: Type.caption.family
+      font.pixelSize: Type.caption.size
+      font.features: Type.features
     }
   }
 }

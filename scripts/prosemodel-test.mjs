@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 const src = readFileSync(new URL("../ui/qml/Trowel/ProseModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
-vm.runInNewContext(src + "\nthis.M = { parse, inline, rich, richCode, plain, blocksOf, escapeHtml };", M);
+vm.runInNewContext(src + "\nthis.M = { parse, inline, rich, richCode, plain, blocksOf, escapeHtml, linksOf, blocksText, linkSpans };", M);
 const P = M.M;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const parse = (s) => plain(P.parse(s));
@@ -196,6 +196,48 @@ test("rich code: one fixed-height line per source line, escaped, whitespace kept
 
 test("plain text for copying", () => {
   assert.equal(P.plain('<b>a</b> &amp; <code>&lt;x&gt;</code> <cite>3</cite><br>next'), "a & <x> [3]\nnext");
+});
+
+test("17.G: links and citations in reading order, for Tab in the reading zone", () => {
+  assert.deepEqual(plain(P.linksOf('See <a href="https://x.y/?a=1&amp;b=2">the <b>PR</b></a> and <cite>4</cite>, then <a href="obsidian-wiki:notes/a.md">a</a>')), [
+    { href: "https://x.y/?a=1&b=2", label: "the PR" },
+    { href: "cite:4", label: "4" },
+    { href: "obsidian-wiki:notes/a.md", label: "a" },
+  ]);
+  assert.deepEqual(plain(P.linksOf("no links")), []);
+});
+
+test("17.G: the whole detail as plain text (Ctrl A, Ctrl C)", () => {
+  const blocks = [
+    { type: "turn", question: "Which providers?" },
+    { type: "paragraph", html: "You use <b>Stripe</b> <cite>1</cite>." },
+    { type: "list", ordered: false, start: 1, items: [{ html: "Ship", checked: true, blocks: [] }, { html: "Nest", checked: null, blocks: [{ type: "list", ordered: true, start: 1, items: [{ html: "a", checked: null, blocks: [] }] }] }] },
+    { type: "code", lang: "rs", text: "fn x() {}\n" },
+    { type: "table", align: ["none", "none"], header: ["A", "B"], rows: [["1", "2"]] },
+    { type: "sources", items: [{ n: 1, title: "Paygate", meta: "PR · 25 Aug" }] },
+    { type: "transcript", segments: [{ t: "03:12", speaker: "Jazer", html: "The <b>royalty</b> reports" }] },
+    { type: "diff", rows: [{ label: "Status", old: "In Progress", new: "Done" }, { label: "Due", new: "Fri" }] },
+    { type: "mail", from: "Mara", to: ["Ronan"], cc: [], subject: "Invoice", date: "Tue", blocks: [{ type: "paragraph", html: "Hi" }] },
+    { type: "callout", tone: "info", title: "Note", html: "Careful" },
+    { type: "properties", items: [{ label: "Due", value: "Fri", note: "2 days" }] },
+  ];
+  assert.equal(P.blocksText(blocks), [
+    "Which providers?", "You use Stripe [1].", "- [x] Ship\n- Nest\n  1. a", "```rs\nfn x() {}\n```", "| A | B |\n| --- | --- |\n| 1 | 2 |",
+    "[1] Paygate · PR · 25 Aug", "03:12 Jazer: The royalty reports", "Status: In Progress → Done\nDue: Fri",
+    "From: Mara\nTo: Ronan\nSubject: Invoice\nDate: Tue\n\nHi", "Note: Careful", "Due: Fri (2 days)",
+  ].join("\n\n"));
+});
+
+test("17.G: link spans count characters as Qt draws them", () => {
+  const h = 'You use <b>Stripe</b>  &amp; <a href="https://x.y">the PR</a><cite>12</cite><br>next <a href="b">b</a>';
+  // "You use Stripe & the PR" = 23 chars, then the chip "\u00a012\u00a0" (4), the break (1), "next " (5), "b".
+  assert.deepEqual(plain(P.linkSpans(h)), [
+    { href: "https://x.y", start: 17, end: 23 },
+    { href: "cite:12", start: 23, end: 27 },
+    { href: "b", start: 33, end: 34 },
+  ]);
+  const shown = "You use Stripe & the PR\u00a012\u00a0\u2029next b";
+  for (const s of P.linkSpans(h)) assert.ok(s.end <= shown.length);
 });
 
 console.log(`prosemodel: ${n} tests passed`);

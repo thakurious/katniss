@@ -12,7 +12,7 @@ ViewBase {
   phaseName: "empty"
   model: view.client.rows
   listView: list
-  topInset: calc.visible ? calc.height + 10 : 0
+  topInset: calc.visible ? calc.height + 12 : 0
   calcShown: view.showCalc
   tabHint: "Type"
   // A source's prefix makes the kind tabs meaningless.
@@ -34,24 +34,34 @@ ViewBase {
   crumb: view.client.extPrefix ? view.client.extPrefix.name : ""
   placeholder: view.client.extPrefix && view.client.extPrefix.placeholder.length ? view.client.extPrefix.placeholder : view.codeMode ? "Search your code" : (tabs.current === "all" ? "Search apps, commands and files…" : "Describe it: “payment error screenshot”, “zebra in a video”…")
 
+  // Empty and error states (05-views-trowel → Search, Empty / error). Never a centred "Searching…": while words or a
+  // source's prefix search run, the body keeps what it shows and the loading bar under the field says it's working.
+  readonly property bool searching: {
+    var phase = view.panel.phase
+    if (phase === "words")
+      return true
+    return phase === "ext" && !(view.client.extPrefix && view.client.extMatched.length)
+  }
+  readonly property bool loading: view.searching && view.client.helloOk
   emptyTitle: {
     var phase = view.panel.phase
     // The daemon is down (the banner above says so): never "Searching…" forever.
     if (!view.client.helloOk)
-      return view.client.connected ? "Connecting to Trowel…" : "Trowel isn't running"
+      return view.client.connected ? "Connecting to Trowel…" : "Trowel's index isn't running"
     if (phase === "home")
       return "Type to search apps, commands and files"
     if (phase === "codeHint")
       return "Search your code"
     if (phase === "codeOff")
       return "Code search is off"
+    if (view.searching)
+      return ""
     if (phase === "ext")
-      return view.client.extPrefix && view.client.extMatched.length ? "Nothing from " + view.client.extPrefix.name : "Searching…"
-    if (phase === "words")
-      return "Searching…"
-    if (view.codeMode)
-      return "No good matches in your code"
-    return "No good matches"
+      return view.client.extPrefix ? "Nothing from " + view.client.extPrefix.name : ""
+    var q = view.query.text.replace(/^\s*code:\s*/, "").replace(/^\s+|\s+$/g, "")
+    if (q.length > 40)
+      q = q.substring(0, 40) + "…"
+    return "No results for \u201c" + q + "\u201d"
   }
   emptyDetail: {
     var phase = view.panel.phase
@@ -59,12 +69,21 @@ ViewBase {
       return view.client.connected ? "" : "Press Start above. Search needs it, and starts it again by itself next time."
     if (phase === "home")
       return "Apps you open show up here. Ctrl+K on any app or command pins it."
-    if (phase === "words" || phase === "ext")
+    if (view.searching || phase === "ext")
       return ""
     if (view.codeMode)
       return "Try saying what the code does, or a name that's in it."
-    return "Try what you'd see or hear in it, or words you remember from it."
+    return "Try fewer words, or what you'd see or hear in it."
   }
+  readonly property string emptyIcon: {
+    if (!view.client.helloOk)
+      return view.client.connected ? "loader-circle" : "triangle-alert"
+    if (view.codeMode || view.panel.phase === "codeHint" || view.panel.phase === "codeOff")
+      return "code"
+    return "search"
+  }
+  // The view's own empty state (with its icon) instead of ViewBase's.
+  showEmpty: false
 
   // Footer, left: `upstream/Sources/DigUpApp/SearchPanelView.swift:131` statusText.
   statusText: {
@@ -112,6 +131,9 @@ ViewBase {
       var acts = (r && r.actions) || []
       return (acts.length ? [["↵", acts[0].label]] : []).concat(acts.length > 1 ? [["ctrl K", "Actions"]] : [])
     default:
+      // Nothing selected (no results, an empty Home): no primary to show.
+      if (!view.panel.selection.length)
+        return []
       return [["↵", "Open"], ["ctrl ↵", "Reveal"], ["ctrl Y", "Quick Look"], ["ctrl C", "Copy"]]
     }
   }
@@ -787,14 +809,23 @@ ViewBase {
   }
 
   overlayData: [
+    EmptyState {
+      visible: view.model !== null && view.model.count === 0 && !view.calcShown && view.emptyTitle.length > 0
+      anchors.centerIn: parent
+      width: parent.width - 48
+      icon: view.emptyIcon
+      error: !view.client.helloOk && !view.client.connected
+      title: view.emptyTitle
+      detail: view.emptyDetail
+    },
+    // The calculator (`.tw-calc`): full width under the scope strip, inset 6 px.
     CalcCard {
       id: calc
       visible: view.showCalc
       anchors.top: parent.top
       anchors.left: parent.left
       anchors.right: parent.right
-      anchors.margins: 10
-      anchors.topMargin: 2
+      anchors.margins: 6
       height: visible ? implicitHeight : 0
       result: view.client.calcResult
       selected: view.panel.selection === "calc:"

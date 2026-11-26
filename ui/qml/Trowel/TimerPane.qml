@@ -1,8 +1,10 @@
 import QtQuick
 import "DeskModel.js" as DeskModel
+import "Fmt.js" as Fmt
 
-// The Timer view's right pane: what ↵ would start, or the selected timer counting down with its
-// ring. The countdown ticks here (1 Hz, only while shown); the daemon fires the timer.
+// The Timer detail (05-views-trowel → Timers): a 160 px ProgressRing with the time left in `numericLg`, the label and
+// the state under it; a new timer says in one line what ↵ does. The countdown ticks here (1 Hz, only while shown);
+// the daemon fires the timer.
 Item {
   id: root
   // A row of DeskModel.timerRows, and the daemon's timer for a running one.
@@ -11,6 +13,7 @@ Item {
   property real now: Date.now() / 1000
 
   readonly property bool fresh: root.row !== null && root.row.rowType === "timer-new"
+  readonly property string tstate: root.timer ? String(root.timer.state) : (root.fresh ? "new" : "")
   readonly property real remaining: root.timer ? DeskModel.timerLeft(root.timer, root.now) : (root.row ? root.row.seconds : 0)
   readonly property real total: root.timer ? root.timer.total : (root.row ? root.row.seconds : 0)
 
@@ -24,57 +27,50 @@ Item {
 
   Column {
     anchors.centerIn: parent
-    width: parent.width - 48
-    spacing: 14
+    anchors.horizontalCenterOffset: -1
+    width: parent.width - Tokens.px(48)
+    spacing: Tokens.px(6)
     visible: root.row !== null
 
     Item {
-      width: 150
-      height: 150
+      width: Tokens.px(160)
+      height: Tokens.px(160)
       anchors.horizontalCenter: parent.horizontalCenter
-      Canvas {
-        id: ring
+      ProgressRing {
         anchors.fill: parent
-        property real fraction: root.total > 0 ? root.remaining / root.total : 0
-        onFractionChanged: requestPaint()
-        onPaint: {
-          var ctx = getContext("2d")
-          ctx.reset()
-          var r = width / 2 - 6
-          ctx.lineWidth = 6
-          ctx.lineCap = "round"
-          ctx.strokeStyle = Theme.hairline
-          ctx.beginPath()
-          ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2)
-          ctx.stroke()
-          ctx.strokeStyle = Theme.accent
-          ctx.beginPath()
-          ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.005, fraction))
-          ctx.stroke()
-        }
+        gauge: true
+        lineWidth: Tokens.px(6)
+        progress: root.tstate === "done" ? 1 : (root.total > 0 ? root.remaining / root.total : 0)
+        color: root.tstate === "done" ? Tokens.success : (root.tstate === "paused" ? Tokens.textTertiary : Tokens.accent)
       }
       Text {
         anchors.centerIn: parent
-        text: root.timer && root.timer.state === "done" ? "Done" : DeskModel.clock(root.remaining)
-        color: Theme.foreground
-        font.family: Theme.monoFamily
-        font.pixelSize: 30
-        font.weight: Font.DemiBold
+        text: root.tstate === "done" ? "0:00" : DeskModel.clock(root.remaining)
+        color: root.tstate === "paused" ? Tokens.textSecondary : Tokens.text
+        font.family: Type.numericLg.family
+        font.pixelSize: Type.numericLg.size
+        font.weight: Type.numericLg.weight
         font.features: {
           "tnum": 1
         }
       }
     }
 
+    Item {
+      width: 1
+      height: Tokens.px(10)
+    }
+
     Text {
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
       text: root.row ? (root.row.label || (root.fresh ? "New timer" : "Timer")) : ""
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize + 2
-      font.weight: Font.DemiBold
       elide: Text.ElideRight
+      color: Tokens.text
+      font.family: Type.heading.family
+      font.pixelSize: Type.heading.size
+      font.weight: Type.heading.weight
+      font.features: Type.features
     }
 
     Text {
@@ -83,18 +79,19 @@ Item {
       wrapMode: Text.WordWrap
       text: {
         if (root.fresh)
-          return "↵ starts it and closes the panel. It counts down on the Island under the bar and rings when it's done."
+          return "↵ starts it; it counts down on the Island."
         if (!root.timer)
           return ""
-        if (root.timer.state === "paused")
-          return "Paused. ↵ resumes it."
-        if (root.timer.state === "done")
-          return root.timer.late ? "Finished while the computer was asleep." : "Finished."
-        return "Ends at " + Qt.formatTime(new Date((root.timer.ends_at || 0) * 1000), "hh:mm") + ". ↵ pauses it."
+        if (root.tstate === "paused")
+          return "Paused · " + Fmt.duration(root.total) + " timer"
+        if (root.tstate === "done")
+          return root.timer.late ? "Done while the computer was asleep" : "Done"
+        return "Running · ends at " + Fmt.time(root.timer.ends_at || 0)
       }
-      color: Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
+      color: root.tstate === "done" ? Tokens.success : Tokens.textSecondary
+      font.family: Type.caption.family
+      font.pixelSize: Type.caption.size
+      font.features: Type.features
     }
   }
 
@@ -102,6 +99,7 @@ Item {
     visible: root.row === null
     anchors.centerIn: parent
     width: parent.width - 48
+    icon: "timer"
     title: "Type how long"
     detail: "25m, 1h 30m, 90s, at 15:30, or 10 tea."
   }

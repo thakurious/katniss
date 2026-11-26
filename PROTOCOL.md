@@ -241,20 +241,23 @@ would collide with the envelope). The daemon routes and never interprets rows.
 | `ext_rows` `{request_id, rows, done}` | extension | answer to `ext_query`; dropped after the source's `deadline_ms` or when superseded (`{dropped:true}`) |
 | `ext_view_rows` `{view_session, rows, status?}` | extension | replaces a view's list |
 | `ext_preview` `{request_id, preview}` | extension | `markdown`, `text` (streamed), `form`, `image`; relayed with `preview.blocks` for markdown (17.D) |
-| `ext_text` `{stream_id, delta?, replace?, done?, error?}` | extension | broadcast to panels with `blocks` of the text so far (17.D) |
-| `ext_toast` `{text, ttl_ms?}` | extension | shown if the panel is open |
+| `ext_text` `{stream_id, delta?, replace?, done?, error?, status?, sources?, suggestions?, finish?}` | extension | broadcast to panels with `blocks` of the text so far (17.D; omitted for a part alone on a finished stream); v5 parts relayed cleaned, `finish` implies `done` |
+| `ext_toast` `{text, ttl_ms?, style?, action?, toast_id?}` | extension | shown if the panel is open; v5: the same `toast_id` replaces the visible toast in place |
+| `ext_push` `{view_session?, view_id, params?}` | extension | v5: event `ext_push {view_session, ext, view_id, params}` to that session's panel (to every panel when `view_session` is absent); `not_found` for an unknown session or view |
+| `ext_view_detail` `{view_session, preview, actions?, status?, clear_query?}` | extension | v5: a `detail` view's surface; event `ext_view_detail` with the cleaned preview (blocks added only when absent), cleaned actions, `status`, `clear_query`; `{dropped:true}` for a session that isn't the caller's |
 | `embed_texts` `{texts, purpose}` | any | ≤ 64 texts of ≤ 8 KiB; `{vectors:[base64 fp16 LE], dim, model}`; `not_ready` while the worker is down |
 | `ext_list` | panel | registered and known extensions with `state` (`connected`, `not_running`, `starting`, `restarting`, `failed`, `disabled`), `managed`, `reason`; subscribes the connection to ext events |
 | `ext_query_main` `{text, gen}` | panel | fans out to the matching sources; reply `{gen, matched:[{ext,source}]}`; answers arrive as `ext_rows` events |
 | `ext_view_open` `{ext, view_id, params?}` | panel | `{view_session, view}` |
 | `ext_view_query` `{view_session, text, filter?}` · `ext_view_close` `{view_session}` | panel | |
 | `ext_select` `{ext, row_id, view_session?}` | panel | asks for a preview; `{request_id}` |
-| `ext_run` `{ext, row_id, action_id, view_session?, form?}` | panel | forwarded as `ext_action` |
+| `ext_run` `{ext, row_id, action_id, view_session?, form?, query?}` | panel | forwarded as `ext_action` (`query` only when sent: ↵ with text in a detail view) |
 | `ext_restart` `{ext}` | panel | managed extensions only |
 
 Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_query`, `ext_view_close`,
 `ext_preview_request`, `ext_action`. Events to a panel: `ext_changed`, `ext_rows` (with `gen`, `ext`,
-`source`), `ext_view_rows`, `ext_view_closed`, `ext_preview`, `ext_text`, `ext_toast`. Config adds
+`source`), `ext_view_rows`, `ext_view_closed`, `ext_preview`, `ext_text`, `ext_toast`, and (v5) `ext_push`,
+`ext_view_detail`. Config adds
 `[extensions.<id>] enabled`.
 
 ### `status` event
@@ -343,3 +346,18 @@ Additive, daemon-written fields inside protocol v4: an `ext_preview` event whose
 carries `blocks` of the stream's whole text so far (`initial`, then deltas, `replace` restarting it; ≤ 64 KiB per stream,
 per extension and `stream_id`, dropped on `done`, `error` or disconnect). Older panels ignore the field. Block shapes and
 the allowed inline HTML: `EXTENSIONS.md` §Blocks.
+
+### Protocol v5 (Phase 17.G, capability `ext-ui-3`)
+
+Additive inside protocol v4; the author's contract is `EXTENSIONS.md` §Protocol v5. `hello` capabilities gain `ext-ui-3`.
+New extension ops `ext_push` and `ext_view_detail` (table above); `ext_text` gains the parts `status`, `sources`
+(`[{n, title, meta?, kind?, target?}]`, title required, `n` defaulting to the position, ≤ 64), `suggestions` (strings,
+≤ 3) and `finish` (`{elapsed_ms, model?}`, ending the stream); `ext_toast` gains `toast_id`; `ext_run` / `ext_action` gain
+`query`. View declarations are normalised at `ext_register` / `ext_update`: `layout` is `list-detail` (default; v4
+`list-preview` is rewritten to it), `detail` or `list`, anything else is `bad_request`; `scopes` / `default_scope` are
+copied to `chips` / `default_chip` when those are absent; a non-string `icon` is dropped. A row's or a detail's action
+may carry `push: {view_id, params}` (kept only with a `view_id`; `params` default `{}`). Previews keep extension-sent
+`blocks` and a text preview's `blocks_before`, cleaned by `crates/troweld/src/ext_blocks.rs` (kinds of 17.D plus
+callout, sources, transcript, diff, mail with `collapsed`, turn, properties; inline HTML cut to the 17.D tag set; ≤ 6
+deep; ≤ 256 KiB JSON else `bad_request`); troweld adds `blocks` from `markdown` only when there are none. `island_post`
+`icon` is passed through untouched (a Lucide name).

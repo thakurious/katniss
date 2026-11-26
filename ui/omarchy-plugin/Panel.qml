@@ -75,7 +75,7 @@ Item {
     return (r && r.rowType) ? r.rowType : ""
   }
   // The footer's Esc: back to the view it came from, or close.
-  readonly property var backKey: ["esc", root.stack.depth > 0 ? "Back" : "Close"]
+  readonly property var backKey: ["esc", root.stack.depth > 0 || root.current.innerDepth > 0 ? "Back" : "Close"]
 
   // Field badge: what indexing is doing, not a result count (upstream AppModel.swift activityBadge).
   readonly property string activityBadge: {
@@ -398,6 +398,13 @@ Item {
     return icons[v] || ""
   }
 
+  // Ctrl+K from anywhere a view hands the keys (the reading zone of a detail).
+  function openActions() {
+    actions.actions = root.actionsFor()
+    if (actions.actions.length)
+      actions.open()
+  }
+
   // Phase 17.B: asks before something that cannot be undone (an extension action's `confirm`, ending a process…).
   function confirm(spec, fn) {
     actions.close()
@@ -622,9 +629,23 @@ Item {
           root.queryEdited()
         })
     }
+    // Protocol v5: an `ext_push` with no session (a toast's button) pushes onto what is on screen: an extension view
+    // takes it into its trail, any other view is left for the extension's with Esc back to it.
+    onExtPush: function (msg) {
+      if (!root.opened || (msg.view_session !== null && msg.view_session !== undefined))
+        return
+      if (root.view === "ext")
+        extView.pushView(msg.view_id, msg.params || ({}), msg.ext)
+      else
+        root.navigate("ext", {
+          "ext": msg.ext,
+          "view_id": msg.view_id,
+          "params": msg.params || ({})
+        }, "push")
+    }
     onExtToast: function (msg) {
       if (root.opened)
-        toast.show(msg.text, msg.action, msg.ext, msg.style, msg.ttl_ms)
+        toast.show(msg.text, msg.action, msg.ext, msg.style, msg.ttl_ms, msg.toast_id)
     }
     // What no single view owns: the views listen for the rest.
     onOpFailed: function (op, error) {
@@ -801,8 +822,8 @@ Item {
             codeMode: searchView.codeMode
             crumb: root.current.crumb
             crumbIcon: root.crumbIconFor(root.view)
-            pushed: viewStack.depth > 0
-            fieldVisible: root.current.hasList !== false
+            pushed: viewStack.depth > 0 || root.current.innerDepth > 0
+            fieldVisible: root.current.fieldShown !== false
             loading: !!root.current.loading
             onBackClicked: root.escapeStep()
             hybridPending: root.phase === "words"
@@ -984,6 +1005,7 @@ Item {
           id: actionBar
           width: parent.width
           status: root.current.statusText
+          statusIcon: root.current.statusIcon || ""
           footerKeys: root.current.footerKeys
           onPrimaryClicked: root.pressEnter("plain")
           onActionsClicked: {

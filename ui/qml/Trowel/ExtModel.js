@@ -314,6 +314,11 @@ function formValues(fields, entered, today) {
       values[f.id] = v === true || v === "true"
       continue
     }
+    // Protocol v5: a readonly field is submitted as it was sent; a disabled one keeps its value too.
+    if (f.kind === "readonly" || f.disabled === true) {
+      values[f.id] = f.value !== undefined && f.value !== null ? f.value : ""
+      continue
+    }
     var bad = ""
     if (f.kind === "date" && String(v).length) {
       var p = parseDate(v, today)
@@ -437,7 +442,7 @@ function fieldMode(field) {
     return uniqueOptions(field.options).length <= 5 ? "segmented" : "dropdown"
   if (k === "email")
     return "tags"
-  var known = ["text", "multiline", "date", "number", "duration", "tags", "toggle", "checkbox", "segmented", "dropdown"]
+  var known = ["text", "multiline", "date", "number", "duration", "tags", "toggle", "checkbox", "segmented", "dropdown", "readonly"]
   return known.indexOf(k) >= 0 ? k : "text"
 }
 
@@ -633,4 +638,196 @@ function tagSuggestions(options, typed, selected, limit) {
       isNew: true
     })
   return out
+}
+
+// ---- Protocol v5 (Phase 17.G): detail views, streams with parts, forms that guard their draft. ----
+
+// What a form field may take keys: a readonly or disabled field is skipped by Tab and never focused.
+function focusable(field) {
+  return !!field && field.kind !== "readonly" && field.disabled !== true
+}
+
+// Whether the user changed a form: any entered value that differs from the field's own (tags compared as lists).
+function isDirty(fields, entered) {
+  var e = entered || {}
+  for (var i = 0; i < (fields || []).length; i++) {
+    var f = fields[i]
+    if (!(f.id in e) || !focusable(f))
+      continue
+    var was = f.value === undefined || f.value === null ? "" : f.value
+    var now = e[f.id]
+    if (Array.isArray(was) || Array.isArray(now)) {
+      if ((Array.isArray(was) ? was : []).join("\u0001") !== (Array.isArray(now) ? now : []).join("\u0001"))
+        return true
+    } else if (String(was) !== String(now)) {
+      return true
+    }
+  }
+  return false
+}
+
+// A text preview's stream (contract 17.G "Streams"): the text so far, troweld's blocks of it, and the parts.
+function newStream(preview) {
+  var initial = String((preview && preview.initial) || "")
+  return {
+    text: initial,
+    blocks: null,
+    streaming: true,
+    error: "",
+    status: "",
+    sources: [],
+    suggestions: [],
+    finish: null,
+    gotText: initial.length > 0
+  }
+}
+
+// One `ext_text` event applied to a stream (a new object; the old one is untouched). `blocks` are kept until an event
+// brings new ones; a text change without blocks drops them so the panel parses the text itself.
+function applyText(st, msg) {
+  var out = {}
+  for (var k in st)
+    out[k] = st[k]
+  var changed = false
+  if (msg.replace !== null && msg.replace !== undefined) {
+    out.text = String(msg.replace)
+    changed = true
+  } else if (msg.delta) {
+    out.text = st.text + msg.delta
+    changed = true
+  }
+  if (msg.blocks !== null && msg.blocks !== undefined && msg.blocks.length !== undefined)
+    out.blocks = msg.blocks
+  else if (changed)
+    out.blocks = null
+  if (msg.status !== null && msg.status !== undefined)
+    out.status = String(msg.status)
+  if (msg.sources && msg.sources.length !== undefined)
+    out.sources = msg.sources
+  if (msg.suggestions && msg.suggestions.length !== undefined)
+    out.suggestions = msg.suggestions.slice(0, 3)
+  if (msg.finish)
+    out.finish = msg.finish
+  if (msg.error)
+    out.error = String(msg.error)
+  if (msg.done || msg.error || msg.finish)
+    out.streaming = false
+  out.gotText = st.gotText || out.text.length > 0
+  return out
+}
+
+// "2.1 s", "12 s", "1 min 5 s".
+function seconds(ms) {
+  var s = Number(ms) / 1000
+  if (!(s >= 0))
+    return ""
+  if (s < 10)
+    return (Math.round(s * 10) / 10).toFixed(1) + " s"
+  if (s < 60)
+    return Math.round(s) + " s"
+  var m = Math.floor(s / 60)
+  return m + " min " + Math.round(s - m * 60) + " s"
+}
+
+// The thinking line: {phase: "active" (spinner + shimmer) | "done" (a caption) | "none", text}. Active while the
+// stream runs and no text has arrived; then the last status as a caption, with the time once `finish` arrives.
+function thinking(st) {
+  if (!st || !st.status)
+    return {
+      phase: "none",
+      text: ""
+    }
+  if (st.streaming && !st.gotText && !st.error)
+    return {
+      phase: "active",
+      text: st.status
+    }
+  var t = st.status
+  if (st.finish && st.finish.elapsed_ms !== undefined && st.finish.elapsed_ms !== null)
+    t += " in " + seconds(st.finish.elapsed_ms)
+  return {
+    phase: "done",
+    text: t
+  }
+}
+
+// The action bar's status for an answer: "Answered in 4.2 s · 3 sources · sonnet" once finished, the thinking words
+// while it runs, else "".
+function answerStatus(st) {
+  if (!st)
+    return ""
+  if (st.finish) {
+    var parts = []
+    if (st.finish.elapsed_ms !== undefined && st.finish.elapsed_ms !== null)
+      parts.push("Answered in " + seconds(st.finish.elapsed_ms))
+    else
+      parts.push("Answered")
+    var n = (st.sources || []).length
+    if (n)
+      parts.push(n + (n === 1 ? " source" : " sources"))
+    if (st.finish.model)
+      parts.push(String(st.finish.model))
+    return parts.join(" · ")
+  }
+  return st.streaming ? (st.status || "") : ""
+}
+
+// Every source a detail shows: the stream's, then each top-level `sources` block's items, in order.
+function allSources(streamSources, blocks) {
+  var out = (streamSources || []).slice()
+  for (var i = 0; i < (blocks || []).length; i++)
+    if (blocks[i] && blocks[i].type === "sources")
+      out = out.concat(blocks[i].items || [])
+  return out
+}
+
+// The source Ctrl+n opens: the one numbered n, else null.
+function sourceFor(list, n) {
+  for (var i = 0; i < (list || []).length; i++)
+    if (Number(list[i].n) === Number(n))
+      return list[i]
+  return null
+}
+
+// Ctrl+K in a detail view: its actions, then "Open source n" for the first nine sources no action's key claims.
+function detailActions(actions, sources) {
+  var out = panelActions({
+    actions: actions || []
+  })
+  var claimed = {}
+  for (var i = 0; i < (actions || []).length; i++)
+    if (actions[i].keys)
+      claimed[actions[i].keys] = true
+  for (var j = 0; j < (sources || []).length; j++) {
+    var n = Number(sources[j].n)
+    if (!(n >= 1 && n <= 9) || claimed["ctrl+" + n])
+      continue
+    out.push({
+      id: "source:" + n,
+      label: "Open " + (sources[j].title || "source " + n),
+      keys: "ctrl " + n,
+      icon: "file-text",
+      destructive: false
+    })
+  }
+  return out
+}
+
+// What a saved view in the push trail keeps: enough to draw it again without asking the extension.
+function viewFrame(v) {
+  return {
+    ext: v.ext,
+    session: v.session,
+    decl: v.decl,
+    held: v.held,
+    status: v.status,
+    counts: v.counts,
+    filter: v.filter,
+    lastParams: v.lastParams,
+    query: v.query,
+    selection: v.selection,
+    navigated: v.navigated,
+    detail: v.detail,
+    pane: v.pane
+  }
 }

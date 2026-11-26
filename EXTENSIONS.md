@@ -1,4 +1,4 @@
-# Writing a Trowel extension (protocol v4)
+# Writing a Trowel extension (protocol v4, with the v5 additions)
 
 An extension is any program, running as you, that connects to Trowel's socket and says what it
 adds. Trowel does not know what the rows mean: it draws them, sends the user's typing and keys back,
@@ -202,6 +202,88 @@ The form draws no button: the action bar's primary shows the submit label and �
 with a sheet first; `opens: "form"` shows the form's skeleton at once. A view's `empty.by_chip: {chip: {title, subtitle}}`
 gives each chip its own empty text. `ext_toast.style` is `progress`, `success`, `failure` or `neutral`. Keys gain `ctrl+t`,
 `ctrl+l`, `ctrl+r`, `ctrl+s`, `ctrl+g`, `ctrl+shift+n`, `ctrl+shift+c`, `ctrl+shift+p` (`ctrl+n` and `space` no longer run actions).
+
+## Protocol v5 (Phase 17.G, capability `ext-ui-3` in `hello`; all additive)
+
+A v4 extension keeps working unchanged. Say `hello` with `protocol: 4` as before; check `capabilities` for `ext-ui-3`
+before relying on anything below. Trowel stays generic: nothing here knows what an "answer" or a "meeting" is.
+
+**View layouts.** A view's `layout` is `"list-detail"` (the default; v4's `"list-preview"` means the same), `"list"` (the
+list at full width, no pane, no previews asked) or `"detail"` (one full-width reading surface, no list). Any other value
+fails `ext_register` / `ext_update` with `bad_request`. `icon` is a Lucide name for the breadcrumb (else the opening
+command's icon). `scopes` / `default_scope` are accepted as aliases of `chips` / `default_chip`; `empty.by_chip` (or
+`by_scope`) gives each one its empty text.
+
+**Pushing a view.** `ext_push {view_session, view_id, params?}` pushes your view `view_id` on top of the view whose
+session that is; Trowel then sends `ext_view_open` for it as usual (with `params`). Esc or ⌫ on an empty field pops back:
+the view below comes back as it was (rows, query, chip, detail) on the exact row it was on, without asking you again, and
+the pushed session gets `ext_view_close`. Without `view_session` (a toast's button, say) every open panel pushes it onto
+whatever it shows (an extension view takes it into its trail; any other view opens it with Esc back). `view_id` must be
+one of your views (`not_found` otherwise). A row action may carry `push: {view_id, params}` instead: running it pushes
+that view with no round trip (no `ext_action` is sent). Closing the panel ends every pushed session.
+
+**Detail views.** A `detail` view answers `ext_view_open` and `ext_view_query` with
+`ext_view_detail {view_session, preview, actions?, status?, clear_query?}`. `preview` is any preview kind (markdown with or
+without `blocks`, a `text` stream, a `form`, an image). `actions` are like a row's (`[{id, label, keys, icon, style,
+confirm, push}]`): ↵ runs the one keyed `enter` (else the first), Ctrl+1–9 and the view key pool run theirs, Ctrl+K lists
+them (plus "Open source n" for the sources no action claims); `ext_action` arrives with `row_id: ""`. The field stays
+live: typing sends `ext_view_query` (a follow-up box, a transcript filter), and ↵ with text runs the `enter` action with
+`query` set to the text in `ext_action`. `status` is the action bar's text (a finished answer without one shows
+"Answered in 4.2 s · 3 sources · model"). `clear_query: true` empties the field after this detail arrives (a follow-up
+was taken). The card spans the panel (6 px margins), its content column is at most 680 px with 20 × 28 padding; ↑↓ and
+PgUp/PgDn from the field scroll it. When a transcript segment has `hit: true` the card scrolls to the first hit.
+
+**Streams (Ask).** `ext_text` may carry these parts besides `delta` / `replace` (troweld relays them, cleaned):
+- `status`: a thinking line ("Searching your history…", "Reading 12 notes") drawn with a spinner and a shimmer until the
+  first text arrives, then collapsed to a caption with a check; send a last `status` with `finish` ("Read 12 notes") and
+  the caption reads "Read 12 notes in 2.1 s".
+- `sources: [{n, title, meta?, kind?, target?}]` (title required, `n` defaults to the position): the Sources block under
+  the answer, 32 px rows (citation chip, title, meta). Ctrl+n, a click, a `[n]` chip in the text, or ↵ on the row in the
+  reading zone sends `ext_action {action_id: "source:N"}`.
+- `suggestions: [string]` (at most 3): chips under the answer; a click or ↵ on a focused one sends
+  `ext_action {action_id: "suggest:I"}` (0-based).
+- `finish: {elapsed_ms, model?}`: the answer is complete (it also ends the stream, like `done`).
+A part alone after the stream finished leaves the text as drawn. A `text` preview may carry `question` (drawn above the
+answer in the heading style) and `blocks_before` (blocks drawn above the question: earlier turns of a conversation, under
+a rule). A whole conversation can also be sent as blocks with `turn` separators.
+
+**More blocks.** You may send `preview.blocks` yourself (a markdown preview, a detail, `blocks_before`); troweld keeps them
+and only parses `markdown` into blocks when there are none. They are cleaned to these shapes (unknown kinds dropped, at
+most 6 deep, 256 KiB of JSON); every `H` is cut to the inline tags of §Blocks, everything else escaped; plain fields are
+drawn as plain text:
+```json
+{"type":"callout","tone":"info|warning|danger|neutral","title":"H?","html":"H"}
+{"type":"sources","items":[{"n":1,"title":"Paygate provider","meta":"PR · 25 Aug","target":"pr:1479"}]}
+{"type":"transcript","segments":[{"t":"03:12","speaker":"Jazer","speaker_index":1,"html":"H","hit":false}]}
+{"type":"diff","rows":[{"label":"Status","old":"In Progress","new":"Done"},{"label":"Due","new":"Fri"}]}
+{"type":"mail","from":"Mara","to":["You"],"cc":[],"subject":"Invoice","date":"Tue 8 Sep","collapsed":false,"blocks":[…]}
+{"type":"turn","question":"Which payment providers do we use?"}
+{"type":"properties","items":[{"label":"Due","value":"Fri","tone":"warning","note":"in 2 days"}]}
+```
+A transcript shows `mm:ss` times (a segment may send `t_ms` instead of `t`, or `text` instead of `html`), the speaker's
+name above the first segment of a run in `speaker-1…4` (from `speaker_index`, else by order), and hits on an accent band.
+A diff strikes the old value through. A `collapsed` mail is one line "From · date · subject" that opens on a click or ↵.
+Property values are plain text.
+
+**Reading zone.** → on an empty field (or Ctrl+→, or a click on the card) gives the preview or detail card the keys and a
+2 px focus ring: ↑↓ scroll 3 lines, Space / Shift+Space and PgDn / PgUp a page, Home / End, Tab / Shift+Tab walk links,
+citation chips, source rows, suggestion chips and folded mails, ↵ opens the focused one, Ctrl+A selects all text and
+Ctrl+C copies the selection (or, after Ctrl+A or with nothing selected, the whole card as plain text: code fenced, tables
+as Markdown, sources listed); Ctrl+K and your actions' keys still work; Esc, ← or a typed character (which goes to the
+field) give the keys back. A mouse selection stays inside one block; Ctrl+A then Ctrl+C is how to take everything.
+
+**Forms.** Field `kind: "readonly"` shows its `value` as text (not editable, skipped by Tab); `disabled: true` draws any
+field dimmed and takes no keys. Both are submitted with their value as sent. A form with `dirty_guard: true` asks
+"Discard your changes?" (a ConfirmSheet) before a changed form is left: Esc / ⌫ popping the view, or the selection moving
+to another row. `layout: "page"` keeps the fields in a column of at most 520 px (a form that is a whole detail view).
+
+**Toasts.** `ext_toast.toast_id` (named so because `id` is the request envelope's): a toast with the same `toast_id` as
+the visible one updates it in place, words and icon only (`progress` "Sharing…" → `success` "Shared").
+
+**Island.** `island_post` activity `icon` is a Lucide name (or an older glyph name); troweld passes it through untouched
+and the Island draws an unknown name as circle-help.
+
+`tests/ext-demo/almanac_like.py` uses all of it (views `ask`, `calls`, `meeting`, `note`); `ui/harness/check.py` drives it.
 
 ## Managed extensions
 

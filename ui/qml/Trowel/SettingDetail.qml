@@ -3,16 +3,19 @@ import Quickshell
 import Quickshell.Io
 import "SettingsModel.js" as SettingsModel
 
-// The Settings view's right pane (DECISIONS D26): the selected setting and a live control for it.
-// It works with the mouse, and from the keyboard once the list hands it the focus (Tab or ↵):
-// ↑/↓ move the cursor, ↵/Space act, ←/→ change a choice or a switch, ⌫ twice removes an entry,
-// Esc goes back to the list (`done`). Adding to a list opens a field: Tab completes a folder,
-// ↓ walks the suggestions, ↵ adds, Ctrl+O opens the system folder picker, Esc cancels.
+// The Settings view's detail card (DECISIONS D26; design system: Trowel settings). The selected setting's title in
+// `titleLg`, its description as body text, then its editor: the shortcut recorder, a toggle row, a segmented control,
+// an editable list (rows with remove, "Add folder…"), action rows (an irreversible one asks with a ConfirmSheet), and
+// read-only properties. The list hands it the keyboard with → or ↵ (`enter`); then ↑/↓ move the cursor, ↵/Space act,
+// ←/→ change a choice or a switch, ⌫ twice removes an entry, Esc goes back to the list (`done`). Adding to a list
+// opens a field: Tab completes a folder, ↓ walks the suggestions, ↵ adds, Ctrl+O opens the folder picker, Esc cancels.
 FocusScope {
   id: root
   property var entry: null
   required property var store
-  // The panel shows these in its footer while the pane has the focus.
+  // `function (spec, onConfirm)`: the panel's ConfirmSheet. Without it a dangerous action asks for a second ↵.
+  property var confirm: null
+  // The panel's action bar reads these while the editor has the focus.
   readonly property var hints: root.hintsFor()
 
   property int cursor: 0
@@ -32,6 +35,14 @@ FocusScope {
         return i
     return -1
   }
+  readonly property var options: root.entry && root.entry.type === "choice" ? SettingsModel.optionsFor(root.entry, root.ctx) : []
+  readonly property int optionIndex: {
+    for (var i = 0; i < root.options.length; i++)
+      if (root.options[i].value === root.current)
+        return i
+    return -1
+  }
+  readonly property var cursorItem: root.items[root.cursor] || ({})
 
   signal done
   signal toast(string text)
@@ -45,24 +56,13 @@ FocusScope {
     root.error = ""
     root.completions = []
     root.cursor = 0
-    root.cursorToValue()
     flick.contentY = 0
   }
 
-  // On a choice, the cursor starts at the value in use.
-  function cursorToValue() {
-    if (root.entry && root.entry.type === "choice") {
-      var opts = SettingsModel.optionsFor(root.entry, root.ctx)
-      for (var i = 0; i < opts.length; i++)
-        if (opts[i].value === root.current)
-          root.cursor = i
-    }
-  }
-
-  // Called by the panel (Tab / ↵ on the row): take the keyboard.
+  // Called by the view (→ or ↵ on the row): take the keyboard.
   function enter() {
-    root.cursorToValue()
-    root.forceActiveFocus()
+    root.cursor = Math.max(0, Math.min(root.cursor, root.items.length - 1))
+    root.focusEditor()
     if (root.entry && root.entry.type === "list" && root.items.length === 1 && root.items[0].kind === "add")
       root.startAdd()
   }
@@ -80,16 +80,10 @@ FocusScope {
       return [{
           "kind": "hotkey"
         }]
-    if (e.type === "choice") {
-      var opts = SettingsModel.optionsFor(e, root.ctx)
-      for (var i = 0; i < opts.length; i++)
-        out.push({
-          "kind": "option",
-          "label": opts[i].label,
-          "value": opts[i].value
-        })
-      return out
-    }
+    if (e.type === "choice")
+      return [{
+          "kind": "choice"
+        }]
     if (e.type === "list") {
       var list = root.current || []
       for (var j = 0; j < list.length; j++)
@@ -119,39 +113,65 @@ FocusScope {
         "kind": "button",
         "id": acts[a].id,
         "label": acts[a].label,
-        "danger": !!acts[a].danger
+        "danger": !!acts[a].danger,
+        "confirm": acts[a].confirm || null
       })
     return out
   }
 
+  // What ↵ does in the editor now (the action bar shows it), then Esc.
   function hintsFor() {
     var e = root.entry
     if (!e)
       return []
     if (root.recording)
-      return [["keys", "New shortcut"], ["esc", "Cancel"]]
-    if (root.adding && root.items[root.cursor] && root.items[root.cursor].kind === "field") {
-      if (e.mode === "folder")
-        return [["↵", "Add"], ["tab", "Complete"], ["ctrl O", "Browse"], ["esc", "Cancel"]]
-      return [["↵", "Add"], ["↓", "Suggestions"], ["esc", "Cancel"]]
-    }
-    var it = root.items[root.cursor] || {}
+      return [["↵", "Record"], ["esc", "Cancel"]]
+    if (root.adding && root.cursorItem.kind === "field")
+      return [["↵", "Add"], ["esc", "Cancel"]]
+    var it = root.cursorItem
     var h = []
-    if (it.kind === "option")
-      h = [["↑↓", "Move"], ["↵", "Choose"]]
+    if (it.kind === "choice")
+      h = [["↵", "Done"]]
     else if (it.kind === "toggle")
-      h = [["↵", "Toggle"], ["←→", "Off / On"]]
+      h = [["↵", root.current ? "Turn off" : "Turn on"]]
     else if (it.kind === "hotkey")
-      h = [["↵", "Record"]]
+      h = [["↵", "Record shortcut"]]
     else if (it.kind === "entry")
-      h = (e.mode === "folder" ? [["↵", "Open"]] : []).concat([["⌫", "Remove"]])
+      h = e.mode === "folder" ? [["↵", "Open folder"]] : []
     else if (it.kind === "add")
-      h = [["↵", e.mode === "folder" ? "Add Folder" : "Add"]].concat(e.mode === "folder" ? [["ctrl O", "Browse"]] : [])
+      h = [["↵", root.addLabel()]]
     else if (it.kind === "suggest")
-      h = [["↵", "Add"]].concat(e.mode === "folder" ? [["tab", "Open"]] : [])
+      h = [["↵", "Add"]]
     else if (it.kind === "button")
       h = [["↵", root.armed === it.id ? "Confirm" : it.label]]
     return h.concat([["esc", "Back"]])
+  }
+
+  function actionIcon(it) {
+    if (it.danger)
+      return "trash-2"
+    if (it.id === "model_download" || it.id === "clip_import")
+      return "download"
+    if (String(it.id).indexOf("open_") === 0)
+      return "folder-open"
+    if (it.id === "doctor")
+      return "refresh-cw"
+    return "chevron-right"
+  }
+
+  // The keyboard goes to the editor: the segmented control holds it for a choice (its focus ring shows; the keys it
+  // leaves reach this scope), the scope itself otherwise.
+  function focusEditor() {
+    if (root.entry && root.entry.type === "choice")
+      segmented.forceActiveFocus()
+    else
+      root.forceActiveFocus()
+  }
+
+  function addLabel() {
+    if (!root.entry)
+      return "Add…"
+    return root.entry.mode === "folder" ? "Add folder…" : (root.entry.mode === "ext" ? "Add file type…" : "Add app…")
   }
 
   function prettyItem(v) {
@@ -199,7 +219,7 @@ FocusScope {
     if (it && it.kind === "field")
       field.forceActiveFocus()
     else
-      root.forceActiveFocus()
+      root.focusEditor()
     root.revealCursor()
   }
 
@@ -224,36 +244,59 @@ FocusScope {
     })
   }
 
+  // A choice by index, from the segmented control or ←/→.
+  function choose(i) {
+    if (!root.entry || i < 0 || i >= root.options.length)
+      return
+    if (root.options[i].value !== root.current)
+      root.store.set(root.entry, root.options[i].value)
+  }
+
+  // An action that cannot be undone: the ConfirmSheet (the keys go back to the list first, where the sheet reads
+  // them), else a second ↵ within 3 s.
+  function runAction(it) {
+    if (it.confirm && root.confirm) {
+      root.armed = ""
+      root.done()
+      root.confirm(it.confirm, function () {
+        root.store.run(it.id)
+      })
+      return
+    }
+    if (it.danger && root.armed !== it.id) {
+      root.armed = it.id
+      disarm.restart()
+      return
+    }
+    root.armed = ""
+    root.store.run(it.id)
+  }
+
   function activate(it) {
     var e = root.entry
     if (!it || !e)
       return
     if (it.kind === "toggle")
       root.store.toggle(e)
-    else if (it.kind === "hotkey")
+    else if (it.kind === "hotkey") {
+      root.store.hotkeyConflict = ""
       root.recording = true
-    else if (it.kind === "option")
-      root.store.set(e, it.value)
+    } else if (it.kind === "choice")
+      root.done()
     else if (it.kind === "entry") {
       if (e.mode === "folder")
-        Quickshell.execDetached(["xdg-open", String(it.value)])
+        Quickshell.execDetached(["xdg-open", root.store.expand(String(it.value))])
     } else if (it.kind === "add")
       root.startAdd()
     else if (it.kind === "field")
       root.submit(field.text)
     else if (it.kind === "suggest")
       root.submit(it.value)
-    else if (it.kind === "button") {
-      if (it.danger && root.armed !== it.id) {
-        root.armed = it.id
-        disarm.restart()
-        return
-      }
-      root.armed = ""
-      root.store.run(it.id)
-    }
+    else if (it.kind === "button")
+      root.runAction(it)
   }
 
+  // ⌫ on an entry: the first press arms it, the second within 3 s removes it (a toast says so).
   function removeAt(i) {
     var it = root.items[i]
     if (!it || it.kind !== "entry")
@@ -353,56 +396,17 @@ FocusScope {
     completer.running = true
   }
 
-  // SUPER is added when no modifier was held (UI-DESIGN §8: a bare key is never a global bind).
-  function chordOf(event) {
-    var k = event.key
-    if (k === Qt.Key_Control || k === Qt.Key_Shift || k === Qt.Key_Alt || k === Qt.Key_Meta || k === Qt.Key_Super_L || k === Qt.Key_Super_R)
-      return ""
-    var name = ""
-    if (k >= Qt.Key_A && k <= Qt.Key_Z)
-      name = String.fromCharCode(k)
-    else if (k >= Qt.Key_0 && k <= Qt.Key_9)
-      name = String.fromCharCode(k)
-    else if (k >= Qt.Key_F1 && k <= Qt.Key_F12)
-      name = "F" + (k - Qt.Key_F1 + 1)
-    else if (k === Qt.Key_Space)
-      name = "SPACE"
-    else if (k === Qt.Key_Return || k === Qt.Key_Enter)
-      name = "RETURN"
-    else if (k === Qt.Key_Slash)
-      name = "SLASH"
-    else if (k === Qt.Key_Period)
-      name = "PERIOD"
-    else if (k === Qt.Key_Comma)
-      name = "COMMA"
-    if (!name.length)
-      return ""
-    var parts = []
-    if (event.modifiers & Qt.MetaModifier)
-      parts.push("SUPER")
-    if (event.modifiers & Qt.ControlModifier)
-      parts.push("CTRL")
-    if (event.modifiers & Qt.AltModifier)
-      parts.push("ALT")
-    if (event.modifiers & Qt.ShiftModifier)
-      parts.push("SHIFT")
-    if (!parts.length)
-      parts.push("SUPER")
-    parts.push(name)
-    return parts.join(" + ")
-  }
-
   Keys.onPressed: function (event) {
     var e = root.entry
     if (!e)
       return
     var ctrl = event.modifiers & Qt.ControlModifier
-    var it = root.items[root.cursor] || {}
+    var it = root.cursorItem
     if (root.recording) {
       if (event.key === Qt.Key_Escape) {
         root.recording = false
       } else {
-        var chord = root.chordOf(event)
+        var chord = recorder.chordOf(event)
         if (!chord.length)
           return
         root.recording = false
@@ -424,11 +428,7 @@ FocusScope {
     } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
       var step = event.key === Qt.Key_Left ? -1 : 1
       if (e.type === "choice") {
-        var v = SettingsModel.stepChoice(e, root.ctx, step)
-        if (v !== root.current) {
-          root.store.set(e, v)
-          root.cursor = Math.max(0, Math.min(root.items.length - 1, root.cursor + step))
-        }
+        root.choose(Math.max(0, Math.min(root.options.length - 1, root.optionIndex + step)))
       } else if (e.type === "toggle") {
         if (root.current !== (step > 0))
           root.store.set(e, step > 0)
@@ -456,15 +456,25 @@ FocusScope {
     onTriggered: root.armed = ""
   }
 
+  // The card's focus ring while the editor has the keyboard (the card itself is ViewBase's).
   Rectangle {
+    visible: root.focused && !!root.entry
     anchors.fill: parent
-    color: root.focused ? Theme.alpha(Theme.accent, 0.035) : "transparent"
+    anchors.margins: 6
+    anchors.leftMargin: 4
+    radius: Tokens.radiusMd
+    color: "transparent"
+    border.width: 2
+    border.color: Tokens.focus
+    z: 2
   }
 
   Flickable {
     id: flick
     anchors.fill: parent
-    contentHeight: col.implicitHeight + 32
+    anchors.margins: 6
+    anchors.leftMargin: 4
+    contentHeight: col.implicitHeight + 40
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     visible: !!root.entry
@@ -472,60 +482,120 @@ FocusScope {
     Column {
       id: col
       x: 20
-      y: 18
-      width: flick.width - 40
-      spacing: 14
-
-      // Header: glyph tile, title, section.
-      Row {
-        spacing: 12
-        Rectangle {
-          width: 38
-          height: 38
-          radius: Theme.innerRadius(Theme.panelRadius()) + 3
-          color: Theme.alpha(Theme.accent, 0.16)
-          Text {
-            anchors.centerIn: parent
-            text: root.entry ? root.entry.glyph : ""
-            color: Theme.accent
-            font.family: Theme.monoFamily
-            font.pixelSize: 17
-          }
-        }
-        Column {
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: 2
-          Text {
-            text: root.entry ? root.entry.title : ""
-            color: Theme.foreground
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.rowTitleSize + 3
-            font.weight: Font.DemiBold
-          }
-          Text {
-            text: root.entry ? root.entry.section : ""
-            color: Theme.secondary
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.captionSize
-          }
-        }
-      }
+      y: 20
+      width: Math.min(flick.width - 40, Tokens.px(560))
+      spacing: 0
 
       Text {
         width: col.width
+        text: root.entry ? root.entry.title : ""
+        wrapMode: Text.WordWrap
+        color: Tokens.text
+        Component.onCompleted: Type.apply(this, Type.titleLg)
+      }
+      Item {
+        width: 1
+        height: 6
+      }
+      // The description: body text, at most 64 characters a line.
+      Text {
+        width: Math.min(col.width, Tokens.px(64 * 7))
         wrapMode: Text.Wrap
         text: root.entry ? root.entry.detail : ""
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize + 1
-        lineHeight: 1.2
+        color: Tokens.textSecondary
+        Component.onCompleted: Type.apply(this, Type.body)
+      }
+      Item {
+        width: 1
+        height: Tokens.space5
       }
 
-      // Read-only lines of an info entry.
+      // ---- the editor ----
+
+      // Shortcut
+      HotkeyRecorder {
+        id: recorder
+        visible: !!root.entry && root.entry.type === "hotkey"
+        width: col.width
+        external: true
+        chord: String(root.current || "")
+        recording: root.recording
+        focused: root.focused && root.cursorItem.kind === "hotkey"
+        conflict: root.store.hotkeyConflict
+        onCaptureRequested: {
+          root.cursor = 0
+          root.forceActiveFocus()
+          root.activate({
+            "kind": "hotkey"
+          })
+        }
+      }
+
+      // Toggle row: the setting's name and the switch, on the field fill.
+      Rectangle {
+        visible: !!root.entry && root.entry.type === "toggle"
+        width: col.width
+        height: Tokens.px(40)
+        radius: Tokens.radiusSm
+        color: toggleMouse.containsMouse ? Tokens.surface2 : Tokens.window
+        border.width: 1
+        border.color: root.focused ? Tokens.focus : Tokens.borderStrong
+        Text {
+          anchors.left: parent.left
+          anchors.leftMargin: 12
+          anchors.right: toggle.left
+          anchors.rightMargin: 12
+          anchors.verticalCenter: parent.verticalCenter
+          elide: Text.ElideRight
+          text: root.current ? "On" : "Off"
+          color: Tokens.text
+          Component.onCompleted: Type.apply(this, Type.body)
+        }
+        ToggleSwitch {
+          id: toggle
+          anchors.right: parent.right
+          anchors.rightMargin: 12
+          anchors.verticalCenter: parent.verticalCenter
+          checked: !!root.current
+        }
+        MouseArea {
+          id: toggleMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: {
+            root.cursor = 0
+            root.forceActiveFocus()
+            root.store.toggle(root.entry)
+          }
+        }
+      }
+
+      // Choice: a segmented control; ←/→ move it, a click picks.
+      SegmentedField {
+        id: segmented
+        visible: !!root.entry && root.entry.type === "choice"
+        width: col.width
+        activeFocusOnTab: false
+        options: root.options.map(function (o, i) {
+          return {
+            "id": String(i),
+            "label": o.label
+          }
+        })
+        current: root.optionIndex
+        onPicked: function (i) {
+          root.cursor = 0
+          root.focusEditor()
+          root.choose(i)
+        }
+      }
+
+      // Read-only properties of an info entry: label, value (a tone dot when the line has a level).
       Column {
         visible: lineRep.count > 0
         width: col.width
-        spacing: 0
+        spacing: Tokens.space2
         Repeater {
           id: lineRep
           model: root.entry && root.entry.type === "info" ? SettingsModel.infoLines(root.entry, root.ctx) : []
@@ -533,72 +603,77 @@ FocusScope {
             id: line
             required property var modelData
             width: col.width
-            height: Math.max(28, lineValue.implicitHeight + 10)
-            Rectangle {
-              width: parent.width
-              height: Theme.hairlineWidth()
-              anchors.bottom: parent.bottom
-              color: Theme.hairline
+            height: Math.max(lineLabel.implicitHeight, lineValue.implicitHeight)
+            Text {
+              id: lineLabel
+              width: Tokens.px(120)
+              elide: Text.ElideRight
+              text: line.modelData.label
+              color: Tokens.textSecondary
+              font.family: Type.sans
+              font.pixelSize: Type.label.size
+              font.weight: Type.label.weight
+              font.features: Type.features
+              lineHeightMode: Text.FixedHeight
+              lineHeight: Type.body.lineHeight
             }
-            Row {
-              anchors.left: parent.left
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: 8
-              Rectangle {
-                visible: !!line.modelData.level
-                anchors.verticalCenter: parent.verticalCenter
-                width: 7
-                height: 7
-                radius: 3.5
-                color: line.modelData.level === "OK" ? Theme.brandLeaf : (line.modelData.level === "WARN" ? Theme.brandAmber : Theme.urgentText)
-              }
-              Text {
-                text: line.modelData.label
-                color: Theme.foreground
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.captionSize + 1
-              }
+            Rectangle {
+              id: levelDot
+              visible: !!line.modelData.level
+              x: lineLabel.width + 8
+              y: (Type.body.lineHeight - height) / 2
+              width: 6
+              height: 6
+              radius: 3
+              color: line.modelData.level === "OK" ? Tokens.success : (line.modelData.level === "WARN" ? Tokens.warning : Tokens.danger)
             }
             Text {
               id: lineValue
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              width: Math.min(implicitWidth, parent.width * 0.62)
-              horizontalAlignment: Text.AlignRight
-              elide: Text.ElideMiddle
+              x: lineLabel.width + 8 + (levelDot.visible ? 14 : 0)
+              width: line.width - x
+              wrapMode: Text.Wrap
               text: line.modelData.value
-              color: Theme.secondary
-              font.family: Theme.fontFamily
-              font.pixelSize: Theme.captionSize + 1
+              color: Tokens.text
+              Component.onCompleted: Type.apply(this, Type.body)
             }
           }
         }
       }
-
       Text {
         visible: !!root.entry && root.entry.id === "health" && lineRep.count === 0
         text: "Checking…"
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize + 1
+        color: Tokens.textSecondary
+        Component.onCompleted: Type.apply(this, Type.body)
+      }
+      Item {
+        visible: lineRep.count > 0 && root.entry && root.entry.type === "info" && root.items.length > 0
+        width: col.width
+        height: Tokens.space5
+        Rectangle {
+          anchors.verticalCenter: parent.verticalCenter
+          width: parent.width
+          height: 1
+          color: Tokens.border
+        }
       }
 
       Text {
-        visible: root.entry && root.entry.type === "list" && (root.current || []).length === 0 && !root.adding
+        visible: !!root.entry && root.entry.type === "list" && (root.current || []).length === 0 && !root.adding
         width: col.width
         wrapMode: Text.Wrap
+        bottomPadding: Tokens.space2
         text: root.entry ? (root.entry.empty || "") : ""
-        color: Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.captionSize + 1
-        font.italic: true
+        color: Tokens.textSecondary
+        Component.onCompleted: Type.apply(this, Type.body)
       }
 
-      // The control: every item the cursor can reach. The add field is not a delegate: the
-      // items change as you type (suggestions), and a rebuilt delegate would drop its focus.
+      // List entries, "Add…", the add field, suggestions and action rows: every item the cursor can reach. The field
+      // is not a delegate: the items change as you type (suggestions), and a rebuilt delegate would drop its focus.
       Column {
-        width: col.width
-        spacing: 2
+        visible: !!root.entry && (root.entry.type === "list" || root.entry.type === "action" || root.entry.type === "info")
+        x: -6
+        width: col.width + 12
+        spacing: 0
         Repeater {
           id: repA
           model: root.items.slice(0, root.fieldIndex < 0 ? root.items.length : root.fieldIndex)
@@ -606,51 +681,62 @@ FocusScope {
             offset: 0
           }
         }
-        Rectangle {
+        Item {
           id: fieldCell
           visible: root.adding
-          width: col.width
-          height: visible ? fieldBox.implicitHeight + 18 : 0
-          radius: Theme.innerRadius(Theme.panelRadius()) + 2
-          color: Theme.keycapFill
-          border.width: 1
-          border.color: Theme.alpha(Theme.accent, field.activeFocus ? 0.7 : 0.35)
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.IBeamCursor
-            onClicked: {
-              root.cursor = root.fieldIndex
-              field.forceActiveFocus()
-            }
-          }
+          width: parent.width
+          height: visible ? fieldBox.implicitHeight + 12 : 0
           Column {
             id: fieldBox
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
+            x: 6
+            y: 6
+            width: parent.width - 12
             spacing: 6
-            Row {
+            Item {
               width: parent.width
-              spacing: 10
-              Text {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                horizontalAlignment: Text.AlignHCenter
-                text: "\uf067"
-                color: Theme.accent
-                font.family: Theme.monoFamily
-                font.pixelSize: Theme.captionSize + 1
+              height: Tokens.controlHeight
+              // 3 px accentSoft halo outside a focused field.
+              Rectangle {
+                visible: field.activeFocus
+                anchors.fill: parent
+                anchors.margins: -3
+                radius: Tokens.radiusSm + 3
+                color: "transparent"
+                border.width: 3
+                border.color: Tokens.accentSoft
+              }
+              Rectangle {
+                anchors.fill: parent
+                radius: Tokens.radiusSm
+                color: Tokens.window
+                border.width: 1
+                border.color: root.error.length ? Tokens.danger : (field.activeFocus ? Tokens.focus : Tokens.borderStrong)
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.IBeamCursor
+                onClicked: {
+                  root.cursor = root.fieldIndex
+                  field.forceActiveFocus()
+                }
               }
               TextInput {
                 id: field
-                width: parent.width - 26
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                color: Theme.foreground
-                selectionColor: Theme.alpha(Theme.accent, 0.4)
-                font.family: Theme.monoFamily
-                font.pixelSize: Theme.rowTitleSize
+                color: Tokens.text
+                selectionColor: Tokens.accentSoft
+                selectedTextColor: Tokens.text
+                cursorDelegate: Rectangle {
+                  width: 1.5
+                  color: Tokens.accent
+                  visible: field.cursorVisible
+                }
+                font.family: root.entry && root.entry.mode === "folder" ? Type.mono : Type.sans
+                font.pixelSize: Type.body.size
                 clip: true
                 onTextEdited: {
                   root.error = ""
@@ -664,7 +750,7 @@ FocusScope {
                 Text {
                   visible: !field.text.length
                   text: root.entry && root.entry.mode === "ext" ? "log" : (root.entry && root.entry.mode === "app" ? "org.keepassxc.KeePassXC" : "~/")
-                  color: Theme.alpha(Theme.foreground, 0.32)
+                  color: Tokens.textTertiary
                   font: field.font
                 }
                 Keys.onPressed: function (event) {
@@ -688,9 +774,9 @@ FocusScope {
                 }
               }
             }
+            // Help under the field, or the error in its place.
             Text {
               width: parent.width
-              leftPadding: 26
               wrapMode: Text.Wrap
               text: {
                 if (root.error.length)
@@ -698,14 +784,13 @@ FocusScope {
                 if (!root.entry)
                   return ""
                 if (root.entry.mode === "folder")
-                  return "Tab completes · ↓ suggestions · ↵ adds · Ctrl+O browses · Esc cancels"
+                  return "Tab completes the path, ↓ shows the matches, Ctrl O opens the folder picker."
                 if (root.entry.mode === "app")
-                  return "A window class, or ↓ for an app that's open · Esc cancels"
-                return "An extension, like log · Esc cancels"
+                  return "An app's window class, or ↓ for an app that's open now."
+                return "A file extension, like log."
               }
-              color: root.error.length ? Theme.urgentText : Theme.secondary
-              font.family: Theme.fontFamily
-              font.pixelSize: Theme.captionSize
+              color: root.error.length ? Tokens.danger : Tokens.textSecondary
+              Component.onCompleted: Type.apply(this, Type.caption)
             }
           }
         }
@@ -720,27 +805,27 @@ FocusScope {
     }
   }
 
-  component Cell: Rectangle {
+  // One reachable line of the editor: a list entry (icon, value, remove), "Add…", a suggestion or an action. 36 px,
+  // `selected` under the cursor, `surface2` on hover.
+  component Cell: Item {
     id: cell
     required property var modelData
     required property int index
     property int offset: 0
     readonly property int at: cell.index + cell.offset
     readonly property bool here: root.focused && root.cursor === cell.at
-    readonly property bool chosen: cell.modelData.kind === "option" && cell.modelData.value === root.current
     readonly property bool arming: root.armed === "rm:" + cell.modelData.value
-    width: col.width
-    height: (cell.modelData.kind === "toggle" || cell.modelData.kind === "hotkey" || cell.arming || !!cell.modelData.problem) ? 46 : 34
-    radius: Theme.innerRadius(Theme.panelRadius()) + 2
-    color: {
-      if (cell.here)
-        return Theme.selectedFill
-      if (cell.modelData.kind === "toggle" || cell.modelData.kind === "hotkey")
-        return Theme.keycapFill
-      return mouse.containsMouse ? Theme.keycapFill : "transparent"
+    readonly property bool confirming: cell.modelData.kind === "button" && root.armed === cell.modelData.id
+    readonly property string kind: cell.modelData.kind
+    readonly property bool tall: cell.kind === "entry" && (cell.arming || !!cell.modelData.problem)
+    width: parent ? parent.width : 0
+    height: cell.tall ? Tokens.richRowHeight : Tokens.rowHeight
+
+    Rectangle {
+      anchors.fill: parent
+      radius: Tokens.radiusMd
+      color: cell.here ? Tokens.selected : (mouse.containsMouse ? Tokens.surface2 : "transparent")
     }
-    border.width: cell.here ? 1 : 0
-    border.color: Theme.alpha(Theme.accent, 0.5)
 
     MouseArea {
       id: mouse
@@ -754,143 +839,83 @@ FocusScope {
       }
     }
 
-    // option: radio + label
-    Row {
-      visible: cell.modelData.kind === "option"
-      anchors.left: parent.left
-      anchors.leftMargin: 12
+    Icon {
+      id: cellIcon
+      x: 10
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 10
-      Rectangle {
-        anchors.verticalCenter: parent.verticalCenter
-        width: 14
-        height: 14
-        radius: 7
-        color: "transparent"
-        border.width: cell.chosen ? 4 : 1.5
-        border.color: cell.chosen ? Theme.accent : Theme.alpha(Theme.foreground, 0.4)
+      name: {
+        if (cell.kind === "add")
+          return "plus"
+        if (cell.kind === "button")
+          return root.actionIcon(cell.modelData)
+        if (root.entry && root.entry.mode === "folder")
+          return "folder"
+        if (root.entry && root.entry.mode === "ext")
+          return "file"
+        return "app-window"
       }
-      Text {
-        text: cell.modelData.label || ""
-        color: cell.chosen ? Theme.foreground : Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.rowTitleSize
-        font.weight: cell.chosen ? Font.Medium : Font.Normal
-      }
+      color: cell.kind === "add" ? Tokens.accentText : (cell.modelData.danger ? Tokens.danger : (cell.here ? Tokens.text : Tokens.textSecondary))
     }
 
-    // toggle: state + switch
-    Item {
-      visible: cell.modelData.kind === "toggle"
-      anchors.fill: parent
-      anchors.leftMargin: 14
-      anchors.rightMargin: 14
-      Text {
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        text: root.current ? "On" : "Off"
-        color: Theme.foreground
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.rowTitleSize + 1
-        font.weight: Font.Medium
-      }
-      ToggleSwitch {
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        checked: !!root.current
-      }
-    }
-
-    // hotkey: keycaps
-    Item {
-      visible: cell.modelData.kind === "hotkey"
-      anchors.fill: parent
-      anchors.leftMargin: 14
-      anchors.rightMargin: 14
-      Text {
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        text: root.recording ? "Press a key (Super is added)…" : "Shortcut"
-        color: root.recording ? Theme.accentText : Theme.secondary
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.rowTitleSize
-      }
-      Row {
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 4
-        opacity: root.recording ? 0.35 : 1
-        Repeater {
-          model: String(root.current || "").split("+").map(function (s) {
-            return s.replace(/^\s+|\s+$/g, "")
-          }).filter(function (s) {
-            return s.length
-          })
-          delegate: Keycap {
-            required property var modelData
-            label: modelData
-            size: Theme.captionSize + 1
-          }
-        }
-      }
-    }
-
-    // entry / suggest / add / button
-    Row {
-      visible: cell.modelData.kind === "entry" || cell.modelData.kind === "suggest" || cell.modelData.kind === "add" || cell.modelData.kind === "button"
-      anchors.left: parent.left
-      anchors.leftMargin: 12
-      anchors.right: parent.right
-      anchors.rightMargin: 12
+    Column {
+      anchors.left: cellIcon.right
+      anchors.leftMargin: 10
+      anchors.right: removeBtn.visible ? removeBtn.left : parent.right
+      anchors.rightMargin: 10
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 10
+      spacing: 0
       Text {
-        anchors.verticalCenter: parent.verticalCenter
-        width: 16
-        horizontalAlignment: Text.AlignHCenter
+        width: parent.width
+        elide: Text.ElideMiddle
         text: {
-          var k = cell.modelData.kind
-          if (k === "add")
-            return "\uf067"
-          if (k === "button")
-            return cell.modelData.danger ? "\uf1f8" : "\uf054"
-          if (root.entry && root.entry.mode === "folder")
-            return "\uf07b"
-          if (root.entry && root.entry.mode === "ext")
-            return "\uf15b"
-          return "\uf2d0"
+          if (cell.kind === "add")
+            return root.addLabel()
+          if (cell.confirming)
+            return "Press ↵ again to " + cell.modelData.label.replace(/…$/, "").toLowerCase()
+          return cell.modelData.label || ""
         }
-        color: cell.modelData.kind === "add" || (cell.modelData.kind === "button" && !cell.modelData.danger) ? Theme.accentText : (cell.modelData.danger ? Theme.urgentText : Theme.secondary)
-        font.family: Theme.monoFamily
-        font.pixelSize: Theme.captionSize + 1
+        color: cell.kind === "add" ? Tokens.accentText : (cell.modelData.danger ? Tokens.danger : (cell.kind === "suggest" ? Tokens.textSecondary : Tokens.text))
+        font.family: cell.kind === "entry" && root.entry && root.entry.mode !== "folder" ? Type.mono : Type.sans
+        font.pixelSize: Type.rowTitle.size
+        font.weight: cell.kind === "suggest" ? Font.Normal : Type.rowTitle.weight
+        font.features: Type.features
       }
-      Column {
-        anchors.verticalCenter: parent.verticalCenter
-        width: parent.width - 26
-        spacing: 1
-        Text {
-          width: parent.width
-          elide: Text.ElideMiddle
-          text: {
-            if (cell.modelData.kind === "add")
-              return root.entry && root.entry.mode === "folder" ? "Add Folder…" : (root.entry && root.entry.mode === "ext" ? "Add File Type…" : "Add App…")
-            if (cell.modelData.kind === "button" && root.armed === cell.modelData.id)
-              return "Press ↵ again to " + cell.modelData.label.toLowerCase()
-            return cell.modelData.label || ""
-          }
-          color: cell.modelData.kind === "button" && root.armed === cell.modelData.id ? Theme.urgentText : (cell.modelData.kind === "suggest" ? Theme.secondary : Theme.foreground)
-          font.family: cell.modelData.kind === "entry" && root.entry && root.entry.mode !== "folder" ? Theme.monoFamily : Theme.fontFamily
-          font.pixelSize: Theme.rowTitleSize
-          font.weight: cell.modelData.kind === "button" ? Font.Medium : Font.Normal
-        }
-        Text {
-          visible: cell.modelData.kind === "entry" && (cell.arming || !!cell.modelData.problem)
-          width: parent.width
-          elide: Text.ElideRight
-          text: cell.arming ? "Press ⌫ again to remove" : (cell.modelData.problem || "")
-          color: Theme.urgentText
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.captionSize
+      Text {
+        visible: cell.tall
+        width: parent.width
+        elide: Text.ElideRight
+        text: cell.arming ? "Press ⌫ again to remove it" : (cell.modelData.problem || "")
+        color: cell.arming ? Tokens.danger : Tokens.warning
+        Component.onCompleted: Type.apply(this, Type.caption)
+      }
+    }
+
+    // Remove: an × that shows on hover or under the cursor (⌫ does the same from the keyboard).
+    Rectangle {
+      id: removeBtn
+      visible: cell.kind === "entry" && (mouse.containsMouse || cell.here || cell.arming)
+      anchors.right: parent.right
+      anchors.rightMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      width: Tokens.px(24)
+      height: width
+      radius: Tokens.radiusSm
+      color: removeMouse.containsMouse ? Tokens.dangerSoft : "transparent"
+      Icon {
+        anchors.centerIn: parent
+        name: "x"
+        size: Tokens.px(14)
+        color: removeMouse.containsMouse || cell.arming ? Tokens.danger : Tokens.textSecondary
+      }
+      MouseArea {
+        id: removeMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: {
+          root.cursor = cell.at
+          root.forceActiveFocus()
+          root.removeAt(cell.at)
         }
       }
     }
@@ -960,12 +985,12 @@ FocusScope {
     }
   }
 
-  // Nothing selected: a hint.
+  // Nothing selected.
   Text {
     visible: !root.entry
     anchors.centerIn: parent
     text: "Pick a setting"
-    color: Theme.secondary
-    font.pixelSize: Theme.rowTitleSize
+    color: Tokens.textSecondary
+    Component.onCompleted: Type.apply(this, Type.body)
   }
 }

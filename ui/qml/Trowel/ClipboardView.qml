@@ -13,7 +13,14 @@ ViewBase {
   debugList: "clipList"
   rowStep: view.gridMode ? 3 : 1
   emptyTitle: view.query.text.length ? "No matches in your clipboard history" : "Nothing copied yet"
-  emptyDetail: view.query.text.length ? "" : "Text, images, links and files you copy show up here."
+  emptyDetail: view.query.text.length ? "Try other words, or another tab." : "Copy something and it appears here."
+  showEmpty: false
+  overlayData: [
+    ViewEmpty {
+      host: view
+      icon: view.query.text.length ? "search" : "clipboard"
+    }
+  ]
   // The Images chip shows the history as a 3-column thumbnail grid (Raycast does this).
   readonly property bool gridMode: view.active && chips.current === "image"
   readonly property alias chips: chips
@@ -226,16 +233,19 @@ ViewBase {
   }
 
   listData: [
+    // Images (component ImageGrid): square `radiusMd` cells on `surface1`, three across the list column with 8 px
+    // gaps, the image cropped to fill; the selected cell has the 2 px `focus` ring and its caption.
     GridView {
       id: grid
       anchors.fill: parent
       visible: view.gridMode
       model: view.gridMode ? view.client.clipModel : null
       clip: true
-      cellWidth: Math.floor((view.panel.listWidth - 12) / 3)
+      cellWidth: Math.floor((view.panel.listWidth - 8) / 3)
       cellHeight: cellWidth
-      leftMargin: 6
-      topMargin: 6
+      leftMargin: 4
+      topMargin: 4
+      bottomMargin: 4
       cacheBuffer: 240
       reuseItems: true
 
@@ -258,36 +268,72 @@ ViewBase {
         required property string rowId
         required property string thumb
         required property string kind
+        required property string title
+        readonly property bool on: view.panel.selection === cell.rowId
         width: grid.cellWidth
         height: grid.cellHeight
+        // The focus ring sits 2 px outside the cell.
         Rectangle {
+          anchors.fill: tile
+          anchors.margins: -2
+          visible: cell.on
+          radius: Tokens.radiusMd + 2
+          color: "transparent"
+          border.width: 2
+          border.color: Tokens.focus
+        }
+        Rectangle {
+          id: tile
           anchors.fill: parent
-          anchors.margins: 3
-          radius: 8
-          color: Theme.alpha(Theme.foreground, 0.045)
-          border.width: view.panel.selection === cell.rowId ? 2 : Theme.hairlineWidth()
-          border.color: view.panel.selection === cell.rowId ? Theme.accent : Theme.hairline
-          clip: true
+          anchors.margins: 4
+          radius: Tokens.radiusMd
+          color: cellMouse.containsMouse && !cell.on ? Tokens.surface2 : Tokens.surface1
+          Icon {
+            anchors.centerIn: parent
+            name: "image"
+            size: Tokens.px(20)
+            color: Tokens.textTertiary
+            visible: cellImg.status !== Image.Ready
+          }
+          // The image, cropped to the cell.
           Image {
             id: cellImg
             anchors.fill: parent
-            anchors.margins: 2
+            visible: status === Image.Ready
             source: cell.thumb.length ? "file://" + cell.thumb : ""
             sourceSize.width: width
             sourceSize.height: height
             asynchronous: true
             fillMode: Image.PreserveAspectCrop
-            visible: status === Image.Ready
           }
-          KindIcon {
-            anchors.centerIn: parent
-            kind: "image"
-            side: 26
-            visible: cellImg.status !== Image.Ready
+          // The caption, on selection or hover (11 px `textSecondary`).
+          Rectangle {
+            visible: (cell.on || cellMouse.containsMouse) && cell.title.length > 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 6
+            height: capText.implicitHeight + 4
+            radius: Tokens.radiusXs
+            color: Qt.rgba(Tokens.window.r, Tokens.window.g, Tokens.window.b, 0.85)
+            Text {
+              id: capText
+              anchors.verticalCenter: parent.verticalCenter
+              x: 4
+              width: parent.width - 8
+              text: cell.title
+              elide: Text.ElideRight
+              color: Tokens.textSecondary
+              font.family: Type.sans
+              font.pixelSize: Tokens.px(11)
+              font.features: Type.features
+            }
           }
         }
         MouseArea {
+          id: cellMouse
           anchors.fill: parent
+          hoverEnabled: true
           onClicked: view.panel.choose(cell.rowId, false)
           onDoubleClicked: view.panel.openSelected()
         }

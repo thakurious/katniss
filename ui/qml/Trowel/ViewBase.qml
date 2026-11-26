@@ -25,6 +25,16 @@ Item {
   // The rows ↑/↓ walk (a ListModel of {rowType, rowId, title}); null when the view has none.
   property var model: null
   property bool hasList: true
+  // Protocol v5 layouts (17.G): the field shows while there is a list, or always in a detail view (its query stays
+  // live); `paneShown: false` gives the list the full width (layout `list`); `detailCard` draws the detail card at
+  // full width when there is no list (layout `detail`).
+  property bool fieldShown: view.hasList
+  property bool paneShown: true
+  property bool detailCard: false
+  // The icon before the action bar's status (an extension's detail view shows its own).
+  property string statusIcon: ""
+  // Views pushed inside this one (an extension's `ext_push` trail): Esc and ⌫ go back through them first.
+  property int innerDepth: 0
   // The strip under the field: an Item the view parents into the shell; `tabHint` labels Tab.
   property Item toolbar: null
   property bool toolbarShown: true
@@ -164,27 +174,29 @@ Item {
     // Phase 17.B: the list clips at its own edges, so its last row never runs under the action bar.
     Item {
       id: listHost
-      width: view.hasList ? view.panel.listWidth : 0
+      width: view.hasList ? (view.paneShown ? view.panel.listWidth : parent.width) : 0
       height: parent.height
       clip: true
     }
 
     Item {
-      width: view.hasList ? 1 : 0
+      width: view.hasList && view.paneShown ? 1 : 0
       height: parent.height
     }
 
     Item {
       id: paneHost
-      width: view.hasList ? parent.width - view.panel.listWidth - 1 : parent.width
+      width: !view.paneShown ? 0 : (view.hasList ? parent.width - view.panel.listWidth - 1 : parent.width)
       height: parent.height
+      visible: view.paneShown
 
-      // The preview's card (Phase 13): the pane sits on its own surface instead of a rule.
+      // The preview's card (Phase 13): the pane sits on its own surface instead of a rule. A detail view's card spans
+      // the body with 6 px all round (design system `.tw-body.detail-only .tw-detail`).
       Rectangle {
-        visible: view.hasList
+        visible: view.hasList || view.detailCard
         anchors.fill: parent
         anchors.margins: 6
-        anchors.leftMargin: 4
+        anchors.leftMargin: view.hasList ? 4 : 6
         radius: Tokens.radiusMd
         color: Tokens.surface1
       }

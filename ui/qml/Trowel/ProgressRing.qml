@@ -1,11 +1,17 @@
 import QtQuick
 
-// StatusMenu.swift progress ring / paused bars / idle D-mark.
+// StatusMenu.swift progress ring / paused bars / idle D-mark. With `gauge` it is the Timer detail's ring (05-views-trowel
+// → Timers, 160 px): a `border` track and an arc of `progress` (0–1) in `color`, `lineWidth` thick, round caps,
+// starting at twelve o'clock.
 Item {
   id: root
   property real progress: -1
   property bool paused: false
   property bool updateDot: false
+  property bool gauge: false
+  property real lineWidth: 6
+  property color color: Tokens.accent
+  property color trackColor: Tokens.border
   implicitWidth: 18
   implicitHeight: 18
 
@@ -15,18 +21,35 @@ Item {
     onPaint: {
       var ctx = getContext("2d")
       ctx.reset()
+      if (root.gauge) {
+        var r = Math.min(width, height) / 2 - root.lineWidth / 2
+        ctx.lineWidth = root.lineWidth
+        ctx.lineCap = "round"
+        ctx.strokeStyle = root.trackColor
+        ctx.beginPath()
+        ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2)
+        ctx.stroke()
+        var f = Math.max(0, Math.min(1, root.progress))
+        if (f > 0) {
+          ctx.strokeStyle = root.color
+          ctx.beginPath()
+          ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.005, f))
+          ctx.stroke()
+        }
+        return
+      }
       var s = width / 64
       ctx.scale(s, s)
-      ctx.strokeStyle = Theme.foreground
-      ctx.fillStyle = Theme.foreground
+      ctx.strokeStyle = Tokens.text
+      ctx.fillStyle = Tokens.text
       ctx.lineWidth = 4.5
       ctx.lineCap = "round"
       if (root.progress >= 0) {
-        ctx.strokeStyle = Theme.alpha(Theme.foreground, 0.25)
+        ctx.strokeStyle = Qt.rgba(Tokens.text.r, Tokens.text.g, Tokens.text.b, 0.25)
         ctx.beginPath()
         ctx.arc(32, 32, 27, 0, Math.PI * 2)
         ctx.stroke()
-        ctx.strokeStyle = Theme.foreground
+        ctx.strokeStyle = Tokens.text
         ctx.beginPath()
         var p = Math.max(0.03, Math.min(1, root.progress))
         ctx.arc(32, 32, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p, false)
@@ -42,7 +65,7 @@ Item {
           ctx.stroke()
         }
       }
-      ctx.fillStyle = Theme.foreground
+      ctx.fillStyle = Tokens.text
       if (root.paused && root.progress < 0) {
         roundedRect(ctx, 23.5, 21, 6, 22, 1.8)
         ctx.fill()
@@ -84,9 +107,12 @@ Item {
   onProgressChanged: canvas.requestPaint()
   onPausedChanged: canvas.requestPaint()
   onUpdateDotChanged: canvas.requestPaint()
+  onColorChanged: canvas.requestPaint()
+  onTrackColorChanged: canvas.requestPaint()
+  onWidthChanged: canvas.requestPaint()
   Connections {
-    target: Theme
-    function onForegroundChanged() {
+    target: Tokens
+    function onTextChanged() {
       canvas.requestPaint()
     }
   }

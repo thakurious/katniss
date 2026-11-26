@@ -1,11 +1,31 @@
 import QtQuick
 import "Trowel"
 
+// trowel-app's search window (the panel's search in a window of its own), on the design system's tokens. Ctrl Y opens
+// Quick Look on the selection (Space types, design system → Keyboard); Quick Look's ← / → walk the results here.
 Item {
   id: root
   required property var client
   property alias queryText: query.text
+  readonly property alias session: session
   signal quickLookRequested
+
+  // The selectable results, for Quick Look's "3 of 12".
+  readonly property var resultIds: {
+    var out = []
+    var m = root.client.rows
+    for (var i = 0; m && i < m.count; i++)
+      if (m.get(i).rowType === "row")
+        out.push(m.get(i).rowId)
+    return out
+  }
+
+  // Quick Look's ← / →: the previous / next result, and its preview.
+  function lookStep(by) {
+    session.moveSelection(by)
+    if (session.selectedRow && session.selectedRow.segment_id)
+      root.client.quickLook(session.selectedRow.segment_id)
+  }
   width: 1040
   height: 700
 
@@ -51,11 +71,6 @@ Item {
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
           client.openRow(session.selectedRow)
           event.accepted = true
-        } else if (event.key === Qt.Key_Space && session.navigated) {
-          if (session.selectedRow && session.selectedRow.segment_id)
-            client.quickLook(session.selectedRow.segment_id)
-          root.quickLookRequested()
-          event.accepted = true
         } else if (ctrl && event.key === Qt.Key_Y) {
           if (session.selectedRow && session.selectedRow.segment_id)
             client.quickLook(session.selectedRow.segment_id)
@@ -91,7 +106,7 @@ Item {
     Rectangle {
       width: parent.width
       height: 1
-      color: Theme.hairline
+      color: Tokens.border
     }
 
     Item {
@@ -107,51 +122,36 @@ Item {
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
           text: "Describe it. Dig it up."
-          color: Theme.foreground
-          font.pixelSize: 24
-          font.weight: Font.Bold
+          color: Tokens.text
+          Component.onCompleted: Type.apply(this, Type.titleLg)
         }
         Text {
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
           wrapMode: Text.WordWrap
           text: "Type what you remember in the search field above: what's in it, what it looks or sounds like, or words from it."
-          color: Theme.secondary
-          font.pixelSize: Theme.rowTitleSize
+          color: Tokens.textSecondary
+          Component.onCompleted: Type.apply(this, Type.body)
         }
         Text {
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
-          text: "TRY"
-          color: Theme.secondary
-          font.pixelSize: Theme.groupSize
-          font.weight: Font.DemiBold
-          font.letterSpacing: 0.8
+          text: "Try"
+          color: Tokens.textSecondary
           topPadding: 18
+          Component.onCompleted: Type.apply(this, Type.section)
         }
         Flow {
           width: parent.width
           spacing: 8
           Repeater {
             model: ["a screenshot of an error message", "receipt", "whiteboard notes", "someone laughing", "a dog on the beach", "slides about the budget"]
-            delegate: Rectangle {
-              implicitHeight: 26
-              implicitWidth: chip.implicitWidth + 16
-              radius: 13
-              color: Theme.keycapFill
-              Text {
-                id: chip
-                anchors.centerIn: parent
-                text: modelData
-                color: Theme.foreground
-                font.pixelSize: Theme.captionSize
-              }
-              MouseArea {
-                anchors.fill: parent
-                onClicked: {
-                  query.text = modelData
-                  session.setQuery(modelData)
-                }
+            delegate: Chip {
+              required property string modelData
+              label: modelData
+              onActivated: {
+                query.text = modelData
+                session.setQuery(modelData)
               }
             }
           }
@@ -231,7 +231,7 @@ Item {
         Rectangle {
           width: 1
           height: parent.height
-          color: Theme.hairline
+          color: Tokens.border
         }
 
         PreviewPane {
@@ -247,15 +247,20 @@ Item {
     Rectangle {
       id: statusBar
       width: parent.width
-      height: 28
-      color: Theme.alpha(Theme.foreground, 0.04)
+      height: Tokens.px(32)
+      color: Tokens.window
+      Rectangle {
+        width: parent.width
+        height: 1
+        color: Tokens.border
+      }
       Text {
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 12
-        text: client.bannerText.length ? client.bannerText : (client.connected ? (client.state || "ready") : "Trowel isn't running")
-        color: Theme.secondary
-        font.pixelSize: Theme.captionSize
+        anchors.leftMargin: Tokens.space4
+        text: client.bannerText.length ? client.bannerText : (client.connected ? (client.state || "Ready") : "Trowel's index isn't running")
+        color: Tokens.textSecondary
+        Component.onCompleted: Type.apply(this, Type.caption)
       }
     }
   }

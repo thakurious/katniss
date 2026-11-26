@@ -1,9 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 
-// Create Snippet / Edit Snippet: name, keyword and the text (several lines), keyboard only.
-// Tab moves between the fields, ctrl ↵ (or ctrl S) saves, esc goes back. The daemon checks the
-// fields and says what's wrong (`error`).
+// New / Edit snippet (05-views-trowel → Snippets, Form): the `form` layout. Full width, a field column of at most
+// 520 px with labels above the fields: Name, Keyword (optional, mono), Text (several lines, mono) with the placeholder
+// help as its field help. The submit is the action bar's primary (↵ in a one-line field, Ctrl ↵ anywhere, or a click
+// on "Save"); the form draws no button. Tab moves between the fields, Esc goes back. The daemon checks the fields
+// and says what's wrong (`error`).
 Item {
   id: root
   property int snippetId: 0
@@ -30,9 +32,11 @@ Item {
     })
   }
 
-  function keys(event) {
+  // `line`: a one-line field, where a plain ↵ saves too.
+  function keys(event, line) {
     var ctrl = event.modifiers & Qt.ControlModifier
-    if (ctrl && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_S)) {
+    var enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+    if ((enter && (ctrl || line)) || (ctrl && event.key === Qt.Key_S)) {
       root.submit()
       event.accepted = true
     } else if (event.key === Qt.Key_Escape) {
@@ -41,113 +45,189 @@ Item {
     }
   }
 
+  component FieldLabel: Row {
+    property string text: ""
+    property bool optional: false
+    spacing: 6
+    Text {
+      text: parent.text
+      color: Tokens.textSecondary
+      font.family: Type.label.family
+      font.pixelSize: Type.label.size
+      font.weight: Type.label.weight
+      font.features: Type.features
+    }
+    Text {
+      visible: parent.optional
+      text: "optional"
+      color: Tokens.textTertiary
+      font.family: Type.caption.family
+      font.pixelSize: Type.caption.size
+      font.features: Type.features
+    }
+  }
+
+  component FieldHelp: Text {
+    wrapMode: Text.WordWrap
+    color: Tokens.textSecondary
+    font.family: Type.caption.family
+    font.pixelSize: Type.caption.size
+    font.features: Type.features
+    lineHeightMode: Text.FixedHeight
+    lineHeight: Type.caption.lineHeight
+  }
+
   Column {
-    anchors.fill: parent
-    anchors.margins: 18
-    spacing: 10
+    id: col
+    x: Tokens.px(28)
+    y: Tokens.px(20)
+    width: Math.min(Tokens.px(520), root.width - Tokens.px(56))
+    height: root.height - y - Tokens.px(20)
+    spacing: Tokens.px(14)
 
-    Text {
-      text: root.snippetId ? "Edit Snippet" : "Create Snippet"
-      color: Theme.foreground
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.rowTitleSize + 3
-      font.weight: Font.DemiBold
-    }
-
-    Row {
+    // The form's head (`.tw-form-head`): the title in 15/20 semibold, one line under it.
+    Column {
       width: parent.width
-      spacing: 12
-      Column {
-        width: (parent.width - 12) * 0.62
-        spacing: 3
-        Text {
-          text: "Name"
-          color: Theme.secondary
-          font.pixelSize: Theme.captionSize
-        }
-        TextField {
-          id: nameField
-          width: parent.width
-          placeholderText: "Email signature"
-          color: Theme.foreground
-          font.family: Theme.fontFamily
-          background: Rectangle {
-            radius: 6
-            color: Theme.keycapFill
-            border.width: nameField.activeFocus ? 2 : 1
-            border.color: nameField.activeFocus ? Theme.accent : Theme.hairline
-          }
-          KeyNavigation.tab: keywordField
-          Keys.onPressed: function (event) {
-            root.keys(event)
-          }
-        }
+      spacing: Tokens.px(4)
+      Text {
+        text: root.snippetId ? "Edit snippet" : "New snippet"
+        color: Tokens.text
+        font.family: Type.heading.family
+        font.pixelSize: Type.heading.size
+        font.weight: Type.heading.weight
+        font.features: Type.features
       }
-      Column {
-        width: (parent.width - 12) * 0.38
-        spacing: 3
-        Text {
-          text: "Keyword (optional)"
-          color: Theme.secondary
-          font.pixelSize: Theme.captionSize
-        }
-        TextField {
-          id: keywordField
-          width: parent.width
-          placeholderText: ";sig"
-          color: Theme.foreground
-          font.family: Theme.monoFamily
-          background: Rectangle {
-            radius: 6
-            color: Theme.keycapFill
-            border.width: keywordField.activeFocus ? 2 : 1
-            border.color: keywordField.activeFocus ? Theme.accent : Theme.hairline
-          }
-          KeyNavigation.tab: bodyArea
-          KeyNavigation.backtab: nameField
-          Keys.onPressed: function (event) {
-            root.keys(event)
-          }
-        }
+      FieldHelp {
+        width: parent.width
+        text: "Paste it from Snippets, or type its keyword in the search."
       }
     }
 
-    Text {
-      text: "Text"
-      color: Theme.secondary
-      font.pixelSize: Theme.captionSize
-    }
-    ScrollView {
+    PaneCallout {
       width: parent.width
-      height: parent.height - y - hint.height - 20
-      TextArea {
-        id: bodyArea
-        wrapMode: TextEdit.Wrap
-        placeholderText: "Best regards"
-        color: Theme.foreground
-        font.family: Theme.monoFamily
-        background: Rectangle {
-          radius: 6
-          color: Theme.keycapFill
-          border.width: bodyArea.activeFocus ? 2 : 1
-          border.color: bodyArea.activeFocus ? Theme.accent : Theme.hairline
+      visible: root.error.length > 0
+      tone: "danger"
+      text: root.error
+    }
+
+    Column {
+      width: parent.width
+      spacing: Tokens.px(6)
+      FieldLabel {
+        text: "Name"
+      }
+      TextField {
+        id: nameField
+        width: parent.width
+        height: Tokens.controlHeight
+        leftPadding: 10
+        rightPadding: 10
+        topPadding: 0
+        bottomPadding: 0
+        verticalAlignment: TextInput.AlignVCenter
+        placeholderText: "Email signature"
+        color: Tokens.text
+        placeholderTextColor: Tokens.textTertiary
+        selectionColor: Tokens.accentSoft
+        selectedTextColor: Tokens.text
+        font.family: Type.sans
+        font.features: Type.features
+        font.pixelSize: Type.body.size
+        selectByMouse: true
+        background: BoxField {
+          focused: nameField.activeFocus
         }
-        KeyNavigation.backtab: keywordField
-        KeyNavigation.tab: nameField
+        KeyNavigation.tab: keywordField
         Keys.onPressed: function (event) {
-          root.keys(event)
+          root.keys(event, true)
         }
       }
     }
 
-    Text {
-      id: hint
+    Column {
       width: parent.width
-      wrapMode: Text.WordWrap
-      text: root.error.length ? root.error : "{clipboard}, {date}, {time}, {date:%d %b} and {argument:name} are filled in when it pastes. ctrl ↵ saves."
-      color: root.error.length ? Theme.urgent : Theme.secondary
-      font.family: Theme.fontFamily
-      font.pixelSize: Theme.captionSize
+      spacing: Tokens.px(6)
+      FieldLabel {
+        text: "Keyword"
+        optional: true
+      }
+      TextField {
+        id: keywordField
+        width: Math.min(parent.width, Tokens.px(220))
+        height: Tokens.controlHeight
+        leftPadding: 10
+        rightPadding: 10
+        topPadding: 0
+        bottomPadding: 0
+        verticalAlignment: TextInput.AlignVCenter
+        placeholderText: ";sig"
+        color: Tokens.text
+        placeholderTextColor: Tokens.textTertiary
+        selectionColor: Tokens.accentSoft
+        selectedTextColor: Tokens.text
+        font.family: Type.mono
+        font.pixelSize: Type.code.size
+        selectByMouse: true
+        background: BoxField {
+          focused: keywordField.activeFocus
+        }
+        KeyNavigation.tab: bodyArea
+        KeyNavigation.backtab: nameField
+        Keys.onPressed: function (event) {
+          root.keys(event, true)
+        }
+      }
+    }
+
+    Column {
+      id: textField
+      width: parent.width
+      spacing: Tokens.px(6)
+      FieldLabel {
+        id: textLabel
+        text: "Text"
+      }
+      // The text box takes what the column has left, at least 76 px; it scrolls past that.
+      Item {
+        width: parent.width
+        height: Math.max(Tokens.px(76), col.height - textField.y - textLabel.height - help.height - Tokens.px(12))
+        BoxField {
+          anchors.fill: parent
+          focused: bodyArea.activeFocus
+        }
+        ScrollView {
+          anchors.fill: parent
+          anchors.margins: 1
+          clip: true
+          TextArea {
+            id: bodyArea
+            wrapMode: TextEdit.Wrap
+            placeholderText: "Best regards"
+            color: Tokens.text
+            placeholderTextColor: Tokens.textTertiary
+            selectionColor: Tokens.accentSoft
+            selectedTextColor: Tokens.text
+            font.family: Type.mono
+            font.pixelSize: Type.code.size
+            leftPadding: 9
+            rightPadding: 9
+            topPadding: 6
+            bottomPadding: 6
+            selectByMouse: true
+            background: null
+            KeyNavigation.backtab: keywordField
+            KeyNavigation.tab: nameField
+            Keys.onPressed: function (event) {
+              root.keys(event, false)
+            }
+          }
+        }
+      }
+      FieldHelp {
+        id: help
+        width: parent.width
+        text: "{clipboard}, {date}, {time}, {date:%d %b} and {argument:name} are filled in when it pastes. Ctrl ↵ saves from here."
+      }
     }
   }
 }

@@ -26,25 +26,27 @@ ShellRoot {
 
   FloatingWindow {
     id: main
-    visible: surface === "search" || surface === "onboarding"
+    visible: rootShell.surface === "search" || rootShell.surface === "onboarding"
     title: "Trowel"
+    // Onboarding takes the panel's window size (design system: Trowel views → Onboarding).
     implicitWidth: {
-      if (surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
-        return 680
+      if (rootShell.surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
+        return Tokens.windowWidth
       return 1040
     }
     implicitHeight: {
-      if (surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
-        return 600
+      if (rootShell.surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
+        return Tokens.windowHeight
       return 700
     }
-    color: Theme.background
+    color: Tokens.window
 
     Loader {
+      id: mainLoader
       anchors.fill: parent
       focus: true
       sourceComponent: {
-        if (surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
+        if (rootShell.surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
           return onboardingComp
         return searchComp
       }
@@ -57,11 +59,22 @@ ShellRoot {
     title: "Trowel Quick Look"
     implicitWidth: 1200
     implicitHeight: 800
-    color: Theme.background
+    color: Tokens.window
     QuickLook {
+      id: quickLook
+      // The search window's selection and preview: ← / → walk its results.
+      readonly property SearchWindow search: mainLoader.item as SearchWindow
       anchors.fill: parent
       client: client
+      row: search && search.session.selectedRow ? search.session.selectedRow : ({})
+      preview: search ? search.session.preview : ({})
+      total: search ? search.resultIds.length : 0
+      position: search ? search.resultIds.indexOf(search.session.selection) + 1 : 0
       onClosed: look.visible = false
+      onStep: function (by) {
+        if (search)
+          search.lookStep(by)
+      }
     }
   }
 
@@ -69,7 +82,10 @@ ShellRoot {
     id: searchComp
     SearchWindow {
       client: client
-      onQuickLookRequested: look.visible = true
+      onQuickLookRequested: {
+        look.visible = true
+        quickLook.forceActiveFocus()
+      }
     }
   }
   Component {

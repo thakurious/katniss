@@ -1,7 +1,10 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import "SettingsModel.js" as SettingsModel
 
-// Settings (DECISIONS D26): the list holds the settings; the right pane edits one.
+// Settings (DECISIONS D26; design system: Trowel settings): the list holds the settings, the detail card edits one.
+// ↵ on a switch flips it from the list; ↵ or → (on an empty query) hands the keys to the editor, Esc brings them
+// back. Tab never moves into the card. An action that cannot be undone asks with the panel's ConfirmSheet.
 ViewBase {
   id: view
   viewId: "settings"
@@ -29,14 +32,12 @@ ViewBase {
     var what = e ? SettingsModel.primary(e, settingsStore.ctx) : ""
     var h = []
     if (what === "toggle")
-      h = [["↵", "Toggle"]]
+      h = [["↵", settingsStore.value(e) ? "Turn off" : "Turn on"]]
     else if (what === "action") {
       var act = SettingsModel.actionsFor(e, settingsStore.ctx)[0]
       h = [["↵", detail.armed === act.id ? "Confirm" : act.label]]
     } else if (e)
       h = [["↵", "Edit"]]
-    if (e && e.type === "choice" && !view.query.text.length)
-      h = [["← →", "Change"]].concat(h)
     return h.concat([["esc", view.panel.backKey[1]]])
   }
 
@@ -84,7 +85,8 @@ ViewBase {
       } : null
   }
 
-  // ↵ on a setting row: flip a switch, run a single action, or hand the keys to the pane.
+  // ↵ on a setting row: flip a switch, run a single action (asking first when it cannot be undone), or hand the keys
+  // to the editor.
   function primary() {
     var e = view.selected
     if (!e)
@@ -94,6 +96,13 @@ ViewBase {
       settingsStore.toggle(e)
     else if (what === "action") {
       var act = SettingsModel.actionsFor(e, settingsStore.ctx)[0]
+      if (act.confirm) {
+        detail.armed = ""
+        view.panel.confirm(act.confirm, function () {
+          settingsStore.run(act.id)
+        })
+        return
+      }
       if (act.danger && detail.armed !== act.id) {
         detail.armed = act.id
         view.panel.toast.show("Press ↵ again to " + act.label.toLowerCase())
@@ -107,23 +116,31 @@ ViewBase {
       detail.enter()
   }
 
-  // Keys the query field passes on. Tab hands the keys to the pane; ←/→ change a choice or switch
-  // in place while the field is empty (the cursor has nowhere to go then).
+  // Keys the query field passes on: → on an empty query hands the keys to the editor (design system: Keyboard, Settings).
+  // Tab does not (there are no scopes here, and Tab never moves into the card).
   function key(event) {
     if (view.query.composing())
       return false
-    var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
-    if (event.key === Qt.Key_Tab && !mods) {
+    var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.ShiftModifier)
+    if (event.key === Qt.Key_Right && !mods && !view.query.text.length) {
       if (view.selected)
         detail.enter()
       return true
     }
-    if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !mods && !view.query.text.length)
-      return view.step(event.key === Qt.Key_Left ? -1 : 1)
     return false
   }
 
-  // ←/→ on a choice or switch row, from the list, while the field is empty.
+  // The hotkey as the row shows it: "SUPER + D" → "Super D".
+  function prettyChord(chord) {
+    return String(chord || "").split("+").map(function (k) {
+      k = k.replace(/^\s+|\s+$/g, "")
+      return k.length > 1 ? k.charAt(0) + k.slice(1).toLowerCase() : k
+    }).filter(function (k) {
+      return k.length
+    }).join(" ")
+  }
+
+  // ←/→ on a choice or switch row (kept for scripts and the harness; the list's ← → keys no longer call it).
   function step(by) {
     var e = view.selected
     if (!e)
@@ -157,7 +174,7 @@ ViewBase {
         height: rowType === "header" ? Tokens.sectionHeight : Tokens.rowHeight
         GroupHeader {
           visible: setCell.rowType === "header"
-          title: setCell.title
+          title: SettingsModel.sectionLabel(setCell.title)
           width: parent.width
         }
         SettingRow {
@@ -165,7 +182,7 @@ ViewBase {
           visible: setCell.rowType === "setting"
           width: parent.width
           entry: setting
-          accessory: setting ? SettingsModel.accessory(setting, settingsStore.ctx) : ""
+          accessory: setting ? (setting.type === "hotkey" ? view.prettyChord(settingsStore.value(setting)) : SettingsModel.accessory(setting, settingsStore.ctx)) : ""
           selected: view.panel.selection === setCell.rowId
           onClicked: view.panel.choose(setCell.rowId, true)
           onOpened: view.primary()
@@ -179,6 +196,9 @@ ViewBase {
     anchors.fill: parent
     entry: view.selected
     store: settingsStore
+    confirm: function (spec, fn) {
+      view.panel.confirm(spec, fn)
+    }
     onDone: view.query.forceActiveFocus()
     onToast: function (text) {
       view.panel.toast.show(text)

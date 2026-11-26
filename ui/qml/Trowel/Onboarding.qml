@@ -3,8 +3,8 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 
-// First-run wizard. Port of upstream/Sources/DigUpApp/Onboarding.swift
-// (680×600, five steps). Product name Trowel (DECISIONS D17).
+// First-run wizard. Port of upstream/Sources/DigUpApp/Onboarding.swift (five steps: Welcome, Folders, Code, Shortcut,
+// Ready). Product name Trowel (DECISIONS D17). Phase 17.F: drawn in the panel's window with the panel's tokens.
 Item {
   id: root
   required property var client
@@ -45,13 +45,18 @@ Item {
   focus: true
   clip: true
 
+  // ↵ Next; ⌫, ← or Esc Back (Esc on the first and last steps leaves it to the panel, which closes). Esc is taken
+  // before the panel's own Escape shortcut only when it steps back.
+  readonly property bool canGoBack: root.step > 0 && root.step < root.stepCount - 1
+  Keys.onShortcutOverride: function (event) {
+    if (event.key === Qt.Key_Escape && root.canGoBack)
+      event.accepted = true
+  }
   Keys.onPressed: function (event) {
     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
       root.next()
       event.accepted = true
-    } else if (event.key === Qt.Key_Escape) {
-      return
-    } else if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Left) && root.step > 0 && root.step < root.stepCount - 1) {
+    } else if ((event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Left) && root.canGoBack) {
       root.back()
       event.accepted = true
     }
@@ -405,34 +410,24 @@ Item {
     if (modelInfo.present)
       return "Model ready"
     if (modelInfo.downloading)
-      return "Downloading the model…"
+      return modelInfo.total > 0 ? "Downloading the model · " + Math.floor(100 * modelInfo.bytes / modelInfo.total) + " %" : "Downloading the model…"
     if (modelInfo.error)
-      return String(modelInfo.error)
+      return "The model's download failed"
     return "Model not downloaded"
   }
 
-  // Opaque fill so the search field cannot show through a transparent wizard.
+  // ---- Phase 17.F: the panel's own tokens (design system: Trowel views → Onboarding). Five steps in the panel's
+  // window; the body scrolls; the bottom band is the action bar: step dots and the step's status on the left (the
+  // model download as a real progress bar), Back and the `accent` primary button with ↵ on the right.
+
+  readonly property real modelProgress: modelInfo.total > 0 ? Math.max(0, Math.min(1, modelInfo.bytes / modelInfo.total)) : 0
+  readonly property bool modelFailed: !!modelInfo.error && !modelInfo.downloading && !modelInfo.present
+  readonly property int columnWidth: Math.min(Tokens.px(560), root.width - Tokens.px(64))
+
+  // Opaque fill so the search field cannot show through.
   Rectangle {
     anchors.fill: parent
-    color: Theme.background
-  }
-
-  // Brand wash. UI-DESIGN §2 / Onboarding.swift Brand.wash.
-  Rectangle {
-    anchors.left: parent.left
-    anchors.right: parent.right
-    anchors.top: parent.top
-    height: 180
-    gradient: Gradient {
-      GradientStop {
-        position: 0
-        color: Theme.alpha(Theme.brandMoss, 0.18)
-      }
-      GradientStop {
-        position: 1
-        color: "transparent"
-      }
-    }
+    color: Tokens.window
   }
 
   Item {
@@ -441,11 +436,8 @@ Item {
     anchors.right: parent.right
     anchors.top: parent.top
     anchors.bottom: footer.top
-    anchors.leftMargin: 36
-    anchors.rightMargin: 36
-    anchors.topMargin: 28
 
-    // Welcome — Onboarding.swift WelcomeStep
+    // Welcome
     Flickable {
       id: welcomeFlick
       visible: root.step === 0
@@ -453,102 +445,79 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       contentWidth: width
-      contentHeight: welcomeCol.implicitHeight
-      ScrollBar.vertical: ScrollBar {
-        policy: welcomeFlick.contentHeight > welcomeFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-      }
+      contentHeight: welcomeCol.implicitHeight + Tokens.px(48)
+      ScrollBar.vertical: StepScrollBar {}
 
       Column {
         id: welcomeCol
-        width: parent.width
+        width: root.columnWidth
+        x: (parent.width - width) / 2
+        y: Tokens.px(32)
         spacing: 0
 
-          Item {
+        Rectangle {
+          width: Tokens.px(40)
+          height: width
+          radius: Tokens.radiusLg
+          color: Tokens.surface2
+          Icon {
+            anchors.centerIn: parent
+            name: "search"
+            size: Tokens.rowIconSize
+            color: Tokens.text
+          }
+        }
+        StepTitle {
+          width: parent.width
+          topPadding: Tokens.space4
+          title: "Trowel"
+          subtitle: "Describe it. Dig it up."
+        }
+        Column {
+          width: parent.width
+          topPadding: Tokens.space5
+          spacing: Tokens.space2
+          FeatureRow {
             width: parent.width
-            height: 72
-            Rectangle {
-              width: 72
-              height: 72
-              radius: 18
-              anchors.horizontalCenter: parent.horizontalCenter
-              color: Theme.brandMoss
-              Text {
-                anchors.centerIn: parent
-                text: "T"
-                color: Theme.brandSprout
-                font.pixelSize: 36
-                font.weight: Font.Bold
-              }
-            }
+            icon: "image"
+            title: "Screenshots and photos"
+            example: "“that payment error”, “the zebra”, “whiteboard from Tuesday”"
           }
-          Text {
+          FeatureRow {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: "Trowel"
-            color: Theme.foreground
-            font.pixelSize: 30
-            font.weight: Font.Bold
-            topPadding: 10
+            icon: "file-text"
+            title: "PDFs and documents"
+            example: "“the clause about pets in the lease”, “flight receipt”"
           }
-          Text {
+          FeatureRow {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: "Describe it. Dig it up."
-            color: Theme.secondary
-            font.pixelSize: 16
-            topPadding: 2
+            icon: "audio-lines"
+            title: "Moments inside audio and video"
+            example: "“where they talk about sleep”, “the part with the drums”"
           }
-          Column {
-            width: Math.min(470, parent.width)
-            anchors.horizontalCenter: parent.horizontalCenter
-            topPadding: 28
-            spacing: 14
-
-            FeatureRow {
-              width: parent.width
-              kind: "screenshot"
-              title: "Screenshots and photos"
-              example: "“that payment error”, “the zebra”, “whiteboard from Tuesday”"
-            }
-            FeatureRow {
-              width: parent.width
-              kind: "pdf"
-              title: "PDFs and documents"
-              example: "“the clause about pets in the lease”, “flight receipt”"
-            }
-            FeatureRow {
-              width: parent.width
-              kind: "audio"
-              title: "Moments inside audio and video"
-              example: "“where they talk about sleep”, “the part with the drums”"
-            }
-          }
-          Row {
-            width: Math.min(470, parent.width)
-            anchors.horizontalCenter: parent.horizontalCenter
-            topPadding: 22
-            spacing: 12
-            Text {
-              text: "🔒"
-              font.pixelSize: 16
-            }
-            Text {
-              width: parent.width - 28
-              wrapMode: Text.Wrap
-              text: "Everything is indexed and searched on this computer. Trowel downloads its AI model (865 MB) once; after that it works offline, and nothing you index ever leaves this machine."
-              color: Theme.secondary
-              font.pixelSize: 12
-            }
-          }
+        }
+        Item {
+          width: 1
+          height: Tokens.space5
+        }
+        PaneCallout {
+          width: parent.width
+          tone: "neutral"
+          icon: "lock"
+          text: "Everything is indexed and searched on this computer. Trowel downloads its model (865 MB) once; after that it works offline, and nothing you index leaves this machine."
+        }
       }
     }
 
-    // Folders — Onboarding.swift FoldersStep. ScrollView only around the
-    // list + skip (`upstream/Sources/DigUpApp/Onboarding.swift:434`), so
-    // extra folders overflow instead of stretching the dialog.
+    // Folders. Only the list and the skip section scroll (`upstream/Sources/DigUpApp/Onboarding.swift:434`), so more
+    // folders overflow instead of stretching the step.
     Item {
       visible: root.step === 1
-      anchors.fill: parent
+      width: root.columnWidth
+      x: (parent.width - width) / 2
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      anchors.topMargin: Tokens.px(24)
 
       StepTitle {
         id: foldersTitle
@@ -561,27 +530,26 @@ Item {
       Flickable {
         id: foldersFlick
         anchors.top: foldersTitle.bottom
-        anchors.topMargin: 12
+        anchors.topMargin: Tokens.space3
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: foldersStatic.top
-        anchors.bottomMargin: 10
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Tokens.space2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
         contentHeight: foldersList.implicitHeight
-        ScrollBar.vertical: ScrollBar {
-          policy: foldersFlick.contentHeight > foldersFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-        }
+        ScrollBar.vertical: StepScrollBar {}
 
         Column {
           id: foldersList
           width: foldersFlick.width
-          spacing: 8
+          spacing: 0
 
           Repeater {
             model: root.folderRows
             delegate: FolderRow {
+              required property var modelData
               width: parent.width
               path: modelData.path
               checked: modelData.checked
@@ -590,60 +558,49 @@ Item {
               onToggled: root.toggleFolder(modelData.path)
             }
           }
-        }
-      }
-
-      Column {
-        id: foldersStatic
-        anchors.bottom: parent.bottom
-        width: parent.width
-        spacing: 8
-
-        Rectangle {
-          width: parent.width
-          height: 42
-          radius: 10
-          color: "transparent"
-          border.color: Theme.hairline
-          border.width: 1
-
-          Text {
-            anchors.centerIn: parent
-            text: "+  Add Folder…"
-            color: Theme.secondary
-            font.pixelSize: 13
-            font.weight: Font.Medium
-          }
-          MouseArea {
-            anchors.fill: parent
+          AddRow {
+            width: parent.width
+            label: "Add Folder…"
             onClicked: {
               picker.mode = "add"
               picker.running = true
             }
           }
-        }
-
-        Text {
-          visible: root.folderNote.length > 0
-          width: parent.width
-          text: root.folderNote
-          color: Theme.secondary
-          font.pixelSize: 11
-          wrapMode: Text.Wrap
-        }
-
-        Column {
-          width: parent.width
-          spacing: 8
-
           Text {
-            text: root.skipOpen ? "▾  Skip some folders or file types" : "▸  Skip some folders or file types"
-            color: Theme.secondary
-            font.pixelSize: 12
-            font.weight: Font.Medium
+            visible: root.folderNote.length > 0
+            width: parent.width
+            leftPadding: 10
+            text: root.folderNote
+            color: Tokens.textSecondary
+            wrapMode: Text.Wrap
+            Component.onCompleted: Type.apply(this, Type.caption)
+          }
+
+          // Skip some folders or file types: a disclosure.
+          Item {
+            width: parent.width
+            height: Tokens.rowHeight
+            Row {
+              x: 10
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 10
+              Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: root.skipOpen ? "chevron-down" : "chevron-right"
+              }
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Skip some folders or file types"
+                color: Tokens.textSecondary
+                font.family: Type.sans
+                font.pixelSize: Type.rowTitle.size
+                font.weight: Type.rowTitle.weight
+                font.features: Type.features
+              }
+            }
             MouseArea {
               anchors.fill: parent
-              anchors.margins: -6
+              cursorShape: Qt.PointingHandCursor
               onClicked: root.skipOpen = !root.skipOpen
             }
           }
@@ -651,151 +608,169 @@ Item {
           Column {
             visible: root.skipOpen
             width: parent.width
-            spacing: 8
-
+            spacing: 0
             Repeater {
               model: root.skippedFolders
-              delegate: Row {
+              delegate: Item {
+                id: skipRow
+                required property var modelData
                 width: parent.width
-                spacing: 8
-                Text {
-                  width: parent.width - 24
-                  text: modelData
-                  color: Theme.foreground
-                  font.pixelSize: 12
-                  elide: Text.ElideMiddle
+                height: Tokens.rowHeight
+                Icon {
+                  id: skipIcon
+                  x: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  name: "eye-off"
                 }
                 Text {
-                  text: "−"
-                  color: Theme.secondary
-                  font.pixelSize: 16
+                  anchors.left: skipIcon.right
+                  anchors.leftMargin: 10
+                  anchors.right: unskip.left
+                  anchors.rightMargin: 8
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: skipRow.modelData
+                  color: Tokens.text
+                  elide: Text.ElideMiddle
+                  Component.onCompleted: Type.apply(this, Type.code)
+                }
+                Icon {
+                  id: unskip
+                  anchors.right: parent.right
+                  anchors.rightMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  name: "x"
+                  size: Tokens.px(14)
                   MouseArea {
                     anchors.fill: parent
-                    anchors.margins: -8
-                    onClicked: root.unskipFolder(modelData)
+                    anchors.margins: -6
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.unskipFolder(skipRow.modelData)
                   }
                 }
               }
             }
-
-            Text {
-              text: "+  Skip a Folder…"
-              color: Theme.accent
-              font.pixelSize: 12
-              MouseArea {
-                anchors.fill: parent
-                anchors.margins: -6
-                onClicked: {
-                  picker.mode = "skip"
-                  picker.running = true
+            AddRow {
+              width: parent.width
+              label: "Skip a Folder…"
+              onClicked: {
+                picker.mode = "skip"
+                picker.running = true
+              }
+            }
+            Column {
+              width: parent.width
+              leftPadding: 10
+              topPadding: Tokens.space2
+              spacing: 6
+              Text {
+                text: "File types to skip"
+                color: Tokens.textSecondary
+                Component.onCompleted: Type.apply(this, Type.label)
+              }
+              Item {
+                width: parent.width - 10
+                height: Tokens.controlHeight
+                Rectangle {
+                  visible: typesField.activeFocus
+                  anchors.fill: parent
+                  anchors.margins: -3
+                  radius: Tokens.radiusSm + 3
+                  color: "transparent"
+                  border.width: 3
+                  border.color: Tokens.accentSoft
+                }
+                Rectangle {
+                  anchors.fill: parent
+                  radius: Tokens.radiusSm
+                  color: Tokens.window
+                  border.width: 1
+                  border.color: typesField.activeFocus ? Tokens.focus : Tokens.borderStrong
+                }
+                TextInput {
+                  id: typesField
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.leftMargin: 10
+                  anchors.rightMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.skippedTypesText
+                  color: Tokens.text
+                  selectionColor: Tokens.accentSoft
+                  selectedTextColor: Tokens.text
+                  font.family: Type.sans
+                  font.pixelSize: Type.body.size
+                  clip: true
+                  onTextChanged: root.skippedTypesText = text
+                }
+                Text {
+                  visible: typesField.text.length === 0
+                  anchors.left: parent.left
+                  anchors.leftMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "heic, txt"
+                  color: Tokens.textTertiary
+                  Component.onCompleted: Type.apply(this, Type.body)
                 }
               }
-            }
-
-            Text {
-              text: "File types to skip"
-              color: Theme.foreground
-              font.pixelSize: 12
-            }
-            Rectangle {
-              width: parent.width
-              height: 32
-              radius: 8
-              color: Theme.keycapFill
-              border.color: Theme.hairline
-              border.width: Theme.hairlineWidth()
-              TextInput {
-                id: typesField
-                anchors.fill: parent
-                anchors.margins: 8
-                text: root.skippedTypesText
-                color: Theme.foreground
-                font.pixelSize: 12
-                clip: true
-                onTextChanged: root.skippedTypesText = text
-              }
               Text {
-                visible: typesField.text.length === 0 && !typesField.activeFocus
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: 8
-                text: "e.g. heic, txt"
-                color: Theme.secondary
-                font.pixelSize: 12
+                width: parent.width - 10
+                wrapMode: Text.Wrap
+                text: "Code, keys, certificates, hidden folders and caches are always skipped."
+                color: Tokens.textSecondary
+                Component.onCompleted: Type.apply(this, Type.caption)
               }
             }
-            Text {
-              width: parent.width
-              wrapMode: Text.Wrap
-              text: "Code, keys, certificates, hidden folders and caches are always skipped."
-              color: Theme.secondary
-              font.pixelSize: 11
-            }
-          }
-        }
-
-        Row {
-          width: parent.width
-          spacing: 8
-          Text {
-            text: "ℹ"
-            color: Theme.secondary
-            font.pixelSize: 12
           }
           Text {
-            width: parent.width - 20
+            width: parent.width
+            leftPadding: 10
+            topPadding: Tokens.space2
             wrapMode: Text.Wrap
-            text: "Trowel only reads files — it never changes, moves or uploads them. Git repos contribute screenshots here; turn on code search next to index source."
-            color: Theme.secondary
-            font.pixelSize: 11
+            text: "Trowel only reads files: it never changes, moves or uploads them. Git repositories add their screenshots here; turn on code search next to index source."
+            color: Tokens.textSecondary
+            Component.onCompleted: Type.apply(this, Type.caption)
           }
         }
       }
     }
 
-    // Code — Onboarding.swift CodeStep
+    // Code
     Item {
       visible: root.step === 2
-      anchors.fill: parent
+      width: root.columnWidth
+      x: (parent.width - width) / 2
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      anchors.topMargin: Tokens.px(24)
 
       StepTitle {
         id: codeTitle
         anchors.top: parent.top
         width: parent.width
         title: "Search your code too?"
-        subtitle: "Trowel can find code by what it does: type code: in the search panel, as in “code: retry with backoff”. It gets an index of its own and never shows up in other searches. You can turn it on later in Settings → Code."
+        subtitle: "Trowel can find code by what it does: type code: in the search, as in “code: retry with backoff”. It gets an index of its own and never shows up in other searches. You can turn it on later in Settings."
       }
 
-      Rectangle {
-        id: codeSwitchBox
+      SwitchRow {
+        id: codeSwitch
         anchors.top: codeTitle.bottom
-        anchors.topMargin: 14
+        anchors.topMargin: Tokens.space4
         width: parent.width
-        radius: 10
-        color: Theme.alpha(Theme.foreground, 0.04)
-        height: codeSwitch.implicitHeight + 28
-        SwitchRow {
-          id: codeSwitch
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.margins: 14
-          title: "Search my code"
-          detail: "Off unless you turn it on."
-          checked: root.searchCode
-          onToggled: function (on) {
-            root.searchCode = on
-            if (on && root.codeRows.length === 0 && root.folderRows.length > 0) {
-              var seed = []
-              for (var i = 0; i < root.folderRows.length; i++) {
-                if (root.folderRows[i].checked)
-                  seed.push({
-                              "path": root.folderRows[i].path,
-                              "checked": true
-                            })
-              }
-              root.codeRows = seed
+        title: "Search my code"
+        detail: "Off unless you turn it on."
+        checked: root.searchCode
+        onToggled: function (on) {
+          root.searchCode = on
+          if (on && root.codeRows.length === 0 && root.folderRows.length > 0) {
+            var seed = []
+            for (var i = 0; i < root.folderRows.length; i++) {
+              if (root.folderRows[i].checked)
+                seed.push({
+                  "path": root.folderRows[i].path,
+                  "checked": true
+                })
             }
+            root.codeRows = seed
           }
         }
       }
@@ -803,28 +778,26 @@ Item {
       Flickable {
         id: codeFlick
         visible: root.searchCode
-        anchors.top: codeSwitchBox.bottom
-        anchors.topMargin: 10
+        anchors.top: codeSwitch.bottom
+        anchors.topMargin: Tokens.space2
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: codeStatic.top
-        anchors.bottomMargin: 10
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Tokens.space2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
         contentHeight: codeList.implicitHeight
-        ScrollBar.vertical: ScrollBar {
-          policy: codeFlick.contentHeight > codeFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-        }
+        ScrollBar.vertical: StepScrollBar {}
 
         Column {
           id: codeList
           width: codeFlick.width
-          spacing: 8
-
+          spacing: 0
           Repeater {
             model: root.codeRows
             delegate: FolderRow {
+              required property var modelData
               width: parent.width
               path: modelData.path
               checked: modelData.checked
@@ -832,49 +805,28 @@ Item {
               onToggled: root.toggleCodeFolder(modelData.path)
             }
           }
-        }
-      }
-
-      Column {
-        id: codeStatic
-        visible: root.searchCode
-        anchors.bottom: parent.bottom
-        width: parent.width
-        spacing: 8
-
-        Rectangle {
-          width: parent.width
-          height: 42
-          radius: 10
-          color: "transparent"
-          border.color: Theme.hairline
-          border.width: 1
-          Text {
-            anchors.centerIn: parent
-            text: "+  Add Folder…"
-            color: Theme.secondary
-            font.pixelSize: 13
-            font.weight: Font.Medium
-          }
-          MouseArea {
-            anchors.fill: parent
+          AddRow {
+            width: parent.width
+            label: "Add Folder…"
             onClicked: {
               picker.mode = "code"
               picker.running = true
             }
           }
-        }
-        Text {
-          width: parent.width
-          wrapMode: Text.Wrap
-          text: "Code search reads source files, notebooks and a repo's own docs. It skips what git ignores, vendored code, data files, and anything that looks like a key."
-          color: Theme.secondary
-          font.pixelSize: 11
+          Text {
+            width: parent.width
+            leftPadding: 10
+            topPadding: Tokens.space2
+            wrapMode: Text.Wrap
+            text: "Code search reads source files, notebooks and a repository's own docs. It skips what git ignores, vendored code, data files, and anything that looks like a key."
+            color: Tokens.textSecondary
+            Component.onCompleted: Type.apply(this, Type.caption)
+          }
         }
       }
     }
 
-    // Shortcut — Onboarding.swift ShortcutStep
+    // Shortcut
     Flickable {
       id: shortcutFlick
       visible: root.step === 3
@@ -882,93 +834,72 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       contentWidth: width
-      contentHeight: shortcutCol.implicitHeight
-      ScrollBar.vertical: ScrollBar {
-        policy: shortcutFlick.contentHeight > shortcutFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-      }
+      contentHeight: shortcutCol.implicitHeight + Tokens.px(48)
+      ScrollBar.vertical: StepScrollBar {}
       Column {
         id: shortcutCol
-        width: parent.width
-        spacing: 8
+        width: root.columnWidth
+        x: (parent.width - width) / 2
+        y: Tokens.px(24)
+        spacing: 0
 
-          StepTitle {
-            width: parent.width
-            title: "Open Trowel from anywhere"
-            subtitle: "Press the shortcut in any app, describe what you're looking for, and press Return."
+        StepTitle {
+          width: parent.width
+          title: "Open Trowel from anywhere"
+          subtitle: "Press the shortcut in any app, describe what you're looking for, and press ↵. Click the shortcut to change it."
+        }
+        Item {
+          width: 1
+          height: Tokens.space4
+        }
+        HotkeyRecorder {
+          width: Math.min(parent.width, Tokens.px(320))
+          chord: (root.client && root.client.config && root.client.config.hotkey) ? root.client.config.hotkey : "SUPER + D"
+          onCaptured: function (chord) {
+            if (root.client && root.client.setHotkey)
+              root.client.setHotkey(chord)
           }
-
-          Item {
-            width: parent.width
-            height: 48
-            HotkeyRecorder {
-              anchors.horizontalCenter: parent.horizontalCenter
-              chord: (root.client && root.client.config && root.client.config.hotkey) ? root.client.config.hotkey : "SUPER + D"
-              onCaptured: function (chord) {
-                if (root.client && root.client.setHotkey)
-                  root.client.setHotkey(chord)
-              }
-            }
+          onRecordingChanged: if (!recording)
+            root.forceActiveFocus()
+        }
+        Item {
+          width: 1
+          height: Tokens.space5
+        }
+        Text {
+          text: "In the search"
+          color: Tokens.textSecondary
+          bottomPadding: Tokens.space2
+          Component.onCompleted: Type.apply(this, Type.section)
+        }
+        Column {
+          width: parent.width
+          spacing: Tokens.space2
+          KeyTip {
+            caps: "↵"
+            text: "Open the result"
           }
-
-          Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: "Try it now: press Super+D from another app after you're done here."
-            color: Theme.secondary
-            font.pixelSize: 13
-            font.weight: Font.Medium
-            topPadding: 8
+          KeyTip {
+            caps: "ctrl ↵"
+            text: "Show it in the file manager"
           }
-
-          Rectangle {
-            width: Math.min(340, parent.width)
-            anchors.horizontalCenter: parent.horizontalCenter
-            radius: 12
-            color: Theme.alpha(Theme.foreground, 0.04)
-            implicitHeight: tipsCol.implicitHeight + 36
-            Column {
-              id: tipsCol
-              x: 18
-              y: 18
-              width: parent.width - 36
-              spacing: 9
-              Text {
-                text: "IN THE SEARCH PANEL"
-                color: Theme.secondary
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
-              }
-              KeyTip {
-                width: parent.width
-                caps: ["↩"]
-                text: "Open the file"
-              }
-              KeyTip {
-                width: parent.width
-                caps: ["Ctrl", "↩"]
-                text: "Show it in the file manager"
-              }
-              KeyTip {
-                width: parent.width
-                caps: ["Space"]
-                text: "Quick Look, after arrowing to a result"
-              }
-              KeyTip {
-                width: parent.width
-                caps: ["Ctrl", "C"]
-                text: "Copy the file, to paste anywhere"
-              }
-              KeyTip {
-                width: parent.width
-                caps: ["esc"]
-                text: "Close"
-              }
-            }
+          KeyTip {
+            caps: "ctrl Y"
+            text: "Quick Look"
           }
+          KeyTip {
+            caps: "ctrl K"
+            text: "Everything else you can do with it"
+          }
+          KeyTip {
+            caps: "esc"
+            text: "Close"
+          }
+        }
       }
     }
 
-    // Ready — Onboarding.swift ReadyStep
+    // Ready
     Flickable {
       id: readyFlick
       visible: root.step === 4
@@ -976,163 +907,224 @@ Item {
       clip: true
       boundsBehavior: Flickable.StopAtBounds
       contentWidth: width
-      contentHeight: readyCol.implicitHeight
-      ScrollBar.vertical: ScrollBar {
-        policy: readyFlick.contentHeight > readyFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-      }
+      contentHeight: readyCol.implicitHeight + Tokens.px(48)
+      ScrollBar.vertical: StepScrollBar {}
       Column {
         id: readyCol
-        width: parent.width
+        width: root.columnWidth
+        x: (parent.width - width) / 2
+        y: Tokens.px(24)
         spacing: 0
 
-          Text {
+        Rectangle {
+          width: Tokens.px(40)
+          height: width
+          radius: Tokens.radiusLg
+          color: Tokens.successSoft
+          Icon {
+            anchors.centerIn: parent
+            name: "check"
+            size: Tokens.rowIconSize
+            color: Tokens.success
+          }
+        }
+        StepTitle {
+          width: parent.width
+          topPadding: Tokens.space4
+          title: "You're all set"
+          subtitle: root.modelInfo.present ? ("Trowel is ready to read your folders" + (root.foldersEmpty ? "." : ", newest files first. You can search right away; results fill in as it goes.")) : "Trowel starts reading your folders once the model has downloaded. Until then, search finds files by name."
+        }
+        Item {
+          width: 1
+          height: Tokens.space4
+        }
+        Column {
+          width: parent.width
+          spacing: Tokens.space2
+          SwitchRow {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: "You're all set"
-            color: Theme.foreground
-            font.pixelSize: 26
-            font.weight: Font.Bold
-            topPadding: 12
-          }
-          Text {
-            width: Math.min(470, parent.width)
-            anchors.horizontalCenter: parent.horizontalCenter
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
-            text: root.modelInfo.present ? ("Trowel is ready to read your folders" + (root.foldersEmpty ? "." : ", newest files first. You can search right away; results fill in as it goes.")) : "Trowel starts reading your folders once the model has downloaded. Until then, search finds files by name."
-            color: Theme.secondary
-            font.pixelSize: 13
-            topPadding: 8
-          }
-
-          Rectangle {
-            width: Math.min(470, parent.width)
-            anchors.horizontalCenter: parent.horizontalCenter
-            radius: 12
-            color: Theme.alpha(Theme.foreground, 0.04)
-            implicitHeight: readySwitches.implicitHeight + 40
-            Column {
-              id: readySwitches
-              width: parent.width - 40
-              x: 20
-              y: 20
-              spacing: 16
-              SwitchRow {
-                width: parent.width
-                title: "Open Trowel when you log in"
-                detail: "So the shortcut always works."
-                checked: root.launchAtLogin
-                onToggled: function (on) {
-                  root.launchAtLogin = on
-                }
-              }
-              Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.hairline
-              }
-              SwitchRow {
-                width: parent.width
-                title: "Index on battery power"
-                detail: "When it's off, a folder's first pass waits for a charger. New files always go in right away."
-                checked: root.indexOnBattery
-                onToggled: function (on) {
-                  root.indexOnBattery = on
-                }
-              }
+            title: "Open Trowel when you log in"
+            detail: "So the shortcut always works."
+            checked: root.launchAtLogin
+            onToggled: function (on) {
+              root.launchAtLogin = on
             }
           }
-
-          Text {
+          SwitchRow {
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            topPadding: 22
-            text: "Trowel lives in the status bar, which shows how indexing is going. Super+D opens search."
-            color: Theme.secondary
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
+            title: "Index on battery power"
+            detail: "When it's off, a folder's first pass waits for a charger. New files always go in right away."
+            checked: root.indexOnBattery
+            onToggled: function (on) {
+              root.indexOnBattery = on
+            }
           }
+        }
+        Text {
+          width: parent.width
+          topPadding: Tokens.space4
+          wrapMode: Text.Wrap
+          text: "Trowel lives in the status bar, which shows how indexing is going."
+          color: Tokens.textSecondary
+          Component.onCompleted: Type.apply(this, Type.caption)
+        }
+      }
+    }
+
+    // The download failed (no network, a full disk): say so on every step after Welcome, with Try again.
+    Rectangle {
+      id: failure
+      visible: root.step > 0 && root.modelFailed
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: Tokens.space3
+      width: root.columnWidth
+      x: (parent.width - width) / 2
+      height: failRow.implicitHeight + Tokens.px(20)
+      radius: Tokens.radiusSm
+      color: Tokens.dangerSoft
+      Icon {
+        id: failIcon
+        x: 12
+        y: 12
+        name: "circle-x"
+        color: Tokens.danger
+      }
+      Item {
+        id: failRow
+        anchors.left: failIcon.right
+        anchors.leftMargin: 10
+        anchors.right: parent.right
+        anchors.rightMargin: 10
+        anchors.verticalCenter: parent.verticalCenter
+        implicitHeight: Math.max(failText.implicitHeight, retryButton.height)
+        Text {
+          id: failText
+          anchors.left: parent.left
+          anchors.right: retryButton.left
+          anchors.rightMargin: 12
+          anchors.verticalCenter: parent.verticalCenter
+          wrapMode: Text.Wrap
+          text: "Couldn't download the model: " + String(root.modelInfo.error || "") + ". Search finds files by name until it's in."
+          color: Tokens.text
+          Component.onCompleted: Type.apply(this, Type.body)
+        }
+        StepButton {
+          id: retryButton
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          label: "Try again"
+          onClicked: root.client.modelDownload("start")
+        }
       }
     }
   }
 
-  Rectangle {
+  // The bottom band, as the panel's action bar: step dots and status left, Back and the primary right.
+  Item {
     id: footer
     z: 2
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    height: 64
-    color: Theme.background
+    height: Tokens.actionBarHeight
 
+    Rectangle {
+      anchors.fill: parent
+      color: Tokens.window
+    }
     Rectangle {
       anchors.top: parent.top
       width: parent.width
-      height: Theme.hairlineWidth()
-      color: Theme.hairline
+      height: 1
+      color: Tokens.border
     }
 
     Row {
+      id: dots
       anchors.verticalCenter: parent.verticalCenter
       anchors.left: parent.left
-      anchors.leftMargin: 20
+      anchors.leftMargin: Tokens.space4
       spacing: 6
       Repeater {
         model: root.stepCount
         delegate: Rectangle {
-          width: 6
+          required property int index
+          width: index === root.step ? 16 : 6
           height: 6
           radius: 3
-          color: Theme.alpha(Theme.foreground, index === root.step ? 0.55 : 0.15)
+          color: index === root.step ? Tokens.text : Tokens.borderStrong
+          Behavior on width {
+            NumberAnimation {
+              duration: Motion.fast
+              easing.type: Easing.Bezier
+              easing.bezierCurve: Motion.easeStandard
+            }
+          }
         }
       }
     }
 
-    Text {
-      id: stateLabel
+    Row {
+      id: stateRow
       visible: root.step > 0
       anchors.verticalCenter: parent.verticalCenter
-      anchors.left: parent.left
-      anchors.leftMargin: 70
-      text: root.step === 1 ? root.foldersSummary() : root.downloadLabel()
-      color: Theme.secondary
-      font.pixelSize: 12
-      elide: Text.ElideRight
-      width: Math.max(80, footer.width - 280 - (retry.visible ? retry.width + 8 : 0))
-    }
-
-    // The download failed (no network, a full disk): say so, and let it be tried again.
-    Text {
-      id: retry
-      visible: root.step > 0 && root.step !== 1 && !!modelInfo.error && !modelInfo.downloading
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.left: stateLabel.left
-      anchors.leftMargin: stateLabel.contentWidth + 8
-      text: "Try again"
-      color: Theme.accentText
-      font.pixelSize: 12
-      MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: client.modelDownload("start")
+      anchors.left: dots.right
+      anchors.leftMargin: Tokens.space4
+      spacing: Tokens.space2
+      // The model's download: a real bar while it runs.
+      Rectangle {
+        visible: root.step !== 1 && !!root.modelInfo.downloading
+        anchors.verticalCenter: parent.verticalCenter
+        width: Tokens.px(96)
+        height: 4
+        radius: 2
+        color: Tokens.surface2
+        Rectangle {
+          width: parent.width * root.modelProgress
+          height: parent.height
+          radius: 2
+          color: Tokens.accent
+          Behavior on width {
+            NumberAnimation {
+              duration: Motion.base
+            }
+          }
+        }
+      }
+      Text {
+        id: stateLabel
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, footer.width - dots.width - buttons.width - Tokens.px(96) - 80)
+        text: root.step === 1 ? root.foldersSummary() : root.downloadLabel()
+        color: root.step !== 1 && root.modelFailed ? Tokens.danger : Tokens.textSecondary
+        elide: Text.ElideRight
+        Component.onCompleted: Type.apply(this, Type.caption)
       }
     }
 
     Row {
+      id: buttons
       anchors.verticalCenter: parent.verticalCenter
       anchors.right: parent.right
-      anchors.rightMargin: 20
-      spacing: 10
-
-      FooterButton {
+      anchors.rightMargin: 6
+      spacing: 4
+      BarButton {
         visible: root.step > 0 && root.step < root.stepCount - 1
         label: "Back"
-        primary: false
+        keys: "esc"
+        secondary: true
         onClicked: root.back()
       }
-
-      FooterButton {
+      Rectangle {
+        visible: root.step > 0 && root.step < root.stepCount - 1
+        anchors.verticalCenter: parent.verticalCenter
+        width: 1
+        height: Tokens.px(16)
+        color: Tokens.border
+      }
+      BarButton {
         label: root.continueTitle
+        keys: "↵"
         primary: true
         enabled: !(root.step === 1 && root.foldersEmpty)
         onClicked: root.next()
@@ -1140,83 +1132,179 @@ Item {
     }
   }
 
-  // DigUp footer uses paired large controls (Onboarding.swift:262–269). Back is
-  // a real button, not naked text; Continue is a high-contrast fill so a washed
-  // theme accent cannot turn it into a chip.
-  component FooterButton: Rectangle {
-    id: fbtn
+  // An action bar button (`.tw-actionbar .btn`): 28 px, the label and its keycap. The step's primary is the screen's
+  // one `accent` fill.
+  component BarButton: Rectangle {
+    id: bb
     property string label: ""
+    property string keys: ""
     property bool primary: false
+    property bool secondary: false
     signal clicked
-    readonly property bool blocked: !enabled
-    implicitHeight: 36
-    implicitWidth: Math.max(88, fbtnLabel.implicitWidth + 28)
-    height: 36
-    radius: 8
-    color: {
-      if (fbtn.blocked)
-        return Theme.keycapFill
-      if (fbtn.primary)
-        return Theme.foreground
-      return hover.containsMouse ? Theme.alpha(Theme.foreground, 0.12) : Theme.alpha(Theme.foreground, 0.08)
-    }
-    border.width: fbtn.primary ? 0 : Theme.hairlineWidth()
-    border.color: Theme.hairline
-    opacity: fbtn.blocked ? 0.55 : 1
-    Text {
-      id: fbtnLabel
+    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+    height: Tokens.px(28)
+    width: bbRow.implicitWidth + 16
+    radius: Tokens.radiusSm
+    opacity: enabled ? 1 : 0.5
+    color: bb.primary ? Tokens.accent : (bbMouse.containsMouse ? Tokens.surface2 : "transparent")
+    readonly property color ink: bb.primary ? Tokens.textOnAccent : (bb.secondary ? Tokens.textSecondary : Tokens.text)
+    Row {
+      id: bbRow
       anchors.centerIn: parent
-      text: fbtn.label
-      color: fbtn.primary && !fbtn.blocked ? Theme.background : Theme.foreground
-      font.pixelSize: 14
-      font.weight: fbtn.primary ? Font.DemiBold : Font.Medium
+      spacing: 8
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        text: bb.label
+        color: bb.ink
+        font.family: Type.sans
+        font.pixelSize: Type.label.size
+        font.weight: bb.primary ? Font.DemiBold : Font.Medium
+        font.features: Type.features
+      }
+      Keycap {
+        anchors.verticalCenter: parent.verticalCenter
+        label: bb.keys
+        ink: bb.ink
+        onFill: bb.primary
+      }
     }
     MouseArea {
-      id: hover
+      id: bbMouse
       anchors.fill: parent
       hoverEnabled: true
-      enabled: !fbtn.blocked
-      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: fbtn.clicked()
+      enabled: bb.enabled
+      cursorShape: Qt.PointingHandCursor
+      onClicked: bb.clicked()
     }
   }
 
-  component FeatureRow: Row {
+  // A secondary button (component Button): 30 px, `surface2` with a `borderStrong` edge, 12 px semibold.
+  component StepButton: Rectangle {
+    id: sbtn
+    property string label: ""
+    signal clicked
+    height: Tokens.controlHeight
+    width: sbtnText.implicitWidth + 24
+    radius: Tokens.radiusSm
+    color: sbtnMouse.containsMouse ? Tokens.selected : Tokens.surface2
+    border.width: 1
+    border.color: Tokens.borderStrong
+    Text {
+      id: sbtnText
+      anchors.centerIn: parent
+      text: sbtn.label
+      color: Tokens.text
+      font.family: Type.sans
+      font.pixelSize: Type.label.size
+      font.weight: Font.DemiBold
+      font.features: Type.features
+    }
+    MouseArea {
+      id: sbtnMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: sbtn.clicked()
+    }
+  }
+
+  // "Add folder…": a row with a plus, in `accentText`.
+  component AddRow: Item {
+    id: add
+    property string label: ""
+    signal clicked
+    height: Tokens.rowHeight
+    Rectangle {
+      anchors.fill: parent
+      radius: Tokens.radiusMd
+      color: addMouse.containsMouse ? Tokens.surface2 : "transparent"
+    }
+    Icon {
+      id: addIcon
+      x: 10
+      anchors.verticalCenter: parent.verticalCenter
+      name: "plus"
+      color: Tokens.accentText
+    }
+    Text {
+      anchors.left: addIcon.right
+      anchors.leftMargin: 10
+      anchors.verticalCenter: parent.verticalCenter
+      text: add.label
+      color: Tokens.accentText
+      font.family: Type.sans
+      font.pixelSize: Type.rowTitle.size
+      font.weight: Type.rowTitle.weight
+      font.features: Type.features
+    }
+    MouseArea {
+      id: addMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: add.clicked()
+    }
+  }
+
+  component StepScrollBar: ScrollBar {
+    id: bar
+    policy: ScrollBar.AsNeeded
+    visible: bar.size < 1
+    implicitWidth: Tokens.px(8)
+    padding: 2
+    contentItem: Rectangle {
+      implicitWidth: Tokens.px(4)
+      radius: width / 2
+      color: Tokens.borderStrong
+      opacity: bar.active || bar.hovered ? 1 : 0.45
+    }
+    background: Item {}
+  }
+
+  component FeatureRow: Item {
     id: feat
-    property string kind: "doc"
+    property string icon: "file-text"
     property string title: ""
     property string example: ""
-    spacing: 14
-    height: 42
+    height: Tokens.px(48)
 
     Rectangle {
-      width: 34
-      height: 34
-      radius: 9
-      color: Theme.brandMoss
+      id: featTile
+      width: Tokens.px(32)
+      height: width
+      radius: Tokens.radiusMd
+      color: Tokens.surface1
       anchors.verticalCenter: parent.verticalCenter
-      KindIcon {
+      Icon {
         anchors.centerIn: parent
-        kind: feat.kind
-        side: 18
+        name: feat.icon
+        color: Tokens.textSecondary
       }
     }
     Column {
-      width: parent.width - 48
+      anchors.left: featTile.right
+      anchors.leftMargin: Tokens.space3
+      anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 2
+      spacing: 0
       Text {
+        width: parent.width
         text: feat.title
-        color: Theme.foreground
-        font.pixelSize: 14
-        font.weight: Font.DemiBold
+        color: Tokens.text
+        elide: Text.ElideRight
+        font.family: Type.sans
+        font.pixelSize: Type.rowTitle.size
+        font.weight: Type.rowTitle.weight
+        font.features: Type.features
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Type.rowTitle.lineHeight
       }
       Text {
         width: parent.width
         text: feat.example
-        color: Theme.secondary
-        font.pixelSize: 12
+        color: Tokens.textSecondary
         elide: Text.ElideRight
+        Component.onCompleted: Type.apply(this, Type.caption)
       }
     }
   }
@@ -1225,99 +1313,92 @@ Item {
     property string title: ""
     property string subtitle: ""
     spacing: 6
-    width: parent ? parent.width : 400
     Text {
       width: parent.width
-      text: title
-      color: Theme.foreground
-      font.pixelSize: 24
-      font.weight: Font.Bold
+      text: parent.title
+      color: Tokens.text
       wrapMode: Text.Wrap
+      Component.onCompleted: Type.apply(this, Type.titleLg)
     }
     Text {
-      width: parent.width
-      text: subtitle
-      color: Theme.secondary
-      font.pixelSize: 13
+      width: Math.min(parent.width, Tokens.px(64 * 7))
+      text: parent.subtitle
+      color: Tokens.textSecondary
       wrapMode: Text.Wrap
+      Component.onCompleted: Type.apply(this, Type.body)
     }
   }
 
-  component SwitchRow: Item {
+  // A setting that applies at once: its name and help, the Toggle on the right, on a `surface1` row.
+  component SwitchRow: Rectangle {
     id: sw
     property string title: ""
     property string detail: ""
     property bool checked: false
     signal toggled(bool on)
-    width: parent ? parent.width : 400
-    implicitHeight: Math.max(28, swCol.implicitHeight)
+    implicitHeight: Math.max(Tokens.px(48), swCol.implicitHeight + 20)
+    radius: Tokens.radiusMd
+    color: swMouse.containsMouse ? Tokens.surface2 : Tokens.surface1
 
     Column {
       id: swCol
       anchors.left: parent.left
+      anchors.leftMargin: Tokens.space3
       anchors.right: knob.left
-      anchors.rightMargin: 16
+      anchors.rightMargin: Tokens.space4
+      anchors.verticalCenter: parent.verticalCenter
       spacing: 2
       Text {
         width: parent.width
         text: sw.title
-        color: Theme.foreground
-        font.pixelSize: 13
-        font.weight: Font.Medium
+        color: Tokens.text
         wrapMode: Text.Wrap
+        font.family: Type.sans
+        font.pixelSize: Type.rowTitle.size
+        font.weight: Type.rowTitle.weight
+        font.features: Type.features
       }
       Text {
         width: parent.width
         text: sw.detail
-        color: Theme.secondary
-        font.pixelSize: 11
+        color: Tokens.textSecondary
         wrapMode: Text.Wrap
+        Component.onCompleted: Type.apply(this, Type.caption)
       }
     }
-    Rectangle {
+    ToggleSwitch {
       id: knob
-      width: 44
-      height: 24
-      radius: 12
       anchors.right: parent.right
+      anchors.rightMargin: Tokens.space3
       anchors.verticalCenter: parent.verticalCenter
-      color: sw.checked ? Theme.accent : Theme.keycapFill
-      Rectangle {
-        width: 18
-        height: 18
-        radius: 9
-        x: sw.checked ? 22 : 4
-        y: 3
-        color: Theme.foreground
-      }
-      MouseArea {
-        anchors.fill: parent
-        onClicked: sw.toggled(!sw.checked)
-      }
+      checked: sw.checked
+    }
+    MouseArea {
+      id: swMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: sw.toggled(!sw.checked)
     }
   }
 
+  // A key and what it does.
   component KeyTip: Row {
-    property var caps: []
+    property string caps: ""
     property string text: ""
-    spacing: 10
-    height: 22
-    Row {
-      spacing: 3
-      width: 66
-      Repeater {
-        model: caps
-        delegate: Keycap {
-          label: modelData
-          size: 11
-        }
+    spacing: Tokens.space3
+    Item {
+      width: Tokens.px(72)
+      height: Tokens.keycapHeight
+      Keycap {
+        label: parent.parent.caps
       }
     }
     Text {
-      text: parent.text
-      color: Theme.foreground
-      font.pixelSize: 12
       anchors.verticalCenter: parent.verticalCenter
+      text: parent.text
+      color: Tokens.text
+      Component.onCompleted: Type.apply(this, Type.body)
     }
   }
 

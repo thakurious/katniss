@@ -21,7 +21,8 @@ pub struct IslandButton {
 pub struct IslandActivity {
     /// Unique per producer thing, e.g. `keylock`, `timer:7`. Posting an existing id replaces it.
     pub id: String,
-    /// A glyph name the island knows (`lock`, `timer`, `progress`, …) or a single character.
+    /// A Lucide icon name (protocol v5, `mic`, `sparkles`, …), an older glyph name the island knows (`lock`,
+    /// `timer`, `progress`, …) or a single character. Passed through untouched; an unknown name draws circle-help.
     #[serde(default)]
     pub icon: String,
     pub title: String,

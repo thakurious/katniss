@@ -94,7 +94,7 @@ PopField {
         width: list.width
         height: root.itemHeight
         radius: Tokens.radiusMd
-        color: index === root.at ? Tokens.selected : (mouse.containsMouse ? Theme.alpha(Tokens.selected, 0.5) : "transparent")
+        color: index === root.at ? Tokens.selected : (mouse.containsMouse ? Tokens.surface2 : "transparent")
         Icon {
           id: check
           visible: root.checks

@@ -11,6 +11,11 @@ import "ProseModel.js" as PM
 //
 // The block list is read by index (Repeater over a count), so a new list with the same shape, as a stream
 // produces on every delta, rebinds the delegates in place instead of rebuilding them.
+//
+// Phase 17.G (protocol v5 blocks an extension may send): callout, sources, transcript, diff, mail, turn and properties
+// (components Callout, Sources, Transcript, ChangeDiff, MailPreview, AskAnswer's turn, Properties). These take the
+// full width; text blocks keep the 64ch measure. A sources row or a link reaches the outermost Prose as
+// `linkOpened("source:N")` / `citeActivated(n)`.
 Column {
   id: root
   property var blocks: []
@@ -25,6 +30,8 @@ Column {
   // 64ch of body text, as CSS measures it (the width of "0").
   readonly property real measure: Math.min(width, Math.ceil(zero.advanceWidth * 64))
 
+  // The reading zone's focused source row (a `sources` block draws it selected), handed down to nested Prose.
+  property int focusedSource: -1
   // Any link the reader activates (the outermost Prose only); cite:N also arrives as citeActivated.
   signal linkOpened(string link)
   signal citeActivated(int n)
@@ -39,6 +46,8 @@ Column {
     root.linkOpened(link)
     if (link.indexOf("cite:") === 0)
       root.citeActivated(parseInt(link.slice(5), 10))
+    else if (link.indexOf("source:") === 0 || link.indexOf("suggest:") === 0)
+      return // The pane sends these to the extension.
     else if (link.indexOf("obsidian-wiki:") === 0)
       return // Opening a vault note is the extension's to do (a later protocol action); nothing here yet.
     else
@@ -84,9 +93,24 @@ Column {
       required property int index
       readonly property var block: root.blocks[index] || ({})
       readonly property bool withCaret: root.caret && index === root.count - 1
-      width: root.measure
+      readonly property bool wide: ["callout", "sources", "transcript", "diff", "mail", "turn", "properties"].indexOf(cell.block.type) >= 0
+      width: cell.wide ? root.width : root.measure
       sourceComponent: {
         switch (cell.block.type) {
+        case "callout":
+          return calloutC
+        case "sources":
+          return sourcesC
+        case "transcript":
+          return transcriptC
+        case "diff":
+          return diffC
+        case "mail":
+          return mailC
+        case "turn":
+          return turnC
+        case "properties":
+          return propertiesC
         case "heading":
           return headingC
         case "list":
@@ -131,6 +155,384 @@ Column {
             caretOn: root.caretOn
             onLinkActivated: link => root.openLink(link)
           }
+        }
+      }
+
+      // Callout: 10 × 12 padding, radius-sm, the tone's soft fill (neutral: surface-2), a 16 px tone icon, 10 px gap; an
+      // optional title in semibold above the text.
+      Component {
+        id: calloutC
+        Rectangle {
+          id: callout
+          readonly property string tone: cell.block.tone || "neutral"
+          implicitHeight: calloutBody.implicitHeight + Tokens.px(20)
+          radius: Tokens.radiusSm
+          color: callout.tone === "neutral" ? Tokens.surface2 : Tokens.toneSoft(callout.tone)
+          Icon {
+            x: Tokens.px(12)
+            y: Tokens.px(10) + Tokens.px(2)
+            name: ({
+                "info": "info",
+                "warning": "triangle-alert",
+                "danger": "circle-x"
+              })[callout.tone] || "info"
+            color: callout.tone === "neutral" ? Tokens.textSecondary : Tokens.tone(callout.tone)
+          }
+          Column {
+            id: calloutBody
+            x: Tokens.px(12) + Tokens.iconSize + Tokens.px(10)
+            y: Tokens.px(10)
+            width: callout.width - x - Tokens.px(12)
+            ProseText {
+              visible: !!cell.block.title
+              width: parent.width
+              html: cell.block.title || ""
+              style: Type.subheading
+              color: root.ink
+              onLinkActivated: link => root.openLink(link)
+            }
+            ProseText {
+              width: parent.width
+              html: cell.block.html || ""
+              color: root.ink
+              caret: cell.withCaret
+              caretOn: root.caretOn
+              onLinkActivated: link => root.openLink(link)
+            }
+          }
+        }
+      }
+
+      Component {
+        id: sourcesC
+        SourceList {
+          items: cell.block.items || []
+          focusedN: root.focusedSource
+          onActivated: n => root.openLink("source:" + n)
+        }
+      }
+
+      // Transcript: 44 px mono 11 timestamps in text-tertiary, 10 px gap, the words in body; the speaker's name (12 px
+      // semibold, speaker-1…4 cycling) above the first segment of a run; a query hit on an accent-soft band.
+      Component {
+        id: transcriptC
+        Column {
+          id: tr
+          spacing: Tokens.px(10)
+          readonly property var segs: cell.block.segments || []
+          // speaker → 0-based colour slot: `speaker_index` (1-based) when given, else order of first appearance.
+          readonly property var slots: {
+            var m = ({}), next = 0
+            for (var i = 0; i < tr.segs.length; i++) {
+              var who = tr.segs[i].speaker || ""
+              if (m[who] !== undefined)
+                continue
+              if (tr.segs[i].speaker_index !== undefined)
+                m[who] = (Number(tr.segs[i].speaker_index) - 1 + 400) % 4
+              else
+                m[who] = next++ % 4
+            }
+            return m
+          }
+          Repeater {
+            model: tr.segs.length
+            delegate: Item {
+              id: seg
+              required property int index
+              readonly property var s: tr.segs[index] || ({})
+              readonly property bool cont: index > 0 && (tr.segs[index - 1].speaker || "") === (seg.s.speaker || "")
+              // The pane scrolls to the first of these when a query filters the transcript.
+              readonly property bool isHit: seg.s.hit === true
+              readonly property int pad: seg.isHit ? Tokens.px(2) : 0
+              width: tr.width
+              implicitHeight: segBody.implicitHeight + 2 * seg.pad
+              Rectangle {
+                visible: seg.isHit
+                x: -Tokens.px(6)
+                width: parent.width + Tokens.px(12)
+                height: parent.height
+                radius: Tokens.radiusSm
+                color: Tokens.accentSoft
+              }
+              Text {
+                y: seg.pad
+                width: Tokens.px(44)
+                text: seg.s.t || ""
+                textFormat: Text.PlainText
+                color: Tokens.textTertiary
+                font.family: Type.mono
+                font.pixelSize: Tokens.px(11)
+                font.features: ({
+                    "tnum": 1
+                  })
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Type.body.lineHeight
+                // The words' first line is 20 px; with a name above them the time sits on the name's line.
+                verticalAlignment: Text.AlignVCenter
+              }
+              Column {
+                id: segBody
+                x: Tokens.px(54)
+                y: seg.pad
+                width: parent.width - x
+                spacing: Tokens.px(2)
+                Text {
+                  visible: !seg.cont && !!seg.s.speaker
+                  width: parent.width
+                  text: seg.s.speaker || ""
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  color: Tokens.speakers[tr.slots[seg.s.speaker || ""] || 0]
+                  font.family: Type.sans
+                  font.pixelSize: Tokens.px(12)
+                  font.weight: Font.DemiBold
+                  font.features: Type.features
+                  lineHeightMode: Text.FixedHeight
+                  lineHeight: Tokens.px(16)
+                }
+                ProseText {
+                  width: parent.width
+                  html: seg.s.html || ""
+                  color: root.ink
+                  onLinkActivated: link => root.openLink(link)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // ChangeDiff: a 1 px border box, radius-sm; rows 8 × 12 with 112 px labels (12 px medium, text-secondary); the old
+      // value struck through in text-tertiary, the new one in text medium.
+      Component {
+        id: diffC
+        Rectangle {
+          id: diff
+          readonly property var rows: cell.block.rows || []
+          implicitHeight: diffCol.implicitHeight + 2
+          radius: Tokens.radiusSm
+          color: "transparent"
+          border.width: 1
+          border.color: Tokens.border
+          Column {
+            id: diffCol
+            x: 1
+            y: 1
+            width: parent.width - 2
+            Repeater {
+              model: diff.rows.length
+              delegate: Item {
+                id: dr
+                required property int index
+                readonly property var r: diff.rows[index] || ({})
+                width: diffCol.width
+                implicitHeight: Math.max(drLabel.implicitHeight, drValue.implicitHeight) + Tokens.px(16) + (index > 0 ? 1 : 0)
+                Rectangle {
+                  visible: dr.index > 0
+                  width: parent.width
+                  height: 1
+                  color: Tokens.border
+                }
+                Text {
+                  id: drLabel
+                  x: Tokens.px(12)
+                  y: Tokens.px(8) + (dr.index > 0 ? 1 : 0)
+                  width: Tokens.px(112)
+                  text: dr.r.label || ""
+                  textFormat: Text.PlainText
+                  wrapMode: Text.Wrap
+                  color: Tokens.textSecondary
+                  font.family: Type.label.family
+                  font.pixelSize: Type.label.size
+                  font.weight: Type.label.weight
+                  font.features: Type.features
+                  lineHeightMode: Text.FixedHeight
+                  lineHeight: Type.body.lineHeight
+                }
+                Text {
+                  id: drValue
+                  x: Tokens.px(12) + Tokens.px(112) + Tokens.px(12)
+                  y: drLabel.y
+                  width: parent.width - x - Tokens.px(12)
+                  textFormat: Text.RichText
+                  wrapMode: Text.Wrap
+                  text: (dr.r.old !== undefined ? "<span style=\"color:" + Tokens.textTertiary + "; text-decoration:line-through\">" + PM.escapeHtml(dr.r.old) + "</span>&nbsp;&nbsp;" : "") + "<span style=\"font-weight:500\">" + PM.escapeHtml(dr.r["new"] !== undefined ? dr.r["new"] : "") + "</span>"
+                  color: Tokens.text
+                  font.family: Type.body.family
+                  font.pixelSize: Type.body.size
+                  font.features: Type.features
+                  lineHeightMode: Text.FixedHeight
+                  lineHeight: Type.body.lineHeight
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // MailPreview: a window-filled card with a 1 px border; a header grid (56 px labels, 12 px) over a rule, then the body
+      // blocks with 12 px padding. `collapsed: true` (a thread's older mail) draws one 32 px line "From · date · subject"
+      // with a chevron that opens it (a click, or ↵ on it as a reading-zone stop).
+      Component {
+        id: mailC
+        Rectangle {
+          id: mail
+          property bool open: !cell.block.collapsed
+          // The reading zone's stop on the folded line.
+          readonly property string stopKind: mail.open ? "" : "toggle"
+          function toggle() {
+            mail.open = !mail.open
+          }
+          clip: true
+          readonly property var head: {
+            var b = cell.block, out = [["From", b.from || ""], ["To", (b.to || []).join(", ")]]
+            if ((b.cc || []).length)
+              out.push(["Cc", b.cc.join(", ")])
+            out.push(["Subject", b.subject || ""])
+            if (b.date)
+              out.push(["Date", b.date])
+            return out
+          }
+          implicitHeight: mail.open ? mailHead.implicitHeight + Tokens.px(20) + 1 + mailBody.implicitHeight + Tokens.px(24) : Tokens.px(32)
+          radius: Tokens.radiusSm
+          color: Tokens.window
+          border.width: 1
+          border.color: Tokens.border
+          Row {
+            visible: !mail.open
+            x: Tokens.px(12)
+            width: parent.width - Tokens.px(24)
+            height: Tokens.px(32)
+            spacing: Tokens.px(8)
+            Icon {
+              anchors.verticalCenter: parent.verticalCenter
+              name: "chevron-right"
+              size: Tokens.px(14)
+              color: Tokens.textTertiary
+            }
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              width: parent.width - Tokens.px(22)
+              text: [cell.block.from || "", cell.block.date || "", cell.block.subject || ""].filter(function (x) {
+                return x.length > 0
+              }).join(" · ")
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              color: Tokens.textSecondary
+              font.family: Type.caption.family
+              font.pixelSize: Type.caption.size
+              font.features: Type.features
+            }
+          }
+          TapHandler {
+            enabled: !mail.open
+            onTapped: mail.toggle()
+          }
+          Column {
+            id: mailHead
+            visible: mail.open
+            x: Tokens.px(12)
+            y: Tokens.px(10)
+            width: parent.width - Tokens.px(24)
+            spacing: Tokens.px(2)
+            Repeater {
+              model: mail.head
+              delegate: Item {
+                id: mh
+                required property var modelData
+                width: mailHead.width
+                implicitHeight: mhValue.implicitHeight
+                Text {
+                  width: Tokens.px(56)
+                  text: mh.modelData[0]
+                  color: Tokens.textSecondary
+                  font.family: Type.caption.family
+                  font.pixelSize: Type.caption.size
+                  font.features: Type.features
+                }
+                Text {
+                  id: mhValue
+                  x: Tokens.px(56)
+                  width: parent.width - x
+                  text: mh.modelData[1]
+                  textFormat: Text.PlainText
+                  wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                  color: Tokens.text
+                  font.family: Type.caption.family
+                  font.pixelSize: Type.caption.size
+                  font.features: Type.features
+                }
+              }
+            }
+          }
+          Rectangle {
+            visible: mail.open
+            y: mailHead.y + mailHead.implicitHeight + Tokens.px(10)
+            x: 1
+            width: parent.width - 2
+            height: 1
+            color: Tokens.border
+          }
+          Loader {
+            id: mailBody
+            visible: mail.open
+            x: Tokens.px(12)
+            y: mailHead.y + mailHead.implicitHeight + Tokens.px(10) + 1 + Tokens.px(12)
+            width: parent.width - Tokens.px(24)
+            source: Qt.resolvedUrl("Prose.qml")
+          }
+          Binding {
+            target: mailBody.item
+            property: "blocks"
+            value: cell.block.blocks || []
+          }
+          Binding {
+            target: mailBody.item
+            property: "width"
+            value: mailBody.width
+          }
+          Binding {
+            target: mailBody.item
+            property: "host"
+            value: root.host || root
+          }
+          Binding {
+            target: mailBody.item
+            property: "depth"
+            value: root.depth
+          }
+        }
+      }
+
+      // A conversation's turn: the question in heading 15/20 under a top rule (none on the first block).
+      Component {
+        id: turnC
+        Item {
+          readonly property bool ruled: cell.index > 0
+          implicitHeight: turnText.implicitHeight + (ruled ? Tokens.px(13) : 0)
+          Rectangle {
+            visible: parent.ruled
+            width: parent.width
+            height: 1
+            color: Tokens.border
+          }
+          Text {
+            id: turnText
+            y: parent.ruled ? Tokens.px(13) : 0
+            width: parent.width
+            text: cell.block.question || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: root.ink
+            Component.onCompleted: Type.apply(this, Type.heading)
+          }
+        }
+      }
+
+      Component {
+        id: propertiesC
+        PropertyRows {
+          items: cell.block.items || []
         }
       }
 

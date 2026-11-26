@@ -1,36 +1,51 @@
 import QtQuick
 
-// On/off switch, drawn the way omarchy-shell's `Ui/ToggleSwitch.qml` draws it (track, sliding
-// knob, pill only when the theme rounds corners). The row that holds it owns the click and keys.
+// Phase 17.F (component Toggle, `.tw-toggle`): a setting that applies at once. 30 × 18 track, 14 px knob; off is a
+// `borderStrong` track with a `text` knob, on is `accent` with a `textOnAccent` knob. Knob and track move Motion.fast
+// with ease-standard. The row that holds it owns the click and the keys (↵ / Space toggle).
 Item {
   id: root
   property bool checked: false
-  readonly property bool rounded: Theme.cornerRadius > 0
-  implicitWidth: 40
-  implicitHeight: 22
+  // A 2 px focus ring, 2 px out, when the row that holds the switch has the keyboard.
+  property bool focusRing: false
+  implicitWidth: Tokens.px(30)
+  implicitHeight: Tokens.px(18)
+
+  Rectangle {
+    visible: root.focusRing
+    anchors.fill: parent
+    anchors.margins: -4
+    radius: height / 2
+    color: "transparent"
+    border.width: 2
+    border.color: Tokens.focus
+  }
 
   Rectangle {
     anchors.fill: parent
-    radius: root.rounded ? height / 2 : 3
-    color: root.checked ? Theme.accent : Theme.alpha(Theme.foreground, 0.16)
+    radius: height / 2
+    color: root.checked ? Tokens.accent : Tokens.borderStrong
     Behavior on color {
       ColorAnimation {
-        duration: Motion.highlightMs
+        duration: Motion.fast
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Motion.easeStandard
       }
     }
   }
 
   Rectangle {
-    width: 16
-    height: 16
-    radius: root.rounded ? 8 : 2
-    y: 3
-    x: root.checked ? root.width - width - 3 : 3
-    color: root.checked ? Theme.background : Theme.foreground
+    width: Tokens.px(14)
+    height: width
+    radius: width / 2
+    y: (root.height - height) / 2
+    x: root.checked ? root.width - width - 2 : 2
+    color: root.checked ? Tokens.textOnAccent : Tokens.text
     Behavior on x {
       NumberAnimation {
-        duration: Motion.highlightMs
-        easing.type: Motion.highlightEasing
+        duration: Motion.fast
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Motion.easeStandard
       }
     }
   }

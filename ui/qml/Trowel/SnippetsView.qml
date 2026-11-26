@@ -8,7 +8,14 @@ DeskView {
   crumb: "Snippets"
   placeholder: "Search snippets"
   emptyTitle: view.query.text.length ? "No snippets match" : "No snippets yet"
-  emptyDetail: view.query.text.length ? "" : "Ctrl+N creates one."
+  emptyDetail: view.query.text.length ? "Try another name or keyword." : "Ctrl Shift N saves text you type often."
+  showEmpty: false
+  overlayData: [
+    ViewEmpty {
+      host: view
+      icon: view.query.text.length ? "search" : "braces"
+    }
+  ]
   statusText: view.client.snippets.length === 1 ? "1 snippet" : view.client.snippets.length + " snippets"
   footerKeys: [["↵", "Paste"], ["ctrl ↵", "Copy"], ["ctrl shift N", "New"], ["ctrl K", "Actions"], view.panel.backKey]
   readonly property alias pane: snippetPane
