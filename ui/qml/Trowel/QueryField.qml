@@ -22,6 +22,10 @@ Item {
   // A form view hides the field: the crumb names the form and typing has nowhere to go.
   property bool fieldVisible: true
   property string placeholder: "Search apps, commands and files"
+  // ext-ui-4: a view's own search accessory (a dropdown, a date, a status word) is parented here by the view
+  // (ViewBase.searchAccessory); `accessoryWidth` is its width while it shows. It replaces the activity word.
+  readonly property alias accessoryHost: accessoryHost
+  property real accessoryWidth: 0
   signal accepted
   signal textEdited
   signal keyPressed(var event)
@@ -128,7 +132,7 @@ Item {
     TextField {
       id: field
       visible: root.fieldVisible
-      width: parent.width - (lead.visible ? lead.width + bar.spacing : 0) - (back.visible ? back.width + bar.spacing : 0) - (crumbPill.visible ? crumbPill.width + bar.spacing : 0) - (accessory.visible ? accessory.width + bar.spacing : 0)
+      width: parent.width - (lead.visible ? lead.width + bar.spacing : 0) - (back.visible ? back.width + bar.spacing : 0) - (crumbPill.visible ? crumbPill.width + bar.spacing : 0) - (accessory.visible ? accessory.width + bar.spacing : 0) - (accessoryHost.visible ? accessoryHost.width + bar.spacing : 0)
       anchors.verticalCenter: parent.verticalCenter
       leftPadding: 0
       rightPadding: 0
@@ -160,7 +164,7 @@ Item {
     // The search-bar accessory: one status word with its icon, right-aligned.
     Row {
       id: accessory
-      visible: root.countText.length > 0
+      visible: root.countText.length > 0 && root.accessoryWidth <= 0
       anchors.verticalCenter: parent.verticalCenter
       spacing: 6
       Icon {
@@ -178,6 +182,13 @@ Item {
         }
         Component.onCompleted: Type.apply(this, Type.caption)
       }
+    }
+
+    Item {
+      id: accessoryHost
+      visible: root.accessoryWidth > 0
+      width: root.accessoryWidth
+      height: parent.height
     }
   }
 

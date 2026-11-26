@@ -126,6 +126,7 @@ impl Peer {
         assert!(hello["capabilities"].to_string().contains("extensions"));
         // Protocol v5 (17.G): push, detail views, stream parts, v5 blocks, toast ids.
         assert!(hello["capabilities"].to_string().contains("\"ext-ui-3\""));
+        assert!(hello["capabilities"].to_string().contains("\"ext-ui-4\""));
         p
     }
 
@@ -237,6 +238,16 @@ fn a_panel_cannot_register_nothing_and_bad_ids_are_refused() {
     // Rows before registering: not allowed.
     let r = ext.call(json!({"op": "ext_rows", "request_id": 1, "rows": []}));
     assert_eq!(r["error"]["code"], "not_allowed");
+    // ext-ui-4: a view-level action outside the key pool is `bad_key` on the wire, naming the key and the view.
+    let r = ext.call(json!({"op": "ext_register", "ext": "demo", "name": "Demo", "views": [
+        {"id": "todos", "title": "Todos", "actions": [{"id": "x", "label": "X", "keys": "ctrl+q"}]}]}));
+    assert_eq!(r["error"]["code"], "bad_key");
+    let msg = r["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("ctrl+q") && msg.contains("todos"), "{msg}");
+    // An `ext_view_state` for a session that doesn't exist is `not_found`.
+    assert_eq!(register(&mut ext)["ok"], true);
+    let r = ext.call(json!({"op": "ext_view_state", "view_session": 999, "loading": true}));
+    assert_eq!(r["error"]["code"], "not_found");
 }
 
 #[test]

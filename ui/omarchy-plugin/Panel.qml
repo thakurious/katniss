@@ -53,6 +53,11 @@ Item {
   readonly property alias actions: actions
   readonly property alias stack: viewStack
   readonly property alias toolbarHost: toolbarHost
+  readonly property alias accessoryHost: query.accessoryHost
+  // Popovers that hang over the body from the query band (the search accessory's menu and calendar).
+  readonly property alias popoverHost: popoverHost
+  // ext-ui-4: the search hit a pushed view came from, selected again once the search's rows are back.
+  property string keepSelection: ""
   // Views a key binding or the bar can open directly.
   readonly property var summonable: ["clipboard", "settings", "timers", "procs", "snippets", "snippet-edit", "omarchy", "themes", "menu"]
   // The entry point that opened what's on screen (P-D36): "search" for Super+D, else the view a
@@ -142,6 +147,17 @@ Item {
   // A reply landed: keep the user's pick if it is still there, else the default (the calculator
   // card, a strong app, or the first row).
   function settle() {
+    if (root.keepSelection.length && root.view === "search") {
+      var want = root.keepSelection
+      var m = root.current.model
+      for (var i = 0; i < m.count; i++)
+        if (m.get(i).rowId === want) {
+          root.keepSelection = ""
+          root.selection = want
+          root.navigated = true
+          break
+        }
+    }
     if (!root.navigated || !root.selectionStillPresent())
       root.selection = ListMerge.defaultSelection(root.shownRows(), root.current.calcShown)
     root.pickSelected()
@@ -157,6 +173,7 @@ Item {
     idx = Math.max(0, Math.min(ids.length - 1, idx + step))
     root.selection = ids[idx]
     root.navigated = true
+    root.keepSelection = ""
     root.current.cancelEnter()
     root.pickSelected()
   }
@@ -167,6 +184,7 @@ Item {
 
   // A click on a row.
   function choose(rowId, focusField) {
+    root.keepSelection = ""
     root.selection = rowId
     root.navigated = true
     root.pickSelected()
@@ -280,10 +298,12 @@ Item {
     searchView.stopHybrid()
     unmapTimer.stop()
     actions.visible = false
+    root.keepSelection = ""
     if (mode === "push")
       viewStack.push({
         "view": root.view,
-        "query": query.text
+        "query": query.text,
+        "selection": root.selection
       })
     else if (mode === "root")
       viewStack.clear()
@@ -340,14 +360,17 @@ Item {
       root.navigate("snippets", {}, "replace")
   }
 
-  // Back to the search it came from, with its query.
-  function returnToSearch(text) {
+  // Back to the search it came from, with its query; the row it left from is selected again once the answers that
+  // hold it are back (an extension's hit comes after the apps).
+  function returnToSearch(text, selection) {
     root.setView("search")
     root.selection = ""
     root.selectedRow = null
     root.navigated = false
     query.text = text
     root.queryEdited()
+    root.keepSelection = selection || ""
+    root.settle()
     query.forceActiveFocus()
   }
 
@@ -360,7 +383,7 @@ Item {
     actions.visible = false
     var frame = viewStack.pop()
     if (frame.view === "search")
-      root.returnToSearch(frame.query)
+      root.returnToSearch(frame.query, frame.selection)
     else
       root.navigate(frame.view, {}, "replace")
     return true
@@ -418,6 +441,8 @@ Item {
       confirmSheet.cancel()
     else if (actions.visible)
       actions.close()
+    else if (root.current.closePopover())
+      query.forceActiveFocus()
     else if (query.text.length > 0)
       query.text = ""
     else if (!(root.view === "search" && searchView.leaveTab()) && !root.goBack())
@@ -461,6 +486,7 @@ Item {
   function queryEdited() {
     client.filesExpanded = false
     root.navigated = false
+    root.keepSelection = ""
     root.current.queryEdited()
   }
 
@@ -769,6 +795,13 @@ Item {
           }
         }
 
+        // Above the body and the bands, under the action panel and the confirm sheet.
+        Item {
+          id: popoverHost
+          z: 3
+          anchors.fill: parent
+        }
+
         ConfirmSheet {
           id: confirmSheet
           z: 6
@@ -818,7 +851,10 @@ Item {
 
           QueryField {
             id: query
+            // Above the scope strip and the body: the search accessory's popover hangs over them.
+            z: 2
             width: parent.width
+            accessoryWidth: root.current.accessoryShown && root.current.searchAccessory ? root.current.searchAccessory.implicitWidth : 0
             codeMode: searchView.codeMode
             crumb: root.current.crumb
             crumbIcon: root.crumbIconFor(root.view)

@@ -4,8 +4,9 @@ import QtQuick.Controls
 import "ListMerge.js" as ListMerge
 
 // Phase 17.B (component ActionPanel): the Ctrl+K popover. `actions` is [{id, label, keys, icon?, destructive?}];
-// they are listed in the design system's order (↵, Ctrl ↵, Shift ↵, Ctrl 1–9, the rest, destructive last in a
-// separate group in danger), each with its keys. The title is the selection's name; the filter sits at the bottom.
+// they are listed in the design system's order (↵, Ctrl ↵, Shift ↵, Ctrl 1–9, the search accessory's "<label>…" in
+// its own group (`group: "accessory"`, ext-ui-4), the rest (copy actions), destructive last in a separate group in
+// danger), each with its keys. A hairline separates the groups. The title is the selection's name; the filter sits at the bottom.
 // Esc or Ctrl+K closes; it never opens empty (Panel.qml checks).
 Rectangle {
   id: root
@@ -37,7 +38,17 @@ Rectangle {
     var n = k.match(/^ctrl[\s+]([1-9])$/)
     if (n)
       return 10 + Number(n[1])
+    if (a.group === "accessory")
+      return 50
     return 100
+  }
+  // The group a hairline sets apart: the accessory's, the destructive one, or none.
+  function groupOf(a) {
+    if (!a)
+      return ""
+    if (a.destructive || a.style === "destructive")
+      return "danger"
+    return a.group === "accessory" ? "accessory" : ""
   }
   readonly property var ordered: root.actions.map(function (a, i) {
     return {
@@ -127,12 +138,13 @@ Rectangle {
       required property var modelData
       required property int index
       readonly property bool danger: !!(item.modelData.destructive || item.modelData.style === "destructive")
-      readonly property bool firstDanger: item.danger && (item.index === 0 || !(root.shown[item.index - 1].destructive || root.shown[item.index - 1].style === "destructive"))
+      readonly property string group: root.groupOf(item.modelData)
+      readonly property bool newGroup: item.index > 0 && item.group !== root.groupOf(root.shown[item.index - 1])
       width: list.width
-      height: Tokens.px(32) + (item.firstDanger && item.index > 0 ? 9 : 0)
+      height: Tokens.px(32) + (item.newGroup ? 9 : 0)
 
       Rectangle {
-        visible: item.firstDanger && item.index > 0
+        visible: item.newGroup
         x: 6
         width: parent.width - 12
         y: 4
