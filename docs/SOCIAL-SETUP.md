@@ -9,7 +9,10 @@ Platform screens change; if a label here doesn't match, look for the closest one
 ## 1. A LinkedIn Page (you have none yet)
 
 A LinkedIn developer app must belong to a Page, and **it stays tied to that Page for good**, so choose a name that can last
-(your dev handle, or a name for the things you build).
+(your dev handle, or a name for the things you build). **No registered company is needed:** any member can make a Page for their own
+work, with organization type *Self-employed*. The app form's "LinkedIn Page" box only searches Pages that already exist, so make the
+Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), then come back and pick it. The form's note about a
+"default Company page for individual developers" is for LinkedIn's data-portability products (EEA and Switzerland), not for posting.
 
 1. On linkedin.com, signed in as yourself: **For Business** (top right; "Work" on some layouts) → **Create a Company Page** → **Company**.
 2. Fill in: name, public URL, industry (*Software Development*), size (*0–1 employees*), type (*Self-employed*), a square logo
