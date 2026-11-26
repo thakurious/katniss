@@ -157,30 +157,31 @@ hl.layer_rule({ match = { namespace = "^trowel-(panel|popup)$" }, no_anim = true
 
 ### 3.4 Keyboard map
 
-| Key | Action | Note |
+The key map and the focus model are the design system's **Keyboard** page (02-keyboard.md): four zones (the query, the
+action panel, a detail's reading zone, a form) plus a popover or a confirm sheet on top, 28 global keys that mean the
+same in every view, and the View keys pool (Ctrl Shift N, Ctrl D, Ctrl T, Ctrl L, Ctrl R, Ctrl S, Ctrl Shift P, Ctrl G,
+Ctrl ↑ / Ctrl ↓), the only extra keys a view or an extension may bind. Since Phase 17.Q round 2 the code holds it in one
+place: `Keys.js` (the map as data) and `KeyRouter.qml` (the zones and the dispatch). The panel hands every key the query
+field gets to the router; the reading zone and the form fields hand it what they don't take; a key no zone took bubbles
+up to the card (Ctrl W, Ctrl K from anywhere). Views never handle key events: they implement the meanings through
+ViewBase hooks (`primary`, `numbered(n)`, `editRow`, `copyKey`, `copyLink`, `lookKey`, `viewKey(name)`, `focusDetail`,
+`leaveScope`, `layoutKey`) and the actions they list with their keys. `ui/harness/keymap/check.py` presses every global
+key in every view.
+
+Trowel's own notes on that map:
+
+| Key | Here | Note |
 |---|---|---|
-| `Esc` | Steps out one level: clear the field if it's non-empty (as upstream does), then go back to the All tab from a kind tab or Code, then close. `Backspace` on an empty field leaves Code too | Added 2026-10-23: `code:` makes Code sticky, and with pop to root (D19) closing on Code reopened on Code, with no way out by keyboard. Raycast's Esc also pops a level at a time |
-| `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Move the selection; it wraps within groups and moves across them | |
-| `Enter` | Open at the place | |
-| `Ctrl+Enter` | Reveal in the file manager | ⌘ maps to Ctrl everywhere |
-| `Space` | Quick Look at the place (`quick_look`). On the "weaker matches" row it toggles the fold instead. | Only when `navigated` (↑/↓ moved the selection since the last edit) **or** Quick Look is already open. Otherwise it types a space. Clicking back into the field resets `navigated` (`SearchPanel.swift:60,223,297`). |
-| `Ctrl+Y` | Toggle Quick Look | upstream `⌘Y` |
-| `Ctrl+C` | Copy the path (when there is no text selection in the field) | |
-| `Ctrl+O` | Open the query in the main window | |
-| `Tab` / `Shift+Tab` | Next / previous kind tab: All · Screenshots · Images · Documents · Video · Audio · Code. Skips kinds with no strong result for the query (All and Code always stop). Each tab re-runs the query with `search.kinds`; counts are the unfiltered query's strong results | Port of DigUp's window kind filters (`SearchWindow.swift:133`) into the panel; Code replaces the old code-mode toggle, and typing `code:` selects it |
-| `Ctrl+1` … `Ctrl+7` | All, Screenshots, Images, Documents, Video, Audio, Code | DigUp ⌘1…⌘7 |
-| `Enter` on the calculator card / an app / a clip | Copy the result / launch / paste into the app below | Phase 8 L4. `Ctrl+Enter`: paste the result / copy the clip without pasting. A copy shows a toast and closes the panel 450 ms later |
-| `Shift+Enter` on a clip | Paste as plain text | |
-| `Ctrl+K` | Action panel for the selection (filter as you type, `Enter` runs, `Esc` closes) | Raycast ⌘K |
-| `Enter` on a command (`Clipboard History`) | Opens it inside the panel, with its name as a pill in the field | `Esc`, or `Backspace` on an empty field, goes back to the search it came from |
-| `Ctrl+Shift+P`, `Ctrl+Delete` on a clip | Pin or unpin, delete | Clipboard view (`omarchy-shell trowel clipboard`); `Tab` cycles All · Text · Images · Files · Links · Colors there |
-| `Enter` on a system command | Runs it; a toggle reports its new state in a toast. Log Out, Restart, Shut Down only arm on the first `Enter` (footer "Confirm …", toast "Press ↵ again") | D31. Toggles show On/Off as the row's accessory |
-| `Enter` on "Start Timer · 25:00 tea" | Starts it and closes; the Island counts down | A typed duration (`25m tea`, `1h 30m`, `at 15:30`, `timer 5`) leads the Commands section |
-| `Enter` on a snippet keyword hit (`;sig`) | Pastes it (D21); one with blanks opens Snippets with the form | The snippet's keyword exactly as typed puts a Snippets section first |
-| Timer view | `Enter`: start the preset/typed one, or pause / resume / dismiss a timer; `Ctrl+Delete` cancels; `Ctrl+K`: +1 min, +5 min | A bare number means minutes here |
-| Process Monitor | `Tab` / `Shift+Tab` sort CPU · GPU · Memory · Disk; `Ctrl+G` apps ↔ every process; `Enter` arms End, `Enter` again sends SIGTERM; a protected one asks for its name in the pane; `Ctrl+K` → Force quit, Copy PID, Open btop; `Ctrl+C` copies the PID | D30. Samples once a second only while the view is on screen |
-| Snippets | `Enter` pastes (blanks first: `Tab`/`Enter` move through the fields); `Ctrl+Enter` copies; `Ctrl+N` new; `Ctrl+E` edit; `Ctrl+Delete` delete; `Ctrl+K` also Duplicate, Export, Import | Create/Edit: `Tab` between Name, Keyword, Text; `Ctrl+Enter` or `Ctrl+S` saves; `Esc` back |
-| Omarchy Commands / Pick Theme | `Enter` runs the script (in a terminal if it asks questions) / applies the theme | D31 |
+| `Esc` | popover → (the reading zone or a form leave on their own Esc) → clear the query → the view's default scope tab (Search: All; Clipboard: All; an extension: its `default_scope`) → pop the view → close | A confirm sheet or the action panel closes first |
+| `Backspace` on an empty query | Pops the view; nothing in a root view | Leaving `code:` mode is kept: the mode chip is the query's prefix. An extension view summoned directly (bar, Island) no longer jumps to the search |
+| `←` / `→` on an empty query in a grid | Move one tile (Themes, Clipboard images, an extension `grid`); the grid's detail opens with `Ctrl+→` | Round-1 decision (`ext-ui-4` grid): plain → can't both move and open the detail |
+| `Space` | Always types | Quick Look is `Ctrl+Y` (D8). In the Quick Look window itself Space still closes (its own key, macOS's) |
+| `Ctrl+Y` | Quick Look a file in the search | Clipboard images are not wired to Quick Look yet |
+| `Ctrl+C` | The selection's primary text: a file's path, the calculator's result, a clip, a snippet, a PID, an extension row's `ctrl+c` action or its title, a detail view's answer; a toast says "Copied…" | Nothing for an app or a command |
+| `↑` / `↓` in a `detail` view | Scroll the detail from the query; while the query has hits in a transcript, move between them | As in the reading zone |
+| `Shift+↑/↓/←/→` in the reading zone | Extend the selection across blocks by a line / a character, from the top of what is on screen | Shift+click and drag as before |
+| Quick Look | `←` / `→` previous / next result, `↵` opens the file and closes, `Ctrl+↵` reveals, `Ctrl+C` copies the path, `Esc` / `Space` / `Ctrl+W` close | Every other global key does nothing there |
+| Lock keyboard | `↵` locks the real keyboard | Never pressed by a harness |
 
 **Focus loss** hides the panel (upstream hides on `didResignActive`, Spotlight-style). Also hide
 when another Trowel window comes forward. On Hyprland, watch `HyprlandFocusedMonitor` and
