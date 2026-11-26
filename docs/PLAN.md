@@ -1708,7 +1708,7 @@ exercised by a real call** (the A15.0 spike does that and corrects this section 
   re-encode the human asks for ("Make compatible", A15.2), shown before it is used.
 - **Privacy** (§1.6, §1.10): redaction before every model call. Before sending, each platform's final text goes through the secret
   detector (a hit **blocks**) and the leak check (A15.2, warns). Posts made from Almanac's own data (a feature, commits, PRs) only draw on
-  projects the human marked public (P-D27). Media never go to the model: it gets file names and the human's own description.
+  projects the human marked public (D27). Media never go to the model: it gets file names and the human's own description.
 - **Agent independent, like A12:** Almanac talks to LinkedIn and X itself (`almanac-connect`, blocking `reqwest`, the keyring through
   `secret-tool`; **no new dependency**: chunks go as raw bytes to LinkedIn and as base64 JSON to X, so `reqwest`'s multipart feature is
   not needed). The model only writes text. No third-party scheduler, no platform MCP server.
@@ -1716,7 +1716,7 @@ exercised by a real call** (the A15.0 spike does that and corrects this section 
   Uploaded media ids are kept and reused. Neither API has an idempotency key, so the outcome of an interrupted send is checked, never
   guessed (A15.2 *Publish*).
 - **Money is shown before ↵.** X charges per request; the preview shows the estimate, Almanac's own monthly cap refuses a send that
-  would cross it (P-D28), and every charge goes to a ledger.
+  would cross it (D28), and every charge goes to a ledger.
 
 **Spike A15.0 (first task, with the human; their accounts; ≤ $0.10 of X credits; real posts only with the human's yes and text,
 Connections-only on LinkedIn and deleted afterwards if they want):**
@@ -1732,8 +1732,10 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
 ### A15.1 Connections (LinkedIn, X)
 
 **Human setup (once; the steps are written to `docs/SOCIAL-SETUP.md` in this step):**
-- *LinkedIn:* creating a developer app needs a **LinkedIn Page** the human administers (the app is tied to it for good; any Page will
-  do). Add the self-serve products "Share on LinkedIn" (`w_member_social`) and "Sign In with LinkedIn using OpenID Connect" (`openid
+- *LinkedIn:* creating a developer app needs a **LinkedIn Page** the human administers, and the human has none (2026-11-26), so one
+  is made first: a *Company* Page from the human's own profile (For Business → Create a Company Page; name, public URL, industry, size,
+  type, logo; a Showcase page would need a parent Page). The app is tied to that Page for good, so pick a name that can last. The
+  human, as the Page's super admin, approves the app's Page verification request themselves. Add the self-serve products "Share on LinkedIn" (`w_member_social`) and "Sign In with LinkedIn using OpenID Connect" (`openid
   profile`); redirect URL `http://127.0.0.1:47823/callback` (fixed port, `social.oauth_port`).
 - *X:* a **new X account made for this** (human, 2026-11-26), and the developer account at console.x.com signed in with that same
   account, so the app's owner is the poster (that is what makes reading back its own posts the owned-read price, $0.001 a post; a
@@ -1758,6 +1760,11 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
   `social_accounts`, never re-read per post.
 - *Keyring:* `service almanac key social-linkedin-client`, `social-linkedin-token`, `social-x-token` (JSON with the expiry). Tokens are
   read at call time and never printed or logged.
+
+**Onboarding** (`almanac social setup`, Trowel "Set up social"; can be run again): (1) connect LinkedIn; (2) connect X (skippable);
+(3) **pick the public projects** (D27): every Almanac project with its last activity, none ticked, excluded projects not listed; the
+choice is `projects.public` and changes later in Settings or with `almanac project public <key> on|off`; (4) build the persona (A15.3)
+now or later.
 
 **Profiles:** `[social.profiles.dev]` is the default (`social.default_profile = "dev"`): the accounts it posts to, the platforms ticked
 by default, its persona (A15.3). One profile is used now; more profiles are config, not code.
@@ -1859,13 +1866,13 @@ text post written and approved by the human appears on both, with both URLs in P
 - Island: one activity per post while it uploads ("Uploading to LinkedIn · 42 %"), ending with the links, through Trowel as the meeting
   activities are.
 - Ledger: `social_spend(ts, platform, post_id, kind, usd)` from the price list in config (`social.x.prices`, so a price change is a
-  config edit). The month's total against `social.x.monthly_cap_usd` (P-D28) refuses a send that would cross it, with the reason.
+  config edit). The month's total against `social.x.monthly_cap_usd` (D28) refuses a send that would cross it, with the reason.
 
 **Storage (schema 15, `015_social.sql`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
 updated_at)`, `posts(id, profile, created_by, mode, brief, source_ref, persona_version, state, created_at, updated_at)`,
 `post_texts(post_id, platform, draft, final, checks JSON)`, `post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height,
 duration_ms, alt)`, `post_targets(post_id, platform, state, remote_media JSON, remote_id, url, sending_at, posted_at, error, cost_usd)`,
-`social_spend`. `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
+`social_spend`, and `projects.public INTEGER NOT NULL DEFAULT 0` (D27). `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
 `deleted`.
 
 **Tests:** escaping (every reserved character, mentions, URLs, round trip); X weighted counting (cases copied from twitter-text's
@@ -1898,7 +1905,7 @@ the seeded `rules.toml`.
 **Building it** (one guided flow: Trowel "Build persona", `almanac persona build`):
 1. *Material.* **There are no past posts** (human, 2026-11-26: the X account is new; the LinkedIn account has a profile description and
    no posts), so the persona is built from: the LinkedIn headline and About (pasted, or `Profile.csv` from LinkedIn's data export); the
-   human's own writing in public projects (READMEs, and the PR descriptions Almanac already holds for projects marked public, P-D27) and
+   human's own writing in public projects (READMEs, and the PR descriptions Almanac already holds for projects marked public, D27) and
    any Markdown or text file they point to; and up to ~10 posts by other people the human likes, pasted as **references for shape and
    tone, never copied** (the prompt says so, and a draft sharing a run of 8+ words with a reference is flagged). Read locally, redacted.
    Nothing from Almanac's work log, agent prompts, Slack or mail is used.
