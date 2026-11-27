@@ -1,0 +1,275 @@
+//! The voice assistant's connection (PLAN A17.2's second half, D41). A connection whose `hello` says `scope: "assistant"`
+//! may call every capability of the registry (`almanac_core::capabilities`), Almanac's ops directly and Trowel's through
+//! `trowel_call {op, params}`. What the model must not do alone (D31) is held: a `system` or `spend` call is not run but
+//! kept as a confirmation the person answers ("yes" matched by the host, ↵, a click) with `confirm_answer`, which no
+//! assistant or agent connection may send. Reads, local changes (they have an undo) and `outside` previews (they wait for
+//! the person in the Inbox already) run. Anything without a capability entry is refused.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use almanac_core::capabilities::{self as caps, Capability, Class, Target};
+use serde_json::{json, Map, Value};
+
+/// How long a held call waits for the person's answer.
+const HOLD: Duration = Duration::from_secs(300);
+
+#[derive(Debug, PartialEq)]
+pub enum Gate {
+    Run,
+    /// Held for the person: the class and the question to ask.
+    Confirm(Class, String),
+    Refuse(String),
+}
+
+/// The capability a call is: the op, and for `meeting_do` its action, for `meeting_stop` whether it discards, for
+/// Trowel's `system_run` the kind of command.
+pub fn capability_of(
+    target: Target,
+    op: &str,
+    p: &Map<String, Value>,
+) -> Option<&'static Capability> {
+    let variant: Option<String> = match (target, op) {
+        (Target::Almanac, "meeting_do") => {
+            p.get("action").and_then(Value::as_str).map(str::to_string)
+        }
+        (Target::Almanac, "meeting_stop") if p.get("discard") == Some(&json!(true)) => {
+            Some("discard".into())
+        }
+        (Target::Trowel, "system_run") => {
+            let id = p.get("command_id").and_then(Value::as_str).unwrap_or("");
+            Some(system_kind(id).into())
+        }
+        _ => None,
+    };
+    caps::CAPABILITIES
+        .iter()
+        .find(|c| c.target == target && c.op == op && c.variant == variant.as_deref())
+}
+
+/// Trowel's `system_run` ids (`desk/system.rs`) by what they reach: the session (`lock-screen`, `sleep`, `log-out`,
+/// `restart`, `shut-down`), Omarchy's scripts and menu (installs, removals), or a toggle, a theme, a service restart.
+fn system_kind(id: &str) -> &'static str {
+    let id = id.to_lowercase();
+    if id.starts_with("omarchy:") || id.starts_with("menu:") {
+        "omarchy"
+    } else if matches!(
+        id.as_str(),
+        "lock-screen" | "sleep" | "log-out" | "restart" | "shut-down"
+    ) {
+        "session"
+    } else {
+        "look"
+    }
+}
+
+/// Whether the assistant may run `op` now, must hold it for the person, or may not call it at all.
+pub fn gate(target: Target, op: &str, p: &Map<String, Value>) -> Gate {
+    if target == Target::Almanac && op == "hello" {
+        return Gate::Run;
+    }
+    let Some(c) = capability_of(target, op, p) else {
+        let why = caps::EXCLUDED
+            .iter()
+            .find(|e| e.target == target && e.op == op)
+            .map_or("it isn't a capability (docs/CAPABILITIES.md)", |e| e.reason);
+        return Gate::Refuse(format!("the assistant can't call {op:?}: {why}"));
+    };
+    match c.class {
+        Class::Read | Class::Local | Class::Outside => Gate::Run,
+        Class::System => Gate::Confirm(c.class, question(c, "")),
+        Class::Spend => Gate::Confirm(c.class, question(c, " This uses the model subscription.")),
+    }
+}
+
+fn question(c: &Capability, extra: &str) -> String {
+    let what = c
+        .what
+        .split(". ")
+        .next()
+        .unwrap_or(c.what)
+        .trim_end_matches('.');
+    format!("{what}.{extra} Go ahead?")
+}
+
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub id: u64,
+    pub target: Target,
+    pub op: String,
+    pub params: Map<String, Value>,
+    pub question: String,
+    at: Instant,
+}
+
+static HELD: Mutex<(u64, Vec<Held>)> = Mutex::new((0, Vec::new()));
+
+/// Keeps a call for the person's answer; returns the reply the assistant gets (`{held, question, said}`).
+pub fn hold(target: Target, op: &str, params: Map<String, Value>, question: String) -> Value {
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    h.1.retain(|x| x.at.elapsed() < HOLD);
+    h.0 += 1;
+    let id = h.0;
+    h.1.push(Held {
+        id,
+        target,
+        op: op.into(),
+        params,
+        question: question.clone(),
+        at: Instant::now(),
+    });
+    json!({"held": id, "question": question, "said": question})
+}
+
+/// What waits for the person, oldest first (for the Island and Trowel to show).
+pub fn list() -> Value {
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    h.1.retain(|x| x.at.elapsed() < HOLD);
+    json!({"held": h.1.iter().map(|x| json!({"held": x.id, "question": x.question,
+        "target": match x.target { Target::Almanac => "almanac", Target::Trowel => "trowel" }, "op": x.op}))
+        .collect::<Vec<_>>(), "count": h.1.len()})
+}
+
+/// Takes a held call off the list (once: a second answer finds nothing, V7).
+pub fn take(id: u64) -> Option<Held> {
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    h.1.retain(|x| x.at.elapsed() < HOLD);
+    let i = h.1.iter().position(|x| x.id == id)?;
+    Some(h.1.remove(i))
+}
+
+/// Ops the assistant's connection never sends, whatever it is: the person's answers.
+pub fn persons_only(op: &str) -> bool {
+    matches!(op, "confirm_answer")
+}
+
+/// `trowel_call {op, params}`: one Trowel op over Trowel's socket, as any same-user client (D35).
+pub fn trowel_call(p: &Map<String, Value>) -> Result<Value, String> {
+    let op = p
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or("\"op\" (a Trowel op) is required")?;
+    let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
+    if !params.is_object() {
+        return Err("\"params\" must be an object".into());
+    }
+    let mut link =
+        almanac_trowel::Link::connect(&almanac_trowel::socket_path(), Duration::from_secs(20))
+            .map_err(|e| format!("Trowel isn't answering: {e}"))?;
+    link.call(op, params).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn the_assistant_runs_reads_and_local_changes_and_holds_what_the_person_must_say_yes_to() {
+        use Target::*;
+        assert_eq!(gate(Almanac, "todo_list", &m(json!({}))), Gate::Run);
+        assert_eq!(
+            gate(
+                Almanac,
+                "todo_status",
+                &m(json!({"todo": 1, "status": "done"}))
+            ),
+            Gate::Run
+        );
+        assert_eq!(
+            gate(Almanac, "mail_compose", &m(json!({}))),
+            Gate::Run,
+            "a preview waits for the person anyway"
+        );
+        for (op, p) in [
+            ("pending_confirm", json!({"action": 3})),
+            ("settings_set", json!({"changes": {}})),
+            ("meeting_do", json!({"meeting": "m1", "action": "forget"})),
+            ("meeting_stop", json!({"discard": true})),
+            ("inbox_resolve", json!({"item": 1, "action": "yes"})),
+        ] {
+            assert!(
+                matches!(gate(Almanac, op, &m(p)), Gate::Confirm(Class::System, _)),
+                "{op}"
+            );
+        }
+        assert!(
+            matches!(gate(Almanac, "day_close", &m(json!({}))), Gate::Confirm(Class::Spend, q) if q.contains("subscription"))
+        );
+        assert_eq!(
+            gate(Almanac, "meeting_stop", &m(json!({}))),
+            Gate::Run,
+            "stopping keeps the recording"
+        );
+        assert!(
+            matches!(gate(Almanac, "subscribe", &m(json!({}))), Gate::Refuse(w) if w.contains("event stream"))
+        );
+        assert!(matches!(
+            gate(Almanac, "no_such_op", &m(json!({}))),
+            Gate::Refuse(_)
+        ));
+        // Trowel: toggles run, the session and Omarchy's scripts are held, the wire is refused.
+        assert_eq!(
+            gate(
+                Trowel,
+                "system_run",
+                &m(json!({"command_id": "night-light"}))
+            ),
+            Gate::Run
+        );
+        assert!(matches!(
+            gate(Trowel, "system_run", &m(json!({"command_id": "shut-down"}))),
+            Gate::Confirm(Class::System, _)
+        ));
+        assert!(matches!(
+            gate(
+                Trowel,
+                "system_run",
+                &m(json!({"command_id": "omarchy:omarchy-update"}))
+            ),
+            Gate::Confirm(..)
+        ));
+        assert!(matches!(
+            gate(
+                Trowel,
+                "proc_kill",
+                &m(json!({"pids": [1], "signal": "term"}))
+            ),
+            Gate::Confirm(..)
+        ));
+        assert_eq!(
+            gate(Trowel, "timer_start", &m(json!({"text": "25m tea"}))),
+            Gate::Run
+        );
+        assert!(matches!(
+            gate(Trowel, "ext_register", &m(json!({}))),
+            Gate::Refuse(_)
+        ));
+        assert!(persons_only("confirm_answer"));
+    }
+
+    #[test]
+    fn a_held_call_is_answered_once() {
+        let r = hold(
+            Target::Almanac,
+            "pending_confirm",
+            m(json!({"action": 7})),
+            "Send it? Go ahead?".into(),
+        );
+        let id = r["held"].as_u64().unwrap();
+        assert!(list()["held"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["held"] == id));
+        let h = take(id).expect("held");
+        assert_eq!(
+            (h.op.as_str(), h.params["action"].clone()),
+            ("pending_confirm", json!(7))
+        );
+        assert!(take(id).is_none(), "a second yes does nothing (V7)");
+    }
+}

@@ -1790,6 +1790,13 @@ pub const EXCLUDED: &[Exclusion] = &[
     // ---- Almanac ----
     x(Target::Almanac, "hello", "the connection's handshake, not an action"),
     x(Target::Almanac, "subscribe", "the event stream the bar widget and the Island draw from, not an action"),
+    x(Target::Almanac, "trowel_call", "the assistant's door to Trowel: each Trowel op has its own entry, which gates it"),
+    x(Target::Almanac, "confirm_list", "what the assistant holds for the person: the host's and the Island's to show"),
+    x(
+        Target::Almanac,
+        "confirm_answer",
+        "the person's answer to a held action (D31): the host sends it on a spoken yes, never the model",
+    ),
     // ---- Trowel ----
     x(Target::Trowel, "hello", "the connection's handshake, not an action"),
     x(Target::Trowel, "panel_opened", "the panel's own bookkeeping, not an action"),
@@ -2348,5 +2355,261 @@ mod tests {
             );
         }
         assert!(rows > 150, "the inventory lists every action ({rows} rows)");
+    }
+}
+
+/// Each capability's request parameters (the op's own names, not an MCP tool's), keyed by [`Capability::label`]:
+/// `name:type`, comma-separated, `!` when required. Types: `str`, `int`, `num`, `bool`, `day` (a day in words or
+/// `YYYY-MM-DD`), `dur` (a length in words: `1h 30m`), `list` (of strings), `obj`, `any`, `enum(a|b)`. [`schema`]
+/// turns one into the JSON Schema the assistant's tool takes (A17.2's second half; the voice-ready ones are checked
+/// against what the real MCP tools send, in `crates/almanac/src/mcp/tests.rs`).
+pub const PARAMS: &[(&str, &str)] = &[
+    // ---- Almanac
+    ("status", ""),
+    ("integrations_status", ""),
+    ("jobs_list", "states:list, limit:int"),
+    ("jobs_retry", "job:int!"),
+    ("jobs_cancel", "job:int!"),
+    ("backfill_status", ""),
+    ("day_close", "day:day"),
+    ("days_list", "limit:int"),
+    ("day_get", "day:day"),
+    ("day_timeline", "day:day"),
+    ("projects_list", ""),
+    ("projects_rename", "project:str!, name:str!"),
+    ("projects_exclude", "project:str!, include:bool"),
+    ("search", "query:str!, project:str, since:day, until:day, kinds:list, limit:int, semantic:bool"),
+    ("resolve", "text:str!, kinds:list, limit:int"),
+    ("session_turns", "session:str!, role:enum(user|assistant), offset:int, limit:int"),
+    ("commits_list", "project:str, text:str, since:day, until:day, limit:int"),
+    ("prs_list", "project:str, state:str, text:str, limit:int"),
+    ("entity_get", "kind:enum(session|commit|pr|meeting|todo|feature|day)!, entity:str!"),
+    ("memory_list", "kind:enum(all|feature|session|pr), text:str, limit:int, offset:int"),
+    ("features_list", "project:str, status:enum(active|merged|stale|abandoned), limit:int"),
+    ("project_context", "cwd:str!"),
+    ("activity", "since:day, until:day"),
+    ("ask_history", "limit:int"),
+    ("todo_list", "status:enum(open|waiting|done|suggested|all), project:str, text:str, limit:int"),
+    ("todo_get", "todo:int!"),
+    ("todo_parse", "text:str!"),
+    ("todo_add", "text:str!, due:day, project:str, owner:str, jira:str, notes:str, parse_date:bool, quick:bool"),
+    ("todo_update", "todo:int!, text:str, due:str, owner:str, project:str, jira:str, notes:str"),
+    ("todo_status", "todo:int!, status:enum(open|waiting|done|dropped)!"),
+    ("todo_snooze", "todo:int!, until:day!"),
+    ("time_day", "day:day, to:day, text:str"),
+    ("time_running", "peek:bool"),
+    ("time_start", "todo:int!"),
+    ("time_stop", "note:str"),
+    ("time_add", "todo:int!, duration:dur!, day:day, note:str"),
+    ("time_update", "entry:int!, duration:dur, day:day, note:str"),
+    ("time_delete", "entry:int!"),
+    ("meeting_list", "text:str, state:enum(all|processing|failed|done), limit:int"),
+    ("meeting_get", "meeting:str!"),
+    ("people_list", ""),
+    ("meeting_live", ""),
+    ("meeting_start", "title:str"),
+    ("meeting_stop", "discard:bool"),
+    ("meeting_stop{discard}", "discard:bool!"),
+    ("meeting_mark", ""),
+    ("meeting_resume", ""),
+    ("meeting_do{retry}", "meeting:str!, action:enum(retry)!"),
+    ("meeting_do{retry_now}", "meeting:str!, action:enum(retry_now)!"),
+    ("meeting_do{details}", "meeting:str!, action:enum(details)!, attendees:list, description:str, title:str"),
+    ("meeting_do{speaker}", "meeting:str!, action:enum(speaker)!, idx:int!, name:any!"),
+    ("meeting_do{diarize}", "meeting:str!, action:enum(diarize)!"),
+    ("meeting_do{finish_review}", "meeting:str!, action:enum(finish_review)!"),
+    ("meeting_do{add_all}", "meeting:str!, action:enum(add_all)!"),
+    ("meeting_do{drop_all}", "meeting:str!, action:enum(drop_all)!"),
+    ("meeting_do{resummarize}", "meeting:str!, action:enum(resummarize)!"),
+    ("meeting_do{delete_audio}", "meeting:str!, action:enum(delete_audio)!"),
+    ("meeting_do{forget}", "meeting:str!, action:enum(forget)!"),
+    ("inbox_list", "state:enum(open|done), text:str"),
+    ("pending_list", "state:enum(pending|sent|discarded)"),
+    ("slack_followed", ""),
+    ("slack_search", "query:str, conversation:str, person:str, mine:bool, mentions_me:bool, since:day, until:day, limit:int"),
+    ("slack_thread", "channel_id:str!, thread_ts:str!"),
+    ("mail_search", "query:str, from:str, verdict:enum(important|fyi|ignore), sent:bool, include_bulk:bool, since:day, until:day, limit:int"),
+    ("mail_thread", "thread:str!"),
+    ("mail_list", "limit:int"),
+    ("mail_compose", "to:str!, cc:str, subject:str!, body:str!, reply_to:str, mode:enum(send|draft)"),
+    ("jira_issues", "query:str, status:str, sprint:str, label:str, priority:str, type:str, project:str, all:bool, limit:int"),
+    ("jira_issue", "key:str!"),
+    ("jira_options", "key:str!"),
+    ("jira_issue_edit", "key:str!, summary:str, description:str, priority:str, labels:list, story_points:any, original_estimate:dur, remaining_estimate:dur, due:str"),
+    ("jira_move", "key:str!, to:str!"),
+    ("jira_comment", "key:str!, text:str!"),
+    ("settings_list", ""),
+    ("usage", "days:int"),
+    ("doctor", ""),
+    ("agent_test", "agent:enum(primary|backup)"),
+    ("integration_sync", "integration:enum(jira|slack|gmail|all)"),
+    ("integration_options", "integration:enum(slack|gmail)!"),
+    ("ask", "question:str!, history:any"),
+    ("ask_cancel", "ask:int!"),
+    ("settings_set", "changes:obj!"),
+    ("integration_select", "integration:enum(slack|gmail)!, kind:str!, ref:str!, label:str, on:bool!, extra:any"),
+    ("integration_purge", "integration:enum(jira|slack|gmail)!"),
+    ("gmail_connect", "compose:bool"),
+    ("pending_confirm", "action:int!"),
+    ("pending_discard", "action:int!"),
+    ("inbox_resolve", "item:int!, action:str!"),
+    ("backfill_start", "days:int"),
+    // ---- Trowel (PROTOCOL.md)
+    ("trowel.search", "text:str!, mode:enum(keyword|hybrid), kinds:list, limit:int"),
+    ("trowel.preview", "segment_id:int, path:str"),
+    ("trowel.open", "segment_id:int, path:str, code:bool, loc:int"),
+    ("trowel.reveal", "path:str!"),
+    ("trowel.copy_path", "path:str!"),
+    ("trowel.quick_look", "segment_id:int!"),
+    ("trowel.status", ""),
+    ("trowel.config_get", ""),
+    ("trowel.model_status", ""),
+    ("trowel.doctor", ""),
+    ("trowel.apps_query", "text:str, limit:int"),
+    ("trowel.app_launch", "app_id:str!, action:str, query:str"),
+    ("trowel.app_hide", "app_id:str!, hidden:bool!"),
+    ("trowel.home_get", ""),
+    ("trowel.home_pin", "item_id:str!, pinned:bool!, position:int"),
+    ("trowel.clip_query", "text:str, kinds:list, limit:int, offset:int"),
+    ("trowel.clip_get", "clip_id:int!"),
+    ("trowel.clip_paste", "clip_id:int!, mode:enum(paste|copy|plain)"),
+    ("trowel.clip_pin", "clip_id:int!, pinned:bool!"),
+    ("trowel.clip_delete", "clip_id:int!"),
+    ("trowel.calc", "text:str!, force:bool"),
+    ("trowel.calc_history", "limit:int"),
+    ("trowel.calc_copy", "text:str!, expr:str, mode:enum(paste|copy)"),
+    ("trowel.island_dismiss", "activity_id:str!"),
+    ("trowel.island_action", "activity_id:str!, action:str!"),
+    ("trowel.island_list", ""),
+    ("trowel.proc_subscribe", "interval_ms:int, sort:enum(cpu|gpu|ram|disk), group:enum(app|pid), all_users:bool"),
+    ("trowel.proc_detail", "pid:int!"),
+    ("trowel.proc_kill", "pids:any!, signal:enum(term|kill)!, confirm:str"),
+    ("trowel.system_commands", ""),
+    ("trowel.system_run{look}", "command_id:str!"),
+    ("trowel.system_run{session}", "command_id:str!"),
+    ("trowel.system_run{omarchy}", "command_id:str!"),
+    ("trowel.timer_start", "text:str, seconds:int, label:str"),
+    ("trowel.timer_parse", "text:str!"),
+    ("trowel.timer_list", ""),
+    ("trowel.timer_pause", "timer_id:int!"),
+    ("trowel.timer_resume", "timer_id:int!"),
+    ("trowel.timer_add", "timer_id:int!, seconds:int!"),
+    ("trowel.timer_cancel", "timer_id:int!"),
+    ("trowel.snippet_query", "text:str, limit:int"),
+    ("trowel.snippet_get", "snippet_id:int!"),
+    ("trowel.snippet_save", "snippet:obj!"),
+    ("trowel.snippet_delete", "snippet_id:int!"),
+    ("trowel.snippet_paste", "snippet_id:int!, mode:enum(paste|copy), args:obj"),
+    ("trowel.snippet_import", "path:str!"),
+    ("trowel.snippet_export", "path:str!"),
+    ("trowel.ext_list", ""),
+    ("trowel.ext_restart", "ext:str!"),
+    ("trowel.pause", ""),
+    ("trowel.resume", ""),
+    ("trowel.sync", "code:bool"),
+    ("trowel.config_set", "patch:obj!"),
+    ("trowel.estimate", "paths:list!, code:bool"),
+    ("trowel.model_download", "action:enum(start|cancel)!"),
+    ("trowel.set_hotkey", "chord:str!"),
+    ("trowel.clip_clear", "keep_pinned:bool"),
+    ("trowel.clip_pause", "minutes:int"),
+    ("trowel.clip_import", "source:enum(omarchy)"),
+    ("trowel.island_post", "activity:obj!"),
+    ("trowel.panel_show", "view:str, ext:str, view_id:str, params:obj, query:str"),
+    ("trowel.open_url", "url:str!"),
+    ("trowel.proc_list", "text:str, sort:enum(cpu|gpu|ram|disk), group:enum(app|pid), limit:int"),
+    ("trowel.keyboard_lock", "seconds:int!"),
+    ("trowel.keyboard_unlock", ""),
+    ("trowel.keyboard_status", ""),
+    ("trowel.autostart_get", ""),
+    ("trowel.autostart_set", "on:bool!"),
+];
+
+/// The JSON Schema of a [`PARAMS`] spec: an object with `additionalProperties: false`.
+pub fn schema(spec: &str) -> Result<serde_json::Value, String> {
+    use serde_json::{json, Map, Value};
+    let mut props = Map::new();
+    let mut required: Vec<Value> = Vec::new();
+    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (name, ty) = part
+            .split_once(':')
+            .ok_or_else(|| format!("{part:?}: name:type"))?;
+        let (ty, req) = match ty.strip_suffix('!') {
+            Some(t) => (t, true),
+            None => (ty, false),
+        };
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            return Err(format!("{name:?} isn't a parameter name"));
+        }
+        let s = match ty {
+            "str" => json!({"type": "string"}),
+            "int" => json!({"type": "integer"}),
+            "num" => json!({"type": "number"}),
+            "bool" => json!({"type": "boolean"}),
+            "day" => {
+                json!({"type": "string", "description": "A day in words (today, yesterday, fri, -3d) or YYYY-MM-DD."})
+            }
+            "dur" => {
+                json!({"type": "string", "description": "A length in words or units: 1h 30m, 45m."})
+            }
+            "list" => json!({"type": "array", "items": {"type": "string"}}),
+            "obj" => json!({"type": "object"}),
+            "any" => json!({}),
+            t => match t.strip_prefix("enum(").and_then(|r| r.strip_suffix(')')) {
+                Some(opts) => {
+                    json!({"type": "string", "enum": opts.split('|').collect::<Vec<_>>()})
+                }
+                None => return Err(format!("{t:?} isn't a type")),
+            },
+        };
+        if props.insert(name.to_string(), s).is_some() {
+            return Err(format!("{name} twice"));
+        }
+        if req {
+            required.push(json!(name));
+        }
+    }
+    Ok(
+        json!({"type": "object", "properties": props, "required": required, "additionalProperties": false}),
+    )
+}
+
+/// The parameter spec of a capability (every capability has one; `""` is no parameters).
+pub fn params_of(c: &Capability) -> &'static str {
+    let label = c.label();
+    PARAMS
+        .iter()
+        .find(|(l, _)| *l == label)
+        .map_or("", |(_, s)| s)
+}
+
+#[cfg(test)]
+mod params_tests {
+    use super::*;
+
+    #[test]
+    fn every_capability_has_typed_parameters_and_nothing_else_does() {
+        let labels: Vec<String> = CAPABILITIES.iter().map(Capability::label).collect();
+        for c in CAPABILITIES {
+            assert!(
+                PARAMS.iter().any(|(l, _)| *l == c.label()),
+                "{}: no parameters in PARAMS",
+                c.label()
+            );
+            schema(params_of(c)).unwrap_or_else(|e| panic!("{}: {e}", c.label()));
+        }
+        for (l, _) in PARAMS {
+            assert!(
+                labels.iter().any(|x| x == l),
+                "PARAMS has {l}, which isn't a capability"
+            );
+        }
+        let s = schema("todo:int!, status:enum(open|done)!").unwrap();
+        assert_eq!(s["required"], serde_json::json!(["todo", "status"]));
+        assert_eq!(
+            s["properties"]["status"]["enum"],
+            serde_json::json!(["open", "done"])
+        );
+        assert!(schema("x:float").is_err());
     }
 }

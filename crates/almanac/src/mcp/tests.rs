@@ -322,3 +322,41 @@ fn every_voice_ready_example_reaches_its_op_through_the_real_tool() {
         }
     }
 }
+
+/// The registry's parameter schemas (A17.2's second half) agree with the daemon calls the real MCP tools make: every
+/// call a voice-ready example makes reaches the daemon with parameters its capability's schema accepts.
+#[test]
+fn the_registry_parameters_take_what_the_tools_send() {
+    use almanac_core::capabilities::{params_of, schema, Status, Target, CAPABILITIES};
+    let server = Server::new(20_000);
+    let mut checked = 0;
+    for cap in CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Almanac && c.status() == Status::VoiceReady)
+    {
+        for ex in cap.examples {
+            for step in ex.calls {
+                let args: Value = serde_json::from_str(step.args).unwrap();
+                let mut b = Fake::default();
+                ask(&server, &mut b, &[call(step.tool, args)]);
+                for (op, params) in &b.calls {
+                    let owner = CAPABILITIES
+                        .iter()
+                        .filter(|c| c.target == Target::Almanac && c.op == op)
+                        .find(|c| c.variant.is_none() || params["discard"] == json!(true))
+                        .unwrap_or_else(|| panic!("{op} has no capability"));
+                    let s = schema(params_of(owner)).unwrap();
+                    if let Err(e) = almanac_llm::schema::validate(&s, params) {
+                        panic!(
+                            "{}: {:?}: {op} {params} doesn't fit the registry: {e}",
+                            cap.label(),
+                            ex.said
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "{checked}");
+}

@@ -49,6 +49,8 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
     let mut greeted = false;
     // Set by a `hello` with `scope: "agent"`: this connection then gets only what `agent::gate` allows (A8).
     let mut agent: Option<String> = None;
+    // `scope: "assistant"` (A17.2, D41): every capability, with `system`/`spend` calls held for the person.
+    let mut assistant = false;
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -82,6 +84,7 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                         }
                         Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
                     },
+                    _ if assistant && req.op != "hello" => assistant_call(&d, &req, &tx),
                     _ => handle(&d, &req, &tx),
                 };
                 // V8: every successful reply says what happened in a sentence (an op that knows better sets its own).
@@ -107,6 +110,11 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                 }
                 let said_hello = req.op == "hello" && reply["ok"] == json!(true);
                 greeted |= said_hello;
+                if said_hello
+                    && req.params.get("scope").and_then(Value::as_str) == Some("assistant")
+                {
+                    assistant = true;
+                }
                 if said_hello
                     && agent.is_none()
                     && req.params.get("scope").and_then(Value::as_str) == Some("agent")
@@ -395,11 +403,104 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         // Network calls (a blocking HTTP client) must not run on the async worker itself.
         "inbox_resolve" => done(id, tokio::task::block_in_place(|| ops::inbox_resolve(d, p))),
         "ask" => ask_start(d, id, p, tx),
+        // The assistant's door to Trowel (D35): one Trowel op, gated by its capability on an assistant connection.
+        "trowel_call" => match tokio::task::block_in_place(|| crate::assistant::trowel_call(p)) {
+            Ok(v) => proto::ok(id, v),
+            Err(e) => proto::err(Some(id), Code::Internal, e),
+        },
+        // What the assistant holds for the person (D31, D41), and the person's answer (never an assistant's or agent's).
+        "confirm_list" => proto::ok(id, crate::assistant::list()),
+        "confirm_answer" => confirm_answer(d, id, p, tx),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
             Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),
             None => proto::err(Some(id), Code::BadRequest, "\"ask\" (the number from the reply) is required"),
         },
         other => proto::err(Some(id), Code::UnknownOp, format!("unknown op {other:?}")),
+    }
+}
+
+/// One call on an assistant connection: run, held for the person, or refused (`assistant.rs`).
+fn assistant_call(
+    d: &Arc<Daemon>,
+    req: &Request,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    use crate::assistant::{gate, hold, persons_only, Gate};
+    use almanac_core::capabilities::Target;
+    if persons_only(&req.op) {
+        return proto::err(
+            Some(req.id),
+            Code::Forbidden,
+            "only the person answers a held action (D31)",
+        );
+    }
+    let (target, op, params) = if req.op == "trowel_call" {
+        let op = req
+            .params
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let params = req
+            .params
+            .get("params")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        (Target::Trowel, op, params)
+    } else {
+        (Target::Almanac, req.op.clone(), req.params.clone())
+    };
+    match gate(target, &op, &params) {
+        Gate::Run => handle(d, req, tx),
+        Gate::Confirm(_, question) => proto::ok(req.id, hold(target, &op, params, question)),
+        Gate::Refuse(why) => proto::err(Some(req.id), Code::Forbidden, why),
+    }
+}
+
+/// `confirm_answer {held, yes}`: the person's answer to a held call. Yes runs it as it was asked; no drops it. Once only.
+fn confirm_answer(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let Some(n) = p.get("held").and_then(Value::as_u64) else {
+        return proto::err(
+            Some(id),
+            Code::BadRequest,
+            "\"held\" (the number of the held action) is required",
+        );
+    };
+    let Some(h) = crate::assistant::take(n) else {
+        return proto::err(
+            Some(id),
+            Code::NotFound,
+            "nothing is waiting for that answer any more",
+        );
+    };
+    if p.get("yes") != Some(&json!(true)) {
+        return proto::ok(id, json!({"dropped": true, "said": "All right, I won't."}));
+    }
+    match h.target {
+        almanac_core::capabilities::Target::Almanac => handle(
+            d,
+            &Request {
+                id,
+                op: h.op,
+                params: h.params,
+            },
+            tx,
+        ),
+        almanac_core::capabilities::Target::Trowel => {
+            let mut call = serde_json::Map::new();
+            call.insert("op".into(), json!(h.op));
+            call.insert("params".into(), Value::Object(h.params));
+            match tokio::task::block_in_place(|| crate::assistant::trowel_call(&call)) {
+                Ok(v) => proto::ok(id, v),
+                Err(e) => proto::err(Some(id), Code::Internal, e),
+            }
+        }
     }
 }
 

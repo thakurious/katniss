@@ -243,6 +243,67 @@ fn socket_contract() {
     assert_eq!(c.status()["ok"], json!(true));
 }
 
+/// The voice assistant's connection (A17.2, D41): it runs reads and local changes, holds what the person must say yes
+/// to, refuses what isn't a capability, can't answer for the person, and the person's yes runs the held call once.
+#[test]
+fn the_assistant_runs_holds_and_only_the_person_answers() {
+    let root = Root::new();
+    let _d = Daemon::start(&root, NO_BUS);
+    let mut a = Client::raw(&root);
+    let r = a.send(&json!({"id": 1, "op": "hello", "protocol": 1, "client": "assistant", "scope": "assistant"}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let r = a.send(&json!({"id": 2, "op": "todo_add", "text": "Send the invoice"}));
+    assert_eq!(r["ok"], json!(true), "a local change runs: {r}");
+    assert!(
+        r["said"].as_str().unwrap().contains("Send the invoice"),
+        "{r}"
+    );
+    let todo = r["todo"]["todo"].as_i64().unwrap();
+    let r = a.send(&json!({"id": 3, "op": "settings_set", "changes": {"mcp.allow_writes": false}}));
+    let held = r["held"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("a setting is held for the person: {r}"));
+    assert!(
+        r["question"].as_str().unwrap().ends_with("Go ahead?"),
+        "{r}"
+    );
+    let r = a.send(&json!({"id": 4, "op": "confirm_answer", "held": held, "yes": true}));
+    assert_eq!(
+        code(&r),
+        "forbidden",
+        "the assistant can't say yes for the person: {r}"
+    );
+    let r = a.send(&json!({"id": 5, "op": "subscribe"}));
+    assert_eq!(code(&r), "forbidden", "{r}");
+    let r = a.send(&json!({"id": 6, "op": "trowel_call", "op_name": "x"}));
+    assert_eq!(
+        code(&r),
+        "forbidden",
+        "a Trowel call names a Trowel capability: {r}"
+    );
+
+    // The person (a plain connection: the Island, Trowel, the host on a spoken yes) sees it and answers.
+    let mut p = Client::raw(&root);
+    p.send(&json!({"id": 1, "op": "hello", "protocol": 1, "client": "test"}));
+    let l = p.send(&json!({"id": 2, "op": "confirm_list"}));
+    assert!(
+        l["held"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["held"] == json!(held)),
+        "{l}"
+    );
+    let r = p.send(&json!({"id": 3, "op": "confirm_answer", "held": held, "yes": true}));
+    assert_eq!(r["ok"], json!(true), "the person's yes runs it: {r}");
+    let r = p.send(&json!({"id": 4, "op": "confirm_answer", "held": held, "yes": true}));
+    assert_eq!(code(&r), "not_found", "once only: {r}");
+    let s = p.send(&json!({"id": 5, "op": "settings_list"}));
+    assert!(s.to_string().contains("allow_writes"), "{s}");
+    let r = p.send(&json!({"id": 6, "op": "todo_get", "todo": todo}));
+    assert_eq!(r["todo"]["text"], json!("Send the invoice"));
+}
+
 #[test]
 fn socket_and_its_directory_are_private() {
     use std::os::unix::fs::PermissionsExt;

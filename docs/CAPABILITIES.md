@@ -341,15 +341,22 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 - **V3 `resolve`:** op `resolve {text, kinds?, limit?}` (`almanac_core::resolve`): todos of every state, Jira issues (a spoken key
   like "AD 12" too), people, followed Slack channels and people, projects, features, meetings, ranked with why; names also match by
   sound (Soundex), so "Jusar" finds Jazer. MCP `find_by_name`.
-- **V5 confirmation in the daemon:** deletes and discards are still confirmed by the UI today; the assistant's connection turns
-  every `system`, `outside` and `spend` call into a confirmation the host asks (A17.3).
+- **V5 confirmation in the daemon:** built. A connection whose `hello` says `scope: "assistant"` may call every registry entry
+  (`almanacd/src/assistant.rs`): Almanac's ops directly, Trowel's through `trowel_call {op, params}`. Reads, local changes and
+  `outside` previews run (a preview waits in the Inbox anyway); `system` and `spend` calls are held and come back as
+  `{held, question, said}`; the person answers with `confirm_answer {held, yes}` (once only, 5 minutes), which an assistant
+  connection may not send; `confirm_list` shows what waits. Anything without an entry is refused with its EXCLUDED reason. Trowel's
+  `system_run` is split by command: toggles and looks run, the session (lock, sleep, restart, shut down) and Omarchy's scripts are
+  held. The UI's own delete confirmations stay in the UI.
+- **Parameters:** every capability has a typed parameter spec (`capabilities::PARAMS`, `schema()`), the JSON Schema the
+  assistant's tools will take; a test checks that every call the real MCP tools send fits it.
 - **V10 steps:** only Ask streams; `day_close`, `meeting_do{resummarize}` and `integration_sync` stream nothing yet (with A17.3's
   `step` events).
 
 ## 4. Registry (generated from `crates/almanac-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Almanac (`almanacd`): 54 voice-ready, 35 op-only, 2 excluded
+### Almanac (`almanacd`): 54 voice-ready, 35 op-only, 5 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -444,6 +451,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `backfill_start` | spend | — | how many days back | none | "Import the last two weeks." | op-only |
 | `hello` | — | — | — | none | — | excluded: the connection's handshake, not an action |
 | `subscribe` | — | — | — | none | — | excluded: the event stream the bar widget and the Island draw from, not an action |
+| `trowel_call` | — | — | — | none | — | excluded: the assistant's door to Trowel: each Trowel op has its own entry, which gates it |
+| `confirm_list` | — | — | — | none | — | excluded: what the assistant holds for the person: the host's and the Island's to show |
+| `confirm_answer` | — | — | — | none | — | excluded: the person's answer to a held action (D31): the host sends it on a spoken yes, never the model |
 
 ### Trowel (`troweld`): 0 voice-ready, 68 op-only, 27 excluded
 
