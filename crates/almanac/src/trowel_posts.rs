@@ -557,7 +557,12 @@ pub fn post_preview(
         props.push(json!({"label": "Posted", "value": when_words(ts, today, local)}));
     }
     if let Some(url) = t["url"].as_str().filter(|_| state == "posted") {
-        props.push(json!({"label": "Link", "value": format!("[Open on LinkedIn]({url})")}));
+        // Property values are plain text: the link itself, short; ↵ opens it.
+        let short = url
+            .trim_start_matches("https://")
+            .trim_start_matches("www.")
+            .trim_end_matches('/');
+        props.push(json!({"label": "Link", "value": short, "note": "\u{21b5} opens it"}));
     }
     if state == "deleted" {
         props.push(json!({"label": "Deleted", "value": day_words(full["post"]["updated_at"].as_i64().unwrap_or(0), today, local)}));

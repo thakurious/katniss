@@ -1803,6 +1803,13 @@ text post written and approved by the human appears on both, with both URLs in P
 
 ### A15.2 Posting: text, images, video
 
+**Built 2026-11-27 (step 2, LinkedIn only):** the Trowel command and view **Posts** (scopes Write · Waiting · Sent · Problems),
+specified in Trowel's design system `06-views-almanac.md` §Posts (Trowel branch `ds-posts`, docs only). The composer's *Media* is a
+`tags` field whose choices are the newest pictures and videos of `social.media_dirs` (op `social_media`; a full path can be typed),
+and a waiting post's Ctrl+2 pushes the **Recent media** grid (`ext-ui-4`); the XDG portal picker is not built. *How* and *Feature*
+join the form with the AI modes; X's fields come with A15.5. Every action is an `almanacd` op (VOICE.md V1; rows in
+`docs/CAPABILITIES.md`). The text below is the original plan.
+
 **Composer (Trowel command and view "Post"; existing field kinds, no Trowel change):**
 - Fields: *Text* (multiline); *How* (choice: As written · Polish in my voice · Write from my prompt · About a feature); *Feature*
   (searchable choice of features of public projects, newest first; used with "About a feature"); *Platforms* (tags: LinkedIn, X; the

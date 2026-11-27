@@ -162,6 +162,9 @@ impl Ext {
                 Some((v, e)) => (Some(v), e.as_ref().map(|(f, m)| (f.as_str(), m.as_str()))),
                 None => (None, None),
             };
+            if let Some(n) = session {
+                self.view_state(n, json!({"status": null}));
+            }
             return Some(ui::compose_form(values, error, &options, "PUBLIC"));
         }
         if row_id == "pn|signin" {
@@ -188,10 +191,10 @@ impl Ext {
                 .social_status()
                 .and_then(|s| s["accounts"][0]["account"].as_str().map(str::to_string));
             let p = ui::post_preview(&post, who.as_deref(), self.ui4, &today, &local);
-            if post["state"] == "waiting" {
-                if let Some(n) = session {
-                    self.view_state(n, json!({"status": ui::post_status(&post)}));
-                }
+            // A waiting post's length in the action bar; any other row gives the view its own status back.
+            if let Some(n) = session {
+                let status = (post["state"] == "waiting").then(|| ui::post_status(&post));
+                self.view_state(n, json!({"status": status}));
             }
             return Some(p);
         }
