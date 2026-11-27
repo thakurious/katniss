@@ -468,12 +468,12 @@ fn post_json(d: &Daemon, conn: &Connection, cfg: &Config, full: &social::Full) -
     })
 }
 
+/// A file picked for a post, read and checked, with its alt text.
+type Picked = (social::MediaInfo, Option<String>);
+
 /// `media: [{path, alt?} | path]`, each file read and checked; a file that isn't one LinkedIn can take is refused
 /// with the reason.
-fn parse_media(
-    d: &Daemon,
-    list: Option<&Value>,
-) -> Result<Vec<(social::MediaInfo, Option<String>)>, (Code, String)> {
+fn parse_media(d: &Daemon, list: Option<&Value>) -> Result<Vec<Picked>, (Code, String)> {
     let mut media = Vec::new();
     for m in list.and_then(Value::as_array).into_iter().flatten() {
         let path = m
@@ -605,7 +605,7 @@ pub fn create(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(v)
 }
 
-/// `post_edit {post, platform?, text?, visibility?, media?: [{path, alt?}]}`: the person changed a waiting post (its
+/// `post_edit {post, platform?, text?, visibility?, media?: [{path, alt?}], add_media?: [{path, alt?}]}`: the person changed a waiting post (its
 /// text, who sees it, its media in order with their alt texts; what isn't given stays). The checks, the preview and
 /// the action's digest follow. `previous` holds what was there before, for an undo.
 pub fn edit(d: &Daemon, p: &Map<String, Value>) -> OpResult {
@@ -625,10 +625,19 @@ pub fn edit(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "visibility": before.target(&platform).map(|t| t.visibility.clone()),
         "media": before.media.iter().map(|m| json!({"path": m.path, "alt": m.alt})).collect::<Vec<_>>(),
     });
-    let media = match p.get("media") {
+    let mut media = match p.get("media") {
         Some(list) => Some(parse_media(d, Some(list))?),
         None => None,
     };
+    // `add_media`: files put after the ones the post has ("add my latest screenshot to the post").
+    if let Some(add) = p.get("add_media") {
+        let mut all = match media.take() {
+            Some(m) => m,
+            None => parse_media(d, previous.get("media"))?,
+        };
+        all.extend(parse_media(d, Some(add))?);
+        media = Some(all);
+    }
     let t = now();
     if let Some(text) = p.get("text").and_then(Value::as_str) {
         social::set_text(&conn, id, &platform, text, t).map_err(|e| bad(e.to_string()))?;
@@ -1396,6 +1405,16 @@ mod tests {
         assert_eq!(e["previous"]["visibility"], "PUBLIC");
         assert_eq!(e["previous"]["media"], json!([]));
         assert_eq!(e["summary"]["media_words"], "1 image");
+        let e = edit(
+            &d,
+            &obj(json!({"post": post, "add_media": [shot.display().to_string()]})),
+        )
+        .unwrap();
+        assert_eq!(e["summary"]["media_words"], "2 images");
+        assert_eq!(
+            e["full"]["media"][0]["alt"], "The recorder's window",
+            "the first keeps its alt text"
+        );
         // The action's digest follows the change, so ↵ sends what is now shown.
         let out = crate::connectors::confirm(&d, e["action"].as_i64().unwrap());
         assert!(out.is_ok());

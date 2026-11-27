@@ -19,6 +19,7 @@ mod trowel_connect;
 mod trowel_ext;
 mod trowel_jira;
 mod trowel_meetings;
+mod trowel_posts;
 mod trowel_settings;
 mod trowel_todos;
 mod trowel_worklog;

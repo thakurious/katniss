@@ -1228,7 +1228,7 @@ pub fn summary(p: &Full) -> Value {
         "blocked": !p.blocking().is_empty(),
         "action": p.post.action_id,
         "targets": p.targets.iter().map(|t| json!({"platform": t.platform, "state": t.state, "url": t.url,
-            "error": t.error, "visibility": t.visibility})).collect::<Vec<_>>(),
+            "error": t.error, "visibility": t.visibility, "posted_at": t.posted_at})).collect::<Vec<_>>(),
     })
 }
 
