@@ -296,10 +296,11 @@ Hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after aski
 never go into the vault or the index. **Later the human wants a wake word** ("hey …", like "Hey Siri"): PLAN A17.9 plans it, and the
 capture layer is built from the start to take either trigger.
 
-## P-D37. Spoken replies with Piper's standalone binary (agent, 2026-11-27, for the human to approve: a new dependency)
-Piper 2023.11.14-2 (rhasspy/piper, MIT; it bundles espeak-ng, GPL-3, and onnxruntime 1.14) run as a child process of the voice helper,
-not linked; voices from rhasspy/piper-voices v1.0.0: one English (`en_US-lessac-medium` measured; the human picks by ear) and one
-Hindi (`hi_IN-pratham-medium` or `hi_IN-priyamvada-medium`), about 63 MB each, in `~/.local/share/almanac/models/piper/`. Upstream
-is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and kept as it is. The alternative,
-sherpa-onnx 2.0.3 with an external phonemizer (system `espeak-ng` through `phoneme_codepoints` in the C API), needs a system package
-and more code for the same voices.
+## D37. Spoken replies with Piper's standalone binary, English only (human approved, 2026-11-27)
+Piper 2023.11.14-2 (rhasspy/piper, MIT; it bundles espeak-ng, GPL-3, and onnxruntime 1.14) runs as a child process of the voice
+helper, not linked. One voice: **`en_US-lessac-medium`** from rhasspy/piper-voices v1.0.0 (about 63 MB, in
+`~/.local/share/almanac/models/piper/`); the human wants **only English for the speaker**, so replies are spoken in English whatever
+language the request was in, and no Hindi voice is installed. Measured: first sound 0.12–0.35 s with the voice loaded, 0.48–0.61 s
+cold (PLAN A17.5). Upstream is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and
+kept as it is. Not chosen: sherpa-onnx 2.0.3 with an external phonemizer (a system `espeak-ng` package and more code), and Kokoro
+(about real time on this CPU). The same day the human also approved a Haiku run of spike S2: the assistant stays on Sonnet (A17.3).

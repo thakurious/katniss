@@ -2074,7 +2074,11 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   yesterday's), but the first guessed the open Jira issue AD-2320 after three searches without mentioning the 10 suggested "auth"
   todos, and the replies were too long to speak. Hence, built into A17: `resolve` (one ranked call instead of several searches), the
   context given up front (below, so "today's Daybook isn't written" needs no call), and the `say`/screen split of A17.5. Five-hour
-  utilization went from 0.67 to 0.70 for 9 requests. Not measured yet: Haiku 5.5 on the same turns (ask first).
+  utilization went from 0.67 to 0.70 for 9 requests.
+  **Haiku 5.5 on the same turns** (human's yes, 7 requests): 6.5 s (three `list_todos`, the same AD-2320 guess), 1.9 s (no lookup at
+  all: it said it can't send and offered to fetch today's Daybook, never noticing that it isn't written), 2.8 s (`get_day` yesterday, a
+  fair summary). A model round trip costs about the same (≈ 1.5 s), and Haiku was faster only where it skipped the lookups the answer
+  needed. **The assistant stays on Sonnet**; latency comes down by making fewer round trips, not by using a smaller model.
 - **Model and budget:** `llm.models.assistant` (default `sonnet`, Sonnet 5.5, effort low); the usage guard's "Ask, voice" row (Claude until
   90 %); `llm_usage.purpose = assistant`. A request takes 1 to 4 model turns inside one process.
 - **Backup:** when Claude is out (rate-limited, ≥ 90 %, logged out) the fast path still works and the Island says the rest waits for
@@ -2108,7 +2112,7 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
 - **Kept warm, D4 kept in spirit.** Cold loading costs 0.5 to 2.4 s, so the model loads when the talk key goes down (in parallel with
   the speech) and stays loaded in a voice helper until 5 minutes without a request, then the process exits and the memory is returned.
   The helper is native, like `almanac-diarize`: `almanac-voice`, linking libwhisper (Almanac's whisper.cpp build) and the sherpa-onnx C
-  API (D21: Silero VAD, Parakeet, keyword spotting in A17.9), and it runs Piper for the spoken replies (A17.5, P-D37); no Cargo dependency. The window is the clip's length
+  API (D21: Silero VAD, Parakeet, keyword spotting in A17.9), and it runs Piper for the spoken replies (A17.5, D37); no Cargo dependency. The window is the clip's length
   plus 1.3 s (`-ac`), and a guard drops a repeated tail.
 - **Names:** whisper's `--prompt` carries the vocabulary (followed people, meeting people, projects, features, the sprint's Jira keys;
   ≤ 200 tokens), so "Jazer", "Trowel" and "AD-2320" come out spelled right. `resolve` catches what still doesn't (Parakeet takes no
@@ -2139,10 +2143,11 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
     | Piper `en_US-ryan-high` | Piper | 0.58–1.67 s | 0.94–1.79 s | 0.26–0.30 | (higher quality, 4–6× slower) |
     | **Piper `hi_IN-pratham-medium`, `hi_IN-priyamvada-medium`** | Piper | **0.21–0.39 s** | 0.63–0.79 s | 0.05–0.07 | Hindi in Devanagari right; Latin-script Hinglish garbled |
     Piper/Kitten voices inside sherpa-onnx 2.0.3 don't run at all without an external phonemizer. So: **Piper's standalone binary**
-    (P-D37), an English and a Hindi voice kept loaded in the voice helper (`--output-raw` to `pw-play`), and Kokoro dropped.
-  - **Language of the spoken text:** `say` is English (English voice) or Hindi in Devanagari (Hindi voice), never Latin-script Hinglish,
-    which neither voice reads. The model answers in the language the person used, writing Hindi in Devanagari and names in the
-    script of the voice (it can transliterate). The screen text stays as written.
+    (D37) with **one English voice, `en_US-lessac-medium`**, kept loaded in the voice helper (`--output-raw` to `pw-play`); Kokoro
+    dropped.
+  - **The speaker is English only (the human, D37).** `say` is always English, whatever language the request was in: Hindi and Hinglish
+    are understood (A17.4) and answered aloud in English, with names in Latin script. The screen text may quote Hindi as the person
+    wrote it. No Hindi voice is installed. `en_US-ryan-high` (fuller, 4–6× slower) can be chosen in Settings (`assistant.voice`).
   - It speaks sentence by sentence as the reply streams, so the first sentence plays before the rest is written.
   - Holding the talk key stops it at once (barge-in), and so does the Island's Stop.
   - While a call is being recorded it doesn't speak (it would be in the recording and in the room), and the reply is text only. Do Not
@@ -2166,9 +2171,9 @@ asking, with a backup (CLAUDE.md).
   starts, Enter stops; redo, play back, skip, quit and resume; 3 free requests of their own) into
   `~/.local/share/almanac/voice-bench/<session>/`; `analyze` runs turbo `-l en` short window with and without the name prompt and
   Parakeet, scores key terms and names, times warm and cold, and writes `results.md`, which the agent then reads for meaning.
-- **S1b, voice out: done** (A17.5's table). The human picks the English and Hindi voices by ear.
-- **S2, brain: done** (A17.3's table). Next measurement, with the human's yes: the same turns on Haiku 5.5, and on Sonnet with `resolve`
-  and the up-front context once they exist.
+- **S1b, voice out: done** (A17.5's table). The human approved Piper with one English voice (D37).
+- **S2, brain: done** on Sonnet and Haiku (A17.3). Next measurement: the same turns on Sonnet with `resolve` and the up-front context,
+  once A17.2 and A17.3 exist (target: ≤ 2 model requests and ≤ 3 s for each of the three turns).
 
 ### A17.8 Order
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).
