@@ -224,6 +224,89 @@ pub fn poster_frame(video: &Path, out: &Path) -> Result<(), String> {
     ))
 }
 
+/// A picture or video found in the media folders, for "Recent media" and the composer's choices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recent {
+    pub path: std::path::PathBuf,
+    pub kind: &'static str,
+    pub bytes: u64,
+    /// Seconds since the epoch.
+    pub modified: i64,
+}
+
+/// What a file's extension says it is: an image or video LinkedIn can take, else `None`.
+pub fn kind_by_extension(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "gif" => Some("image"),
+        "mp4" | "m4v" | "mov" => Some("video"),
+        _ => None,
+    }
+}
+
+/// The newest images and videos under `dirs` (three folders deep, hidden folders skipped), newest first; `needle`
+/// keeps those whose file name contains it (any case). Only names and sizes are read, never the files.
+pub fn recent(dirs: &[std::path::PathBuf], needle: &str, limit: usize) -> Vec<Recent> {
+    const DEPTH: usize = 3;
+    const MAX_SEEN: usize = 20_000;
+    let needle = needle.trim().to_lowercase();
+    let mut out = Vec::new();
+    let mut seen = 0usize;
+    let mut stack: Vec<(std::path::PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            seen += 1;
+            if seen > MAX_SEEN {
+                break;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let path = e.path();
+            if ft.is_dir() {
+                if depth < DEPTH {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() || almanac_core::redact::is_secret_file(&path.display().to_string()) {
+                continue;
+            }
+            let Some(kind) = kind_by_extension(&path) else {
+                continue;
+            };
+            if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let Ok(meta) = e.metadata() else { continue };
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64);
+            out.push(Recent {
+                path,
+                kind,
+                bytes: meta.len(),
+                modified,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    out.dedup_by(|a, b| a.path == b.path);
+    out.truncate(limit);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +378,41 @@ mod tests {
             .unwrap_err()
             .contains("not an image"));
         assert!(inspect(&dir.join("missing.png")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_media_is_newest_first_by_name_and_skips_hidden_and_other_files() {
+        let dir = std::env::temp_dir().join(format!("almanac-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Screenshots")).unwrap();
+        std::fs::create_dir_all(dir.join(".thumbs")).unwrap();
+        let mk = |rel: &str, secs: u64| {
+            let p = dir.join(rel);
+            std::fs::write(&p, b"x").unwrap();
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        mk("old.png", 1_000);
+        mk("Screenshots/new shot.PNG", 3_000);
+        mk("demo.mp4", 2_000);
+        mk("notes.txt", 4_000);
+        mk(".thumbs/hidden.png", 5_000);
+        let all = recent(std::slice::from_ref(&dir), "", 10);
+        let names: Vec<String> = all
+            .iter()
+            .map(|r| r.path.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, ["new shot.PNG", "demo.mp4", "old.png"]);
+        assert_eq!(all[1].kind, "video");
+        assert_eq!(recent(std::slice::from_ref(&dir), "SHOT", 10).len(), 1);
+        assert_eq!(recent(std::slice::from_ref(&dir), "", 1).len(), 1);
+        assert!(recent(&[dir.join("missing")], "", 10).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

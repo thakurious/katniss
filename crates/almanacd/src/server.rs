@@ -347,6 +347,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "social_refresh" => done(id, tokio::task::block_in_place(|| crate::social::refresh(d, p))),
         "social_disconnect" => done(id, crate::social::disconnect(d, p)),
         "social_projects" => done(id, crate::social::projects(d)),
+        "social_media" => done(id, crate::social::media(d, p)),
         "social_project_public" => done(id, crate::social::project_public(d, p)),
         "post_create" => done(id, tokio::task::block_in_place(|| crate::social::create(d, p))),
         "post_edit" => done(id, crate::social::edit(d, p)),

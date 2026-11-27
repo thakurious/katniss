@@ -134,6 +134,8 @@ mod tests {
             "post_retry",
             "post_resolve",
             "post_delete",
+            // The file names in the person's media folders stay with the person's own screens.
+            "social_media",
             "subscribe",
             "no_such_op",
         ] {

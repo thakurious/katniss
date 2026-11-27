@@ -579,6 +579,112 @@ pub fn set_text(
     Ok(())
 }
 
+fn waiting(conn: &Connection, id: i64) -> Result<Full, Error> {
+    let p = get(conn, id)?;
+    if p.post.state != "waiting" {
+        return Err(Error::Invalid(format!(
+            "this post is {} and can't be changed",
+            p.post.state
+        )));
+    }
+    Ok(p)
+}
+
+/// Who sees a waiting post on one platform (`PUBLIC` or `CONNECTIONS`).
+pub fn set_visibility(
+    conn: &Connection,
+    id: i64,
+    platform: &str,
+    visibility: &str,
+    now: i64,
+) -> Result<(), Error> {
+    waiting(conn, id)?;
+    if !VISIBILITIES.contains(&visibility) {
+        return Err(Error::Invalid(format!("unknown visibility {visibility:?}")));
+    }
+    let n = conn.execute(
+        "UPDATE post_targets SET visibility=?3, updated_at=?4 WHERE post_id=?1 AND platform=?2",
+        params![id, platform, visibility, now],
+    )?;
+    if n == 0 {
+        return Err(Error::Invalid(format!(
+            "this post doesn't go to {platform}"
+        )));
+    }
+    conn.execute(
+        "UPDATE posts SET updated_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    Ok(())
+}
+
+/// Replaces a waiting post's media (in order, each with its alt text).
+pub fn set_media(
+    conn: &Connection,
+    id: i64,
+    media: &[(MediaInfo, Option<String>)],
+    now: i64,
+) -> Result<(), Error> {
+    waiting(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM post_media WHERE post_id=?1", params![id])?;
+    for (ord, (m, alt)) in media.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height, duration_ms, alt)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                id,
+                ord as i64,
+                m.path,
+                m.sha256,
+                m.bytes as i64,
+                m.kind,
+                m.mime,
+                m.width,
+                m.height,
+                m.duration_ms,
+                alt.as_deref().map(str::trim).filter(|a| !a.is_empty())
+            ],
+        )?;
+    }
+    tx.execute(
+        "UPDATE posts SET updated_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// How many posts each scope of the Posts view holds.
+pub fn counts(conn: &Connection) -> Result<Value, Error> {
+    let n = |states: &str| -> Result<i64, Error> {
+        Ok(conn.query_row(
+            &format!("SELECT count(*) FROM posts WHERE state IN ({states})"),
+            [],
+            |r| r.get(0),
+        )?)
+    };
+    Ok(json!({
+        "waiting": n("'waiting'")?,
+        "sent": n("'posted','sending','deleted'")?,
+        "problems": n("'failed','partial','unknown'")?,
+    }))
+}
+
+/// What a post carries, in words: "2 images", "a video", or `None` for text only.
+pub fn media_words(media: &[Media]) -> Option<String> {
+    let images = media.iter().filter(|m| m.kind == "image").count();
+    if media.iter().any(|m| m.kind == "video") {
+        Some("Video".into())
+    } else if images == 1 {
+        Some("1 image".into())
+    } else if images > 1 {
+        Some(format!("{images} images"))
+    } else {
+        None
+    }
+}
+
 pub fn set_action(conn: &Connection, id: i64, action: i64) -> Result<(), Error> {
     conn.execute(
         "UPDATE posts SET action_id=?2 WHERE id=?1",
@@ -1117,7 +1223,9 @@ pub fn summary(p: &Full) -> Value {
         .trim();
     json!({
         "post": p.post.id, "state": p.post.state, "mode": p.post.mode, "first_line": first,
-        "media": p.media.len(), "created_at": p.post.created_at, "updated_at": p.post.updated_at,
+        "media": p.media.len(), "media_words": media_words(&p.media), "created_by": p.post.created_by,
+        "created_at": p.post.created_at, "updated_at": p.post.updated_at,
+        "blocked": !p.blocking().is_empty(),
         "action": p.post.action_id,
         "targets": p.targets.iter().map(|t| json!({"platform": t.platform, "state": t.state, "url": t.url,
             "error": t.error, "visibility": t.visibility})).collect::<Vec<_>>(),

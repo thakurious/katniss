@@ -78,6 +78,49 @@ fn post_id(p: &Map<String, Value>) -> Result<i64, (Code, String)> {
         .ok_or_else(|| bad("\"post\" is required"))
 }
 
+/// A moment in words for a spoken reply: "today", "yesterday", "3 days ago".
+fn when_words(ts: i64, now: i64) -> String {
+    match (now - ts).max(0) / 86_400 {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        n => format!("{n} days ago"),
+    }
+}
+
+fn plural(n: i64, one: &str, many: &str) -> String {
+    match n {
+        0 => format!("no {many}"),
+        1 => format!("one {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// One or two sentences a person would want to hear about a post (VOICE.md V8): no ids, links or markup.
+pub fn said_of(full: &social::Full, now: i64) -> String {
+    let first_target = full.targets.first();
+    match full.post.state.as_str() {
+        "waiting" => match full.blocking().first() {
+            Some(c) => format!("This post can't go to LinkedIn yet: {}", c.message),
+            None => "This post waits for you. Nothing goes to LinkedIn until you press Enter on its preview.".into(),
+        },
+        "sending" => "It is being posted to LinkedIn now.".into(),
+        "posted" => format!(
+            "It was posted to LinkedIn {}.",
+            when_words(first_target.and_then(|t| t.posted_at).unwrap_or(full.post.updated_at), now)
+        ),
+        "failed" | "partial" => format!(
+            "It wasn't posted: {}",
+            first_target
+                .and_then(|t| t.error.clone())
+                .unwrap_or_else(|| "LinkedIn refused it.".into())
+        ),
+        "unknown" => "LinkedIn didn't answer while it was being posted, so it may be on your profile. Look before sending it again.".into(),
+        "deleted" => "It was deleted from LinkedIn.".into(),
+        "discarded" => "This post was thrown away.".into(),
+        other => format!("This post is {other}."),
+    }
+}
+
 // ---- the account ----------------------------------------------------------------------------------------------
 
 fn account_json(d: &Daemon, conn: &Connection, cfg: &Config, platform: &str) -> Value {
@@ -113,9 +156,27 @@ pub fn status(d: &Daemon) -> OpResult {
     let cfg = config(d);
     let conn = d.db();
     let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+    let accounts: Vec<Value> = social::PLATFORMS
+        .iter()
+        .map(|p| account_json(d, &conn, &cfg, p))
+        .collect();
+    let li = &accounts[0];
+    let said = match li["state"].as_str().unwrap_or("") {
+        "connected" => format!(
+            "LinkedIn is connected as {}; the sign-in lasts {} more days.",
+            li["account"].as_str().unwrap_or("you"),
+            li["days_left"].as_i64().unwrap_or(0)
+        ),
+        "expired" => "The LinkedIn sign-in has ended. Sign in again from Almanac settings.".into(),
+        "needs_app" => {
+            "LinkedIn isn't set up yet. Run almanac social setup in a terminal once.".into()
+        }
+        _ => "LinkedIn isn't connected. Sign in from Almanac settings.".into(),
+    };
     Ok(json!({
+        "said": said,
         "profile": cfg.social.default_profile,
-        "accounts": social::PLATFORMS.iter().map(|p| account_json(d, &conn, &cfg, p)).collect::<Vec<_>>(),
+        "accounts": accounts,
         "waiting": count("SELECT count(*) FROM posts WHERE state='waiting'"),
         "sending": count("SELECT count(*) FROM posts WHERE state='sending'"),
         "problems": count("SELECT count(*) FROM posts WHERE state IN ('failed','partial','unknown')"),
@@ -140,7 +201,9 @@ pub fn store_app(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         },
     )
     .map_err(|e| bad(e.to_string()))?;
-    Ok(json!({"platform": LINKEDIN, "app_stored": true}))
+    Ok(
+        json!({"platform": LINKEDIN, "app_stored": true, "said": "The LinkedIn app's keys are stored."}),
+    )
 }
 
 /// Reads who the token belongs to and keeps it (after a sign-in, and when the account row is missing).
@@ -183,7 +246,12 @@ pub fn refresh(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     platform_of(p)?;
     let cfg = config(d);
     let conn = open_db(d)?;
-    refresh_account(&d.paths, &cfg, &conn).map_err(|e| bad(e.to_string()))
+    let mut v = refresh_account(&d.paths, &cfg, &conn).map_err(|e| bad(e.to_string()))?;
+    v["said"] = json!(format!(
+        "LinkedIn is connected as {}.",
+        v["account"].as_str().unwrap_or("you")
+    ));
+    Ok(v)
 }
 
 fn open_browser(url: &str) {
@@ -226,7 +294,10 @@ pub fn connect(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             Err(e) => eprintln!("almanacd: LinkedIn sign-in failed: {e}"),
         }
     });
-    Ok(json!({"started": true, "platform": LINKEDIN, "redirect": redirect}))
+    Ok(
+        json!({"started": true, "platform": LINKEDIN, "redirect": redirect,
+              "said": "Your browser opens LinkedIn's sign-in."}),
+    )
 }
 
 /// `social_disconnect {platform, forget_app?}`: removes the token (and the app's credentials with `forget_app`). The
@@ -248,7 +319,8 @@ pub fn disconnect(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     social::forget_account(&conn, LINKEDIN, &cfg.social.default_profile).map_err(internal)?;
     Ok(
         json!({"platform": LINKEDIN, "disconnected": true, "forgot_app": forget_app,
-              "revoke": "https://www.linkedin.com/mypreferences/d/permitted-services"}),
+              "revoke": "https://www.linkedin.com/mypreferences/d/permitted-services",
+              "said": "LinkedIn is disconnected. Your posts stay on LinkedIn."}),
     )
 }
 
@@ -258,7 +330,13 @@ pub fn disconnect(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 pub fn projects(d: &Daemon) -> OpResult {
     let conn = d.db();
     let list = social::projects(&conn).map_err(internal)?;
-    Ok(json!({"projects": list}))
+    let public = list.iter().filter(|p| p.public).count() as i64;
+    Ok(json!({"projects": list, "said": format!(
+        "{} of your {} projects {} public.",
+        if public == 0 { "None".to_string() } else { public.to_string() },
+        list.len(),
+        if public == 1 { "is" } else { "are" }
+    )}))
 }
 
 /// `social_project_public {project, on}`: `project` is an id, key or name.
@@ -289,7 +367,14 @@ pub fn project_public(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     social::set_public(&conn, id, on).map_err(|e| bad(e.to_string()))?;
     let list = social::projects(&conn).map_err(internal)?;
     let it = list.into_iter().find(|x| x.id == id);
-    Ok(json!({"project": it}))
+    let name = it
+        .as_ref()
+        .map_or_else(|| "The project".to_string(), |x| x.name.clone());
+    Ok(json!({"project": it, "previous": !on, "said": if on {
+        format!("{name} is public: posts may now use it.")
+    } else {
+        format!("{name} is private: posts won't use it.")
+    }}))
 }
 
 // ---- posts ----------------------------------------------------------------------------------------------------
@@ -373,6 +458,7 @@ fn post_json(d: &Daemon, conn: &Connection, cfg: &Config, full: &social::Full) -
         })
         .collect();
     json!({
+        "said": said_of(full, now()),
         "frames": frames,
         "post": full.post.id, "action": full.post.action_id, "state": full.post.state,
         "preview": social::preview_markdown(full, who(conn, cfg).as_deref()),
@@ -380,6 +466,54 @@ fn post_json(d: &Daemon, conn: &Connection, cfg: &Config, full: &social::Full) -
         "full": full.to_json(), "summary": social::summary(full),
         "digest": social::digest(full),
     })
+}
+
+/// `media: [{path, alt?} | path]`, each file read and checked; a file that isn't one LinkedIn can take is refused
+/// with the reason.
+fn parse_media(
+    d: &Daemon,
+    list: Option<&Value>,
+) -> Result<Vec<(social::MediaInfo, Option<String>)>, (Code, String)> {
+    let mut media = Vec::new();
+    for m in list.and_then(Value::as_array).into_iter().flatten() {
+        let path = m
+            .get("path")
+            .and_then(Value::as_str)
+            .or_else(|| m.as_str())
+            .ok_or_else(|| bad("each media item needs a path"))?;
+        let expanded = d.paths.expand(path.trim());
+        let info = almanac_connect::media::inspect(&expanded).map_err(bad)?;
+        let alt = m.get("alt").and_then(Value::as_str).map(str::to_string);
+        media.push((info, alt));
+    }
+    Ok(media)
+}
+
+/// How long a repeated `post_create` returns the post it already made.
+const SAME_POST_SECS: i64 = 120;
+
+fn same_waiting(
+    conn: &Connection,
+    created_by: &str,
+    text: &str,
+    media: &[(social::MediaInfo, Option<String>)],
+) -> Result<Option<i64>, (Code, String)> {
+    let since = now() - SAME_POST_SECS;
+    for f in social::list(conn, &["waiting"], 20).map_err(internal)? {
+        let same_media = f.media.len() == media.len()
+            && f.media
+                .iter()
+                .zip(media)
+                .all(|(a, (b, _))| a.sha256 == b.sha256);
+        if f.post.created_at >= since
+            && f.post.created_by == created_by
+            && f.texts.iter().all(|t| t.text == text)
+            && same_media
+        {
+            return Ok(Some(f.post.id));
+        }
+    }
+    Ok(None)
 }
 
 /// `post_create {text, platforms?, visibility?, media?: [{path, alt?}], mode?, brief?, created_by?}`: a post that
@@ -403,25 +537,17 @@ pub fn create(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let visibility = str_of(p, "visibility")
         .unwrap_or(&cfg.social.linkedin.visibility)
         .to_uppercase();
-    let mut media = Vec::new();
-    for m in p
-        .get("media")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let path = m
-            .get("path")
-            .and_then(Value::as_str)
-            .or_else(|| m.as_str())
-            .ok_or_else(|| bad("each media item needs a path"))?;
-        let expanded = d.paths.expand(path);
-        let info = almanac_connect::media::inspect(&expanded).map_err(bad)?;
-        let alt = m.get("alt").and_then(Value::as_str).map(str::to_string);
-        media.push((info, alt));
-    }
+    let media = parse_media(d, p.get("media"))?;
     let created_by = str_of(p, "created_by").unwrap_or("human");
     let conn = open_db(d)?;
+    // Saying it twice is safe (VOICE.md V7): the same post asked for again moments later is the one already waiting.
+    if let Some(id) = same_waiting(&conn, created_by, &text, &media)? {
+        let full = social::get(&conn, id).map_err(internal)?;
+        let mut v = post_json(d, &conn, &cfg, &full);
+        v["again"] = json!(true);
+        v["said"] = json!("That post is already waiting for you.");
+        return Ok(v);
+    }
     let id = social::create(
         &conn,
         &social::NewPost {
@@ -472,21 +598,48 @@ pub fn create(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         let _ = integ::mirror_to_inbox(&conn, &a, now());
     }
     let full = social::get(&conn, id).map_err(internal)?;
-    Ok(post_json(d, &conn, &cfg, &full))
+    let mut v = post_json(d, &conn, &cfg, &full);
+    if full.blocking().is_empty() {
+        v["said"] = json!("The post is ready for you to look at. Nothing goes to LinkedIn until you press Enter on it.");
+    }
+    Ok(v)
 }
 
-/// `post_edit {post, platform?, text}`: the person changed the text in the preview; the checks, the preview and the
-/// action's digest follow.
+/// `post_edit {post, platform?, text?, visibility?, media?: [{path, alt?}]}`: the person changed a waiting post (its
+/// text, who sees it, its media in order with their alt texts; what isn't given stays). The checks, the preview and
+/// the action's digest follow. `previous` holds what was there before, for an undo.
 pub fn edit(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let cfg = config(d);
     let id = post_id(p)?;
     let platform = platform_of(p)?;
-    let text = p
-        .get("text")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("\"text\" is required"))?;
     let conn = open_db(d)?;
-    social::set_text(&conn, id, &platform, text, now()).map_err(|e| bad(e.to_string()))?;
+    let before = social::get(&conn, id).map_err(|e| (Code::NotFound, e.to_string()))?;
+    if before.post.state != "waiting" {
+        return Err(bad(format!(
+            "this post is {} and can't be changed",
+            before.post.state
+        )));
+    }
+    let previous = json!({
+        "text": before.text(&platform).map(|t| t.text.clone()),
+        "visibility": before.target(&platform).map(|t| t.visibility.clone()),
+        "media": before.media.iter().map(|m| json!({"path": m.path, "alt": m.alt})).collect::<Vec<_>>(),
+    });
+    let media = match p.get("media") {
+        Some(list) => Some(parse_media(d, Some(list))?),
+        None => None,
+    };
+    let t = now();
+    if let Some(text) = p.get("text").and_then(Value::as_str) {
+        social::set_text(&conn, id, &platform, text, t).map_err(|e| bad(e.to_string()))?;
+    }
+    if let Some(v) = str_of(p, "visibility") {
+        social::set_visibility(&conn, id, &platform, &v.to_uppercase(), t)
+            .map_err(|e| bad(e.to_string()))?;
+    }
+    if let Some(m) = &media {
+        social::set_media(&conn, id, m, t).map_err(|e| bad(e.to_string()))?;
+    }
     let full = recheck(&conn, &cfg, id)?;
     if let Some(action) = full.post.action_id {
         let preview = social::preview_markdown(&full, who(&conn, &cfg).as_deref());
@@ -499,7 +652,12 @@ pub fn edit(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         )
         .map_err(|e| bad(e.to_string()))?;
     }
-    Ok(post_json(d, &conn, &cfg, &full))
+    let mut v = post_json(d, &conn, &cfg, &full);
+    v["previous"] = previous;
+    if full.blocking().is_empty() {
+        v["said"] = json!("The post is updated. It still waits for you to press Enter on it.");
+    }
+    Ok(v)
 }
 
 /// `post_get {post}`.
@@ -510,22 +668,124 @@ pub fn get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(post_json(d, &conn, &cfg, &full))
 }
 
-/// `post_list {scope?: waiting|sent|problems|all, limit?}`.
+/// `post_list {scope?: waiting|sent|problems|all, text?, limit?}`: newest first; `text` keeps posts whose text
+/// contains it (any case). `counts` gives every scope's size, so "how many posts are waiting" is one call.
 pub fn list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let conn = d.db();
-    let states: &[&str] = match str_of(p, "scope").unwrap_or("all") {
+    let scope = str_of(p, "scope").unwrap_or("all");
+    let states: &[&str] = match scope {
         "waiting" => &["waiting"],
         "sent" => &["posted", "sending", "deleted"],
         "problems" => &["failed", "partial", "unknown"],
-        _ => &[],
+        "all" => &[],
+        other => {
+            return Err(bad(format!(
+                "unknown scope {other:?}: waiting, sent, problems or all"
+            )))
+        }
     };
     let limit = p
         .get("limit")
         .and_then(Value::as_i64)
         .unwrap_or(100)
         .clamp(1, 500);
-    let list = social::list(&conn, states, limit).map_err(internal)?;
-    Ok(json!({"posts": list.iter().map(social::summary).collect::<Vec<_>>()}))
+    let needle = str_of(p, "text").unwrap_or("").trim().to_lowercase();
+    let list: Vec<social::Full> =
+        social::list(&conn, states, if needle.is_empty() { limit } else { 500 })
+            .map_err(internal)?
+            .into_iter()
+            .filter(|f| {
+                needle.is_empty()
+                    || f.texts
+                        .iter()
+                        .any(|t| t.text.to_lowercase().contains(&needle))
+            })
+            .take(limit as usize)
+            .collect();
+    let counts = social::counts(&conn).map_err(internal)?;
+    let n = list.len() as i64;
+    let said = if needle.is_empty() {
+        format!(
+            "You have {} waiting, {} sent and {}.",
+            plural(counts["waiting"].as_i64().unwrap_or(0), "post", "posts"),
+            counts["sent"].as_i64().unwrap_or(0),
+            plural(
+                counts["problems"].as_i64().unwrap_or(0),
+                "problem",
+                "problems"
+            )
+        )
+    } else {
+        format!(
+            "{} {} {needle:?}.",
+            capitalize(&plural(n, "post", "posts")),
+            if n == 1 { "mentions" } else { "mention" }
+        )
+    };
+    Ok(
+        json!({"posts": list.iter().map(social::summary).collect::<Vec<_>>(),
+              "count": n, "counts": counts, "said": said}),
+    )
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// `social_media {text?, limit?}`: the newest images and videos in the media folders (`social.media_dirs`), newest
+/// first, for the composer's choices and "Recent media"; a video carries one frame for its tile. Only names and sizes
+/// are read.
+pub fn media(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let cfg = config(d);
+    let dirs: Vec<std::path::PathBuf> = cfg
+        .social
+        .media_dirs
+        .iter()
+        .map(|x| d.paths.expand(x))
+        .collect();
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(48)
+        .clamp(1, 200) as usize;
+    let found = almanac_connect::media::recent(&dirs, str_of(p, "text").unwrap_or(""), limit);
+    let items: Vec<Value> = found
+        .iter()
+        .map(|r| {
+            let frame = (r.kind == "video")
+                .then(|| listing_frame(d, r))
+                .flatten();
+            json!({"path": r.path, "name": r.path.file_name().map(|n| n.to_string_lossy().to_string()),
+                   "folder": r.path.parent().map(|f| f.display().to_string()),
+                   "kind": r.kind, "bytes": r.bytes, "modified": r.modified, "frame": frame})
+        })
+        .collect();
+    let images = found.iter().filter(|r| r.kind == "image").count();
+    Ok(json!({"media": items, "folders": dirs, "said": format!(
+        "{} and {} in your media folders.",
+        capitalize(&plural(images as i64, "image", "images")),
+        plural((found.len() - images) as i64, "video", "videos")
+    )}))
+}
+
+/// A frame for a video's tile, cached by path, size and time (hashing a large video for a list would be slow).
+fn listing_frame(d: &Daemon, r: &almanac_connect::media::Recent) -> Option<std::path::PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&r.path, r.bytes, r.modified).hash(&mut h);
+    let out = d
+        .paths
+        .cache_dir
+        .join("social")
+        .join(format!("tile-{:016x}.png", h.finish()));
+    if out.exists() || almanac_connect::media::poster_frame(&r.path, &out).is_ok() {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 pub fn enqueue(
@@ -614,7 +874,7 @@ pub fn retry(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     if queued.is_empty() {
         return Err(bad("nothing to retry: no failed or unknown platform"));
     }
-    Ok(json!({"post": id, "queued": queued}))
+    Ok(json!({"post": id, "queued": queued, "said": "It goes to LinkedIn again now."}))
 }
 
 /// `post_resolve {post, platform?, answer: posted|send_again, url?}`: the answer to "Did it post?".
@@ -633,7 +893,13 @@ pub fn resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "UPDATE inbox SET state='done', resolved_at=?2 WHERE kind='social_unknown' AND key LIKE ?1 AND state='open'",
         params![format!("post:{id}:{platform}:unknown:%"), t],
     );
-    Ok(json!({"post": id, "answer": answer}))
+    Ok(
+        json!({"post": id, "answer": answer, "said": if answer == "posted" {
+            "Noted: it is on LinkedIn."
+        } else {
+            "It goes to LinkedIn again now."
+        }}),
+    )
 }
 
 /// `post_delete {post}`: deletes the post from each platform it went to (the caller asked the person first: it
@@ -675,7 +941,7 @@ pub fn delete(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     if deleted.is_empty() {
         return Err(bad("nothing to delete: this post isn't on any platform"));
     }
-    Ok(json!({"post": id, "deleted": deleted}))
+    Ok(json!({"post": id, "deleted": deleted, "said": "It was deleted from LinkedIn."}))
 }
 
 /// The Inbox buttons of the social items. `None` when the item isn't one of them.
@@ -1079,6 +1345,75 @@ mod tests {
             "discarded"
         );
         assert_eq!(fake.count("POST /rest/posts"), 0);
+    }
+
+    #[test]
+    fn a_post_is_changed_whole_with_an_undo_listed_by_words_and_asked_twice_is_made_once() {
+        let root =
+            std::env::temp_dir().join(format!("almanacd-social-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&800u32.to_be_bytes());
+        png.extend_from_slice(&600u32.to_be_bytes());
+        let shot = root.join("shot.png");
+        std::fs::write(&shot, &png).unwrap();
+        std::fs::write(root.join("notes.txt"), "no").unwrap();
+        let d = daemon(
+            "edit",
+            &format!(
+                "[social]\nsecrets = \"file\"\nmedia_dirs = [{:?}]\n",
+                root.display().to_string()
+            ),
+        );
+        let found = media(&d, &obj(json!({}))).unwrap();
+        assert_eq!(found["media"].as_array().unwrap().len(), 1, "{found}");
+        assert_eq!(found["media"][0]["name"], "shot.png");
+        assert!(found["said"].as_str().unwrap().starts_with("One image"));
+
+        let r = create(&d, &obj(json!({"text": "Shipped the recorder"}))).unwrap();
+        let post = r["post"].as_i64().unwrap();
+        assert!(r["said"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing goes to LinkedIn"));
+        // Asked again moments later: the same post, not a second one.
+        let again = create(&d, &obj(json!({"text": "Shipped the recorder"}))).unwrap();
+        assert_eq!(
+            (again["post"].as_i64(), again["again"].as_bool()),
+            (Some(post), Some(true))
+        );
+
+        let e = edit(
+            &d,
+            &obj(json!({"post": post, "visibility": "connections",
+                        "media": [{"path": shot.display().to_string(), "alt": "The recorder's window"}]})),
+        )
+        .unwrap();
+        assert_eq!(e["full"]["targets"][0]["visibility"], "CONNECTIONS");
+        assert_eq!(e["full"]["media"][0]["alt"], "The recorder's window");
+        assert_eq!(e["full"]["texts"][0]["text"], "Shipped the recorder");
+        assert_eq!(e["previous"]["visibility"], "PUBLIC");
+        assert_eq!(e["previous"]["media"], json!([]));
+        assert_eq!(e["summary"]["media_words"], "1 image");
+        // The action's digest follows the change, so ↵ sends what is now shown.
+        let out = crate::connectors::confirm(&d, e["action"].as_i64().unwrap());
+        assert!(out.is_ok());
+        assert!(edit(&d, &obj(json!({"post": post, "text": "late"}))).is_err());
+        assert!(edit(
+            &d,
+            &obj(json!({"post": post, "media": [root.join("notes.txt").display().to_string()]}))
+        )
+        .is_err());
+
+        create(&d, &obj(json!({"text": "Another one about tests"}))).unwrap();
+        let l = list(&d, &obj(json!({"text": "TESTS"}))).unwrap();
+        assert_eq!(l["count"], 1);
+        assert_eq!(l["said"], "One post mentions \"tests\".");
+        let all = list(&d, &obj(json!({}))).unwrap();
+        assert_eq!(all["counts"]["waiting"], 1, "{all}");
+        assert!(list(&d, &obj(json!({"scope": "drafts"}))).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
