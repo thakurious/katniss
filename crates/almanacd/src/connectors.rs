@@ -267,6 +267,7 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
         "gmail" => gmail_client(d, &cfg)
             .map_err(|e| e.to_string())
             .and_then(|g| gmail::send(&conn, &g, &claimed)),
+        "social" => crate::social::send(&conn, &claimed),
         other => Err(format!("{other} has no write-back")),
     };
     let error = outcome.as_ref().err().cloned();
@@ -293,6 +294,9 @@ fn jira_send_local(conn: &Connection, c: &integ::Confirmed) -> Result<Value, Str
 pub fn discard(d: &Daemon, id: i64) -> OpResult {
     let conn = open_db(d).map_err(internal)?;
     integ::discard(&conn, id, now()).map_err(|e| bad(e.to_string()))?;
+    if let Ok(a) = integ::get(&conn, id) {
+        crate::social::discarded(&conn, &a);
+    }
     let _ = conn.execute(
         "UPDATE inbox SET state='dismissed', resolved_at=?2 WHERE key=?1",
         params![format!("action:{id}"), now()],

@@ -124,6 +124,16 @@ mod tests {
             "act_plan",
             "act_apply",
             "act_discard",
+            // Social (A15): agents will only draft (D25); connecting, sending, retrying and deleting are the person's.
+            "social_app",
+            "social_connect",
+            "social_disconnect",
+            "social_project_public",
+            "post_create",
+            "post_edit",
+            "post_retry",
+            "post_resolve",
+            "post_delete",
             "subscribe",
             "no_such_op",
         ] {

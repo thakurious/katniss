@@ -18,6 +18,7 @@ mod ops;
 mod runner;
 mod server;
 mod settings_ops;
+mod social;
 mod state;
 mod system;
 mod systemd;
@@ -114,6 +115,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     detect::spawn(d.clone());
     worklog::spawn(d.clone());
     connectors::spawn(d.clone());
+    social::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }
