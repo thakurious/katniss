@@ -4,7 +4,7 @@ Almanac draws through the extension protocol (v5, next section). Each view below
 
 ## Commands in search
 
-Ask Almanac (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (timer), Meetings (audio), Memory (book), Inbox (inbox), Compose mail (mail), Almanac settings (settings), Close the day (book-check), Copy standup (clipboard-copy). Each icon is distinct (today Todos and Jira share one, and Close the day shares "text" with Compose mail). Commands show the inline subtitle; no "Command" tag.
+Ask Almanac (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (timer), Meetings (audio), Memory (book), Inbox (inbox), Compose mail (mail), Posts (send), Almanac settings (settings), Close the day (book-check), Copy standup (clipboard-copy). Each icon is distinct (today Todos and Jira share one, and Close the day shares "text" with Compose mail). Commands show the inline subtitle; no "Command" tag.
 
 **Close the day** runs with a progress toast ("Writing today's Daybook…" → "Daybook written · Open it ↵"), then ↵ on the toast opens the Daybook in the Memory `detail` view. **Copy standup** toasts "Standup copied" with "Show" (opens it in a `detail` view).
 
@@ -127,9 +127,47 @@ Say in your own words what should change on one item; the model proposes the exa
 - **Row** setting icon · label · Acc. (1) value tag (`accent` "On", neutral text), (2) `warning` "After restart" or `outline` "config.toml". Every row has a label (today the Claude account directory row has none).
 - **Detail** title, Properties (Value, From, Applies), help as Prose (keys shown as `code`, never raw `snake_case` in sentences), the readiness state as a callout (`success` Ready · `warning` Not ready), then the editor inline: toggle, segmented, dropdown, text — saving with ↵.
 - **Integrations** rows Jira / Slack / Gmail: brand-neutral icons, Acc. state tag (`success` On, neutral Off, `warning` Needs setup, `danger` Problem) and "Read 8 min ago" in the detail. Actions ↵ Read now · Ctrl 1 Sign in again… · Ctrl Delete Forget what was read… (ConfirmSheet).
+- **LinkedIn** card in Integrations, after Gmail (brand-neutral icon): Acc. state tag (`success` On, `warning` Needs setup, `warning` "Sign in again" from 7 days before the sign-in ends, `danger` Problem). Detail Properties: Signed in as, Sign-in lasts ("Fri 22 Jan · 52 days left"; LinkedIn gives 60 days and only the browser renews it), Posts ("3 posted · 1 waiting"), Public projects (count); the readiness callout; help as Prose ("Almanac posts to your own profile, only when you press ↵. The app's Client ID and secret stay in the keyring; to change them run `almanac social setup` in a terminal, where the secret is typed unseen"). The secret is never a form field. Actions ↵ Sign in / Sign in again · Ctrl R Check the sign-in · Ctrl Delete Disconnect… (ConfirmSheet: "Disconnect LinkedIn?" · "Almanac forgets the sign-in; your posts stay on LinkedIn. Remove the app on LinkedIn's Permitted services page too." · Disconnect ↵ / Cancel Esc).
+- **Public projects** (Integrations, own section "Projects posts may use", after the cards): folder icon · project · Acc. `success` "Public" or nothing. Detail: Properties Last worked on; Prose "Posts about your work use only public projects; the names of the others are flagged before you post." ↵ Make public / Keep private (undoable).
 - **Following** rows: channel / person / label icon · name · Acc. `success` check "Following". ↵ Follow / Stop following (undoable). A loading skeleton while the list is fetched.
 - **Agents** include **Model for Change with AI** (`llm.models.act`, default `sonnet`), next to the bulk and synthesis models.
 - **Usage** a `metrics` block on top (Claude subscription %, calls today, failures), then rows per day and provider with tokens in `numeric`.
+
+## Posts (LinkedIn first)
+
+Write a post, see exactly what LinkedIn will show, and press ↵ to post it. Nothing is posted without ↵ on the exact preview (LinkedIn's API terms forbid automated posting): an agent or the voice assistant can only prepare a post, which then waits here. LinkedIn is the only platform for now; X and others join as more platforms on the same post, never as another view.
+
+- **Command** Posts (send), subtitle "Write a LinkedIn post and see it whole before it goes out".
+- **Layout** `list-detail`. **Scopes** Write · Waiting · Sent · Problems, with counts. Default Write.
+- **Write** rows: **New post** (pencil) whose detail is the composer form. When LinkedIn isn't signed in, the first row is **Sign in to LinkedIn** (`warning` ring) with ↵ Sign in (the browser opens LinkedIn; it skips the consent screen while you are signed in there); a post can still be written and waits.
+- **Composer** (`form`, inline, `dirty_guard`), title "New LinkedIn post", description "Nothing goes to LinkedIn until you press ↵ on the preview."
+  - *Text* (multi-line, placeholder "What did you build?", help "Posted exactly as typed. Up to 3,000 characters.").
+  - *Media* (tags, optional): options are the newest images and videos in the media folders (default Pictures and Videos), labelled by file name, newest first; a full path can be typed. Help "Images (JPG, PNG, GIF; up to 20) or one video (MP4, 3 s to 15 min)".
+  - *Alt text* (multi-line, optional, help "One line per image, in order: what it shows").
+  - *Who sees it* (segmented: Anyone · Connections; the default from Settings).
+  - Submit **Show the preview** (Ctrl ↵). The post is created waiting, the scope moves to Waiting with it selected, toast "This is exactly what goes to LinkedIn · ↵ posts it". A file that isn't an image or video LinkedIn takes puts the reason under *Media* (`error`) and nothing is created.
+  - The AI ways of writing (How: As written · Polish in my voice · From a prompt · About a feature) join this form as one segmented field when they are built; nothing is drawn for them before.
+- **Rows**
+  - Waiting: `dot` `accent` · the post's first line · Acc. (1) what it carries ("2 images", "Video"; nothing for text only), (2) the day it was written. A post something blocks gets `danger` "Can't post" as its first accessory.
+  - Sent: `tick` `success` posted · `spinner` while it goes out, with "Uploading the video" / "LinkedIn is processing the video" / "Posting" as the first accessory · `dot` neutral for one deleted from LinkedIn ("Deleted"). Acc. (2) the day it was posted.
+  - Problems: `ring` `danger` "Not posted" (LinkedIn refused it) · `ring` `warning` "Did it post?" (the connection ended while it was being posted, so it may be there). Acc. (2) the day.
+  - A post an agent prepared has "From an agent" in the detail's tags, never in the row.
+- **Detail (Waiting): the preview, exactly as LinkedIn will show it.** Title "LinkedIn post"; subtitle tags: who sees it ("Anyone" / "Connections only"), "as <your name>", and `info` "From an agent" when an agent prepared it. Then:
+  - the text as paragraphs, literally: line breaks kept, nothing read as Markdown (`*`, `#`, `_` show as typed);
+  - each image as an `image` block (max height 240) with its alt text as the caption; a video as an `image` block of one frame with the caption "Video · 0:42 · 1280×720 · 18 MB";
+  - each check as a callout: `danger` "Can't post: …" for what blocks it (a secret, an empty or too long text, media LinkedIn refuses), `warning` for what you should look at ("Names ledger, a project you haven't made public", "Mentions Jazer, a person from your meetings", "Has an email address");
+  - `actions_hint` "↵ posts exactly this to LinkedIn · Ctrl E changes it · Ctrl Delete throws it away" (blocked: "Ctrl E fixes what blocks it").
+  - Status "1,240 of 3,000 characters · 2 images".
+- **Actions (Waiting)** ↵ Post to LinkedIn (not offered while something blocks; Edit is then ↵) · Ctrl E Edit… (the composer filled in, in the detail card; submit "Update the preview") · Ctrl 2 Add from recent media… (pushes **Recent media**) · Ctrl C Copy the text · Ctrl Delete Throw away… (ConfirmSheet: "Throw this post away?" · "It was never posted. Your files stay where they are." · Throw away ↵ / Cancel Esc).
+- **After ↵** progress toast "Posting to LinkedIn…" → success "Posted to LinkedIn" with Open (↵ on the toast opens the post). The post moves to Sent with its spinner while it goes out, and the Island shows it (below). A file that changed since the preview posts nothing: failure toast "shot.png changed since the preview · Ctrl E shows it again".
+- **Detail (Sent)** title "LinkedIn post", tags who sees it; Properties: Posted ("Today · 14:05"), Link ("Open on LinkedIn"); the text and media as in the preview. Deleted: Properties add Deleted (the day).
+- **Actions (Sent)** ↵ Open on LinkedIn · Ctrl C Copy the text · Ctrl Shift C Copy the link · Ctrl Delete Delete from LinkedIn… (ConfirmSheet: "Delete this post from LinkedIn?" · "It disappears from LinkedIn for everyone. Almanac keeps its text here." · Delete ↵ / Cancel Esc).
+- **Detail (Problems)** a `danger` callout "Not posted: <the reason, in words>" or a `warning` callout "LinkedIn didn't answer while this was being posted, so it may be on your profile. Look before sending it again."; then the text and media.
+- **Actions (Problems)** Not posted: ↵ Try again · Ctrl C Copy the text. Did it post?: ↵ It posted · Ctrl 2 Send it again · Ctrl 3 Open my LinkedIn activity. The same questions are Inbox items; answering one answers both.
+- **Recent media** (pushed, `grid`, crumb "Posts › Recent media", placeholder "Filter by file name, or type a path"): the newest 48 images and videos of the media folders, newest first; a tile is the image (a video: its frame) · file name · the day in words. A typed path that exists is the first tile ("Add demo.mp4"). ↵ adds the file to the post the view was pushed from (toast "Added shot.png · Esc goes back"); Ctrl → shows its preview: the `image` block and Properties (Size, Pixels, Length, Folder). Empty "No images or videos yet" · "Almanac looks in Pictures and Videos; the folders are in Settings."
+- **Status** "1 waiting · 3 posted this week · LinkedIn sign-in lasts 52 more days"; with problems first: "1 problem · 1 waiting".
+- **Empty** Waiting "Nothing waiting" · "A post waits here until you press ↵ on its preview. Agents can prepare posts; only you post them." Sent "Nothing posted yet" · "Posts you send appear here with their link." Problems "No problems" · "A post LinkedIn refused, or one that may not have gone out, waits here for you."
+- **Rules** what was previewed is what is posted (the text is frozen and each file is checked again, byte for byte, when ↵ is pressed); a post is never sent twice by itself (an unclear ending asks); every action here is an Almanac op, so the CLI (`almanac post …`) does the same.
 
 ## Island activities (Almanac)
 
@@ -142,3 +180,6 @@ Say in your own words what should change on one item; the model proposes the exa
 | Review ready | file-check icon · "Notes ready" | "Orbit royalty · 1 task for you" | Review (opens the Review flow) |
 | Inbox | inbox icon · "Almanac · 3" | "3 questions need you" | Open (opens Inbox) |
 | Todos due | circle-check · "3 due today" | "Still open after 16:00" | Open (opens Todos, Today) |
+| Posting | send icon · "Posting to LinkedIn" | the step: "Uploading the video" · "LinkedIn is processing the video" · "Posting" | — |
+| Posted | check · "Posted to LinkedIn" | the post's first line | Open (opens the post) |
+| Not posted | triangle-alert · "Not posted" | the reason, or "It may have posted" | Open (opens Posts, Problems) |
