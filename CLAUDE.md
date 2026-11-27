@@ -42,7 +42,8 @@ job is to execute it. Read this file at the start of **every** session.
 - **Product rules in `docs/PLAN.md` §0.3** (laptop/no-night, no work/personal split, Trowel standalone, local
   transcription with the model unloaded after use).
 - **Privacy** (`docs/PLAN.md` §1.6, §1.10): redaction runs before every LLM call, vault write and index
-  write; clipboard history and window titles never leave the machine; secret files are never read.
+  write; window titles never leave the machine, and clipboard history leaves it only through the voice assistant, for the
+  entries the person asks about (D38); secret files are never read.
 - **Idempotence:** every collector and job can run twice with the same result. Prove it in tests.
 - **Never write outside Almanac regions** in the user's vault (§1.9).
 - **No new dependencies** beyond the list in A0.1 without asking the human.

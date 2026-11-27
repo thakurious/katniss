@@ -4,6 +4,7 @@
     scripts/a17-voice-requests.py list                 # the requests, filled with your names, projects and Jira keys
     scripts/a17-voice-requests.py record [--free 3]    # say each one; Enter starts, Enter stops (resumes where you left)
     scripts/a17-voice-requests.py analyze              # run the engines, score them, write results.md
+    scripts/a17-voice-requests.py rescore --tag X      # re-apply the cleanup and scoring to saved transcripts
 
 The requests come from templates filled at run time from almanacd (followed Slack people, projects, the sprint's Jira
 keys, recent PRs) over a read-only agent connection, so no names live in this repo. Clips and results go to
@@ -63,11 +64,42 @@ TEMPLATES = [
      ["das|10|ten|दस", "minute|मिनट"], ["P1"]),
 ]
 
+# The names set (`--set names`): one different person, project, Jira key or PR in each request, plus command words.
+NAME_TEMPLATES = [
+    ("n01", "English", "Send {P1} today's standup on Slack.", None, ["slack", "standup|stand up"], ["P1"]),
+    ("n02", "English", "What did {P2} say yesterday?", None, ["yesterday"], ["P2"]),
+    ("n03", "English", "Do I have anything pending from {P3}?", None, ["pending"], ["P3"]),
+    ("n04", "English", "Message {P4} that the build is ready.", None, ["build", "ready"], ["P4"]),
+    ("n05", "English", "Show my messages with {P5_FULL} from this week.", None, ["messages", "this week"], ["P5"]),
+    ("n06", "English", "Ask {P6} to review PR {PR2_SAY}.", "Ask {P6} to review PR {PR2}.", ["review", "{PR2_KEYS}"], ["P6"]),
+    ("n07", "English", "When did I last talk to {P7}?", None, ["talk|talked|spoke"], ["P7"]),
+    ("n08", "English", "Remind me to call {P8} tomorrow.", None, ["call", "tomorrow"], ["P8"]),
+    ("n09", "English", "Move {J2_SAY} to in progress.", "Move {J2} to in progress.", ["{J2_KEYS}", "in progress"], []),
+    ("n10", "English", "Log two hours on {J3_SAY}.", "Log two hours on {J3}.", ["{J3_KEYS}", "two hours|2 hours"], []),
+    ("n11", "English", "What's left in the sprint for {PR2J_SAY}?", "What's left in the sprint for {PR2J}?",
+     ["{PR2J_KEYS}", "sprint"], []),
+    ("n12", "English", "Show me what I did in {PR3J_SAY} this week.", "Show me what I did in {PR3J} this week.",
+     ["{PR3J_KEYS}", "this week"], []),
+    ("n13", "English", "Open the Inbox in Trowel.", None, ["inbox", "trowel"], []),
+    ("n14", "English", "Turn on keep awake for an hour.", None, ["keep awake", "hour"], []),
+    ("n15", "English", "Paste the link I copied from GitHub this morning.", None, ["link", "github", "morning"], []),
+]
+
 ENGINES = {
     "turbo-en-short+names": ("turbo-en-ctx", True),   # whisper large-v3-turbo, English, window cut to the clip, name prompt
     "turbo-en-short": ("turbo-en-ctx", False),        # the same without the name prompt
     "parakeet-v3": ("parakeet", False),               # voxtype's ONNX build, CPU
+    "turbo-auto-short": ("turbo-auto-ctx", False),    # language detected per clip (Hindi comes out in Devanagari)
+    "turbo-hi-short": ("turbo-hi-ctx", False),        # forced Hindi: Hinglish in Devanagari, English words kept or transliterated
+    "turbo-auto-short+names": ("turbo-auto-ctx", True),
+    "turbo-en-pad3": ("turbo-en-ctx3", False),        # English, window = clip + 3 s, no fallback loops (-mc 0)
+    "turbo-en-pad3+names": ("turbo-en-ctx3", True),
+    "turbo-en-full+names": ("turbo-en-full-p", True),  # English, the whole 30 s window (slower, no truncation)
 }
+# Words a request is likely to contain besides names: the cleanup snaps near-misses ("Zira", "light light") to them.
+COMMAND_WORDS = ["Jira", "Slack", "Daybook", "Trowel", "Almanac", "Island", "Inbox", "todo", "sprint", "standup",
+                 "night light", "do not disturb", "keep awake", "timer", "recording", "meeting", "worklog", "Obsidian"]
+DEFAULT_ENGINES = "turbo-en-short,turbo-en-short+names,turbo-en-full+names"
 
 
 # ---------- almanacd, read-only ----------
@@ -110,7 +142,22 @@ def number_words(n):
                                            else "oh " + ones[n % 100])
 
 
-def fill(data):
+def key_forms(key):
+    """AD-2320 -> how to say it, and the ways a transcript may write it."""
+    letters, num = (key.split("-") + [""])[:2]
+    num = int(num) if num.isdigit() else 0
+    say = " ".join(letters) + " " + (number_words(num // 100) + " " + number_words(num % 100) if num >= 1000 else
+                                     number_words(num))
+    return say.strip(), f"{key}|{letters} {num}|{letters}{num}|{num}"
+
+
+def project_forms(name):
+    return name.replace("-", " "), f"{name}|{name.replace('-', ' ')}|{name.replace('-', '')}"
+
+
+def fill(data, which="main"):
+    if which == "names":
+        return fill_names(data)
     p = [x.split()[0] for x in data["people"]] + ["Jazer", "Simon", "Robin"]
     jira, pr = data["jira"][0], data["prs"][0]
     letters, num = (jira.split("-") + [""])[:2]
@@ -135,13 +182,41 @@ def fill(data):
     return out, ", ".join(dict.fromkeys(vocab))
 
 
+def fill_names(data):
+    people = (data["people"] + ["Jazer Ross", "Simon Turner", "Robin Stone"]) * 2
+    keys = (data["jira"] * 3)[:3]
+    prs = (data["prs"] * 2)[:2]
+    projects = [x for x in data["projects"] if x != data["project"]] or [data["project"]]
+    projects = (projects * 2)[:2]
+    v = {f"P{i + 1}": people[i].split()[0] for i in range(8)}
+    v["P5_FULL"] = people[4]
+    for i, k in ((2, keys[1]), (3, keys[2])):
+        v[f"J{i}"] = k
+        v[f"J{i}_SAY"], v[f"J{i}_KEYS"] = key_forms(k)
+    pr = prs[1]
+    v.update({"PR2": str(pr), "PR2_SAY": number_words(pr // 100) + " " + number_words(pr % 100) if pr >= 1000
+              else number_words(pr), "PR2_KEYS": f"{pr}|{pr // 100} {pr % 100}"})
+    for slot, name in (("PR2J", projects[0]), ("PR3J", projects[1])):
+        v[slot] = name
+        v[f"{slot}_SAY"], v[f"{slot}_KEYS"] = project_forms(name)
+    out = []
+    for rid, lang, say, ref, keys_, names in NAME_TEMPLATES:
+        out.append({"id": rid, "lang": lang, "say": say.format(**v), "ref": (ref or say).format(**v),
+                    "keys": [k.format(**v) for k in keys_], "names": [v[n] for n in names]})
+    used = people[:8] + projects + keys
+    vocab = used + data["people"][:16] + data["projects"][:10] + data["jira"][:10] + \
+        ["Almanac", "Trowel", "Daybook", "Slack", "Jira"]
+    return out, ", ".join(dict.fromkeys(vocab))
+
+
 # ---------- record ----------
 
 def session_dir(args, new=False):
     os.makedirs(ROOT, mode=0o700, exist_ok=True)
     if args.dir:
         return args.dir
-    existing = sorted(d for d in os.listdir(ROOT) if os.path.isdir(os.path.join(ROOT, d)))
+    # Only session folders (YYYYmmdd-HHMM): other folders here, such as voice samples, are never resumed into.
+    existing = sorted(d for d in os.listdir(ROOT) if re.fullmatch(r"\d{8}-\d{4}", d) and os.path.isdir(os.path.join(ROOT, d)))
     if existing and not new:
         return os.path.join(ROOT, existing[-1])
     return os.path.join(ROOT, time.strftime("%Y%m%d-%H%M"))
@@ -167,15 +242,18 @@ def record_one(path):
 def cmd_record(args):
     os.umask(0o077)
     sdir = session_dir(args)
-    os.makedirs(sdir, exist_ok=True)
     reqs_path = os.path.join(sdir, "requests.json")
+    if not args.dir and os.path.exists(reqs_path) and json.load(open(reqs_path)).get("set", "main") != args.set:
+        sdir = os.path.join(ROOT, time.strftime("%Y%m%d-%H%M"))  # another set: a session of its own
+        reqs_path = os.path.join(sdir, "requests.json")
+    os.makedirs(sdir, exist_ok=True)
     if os.path.exists(reqs_path):
         doc = json.load(open(reqs_path))
     else:
-        reqs, vocab = fill(daemon_data())
-        doc = {"requests": reqs, "vocab": vocab, "source": subprocess.run(
+        reqs, vocab = fill(daemon_data(), args.set)
+        doc = {"set": args.set, "requests": reqs, "vocab": vocab, "source": subprocess.run(
             ["pactl", "get-default-source"], capture_output=True, text=True).stdout.strip()}
-        for i in range(args.free):
+        for i in range(args.free if args.set == "main" else 0):
             doc["requests"].append({"id": f"free{i + 1:02d}", "lang": "yours", "say": "(anything you would really ask)",
                                     "ref": None, "keys": [], "names": []})
         json.dump(doc, open(reqs_path, "w"), indent=1, ensure_ascii=False)
@@ -215,12 +293,90 @@ def cmd_record(args):
 
 def norm(text):
     text = text.lower().replace("-", " ").replace("’", "'")
-    return " " + " ".join(re.sub(r"[^\w\s:.']", " ", text).replace(".", " ").split()) + " "
+    text = re.sub(r"[^\w\s:.']", " ", text).replace(".", " ")
+    words = [re.sub(r"'s$|'$", "", w) for w in text.split()]  # "today's" counts as "today"
+    return " " + " ".join(words) + " "
 
 
 def has_term(text, alternatives):
     t = norm(text)
-    return any(norm(a).strip() and norm(a) in t for a in alternatives.split("|"))
+    for a in alternatives.split("|"):
+        a = norm(a).strip()
+        if a and (f" {a} " in t or f" {a}s " in t):  # a plain plural counts ("invoices")
+            return True
+    return False
+
+
+# ---------- the cleanup that would run before Claude sees the words ----------
+
+def drop_repeats(text):
+    """Whisper with a short window or a prompt can loop: the same sentence, or the same word, again and again."""
+    out = []
+    for sentence in re.split(r"(?<=[.?!])\s+", text.strip()):
+        if out and norm(sentence) == norm(out[-1]):
+            continue
+        out.append(sentence)
+    text = " ".join(out)
+    # A loop is one word said 3+ times ("meeting, meeting, meeting") or a run of 3-12 words said 2+ times. A word said
+    # twice is left alone: people say "very very", and "light light" may be "night light" for snap() to fix.
+    while True:
+        new = re.sub(r"\b(\S+?)(?:[\s,]+\1\b){2,}", r"\1", text, flags=re.I)
+        new = re.sub(r"\b((?:\S+\s+){2,11}?\S+?)(?:[\s,]+\1\b)+", r"\1", new, flags=re.I)
+        if new == text:
+            return text
+        text = new
+
+
+def snap(text, vocab):
+    """Replace near-misses of known words with the word: names, projects, Jira keys, command words."""
+    words = text.split()
+    keys = [v for v in vocab if re.fullmatch(r"[A-Z][A-Z0-9]{0,6}-\d+", v)]
+    for i, w in enumerate(words):  # a number that is exactly one known Jira key's number ("ARI 23-20", "2320")
+        digits = re.sub(r"\D", "", w)
+        if len(digits) >= 3:
+            match = [k for k in keys if k.split("-")[1] == digits]
+            if len(match) == 1 and match[0] not in text:
+                lead = 1 if i > 0 and re.fullmatch(r"[A-Za-z]{1,4}", words[i - 1]) else 0
+                words[i - lead:i + 1] = [match[0] + re.sub(r"[\w-]+$", "", w)]
+                return snap(" ".join(words), vocab)
+    text = " ".join(words)
+    hyphenated = {v.lower() for v in vocab if "-" in v}
+    text = " ".join(w if re.sub(r"\W+$", "", w).lower() in hyphenated else re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", " ", w)
+                    for w in text.split())
+    for term in sorted({v for v in vocab if v not in keys and len(v) >= 4}, key=len, reverse=True):
+        if norm(term) in norm(text):
+            continue
+        n = len(term.split())
+        toks = text.split()
+        for i in range(len(toks) - n + 1):
+            window = " ".join(toks[i:i + n])
+            core = re.sub(r"^\W+|\W+$|'s$", "", window)
+            if not core or core.lower() == term.lower():
+                continue
+            ratio = difflib.SequenceMatcher(None, core.lower(), term.lower()).ratio()
+            if n > 1:  # "light light" -> "night light": several words must be nearly the same
+                ok = ratio >= 0.9
+            else:  # one word: only what whisper took for a name (capitalized, not starting a sentence)
+                starts = i == 0 or re.search(r"[.?!]$", toks[i - 1])
+                ok = core[:1].isupper() and not starts and (ratio >= 0.72 or sounds_alike(core, term))
+            if ok:
+                toks[i:i + n] = [window.replace(core, term)]
+                text = " ".join(toks)
+                break
+    return text
+
+
+def sounds_alike(a, b):
+    """Same consonants in the same order after the first letter, e.g. Jazair / Jazer (j-z-r)."""
+    def skeleton(w):
+        w = re.sub(r"[^a-z]", "", w.lower())
+        return w[:1] + re.sub(r"[aeiouyhw]", "", w[1:]) if w else ""
+    sa, sb = skeleton(a), skeleton(b)
+    return len(sb) >= 3 and sa == sb
+
+
+def cleanup(text, vocab):
+    return snap(drop_repeats(text), vocab)
 
 
 def has_name(text, name):
@@ -248,14 +404,17 @@ def cmd_analyze(args):
     sdir = session_dir(args)
     doc = json.load(open(os.path.join(sdir, "requests.json")))
     bench = load_bench()
+    vocab_terms = vocabulary(doc)
+    only = tuple(args.only.split(",")) if args.only else None
     rows = []
     load = None
     for r in doc["requests"]:
         clip = os.path.join(sdir, r["id"] + ".wav")
-        if not os.path.exists(clip) or not r.get("ref"):
+        if not os.path.exists(clip) or not r.get("ref") or (only and not r["id"].startswith(only)):
             continue
         secs = seconds(clip)
-        for label, (engine, with_names) in ENGINES.items():
+        for label in args.engines.split(","):
+            engine, with_names = ENGINES[label]
             make, can_warm = bench.ENGINES[engine](doc["vocab"] if with_names else None)
             cold, text = bench.run(make([clip], secs))
             if can_warm:
@@ -264,19 +423,53 @@ def cmd_analyze(args):
             else:
                 load = load if load is not None else parakeet_load_time(clip, bench)
                 warm = max(0.0, cold - load) if load else None
-            keys = [has_term(text, k) for k in r["keys"]]
-            names = [has_name(text, n) for n in r["names"]]
-            rows.append({"id": r["id"], "lang": r["lang"], "secs": round(secs, 1), "engine": label, "ref": r["ref"],
-                         "text": text, "keys_hit": sum(keys), "keys": len(keys), "names_hit": sum(names),
-                         "names": len(names), "missed": [k for k, ok in zip(r["keys"], keys) if not ok] +
-                         [n for n, ok in zip(r["names"], names) if not ok],
-                         "cold": round(cold, 2), "warm": None if warm is None else round(warm, 2)})
-            print(f"{r['id']:7} {label:22} warm {rows[-1]['warm']!s:5} keys {sum(keys)}/{len(keys)} "
-                  f"names {sum(names)}/{len(names)} | {text[:70]}", flush=True)
-    json.dump(rows, open(os.path.join(sdir, "results.json"), "w"), indent=1, ensure_ascii=False)
+            row = score(r, text, vocab_terms)
+            row.update({"secs": round(secs, 1), "engine": label, "cold": round(cold, 2),
+                        "warm": None if warm is None else round(warm, 2)})
+            rows.append(row)
+            print(f"{r['id']:7} {label:22} warm {row['warm']!s:5} keys {row['keys_hit']}/{row['keys']} "
+                  f"names {row['names_hit']}/{row['names']} | {row['text'][:70]}", flush=True)
+    report(sdir, args.tag, rows, args.engines.split(","))
+
+
+def vocabulary(doc):
+    terms = [v.strip() for v in doc["vocab"].split(",") if v.strip()] + COMMAND_WORDS
+    return terms + [v.split()[0] for v in terms if " " in v and v[0].isupper() and v not in COMMAND_WORDS]
+
+
+def score(r, raw, vocab_terms):
+    text = cleanup(raw, vocab_terms)
+    keys = [has_term(text, k) for k in r["keys"]]
+    names = [has_name(text, n) for n in r["names"]]
+    return {"id": r["id"], "lang": r["lang"], "ref": r["ref"], "text": text, "raw": raw,
+            "raw_hits": sum(has_term(raw, k) for k in r["keys"]) + sum(has_name(raw, n) for n in r["names"]),
+            "keys_hit": sum(keys), "keys": len(keys), "names_hit": sum(names), "names": len(names),
+            "missed": [k for k, ok in zip(r["keys"], keys) if not ok] + [n for n, ok in zip(r["names"], names) if not ok]}
+
+
+def cmd_rescore(args):
+    """Apply the current cleanup and scoring to a run's saved raw transcripts: no engine runs again."""
+    sdir = session_dir(args)
+    doc = json.load(open(os.path.join(sdir, "requests.json")))
+    by_id = {r["id"]: r for r in doc["requests"]}
+    tag = f"-{args.tag}" if args.tag else ""
+    old = json.load(open(os.path.join(sdir, f"results{tag}.json")))
+    rows = []
+    for x in old:
+        row = score(by_id[x["id"]], x["raw"], vocabulary(doc))
+        row.update({k: x[k] for k in ("secs", "engine", "cold", "warm")})
+        rows.append(row)
+    report(sdir, args.tag, rows, list(dict.fromkeys(x["engine"] for x in rows)))
+
+
+def report(sdir, tag, rows, engines):
+    tag = f"-{tag}" if tag else ""
+    json.dump(rows, open(os.path.join(sdir, f"results{tag}.json"), "w"), indent=1, ensure_ascii=False)
     lines = ["# Spoken requests: what each engine heard", "",
-             "| Engine | Key terms | Names | All key terms right | Warm p50 / p90 | Cold p50 |", "|---|---|---|---|---|---|"]
-    for label in ENGINES:
+             "Scores are after the cleanup (repeats dropped, near-misses snapped to known words); 'raw' is before it.", "",
+             "| Engine | Key terms | Names | All right | Raw terms+names | Warm p50 / p90 | Cold p50 |",
+             "|---|---|---|---|---|---|---|"]
+    for label in engines:
         rs = [x for x in rows if x["engine"] == label]
         if not rs:
             continue
@@ -284,7 +477,8 @@ def cmd_analyze(args):
         p = (lambda q: f"{warm[min(len(warm) - 1, int(q * len(warm)))]:.2f}") if warm else (lambda q: "?")
         lines.append(f"| {label} | {sum(x['keys_hit'] for x in rs)}/{sum(x['keys'] for x in rs)} | "
                      f"{sum(x['names_hit'] for x in rs)}/{sum(x['names'] for x in rs)} | "
-                     f"{sum(x['keys_hit'] == x['keys'] for x in rs)}/{len(rs)} | {p(0.5)} / {p(0.9)} s | "
+                     f"{sum(x['keys_hit'] == x['keys'] and x['names_hit'] == x['names'] for x in rs)}/{len(rs)} | "
+                     f"{sum(x['raw_hits'] for x in rs)}/{sum(x['keys'] + x['names'] for x in rs)} | {p(0.5)} / {p(0.9)} s | "
                      f"{statistics.median(x['cold'] for x in rs):.2f} s |")
     for lang in ("English", "Hinglish", "Hindi", "yours"):
         part = [x for x in rows if x["lang"] == lang]
@@ -296,15 +490,16 @@ def cmd_analyze(args):
             lines.append(f"**{rid}** ({first['secs']} s) said: {first['ref']}")
             for x in (x for x in part if x["id"] == rid):
                 miss = f"  · missed: {', '.join(x['missed'])}" if x["missed"] else ""
-                lines.append(f"- {x['engine']} ({x['warm']} s): {x['text']}{miss}")
+                raw = f"  · raw: {x['raw']}" if x["raw"] != x["text"] else ""
+                lines.append(f"- {x['engine']} ({x['warm']} s): {x['text']}{miss}{raw}")
             lines.append("")
-    out = os.path.join(sdir, "results.md")
+    out = os.path.join(sdir, f"results{tag}.md")
     open(out, "w").write("\n".join(lines) + "\n")
-    print("\n" + "\n".join(lines[:2 + 2 + len(ENGINES)]) + f"\n\nFull results: {out}")
+    print("\n" + "\n".join(lines[:2 + 4 + len(engines)]) + f"\n\nFull results: {out}")
 
 
 def cmd_list(args):
-    reqs, vocab = fill(daemon_data())
+    reqs, vocab = fill(daemon_data(), args.set)
     for r in reqs:
         print(f"{r['id']:5} {r['lang']:8} {r['say']}")
     print(f"\nName prompt for whisper: {vocab}")
@@ -313,12 +508,20 @@ def cmd_list(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "record", "analyze"):
+    for name in ("list", "record", "analyze", "rescore"):
         sp = sub.add_parser(name)
         sp.add_argument("--dir", help="session folder (default: the newest under ~/.local/share/almanac/voice-bench)")
+        if name in ("analyze", "rescore"):
+            sp.add_argument("--tag", default="", help="results-<tag>.md instead of results.md")
+        if name == "analyze":
+            sp.add_argument("--engines", default=DEFAULT_ENGINES, help=f"comma-separated, from: {', '.join(ENGINES)}")
+            sp.add_argument("--only", default="", help="request id prefixes, e.g. en,free")
         if name == "record":
             sp.add_argument("--free", type=int, default=3, help="extra requests of your own (you type what you said)")
             sp.add_argument("--new", action="store_true", help="start a new session instead of resuming the last one")
+        if name in ("list", "record"):
+            sp.add_argument("--set", choices=["main", "names"], default="main",
+                            help="main: 20 requests in three languages; names: 15 English requests full of names and keys")
     args = ap.parse_args()
     if args.cmd == "record":
         if args.new:
@@ -326,6 +529,8 @@ def main():
         cmd_record(args)
     elif args.cmd == "analyze":
         cmd_analyze(args)
+    elif args.cmd == "rescore":
+        cmd_rescore(args)
     else:
         cmd_list(args)
 

@@ -276,8 +276,7 @@ covered by this decision and added at build time with a backup.
 The human: "Whatever trowel searches results should be given to me via AI." The assistant may pass the results of Trowel's searches
 (files with their matched passages, apps, snippets, the calculator, system commands) to Claude, which answers from them. Redaction
 (§1.6) runs first, and files with secret names (`.env*`, `*.pem`, `*.key`, `id_*`, `credentials*.json`, `secrets.*`) go by name only.
-**Clipboard history stays out:** it is a non-negotiable that it never leaves the machine (§1.10), and changing that needs the human to
-say so explicitly.
+**Clipboard history stayed out** here (a §1.10 non-negotiable); the human then allowed it explicitly: D38.
 
 ## D34. Spoken replies (human, 2026-11-27)
 The assistant speaks its replies, generated on this machine. The engine is chosen by the same kind of benchmark as D30 (time to first
@@ -304,3 +303,25 @@ language the request was in, and no Hindi voice is installed. Measured: first so
 cold (PLAN A17.5). Upstream is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and
 kept as it is. Not chosen: sherpa-onnx 2.0.3 with an external phonemizer (a system `espeak-ng` package and more code), and Kokoro
 (about real time on this CPU). The same day the human also approved a Haiku run of spike S2: the assistant stays on Sonnet (A17.3).
+
+## D38. The voice assistant may read the clipboard history (human, 2026-11-27)
+Asked whether clipboard history should go to the AI too (D33 kept it out), the human said: "Allow it." This changes a non-negotiable
+(CLAUDE.md, PLAN §1.10) for **the voice assistant only**: when a request is about the clipboard, the assistant may fetch matching
+entries from Trowel (`clip_query`, ≤ 20 entries, text ≤ 2 KB each, redacted again by §1.6; images and files by kind, source app and
+name only) and pass them to Claude, and may paste, copy or pin an entry; deleting one is confirmed first, and clearing, pausing and
+importing stay the person's. Trowel's own capture rules still apply (password managers' copies, card numbers, keys and tokens are
+never stored; one-time codes expire after 2 minutes). Clipboard text is never indexed or written to the vault; the conversation log
+keeps it redacted for 7 days like any reply. Agents on Almanac's MCP still get no clipboard tool, and window titles still never leave
+the machine.
+
+## D39. Spoken requests are English only for now; names and keywords must come out right (human, 2026-11-27)
+After S1's accuracy half (21 requests the human recorded: 10 English, 8 Hinglish, 2 Hindi, 1 of their own), every engine got English
+right and none got Hinglish or Hindi right (forced English translated or made up words, auto and forced Hindi wrote Devanagari that
+garbled English words, Parakeet returned nothing). The human: English only for now, Hindi can wait, but names and other keywords must
+work. Recorded as: (1) the assistant listens for English; Hinglish and Hindi are not supported in this phase, and a request that comes
+out as nonsense gets "I didn't catch that" with the transcript on the Island, not a guess; (2) names and keywords get three layers:
+whisper's vocabulary prompt where it doesn't loop (PLAN A17.4), a deterministic cleanup before Claude (repeated sentences and words
+dropped; near-misses snapped to a known word, by spelling or by sound, only for words whisper took for names; a number that belongs to
+exactly one known Jira key becomes that key), and Claude given the same vocabulary plus `resolve`; (3) Parakeet is dropped and its
+model deleted. Hindi comes back later with a model trained on Hinglish (to be measured then), not with these. This replaces D30's open
+engine question; D30's rule (chosen by measurement) stands.

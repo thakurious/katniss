@@ -379,8 +379,9 @@ Almanac must not eat the user's interactive budget.
 - Local first: raw transcripts, audio, session files and the DB stay on disk (`0700` dirs, `0600`
   files).
 - What goes to Claude: redacted excerpts needed for the task (session prompts/answers, commit
-  messages and stats, PR titles/bodies, meeting transcripts). Never: clipboard history, window titles
-  (only per-project time totals), screenshots (only file names), file contents of secrets.
+  messages and stats, PR titles/bodies, meeting transcripts). Never: window titles (only per-project time
+  totals), screenshots (only file names), file contents of secrets, and clipboard history except the
+  entries the voice assistant fetches because the person asked about them (D38, A17.2).
 - Audio retention: `meetings.keep_audio_days = 14`, then audio is deleted and the transcript kept.
 - `almanac forget <entity|project|date-range>` deletes from DB, index, vault regions (asks to confirm).
 
@@ -1996,7 +1997,8 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
 4. **One registry, so nothing is missing by accident** (A17.2). "Every tool and option accessible" means every daemon op and every Trowel
    op is either a tool or excluded with a written reason, and a test enforces it. Settings, sign-ins and purges stay excluded on purpose.
 5. **Privacy as in §1.10, with D33.** Trowel's search results (files with their matched passages included) may go to Claude, redacted,
-   with secret-named files by name only. Clipboard history, window titles and screenshots are never tools. Command audio is deleted after
+   with secret-named files by name only. Clipboard entries go only when the request is about them (D38). Window titles and
+   screenshots are never tools. Command audio is deleted after
    transcription. Conversations are kept redacted for `assistant.keep_days` (7) so the person can see what they asked, and never go into
    the vault or the index (D36).
 6. **Push-to-talk now, a wake word later (D36).** The capture layer takes a trigger (the key now, a spoken keyword in A17.9), so the wake
@@ -2008,7 +2010,7 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   (an Almanac daemon op or a Trowel socket op). A8's MCP tool list is generated from it (agents see exactly what they see today), so is
   the assistant's tool list, and `almanac tools` prints it.
 - **Coverage test:** every op in `almanacd`'s dispatcher and every request in `trowel_proto` is in the registry or in `EXCLUDED` with a
-  reason (for example `clip_query`: "clipboard history never leaves the machine, §1.10"). A new op without that decision fails CI.
+  reason (for example `config_set`: "settings are the person's own, D25"). A new op without that decision fails CI.
 
 | Class | Examples | What the assistant does |
 |---|---|---|
@@ -2024,8 +2026,11 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   (`snippet_query`, `snippet_paste` with `mode: copy`), the calculator (`calc`), processes (`proc_detail`, `proc_kill` in the system
   class), the keyboard lock, the Island, and opening a view (`omarchy-shell trowel desk …`, or an Island button's `opens` for Almanac's
   views). File search (D33): `search` with the matched passages, which Claude reads and answers from ("the invoice from March says
-  …"), and ↵ or "open it" opens the file at the place that matched. Excluded: clipboard, `config_set`, `set_hotkey`, index control,
-  model download.
+  …"), and ↵ or "open it" opens the file at the place that matched. **Clipboard history (D38):** `clip_query` (read; ≤ 20 entries,
+  text ≤ 2 KB each, redacted again; images and files by kind, source app and name only) and `clip_get` for one entry the person
+  picked, used only when the request is about the clipboard ("the link I copied from GitHub", "paste what I copied before lunch");
+  `clip_paste` / copy and `clip_pin` are local; deleting an entry is system class; `clip_clear`, `clip_pause` and `clip_import` stay
+  the person's. Excluded: `config_set`, `set_hotkey`, index control, model download.
 - **New Almanac ops the examples need:**
   - `resolve {text, kinds?}`: ranked candidates with why each matched, across todos of every state (suggested included) and their Jira
     issues, followed Slack people and channels, meeting people, projects, features and meetings. Names also match by a phonetic key, so
@@ -2104,21 +2109,43 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
 
   So the human was right: large whisper as the meetings use it is too slow. But turbo forced to English with a short window, and
   Parakeet once loaded, are both under about 1.3 s for a 3 to 13 s request.
-- **Engine.** Default: **turbo, `-l en`, short window, kept warm.** It handles Hinglish by writing it in Latin script, takes the name
-  prompt below, and is already on disk. Parakeet v3 is a setting (`assistant.stt = "parakeet"`) for English-only use: it is the fastest
-  once loaded and leaves the GPU free. Spike S1's accuracy half (20 requests the human records, A17.7) confirms the default before A17.4
-  is built. The question it answers is whether turbo's translating of Hindi words, or Parakeet's dropping them, loses what the human
-  meant.
+- **Accuracy on the human's own requests, 2026-11-27 (S1's accuracy half, D39).** 21 requests recorded with
+  `scripts/a17-voice-requests.py` on the laptop mic: 10 English, 8 Hinglish, 2 Hindi, 1 of their own (English with a Hinglish phrase).
+  - **Hinglish and Hindi failed on every engine.** `-l en` translated or made up words ("Ek ghante ka timer laga do" → "I will show you
+    how to make it"), `-l auto` and `-l hi` wrote Devanagari that garbled the English words in it, and Parakeet returned nothing. Hence
+    D39: English only for now.
+  - **English, 11 requests, after the cleanup below** (key terms / names / all right / warm p50 and p90):
+    | Engine | Terms | Names | All right | Warm p50 / p90 |
+    |---|---|---|---|---|
+    | **turbo `-l en`, short window, no prompt** | 29/29 | 2/2 | **11/11** | **0.67 / 2.16 s** |
+    | turbo `-l en`, short window + name prompt | 29/29 | 2/2 | 11/11 | 2.44 / 5.67 s (loops; one request 16 s) |
+    | turbo `-l en`, 30 s window + name prompt | 29/29 | 2/2 | 11/11 | 2.36 / 2.74 s |
+    | turbo `-l en`, window + 3 s, `-mc 0` (which also drops the prompt) | 28/29 | 2/2 | 10/11 | 0.59 / 0.74 s |
+    | Parakeet v3 (first round, before the cleanup existed) | — | 1/6 | — | 0.64 / 1.30 s; worst at names, dropped |
+    Before the cleanup the plain short window had 27 of 31 terms and names; the misses were all near-misses of known words.
+- **Engine (D39): whisper large-v3-turbo, `-l en`, window cut to the clip, no prompt, kept warm,** then the cleanup. The name prompt
+  made names right on its own but made whisper loop (the same sentence up to 16 times) and cost 2–5 s; the cleanup gets the same names
+  for nothing. The loops that remain without a prompt are cut at the source in `almanac-voice`: at most ~6 tokens per second of
+  audio + 16 (`max_tokens`), `single_segment`, and decoding stops when a sentence repeats.
+- **Cleanup before Claude sees the words** (`cleanup()` in the spike script, ported to Rust in A17.4 with its cases as unit tests):
+  1. Repeats: a sentence said twice in a row, one word said 3+ times, or a run of 3–12 words said twice, is kept once ("very very" and
+     "light light" are left for step 2).
+  2. Jira keys: a number that belongs to exactly one known key becomes that key ("ARI 23-20", "2320" → AD-2320).
+  3. Known words: names of followed people and meeting people, projects, features, the sprint's Jira keys, and command words (Jira,
+     Slack, Daybook, Trowel, Almanac, Inbox, night light, do not disturb, keep awake, …). A word is replaced only when whisper took it
+     for a name (capitalized, not starting a sentence) and it is close in spelling (≥ 0.72) or sounds the same (same consonants:
+     "Jazair" → Jazer); a phrase needs ≥ 0.9 ("light light" → night light). "the stack", "the light is on" are never touched.
+  4. Claude still gets the vocabulary in its context, and `resolve` matches what is left ("Slay" → Slack by context).
+  Measured on the 11 English requests: every name, key and command word right after it ("Zira" → Jira, "Mikrankh" → Mikrank).
+- **Names still need a bigger sample:** the English set had 2 names, 1 Jira key, 1 PR, 1 project. `record --set names` (15 requests,
+  each with a different person, project, Jira key or PR from the human's data, plus command words and a clipboard request) is the check;
+  gate: names and keys right in ≥ 14 of 15.
 - **Kept warm, D4 kept in spirit.** Cold loading costs 0.5 to 2.4 s, so the model loads when the talk key goes down (in parallel with
   the speech) and stays loaded in a voice helper until 5 minutes without a request, then the process exits and the memory is returned.
   The helper is native, like `almanac-diarize`: `almanac-voice`, linking libwhisper (Almanac's whisper.cpp build) and the sherpa-onnx C
-  API (D21: Silero VAD, Parakeet, keyword spotting in A17.9), and it runs Piper for the spoken replies (A17.5, D37); no Cargo dependency. The window is the clip's length
-  plus 1.3 s (`-ac`), and a guard drops a repeated tail.
-- **Names:** whisper's `--prompt` carries the vocabulary (followed people, meeting people, projects, features, the sprint's Jira keys;
-  ≤ 200 tokens), so "Jazer", "Trowel" and "AD-2320" come out spelled right. `resolve` catches what still doesn't (Parakeet takes no
-  prompt and relies on `resolve`).
-- **Hinglish comes out in Latin script** (P-D16's recommendation, applied to requests): `-l en` does that. `auto` gave Devanagari and was
-  slower.
+  API (D21: Silero VAD, keyword spotting in A17.9), and it runs Piper for the spoken replies (A17.5, D37); no Cargo dependency.
+- **Not understood → said so:** a transcript with no known command word, name or verb Claude can act on gets "I didn't catch that",
+  with the transcript on the Island, instead of a guess (D39).
 - **Dictation stays as it is:** voxtype keeps Alt+Space and Right Alt for typing into windows; the assistant has its own key.
 - **During a call recording** the command is also on the meeting's `me` track. The assistant marks its span, and A6.5 leaves the span out
   of the transcript (tested with a fixture).
@@ -2145,9 +2172,7 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
     Piper/Kitten voices inside sherpa-onnx 2.0.3 don't run at all without an external phonemizer. So: **Piper's standalone binary**
     (D37) with **one English voice, `en_US-lessac-medium`**, kept loaded in the voice helper (`--output-raw` to `pw-play`); Kokoro
     dropped.
-  - **The speaker is English only (the human, D37).** `say` is always English, whatever language the request was in: Hindi and Hinglish
-    are understood (A17.4) and answered aloud in English, with names in Latin script. The screen text may quote Hindi as the person
-    wrote it. No Hindi voice is installed. `en_US-ryan-high` (fuller, 4–6× slower) can be chosen in Settings (`assistant.voice`).
+  - **The speaker is English only (the human, D37),** like the listening (D39). No Hindi voice is installed. `en_US-ryan-high` (fuller, 4–6× slower) can be chosen in Settings (`assistant.voice`).
   - It speaks sentence by sentence as the reply streams, so the first sentence plays before the rest is written.
   - Holding the talk key stops it at once (barge-in), and so does the Island's Stop.
   - While a call is being recorded it doesn't speak (it would be in the recording and in the room), and the reply is text only. Do Not
@@ -2163,14 +2188,14 @@ asking, with a backup (CLAUDE.md).
 ### A17.7 Spikes (before A17.4)
 - **S0, nothing built:** the human tries both examples and ten more in a Claude Code session that has Almanac's MCP, speaking through
   Omarchy's dictation (Alt+Space). Note which tools were missing and where resolution failed. It costs only the human's own turns.
-- **S1, speech:** the speed half is done (A17.4's table). The accuracy half: 20 requests the human records (English, Hinglish, Hindi; with
-  names, Jira keys and times), each under 10 s (a spike's short test), run through turbo `-l en` with a short window and the name prompt,
-  and through Parakeet v3. Gate: the meaning is right in ≥ 18 of 20, names right in ≥ 18 of 20, and ≤ 1.5 s p50 warm.
+- **S1, speech: done** for speed and for the main set (A17.4): English 11/11 right after the cleanup at 0.67 s warm p50; Hinglish and
+  Hindi out (D39). Still to do: the names set (`record --set names`, then `analyze`), gate ≥ 14 of 15 with names and keys right.
 - **How to run S1's accuracy half** (`scripts/a17-voice-requests.py`): `list` shows the 20 requests filled with the human's people,
   projects, Jira keys and PRs (read from almanacd over an agent connection, so none are in the repo); `record` walks through them (Enter
   starts, Enter stops; redo, play back, skip, quit and resume; 3 free requests of their own) into
-  `~/.local/share/almanac/voice-bench/<session>/`; `analyze` runs turbo `-l en` short window with and without the name prompt and
-  Parakeet, scores key terms and names, times warm and cold, and writes `results.md`, which the agent then reads for meaning.
+  `~/.local/share/almanac/voice-bench/<session>/`; `analyze` runs the chosen engine and the two name-prompt versions, applies the
+  cleanup, scores key terms and names, times warm and cold, and writes `results.md`, which the agent then reads for meaning; `rescore`
+  re-applies a changed cleanup to the saved transcripts without running whisper again; `--set names` is the names-only set.
 - **S1b, voice out: done** (A17.5's table). The human approved Piper with one English voice (D37).
 - **S2, brain: done** on Sonnet and Haiku (A17.3). Next measurement: the same turns on Sonnet with `resolve` and the up-front context,
   once A17.2 and A17.3 exist (target: ≤ 2 model requests and ≤ 3 s for each of the three turns).
@@ -2194,8 +2219,10 @@ asking, with a backup (CLAUDE.md).
   - with a Jira-linked todo → a preview of the Jira move;
   - "send a message to Jazer on Slack with today's Daybook" → the question when today has no Daybook, then a Slack preview to the right
     DM, sent only after confirmation (the fake `slack-mcp` fails the test on any earlier write), and sent once when confirmed twice.
-- The model's connection cannot confirm (`forbidden`), has no tool for the clipboard or window titles, and cannot change settings.
-- Voice, run once by the human (call count stated first): ≥ 18 of 20 spoken requests do the right thing; a timer by voice starts ≤ 3 s
+- The model's connection cannot confirm (`forbidden`), has no tool for window titles, and cannot change settings; a request that is
+  not about the clipboard never reads it (a test asks about todos and checks `clip_query` was not called), and agents' MCP has no
+  clipboard tool.
+- Voice, run once by the human (call count stated first): ≥ 18 of 20 spoken English requests do the right thing; a timer by voice starts ≤ 3 s
   after release; a one-tool request shows its answer on the Island ≤ 6 s p50 after release.
 - A command spoken during a recorded call is not in that meeting's transcript.
 - A spoken reply starts ≤ 1 s after its text starts, stops within 100 ms when the key is held, and is never played during a recording.
@@ -2280,7 +2307,7 @@ Search and answers
 Privacy
 - [ ] `almanac forget` removes DB rows, chunks, vectors, vault regions, audio
 - [ ] Audio deleted after retention
-- [ ] Nothing from clipboard or window titles leaves the machine
+- [ ] Nothing from window titles leaves the machine; clipboard entries leave only through the assistant, on request, redacted (D38)
 
 ## Appendix B. Prompts
 

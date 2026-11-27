@@ -32,11 +32,11 @@ def seconds(path):
         return w.getnframes() / w.getframerate()
 
 
-def whisper(model, lang, short_window, prompt=None):
+def whisper(model, lang, short_window, prompt=None, pad_frames=64, extra=()):
     def make(files, secs):
-        cmd = [WHISPER, "-m", model, "-l", lang, "-nt", "-np", "-t", "4"]
-        if short_window:
-            cmd += ["-ac", str(min(1500, math.ceil(secs * 50) + 64))]
+        cmd = [WHISPER, "-m", model, "-l", lang, "-nt", "-np", "-t", "4", *extra]
+        if short_window:  # the encoder runs at 50 frames a second; 64 frames ≈ 1.3 s of slack
+            cmd += ["-ac", str(min(1500, math.ceil(secs * 50) + pad_frames))]
         if prompt:
             cmd += ["--prompt", prompt]
         for f in files:
@@ -56,6 +56,10 @@ ENGINES = {
     "turbo-auto": lambda p: whisper(TURBO, "auto", False),
     "turbo-en": lambda p: whisper(TURBO, "en", False),
     "turbo-en-ctx": lambda p: whisper(TURBO, "en", True, p),
+    "turbo-auto-ctx": lambda p: whisper(TURBO, "auto", True, p),
+    "turbo-hi-ctx": lambda p: whisper(TURBO, "hi", True, p),
+    "turbo-en-ctx3": lambda p: whisper(TURBO, "en", True, p, pad_frames=150, extra=("-mc", "0")),
+    "turbo-en-full-p": lambda p: whisper(TURBO, "en", False, p),
     "base-en": lambda p: whisper(BASE_EN, "en", False),
     "parakeet": lambda p: parakeet(),
 }
