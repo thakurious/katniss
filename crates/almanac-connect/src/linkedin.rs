@@ -48,8 +48,12 @@ pub fn load_app(s: &dyn Secrets) -> Result<App, Error> {
 }
 
 pub fn store_app(s: &dyn Secrets, app: &App) -> Result<(), Error> {
-    s.put(secrets::LI_CLIENT_ID, "Almanac LinkedIn client id", app.client_id.trim())
-        .map_err(Error::Other)?;
+    s.put(
+        secrets::LI_CLIENT_ID,
+        "Almanac LinkedIn client id",
+        app.client_id.trim(),
+    )
+    .map_err(Error::Other)?;
     s.put(
         secrets::LI_CLIENT_SECRET,
         "Almanac LinkedIn client secret",
@@ -75,7 +79,10 @@ pub fn store_token(s: &dyn Secrets, t: &Token) -> Result<(), Error> {
 /// A token that is there and not expired, or why not.
 pub fn usable_token(s: &dyn Secrets, now: i64) -> Result<Token, Error> {
     let t = load_token(s).ok_or_else(|| {
-        Error::Auth(WHO, "not connected: run `almanac social connect linkedin`".into())
+        Error::Auth(
+            WHO,
+            "not connected: run `almanac social connect linkedin`".into(),
+        )
     })?;
     if t.expires_at <= now {
         return Err(Error::Auth(
@@ -101,9 +108,11 @@ pub fn auth_url(oauth_base: &str, client_id: &str, redirect: &str, state: &str) 
 }
 
 fn param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query
-        .split('&')
-        .find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+    query.split('&').find_map(|kv| {
+        kv.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    })
 }
 
 fn dec(s: &str) -> String {
@@ -139,8 +148,12 @@ pub fn parse_callback(request: &str) -> Result<Option<(String, String)>, String>
         return Ok(None);
     }
     if let Some(e) = param(query, "error") {
-        let why = param(query, "error_description").map(dec).unwrap_or_default();
-        return Err(format!("LinkedIn said {}: {why}", dec(e)).trim_end_matches(": ").to_string());
+        let why = param(query, "error_description")
+            .map(dec)
+            .unwrap_or_default();
+        return Err(format!("LinkedIn said {}: {why}", dec(e))
+            .trim_end_matches(": ")
+            .to_string());
     }
     match (param(query, "code"), param(query, "state")) {
         (Some(c), Some(s)) => Ok(Some((dec(c), dec(s)))),
@@ -193,7 +206,11 @@ pub fn login(
                     Ok(None) => "",
                     _ => "Almanac could not connect to LinkedIn: see the terminal or Almanac settings.",
                 };
-                let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                let status = if body.is_empty() {
+                    "404 Not Found"
+                } else {
+                    "200 OK"
+                };
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -320,7 +337,14 @@ fn gist(text: &str) -> String {
         .as_str()
         .or(v["error_description"].as_str())
         .map(str::to_string)
-        .unwrap_or_else(|| text.lines().next().unwrap_or("").chars().take(300).collect())
+        .unwrap_or_else(|| {
+            text.lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(300)
+                .collect()
+        })
 }
 
 fn status_error(status: u16, text: &str) -> Error {
@@ -359,7 +383,10 @@ impl LinkedIn {
             .header("X-Restli-Protocol-Version", "2.0.0")
     }
 
-    fn send(&self, req: reqwest::blocking::RequestBuilder) -> Result<(u16, reqwest::header::HeaderMap, String), Error> {
+    fn send(
+        &self,
+        req: reqwest::blocking::RequestBuilder,
+    ) -> Result<(u16, reqwest::header::HeaderMap, String), Error> {
         let resp = req
             .send()
             .map_err(|e| Error::Network(WHO, e.without_url().to_string()))?;
@@ -401,8 +428,11 @@ impl LinkedIn {
     /// Uploads one image (initializeUpload, then a PUT of the bytes) and returns its URN.
     pub fn upload_image(&self, owner: &str, bytes: Vec<u8>) -> Result<String, Error> {
         let v = self.json(
-            self.rest(reqwest::Method::POST, "/rest/images?action=initializeUpload")
-                .json(&json!({"initializeUploadRequest": {"owner": owner}})),
+            self.rest(
+                reqwest::Method::POST,
+                "/rest/images?action=initializeUpload",
+            )
+            .json(&json!({"initializeUploadRequest": {"owner": owner}})),
         )?;
         let url = v["value"]["uploadUrl"]
             .as_str()
@@ -426,9 +456,14 @@ impl LinkedIn {
 
     pub fn init_video(&self, owner: &str, size: u64) -> Result<VideoUpload, Error> {
         let v = self.json(
-            self.rest(reqwest::Method::POST, "/rest/videos?action=initializeUpload")
-                .json(&json!({"initializeUploadRequest": {"owner": owner, "fileSizeBytes": size,
-                              "uploadCaptions": false, "uploadThumbnail": false}})),
+            self.rest(
+                reqwest::Method::POST,
+                "/rest/videos?action=initializeUpload",
+            )
+            .json(
+                &json!({"initializeUploadRequest": {"owner": owner, "fileSizeBytes": size,
+                              "uploadCaptions": false, "uploadThumbnail": false}}),
+            ),
         )?;
         let val = &v["value"];
         let parts = val["uploadInstructions"]
@@ -442,7 +477,9 @@ impl LinkedIn {
             })
             .collect::<Vec<_>>();
         if parts.is_empty() || parts.iter().any(|p| p.url.is_empty() || p.last < p.first) {
-            return Err(Error::Other("LinkedIn: bad upload instructions for the video".into()));
+            return Err(Error::Other(
+                "LinkedIn: bad upload instructions for the video".into(),
+            ));
         }
         Ok(VideoUpload {
             urn: val["video"]
@@ -469,14 +506,18 @@ impl LinkedIn {
             .get("etag")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
-            .ok_or_else(|| Error::Other("LinkedIn: an uploaded part came back without an ETag".into()))
+            .ok_or_else(|| {
+                Error::Other("LinkedIn: an uploaded part came back without an ETag".into())
+            })
     }
 
     pub fn finalize_video(&self, v: &VideoUpload, etags: &[String]) -> Result<(), Error> {
         self.json(
             self.rest(reqwest::Method::POST, "/rest/videos?action=finalizeUpload")
-                .json(&json!({"finalizeUploadRequest": {"video": v.urn, "uploadToken": v.upload_token,
-                              "uploadedPartIds": etags}})),
+                .json(
+                    &json!({"finalizeUploadRequest": {"video": v.urn, "uploadToken": v.upload_token,
+                              "uploadedPartIds": etags}}),
+                ),
         )
         .map(|_| ())
     }
@@ -595,8 +636,16 @@ mod tests {
             "GET /callback?error=invalid_scope_error&error_description=The+requested+permission+scope+is+not+valid&state=s HTTP/1.1",
         )
         .unwrap_err();
-        assert_eq!(e, "LinkedIn said invalid_scope_error: The requested permission scope is not valid");
-        let url = auth_url("https://www.linkedin.com/oauth/v2", "cid", &redirect_uri(47823), "st");
+        assert_eq!(
+            e,
+            "LinkedIn said invalid_scope_error: The requested permission scope is not valid"
+        );
+        let url = auth_url(
+            "https://www.linkedin.com/oauth/v2",
+            "cid",
+            &redirect_uri(47823),
+            "st",
+        );
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A47823%2Fcallback"));
         assert!(url.contains("scope=openid%20profile%20w_member_social"));
     }
@@ -614,17 +663,35 @@ mod tests {
             _ => (404, "{}".into()),
         });
         let s = secrets_dir("login");
-        let app = App { client_id: "cid".into(), client_secret: "sec".into() };
+        let app = App {
+            client_id: "cid".into(),
+            client_secret: "sec".into(),
+        };
         // A free port for the loopback; the "browser" follows the redirect with our state.
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let open = move |url: &str| {
-            let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+            let state = url
+                .split("state=")
+                .nth(1)
+                .unwrap()
+                .split('&')
+                .next()
+                .unwrap()
+                .to_string();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
                 let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
                 write!(s, "GET /favicon.ico HTTP/1.1\r\n\r\n").unwrap();
                 let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-                write!(s, "GET /callback?code=the-code&state={state} HTTP/1.1\r\n\r\n").unwrap();
+                write!(
+                    s,
+                    "GET /callback?code=the-code&state={state} HTTP/1.1\r\n\r\n"
+                )
+                .unwrap();
                 let mut out = String::new();
                 let _ = s.read_to_string(&mut out);
                 assert!(out.contains("connected to LinkedIn"));
@@ -640,7 +707,13 @@ mod tests {
             1_000,
         )
         .unwrap();
-        assert_eq!(t, Token { access_token: "tok-1".into(), expires_at: 1_000 + 5_183_999 });
+        assert_eq!(
+            t,
+            Token {
+                access_token: "tok-1".into(),
+                expires_at: 1_000 + 5_183_999
+            }
+        );
         assert_eq!(scope, "openid,profile,w_member_social");
         assert_eq!(load_token(&s), Some(t.clone()));
         assert!(usable_token(&s, 2_000).is_ok());
@@ -652,31 +725,59 @@ mod tests {
     #[test]
     fn a_refused_sign_in_is_an_auth_error() {
         let s = secrets_dir("refused");
-        let app = App { client_id: "cid".into(), client_secret: "sec".into() };
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let app = App {
+            client_id: "cid".into(),
+            client_secret: "sec".into(),
+        };
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let open = move |_: &str| {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(100));
                 let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-                write!(s, "GET /callback?error=user_cancelled_login&state=x HTTP/1.1\r\n\r\n").unwrap();
+                write!(
+                    s,
+                    "GET /callback?error=user_cancelled_login&state=x HTTP/1.1\r\n\r\n"
+                )
+                .unwrap();
             });
         };
-        let e = login("http://127.0.0.1:9", &app, port, &s, &open, Duration::from_secs(5), 0).unwrap_err();
+        let e = login(
+            "http://127.0.0.1:9",
+            &app,
+            port,
+            &s,
+            &open,
+            Duration::from_secs(5),
+            0,
+        )
+        .unwrap_err();
         assert!(e.is_auth(), "{e}");
         assert!(load_token(&s).is_none());
     }
 
     fn li_fake() -> Server {
         Server::start_full(|m, p, body| {
-            let ok = |b: &str| Reply { status: 200, body: b.into(), headers: vec![] };
+            let ok = |b: &str| Reply {
+                status: 200,
+                body: b.into(),
+                headers: vec![],
+            };
             match (m, p.split('?').next().unwrap_or(""), p) {
                 ("GET", "/v2/userinfo", _) => ok(r#"{"sub":"By4Up","name":"Test Person"}"#),
-                ("POST", "/rest/images", _) => ok(r#"{"value":{"uploadUrl":"UPLOAD/img/1","image":"urn:li:image:I1"}}"#),
+                ("POST", "/rest/images", _) => {
+                    ok(r#"{"value":{"uploadUrl":"UPLOAD/img/1","image":"urn:li:image:I1"}}"#)
+                }
                 ("PUT", "/UPLOAD/img/1", _) => ok(""),
                 ("POST", "/rest/videos", q) if q.contains("initializeUpload") => {
                     assert!(body.contains("\"fileSizeBytes\":10"));
-                    ok(r#"{"value":{"video":"urn:li:video:V1","uploadToken":"","uploadInstructions":[
-                        {"firstByte":0,"lastByte":5,"uploadUrl":"UPLOAD/v/0"},{"firstByte":6,"lastByte":9,"uploadUrl":"UPLOAD/v/1"}]}}"#)
+                    ok(
+                        r#"{"value":{"video":"urn:li:video:V1","uploadToken":"","uploadInstructions":[
+                        {"firstByte":0,"lastByte":5,"uploadUrl":"UPLOAD/v/0"},{"firstByte":6,"lastByte":9,"uploadUrl":"UPLOAD/v/1"}]}}"#,
+                    )
                 }
                 ("PUT", path, _) if path.starts_with("/UPLOAD/v/") => Reply {
                     status: 200,
@@ -684,17 +785,30 @@ mod tests {
                     headers: vec![("ETag".into(), format!("etag-{}", &path[10..]))],
                 },
                 ("POST", "/rest/videos", q) if q.contains("finalizeUpload") => {
-                    assert!(body.contains(r#""uploadedPartIds":["etag-0","etag-1"]"#), "{body}");
+                    assert!(
+                        body.contains(r#""uploadedPartIds":["etag-0","etag-1"]"#),
+                        "{body}"
+                    );
                     ok("")
                 }
-                ("GET", path, _) if path.starts_with("/rest/videos/") => ok(r#"{"status":"AVAILABLE"}"#),
+                ("GET", path, _) if path.starts_with("/rest/videos/") => {
+                    ok(r#"{"status":"AVAILABLE"}"#)
+                }
                 ("POST", "/rest/posts", _) => Reply {
                     status: 201,
                     body: String::new(),
                     headers: vec![("x-restli-id".into(), "urn:li:share:77".into())],
                 },
-                ("DELETE", _, _) => Reply { status: 204, body: String::new(), headers: vec![] },
-                _ => Reply { status: 404, body: r#"{"message":"no route"}"#.into(), headers: vec![] },
+                ("DELETE", _, _) => Reply {
+                    status: 204,
+                    body: String::new(),
+                    headers: vec![],
+                },
+                _ => Reply {
+                    status: 404,
+                    body: r#"{"message":"no route"}"#.into(),
+                    headers: vec![],
+                },
             }
         })
     }
@@ -704,18 +818,29 @@ mod tests {
         let fake = li_fake();
         // Upload URLs are absolute in real life; the fake hands back paths under its own base.
         let li = LinkedIn::new(&fake.base, "202611", "tok");
-        assert_eq!(li.me().unwrap(), ("urn:li:person:By4Up".into(), "Test Person".into()));
+        assert_eq!(
+            li.me().unwrap(),
+            ("urn:li:person:By4Up".into(), "Test Person".into())
+        );
         let v = li.init_video("urn:li:person:By4Up", 10).unwrap();
         assert_eq!(v.parts.len(), 2);
         let etags: Vec<String> = v
             .parts
             .iter()
-            .map(|p| li.put_part(&p.url, vec![0u8; (p.last - p.first + 1) as usize]).unwrap())
+            .map(|p| {
+                li.put_part(&p.url, vec![0u8; (p.last - p.first + 1) as usize])
+                    .unwrap()
+            })
             .collect();
         li.finalize_video(&v, &etags).unwrap();
         assert_eq!(li.video_status(&v.urn).unwrap(), "AVAILABLE");
         let urn = li
-            .create_post("urn:li:person:By4Up", r"Hi \(there\)", "CONNECTIONS", &Content::Video(v.urn.clone()))
+            .create_post(
+                "urn:li:person:By4Up",
+                r"Hi \(there\)",
+                "CONNECTIONS",
+                &Content::Video(v.urn.clone()),
+            )
             .unwrap();
         assert_eq!(urn, "urn:li:share:77");
         li.delete_post(&urn).unwrap();
@@ -725,19 +850,37 @@ mod tests {
         assert_eq!(body["commentary"], r"Hi \(there\)");
         assert_eq!(body["visibility"], "CONNECTIONS");
         assert_eq!(body["content"]["media"]["id"], "urn:li:video:V1");
-        assert!(post.headers.contains(&("linkedin-version".into(), "202611".into())));
-        assert!(post.headers.contains(&("x-restli-protocol-version".into(), "2.0.0".into())));
+        assert!(post
+            .headers
+            .contains(&("linkedin-version".into(), "202611".into())));
+        assert!(post
+            .headers
+            .contains(&("x-restli-protocol-version".into(), "2.0.0".into())));
         assert_eq!(post.auth, "Bearer tok");
         let part = seen.iter().find(|s| s.line == "PUT /UPLOAD/v/0").unwrap();
-        assert_eq!((part.len, part.auth.as_str()), (6, ""), "parts go without the token");
-        assert!(seen.iter().any(|s| s.line == "DELETE /rest/posts/urn%3Ali%3Ashare%3A77"));
+        assert_eq!(
+            (part.len, part.auth.as_str()),
+            (6, ""),
+            "parts go without the token"
+        );
+        assert!(seen
+            .iter()
+            .any(|s| s.line == "DELETE /rest/posts/urn%3Ali%3Ashare%3A77"));
     }
 
     #[test]
     fn post_errors_say_whether_it_may_have_posted() {
         let fake = Server::start_full(|_, p, _| match p {
-            "/rest/posts" => Reply { status: 422, body: r#"{"message":"duplicate"}"#.into(), headers: vec![] },
-            _ => Reply { status: 503, body: "{}".into(), headers: vec![] },
+            "/rest/posts" => Reply {
+                status: 422,
+                body: r#"{"message":"duplicate"}"#.into(),
+                headers: vec![],
+            },
+            _ => Reply {
+                status: 503,
+                body: "{}".into(),
+                headers: vec![],
+            },
         });
         let li = LinkedIn::new(&fake.base, "202611", "tok");
         match li.create_post("urn:li:person:x", "t", "PUBLIC", &Content::None) {
@@ -755,12 +898,22 @@ mod tests {
             li.create_post("urn:li:person:x", "t", "PUBLIC", &Content::None),
             Err(SendError::Refused(Error::Network(..)))
         ));
-        let multi = Content::Images(vec![("urn:li:image:a".into(), Some("A".into())), ("urn:li:image:b".into(), None)]);
+        let multi = Content::Images(vec![
+            ("urn:li:image:a".into(), Some("A".into())),
+            ("urn:li:image:b".into(), None),
+        ]);
         let fake2 = li_fake();
         let li = LinkedIn::new(&fake2.base, "202611", "tok");
-        li.create_post("urn:li:person:x", "t", "PUBLIC", &multi).unwrap();
+        li.create_post("urn:li:person:x", "t", "PUBLIC", &multi)
+            .unwrap();
         let body: Value = serde_json::from_str(&fake2.requests().last().unwrap().body).unwrap();
-        assert_eq!(body["content"]["multiImage"]["images"][0], json!({"id": "urn:li:image:a", "altText": "A"}));
-        assert_eq!(body["content"]["multiImage"]["images"][1], json!({"id": "urn:li:image:b"}));
+        assert_eq!(
+            body["content"]["multiImage"]["images"][0],
+            json!({"id": "urn:li:image:a", "altText": "A"})
+        );
+        assert_eq!(
+            body["content"]["multiImage"]["images"][1],
+            json!({"id": "urn:li:image:b"})
+        );
     }
 }

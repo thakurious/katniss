@@ -67,7 +67,11 @@ pub fn inbox(
 
 fn first_line(p: &social::Full, platform: &str) -> String {
     let t = p.text(platform).map(|t| t.text.as_str()).unwrap_or("");
-    let line = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let line = t
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     let short: String = line.chars().take(80).collect();
     if line.chars().count() > 80 {
         format!("{short}…")
@@ -94,7 +98,10 @@ fn fail(conn: &Connection, p: &social::Full, platform: &str, why: &str, now: i64
         "social_failed",
         &format!("post:{}:{platform}:failed", p.post.id),
         &format!("Your {} post wasn't sent", social::platform_name(platform)),
-        &format!("**{}**\n\n{why}\n\nNothing was posted. Retry sends it again as it was previewed.", first_line(p, platform)),
+        &format!(
+            "**{}**\n\n{why}\n\nNothing was posted. Retry sends it again as it was previewed.",
+            first_line(p, platform)
+        ),
         &["retry", "dismiss"],
         now,
     );
@@ -153,9 +160,23 @@ fn reconnect(conn: &Connection, p: &social::Full, platform: &str, e: &Error, now
 }
 
 /// A passing problem: retried by the job, or failed on its last attempt.
-fn passing(conn: &Connection, ctx: &Ctx<'_>, p: &social::Full, platform: &str, back_to: &str, why: String, now: i64) -> Step {
+fn passing(
+    conn: &Connection,
+    ctx: &Ctx<'_>,
+    p: &social::Full,
+    platform: &str,
+    back_to: &str,
+    why: String,
+    now: i64,
+) -> Step {
     if ctx.last_attempt {
-        return fail(conn, p, platform, &format!("{why} (gave up after several tries)"), now);
+        return fail(
+            conn,
+            p,
+            platform,
+            &format!("{why} (gave up after several tries)"),
+            now,
+        );
     }
     let _ = social::move_target(
         conn,
@@ -181,7 +202,13 @@ fn is_passing(e: &Error) -> bool {
 }
 
 /// The author URN of a profile's LinkedIn account, read once from LinkedIn and kept.
-pub fn li_author(conn: &Connection, li: &LinkedIn, profile: &str, expires_at: i64, now: i64) -> Result<String, Error> {
+pub fn li_author(
+    conn: &Connection,
+    li: &LinkedIn,
+    profile: &str,
+    expires_at: i64,
+    now: i64,
+) -> Result<String, Error> {
     if let Ok(Some(a)) = social::account(conn, LINKEDIN, profile) {
         if let Some(id) = a.account_id.filter(|i| !i.is_empty()) {
             return Ok(id);
@@ -230,7 +257,13 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
         _ => return Step::Done, // posted, failed, unknown, deleted, or never confirmed (draft)
     }
     if platform != LINKEDIN {
-        return fail(conn, &p, platform, "this platform can't be posted to yet", now);
+        return fail(
+            conn,
+            &p,
+            platform,
+            "this platform can't be posted to yet",
+            now,
+        );
     }
     let token = match linkedin::usable_token(ctx.secrets, now) {
         Ok(t) => t,
@@ -240,7 +273,9 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
     let author = match li_author(conn, &li, &p.post.profile, token.expires_at, now) {
         Ok(a) => a,
         Err(e) if e.is_auth() => return reconnect(conn, &p, platform, &e, now),
-        Err(e) if is_passing(&e) => return passing(conn, ctx, &p, platform, &target.state, e.to_string(), now),
+        Err(e) if is_passing(&e) => {
+            return passing(conn, ctx, &p, platform, &target.state, e.to_string(), now)
+        }
         Err(e) => return fail(conn, &p, platform, &e.to_string(), now),
     };
     // What was previewed is what is sent: a file changed since the preview stops the send.
@@ -255,17 +290,39 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
                     conn,
                     &p,
                     platform,
-                    &format!("{} changed since the preview: make the post again to send the new file", social::file_name(&m.path)),
+                    &format!(
+                        "{} changed since the preview: make the post again to send the new file",
+                        social::file_name(&m.path)
+                    ),
                     now,
                 )
             }
-            Err(e) => return fail(conn, &p, platform, &format!("can't read the file: {e}"), now),
+            Err(e) => {
+                return fail(
+                    conn,
+                    &p,
+                    platform,
+                    &format!("can't read the file: {e}"),
+                    now,
+                )
+            }
         }
     }
     // Uploads, each once.
     let mut remote = target.remote_media.clone();
     if remote.len() < p.media.len() && target.state != "uploading" {
-        let _ = social::move_target(conn, post_id, platform, &Move { state: "uploading", error: None, remote_id: None, url: None }, now);
+        let _ = social::move_target(
+            conn,
+            post_id,
+            platform,
+            &Move {
+                state: "uploading",
+                error: None,
+                remote_id: None,
+                url: None,
+            },
+            now,
+        );
     }
     for m in &p.media {
         let key = m.ord.to_string();
@@ -295,8 +352,18 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
                 remote.insert(key, urn);
             }
             Err(e) if e.is_auth() => return reconnect(conn, &p, platform, &e, now),
-            Err(e) if is_passing(&e) => return passing(conn, ctx, &p, platform, "uploading", e.to_string(), now),
-            Err(e) => return fail(conn, &p, platform, &format!("uploading {}: {e}", social::file_name(&m.path)), now),
+            Err(e) if is_passing(&e) => {
+                return passing(conn, ctx, &p, platform, "uploading", e.to_string(), now)
+            }
+            Err(e) => {
+                return fail(
+                    conn,
+                    &p,
+                    platform,
+                    &format!("uploading {}: {e}", social::file_name(&m.path)),
+                    now,
+                )
+            }
         }
     }
     // A video is posted only once LinkedIn has processed it.
@@ -305,17 +372,45 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
         match li.video_status(&urn).as_deref() {
             Ok("AVAILABLE") => {}
             Ok("PROCESSING_FAILED") => {
-                return fail(conn, &p, platform, "LinkedIn couldn't process the video (Make compatible re-encodes it)", now)
+                return fail(
+                    conn,
+                    &p,
+                    platform,
+                    "LinkedIn couldn't process the video (Make compatible re-encodes it)",
+                    now,
+                )
             }
             Ok(_) => {
-                let _ = social::move_target(conn, post_id, platform, &Move { state: "uploading", error: None, remote_id: None, url: None }, now);
+                let _ = social::move_target(
+                    conn,
+                    post_id,
+                    platform,
+                    &Move {
+                        state: "uploading",
+                        error: None,
+                        remote_id: None,
+                        url: None,
+                    },
+                    now,
+                );
                 return Step::Again(10);
             }
             Err(e) if e.is_auth() => return reconnect(conn, &p, platform, e, now),
             Err(e) => return passing(conn, ctx, &p, platform, "uploading", e.to_string(), now),
         }
     }
-    let _ = social::move_target(conn, post_id, platform, &Move { state: "media_ready", error: None, remote_id: None, url: None }, now);
+    let _ = social::move_target(
+        conn,
+        post_id,
+        platform,
+        &Move {
+            state: "media_ready",
+            error: None,
+            remote_id: None,
+            url: None,
+        },
+        now,
+    );
     let content = if let Some(v) = p.media.iter().find(|m| m.kind == "video") {
         Content::Video(remote.get(&v.ord.to_string()).cloned().unwrap_or_default())
     } else if p.media.is_empty() {
@@ -324,23 +419,51 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
         Content::Images(
             p.media
                 .iter()
-                .map(|m| (remote.get(&m.ord.to_string()).cloned().unwrap_or_default(), m.alt.clone()))
+                .map(|m| {
+                    (
+                        remote.get(&m.ord.to_string()).cloned().unwrap_or_default(),
+                        m.alt.clone(),
+                    )
+                })
                 .collect(),
         )
     };
     let text = p.text(platform).map(|t| t.text.clone()).unwrap_or_default();
     // Written before the request: if Almanac dies now, the next run knows it may have posted.
-    if social::move_target(conn, post_id, platform, &Move { state: "sending", error: None, remote_id: None, url: None }, now).is_err() {
+    if social::move_target(
+        conn,
+        post_id,
+        platform,
+        &Move {
+            state: "sending",
+            error: None,
+            remote_id: None,
+            url: None,
+        },
+        now,
+    )
+    .is_err()
+    {
         return Step::Retry("couldn't record the send".into());
     }
-    match li.create_post(&author, &social::li_escape(&text), &target.visibility, &content) {
+    match li.create_post(
+        &author,
+        &social::li_escape(&text),
+        &target.visibility,
+        &content,
+    ) {
         Ok(urn) => {
             let url = social::li_post_url(&urn);
             let _ = social::move_target(
                 conn,
                 post_id,
                 platform,
-                &Move { state: "posted", error: None, remote_id: Some(&urn), url: Some(&url) },
+                &Move {
+                    state: "posted",
+                    error: None,
+                    remote_id: Some(&urn),
+                    url: Some(&url),
+                },
                 now,
             );
             Step::Done
@@ -361,26 +484,46 @@ pub fn run(conn: &Connection, ctx: &Ctx<'_>, post_id: i64, platform: &str, now: 
 }
 
 /// The person answered the "Did it post?" question: `posted` (optionally with the post's URL) or `send_again`.
-pub fn resolve_unknown(conn: &Connection, post_id: i64, platform: &str, answer: &str, url: Option<&str>, now: i64) -> Result<Option<i64>, String> {
+pub fn resolve_unknown(
+    conn: &Connection,
+    post_id: i64,
+    platform: &str,
+    answer: &str,
+    url: Option<&str>,
+    now: i64,
+) -> Result<Option<i64>, String> {
     let p = social::get(conn, post_id).map_err(|e| e.to_string())?;
     let t = p.target(platform).ok_or("this post doesn't go there")?;
     if t.state != "unknown" {
-        return Err(format!("{} is {} now", social::platform_name(platform), t.state));
+        return Err(format!(
+            "{} is {} now",
+            social::platform_name(platform),
+            t.state
+        ));
     }
     match answer {
         "posted" => {
-            let urn = url.and_then(|u| u.split("/feed/update/").nth(1)).map(|u| u.trim_end_matches('/'));
+            let urn = url
+                .and_then(|u| u.split("/feed/update/").nth(1))
+                .map(|u| u.trim_end_matches('/'));
             social::move_target(
                 conn,
                 post_id,
                 platform,
-                &Move { state: "posted", error: None, remote_id: urn, url },
+                &Move {
+                    state: "posted",
+                    error: None,
+                    remote_id: urn,
+                    url,
+                },
                 now,
             )
             .map_err(|e| e.to_string())?;
             Ok(None)
         }
-        "send_again" => social::requeue(conn, post_id, platform, now).map(Some).map_err(|e| e.to_string()),
+        "send_again" => social::requeue(conn, post_id, platform, now)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         other => Err(format!("{other:?} isn't an answer here")),
     }
 }
@@ -402,16 +545,33 @@ mod tests {
     }
 
     fn env(name: &str) -> Env {
-        let dir = std::env::temp_dir().join(format!("almanac-publish-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("almanac-publish-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let secrets = Files(dir.join("secrets"));
-        linkedin::store_token(&secrets, &Token { access_token: "tok".into(), expires_at: 10_000 }).unwrap();
-        Env { conn: almanac_core::db::open_in_memory().unwrap(), secrets, dir }
+        linkedin::store_token(
+            &secrets,
+            &Token {
+                access_token: "tok".into(),
+                expires_at: 10_000,
+            },
+        )
+        .unwrap();
+        Env {
+            conn: almanac_core::db::open_in_memory().unwrap(),
+            secrets,
+            dir,
+        }
     }
 
     fn ctx<'a>(e: &'a Env, base: &'a str) -> Ctx<'a> {
-        Ctx { secrets: &e.secrets, api_base: base, version: "202611", last_attempt: false }
+        Ctx {
+            secrets: &e.secrets,
+            api_base: base,
+            version: "202611",
+            last_attempt: false,
+        }
     }
 
     fn file(e: &Env, name: &str, bytes: &[u8]) -> MediaInfo {
@@ -451,7 +611,10 @@ mod tests {
                 source_ref: None,
                 persona_version: None,
                 texts: vec![(LINKEDIN.into(), None, text.into())],
-                media: media.into_iter().map(|m| (m, Some("alt".to_string()))).collect(),
+                media: media
+                    .into_iter()
+                    .map(|m| (m, Some("alt".to_string())))
+                    .collect(),
                 targets: vec![(LINKEDIN.into(), "CONNECTIONS".into())],
             },
             1,
@@ -462,15 +625,24 @@ mod tests {
     }
 
     /// A LinkedIn fake whose post endpoint answers with `post` and counts its calls.
-    fn fake(post: impl Fn(usize) -> Reply + Send + Sync + 'static, video_status: Arc<Mutex<&'static str>>) -> (Server, Arc<AtomicUsize>) {
+    fn fake(
+        post: impl Fn(usize) -> Reply + Send + Sync + 'static,
+        video_status: Arc<Mutex<&'static str>>,
+    ) -> (Server, Arc<AtomicUsize>) {
         let posts = Arc::new(AtomicUsize::new(0));
         let n = posts.clone();
         let s = Server::start_full(move |m, path, _| {
-            let ok = |b: &str| Reply { status: 200, body: b.into(), headers: vec![] };
+            let ok = |b: &str| Reply {
+                status: 200,
+                body: b.into(),
+                headers: vec![],
+            };
             let route = path.split('?').next().unwrap_or("");
             match (m, route) {
                 ("GET", "/v2/userinfo") => ok(r#"{"sub":"P1","name":"Test Person"}"#),
-                ("POST", "/rest/images") => ok(r#"{"value":{"uploadUrl":"up/img","image":"urn:li:image:I1"}}"#),
+                ("POST", "/rest/images") => {
+                    ok(r#"{"value":{"uploadUrl":"up/img","image":"urn:li:image:I1"}}"#)
+                }
                 ("PUT", "/up/img") => ok(""),
                 ("POST", "/rest/videos") if path.contains("initializeUpload") => ok(
                     r#"{"value":{"video":"urn:li:video:V1","uploadToken":"","uploadInstructions":[
@@ -482,18 +654,27 @@ mod tests {
                     headers: vec![("ETag".into(), format!("e{}", &p[5..]))],
                 },
                 ("POST", "/rest/videos") => ok(""),
-                ("GET", p) if p.starts_with("/rest/videos/") => {
-                    ok(&format!(r#"{{"status":"{}"}}"#, video_status.lock().unwrap()))
-                }
+                ("GET", p) if p.starts_with("/rest/videos/") => ok(&format!(
+                    r#"{{"status":"{}"}}"#,
+                    video_status.lock().unwrap()
+                )),
                 ("POST", "/rest/posts") => post(n.fetch_add(1, Ordering::SeqCst)),
-                _ => Reply { status: 404, body: "{}".into(), headers: vec![] },
+                _ => Reply {
+                    status: 404,
+                    body: "{}".into(),
+                    headers: vec![],
+                },
             }
         });
         (s, posts)
     }
 
     fn created(urn: &str) -> Reply {
-        Reply { status: 201, body: String::new(), headers: vec![("x-restli-id".into(), urn.into())] }
+        Reply {
+            status: 201,
+            body: String::new(),
+            headers: vec![("x-restli-id".into(), urn.into())],
+        }
     }
 
     fn state(e: &Env, id: i64) -> (String, String) {
@@ -502,31 +683,54 @@ mod tests {
     }
 
     fn inbox_kinds(e: &Env) -> Vec<String> {
-        let mut s = e.conn.prepare("SELECT kind FROM inbox WHERE state='open' ORDER BY id").unwrap();
-        s.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        let mut s = e
+            .conn
+            .prepare("SELECT kind FROM inbox WHERE state='open' ORDER BY id")
+            .unwrap();
+        s.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     #[test]
     fn a_text_post_is_sent_once_with_the_escaped_text() {
         let e = env("text");
-        let (s, posts) = fake(|_| created("urn:li:share:1"), Arc::new(Mutex::new("AVAILABLE")));
+        let (s, posts) = fake(
+            |_| created("urn:li:share:1"),
+            Arc::new(Mutex::new("AVAILABLE")),
+        );
         let id = confirmed(&e, "Shipped (finally) #rust", vec![]);
         assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 3), Step::Done);
         assert_eq!(state(&e, id), ("posted".into(), "posted".into()));
         let p = social::get(&e.conn, id).unwrap();
-        assert_eq!(p.targets[0].url.as_deref(), Some("https://www.linkedin.com/feed/update/urn:li:share:1/"));
+        assert_eq!(
+            p.targets[0].url.as_deref(),
+            Some("https://www.linkedin.com/feed/update/urn:li:share:1/")
+        );
         // Run twice: one post.
         assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 4), Step::Done);
         assert_eq!(posts.load(Ordering::SeqCst), 1);
         let body: serde_json::Value = serde_json::from_str(
-            &s.requests().iter().find(|r| r.line == "POST /rest/posts").unwrap().body,
+            &s.requests()
+                .iter()
+                .find(|r| r.line == "POST /rest/posts")
+                .unwrap()
+                .body,
         )
         .unwrap();
         assert_eq!(body["commentary"], r"Shipped \(finally\) \#rust");
         assert_eq!(body["author"], "urn:li:person:P1");
         assert_eq!(body["visibility"], "CONNECTIONS");
         // The account was read once and kept.
-        assert_eq!(social::account(&e.conn, LINKEDIN, "dev").unwrap().unwrap().name.as_deref(), Some("Test Person"));
+        assert_eq!(
+            social::account(&e.conn, LINKEDIN, "dev")
+                .unwrap()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Test Person")
+        );
         assert_eq!(s.count("GET /v2/userinfo"), 1);
     }
 
@@ -537,7 +741,10 @@ mod tests {
         let (s, posts) = fake(|_| created("urn:li:share:2"), status.clone());
         let v = file(&e, "demo.mp4", b"0123456789");
         let id = confirmed(&e, "Demo", vec![v]);
-        assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 3), Step::Again(10));
+        assert_eq!(
+            run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 3),
+            Step::Again(10)
+        );
         assert_eq!(state(&e, id).1, "uploading");
         let puts: Vec<(String, usize)> = s
             .requests()
@@ -545,23 +752,56 @@ mod tests {
             .filter(|r| r.line.starts_with("PUT"))
             .map(|r| (r.line.clone(), r.len))
             .collect();
-        assert_eq!(puts, [("PUT /up/v0".to_string(), 4), ("PUT /up/v1".to_string(), 6)]);
-        let fin = s.requests().into_iter().find(|r| r.line.contains("finalizeUpload")).unwrap();
-        assert!(fin.body.contains(r#""uploadedPartIds":["e0","e1"]"#), "{}", fin.body);
+        assert_eq!(
+            puts,
+            [("PUT /up/v0".to_string(), 4), ("PUT /up/v1".to_string(), 6)]
+        );
+        let fin = s
+            .requests()
+            .into_iter()
+            .find(|r| r.line.contains("finalizeUpload"))
+            .unwrap();
+        assert!(
+            fin.body.contains(r#""uploadedPartIds":["e0","e1"]"#),
+            "{}",
+            fin.body
+        );
         *status.lock().unwrap() = "AVAILABLE";
         assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 4), Step::Done);
         assert_eq!(state(&e, id).0, "posted");
-        assert_eq!(s.count("POST /rest/videos?action=initializeUpload"), 1, "uploaded once");
+        assert_eq!(
+            s.count("POST /rest/videos?action=initializeUpload"),
+            1,
+            "uploaded once"
+        );
         assert_eq!(posts.load(Ordering::SeqCst), 1);
-        let body = s.requests().into_iter().find(|r| r.line == "POST /rest/posts").unwrap().body;
-        assert!(body.contains(r#""media":{"id":"urn:li:video:V1"}"#), "{body}");
+        let body = s
+            .requests()
+            .into_iter()
+            .find(|r| r.line == "POST /rest/posts")
+            .unwrap()
+            .body;
+        assert!(
+            body.contains(r#""media":{"id":"urn:li:video:V1"}"#),
+            "{body}"
+        );
     }
 
     #[test]
     fn images_are_uploaded_once_even_when_the_post_is_retried() {
         let e = env("images");
         let (s, posts) = fake(
-            |n| if n == 0 { Reply { status: 503, body: "{}".into(), headers: vec![] } } else { created("urn:li:share:3") },
+            |n| {
+                if n == 0 {
+                    Reply {
+                        status: 503,
+                        body: "{}".into(),
+                        headers: vec![],
+                    }
+                } else {
+                    created("urn:li:share:3")
+                }
+            },
             Arc::new(Mutex::new("AVAILABLE")),
         );
         let a = file(&e, "a.png", &png());
@@ -571,33 +811,76 @@ mod tests {
         assert_eq!(state(&e, id), ("unknown".into(), "unknown".into()));
         assert_eq!(inbox_kinds(&e), ["social_unknown"]);
         // The person says "Send again": the uploaded images are reused.
-        assert_eq!(resolve_unknown(&e.conn, id, LINKEDIN, "send_again", None, 5).unwrap(), Some(1));
+        assert_eq!(
+            resolve_unknown(&e.conn, id, LINKEDIN, "send_again", None, 5).unwrap(),
+            Some(1)
+        );
         assert_eq!(state(&e, id).1, "media_ready");
         assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 6), Step::Done);
         assert_eq!(state(&e, id).0, "posted");
-        assert_eq!(s.count("POST /rest/images"), 2, "two images, each uploaded once");
+        assert_eq!(
+            s.count("POST /rest/images"),
+            2,
+            "two images, each uploaded once"
+        );
         assert_eq!(posts.load(Ordering::SeqCst), 2);
         let body: serde_json::Value = serde_json::from_str(
-            &s.requests().into_iter().filter(|r| r.line == "POST /rest/posts").last().unwrap().body,
+            &s.requests()
+                .into_iter()
+                .rfind(|r| r.line == "POST /rest/posts")
+                .unwrap()
+                .body,
         )
         .unwrap();
-        assert_eq!(body["content"]["multiImage"]["images"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            body["content"]["multiImage"]["images"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(body["content"]["multiImage"]["images"][0]["altText"], "alt");
     }
 
     #[test]
     fn a_crash_after_sending_was_written_asks_instead_of_posting_again() {
         let e = env("crash");
-        let (s, posts) = fake(|_| created("urn:li:share:4"), Arc::new(Mutex::new("AVAILABLE")));
+        let (s, posts) = fake(
+            |_| created("urn:li:share:4"),
+            Arc::new(Mutex::new("AVAILABLE")),
+        );
         let id = confirmed(&e, "Hi", vec![]);
-        social::move_target(&e.conn, id, LINKEDIN, &Move { state: "sending", error: None, remote_id: None, url: None }, 3).unwrap();
+        social::move_target(
+            &e.conn,
+            id,
+            LINKEDIN,
+            &Move {
+                state: "sending",
+                error: None,
+                remote_id: None,
+                url: None,
+            },
+            3,
+        )
+        .unwrap();
         assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 4), Step::Done);
         assert_eq!(state(&e, id).1, "unknown");
         assert_eq!(posts.load(Ordering::SeqCst), 0);
         // "It posted", with the URL the person pasted.
-        resolve_unknown(&e.conn, id, LINKEDIN, "posted", Some("https://www.linkedin.com/feed/update/urn:li:share:99/"), 5).unwrap();
+        resolve_unknown(
+            &e.conn,
+            id,
+            LINKEDIN,
+            "posted",
+            Some("https://www.linkedin.com/feed/update/urn:li:share:99/"),
+            5,
+        )
+        .unwrap();
         let p = social::get(&e.conn, id).unwrap();
-        assert_eq!((p.post.state.as_str(), p.targets[0].remote_id.as_deref()), ("posted", Some("urn:li:share:99")));
+        assert_eq!(
+            (p.post.state.as_str(), p.targets[0].remote_id.as_deref()),
+            ("posted", Some("urn:li:share:99"))
+        );
         assert!(resolve_unknown(&e.conn, id, LINKEDIN, "posted", None, 6).is_err());
     }
 
@@ -606,8 +889,16 @@ mod tests {
         let e = env("errors");
         let (s, _) = fake(
             |n| match n {
-                0 => Reply { status: 429, body: r#"{"message":"slow down"}"#.into(), headers: vec![] },
-                _ => Reply { status: 422, body: r#"{"message":"Content is a duplicate of urn:li:share:5"}"#.into(), headers: vec![] },
+                0 => Reply {
+                    status: 429,
+                    body: r#"{"message":"slow down"}"#.into(),
+                    headers: vec![],
+                },
+                _ => Reply {
+                    status: 422,
+                    body: r#"{"message":"Content is a duplicate of urn:li:share:5"}"#.into(),
+                    headers: vec![],
+                },
             },
             Arc::new(Mutex::new("AVAILABLE")),
         );
@@ -624,9 +915,19 @@ mod tests {
         assert_eq!(inbox_kinds(&e), ["social_failed"]);
         // On the last attempt a passing problem fails instead of retrying.
         let e2 = env("last");
-        let (s2, _) = fake(|_| Reply { status: 429, body: "{}".into(), headers: vec![] }, Arc::new(Mutex::new("AVAILABLE")));
+        let (s2, _) = fake(
+            |_| Reply {
+                status: 429,
+                body: "{}".into(),
+                headers: vec![],
+            },
+            Arc::new(Mutex::new("AVAILABLE")),
+        );
         let id2 = confirmed(&e2, "x", vec![]);
-        let last = Ctx { last_attempt: true, ..ctx(&e2, &s2.base) };
+        let last = Ctx {
+            last_attempt: true,
+            ..ctx(&e2, &s2.base)
+        };
         assert_eq!(run(&e2.conn, &last, id2, LINKEDIN, 3), Step::Done);
         assert_eq!(state(&e2, id2).1, "failed");
     }
@@ -634,9 +935,15 @@ mod tests {
     #[test]
     fn an_expired_sign_in_or_a_changed_file_stops_before_anything_is_sent() {
         let e = env("expired");
-        let (s, posts) = fake(|_| created("urn:li:share:6"), Arc::new(Mutex::new("AVAILABLE")));
+        let (s, posts) = fake(
+            |_| created("urn:li:share:6"),
+            Arc::new(Mutex::new("AVAILABLE")),
+        );
         let id = confirmed(&e, "Hi", vec![]);
-        assert_eq!(run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 20_000), Step::Done);
+        assert_eq!(
+            run(&e.conn, &ctx(&e, &s.base), id, LINKEDIN, 20_000),
+            Step::Done
+        );
         let p = social::get(&e.conn, id).unwrap();
         assert_eq!(p.targets[0].state, "failed");
         assert!(p.targets[0].error.as_deref().unwrap().contains("Reconnect"));
@@ -646,22 +953,39 @@ mod tests {
         let mut changed = png();
         changed.push(0);
         std::fs::write(&a.path, changed).unwrap();
-        assert_eq!(run(&e2.conn, &ctx(&e2, &s.base), id2, LINKEDIN, 3), Step::Done);
+        assert_eq!(
+            run(&e2.conn, &ctx(&e2, &s.base), id2, LINKEDIN, 3),
+            Step::Done
+        );
         let p = social::get(&e2.conn, id2).unwrap();
-        assert!(p.targets[0].error.as_deref().unwrap().contains("changed since the preview"));
+        assert!(p.targets[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("changed since the preview"));
         assert_eq!(posts.load(Ordering::SeqCst), 0);
         assert_eq!(s.count("POST /rest/images"), 0);
         // A post nobody confirmed is never sent.
         let draft = social::create(
             &e2.conn,
             &NewPost {
-                profile: "dev", created_by: "agent:x", mode: "as_written", brief: None, source_ref: None, persona_version: None,
-                texts: vec![(LINKEDIN.into(), None, "no".into())], media: vec![], targets: vec![(LINKEDIN.into(), "PUBLIC".into())],
+                profile: "dev",
+                created_by: "agent:x",
+                mode: "as_written",
+                brief: None,
+                source_ref: None,
+                persona_version: None,
+                texts: vec![(LINKEDIN.into(), None, "no".into())],
+                media: vec![],
+                targets: vec![(LINKEDIN.into(), "PUBLIC".into())],
             },
             1,
         )
         .unwrap();
-        assert_eq!(run(&e2.conn, &ctx(&e2, &s.base), draft, LINKEDIN, 3), Step::Done);
+        assert_eq!(
+            run(&e2.conn, &ctx(&e2, &s.base), draft, LINKEDIN, 3),
+            Step::Done
+        );
         assert_eq!(posts.load(Ordering::SeqCst), 0);
     }
 }

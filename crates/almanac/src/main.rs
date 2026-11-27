@@ -11,6 +11,7 @@ mod meeting;
 mod search;
 mod settings;
 mod setup;
+mod social;
 mod time;
 mod todo;
 mod trowel_blocks;
@@ -204,6 +205,20 @@ enum Cmd {
         #[command(subcommand)]
         cmd: connect::JiraCmd,
     },
+    /// LinkedIn: connect, see the account, pick the public projects (A15).
+    Social {
+        #[command(subcommand)]
+        cmd: social::SocialCmd,
+    },
+    /// Post to LinkedIn: `almanac post "text" [--media file]…` shows it exactly and asks before anything goes out;
+    /// `almanac post list|show|send|retry|discard|delete` for the rest.
+    #[command(args_conflicts_with_subcommands = true)]
+    Post {
+        #[command(subcommand)]
+        cmd: Option<social::PostCmd>,
+        #[command(flatten)]
+        new: social::NewPost,
+    },
     /// Agents and options (the same as Trowel's "Almanac settings"); saved in settings.toml, never in config.toml.
     Settings {
         #[command(subcommand)]
@@ -256,6 +271,13 @@ enum ProjectsCmd {
         /// Collect it again.
         #[arg(long)]
         include: bool,
+    },
+    /// Make a project public or private (D27): posts about your work use only public projects.
+    Public {
+        project: String,
+        /// on or off.
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
     },
 }
 
@@ -367,6 +389,23 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                         )
                     });
                 }
+                ProjectsCmd::Public { project, state } => {
+                    let r = c.call(
+                        "social_project_public",
+                        json!({"project": project, "on": state == "on"}),
+                    )?;
+                    print(cli.json, &r, || {
+                        format!(
+                            "{} is {}.\n",
+                            r["project"]["name"].as_str().unwrap_or("?"),
+                            if state == "on" {
+                                "public: posts may draw on it"
+                            } else {
+                                "private"
+                            }
+                        )
+                    });
+                }
                 ProjectsCmd::Exclude { project, include } => {
                     let r = c.call(
                         "projects_exclude",
@@ -433,6 +472,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Mcp {
             cmd: Some(McpCmd::Tools),
         } => return mcp::list(cli),
+        Cmd::Social { cmd } => return social::social(cli, paths, cmd),
+        Cmd::Post { cmd: Some(cmd), .. } => return social::post(cli, paths, cmd),
+        Cmd::Post { cmd: None, new } => return social::new_post(cli, paths, new),
         Cmd::Integrations { cmd } => return connect::integrations(cli, paths, cmd),
         Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
         Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),

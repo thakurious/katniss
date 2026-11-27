@@ -73,7 +73,13 @@ impl Files {
     fn path(&self, key: &str) -> PathBuf {
         let safe: String = key
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         self.0.join(safe)
     }
@@ -131,7 +137,10 @@ mod tests {
         s.put(LI_TOKEN, "x", "{\"access_token\":\"t\"}\n").unwrap();
         assert_eq!(s.get(LI_TOKEN).as_deref(), Some("{\"access_token\":\"t\"}"));
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join(LI_TOKEN)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(dir.join(LI_TOKEN))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
         let dmode = std::fs::metadata(&dir).unwrap().permissions().mode();
         assert_eq!(dmode & 0o777, 0o700);

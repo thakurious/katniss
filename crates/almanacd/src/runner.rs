@@ -400,7 +400,10 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
         vault: crate::vault::VaultHandler { d: d.clone() },
         dayclose: crate::dayclose::DayCloseHandler::new(d.clone()),
         meetings: crate::meetings::MeetingHandler::new(d.clone()),
-        social: crate::social::SocialHandler { d: d.clone(), notify: true },
+        social: crate::social::SocialHandler {
+            d: d.clone(),
+            notify: true,
+        },
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

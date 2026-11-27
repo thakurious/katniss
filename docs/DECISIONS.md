@@ -262,7 +262,7 @@ then.
 
 ## D27. Posts made from Almanac's data use public projects only; chosen during onboarding (human, 2026-11-26)
 A per-project switch `projects.public`, default off. The human picks the public projects in the social onboarding (A15.1), and can change
-them later in Settings or with `almanac project public <key> on|off`. "About a feature" and the persona's material use only public
+them later in Settings or with `almanac projects public <project> on|off`. "About a feature" and the persona's material use only public
 projects; the leak check warns when a post names a project that isn't public. D2 stands: projects stay the only partition; this is a
 property of a project, not a work/personal split.
 

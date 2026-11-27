@@ -1717,7 +1717,7 @@ exercised by a real call** (the A15.0 spike does that and corrects this section 
 - **Agent independent, like A12:** Almanac talks to LinkedIn and X itself (`almanac-connect`, blocking `reqwest`, the keyring through
   `secret-tool`; **no new dependency**: chunks go as raw bytes to LinkedIn and as base64 JSON to X, so `reqwest`'s multipart feature is
   not needed). The model only writes text. No third-party scheduler, no platform MCP server.
-- **Idempotent and crash-safe:** one job per (post, platform), key `social-publish:<post_id>:<platform>`, I/O lane, needs network.
+- **Idempotent and crash-safe:** one job per (post, platform), key `social-publish:<post_id>:<platform>:<generation>` (the generation goes up on Retry / Send again, so a finished job never blocks the next), I/O lane, needs network.
   Uploaded media ids are kept and reused. Neither API has an idempotency key, so the outcome of an interrupted send is checked, never
   guessed (A15.2 *Publish*).
 - **Money is shown before ↵.** X charges per request; the preview shows the estimate, Almanac's own monthly cap refuses a send that
@@ -1769,7 +1769,7 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
 
 **Onboarding** (`almanac social setup`, Trowel "Set up social"; can be run again): (1) connect LinkedIn; (2) connect X (skippable);
 (3) **pick the public projects** (D27): every Almanac project with its last activity, none ticked, excluded projects not listed; the
-choice is `projects.public` and changes later in Settings or with `almanac project public <key> on|off`; (4) build the persona (A15.3)
+choice is `projects.public` and changes later in Settings or with `almanac projects public <project> on|off`; (4) build the persona (A15.3)
 now or later.
 
 **Profiles:** `[social.profiles.dev]` is the default (`social.default_profile = "dev"`): the accounts it posts to, the platforms ticked
@@ -1777,7 +1777,7 @@ by default, its persona (A15.3). One profile is used now; more profiles are conf
 
 **Settings → Integrations:** cards *LinkedIn* and *X*: connected as whom, token expiry, last post, problems; Connect / Reconnect /
 Disconnect (removes the keyring entries and links to the platform's page for revoking the app). The X card shows the month's spend
-against the cap. **CLI:** `almanac social connect linkedin|x`, `almanac social status`, `almanac social disconnect <platform>`.
+against the cap. **CLI:** `almanac social connect linkedin` (asks for the app's client id and secret on the terminal the first time, without echo for the secret), `almanac social status`, `almanac social disconnect linkedin [--forget-app]`, `almanac social setup`, `almanac social projects`. Where secrets live: `social.secrets = "keyring"` (default) or `"file"` (0600 files under `~/.config/almanac/secrets/`, for a machine without a keyring, and the tests).
 `almanac doctor` gets a `social` line (connected, expiry, the pinned LinkedIn version's sunset, ffprobe present).
 
 **Proof of write access (the smallest slice of A15.2):** a text-only post as written, through the same pending action and publish
@@ -1878,7 +1878,7 @@ text post written and approved by the human appears on both, with both URLs in P
 updated_at)`, `posts(id, profile, created_by, mode, brief, source_ref, persona_version, state, created_at, updated_at)`,
 `post_texts(post_id, platform, draft, final, checks JSON)`, `post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height,
 duration_ms, alt)`, `post_targets(post_id, platform, state, remote_media JSON, remote_id, url, sending_at, posted_at, error, cost_usd)`,
-`social_spend`, and `projects.public INTEGER NOT NULL DEFAULT 0` (D27). `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
+`projects.public INTEGER NOT NULL DEFAULT 0` (D27) and `persona_versions`; `social_spend` comes with X (LinkedIn is free). A post's states: `waiting` (its pending action is open: this is what a draft is) → `sending` → `posted` | `partial` | `failed` | `unknown`, or `discarded` / `deleted`. `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
 `deleted`.
 
 **Tests:** escaping (every reserved character, mentions, URLs, round trip); X weighted counting (cases copied from twitter-text's

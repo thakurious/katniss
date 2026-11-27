@@ -680,7 +680,12 @@ impl Config {
                 "expected 2000 to 200000 bytes".into(),
             ));
         }
-        one_of("social.secrets", &self.social.secrets, &["keyring", "file"], origin)?;
+        one_of(
+            "social.secrets",
+            &self.social.secrets,
+            &["keyring", "file"],
+            origin,
+        )?;
         one_of(
             "social.linkedin.visibility",
             &self.social.linkedin.visibility,

@@ -31,7 +31,9 @@ pub const LI_VIDEO_MIN_BYTES: u64 = 75 * 1024;
 pub const LI_VIDEO_MAX_BYTES: u64 = 500 * 1024 * 1024;
 
 /// The characters LinkedIn's little-text format reserves; each is sent with a backslash in front.
-const LI_RESERVED: &[char] = &['|', '{', '}', '@', '[', ']', '(', ')', '<', '>', '#', '\\', '*', '_', '~'];
+const LI_RESERVED: &[char] = &[
+    '|', '{', '}', '@', '[', ']', '(', ')', '<', '>', '#', '\\', '*', '_', '~',
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -130,7 +132,11 @@ fn word_re(word: &str) -> Option<Regex> {
     if w.chars().count() < 3 {
         return None;
     }
-    Regex::new(&format!(r"(?i)(^|[^\p{{L}}\p{{N}}_]){}($|[^\p{{L}}\p{{N}}_])", regex::escape(w))).ok()
+    Regex::new(&format!(
+        r"(?i)(^|[^\p{{L}}\p{{N}}_]){}($|[^\p{{L}}\p{{N}}_])",
+        regex::escape(w)
+    ))
+    .ok()
 }
 
 /// The checks every text goes through before its preview (PLAN A15.2): a secret **blocks**; the length over the
@@ -207,7 +213,9 @@ pub fn check_text(platform: &str, text: &str, ctx: &LeakContext) -> Vec<Check> {
             format!("Mentions a private host: {}", hosts.join(", ")),
         ));
     }
-    if (!ctx.home.is_empty() && ctx.home.len() > 1 && text.contains(&ctx.home)) || text.contains("~/") {
+    if (!ctx.home.is_empty() && ctx.home.len() > 1 && text.contains(&ctx.home))
+        || text.contains("~/")
+    {
         out.push(Check::warn("path", "Contains a path on this machine"));
     }
     out
@@ -260,15 +268,15 @@ pub fn check_media_linkedin(media: &[MediaInfo], alts: &[Option<String>]) -> Vec
         ));
     }
     if videos.len() > 1 {
-        out.push(Check::block(
-            "videos",
-            "LinkedIn takes one video per post",
-        ));
+        out.push(Check::block("videos", "LinkedIn takes one video per post"));
     }
     if images.len() > LI_MAX_IMAGES {
         out.push(Check::block(
             "images",
-            format!("{} images: LinkedIn takes at most {LI_MAX_IMAGES}", images.len()),
+            format!(
+                "{} images: LinkedIn takes at most {LI_MAX_IMAGES}",
+                images.len()
+            ),
         ));
     }
     for m in &images {
@@ -303,7 +311,10 @@ pub fn check_media_linkedin(media: &[MediaInfo], alts: &[Option<String>]) -> Vec
             )),
             Some(d) if d > LI_VIDEO_MAX_MS => out.push(Check::block(
                 "video_length",
-                format!("{name}: {} long; at most 15 min is safe on LinkedIn", length(d)),
+                format!(
+                    "{name}: {} long; at most 15 min is safe on LinkedIn",
+                    length(d)
+                ),
             )),
             None => out.push(Check::warn(
                 "video_length",
@@ -320,7 +331,10 @@ pub fn check_media_linkedin(media: &[MediaInfo], alts: &[Option<String>]) -> Vec
         if m.bytes > LI_VIDEO_MAX_BYTES {
             out.push(Check::block(
                 "video_bytes",
-                format!("{name}: {}; at most 500 MB is safe on LinkedIn", mb(m.bytes)),
+                format!(
+                    "{name}: {}; at most 500 MB is safe on LinkedIn",
+                    mb(m.bytes)
+                ),
             ));
         }
         if let Some(c) = &m.video_codec {
@@ -517,33 +531,59 @@ pub fn create(conn: &Connection, n: &NewPost<'_>, now: i64) -> Result<i64, Error
     Ok(id)
 }
 
-pub fn set_checks(conn: &Connection, id: i64, platform: &str, checks: &[Check]) -> Result<(), Error> {
+pub fn set_checks(
+    conn: &Connection,
+    id: i64,
+    platform: &str,
+    checks: &[Check],
+) -> Result<(), Error> {
     conn.execute(
         "UPDATE post_texts SET checks=?3 WHERE post_id=?1 AND platform=?2",
-        params![id, platform, serde_json::to_string(checks).unwrap_or_else(|_| "[]".into())],
+        params![
+            id,
+            platform,
+            serde_json::to_string(checks).unwrap_or_else(|_| "[]".into())
+        ],
     )?;
     Ok(())
 }
 
 /// Replaces a waiting post's text for one platform (the person edited the preview).
-pub fn set_text(conn: &Connection, id: i64, platform: &str, text: &str, now: i64) -> Result<(), Error> {
+pub fn set_text(
+    conn: &Connection,
+    id: i64,
+    platform: &str,
+    text: &str,
+    now: i64,
+) -> Result<(), Error> {
     let p = get(conn, id)?;
     if p.post.state != "waiting" {
-        return Err(Error::Invalid(format!("this post is {} and can't be edited", p.post.state)));
+        return Err(Error::Invalid(format!(
+            "this post is {} and can't be edited",
+            p.post.state
+        )));
     }
     let n = conn.execute(
         "UPDATE post_texts SET final=?3 WHERE post_id=?1 AND platform=?2",
         params![id, platform, text],
     )?;
     if n == 0 {
-        return Err(Error::Invalid(format!("this post doesn't go to {platform}")));
+        return Err(Error::Invalid(format!(
+            "this post doesn't go to {platform}"
+        )));
     }
-    conn.execute("UPDATE posts SET updated_at=?2 WHERE id=?1", params![id, now])?;
+    conn.execute(
+        "UPDATE posts SET updated_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
     Ok(())
 }
 
 pub fn set_action(conn: &Connection, id: i64, action: i64) -> Result<(), Error> {
-    conn.execute("UPDATE posts SET action_id=?2 WHERE id=?1", params![id, action])?;
+    conn.execute(
+        "UPDATE posts SET action_id=?2 WHERE id=?1",
+        params![id, action],
+    )?;
     Ok(())
 }
 
@@ -696,7 +736,10 @@ fn fnv_hex(s: &str) -> String {
 pub fn queue(conn: &Connection, id: i64, now: i64) -> Result<Vec<(String, i64)>, Error> {
     let p = get(conn, id)?;
     if p.post.state != "waiting" {
-        return Err(Error::Invalid(format!("this post is already {}", p.post.state)));
+        return Err(Error::Invalid(format!(
+            "this post is already {}",
+            p.post.state
+        )));
     }
     conn.execute(
         "UPDATE post_targets SET state='queued', error=NULL, updated_at=?2 WHERE post_id=?1 AND state='draft'",
@@ -706,7 +749,10 @@ pub fn queue(conn: &Connection, id: i64, now: i64) -> Result<Vec<(String, i64)>,
         "UPDATE posts SET state='sending', updated_at=?2 WHERE id=?1",
         params![id, now],
     )?;
-    Ok(p.targets.iter().map(|t| (t.platform.clone(), t.generation)).collect())
+    Ok(p.targets
+        .iter()
+        .map(|t| (t.platform.clone(), t.generation))
+        .collect())
 }
 
 pub fn discard(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
@@ -729,7 +775,13 @@ pub struct Move<'a> {
     pub url: Option<&'a str>,
 }
 
-pub fn move_target(conn: &Connection, id: i64, platform: &str, m: &Move<'_>, now: i64) -> Result<(), Error> {
+pub fn move_target(
+    conn: &Connection,
+    id: i64,
+    platform: &str,
+    m: &Move<'_>,
+    now: i64,
+) -> Result<(), Error> {
     let sending_at = (m.state == "sending").then_some(now);
     let posted_at = (m.state == "posted").then_some(now);
     conn.execute(
@@ -750,11 +802,19 @@ pub fn set_remote_media(
     now: i64,
 ) -> Result<(), Error> {
     let p = get(conn, id)?;
-    let mut rm = p.target(platform).map(|t| t.remote_media.clone()).unwrap_or_default();
+    let mut rm = p
+        .target(platform)
+        .map(|t| t.remote_media.clone())
+        .unwrap_or_default();
     rm.insert(ord.to_string(), urn.to_string());
     conn.execute(
         "UPDATE post_targets SET remote_media=?3, updated_at=?4 WHERE post_id=?1 AND platform=?2",
-        params![id, platform, serde_json::to_string(&rm).unwrap_or_else(|_| "{}".into()), now],
+        params![
+            id,
+            platform,
+            serde_json::to_string(&rm).unwrap_or_else(|_| "{}".into()),
+            now
+        ],
     )?;
     Ok(())
 }
@@ -767,7 +827,10 @@ pub fn requeue(conn: &Connection, id: i64, platform: &str, now: i64) -> Result<i
         .target(platform)
         .ok_or_else(|| Error::Invalid(format!("this post doesn't go to {platform}")))?;
     if !["failed", "unknown"].contains(&t.state.as_str()) {
-        return Err(Error::Invalid(format!("{platform} is {}: nothing to retry", t.state)));
+        return Err(Error::Invalid(format!(
+            "{platform} is {}: nothing to retry",
+            t.state
+        )));
     }
     let generation = t.generation + 1;
     let state = if t.remote_media.len() == p.media.len() && !p.media.is_empty() {
@@ -787,14 +850,13 @@ pub fn requeue(conn: &Connection, id: i64, platform: &str, now: i64) -> Result<i
 /// The post's state from its targets: all posted → `posted`; any unknown → `unknown`; failed and posted mixed →
 /// `partial`; all failed → `failed`; any still moving → `sending`. A waiting, discarded or deleted post keeps its state.
 fn refresh_state(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
-    let current: String = conn.query_row("SELECT state FROM posts WHERE id=?1", [id], |r| r.get(0))?;
+    let current: String =
+        conn.query_row("SELECT state FROM posts WHERE id=?1", [id], |r| r.get(0))?;
     if ["waiting", "discarded"].contains(&current.as_str()) {
         return Ok(());
     }
     let mut s = conn.prepare("SELECT state FROM post_targets WHERE post_id=?1")?;
-    let states: Vec<String> = s
-        .query_map([id], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
+    let states: Vec<String> = s.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let all = |x: &str| states.iter().all(|s| s == x);
     let any = |x: &str| states.iter().any(|s| s == x);
     let state = if all("deleted") {
@@ -803,7 +865,10 @@ fn refresh_state(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
         "posted"
     } else if any("unknown") {
         "unknown"
-    } else if states.iter().all(|s| s == "failed" || s == "posted" || s == "deleted") {
+    } else if states
+        .iter()
+        .all(|s| s == "failed" || s == "posted" || s == "deleted")
+    {
         if any("posted") {
             "partial"
         } else {
@@ -952,7 +1017,10 @@ pub fn leak_context(
         let v = s
             .query_map([], |r| r.get::<_, Option<String>>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(v.into_iter().flatten().filter(|x| !x.trim().is_empty()).collect())
+        Ok(v.into_iter()
+            .flatten()
+            .filter(|x| !x.trim().is_empty())
+            .collect())
     };
     let has_jira: bool = conn
         .query_row(
@@ -1042,7 +1110,11 @@ pub fn li_post_url(urn: &str) -> String {
 /// A summary for lists and the CLI.
 pub fn summary(p: &Full) -> Value {
     let text = p.texts.first().map(|t| t.text.as_str()).unwrap_or("");
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     json!({
         "post": p.post.id, "state": p.post.state, "mode": p.post.mode, "first_line": first,
         "media": p.media.len(), "created_at": p.post.created_at, "updated_at": p.post.updated_at,
@@ -1095,7 +1167,10 @@ mod tests {
         assert_eq!(esc, r"a\|b\{c\}d\@e\[f\]g\(h\)i\<j\>k\#l\\m\*n\_o\~p");
         assert_eq!(li_unescape(&esc), raw);
         // Plain text, URLs and emoji pass unchanged apart from the reserved ones.
-        assert_eq!(li_escape("Shipped it 🚀 https://x.dev/a"), "Shipped it 🚀 https://x.dev/a");
+        assert_eq!(
+            li_escape("Shipped it 🚀 https://x.dev/a"),
+            "Shipped it 🚀 https://x.dev/a"
+        );
         assert_eq!(li_escape("#rust (finally) @me"), r"\#rust \(finally\) \@me");
         for s in ["", "\\", "\\\\(", "plain", "é ü 中文"] {
             assert_eq!(li_unescape(&li_escape(s)), s);
@@ -1122,18 +1197,31 @@ mod tests {
         let codes: Vec<&str> = c.iter().map(|c| c.code.as_str()).collect();
         assert_eq!(
             codes,
-            ["private_project", "person", "jira_key", "email", "private_host", "path"]
+            [
+                "private_project",
+                "person",
+                "jira_key",
+                "email",
+                "private_host",
+                "path"
+            ]
         );
         assert!(c.iter().all(|c| !c.blocks()));
         assert!(c[1].message.contains("Jazer Ali") && !c[1].message.contains("Alex"));
         // Two-letter names are too short to match safely; "ui" isn't flagged.
         assert!(!c[0].message.contains("ui"));
-        let secret = check_text(LINKEDIN, "key: ghp_0123456789abcdefABCDEF0123456789abcd", &ctx);
+        let secret = check_text(
+            LINKEDIN,
+            "key: ghp_0123456789abcdefABCDEF0123456789abcd",
+            &ctx,
+        );
         assert!(secret.iter().any(|c| c.code == "secret" && c.blocks()));
         let long = check_text(LINKEDIN, &"a".repeat(LI_MAX_CHARS + 1), &ctx);
         assert!(long.iter().any(|c| c.code == "length" && c.blocks()));
         assert!(check_text(LINKEDIN, &"a".repeat(LI_MAX_CHARS), &ctx).is_empty());
-        assert!(check_text(LINKEDIN, "  ", &ctx).iter().any(|c| c.code == "empty"));
+        assert!(check_text(LINKEDIN, "  ", &ctx)
+            .iter()
+            .any(|c| c.code == "empty"));
         // A name inside a longer word is not a hit.
         let c = check_text(LINKEDIN, "acme-platformer and Jazer Alison", &ctx);
         assert!(c.is_empty(), "{c:?}");
@@ -1147,14 +1235,20 @@ mod tests {
         let two = check_media_linkedin(&[video(10_000, 1 << 20), video(10_000, 1 << 20)], &[]);
         assert!(two.iter().any(|c| c.code == "videos"));
         let many: Vec<MediaInfo> = (0..21).map(|i| img(&format!("/{i}.png"))).collect();
-        assert!(check_media_linkedin(&many, &[]).iter().any(|c| c.code == "images"));
+        assert!(check_media_linkedin(&many, &[])
+            .iter()
+            .any(|c| c.code == "images"));
         let mut webp = img("/a.webp");
         webp.mime = "image/webp".into();
-        assert!(check_media_linkedin(&[webp], &[]).iter().any(|c| c.code == "image_format"));
+        assert!(check_media_linkedin(&[webp], &[])
+            .iter()
+            .any(|c| c.code == "image_format"));
         let mut huge = img("/huge.png");
         huge.width = Some(8000);
         huge.height = Some(5000);
-        assert!(check_media_linkedin(&[huge], &[]).iter().any(|c| c.code == "image_size"));
+        assert!(check_media_linkedin(&[huge], &[])
+            .iter()
+            .any(|c| c.code == "image_size"));
         assert!(check_media_linkedin(&[video(2_000, 1 << 20)], &[])
             .iter()
             .any(|c| c.code == "video_length" && c.message.contains("2 s")));
@@ -1194,7 +1288,12 @@ mod tests {
     #[test]
     fn a_post_waits_then_moves_through_its_states() {
         let c = conn();
-        let id = create(&c, &new_post("Hello", vec![(img("/a.png"), Some("A chart".into()))]), 10).unwrap();
+        let id = create(
+            &c,
+            &new_post("Hello", vec![(img("/a.png"), Some("A chart".into()))]),
+            10,
+        )
+        .unwrap();
         let p = get(&c, id).unwrap();
         assert_eq!(p.post.state, "waiting");
         assert_eq!(p.target(LINKEDIN).unwrap().state, "draft");
@@ -1206,15 +1305,26 @@ mod tests {
         assert_ne!(d0, d1);
         assert_eq!(queue(&c, id, 12).unwrap(), vec![(LINKEDIN.to_string(), 0)]);
         assert!(queue(&c, id, 13).is_err(), "queued once");
-        assert!(set_text(&c, id, LINKEDIN, "late", 13).is_err(), "no edits after ↵");
+        assert!(
+            set_text(&c, id, LINKEDIN, "late", 13).is_err(),
+            "no edits after ↵"
+        );
         assert_eq!(get(&c, id).unwrap().post.state, "sending");
         set_remote_media(&c, id, LINKEDIN, 0, "urn:li:image:1", 14).unwrap();
-        let mv = |state| Move { state, error: None, remote_id: None, url: None };
+        let mv = |state| Move {
+            state,
+            error: None,
+            remote_id: None,
+            url: None,
+        };
         move_target(&c, id, LINKEDIN, &mv("media_ready"), 15).unwrap();
         move_target(&c, id, LINKEDIN, &mv("sending"), 16).unwrap();
         let t = get(&c, id).unwrap().targets[0].clone();
         assert_eq!((t.state.as_str(), t.sending_at), ("sending", Some(16)));
-        assert_eq!(t.remote_media.get("0").map(String::as_str), Some("urn:li:image:1"));
+        assert_eq!(
+            t.remote_media.get("0").map(String::as_str),
+            Some("urn:li:image:1")
+        );
         move_target(
             &c,
             id,
@@ -1234,7 +1344,10 @@ mod tests {
             p.targets[0].url.as_deref(),
             Some("https://www.linkedin.com/feed/update/urn:li:share:9/")
         );
-        assert!(requeue(&c, id, LINKEDIN, 18).is_err(), "a posted target isn't retried");
+        assert!(
+            requeue(&c, id, LINKEDIN, 18).is_err(),
+            "a posted target isn't retried"
+        );
     }
 
     #[test]
@@ -1246,20 +1359,33 @@ mod tests {
             &c,
             id,
             LINKEDIN,
-            &Move { state: "unknown", error: Some("timed out while sending"), remote_id: None, url: None },
+            &Move {
+                state: "unknown",
+                error: Some("timed out while sending"),
+                remote_id: None,
+                url: None,
+            },
             12,
         )
         .unwrap();
         assert_eq!(get(&c, id).unwrap().post.state, "unknown");
         assert_eq!(requeue(&c, id, LINKEDIN, 13).unwrap(), 1);
         let p = get(&c, id).unwrap();
-        assert_eq!((p.post.state.as_str(), p.targets[0].state.as_str()), ("sending", "queued"));
+        assert_eq!(
+            (p.post.state.as_str(), p.targets[0].state.as_str()),
+            ("sending", "queued")
+        );
         assert_eq!(p.targets[0].error, None);
         move_target(
             &c,
             id,
             LINKEDIN,
-            &Move { state: "failed", error: Some("LinkedIn answered 422"), remote_id: None, url: None },
+            &Move {
+                state: "failed",
+                error: Some("LinkedIn answered 422"),
+                remote_id: None,
+                url: None,
+            },
             14,
         )
         .unwrap();
@@ -1275,12 +1401,18 @@ mod tests {
         discard(&c, a, 3).unwrap();
         assert!(discard(&c, a, 4).is_err());
         let waiting = list(&c, &["waiting"], 10).unwrap();
-        assert_eq!(waiting.iter().map(|p| p.post.id).collect::<Vec<_>>(), vec![b]);
+        assert_eq!(
+            waiting.iter().map(|p| p.post.id).collect::<Vec<_>>(),
+            vec![b]
+        );
         assert_eq!(list(&c, &[], 10).unwrap().len(), 2);
         assert_eq!(summary(&waiting[0])["first_line"], "two");
         assert!(create(
             &c,
-            &NewPost { targets: vec![("x".into(), "PUBLIC".into())], ..new_post("t", vec![]) },
+            &NewPost {
+                targets: vec![("x".into(), "PUBLIC".into())],
+                ..new_post("t", vec![])
+            },
             5
         )
         .is_err());
@@ -1299,7 +1431,12 @@ mod tests {
         set_public(&c, 1, true).unwrap();
         assert!(set_public(&c, 99, true).is_err());
         let ps = projects(&c).unwrap();
-        assert_eq!(ps.iter().map(|p| (p.name.as_str(), p.public)).collect::<Vec<_>>(), [("almanac", true), ("secret-app", false)]);
+        assert_eq!(
+            ps.iter()
+                .map(|p| (p.name.as_str(), p.public))
+                .collect::<Vec<_>>(),
+            [("almanac", true), ("secret-app", false)]
+        );
         let ctx = leak_context(&c, vec!["Me".into()], vec![], "/home/me".into()).unwrap();
         assert_eq!(ctx.private_projects, ["secret-app"]);
         assert_eq!(ctx.people, ["Jazer Ali"]);
@@ -1317,7 +1454,10 @@ mod tests {
         save_account(&c, &a).unwrap();
         set_account_status(&c, LINKEDIN, "dev", "refused", Some("401"), 2).unwrap();
         let got = account(&c, LINKEDIN, "dev").unwrap().unwrap();
-        assert_eq!((got.status.as_str(), got.error.as_deref()), ("refused", Some("401")));
+        assert_eq!(
+            (got.status.as_str(), got.error.as_deref()),
+            ("refused", Some("401"))
+        );
         assert!(forget_account(&c, LINKEDIN, "dev").unwrap());
         assert!(account(&c, LINKEDIN, "dev").unwrap().is_none());
     }
@@ -1325,8 +1465,19 @@ mod tests {
     #[test]
     fn the_preview_shows_the_text_exactly_and_the_checks() {
         let c = conn();
-        let id = create(&c, &new_post("Line one\nLine (two)", vec![(video(4_010, 527_916), None)]), 1).unwrap();
-        set_checks(&c, id, LINKEDIN, &[Check::warn("person", "Names someone: Jazer Ali")]).unwrap();
+        let id = create(
+            &c,
+            &new_post("Line one\nLine (two)", vec![(video(4_010, 527_916), None)]),
+            1,
+        )
+        .unwrap();
+        set_checks(
+            &c,
+            id,
+            LINKEDIN,
+            &[Check::warn("person", "Names someone: Jazer Ali")],
+        )
+        .unwrap();
         let md = preview_markdown(&get(&c, id).unwrap(), Some("Alex Rivera"));
         assert!(md.starts_with("**LinkedIn** as Alex Rivera · Connections only"));
         assert!(md.contains("> Line one\n> Line (two)"));

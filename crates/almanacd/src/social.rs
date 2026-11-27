@@ -57,13 +57,17 @@ fn secrets_at(paths: &Paths, cfg: &Config) -> Box<dyn Secrets> {
 }
 
 fn str_of<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
-    p.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    p.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
 }
 
 fn platform_of(p: &Map<String, Value>) -> Result<String, (Code, String)> {
     let pl = str_of(p, "platform").unwrap_or(LINKEDIN).to_lowercase();
     if !social::PLATFORMS.contains(&pl.as_str()) {
-        return Err(bad(format!("{pl} isn't supported yet: LinkedIn only for now")));
+        return Err(bad(format!(
+            "{pl} isn't supported yet: LinkedIn only for now"
+        )));
     }
     Ok(pl)
 }
@@ -144,7 +148,11 @@ fn refresh_account(paths: &Paths, cfg: &Config, conn: &Connection) -> Result<Val
     let s = secrets_at(paths, cfg);
     let t = now();
     let token = linkedin::usable_token(s.as_ref(), t)?;
-    let li = LinkedIn::new(&cfg.social.linkedin.api_base, &cfg.social.linkedin.version, &token.access_token);
+    let li = LinkedIn::new(
+        &cfg.social.linkedin.api_base,
+        &cfg.social.linkedin.version,
+        &token.access_token,
+    );
     let (urn, name) = li.me()?;
     social::save_account(
         conn,
@@ -165,7 +173,9 @@ fn refresh_account(paths: &Paths, cfg: &Config, conn: &Connection) -> Result<Val
         "UPDATE inbox SET state='done', resolved_at=?1 WHERE kind='social_expiry' AND state='open'",
         [t],
     );
-    Ok(json!({"platform": LINKEDIN, "account": name, "account_id": urn, "expires_at": token.expires_at}))
+    Ok(
+        json!({"platform": LINKEDIN, "account": name, "account_id": urn, "expires_at": token.expires_at}),
+    )
 }
 
 /// `social_refresh {platform}`: asks LinkedIn who the stored token belongs to (the CLI calls it after signing in).
@@ -209,7 +219,9 @@ pub fn connect(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 .and_then(|c| refresh_account(&paths, &cfg, &c).map_err(|e| e.to_string()))
             {
                 Ok(_) => eprintln!("almanacd: LinkedIn: connected"),
-                Err(e) => eprintln!("almanacd: LinkedIn: signed in, but reading the account failed: {e}"),
+                Err(e) => {
+                    eprintln!("almanacd: LinkedIn: signed in, but reading the account failed: {e}")
+                }
             },
             Err(e) => eprintln!("almanacd: LinkedIn sign-in failed: {e}"),
         }
@@ -224,15 +236,20 @@ pub fn disconnect(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let cfg = config(d);
     let s = secrets_of(d, &cfg);
     s.clear(secrets::LI_TOKEN);
-    let forget_app = p.get("forget_app").and_then(Value::as_bool).unwrap_or(false);
+    let forget_app = p
+        .get("forget_app")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if forget_app {
         s.clear(secrets::LI_CLIENT_ID);
         s.clear(secrets::LI_CLIENT_SECRET);
     }
     let conn = d.db();
     social::forget_account(&conn, LINKEDIN, &cfg.social.default_profile).map_err(internal)?;
-    Ok(json!({"platform": LINKEDIN, "disconnected": true, "forgot_app": forget_app,
-              "revoke": "https://www.linkedin.com/mypreferences/d/permitted-services"}))
+    Ok(
+        json!({"platform": LINKEDIN, "disconnected": true, "forgot_app": forget_app,
+              "revoke": "https://www.linkedin.com/mypreferences/d/permitted-services"}),
+    )
 }
 
 // ---- public projects (D27) -----------------------------------------------------------------------------------
@@ -253,15 +270,20 @@ pub fn project_public(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let conn = d.db();
     let id = match p.get("project") {
         Some(Value::Number(n)) => n.as_i64().ok_or_else(|| bad("bad project id"))?,
-        Some(Value::String(sel)) => match almanac_core::store::find_project(&conn, sel).map_err(internal)? {
-            Ok(id) => id,
-            Err(almanac_core::store::FindError::NotFound) => {
-                return Err((Code::NotFound, format!("no project matches {sel:?}")))
+        Some(Value::String(sel)) => {
+            match almanac_core::store::find_project(&conn, sel).map_err(internal)? {
+                Ok(id) => id,
+                Err(almanac_core::store::FindError::NotFound) => {
+                    return Err((Code::NotFound, format!("no project matches {sel:?}")))
+                }
+                Err(almanac_core::store::FindError::Ambiguous(k)) => {
+                    return Err(bad(format!(
+                        "{sel:?} matches several projects ({}); use the key",
+                        k.join(", ")
+                    )))
+                }
             }
-            Err(almanac_core::store::FindError::Ambiguous(k)) => {
-                return Err(bad(format!("{sel:?} matches several projects ({}); use the key", k.join(", "))))
-            }
-        },
+        }
         _ => return Err(bad("\"project\" is required")),
     };
     social::set_public(&conn, id, on).map_err(|e| bad(e.to_string()))?;
@@ -319,14 +341,25 @@ fn who(conn: &Connection, cfg: &Config) -> Option<String> {
 }
 
 fn title_of(full: &social::Full) -> String {
-    let first = social::summary(full)["first_line"].as_str().unwrap_or("").to_string();
+    let first = social::summary(full)["first_line"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
     let short: String = first.chars().take(60).collect();
-    let platforms: Vec<&str> = full.targets.iter().map(|t| social::platform_name(&t.platform)).collect();
+    let platforms: Vec<&str> = full
+        .targets
+        .iter()
+        .map(|t| social::platform_name(&t.platform))
+        .collect();
     format!(
         "{} post: {}{}",
         platforms.join(" and "),
         short,
-        if first.chars().count() > 60 { "…" } else { "" }
+        if first.chars().count() > 60 {
+            "…"
+        } else {
+            ""
+        }
     )
 }
 
@@ -335,7 +368,9 @@ fn post_json(d: &Daemon, conn: &Connection, cfg: &Config, full: &social::Full) -
         .media
         .iter()
         .filter(|m| m.kind == "video")
-        .filter_map(|m| poster(d, &m.sha256, Path::new(&m.path)).map(|f| json!({"ord": m.ord, "file": f})))
+        .filter_map(|m| {
+            poster(d, &m.sha256, Path::new(&m.path)).map(|f| json!({"ord": m.ord, "file": f}))
+        })
         .collect();
     json!({
         "frames": frames,
@@ -351,17 +386,30 @@ fn post_json(d: &Daemon, conn: &Connection, cfg: &Config, full: &social::Full) -
 /// waits for ↵, with every check run. Its pending action carries the digest of exactly what the preview shows.
 pub fn create(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let cfg = config(d);
-    let text = p.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    let text = p
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let mode = str_of(p, "mode").unwrap_or("as_written");
     let platforms: Vec<String> = match p.get("platforms") {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|s| s.to_lowercase()).collect(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.to_lowercase())
+            .collect(),
         _ => vec![LINKEDIN.to_string()],
     };
     let visibility = str_of(p, "visibility")
         .unwrap_or(&cfg.social.linkedin.visibility)
         .to_uppercase();
     let mut media = Vec::new();
-    for m in p.get("media").and_then(Value::as_array).into_iter().flatten() {
+    for m in p
+        .get("media")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let path = m
             .get("path")
             .and_then(Value::as_str)
@@ -385,10 +433,19 @@ pub fn create(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             persona_version: str_of(p, "persona_version"),
             texts: platforms
                 .iter()
-                .map(|pl| (pl.clone(), p.get("draft").and_then(Value::as_str).map(str::to_string), text.clone()))
+                .map(|pl| {
+                    (
+                        pl.clone(),
+                        p.get("draft").and_then(Value::as_str).map(str::to_string),
+                        text.clone(),
+                    )
+                })
                 .collect(),
             media,
-            targets: platforms.iter().map(|pl| (pl.clone(), visibility.clone())).collect(),
+            targets: platforms
+                .iter()
+                .map(|pl| (pl.clone(), visibility.clone()))
+                .collect(),
         },
         now(),
     )
@@ -462,12 +519,22 @@ pub fn list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         "problems" => &["failed", "partial", "unknown"],
         _ => &[],
     };
-    let limit = p.get("limit").and_then(Value::as_i64).unwrap_or(100).clamp(1, 500);
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(100)
+        .clamp(1, 500);
     let list = social::list(&conn, states, limit).map_err(internal)?;
     Ok(json!({"posts": list.iter().map(social::summary).collect::<Vec<_>>()}))
 }
 
-pub fn enqueue(conn: &Connection, post: i64, platform: &str, generation: i64, t: i64) -> rusqlite::Result<()> {
+pub fn enqueue(
+    conn: &Connection,
+    post: i64,
+    platform: &str,
+    generation: i64,
+    t: i64,
+) -> rusqlite::Result<()> {
     jobs::enqueue(
         conn,
         &NewJob {
@@ -490,7 +557,9 @@ pub fn enqueue(conn: &Connection, post: i64, platform: &str, generation: i64, t:
 /// The person confirmed the post's pending action (`connectors::confirm`): the post must still be exactly what the
 /// preview showed and pass its blocking checks; then one publish job per platform is queued.
 pub fn send(conn: &Connection, c: &integ::Confirmed) -> Result<Value, String> {
-    let id = c.action.payload["post"].as_i64().ok_or("the action names no post")?;
+    let id = c.action.payload["post"]
+        .as_i64()
+        .ok_or("the action names no post")?;
     let full = social::get(conn, id).map_err(|e| e.to_string())?;
     if c.action.payload["digest"].as_str() != Some(social::digest(&full).as_str()) {
         return Err("the post changed since this preview: look at it again before sending".into());
@@ -499,7 +568,11 @@ pub fn send(conn: &Connection, c: &integ::Confirmed) -> Result<Value, String> {
     if !blocked.is_empty() {
         return Err(format!(
             "can't send: {}",
-            blocked.iter().map(|c| c.message.as_str()).collect::<Vec<_>>().join("; ")
+            blocked
+                .iter()
+                .map(|c| c.message.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
         ));
     }
     let t = now();
@@ -528,10 +601,13 @@ pub fn retry(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let t = now();
     let mut queued = Vec::new();
     for target in &full.targets {
-        if only.is_some_and(|o| o != target.platform) || !["failed", "unknown"].contains(&target.state.as_str()) {
+        if only.is_some_and(|o| o != target.platform)
+            || !["failed", "unknown"].contains(&target.state.as_str())
+        {
             continue;
         }
-        let generation = social::requeue(&conn, id, &target.platform, t).map_err(|e| bad(e.to_string()))?;
+        let generation =
+            social::requeue(&conn, id, &target.platform, t).map_err(|e| bad(e.to_string()))?;
         enqueue(&conn, id, &target.platform, generation, t).map_err(internal)?;
         queued.push(target.platform.clone());
     }
@@ -548,7 +624,8 @@ pub fn resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let answer = str_of(p, "answer").ok_or_else(|| bad("\"answer\" is posted or send_again"))?;
     let conn = open_db(d)?;
     let t = now();
-    let generation = publish::resolve_unknown(&conn, id, &platform, answer, str_of(p, "url"), t).map_err(bad)?;
+    let generation =
+        publish::resolve_unknown(&conn, id, &platform, answer, str_of(p, "url"), t).map_err(bad)?;
     if let Some(g) = generation {
         enqueue(&conn, id, &platform, g, t).map_err(internal)?;
     }
@@ -573,14 +650,23 @@ pub fn delete(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             continue;
         };
         let token = linkedin::usable_token(s.as_ref(), now()).map_err(|e| bad(e.to_string()))?;
-        LinkedIn::new(&cfg.social.linkedin.api_base, &cfg.social.linkedin.version, &token.access_token)
-            .delete_post(urn)
-            .map_err(|e| bad(e.to_string()))?;
+        LinkedIn::new(
+            &cfg.social.linkedin.api_base,
+            &cfg.social.linkedin.version,
+            &token.access_token,
+        )
+        .delete_post(urn)
+        .map_err(|e| bad(e.to_string()))?;
         social::move_target(
             &conn,
             id,
             &t.platform,
-            &social::Move { state: "deleted", error: None, remote_id: None, url: None },
+            &social::Move {
+                state: "deleted",
+                error: None,
+                remote_id: None,
+                url: None,
+            },
             now(),
         )
         .map_err(internal)?;
@@ -593,12 +679,22 @@ pub fn delete(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 /// The Inbox buttons of the social items. `None` when the item isn't one of them.
-pub fn resolve_inbox(d: &Daemon, kind: &str, key: &str, action: &str) -> Option<Result<String, (Code, String)>> {
+pub fn resolve_inbox(
+    d: &Daemon,
+    kind: &str,
+    key: &str,
+    action: &str,
+) -> Option<Result<String, (Code, String)>> {
     if !kind.starts_with("social_") || action == "dismiss" {
         return None;
     }
     let mut parts = key.split(':');
-    let r = match (kind, parts.next(), parts.next().and_then(|x| x.parse::<i64>().ok()), parts.next()) {
+    let r = match (
+        kind,
+        parts.next(),
+        parts.next().and_then(|x| x.parse::<i64>().ok()),
+        parts.next(),
+    ) {
         ("social_unknown", Some("post"), Some(id), Some(platform)) => {
             let mut p = Map::new();
             p.insert("post".into(), json!(id));
@@ -623,7 +719,9 @@ pub fn resolve_inbox(d: &Daemon, kind: &str, key: &str, action: &str) -> Option<
             p.insert("platform".into(), json!(LINKEDIN));
             connect(d, &p).map(|_| "a LinkedIn sign-in opened in the browser".to_string())
         }
-        _ => Err(bad(format!("{action:?} isn't supported for {kind:?} items"))),
+        _ => Err(bad(format!(
+            "{action:?} isn't supported for {kind:?} items"
+        ))),
     };
     Some(r)
 }
@@ -640,11 +738,16 @@ pub fn tick(d: &Daemon) {
         return;
     }
     let conn = d.db();
-    let when = d.clock.day_of(token.expires_at).format("%a %-d %b").to_string();
+    let when = d
+        .clock
+        .day_of(token.expires_at)
+        .format("%a %-d %b")
+        .to_string();
     let (title, body) = if token.expires_at <= t {
         (
             "LinkedIn sign-in ended".to_string(),
-            "LinkedIn's sign-ins last 60 days. Reconnect to post again (one browser round trip).".to_string(),
+            "LinkedIn's sign-ins last 60 days. Reconnect to post again (one browser round trip)."
+                .to_string(),
         )
     } else {
         (
@@ -694,7 +797,10 @@ impl Handler for SocialHandler {
     }
 
     fn run(&self, job: &jobs::Job, _ctx: &RunCtx<'_>) -> Result<Outcome, String> {
-        let (Some(post), Some(platform)) = (job.payload["post"].as_i64(), job.payload["platform"].as_str()) else {
+        let (Some(post), Some(platform)) = (
+            job.payload["post"].as_i64(),
+            job.payload["platform"].as_str(),
+        ) else {
             return Ok(Outcome::Done);
         };
         let cfg = config(&self.d);
@@ -712,9 +818,17 @@ impl Handler for SocialHandler {
                 if let Some(t) = full.target(platform) {
                     let name = social::platform_name(platform);
                     match t.state.as_str() {
-                        "posted" => notify(&format!("Posted to {name}"), t.url.as_deref().unwrap_or("")),
-                        "failed" => notify(&format!("{name} post not sent"), t.error.as_deref().unwrap_or("")),
-                        "unknown" => notify(&format!("Did your {name} post go out?"), "Almanac asks in the Inbox"),
+                        "posted" => {
+                            notify(&format!("Posted to {name}"), t.url.as_deref().unwrap_or(""))
+                        }
+                        "failed" => notify(
+                            &format!("{name} post not sent"),
+                            t.error.as_deref().unwrap_or(""),
+                        ),
+                        "unknown" => notify(
+                            &format!("Did your {name} post go out?"),
+                            "Almanac asks in the Inbox",
+                        ),
                         _ => {}
                     }
                 }
@@ -730,7 +844,11 @@ impl Handler for SocialHandler {
 
 /// The path of a still frame for a video in a post's preview, made once under the cache.
 pub fn poster(d: &Daemon, sha256: &str, video: &Path) -> Option<std::path::PathBuf> {
-    let out = d.paths.cache_dir.join("social").join(format!("{}.png", &sha256[..16.min(sha256.len())]));
+    let out = d
+        .paths
+        .cache_dir
+        .join("social")
+        .join(format!("{}.png", &sha256[..16.min(sha256.len())]));
     if out.exists() || almanac_connect::media::poster_frame(video, &out).is_ok() {
         Some(out)
     } else {
@@ -746,7 +864,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     fn daemon(name: &str, config_toml: &str) -> Arc<Daemon> {
-        let root = std::env::temp_dir().join(format!("almanacd-social-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("almanacd-social-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let paths = Paths::under(&root);
         std::fs::create_dir_all(&paths.config_dir).unwrap();
@@ -756,7 +875,10 @@ mod tests {
         Arc::new(Daemon::new(
             paths,
             Config::default(),
-            almanac_core::day::DayClock::new(chrono_tz::Asia::Kolkata, NaiveTime::from_hms_opt(4, 0, 0).unwrap()),
+            almanac_core::day::DayClock::new(
+                chrono_tz::Asia::Kolkata,
+                NaiveTime::from_hms_opt(4, 0, 0).unwrap(),
+            ),
             conn,
         ))
     }
@@ -767,7 +889,11 @@ mod tests {
 
     fn fake_linkedin() -> Server {
         Server::start_full(|m, p, _| {
-            let ok = |b: &str| Reply { status: 200, body: b.into(), headers: vec![] };
+            let ok = |b: &str| Reply {
+                status: 200,
+                body: b.into(),
+                headers: vec![],
+            };
             match (m, p.split('?').next().unwrap_or("")) {
                 ("GET", "/v2/userinfo") => ok(r#"{"sub":"P1","name":"Test Person"}"#),
                 ("POST", "/rest/posts") => Reply {
@@ -775,8 +901,16 @@ mod tests {
                     body: String::new(),
                     headers: vec![("x-restli-id".into(), "urn:li:share:42".into())],
                 },
-                ("DELETE", _) => Reply { status: 204, body: String::new(), headers: vec![] },
-                _ => Reply { status: 404, body: "{}".into(), headers: vec![] },
+                ("DELETE", _) => Reply {
+                    status: 204,
+                    body: String::new(),
+                    headers: vec![],
+                },
+                _ => Reply {
+                    status: 404,
+                    body: "{}".into(),
+                    headers: vec![],
+                },
             }
         })
     }
@@ -788,14 +922,30 @@ mod tests {
         );
         let cfg = config(&d);
         let s = secrets_of(&d, &cfg);
-        linkedin::store_app(s.as_ref(), &linkedin::App { client_id: "cid".into(), client_secret: "sec".into() }).unwrap();
-        linkedin::store_token(s.as_ref(), &linkedin::Token { access_token: "tok".into(), expires_at: now() + 30 * 86_400 })
-            .unwrap();
+        linkedin::store_app(
+            s.as_ref(),
+            &linkedin::App {
+                client_id: "cid".into(),
+                client_secret: "sec".into(),
+            },
+        )
+        .unwrap();
+        linkedin::store_token(
+            s.as_ref(),
+            &linkedin::Token {
+                access_token: "tok".into(),
+                expires_at: now() + 30 * 86_400,
+            },
+        )
+        .unwrap();
         d
     }
 
     fn run_jobs(d: &Arc<Daemon>) -> usize {
-        let h = SocialHandler { d: d.clone(), notify: false };
+        let h = SocialHandler {
+            d: d.clone(),
+            notify: false,
+        };
         let stop = AtomicBool::new(false);
         let mut ran = 0;
         loop {
@@ -804,7 +954,13 @@ mod tests {
                 jobs::claim_where(
                     &mut conn,
                     Lane::Io,
-                    &jobs::Conditions { online: true, on_ac: true, battery_pct: 100, idle: true, trowel: true },
+                    &jobs::Conditions {
+                        online: true,
+                        on_ac: true,
+                        battery_pct: 100,
+                        idle: true,
+                        trowel: true,
+                    },
                     now() + 1,
                     &|k| k == JOB_KIND,
                 )
@@ -831,14 +987,24 @@ mod tests {
         let r = create(&d, &obj(json!({"text": "Shipped the recorder (finally)"}))).unwrap();
         let (post, action) = (r["post"].as_i64().unwrap(), r["action"].as_i64().unwrap());
         assert_eq!(r["state"], "waiting");
-        assert!(r["preview"].as_str().unwrap().contains("> Shipped the recorder (finally)"));
+        assert!(r["preview"]
+            .as_str()
+            .unwrap()
+            .contains("> Shipped the recorder (finally)"));
         assert!(r["preview"].as_str().unwrap().contains("Connections only"));
         // Nothing happened yet: no job, no request.
         assert_eq!(run_jobs(&d), 0);
         assert_eq!(fake.count("POST /rest/posts"), 0);
         // The person edits the preview; the action's digest follows the text.
-        let e = edit(&d, &obj(json!({"post": post, "text": "Shipped the recorder."}))).unwrap();
-        assert_eq!(e["digest"], integ::get(&d.db(), action).unwrap().payload["digest"]);
+        let e = edit(
+            &d,
+            &obj(json!({"post": post, "text": "Shipped the recorder."})),
+        )
+        .unwrap();
+        assert_eq!(
+            e["digest"],
+            integ::get(&d.db(), action).unwrap().payload["digest"]
+        );
         // ↵, twice.
         let sent = crate::connectors::confirm(&d, action).unwrap();
         assert_eq!(sent["state"], "sent", "{sent}");
@@ -848,9 +1014,17 @@ mod tests {
         assert_eq!(fake.count("POST /rest/posts"), 1);
         let g = get(&d, &obj(json!({"post": post}))).unwrap();
         assert_eq!(g["state"], "posted");
-        assert_eq!(g["full"]["targets"][0]["url"], "https://www.linkedin.com/feed/update/urn:li:share:42/");
+        assert_eq!(
+            g["full"]["targets"][0]["url"],
+            "https://www.linkedin.com/feed/update/urn:li:share:42/"
+        );
         let body: Value = serde_json::from_str(
-            &fake.requests().into_iter().find(|r| r.line == "POST /rest/posts").unwrap().body,
+            &fake
+                .requests()
+                .into_iter()
+                .find(|r| r.line == "POST /rest/posts")
+                .unwrap()
+                .body,
         )
         .unwrap();
         assert_eq!(body["commentary"], "Shipped the recorder.");
@@ -860,28 +1034,50 @@ mod tests {
         // Deleting removes it from LinkedIn and keeps the row.
         delete(&d, &obj(json!({"post": post}))).unwrap();
         assert_eq!(fake.count("DELETE /rest/posts/urn%3Ali%3Ashare%3A42"), 1);
-        assert_eq!(get(&d, &obj(json!({"post": post}))).unwrap()["state"], "deleted");
+        assert_eq!(
+            get(&d, &obj(json!({"post": post}))).unwrap()["state"],
+            "deleted"
+        );
     }
 
     #[test]
     fn a_blocked_or_changed_post_is_not_sent_and_a_discarded_one_is_gone() {
         let fake = fake_linkedin();
         let d = connected("blocked", &fake);
-        let r = create(&d, &obj(json!({"text": "token ghp_0123456789abcdefABCDEF0123456789abcd"}))).unwrap();
+        let r = create(
+            &d,
+            &obj(json!({"text": "token ghp_0123456789abcdefABCDEF0123456789abcd"})),
+        )
+        .unwrap();
         assert!(!r["blocked"].as_array().unwrap().is_empty());
         let out = crate::connectors::confirm(&d, r["action"].as_i64().unwrap()).unwrap();
-        assert!(out["error"].as_str().unwrap().contains("can't send"), "{out}");
+        assert!(
+            out["error"].as_str().unwrap().contains("can't send"),
+            "{out}"
+        );
         assert_eq!(run_jobs(&d), 0);
         // A post changed behind the preview's back (not through post_edit) is refused.
         let r = create(&d, &obj(json!({"text": "fine"}))).unwrap();
         d.db()
-            .execute("UPDATE post_texts SET final='sneaky' WHERE post_id=?1", [r["post"].as_i64().unwrap()])
+            .execute(
+                "UPDATE post_texts SET final='sneaky' WHERE post_id=?1",
+                [r["post"].as_i64().unwrap()],
+            )
             .unwrap();
         let out = crate::connectors::confirm(&d, r["action"].as_i64().unwrap()).unwrap();
-        assert!(out["error"].as_str().unwrap().contains("changed since this preview"), "{out}");
+        assert!(
+            out["error"]
+                .as_str()
+                .unwrap()
+                .contains("changed since this preview"),
+            "{out}"
+        );
         let r = create(&d, &obj(json!({"text": "bye"}))).unwrap();
         crate::connectors::discard(&d, r["action"].as_i64().unwrap()).unwrap();
-        assert_eq!(get(&d, &obj(json!({"post": r["post"]}))).unwrap()["state"], "discarded");
+        assert_eq!(
+            get(&d, &obj(json!({"post": r["post"]}))).unwrap()["state"],
+            "discarded"
+        );
         assert_eq!(fake.count("POST /rest/posts"), 0);
     }
 
@@ -890,17 +1086,33 @@ mod tests {
         let d = daemon("none", "[social]\nsecrets = \"file\"\n");
         let st = status(&d).unwrap();
         assert_eq!(st["accounts"][0]["state"], "needs_app");
-        assert!(connect(&d, &obj(json!({"platform": "linkedin"}))).unwrap_err().1.contains("client id"));
-        assert!(create(&d, &obj(json!({"text": "x", "platforms": ["x"]}))).is_err(), "X isn't built");
+        assert!(connect(&d, &obj(json!({"platform": "linkedin"})))
+            .unwrap_err()
+            .1
+            .contains("client id"));
+        assert!(
+            create(&d, &obj(json!({"text": "x", "platforms": ["x"]}))).is_err(),
+            "X isn't built"
+        );
         let cfg = config(&d);
         let s = secrets_of(&d, &cfg);
-        linkedin::store_token(s.as_ref(), &linkedin::Token { access_token: "t".into(), expires_at: now() + 3 * 86_400 })
-            .unwrap();
+        linkedin::store_token(
+            s.as_ref(),
+            &linkedin::Token {
+                access_token: "t".into(),
+                expires_at: now() + 3 * 86_400,
+            },
+        )
+        .unwrap();
         tick(&d);
         tick(&d);
         let n: i64 = d
             .db()
-            .query_row("SELECT count(*) FROM inbox WHERE kind='social_expiry' AND state='open'", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM inbox WHERE kind='social_expiry' AND state='open'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(n, 1);
         // Disconnecting removes the token.

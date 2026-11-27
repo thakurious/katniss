@@ -47,7 +47,9 @@ impl Server {
     }
 
     /// Like [`Server::start`], answering with headers.
-    pub fn start_full(handler: impl Fn(&str, &str, &str) -> Reply + Send + Sync + 'static) -> Server {
+    pub fn start_full(
+        handler: impl Fn(&str, &str, &str) -> Reply + Send + Sync + 'static,
+    ) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();

@@ -100,9 +100,18 @@ pub fn video_header(head: &[u8]) -> Option<&'static str> {
 }
 
 /// What `ffprobe` says about a video: `(duration_ms, width, height, codec)`.
-pub fn probe_video(path: &Path) -> Result<(Option<i64>, Option<u32>, Option<u32>, Option<String>), String> {
+pub type Probe = (Option<i64>, Option<u32>, Option<u32>, Option<String>);
+
+pub fn probe_video(path: &Path) -> Result<Probe, String> {
     let out = Command::new("ffprobe")
-        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
         .arg(path)
         .stdin(Stdio::null())
         .output()
@@ -117,7 +126,7 @@ pub fn probe_video(path: &Path) -> Result<(Option<i64>, Option<u32>, Option<u32>
     parse_probe(&String::from_utf8_lossy(&out.stdout))
 }
 
-pub fn parse_probe(json: &str) -> Result<(Option<i64>, Option<u32>, Option<u32>, Option<String>), String> {
+pub fn parse_probe(json: &str) -> Result<Probe, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("ffprobe: {e}"))?;
     let duration = v["format"]["duration"]
         .as_str()
@@ -133,7 +142,9 @@ pub fn parse_probe(json: &str) -> Result<(Option<i64>, Option<u32>, Option<u32>,
         duration,
         dim("width"),
         dim("height"),
-        video.and_then(|s| s["codec_name"].as_str()).map(str::to_string),
+        video
+            .and_then(|s| s["codec_name"].as_str())
+            .map(str::to_string),
     ))
 }
 
@@ -207,7 +218,10 @@ pub fn poster_frame(video: &Path, out: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err(format!("ffmpeg couldn't take a frame of {}", video.display()))
+    Err(format!(
+        "ffmpeg couldn't take a frame of {}",
+        video.display()
+    ))
 }
 
 #[cfg(test)]
@@ -219,19 +233,34 @@ mod tests {
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         png.extend_from_slice(&1200u32.to_be_bytes());
         png.extend_from_slice(&630u32.to_be_bytes());
-        assert_eq!(image_header(&png), Some(("image/png", Some(1200), Some(630))));
+        assert_eq!(
+            image_header(&png),
+            Some(("image/png", Some(1200), Some(630)))
+        );
         let mut gif = b"GIF89a".to_vec();
         gif.extend_from_slice(&320u16.to_le_bytes());
         gif.extend_from_slice(&200u16.to_le_bytes());
-        assert_eq!(image_header(&gif), Some(("image/gif", Some(320), Some(200))));
+        assert_eq!(
+            image_header(&gif),
+            Some(("image/gif", Some(320), Some(200)))
+        );
         // SOI, an APP0 segment, then SOF0 with height 480 and width 640.
         let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00];
         jpg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0xE0, 0x02, 0x80]);
-        assert_eq!(image_header(&jpg), Some(("image/jpeg", Some(640), Some(480))));
-        assert_eq!(image_header(b"RIFF\0\0\0\0WEBPVP8 "), Some(("image/webp", None, None)));
+        assert_eq!(
+            image_header(&jpg),
+            Some(("image/jpeg", Some(640), Some(480)))
+        );
+        assert_eq!(
+            image_header(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(("image/webp", None, None))
+        );
         assert_eq!(image_header(b"hello"), None);
         assert_eq!(video_header(b"\0\0\0\x20ftypisom\0\0"), Some("video/mp4"));
-        assert_eq!(video_header(b"\0\0\0\x14ftypqt  \0\0"), Some("video/quicktime"));
+        assert_eq!(
+            video_header(b"\0\0\0\x14ftypqt  \0\0"),
+            Some("video/quicktime")
+        );
         assert_eq!(video_header(b"plain"), None);
     }
 
@@ -255,11 +284,16 @@ mod tests {
         png.extend_from_slice(&32u32.to_be_bytes());
         std::fs::write(&p, &png).unwrap();
         let m = inspect(&p).unwrap();
-        assert_eq!((m.kind.as_str(), m.mime.as_str(), m.width, m.height), ("image", "image/png", Some(64), Some(32)));
+        assert_eq!(
+            (m.kind.as_str(), m.mime.as_str(), m.width, m.height),
+            ("image", "image/png", Some(64), Some(32))
+        );
         assert_eq!(m.bytes, png.len() as u64);
         assert_eq!(m.sha256.len(), 64);
         std::fs::write(dir.join("notes.txt"), "hi").unwrap();
-        assert!(inspect(&dir.join("notes.txt")).unwrap_err().contains("not an image"));
+        assert!(inspect(&dir.join("notes.txt"))
+            .unwrap_err()
+            .contains("not an image"));
         assert!(inspect(&dir.join("missing.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
