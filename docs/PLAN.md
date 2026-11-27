@@ -2061,6 +2061,20 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   the person's yes; never confirm). Each tool call is shown as a `step`.
 - **What the model gets up front**, to save round trips: today's date and the time, the open todos' titles (≤ 30), the followed people and
   channels, the projects, the running timer, a live recording, and the Trowel view and row the request came from ("mark *this* done").
+- **Measured 2026-11-27 (spike S2, `scripts/a17-brain-spike.py`, read only: every write tool removed).** The process was up with
+  Almanac's MCP connected 0.49 s after start, with `--tools ""` (32 tools seen, the 48 less the 16 write tools); three turns over
+  stdin worked; it exited 0.62 s after stdin closed. Sonnet, effort low, on the human's two examples and a follow-up:
+  | Request | Tool calls | Model requests | Turn |
+  |---|---|---|---|
+  | "mark the task for authentication feature done" | `list_todos` ×3 (auth, login, open) | 4 | 5.2 s |
+  | "send a message to jazer on slack with today's daybook report" | `get_day` today, `search_slack` Jazer | 3 | 4.7 s |
+  | "ok, use yesterday's then" | `get_day` yesterday | 2 | 3.3 s |
+  The tools answered in 0.02–0.11 s; each model round trip costs about 1.3–1.6 s, so **round trips are the latency**. Behaviour was
+  right on the second and third (today's Daybook not written → offered a draft from the day's evidence; then a short message from
+  yesterday's), but the first guessed the open Jira issue AD-2320 after three searches without mentioning the 10 suggested "auth"
+  todos, and the replies were too long to speak. Hence, built into A17: `resolve` (one ranked call instead of several searches), the
+  context given up front (below, so "today's Daybook isn't written" needs no call), and the `say`/screen split of A17.5. Five-hour
+  utilization went from 0.67 to 0.70 for 9 requests. Not measured yet: Haiku 5.5 on the same turns (ask first).
 - **Model and budget:** `llm.models.assistant` (default `sonnet`, Sonnet 5.5, effort low); the usage guard's "Ask, voice" row (Claude until
   90 %); `llm_usage.purpose = assistant`. A request takes 1 to 4 model turns inside one process.
 - **Backup:** when Claude is out (rate-limited, ≥ 90 %, logged out) the fast path still works and the Island says the rest waits for
@@ -2094,7 +2108,7 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
 - **Kept warm, D4 kept in spirit.** Cold loading costs 0.5 to 2.4 s, so the model loads when the talk key goes down (in parallel with
   the speech) and stays loaded in a voice helper until 5 minutes without a request, then the process exits and the memory is returned.
   The helper is native, like `almanac-diarize`: `almanac-voice`, linking libwhisper (Almanac's whisper.cpp build) and the sherpa-onnx C
-  API (D21: Silero VAD, Parakeet, TTS in A17.5, keyword spotting in A17.9), with no Cargo dependency. The window is the clip's length
+  API (D21: Silero VAD, Parakeet, keyword spotting in A17.9), and it runs Piper for the spoken replies (A17.5, P-D37); no Cargo dependency. The window is the clip's length
   plus 1.3 s (`-ac`), and a guard drops a repeated tail.
 - **Names:** whisper's `--prompt` carries the vocabulary (followed people, meeting people, projects, features, the sprint's Jira keys;
   ≤ 200 tokens), so "Jazer", "Trowel" and "AD-2320" come out spelled right. `resolve` catches what still doesn't (Parakeet takes no
@@ -2116,9 +2130,19 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   typed use.
 - **Spoken replies (D34).** Every turn carries two texts: `say` (one or two sentences, written to be heard: no IDs, no URLs, numbers in
   words) and the full text for the screen. `say` is spoken on this machine and played with `pw-play` while the Island shows it.
-  - Engine: sherpa-onnx offline TTS (approved in D21; the release used for diarization is the `no-tts` build, so the TTS build of the
-    same version is needed) with a Kokoro voice (English, and Hindi voices) or a Piper voice. Spike S1b picks it by time to first sound
-    (target ≤ 400 ms for a short sentence) and how it sounds to the human.
+  - **Engine, measured 2026-11-27 (spike S1b, `scripts/a17-tts-bench.py`; samples in `~/.local/share/almanac/voice-bench/tts-samples-2/`):**
+    | Voice | Runtime | First sound, warm | Cold | Speed (warm RTF) | What whisper heard back |
+    |---|---|---|---|---|---|
+    | Kokoro `af_heart`, `bm_george` (int8) | sherpa-onnx 2.0.3 | 1.9–5.8 s | 3.4–7.5 s | 0.8–1.3 (≈ real time) | English right; Hinglish loses every word outside its English lexicon ("Rahul message. Ka day book.") |
+    | Kokoro `hf_alpha`, `hm_omega` (Hindi) | sherpa-onnx 2.0.3 | — | — | — | noise (whisper heard Japanese): sherpa-onnx ≥ 2.0 has no espeak-ng, so no Hindi |
+    | **Piper `en_US-lessac-medium`** | Piper 2023.11.14-2 (espeak-ng inside) | **0.12–0.35 s** | 0.48–0.61 s | 0.04–0.10 | English right, "FusionAuth" and "Auth0" included |
+    | Piper `en_US-ryan-high` | Piper | 0.58–1.67 s | 0.94–1.79 s | 0.26–0.30 | (higher quality, 4–6× slower) |
+    | **Piper `hi_IN-pratham-medium`, `hi_IN-priyamvada-medium`** | Piper | **0.21–0.39 s** | 0.63–0.79 s | 0.05–0.07 | Hindi in Devanagari right; Latin-script Hinglish garbled |
+    Piper/Kitten voices inside sherpa-onnx 2.0.3 don't run at all without an external phonemizer. So: **Piper's standalone binary**
+    (P-D37), an English and a Hindi voice kept loaded in the voice helper (`--output-raw` to `pw-play`), and Kokoro dropped.
+  - **Language of the spoken text:** `say` is English (English voice) or Hindi in Devanagari (Hindi voice), never Latin-script Hinglish,
+    which neither voice reads. The model answers in the language the person used, writing Hindi in Devanagari and names in the
+    script of the voice (it can transliterate). The screen text stays as written.
   - It speaks sentence by sentence as the reply streams, so the first sentence plays before the rest is written.
   - Holding the talk key stops it at once (barge-in), and so does the Island's Stop.
   - While a call is being recorded it doesn't speak (it would be in the recording and in the room), and the reply is text only. Do Not
@@ -2137,10 +2161,14 @@ asking, with a backup (CLAUDE.md).
 - **S1, speech:** the speed half is done (A17.4's table). The accuracy half: 20 requests the human records (English, Hinglish, Hindi; with
   names, Jira keys and times), each under 10 s (a spike's short test), run through turbo `-l en` with a short window and the name prompt,
   and through Parakeet v3. Gate: the meaning is right in ≥ 18 of 20, names right in ≥ 18 of 20, and ≤ 1.5 s p50 warm.
-- **S1b, voice out:** the TTS build of sherpa-onnx with one Kokoro and one Piper voice, English and Hindi. Measure time to first sound,
-  real-time factor and RAM, and the human picks the voice by ear.
-- **S2, brain:** the long-lived `claude` process with `--tools ""` and an MCP config. Check that the MCP tools are usable and two turns over
-  stdin work, and measure start-up, first token and the time per tool call, plus a clean exit. About 10 `claude -p` turns: ask first.
+- **How to run S1's accuracy half** (`scripts/a17-voice-requests.py`): `list` shows the 20 requests filled with the human's people,
+  projects, Jira keys and PRs (read from almanacd over an agent connection, so none are in the repo); `record` walks through them (Enter
+  starts, Enter stops; redo, play back, skip, quit and resume; 3 free requests of their own) into
+  `~/.local/share/almanac/voice-bench/<session>/`; `analyze` runs turbo `-l en` short window with and without the name prompt and
+  Parakeet, scores key terms and names, times warm and cold, and writes `results.md`, which the agent then reads for meaning.
+- **S1b, voice out: done** (A17.5's table). The human picks the English and Hindi voices by ear.
+- **S2, brain: done** (A17.3's table). Next measurement, with the human's yes: the same turns on Haiku 5.5, and on Sonnet with `resolve`
+  and the up-front context once they exist.
 
 ### A17.8 Order
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).

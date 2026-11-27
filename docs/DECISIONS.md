@@ -283,6 +283,9 @@ say so explicitly.
 The assistant speaks its replies, generated on this machine. The engine is chosen by the same kind of benchmark as D30 (time to first
 sound, quality in English and Hindi). The recommended runtime is sherpa-onnx (already approved in D21), which runs Kokoro and Piper
 voices, so there is no new library. The rules are in PLAN A17.5.
+**Amended by measurement (2026-11-27, spike S1b):** sherpa-onnx ≥ 2.0 no longer contains espeak-ng, so its Kokoro speaks only words in
+its English lexicon and its Hindi voices produce noise, and Kokoro runs at about real time on this CPU (≈ 2 s before the first sound).
+Piper's standalone binary speaks English and Hindi correctly with the first sound in 0.12–0.39 s. Proposed as P-D37.
 
 ## D35. Trowel's tools are reached through Almanac (agent, 2026-11-27, the human said "as you see fit")
 Almanac calls Trowel's socket for the assistant. There is no Trowel change, and Trowel stays free of Almanac code. A generic
@@ -292,3 +295,11 @@ Almanac calls Trowel's socket for the assistant. There is no Trowel change, and 
 Hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking). Conversations are kept redacted for 7 days and
 never go into the vault or the index. **Later the human wants a wake word** ("hey …", like "Hey Siri"): PLAN A17.9 plans it, and the
 capture layer is built from the start to take either trigger.
+
+## P-D37. Spoken replies with Piper's standalone binary (agent, 2026-11-27, for the human to approve: a new dependency)
+Piper 2023.11.14-2 (rhasspy/piper, MIT; it bundles espeak-ng, GPL-3, and onnxruntime 1.14) run as a child process of the voice helper,
+not linked; voices from rhasspy/piper-voices v1.0.0: one English (`en_US-lessac-medium` measured; the human picks by ear) and one
+Hindi (`hi_IN-pratham-medium` or `hi_IN-priyamvada-medium`), about 63 MB each, in `~/.local/share/almanac/models/piper/`. Upstream
+is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and kept as it is. The alternative,
+sherpa-onnx 2.0.3 with an external phonemizer (system `espeak-ng` through `phoneme_codepoints` in the C API), needs a system package
+and more code for the same voices.
