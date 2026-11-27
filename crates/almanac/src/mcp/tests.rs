@@ -14,7 +14,7 @@ struct Fake {
 
 impl Backend for Fake {
     fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
-        self.calls.push((op.to_string(), params));
+        self.calls.push((op.to_string(), params.clone()));
         if let Some(e) = &self.fail {
             return Err(e.clone());
         }
@@ -25,6 +25,14 @@ impl Backend for Fake {
             "mail_compose" => json!({"action": 7, "preview": "**To:** a@b.com"}),
             "time_day" => {
                 json!({"entries": [{"id": 1, "running": false}, {"id": 2, "running": true, "todo_text": "x"}]})
+            }
+            "time_running" => {
+                assert_eq!(
+                    params["peek"],
+                    json!(true),
+                    "an agent leaves the idle notice to the person"
+                );
+                json!({"entry": {"id": 2, "running": true, "todo_text": "x"}})
             }
             "status" => json!({"daemon": "ok"}),
             "integrations_status" => {

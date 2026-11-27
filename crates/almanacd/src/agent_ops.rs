@@ -150,7 +150,8 @@ pub fn day_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         )
         .optional()
         .map_err(internal)?;
-    let markdown = note_path_in(&conn, &format!("day:{key}")).and_then(|rel| {
+    let note = note_path_in(&conn, &format!("day:{key}"));
+    let markdown = note.as_ref().and_then(|rel| {
         std::fs::read_to_string(d.paths.expand(&d.config.vault.path).join(rel))
             .ok()
             .map(|t| readable(&t))
@@ -190,7 +191,8 @@ pub fn day_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     }
     Ok(
         json!({"day": key, "state": row.as_ref().and_then(|r| r.0.clone()), "standup": row.and_then(|r| r.1),
-              "daybook": markdown, "sessions": sessions, "commits": commits}),
+              "daybook": markdown, "sessions": sessions, "commits": commits, "note": note,
+              "obsidian_url": note.as_deref().map(|n| almanac_core::paths::obsidian_url(&d.config.vault.path, n))}),
     )
 }
 

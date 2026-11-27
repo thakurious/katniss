@@ -101,3 +101,44 @@ mod tests {
         assert_eq!(p.expand("~other/x"), PathBuf::from("~other/x"));
     }
 }
+
+/// `obsidian://open?vault=<name>&file=<note without .md>`, percent-encoded: the link that opens a vault note in Obsidian.
+/// `vault_path` is the vault's folder (its last part is the vault's name), `note_rel` the note's path inside it.
+pub fn obsidian_url(vault_path: &str, note_rel: &str) -> String {
+    let vault = Path::new(vault_path.trim_end_matches('/'))
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let file = note_rel.strip_suffix(".md").unwrap_or(note_rel);
+    format!(
+        "obsidian://open?vault={}&file={}",
+        url_enc(&vault),
+        url_enc(file)
+    )
+}
+
+fn url_enc(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod obsidian_tests {
+    #[test]
+    fn an_obsidian_link_names_the_vault_folder_and_encodes_the_note() {
+        assert_eq!(
+            super::obsidian_url(
+                "/home/u/Documents/Obsidian Vault/",
+                "Almanac/Meetings/a b.md"
+            ),
+            "obsidian://open?vault=Obsidian%20Vault&file=Almanac%2FMeetings%2Fa%20b"
+        );
+    }
+}

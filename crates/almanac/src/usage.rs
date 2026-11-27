@@ -7,10 +7,8 @@ use std::process::ExitCode;
 
 use almanac_core::config::Config;
 use almanac_core::paths::Paths;
-use almanac_llm::usage::{route, Class, Route};
-use almanac_llm::{summarize, Client, Utilization};
-use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
+use almanac_llm::{summarize, Utilization};
+use serde_json::Value;
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -20,97 +18,20 @@ fn now() -> i64 {
 
 pub fn run(cli: &crate::Cli, paths: &Paths, days: u32) -> anyhow::Result<ExitCode> {
     let config = almanac_core::settings::load(paths)?;
-    let client = Client::new(&config.llm, paths);
     let t = now();
-    let util = client.utilization(t);
-    let fallback_ok = client_fallback_ok(&client);
-    let routes = [
-        ("bulk", Class::Bulk),
-        ("synthesis", Class::Synth),
-        ("ask", Class::Interactive),
-    ]
-    .map(|(name, class)| {
-        let r = route(class, util.as_ref(), &config.llm, fallback_ok, 0, false, t);
-        (name, describe(r, t))
-    });
-
-    let db = paths.db_file();
-    let mut grouping: Option<i64> = None;
-    let mut last_reading: Option<(i64, f64)> = None;
-    let (rows, pending) = if db.exists() {
-        let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        grouping = almanac_llm::group::estimate_calls(&conn).ok();
-        // The usage endpoint answers 429 when polled often; the daemon's last call recorded a reading.
-        last_reading = conn
-            .query_row(
-                "SELECT ts, utilization FROM llm_usage WHERE utilization IS NOT NULL ORDER BY ts DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .ok();
-        (
-            usage_rows(&conn, t - i64::from(days) * 86_400)?,
-            summarize::count_pending(&conn).ok(),
+    // The same report the daemon's `usage` op gives (V1); this path also works while the daemon is down.
+    let r = almanac_llm::report::usage(&config, paths, days, t)?;
+    crate::print(cli.json, &r.json, || {
+        text(
+            &r.json,
+            r.util.as_ref(),
+            r.last_reading,
+            t,
+            &config,
+            &r.routes,
         )
-    } else {
-        (Vec::new(), None)
-    };
-
-    let v = json!({
-        "enabled": config.llm.enabled,
-        "utilization": util.map(|u| json!({
-            "five_hour": u.five_hour, "seven_day": u.seven_day,
-            "five_hour_resets": u.five_hour_resets, "seven_day_resets": u.seven_day_resets})),
-        "routes": routes.iter().map(|(n, r)| (n.to_string(), json!(r))).collect::<serde_json::Map<_, _>>(),
-        "last_recorded_utilization": last_reading.map(|(ts, u)| json!({"at": ts, "utilization": u})),
-        "fallback_available": fallback_ok,
-        "summaries_pending": pending,
-        "summary_calls_needed": pending.map(|p| (p as usize).div_ceil(summarize::BATCH)),
-        "grouping_calls_at_most": grouping,
-        "days": days,
-        "calls": rows,
-    });
-    crate::print(cli.json, &v, || {
-        text(&v, util.as_ref(), last_reading, t, &config, &routes)
     });
     Ok(ExitCode::SUCCESS)
-}
-
-fn client_fallback_ok(c: &Client) -> bool {
-    c.cfg.fallback.enabled
-        && almanac_llm::litellm::resolve(
-            &c.opencode_json,
-            &c.cfg.fallback.opencode_provider,
-            &c.paths,
-        )
-        .is_ok()
-}
-
-fn describe(r: Route, now: i64) -> String {
-    match r {
-        Route::Claude => "Claude".into(),
-        Route::Fallback => "LiteLLM fallback".into(),
-        Route::Wait(at) => format!("wait {} min for the window", ((at - now).max(0) + 59) / 60),
-    }
-}
-
-fn usage_rows(conn: &Connection, since: i64) -> rusqlite::Result<Vec<Value>> {
-    let mut s = conn.prepare(
-        "SELECT provider, purpose, model, count(*), sum(ok), sum(input), sum(output), sum(duration_ms)
-         FROM llm_usage WHERE ts >= ?1 GROUP BY provider, purpose, model ORDER BY provider, purpose",
-    )?;
-    let rows = s
-        .query_map([since], |r| {
-            Ok(json!({
-                "provider": r.get::<_, String>(0)?, "purpose": r.get::<_, String>(1)?,
-                "model": r.get::<_, String>(2)?, "calls": r.get::<_, i64>(3)?, "ok": r.get::<_, i64>(4)?,
-                "input_tokens": r.get::<_, i64>(5)?, "output_tokens": r.get::<_, i64>(6)?,
-                "seconds": r.get::<_, i64>(7)? / 1000,
-            }))
-        })?
-        .collect();
-    rows
 }
 
 fn pct(f: Option<f64>) -> String {
@@ -123,7 +44,7 @@ fn text(
     last_reading: Option<(i64, f64)>,
     now: i64,
     config: &Config,
-    routes: &[(&str, String)],
+    routes: &[(&'static str, String)],
 ) -> String {
     let mut o = String::from("Claude subscription\n");
     match u {

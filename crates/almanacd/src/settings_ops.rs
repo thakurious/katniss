@@ -166,3 +166,78 @@ pub fn agent_test(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         }
     }
 }
+
+/// `usage {days?}`: the usage report (`almanac_llm::report`), with a `said` sentence.
+pub fn usage_report(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let days = p
+        .get("days")
+        .and_then(Value::as_u64)
+        .map_or(7, |n| n.clamp(1, 90)) as u32;
+    let config = almanac_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+    almanac_llm::report::usage(&config, &d.paths, days, now())
+        .map(|r| r.json)
+        .map_err(|e| (Code::Internal, format!("can't read the usage: {e}")))
+}
+
+/// `doctor`: `almanac doctor --json` run from here (the checks look at this daemon from outside, so they live in the
+/// CLI), as `{checks, failed, said}`.
+pub fn doctor(_d: &Daemon) -> OpResult {
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|e| e.with_file_name("almanac"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("almanac"));
+    let out = std::process::Command::new(&exe)
+        .args(["--json", "doctor"])
+        .output()
+        .map_err(|e| (Code::Internal, format!("can't run {}: {e}", exe.display())))?;
+    let checks: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
+        (
+            Code::Internal,
+            format!(
+                "almanac doctor gave no report: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        )
+    })?;
+    Ok(doctor_report(checks))
+}
+
+/// The checks with what failed or warns, in a sentence.
+pub fn doctor_report(checks: Value) -> Value {
+    let named = |status: &str| -> Vec<String> {
+        checks
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["status"] == status)
+            .filter_map(|c| c["check"].as_str().map(str::to_string))
+            .collect()
+    };
+    let (failed, warn) = (named("fail"), named("warn"));
+    let said = match (failed.is_empty(), warn.is_empty()) {
+        (true, true) => "Everything Almanac depends on is fine.".to_string(),
+        (true, false) => format!("Nothing is broken; {} could be better.", warn.join(", ")),
+        (false, _) => format!("{} failed.", failed.join(", ")),
+    };
+    json!({"checks": checks, "failed": failed, "warnings": warn, "said": said})
+}
+
+#[cfg(test)]
+mod doctor_tests {
+    use super::*;
+
+    #[test]
+    fn the_doctor_report_says_what_failed_in_words() {
+        let ok = doctor_report(json!([{"check": "config", "status": "ok", "detail": ""}]));
+        assert_eq!(ok["said"], "Everything Almanac depends on is fine.");
+        let r = doctor_report(json!([
+            {"check": "daemon", "status": "ok", "detail": ""},
+            {"check": "trowel", "status": "warn", "detail": "not running"},
+            {"check": "whisper", "status": "fail", "detail": "no model"}
+        ]));
+        assert_eq!(r["failed"], json!(["whisper"]));
+        assert_eq!(r["warnings"], json!(["trowel"]));
+        assert_eq!(r["said"], "whisper failed.");
+    }
+}

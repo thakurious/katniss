@@ -316,26 +316,9 @@ pub fn glyph(kind: &str, tone: &str) -> Value {
     json!({"kind": kind, "tone": tone})
 }
 
-/// `obsidian://open?vault=<name>&file=<note without .md>`, percent-encoded.
+/// `obsidian://open?vault=<name>&file=<note without .md>` (the daemon returns it too, as `obsidian_url`).
 pub fn obsidian_url(vault_path: &str, note_rel: &str) -> String {
-    let vault = std::path::Path::new(vault_path.trim_end_matches('/'))
-        .file_name()
-        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let file = note_rel.strip_suffix(".md").unwrap_or(note_rel);
-    format!("obsidian://open?vault={}&file={}", enc(&vault), enc(file))
-}
-
-fn enc(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                o.push(b as char)
-            }
-            _ => o.push_str(&format!("%{b:02X}")),
-        }
-    }
-    o
+    almanac_core::paths::obsidian_url(vault_path, note_rel)
 }
 
 fn icon_for(kind: &str) -> &'static str {
@@ -1393,22 +1376,13 @@ impl Ext {
             "inbox" => self
                 .dcall(
                     "inbox_list",
-                    json!({"state": if chip == "done" { "done" } else { "open" }}),
+                    json!({"state": if chip == "done" { "done" } else { "open" }, "text": text.trim()}),
                 )
                 .map(|v| {
-                    let needle = text.to_lowercase();
                     let rows: Vec<Value> = v["items"]
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter(|it| {
-                            needle.is_empty()
-                                || it["title"]
-                                    .as_str()
-                                    .unwrap_or("")
-                                    .to_lowercase()
-                                    .contains(&needle)
-                        })
                         .map(inbox_row)
                         .collect();
                     let n = rows.len();
@@ -1948,10 +1922,8 @@ impl Ext {
                 Some(u) => self.open_url(u),
                 None => self.toast("No link for this pull request"),
             },
-            "copy-link" => match v["note"].as_str() {
-                Some(n) if self.copy(&obsidian_url(&self.vault_path(), n)) => {
-                    self.toast("Link copied")
-                }
+            "copy-link" => match v["obsidian_url"].as_str() {
+                Some(u) if self.copy(u) => self.toast("Link copied"),
                 _ => self.toast("Nothing to copy"),
             },
             "open-commit" => match v["url"].as_str() {
@@ -1975,22 +1947,15 @@ impl Ext {
     }
 
     fn meetings_view_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
-        let v = self.dcall("meeting_list", json!({"limit": 200}))?;
+        // The chip and the filter are the op's (V1): the assistant asks the same thing.
+        let v = self.dcall(
+            "meeting_list",
+            json!({"limit": 200, "state": chip, "text": text.trim()}),
+        )?;
         let today = v["today"].as_str().unwrap_or("").to_string();
         let all: Vec<Value> = v["items"].as_array().cloned().unwrap_or_default();
-        let needle = text.trim().to_lowercase();
         let rows: Vec<Value> = all
             .iter()
-            .filter(|m| crate::trowel_meetings::in_chip(m, chip))
-            .filter(|m| {
-                needle.is_empty()
-                    || m["title"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .contains(&needle)
-                    || m["attendees"].to_string().to_lowercase().contains(&needle)
-            })
             .map(|m| {
                 if self.v5 {
                     crate::trowel_meetings::meeting_row_v5(m, &today)
@@ -2003,7 +1968,7 @@ impl Ext {
         Ok((
             rows,
             format!("{n} meeting{}", if n == 1 { "" } else { "s" }),
-            Some(crate::trowel_meetings::counts(&all)),
+            Some(v["counts"].clone()),
         ))
     }
 
@@ -2154,11 +2119,7 @@ impl Ext {
             .iter()
             .filter_map(|n| n.as_str().map(str::to_string))
             .collect();
-        crate::trowel_meetings::speaker_form(
-            sp,
-            v["transcript"].as_array().map_or(&[][..], |a| a.as_slice()),
-            &people,
-        )
+        crate::trowel_meetings::speaker_form(sp, &people)
     }
 
     fn meeting_review_preview(&self, id: &str, form: bool) -> Value {
@@ -2172,7 +2133,11 @@ impl Ext {
                     .iter()
                     .filter_map(|n| n.as_str().map(str::to_string))
                     .collect();
-                crate::trowel_meetings::details_form(&v["meeting"], &v["notes"], &people)
+                crate::trowel_meetings::details_form(
+                    &v["meeting"],
+                    v["note_suggestion"].as_str().unwrap_or(""),
+                    &people,
+                )
             }
             Ok(v) => crate::trowel_meetings::meeting_preview(
                 &v["meeting"],
@@ -3039,27 +3004,11 @@ impl Ext {
             (None, "week") => (today - chrono::Duration::days(6), today),
             _ => (today, today),
         };
-        let v = self.dcall("time_day", json!({"day": key(from), "to": key(to)}))?;
-        let needle = text.trim().to_lowercase();
-        let entries: Vec<Value> = v["entries"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| {
-                needle.is_empty()
-                    || e["todo_text"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .contains(&needle)
-                    || e["note"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .contains(&needle)
-            })
-            .collect();
+        let v = self.dcall(
+            "time_day",
+            json!({"day": key(from), "to": key(to), "text": text.trim()}),
+        )?;
+        let entries: Vec<Value> = v["entries"].as_array().cloned().unwrap_or_default();
         let total: i64 = entries
             .iter()
             .map(|e| e["seconds"].as_i64().unwrap_or(0))
@@ -4522,8 +4471,8 @@ mod tests {
             )),
         ));
         sent.push(("review", json!(mt::review_rows(&m, &[], vec![]))));
-        sent.push(("names form", mt::details_form(&m, &json!(null), &[])));
-        sent.push(("voice form", mt::speaker_form(&voice, &[], &[])));
+        sent.push(("names form", mt::details_form(&m, "", &[])));
+        sent.push(("voice form", mt::speaker_form(&voice, &[])));
         // Dates other than today, so a row that printed an ISO day would show it.
         for day in ["2026-11-20", "2026-11-02", "2025-10-01", "2026-12-24"] {
             // Daybooks: in their own scope, in All and as a search hit, with and without a summary, closed or a draft.

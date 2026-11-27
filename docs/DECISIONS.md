@@ -335,3 +335,17 @@ lists, progress in words, privacy by class, fake-model tests), binding through `
 `docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Trowel's half, generic and AI-free
 (every user-facing action is a socket op), added to Trowel's own `CLAUDE.md` in Trowel's repo; (4) what stays `person-only` (D25, D26)
 and mouse-only actions are listed with their reason, never left as silent gaps.
+
+## D41. Nothing is off limits by voice (human, 2026-11-27)
+After the capability audit (`docs/CAPABILITIES.md`), the human: "lets just fix everything, my main goal is complete control over
+trowel and almanac using voice so nothing is really off limits." Recorded as: (1) **every** user-facing action in Trowel and Almanac
+becomes a capability of the voice assistant, including what D25 and D38 kept as the person's: settings, sign-ins, purging,
+confirming and discarding previews, Inbox answers, backfills, clipboard clear/pause/import, Trowel's settings, hotkey, index control and
+model download. Only what is not an action stays excluded (handshakes, event streams, the extension and panel wire, paging); (2) the
+model still never confirms alone (D31 stands): `outside`, `system` and `spend` capabilities, and the former person-only ones, are
+previews or questions that the person answers by voice ("yes", "send it"), ↵ or a click, matched by the host; so a spoken yes is all
+that is needed and nothing is out of reach, but a misheard sentence alone can't send, delete or change a setting; (3) this is the
+**voice assistant's** scope (A17.3's assistant connection); agents on the MCP keep D25 as it is; (4) the gaps of the audit are all
+fixed, in Almanac and, for Trowel's ops, in Trowel's own repo under its rules (generic, AI-free). Supersedes, for the assistant only,
+D25 (4) and D38's "stay the person's" list. Proposed by the agent and stated to the human with the two choices above: the human may
+still ask for confirmations to go too.

@@ -7,6 +7,7 @@ pub mod day;
 pub mod db;
 pub mod integrations;
 pub mod jobs;
+pub mod meeting_text;
 pub mod meetings;
 pub mod paths;
 pub mod project;

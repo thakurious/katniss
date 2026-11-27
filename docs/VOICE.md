@@ -35,7 +35,8 @@ from it or while it is on screen, so "mark this done" or "send this to Jazer" ac
 data, can be undone), `outside` (reaches another person or service: Slack, mail, Jira, social), `system` (the session or a process:
 shutting down, ending a process, deleting), `spend` (uses the model subscription), `person-only` (settings, sign-ins, purges, confirming).
 `outside` and `system` actions are previews (a pending action or an A16 diff) that the person confirms with ↵, a click or a spoken
-yes matched by the host (D31); the model never confirms. `spend` says the call count before it runs. `person-only` is never a tool.
+yes matched by the host (D31); the model never confirms. `spend` says the call count before it runs. `person-only` is never an MCP tool for agents; for the voice assistant it is a
+`system` capability the person confirms (D41).
 
 **V6. Local changes can be undone.** Every `local` capability names its undo (an inverse op, or the previous value it restores), and the
 assistant offers it for 30 seconds ("Done. Undo?").
@@ -82,9 +83,13 @@ recorded tool call (no model in tests, CLAUDE.md). Its example requests join the
 
 ## 4. What does not have to be voice-controllable
 
-Only what is `person-only` by decision (D25: confirming, discarding, settings, sign-ins, purging, resolving Inbox items; D26: social
-posts), and actions that only make sense with a mouse or the keyboard inside a view (moving the selection, scrolling, resizing a
-pane). Each is listed with its reason, so a gap is never silent.
+Since D41 nothing a person can do is off limits for the voice assistant: what D25 and D38 kept as the person's (confirming,
+discarding, settings, sign-ins, purging, resolving Inbox items, clipboard clear/pause/import, Trowel's settings) is a capability
+too, in the `system` class (or `spend`), so it is a preview or a question the person answers by voice, ↵ or a click; the model
+never answers it itself (D31). D26's social posts stay ↵ in Trowel (LinkedIn's terms). What remains excluded is what is not an
+action: handshakes, event streams, the extension and panel wire, and moving inside a view with the mouse or keys (selection,
+scrolling, paging, resizing). Each is listed with its reason, so a gap is never silent. Agents on the MCP keep D25 (`person-only`
+there means "not a tool").
 
 ## 5. Trowel's side (generic, in Trowel's `CLAUDE.md`)
 

@@ -27,16 +27,16 @@ The server is the command `~/.local/bin/almanac mcp` (no arguments, no environme
 
 ## What an agent can do
 
-Everything Almanac stores is readable, in 48 tools: the work history (`search_memory`, `get_entity`,
+Everything Almanac stores is readable, in 51 tools: the work history (`search_memory`, `get_entity`,
 `get_session_turns`, `list_commits`, `list_prs`, `list_features`, `project_context`, `get_day`, `activity_summary`), todos
 and time, meetings with transcripts, the Inbox, and the local stores of **Slack** (`search_slack`), **Gmail**
-(`search_mail`, `get_mail_thread`) and **Jira** (`list_jira_issues`, `get_jira_issue`), plus `almanac_status` to explain what is connected.
+(`search_mail`, `get_mail_thread`) and **Jira** (`list_jira_issues`, `get_jira_issue`), plus `almanac_status` to explain what is connected, `usage_report` (the subscription's use) and `almanac_doctor` (the health checks).
 Only what the person chose to follow is ever in those stores.
 
 An agent may change Almanac's own data (`add_todo`, `update_todo`, `set_todo_status`, `snooze_todo`, `start_timer`,
 `stop_timer`, `add_time`, `update_time_entry`, `delete_time_entry`) while **Almanac settings → Agents may change todos,
 timers and time entries** is on (`mcp.allow_writes`, default on). Starting and stopping a call recording
-(`start_recording`, `stop_recording`, `mark_moment`) needs `mcp.allow_recording` (default **off**).
+(`start_recording`, `stop_recording`, `resume_recording`, `mark_moment`) needs `mcp.allow_recording` (default **off**).
 
 Jira tasks can be edited too, as previews: `edit_jira_issue` (summary, description, priority, labels, story points, estimates, due date) and `move_jira_issue` (to a status by the name Jira shows; `list_jira_transitions` says which are allowed). Time is logged with `add_time`.
 

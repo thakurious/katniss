@@ -190,13 +190,12 @@ pub fn all() -> Vec<Tool> {
         // ---- time -----------------------------------------------------------------------------------------------
         op("get_time", "Read the work log",
             "The time entries of a day, or of the days from day to to, with totals. Entries come from the timer, typed time, and worklogs read from Jira.",
-            object(vec![("day", text(DAY)), ("to", text(DAY))], &[]), Read, "time_day", &[]),
+            object(vec![("day", text(DAY)), ("to", text(DAY)), ("text", text("Only entries whose todo or note contains this."))], &[]), Read, "time_day", &[]),
         custom("current_timer", "Is a timer running?",
             "The running timer, if there is one: which todo and since when.",
             none(), Read, |b, _| {
-                let r = b.call("time_day", json!({"day": "yesterday", "to": "today"}))?;
-                let running = r["entries"].as_array().and_then(|a| a.iter().find(|e| e["running"] == json!(true))).cloned();
-                Ok(json!({"running": running}))
+                let r = b.call("time_running", json!({"peek": true}))?;
+                Ok(json!({"running": r["entry"]}))
             }),
         op("start_timer", "Start the timer on a todo",
             "Start timing a todo; a timer already running on another todo is stopped first.",
@@ -218,7 +217,7 @@ pub fn all() -> Vec<Tool> {
         // ---- meetings -------------------------------------------------------------------------------------------
         op("list_meetings", "List recorded meetings",
             "Calls the person recorded: title, day, length, attendees, whether the notes are done.",
-            object(vec![("limit", limit(200))], &[]), Read, "meeting_list", &[]),
+            object(vec![("text", text("Only meetings whose title or attendees contain this.")), ("state", pick(&["all", "processing", "failed", "done"], "Only meetings in this state: processing is still being transcribed or written up.")), ("limit", limit(200))], &[]), Read, "meeting_list", &[]),
         op("get_meeting", "Read a meeting's notes and transcript",
             "The meeting notes (summary, decisions, action items) and the transcript with who said what.",
             object(vec![("meeting", text("The meeting's id, from list_meetings."))], &["meeting"]), Read, "meeting_get", &[]),
@@ -232,11 +231,14 @@ pub fn all() -> Vec<Tool> {
         op("stop_recording", "Stop the recording",
             "Stop the running recording and queue it for transcription (or throw it away with discard).",
             object(vec![("discard", flag("Throw the recording away instead of keeping it."))], &[]), Record, "meeting_stop", &[]),
+        op("resume_recording", "Carry on a recording stopped for silence",
+            "A recording that stopped by itself because the call went silent can be carried on in the same meeting within 5 minutes of the stop. Use it when the person says the call isn't over. Needs the same permission as start_recording.",
+            none(), Record, "meeting_resume", &[]),
         op("mark_moment", "Mark a moment in the recording",
             "Mark the current moment of a running recording to find it in the notes later.", none(), Record, "meeting_mark", &[]),
         op("list_inbox", "Read the Inbox",
             "Questions and warnings Almanac has for the person (a revoked sign-in, a note they edited, a waiting send). You can read them but only the person resolves them.",
-            object(vec![("state", pick(&["open", "done"], "Default open."))], &[]), Read, "inbox_list", &[]),
+            object(vec![("state", pick(&["open", "done"], "Default open.")), ("text", text("Only items whose title or text contains this."))], &[]), Read, "inbox_list", &[]),
         // ---- Slack, mail, Jira (the local stores) -----------------------------------------------------------------
         op("slack_followed", "Which Slack conversations does Almanac follow?",
             "The channels and people the person chose to follow, with how many messages are stored and the time span. Only these are ever read; if what you need isn't here, say so.",
@@ -305,6 +307,12 @@ pub fn all() -> Vec<Tool> {
         op("list_pending_actions", "What is waiting for the person's confirmation?",
             "Mails, Jira worklogs, transitions and comments prepared but not yet sent, with the exact text. You can read them; only the person can send or discard them.",
             object(vec![("state", pick(&["pending", "sent", "discarded"], "Default pending."))], &[]), Read, "pending_list", &[]),
+        op("usage_report", "How much of the Claude subscription is used",
+            "The five-hour and seven-day use of the person's Claude subscription, where Almanac's next calls would go, and the model calls Almanac made in the last days by purpose. Read-only.",
+            object(vec![("days", int("Look back this many days (default 7)."))], &[]), Read, "usage", &[]),
+        op("almanac_doctor", "Check everything Almanac depends on",
+            "Runs Almanac's health checks (config, daemon, database, Claude, vault, Trowel, speech models, audio, disk) and says what failed or warns. Read-only.",
+            none(), Read, "doctor", &[]),
         custom("almanac_status", "Is Almanac running, and what is connected?",
             "The daemon's state, queue, and each integration (Jira, Slack, Gmail): on or off, last read, any problem, what is followed. Use it to explain why something is missing.",
             none(), Read, |b, _| {

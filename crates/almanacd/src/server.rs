@@ -313,6 +313,10 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
             }
         }
         "settings_list" => done(id, crate::settings_ops::list(d)),
+        // The usage report `almanac usage` prints; the usage endpoint may be asked (cached 60 s).
+        "usage" => done(id, tokio::task::block_in_place(|| crate::settings_ops::usage_report(d, p))),
+        // `almanac doctor`'s checks, run by the CLI binary beside this one (it checks this daemon from outside).
+        "doctor" => done(id, tokio::task::block_in_place(|| crate::settings_ops::doctor(d))),
         "settings_set" => done(id, crate::settings_ops::set(d, p)),
         "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
         "session_turns" => done(id, crate::agent_ops::session_turns(d, p)),

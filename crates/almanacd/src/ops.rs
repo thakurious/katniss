@@ -371,7 +371,11 @@ pub fn entity_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         _ => None,
     };
     let vault = d.config.vault.path.clone();
-    let mut out = json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url});
+    let obsidian_url = note
+        .as_deref()
+        .map(|n| almanac_core::paths::obsidian_url(&vault, n));
+    let mut out = json!({"kind": kind, "id": id, "markdown": markdown, "note": note, "vault": vault, "url": url,
+                         "obsidian_url": obsidian_url});
     if let Some(f) = facts {
         out["title"] = f["title"].clone();
         out["properties"] = f["properties"].clone();
@@ -677,7 +681,17 @@ pub fn inbox_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
-    Ok(json!({"items": items}))
+    let needle = str_of(p, "text").unwrap_or("").trim().to_lowercase();
+    let items: Vec<Value> = items
+        .into_iter()
+        .filter(|it| {
+            needle.is_empty()
+                || ["title", "body", "session_title"]
+                    .iter()
+                    .any(|k| contains_words(it[*k].as_str().unwrap_or(""), &needle))
+        })
+        .collect();
+    Ok(json!({"items": items, "count": items.len()}))
 }
 
 /// `ask_history {limit?}`: earlier questions with their answers and sources, newest first.
@@ -816,6 +830,7 @@ pub fn todo_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeting) -> Value {
+    let note = note_path_in(conn, &almanac_vault::meeting::note_id(&m.id));
     let count = |status: &str| -> i64 {
         conn.query_row(
             "SELECT count(*) FROM todos WHERE source_kind='meeting' AND source_id LIKE ?1 || ':%' AND status IN (?2)",
@@ -833,7 +848,7 @@ fn meeting_json(conn: &Connection, d: &Daemon, m: &almanac_core::meetings::Meeti
            "attendees": m.attendees, "description": m.description, "reviewed": m.reviewed,
            "details_saved": m.details_saved,
            "todos": todos, "pending_tasks": pending_tasks, "audio_deleted": m.audio_deleted,
-           "note": note_path_in(conn, &almanac_vault::meeting::note_id(&m.id))})
+           "note": note, "obsidian_url": note.as_deref().map(|n| almanac_core::paths::obsidian_url(&d.config.vault.path, n))})
 }
 
 /// `meeting_start {title?}`: begins recording now (the same as the detector does for a call).
@@ -866,12 +881,49 @@ pub fn meeting_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .unwrap_or(100)
         .clamp(1, 500);
     let conn = d.db();
-    let items: Vec<Value> = almanac_core::meetings::list(&conn, limit)
+    let all: Vec<Value> = almanac_core::meetings::list(&conn, limit)
         .map_err(internal)?
         .iter()
         .map(|m| meeting_json(&conn, d, m))
         .collect();
-    Ok(json!({"items": items, "today": d.clock.day_key(now())}))
+    let state = str_of(p, "state").unwrap_or("all");
+    let in_state = |m: &Value| {
+        let s = m["state"].as_str().unwrap_or("");
+        match state {
+            "processing" => meeting_processing(s),
+            "all" => true,
+            other => s == other,
+        }
+    };
+    let needle = str_of(p, "text").unwrap_or("").trim().to_lowercase();
+    let counts = json!({"all": all.len(),
+                        "processing": all.iter().filter(|m| meeting_processing(m["state"].as_str().unwrap_or(""))).count(),
+                        "failed": all.iter().filter(|m| m["state"] == "failed").count()});
+    let items: Vec<Value> = all
+        .into_iter()
+        .filter(|m| in_state(m))
+        .filter(|m| {
+            needle.is_empty()
+                || contains_words(m["title"].as_str().unwrap_or(""), &needle)
+                || m["attendees"].to_string().to_lowercase().contains(&needle)
+        })
+        .collect();
+    Ok(
+        json!({"items": items, "count": items.len(), "counts": counts, "today": d.clock.day_key(now())}),
+    )
+}
+
+/// A meeting the pipeline is still working on (recording to summarizing): the "In progress" chip.
+fn meeting_processing(state: &str) -> bool {
+    matches!(
+        state,
+        "queued" | "transcribing" | "cleaning" | "summarizing" | "stopping" | "recording"
+    )
+}
+
+/// `needle` (already lowercase) is in `hay`, ignoring case.
+fn contains_words(hay: &str, needle: &str) -> bool {
+    hay.to_lowercase().contains(needle)
 }
 
 fn meeting_id(p: &Map<String, Value>) -> Result<&str, (Code, String)> {
@@ -948,9 +1000,30 @@ pub fn meeting_get(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                    "text": g.clean.as_deref().filter(|c| !c.is_empty()).unwrap_or(&g.raw)})
         })
         .collect();
+    // What a reader needs to name the voices and start the note (Trowel's review, the assistant): worked out here (V1).
+    let speakers: Vec<Value> = speakers
+        .into_iter()
+        .map(|mut sp| {
+            let label = sp["label"].as_str().unwrap_or("").to_string();
+            sp["excerpt"] = json!(almanac_core::meeting_text::voice_excerpt(
+                &transcript,
+                &label
+            ));
+            sp
+        })
+        .collect();
+    let note_suggestion = m
+        .description
+        .as_deref()
+        .filter(|d| !d.trim().is_empty())
+        .map_or_else(
+            || almanac_core::meeting_text::summary_gist(m.notes.as_ref().unwrap_or(&Value::Null)),
+            str::to_string,
+        );
     Ok(
         json!({"meeting": meeting_json(&conn, d, &m), "markdown": md.trim(), "segments": segs.len(),
-              "speakers": speakers, "notes": m.notes, "transcript": transcript}),
+              "speakers": speakers, "notes": m.notes, "transcript": transcript,
+              "note_suggestion": note_suggestion}),
     )
 }
 
@@ -1291,11 +1364,12 @@ pub fn time_stop(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 /// `time_running`: the running timer (or null) and, once, the notice for a stop the person didn't click.
-pub fn time_running(d: &Daemon, _p: &Map<String, Value>) -> OpResult {
+/// `time_running {peek?}`: the running timer. `peek` (agents, the assistant) leaves the idle-stop notice for the person's UI.
+pub fn time_running(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let conn = d.db();
     let e = almanac_core::worklog::running(&conn).map_err(time_err)?;
     // A stop nobody clicked is told once, when the person is at the keyboard again.
-    let notice = if d.idle().idle == Some(true) {
+    let notice = if d.idle().idle == Some(true) || p.get("peek") == Some(&json!(true)) {
         None
     } else {
         crate::worklog::take_notice()
@@ -1349,6 +1423,16 @@ pub fn time_day(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let key = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
     let conn = d.db();
     let rows = almanac_core::worklog::for_days(&conn, &key(from), &key(to)).map_err(time_err)?;
+    // `text`: only entries whose todo or note has it (the Work log's filter, "time on reviews this week").
+    let needle = str_of(p, "text").unwrap_or("").trim().to_lowercase();
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(e, text)| {
+            needle.is_empty()
+                || contains_words(text, &needle)
+                || contains_words(e.note.as_deref().unwrap_or(""), &needle)
+        })
+        .collect();
     let total: i64 = rows.iter().map(|(e, _)| e.seconds_at(now())).sum();
     let entries: Vec<Value> = rows
         .iter()
@@ -1482,6 +1566,78 @@ mod tests {
 
     fn params_of(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    /// The filters the views used to apply themselves are the ops' (V1, V9): the assistant asks the same thing.
+    #[test]
+    fn lists_filter_by_words_and_state_in_the_op() {
+        let d = daemon("filters");
+        {
+            let c = d.db();
+            c.execute("INSERT INTO meetings(id, title, started_at, state, attendees) VALUES('m1','Weekly sync',4000,'done','[\"Asha\"]')", []).unwrap();
+            c.execute("INSERT INTO meetings(id, title, started_at, state) VALUES('m2','Planning',5000,'failed')", []).unwrap();
+            c.execute("INSERT INTO meetings(id, title, started_at, state) VALUES('m3','Standup',6000,'transcribing')", []).unwrap();
+        }
+        let ids = |v: &Value| -> Vec<String> {
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let all = meeting_list(&d, &params_of(json!({}))).unwrap();
+        assert_eq!(
+            all["counts"],
+            json!({"all": 3, "processing": 1, "failed": 1})
+        );
+        assert_eq!(
+            ids(&meeting_list(&d, &params_of(json!({"state": "failed"}))).unwrap()),
+            ["m2"]
+        );
+        assert_eq!(
+            ids(&meeting_list(&d, &params_of(json!({"state": "processing"}))).unwrap()),
+            ["m3"]
+        );
+        assert_eq!(
+            ids(&meeting_list(&d, &params_of(json!({"text": "asha"}))).unwrap()),
+            ["m1"]
+        );
+        let w = meeting_list(&d, &params_of(json!({"text": "SYNC"}))).unwrap();
+        assert_eq!(
+            (ids(&w), w["count"].clone()),
+            (vec!["m1".to_string()], json!(1))
+        );
+
+        inbox(
+            &d,
+            "vault_edit",
+            "k1",
+            "You edited the Daybook",
+            "kept",
+            "[]",
+        );
+        inbox(&d, "job_dead", "k2", "A summary failed", "timeout", "[]");
+        let r = inbox_list(&d, &params_of(json!({"text": "daybook"}))).unwrap();
+        assert_eq!(r["count"], 1);
+        assert_eq!(r["items"][0]["kind"], "vault_edit");
+
+        let a = todo_add(&d, &params_of(json!({"text": "Review the PR"}))).unwrap()["todo"]["todo"]
+            .as_i64()
+            .unwrap();
+        let b = todo_add(&d, &params_of(json!({"text": "Send invoice"}))).unwrap()["todo"]["todo"]
+            .as_i64()
+            .unwrap();
+        time_add(&d, &params_of(json!({"todo": a, "duration": "1h"}))).unwrap();
+        time_add(
+            &d,
+            &params_of(json!({"todo": b, "duration": "30m", "note": "with the review notes"})),
+        )
+        .unwrap();
+        time_add(&d, &params_of(json!({"todo": b, "duration": "15m"}))).unwrap();
+        let t = time_day(&d, &params_of(json!({"text": "review"}))).unwrap();
+        assert_eq!(t["entries"].as_array().unwrap().len(), 2, "{t}");
+        assert_eq!(t["total"], 5400);
     }
 
     fn inbox(d: &Daemon, kind: &str, key: &str, title: &str, body: &str, actions: &str) -> i64 {
@@ -1938,12 +2094,32 @@ mod tests {
                 .unwrap();
             }
         }
+        d.db()
+            .execute("INSERT INTO meeting_speakers(meeting_id, idx, name, seconds) VALUES('m1',0,NULL,4.0)", [])
+            .unwrap();
+        d.db()
+            .execute(
+                "INSERT INTO segments(meeting_id, track, start_ms, end_ms, speaker, raw) VALUES('m1','sys',400000,401000,'Speaker 1','we ship it on friday then')",
+                [],
+            )
+            .unwrap();
         let v = meeting_get(&d, &params_of(json!({"meeting": "m1"}))).unwrap();
+        // What the review shows, worked out here for every client (V1).
+        assert_eq!(v["note_suggestion"], "x.");
+        assert!(
+            v["speakers"][0]["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("Speaker 1: we ship it on friday then"),
+            "{}",
+            v["speakers"]
+        );
         assert_eq!(v["notes"]["summary"], json!(["x"]));
         assert_eq!(
             v["transcript"],
             json!([{"t_ms": 0, "speaker": "Me", "text": "hello"},
-                   {"t_ms": 192_000, "speaker": "Jazer", "text": "the mandate flow"}])
+                   {"t_ms": 192_000, "speaker": "Jazer", "text": "the mandate flow"},
+                   {"t_ms": 400_000, "speaker": "Speaker 1", "text": "we ship it on friday then"}])
         );
     }
 
@@ -1973,6 +2149,10 @@ mod tests {
         .unwrap();
         assert_eq!(r["markdown"], "# Note\nFrom the note");
         assert_eq!(r["note"], "Almanac/s.md");
+        assert_eq!(
+            r["obsidian_url"],
+            "obsidian://open?vault=vault&file=Almanac%2Fs"
+        );
         // A session's "When" has its times: within a day, and across two (Kolkata, days start at 04:00).
         let ist = |s: &str| {
             chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M")

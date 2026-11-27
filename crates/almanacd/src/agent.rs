@@ -53,7 +53,9 @@ pub fn class_of(op: &str) -> Option<Class> {
         | "jira_issues"
         | "jira_issue"
         | "jira_options"
-        | "settings_list" => Class::Read,
+        | "settings_list"
+        | "usage"
+        | "doctor" => Class::Read,
         "todo_add" | "todo_update" | "todo_status" | "todo_snooze" | "time_start" | "time_stop"
         | "time_add" | "time_update" | "time_delete" | "mail_compose" | "jira_comment"
         | "jira_issue_edit" | "jira_move" => Class::Write,

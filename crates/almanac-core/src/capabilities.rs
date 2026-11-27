@@ -544,19 +544,27 @@ pub const CAPABILITIES: &[Capability] = &[
         op: "time_day",
         what: "The work log: time entries of a day or a range with totals, and whether a timer runs.",
         args: D,
-        tools: &["get_time", "current_timer"],
+        tools: &["get_time"],
         cli: true,
         examples: &[
             ex("How much did I log today?", &[c("get_time", r#"{"day": "today"}"#)]),
-            ex("Is a timer running?", &[c("current_timer", "{}")]),
+            ex(
+                "How long did I spend on reviews this week?",
+                &[c("get_time", r#"{"day": "-7d", "to": "today", "text": "review"}"#)],
+            ),
         ],
         ..BASE
     },
     Capability {
         op: "time_running",
-        what: "The running timer, if any (current_timer reads time_day instead).",
+        what: "The running timer, if any: which todo and since when.",
+        args: "none (peek: leave the idle-stop notice for the screen)",
+        tools: &["current_timer"],
         cli: true,
-        examples: &[say("What am I timing?")],
+        examples: &[
+            ex("What am I timing?", &[c("current_timer", "{}")]),
+            ex("Is the timer still going?", &[c("current_timer", "{}")]),
+        ],
         ..BASE
     },
     Capability {
@@ -645,12 +653,12 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "meeting_list",
         what: "Recorded calls: title, day, length, attendees, which step each is in.",
-        args: "how many (no text or state filter yet)",
+        args: "words of the title or a person's name; the state in words (failed, still processing)",
         tools: &["list_meetings"],
         cli: true,
         examples: &[
-            ex("Which calls did I record?", &[c("list_meetings", r#"{"limit": 20}"#)]),
-            ex("List my meetings.", &[c("list_meetings", "{}")]),
+            ex("Which meetings failed?", &[c("list_meetings", r#"{"state": "failed"}"#)]),
+            ex("Which calls did I have with Asha?", &[c("list_meetings", r#"{"text": "Asha"}"#)]),
         ],
         ..BASE
     },
@@ -748,8 +756,12 @@ pub const CAPABILITIES: &[Capability] = &[
         what: "Undo a stop for silence within 5 minutes: carry on in the same meeting.",
         class: Class::Local,
         undo: Some("meeting_stop"),
+        tools: &["resume_recording"],
         cli: true,
-        examples: &[say("Keep recording, I'm still on the call.")],
+        examples: &[
+            ex("Keep recording, I'm still on the call.", &[c("resume_recording", "{}")]),
+            ex("Carry on recording.", &[c("resume_recording", "{}")]),
+        ],
         ..BASE
     },
     Capability {
@@ -869,11 +881,11 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "inbox_list",
         what: "Questions and warnings Almanac has for the person; only the person resolves them.",
-        args: "open or resolved",
+        args: "open or resolved; words in the item",
         tools: &["list_inbox"],
         examples: &[
             ex("Anything in my inbox?", &[c("list_inbox", "{}")]),
-            ex("What did you ask me about recently?", &[c("list_inbox", r#"{"state": "done"}"#)]),
+            ex("Is there anything in my inbox about the Daybook?", &[c("list_inbox", r#"{"text": "Daybook"}"#)]),
         ],
         ..BASE
     },
@@ -1071,6 +1083,29 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "usage",
+        what: "The Claude subscription's five-hour and seven-day use, where Almanac's next calls go, and its calls of the last days.",
+        args: "how many days back",
+        tools: &["usage_report"],
+        cli: true,
+        examples: &[
+            ex("How much of my Claude limit have I used?", &[c("usage_report", "{}")]),
+            ex("How many model calls did Almanac make this week?", &[c("usage_report", r#"{"days": 7}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "doctor",
+        what: "Almanac's health checks: config, daemon, database, Claude, vault, Trowel, speech models, audio, disk.",
+        tools: &["almanac_doctor"],
+        cli: true,
+        examples: &[
+            ex("Is anything broken in Almanac?", &[c("almanac_doctor", "{}")]),
+            ex("Check Almanac's health.", &[c("almanac_doctor", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
         op: "agent_test",
         what: "One tiny real model call to the primary or backup agent, to see which answers.",
         class: Class::Spend,
@@ -1094,6 +1129,94 @@ pub const CAPABILITIES: &[Capability] = &[
         what: "What could be followed in Slack or Gmail (channels, people, labels), read live.",
         args: "slack or gmail",
         examples: &[say("Which Slack channels could you follow?")],
+        ..BASE
+    },
+    // ---- D41: what was the person's alone, now the assistant's too, confirmed by the person's yes --------------------
+    Capability {
+        op: "ask",
+        what: "Ask Almanac a question; the answer streams with numbered sources (one model call). The assistant usually answers from search itself.",
+        class: Class::Spend,
+        args: "the question in words",
+        cli: true,
+        examples: &[say("Ask Almanac what we decided about retries."), say("Ask that again as a follow-up.")],
+        ..BASE
+    },
+    Capability {
+        op: "ask_cancel",
+        what: "Stop an Ask that is still answering.",
+        class: Class::Local,
+        undo: Some("ask again"),
+        examples: &[say("Stop that answer.")],
+        ..BASE
+    },
+    Capability {
+        op: "settings_set",
+        what: "Change an Almanac setting, or set it back to config.toml's value (null). The person confirms the change.",
+        class: Class::System,
+        args: "the setting by its words (agent writes, primary agent, compose mail); the value in words",
+        cli: true,
+        examples: &[say("Turn off agent writes."), say("Make opencode the primary agent.")],
+        ..BASE
+    },
+    Capability {
+        op: "integration_select",
+        what: "Follow or unfollow a Slack channel or person, or a Gmail label. The person confirms.",
+        class: Class::System,
+        args: "slack or gmail; the channel, person or label by name (integration_options)",
+        examples: &[say("Follow the design channel."), say("Stop reading the newsletters label.")],
+        ..BASE
+    },
+    Capability {
+        op: "integration_purge",
+        what: "Forget everything read from Jira, Slack or Gmail (todos made from it stay). The person confirms.",
+        class: Class::System,
+        args: "jira, slack or gmail",
+        cli: true,
+        examples: &[say("Forget everything from Slack.")],
+        ..BASE
+    },
+    Capability {
+        op: "gmail_connect",
+        what: "Start the Google sign-in in the browser (read-only, or also compose); the person finishes it there.",
+        class: Class::System,
+        args: "with or without compose",
+        cli: true,
+        examples: &[say("Connect Gmail."), say("Sign in to Google again so you can write mail.")],
+        ..BASE
+    },
+    Capability {
+        op: "pending_confirm",
+        what: "Send a waiting preview (mail, Jira edit, move, comment, worklog). The host shows it and sends on the person's yes; the model never sends alone (D31).",
+        class: Class::System,
+        args: "the preview, by what it is (the reply to the bank, the AD-12 move)",
+        cli: true,
+        examples: &[say("Send the reply to the bank."), say("Yes, send it.")],
+        ..BASE
+    },
+    Capability {
+        op: "pending_discard",
+        what: "Throw a waiting preview away. The person confirms.",
+        class: Class::System,
+        args: "the preview, by what it is",
+        cli: true,
+        examples: &[say("Throw the AD-12 comment away.")],
+        ..BASE
+    },
+    Capability {
+        op: "inbox_resolve",
+        what: "Answer an Inbox question (file a session under a feature, keep or regenerate an edited note, retry a dead job). The person confirms.",
+        class: Class::System,
+        args: "the item by what it asks; the answer by its words",
+        examples: &[say("Yes, file it under the existing feature."), say("Keep my edits to that note.")],
+        ..BASE
+    },
+    Capability {
+        op: "backfill_start",
+        what: "Import older history (many model calls: the count is said first and the person confirms).",
+        class: Class::Spend,
+        args: "how many days back",
+        cli: true,
+        examples: &[say("Import the last two weeks.")],
         ..BASE
     },
     // ---- Trowel: search and files (D33) -------------------------------------------------------------------------
@@ -1491,6 +1614,97 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Restart the Almanac extension.")],
         ..T
     },
+    // ---- D41, Trowel ------------------------------------------------------------------------------------------------
+    Capability {
+        op: "pause",
+        what: "Pause Trowel's indexing.",
+        class: Class::Local,
+        undo: Some("trowel.resume"),
+        examples: &[say("Pause indexing while I'm on battery.")],
+        ..T
+    },
+    Capability {
+        op: "resume",
+        what: "Resume Trowel's indexing.",
+        class: Class::Local,
+        undo: Some("trowel.pause"),
+        examples: &[say("Carry on indexing.")],
+        ..T
+    },
+    Capability {
+        op: "sync",
+        what: "Make Trowel look at its folders again now.",
+        class: Class::Local,
+        undo: Some("none needed: it only re-reads the folders"),
+        args: "code too, in words",
+        examples: &[say("Re-index my files.")],
+        ..T
+    },
+    Capability {
+        op: "config_set",
+        what: "Change a Trowel setting (folders, clipboard limits and excluded apps, index speed, timer sound, pop to root, reduce motion, panel background, turning an extension on or off). The person confirms.",
+        class: Class::System,
+        args: "the setting by its words; the value in words",
+        examples: &[say("Add my Work folder to Trowel."), say("Turn the Almanac extension off.")],
+        ..T
+    },
+    Capability {
+        op: "estimate",
+        what: "How long indexing some folders would take and how much space it needs.",
+        args: "folders by name",
+        examples: &[say("How long would indexing my Downloads take?")],
+        ..T
+    },
+    Capability {
+        op: "model_download",
+        what: "Download (or cancel downloading) Trowel's search model. The person confirms.",
+        class: Class::System,
+        args: "start or cancel",
+        examples: &[say("Download the search model.")],
+        ..T
+    },
+    Capability {
+        op: "set_hotkey",
+        what: "Change Trowel's shortcut (writes the Hyprland bind). The person confirms.",
+        class: Class::System,
+        args: "the keys in words (super D)",
+        examples: &[say("Make Trowel's shortcut super space.")],
+        ..T
+    },
+    Capability {
+        op: "clip_clear",
+        what: "Clear the clipboard history (pinned entries kept unless asked). The person confirms.",
+        class: Class::System,
+        args: "keep pinned or not",
+        examples: &[say("Clear my clipboard history.")],
+        ..T
+    },
+    Capability {
+        op: "clip_pause",
+        what: "Pause clipboard capture for a while or until resumed (incognito), or resume it.",
+        class: Class::Local,
+        undo: Some("trowel.clip_pause with minutes 0 (resume), or pause again"),
+        args: "how long in words",
+        examples: &[say("Stop recording my clipboard for ten minutes."), say("Resume clipboard history.")],
+        ..T
+    },
+    Capability {
+        op: "clip_import",
+        what: "Copy Omarchy's clipboard history into Trowel's.",
+        class: Class::Local,
+        undo: Some("trowel.clip_delete of the imported entries"),
+        examples: &[say("Import my old clipboard history.")],
+        ..T
+    },
+    Capability {
+        op: "island_post",
+        what: "Put an activity on the Island (a note with an optional progress and buttons).",
+        class: Class::Local,
+        undo: Some("trowel.island_dismiss"),
+        args: "the text; how long it stays",
+        examples: &[say("Put 'call the bank' on the Island for an hour.")],
+        ..T
+    },
 ];
 
 /// Ops that are not capabilities, with the reason (V2, `docs/VOICE.md` §4).
@@ -1498,20 +1712,6 @@ pub const EXCLUDED: &[Exclusion] = &[
     // ---- Almanac ----
     x(Target::Almanac, "hello", "the connection's handshake, not an action"),
     x(Target::Almanac, "subscribe", "the event stream the bar widget and the Island draw from, not an action"),
-    x(
-        Target::Almanac,
-        "ask",
-        "the assistant is the model: it answers from search_memory and get_entity itself; Ask would be a second model call",
-    ),
-    x(Target::Almanac, "ask_cancel", "cancels an Ask, which the assistant doesn't use"),
-    x(Target::Almanac, "settings_set", "settings are the person's own (D25)"),
-    x(Target::Almanac, "integration_select", "what Almanac may read is the person's choice (D25, settings)"),
-    x(Target::Almanac, "integration_purge", "purging is the person's (D25)"),
-    x(Target::Almanac, "gmail_connect", "sign-ins are the person's (D25)"),
-    x(Target::Almanac, "pending_confirm", "the model never confirms (D25, D31): the host sends after the person's ↵, click or spoken yes"),
-    x(Target::Almanac, "pending_discard", "discarding a preview is the person's (D25)"),
-    x(Target::Almanac, "inbox_resolve", "resolving an Inbox item is the person's (D25)"),
-    x(Target::Almanac, "backfill_start", "a backfill spends many calls; the person runs it after a dry run (CLAUDE.md)"),
     // ---- Trowel ----
     x(Target::Trowel, "hello", "the connection's handshake, not an action"),
     x(Target::Trowel, "panel_opened", "the panel's own bookkeeping, not an action"),
@@ -1520,19 +1720,8 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Trowel, "thumbnail", "draws a row's picture; nothing for a model to read"),
     x(Target::Trowel, "text_of_segment", "the panel's preview plumbing; preview covers reading a hit"),
     x(Target::Trowel, "subscribe", "an event stream for the panel, not an action"),
-    x(Target::Trowel, "pause", "index control stays the person's (A17.2)"),
-    x(Target::Trowel, "resume", "index control stays the person's (A17.2)"),
-    x(Target::Trowel, "sync", "index control stays the person's (A17.2)"),
-    x(Target::Trowel, "config_set", "Trowel's settings are the person's own (A17.2)"),
-    x(Target::Trowel, "estimate", "onboarding's folder estimate, the person's setup"),
-    x(Target::Trowel, "model_download", "downloading the model is the person's (A17.2)"),
-    x(Target::Trowel, "set_hotkey", "the shortcut is the person's setting (A17.2)"),
     x(Target::Trowel, "command_run", "records that a command ran (frecency), not an action"),
-    x(Target::Trowel, "clip_clear", "clearing the clipboard history stays the person's (D38)"),
-    x(Target::Trowel, "clip_pause", "pausing clipboard capture stays the person's (D38)"),
     x(Target::Trowel, "clip_ingest", "internal: only Trowel's own capture may send it"),
-    x(Target::Trowel, "clip_import", "importing Omarchy's history stays the person's (D38)"),
-    x(Target::Trowel, "island_post", "the assistant's host posts its own activities (A17.5); a person doesn't ask to post one"),
     x(Target::Trowel, "proc_unsubscribe", "ends the stream proc_subscribe opened; the host's plumbing"),
     x(Target::Trowel, "ext_register", "the extension wire: what an extension sends about itself"),
     x(Target::Trowel, "ext_update", "the extension wire"),
@@ -1950,7 +2139,7 @@ mod tests {
     #[test]
     fn privacy_by_class_holds() {
         // V11: window titles and screenshots are never capabilities; the clipboard is Trowel's, reached only by the
-        // assistant (no MCP tool), and clearing, pausing and importing it are excluded (D38).
+        // assistant (no MCP tool, D38).
         for c in CAPABILITIES {
             let w = c.what.to_lowercase();
             assert!(!w.contains("window title"), "{}", c.label());
@@ -1962,27 +2151,33 @@ mod tests {
                 );
             }
         }
-        for op in ["clip_clear", "clip_pause", "clip_import"] {
-            assert!(
-                EXCLUDED
-                    .iter()
-                    .any(|e| e.target == Target::Trowel && e.op == op),
-                "{op}"
-            );
-        }
-        // The model never confirms (D25, D31).
-        for op in [
-            "pending_confirm",
-            "pending_discard",
-            "inbox_resolve",
-            "settings_set",
+        // D41 with D31: what was the person's is reachable, but never by the model alone: confirming, discarding,
+        // settings, sign-ins, purging, Inbox answers and clearing the clipboard are `system` (the person's yes), and
+        // backfills are `spend` (the call count first). No MCP tool reaches them (D25 stands for agents).
+        for (target, op, class) in [
+            (Target::Almanac, "pending_confirm", Class::System),
+            (Target::Almanac, "pending_discard", Class::System),
+            (Target::Almanac, "inbox_resolve", Class::System),
+            (Target::Almanac, "settings_set", Class::System),
+            (Target::Almanac, "integration_select", Class::System),
+            (Target::Almanac, "integration_purge", Class::System),
+            (Target::Almanac, "gmail_connect", Class::System),
+            (Target::Almanac, "backfill_start", Class::Spend),
+            (Target::Trowel, "clip_clear", Class::System),
+            (Target::Trowel, "config_set", Class::System),
+            (Target::Trowel, "set_hotkey", Class::System),
+            (Target::Trowel, "proc_kill", Class::System),
         ] {
-            assert!(
-                EXCLUDED
-                    .iter()
-                    .any(|e| e.target == Target::Almanac && e.op == op),
-                "{op}"
-            );
+            let (entries, _) = decisions(target, op);
+            assert!(!entries.is_empty(), "{op} is a capability (D41)");
+            for e in entries {
+                assert_eq!(e.class, class, "{}", e.label());
+                assert!(
+                    e.tools.is_empty(),
+                    "{}: never an agent's MCP tool (D25)",
+                    e.label()
+                );
+            }
         }
     }
 
