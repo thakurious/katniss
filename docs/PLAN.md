@@ -66,7 +66,7 @@ Two repos, one direction of dependency:
 | 15 | Almanac | A11 hardening | 7-day soak, packaging |
 | 16 | Almanac | (A12 connectors moved to row 12, D24) | |
 | 17 | Almanac | A15 social publishing (D26; planned 2026-11-26, not started) | LinkedIn and X connected; posts with the human's text or AI help and the human's images/video, sent on ↵; a persona |
-| 18 | Almanac | A17 voice assistant (planned 2026-11-27, not started; P-D30–P-D36 open) | Speak or type a request; Claude resolves it over every Almanac and Trowel capability, asks when unsure, and anything that leaves the machine waits for the person's yes |
+| 18 | Almanac | A17 voice assistant (planned 2026-11-27, not started; D30–D36) | Speak or type a request; Claude resolves it over every Almanac and Trowel capability, asks when unsure, and anything that leaves the machine waits for the person's yes |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/trowel/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -1959,8 +1959,9 @@ restricted; X reads cost money).
 The human wants a personal assistant they talk to. They say what they want ("mark the task for the authentication feature done", "send
 Jazer a message on Slack with today's Daybook"), and it understands and either does it or asks a question first, using Trowel and
 Almanac as the backbone: voice → local speech-to-text → Claude understands → Trowel/Almanac tools → a question or a preview when needed →
-done. A10 (one-shot commands over eight fixed tools) was the first sketch of this; A17 replaces it. Proposals P-D30 to P-D36 in
-`DECISIONS.md` need the human's answers before A17.3.
+done, with spoken replies. A10 (one-shot commands over eight fixed tools) was the first sketch of this; A17 replaces it. The human's
+answers are D30 to D36 (2026-11-27): speech-to-text chosen by real-time benchmark, a spoken yes confirms, full Slack access, Trowel's
+search results go to the AI, spoken replies, Trowel reached through Almanac, push-to-talk now and a wake word later.
 
 ### A17.0 What this machine and the data say (checked 2026-11-27, read-only)
 - **The two examples, run against the live MCP:** "auth" matches no open todo. It matches 10 of the 328 *suggested* todos (SSO vendor
@@ -1988,16 +1989,18 @@ done. A10 (one-shot commands over eight fixed tools) was the first sketch of thi
 2. **The model never confirms.** Reads run. Local changes that can be undone run and are shown with Undo. Anything that reaches another
    person, another service or the session (Slack, mail, Jira, shutting down, ending a process) becomes a preview (A12's pending action
    or A16's diff). Only the person confirms it, with ↵, a click on the Island, or a spoken yes that the *host* matches while the preview
-   is on screen (P-D31). As D25 already says for agents, the model's connection has no confirm op.
+   is on screen (D31). As D25 already says for agents, the model's connection has no confirm op.
 3. **Ask when unsure.** When two candidates are close, a piece is missing (no Daybook yet), the target is vague, or the action is in the
    `system` class, the assistant asks a question with numbered choices. The person answers by voice ("the second one"), with ↵ on a row,
    or by typing.
 4. **One registry, so nothing is missing by accident** (A17.2). "Every tool and option accessible" means every daemon op and every Trowel
    op is either a tool or excluded with a written reason, and a test enforces it. Settings, sign-ins and purges stay excluded on purpose.
-5. **Privacy as in §1.10.** Clipboard history, window titles and screenshots are never tools. Command audio is deleted after
+5. **Privacy as in §1.10, with D33.** Trowel's search results (files with their matched passages included) may go to Claude, redacted,
+   with secret-named files by name only. Clipboard history, window titles and screenshots are never tools. Command audio is deleted after
    transcription. Conversations are kept redacted for `assistant.keep_days` (7) so the person can see what they asked, and never go into
-   the vault or the index (P-D36).
-6. **Push-to-talk only.** No wake word and no open mic, for battery and privacy (§0.3 rule 4).
+   the vault or the index (D36).
+6. **Push-to-talk now, a wake word later (D36).** The capture layer takes a trigger (the key now, a spoken keyword in A17.9), so the wake
+   word adds a trigger and changes nothing else.
 
 ### A17.2 The capability registry
 - One table in `almanac-core` (`capabilities.rs`) holds, per capability: its name, the words the model reads (what it does, when to use
@@ -2020,14 +2023,20 @@ done. A10 (one-shot commands over eight fixed tools) was the first sketch of thi
   system commands and toggles (`system_commands`, `system_run`; Trowel's own allow-list stays the guard), themes, snippets
   (`snippet_query`, `snippet_paste` with `mode: copy`), the calculator (`calc`), processes (`proc_detail`, `proc_kill` in the system
   class), the keyboard lock, the Island, and opening a view (`omarchy-shell trowel desk …`, or an Island button's `opens` for Almanac's
-  views). File search: P-D33. Excluded: clipboard, `config_set`, `set_hotkey`, index control, model download.
+  views). File search (D33): `search` with the matched passages, which Claude reads and answers from ("the invoice from March says
+  …"), and ↵ or "open it" opens the file at the place that matched. Excluded: clipboard, `config_set`, `set_hotkey`, index control,
+  model download.
 - **New Almanac ops the examples need:**
   - `resolve {text, kinds?}`: ranked candidates with why each matched, across todos of every state (suggested included) and their Jira
     issues, followed Slack people and channels, meeting people, projects, features and meetings. Names also match by a phonetic key, so
     "Jusar" or "Juicer" from speech still finds Jazer. The model calls it as a tool and the host uses it to show choices.
-  - `slack_message`, a new pending-action kind (a DM or a channel, the text, an optional thread): the assistant creates it, and it is sent
-    only after confirmation by a second `slack-mcp` instance started just to send a confirmed action (its allow-list adds `slack_dm` and
-    `slack_post_message`; the reading instance stays `SLACK_MCP_READONLY=1`). P-D32.
+  - **Slack, full access (D32).** Live reads of any conversation through the reading `slack-mcp` instance: `slack_conversations`,
+    `slack_messages`, `slack_replies`, `slack_search`, `slack_user`, for anything, not only the followed list (Almanac's store still
+    answers first for followed conversations: it is faster and works offline). Writes become a new pending-action kind
+    `slack_message` (a DM, a channel or a thread reply, the text, optional files): the assistant creates it, and it is sent only after
+    confirmation by a second `slack-mcp` instance started just to send it (its allow-list adds `slack_dm`, `slack_post_message`,
+    `slack_upload`; the reading instance stays `SLACK_MCP_READONLY=1`). Reactions and edits: two new `slack-mcp` tools, added at build
+    time with a backup of the tool.
   - `day_draft {day}`: drafts today's Daybook now (the evening draft's job, run early; spend class).
   - Markdown → Slack mrkdwn for anything sent from a note (headings become bold, links `<url|text>`, ≤ 4 000 characters; anything longer
     asks which section to send).
@@ -2061,14 +2070,37 @@ done. A10 (one-shot commands over eight fixed tools) was the first sketch of thi
 - Holding the key runs `pw-record --rate 16000 --channels 1 --format s16` on the default source (A6's capture code) into
   `$XDG_RUNTIME_DIR/almanac/voice/<id>.wav` (0600). Release ends it; it stops at 60 s; Silero VAD trims the silence; the file is deleted
   after transcription.
-- **Engine, decided by spike S1 (P-D30).** The candidates are whisper.cpp large-v3-turbo q5_0 (on disk, handles Hindi), whisper `small`
-  multilingual (faster, weaker), and Parakeet v3 through `voxtype transcribe` (fast, no Hindi). The recommendation, unless S1 says
-  otherwise, is turbo: the human mixes Hindi and English, and getting names right matters more than 300 ms.
+- **Speed, measured 2026-11-27 (D30; spike S1's speed half).** Six clips of 3 to 13 s: five cut from the human's own track of a real call
+  (laptop mic, English and Hinglish, cut mid-sentence) and whisper.cpp's public `jfk.wav`. Each was timed from a new process ("cold":
+  the model loads, then transcribes, which is what push-to-talk pays with no warm worker) and with the model already loaded ("warm").
+  The GPU was shared with Trowel's indexer, as it is in daily use. Rerun with `scripts/a17-stt-bench.py <clips dir>` (the clips are the human's voice and stay out of the repo).
+
+  | Engine | Cold | Warm | Hinglish | Notes |
+  |---|---|---|---|---|
+  | whisper large-v3-turbo q5_0, Vulkan, language `auto` (as the meetings run it) | 4.6–8.4 s | 3.9–7.2 s | Devanagari, and slower for it | always encodes 30 s; too slow for requests |
+  | turbo, `-l en`, 30 s window | 2.4–2.7 s (one 6.9 s) | 1.5–2.1 s | Latin script; translates some Hindi | |
+  | **turbo, `-l en`, window cut to the clip (`-ac`)** | **0.8–1.6 s** | **0.3–1.3 s** | Latin script ("Haan, I am…"); translates some Hindi | best whisper; sometimes repeats the last words |
+  | **Parakeet TDT 0.6B v3 int8, CPU (voxtype's ONNX build)** | 2.5–3.2 s (2.39 s of it is loading) | **≈ 0.1–0.7 s** | drops or anglicizes Hindi words | GPU left free; no Hindi at all |
+  | whisper base.en, Vulkan | 0.7–3.4 s | 0.3–2.6 s | no | made up a sentence on one clip |
+  | whisper small q5_1, `auto` | 1.5–20.6 s | broke | — | looped on syllables ("आद आद…"); dropped |
+
+  So the human was right: large whisper as the meetings use it is too slow. But turbo forced to English with a short window, and
+  Parakeet once loaded, are both under about 1.3 s for a 3 to 13 s request.
+- **Engine.** Default: **turbo, `-l en`, short window, kept warm.** It handles Hinglish by writing it in Latin script, takes the name
+  prompt below, and is already on disk. Parakeet v3 is a setting (`assistant.stt = "parakeet"`) for English-only use: it is the fastest
+  once loaded and leaves the GPU free. Spike S1's accuracy half (20 requests the human records, A17.7) confirms the default before A17.4
+  is built. The question it answers is whether turbo's translating of Hindi words, or Parakeet's dropping them, loses what the human
+  meant.
+- **Kept warm, D4 kept in spirit.** Cold loading costs 0.5 to 2.4 s, so the model loads when the talk key goes down (in parallel with
+  the speech) and stays loaded in a voice helper until 5 minutes without a request, then the process exits and the memory is returned.
+  The helper is native, like `almanac-diarize`: `almanac-voice`, linking libwhisper (Almanac's whisper.cpp build) and the sherpa-onnx C
+  API (D21: Silero VAD, Parakeet, TTS in A17.5, keyword spotting in A17.9), with no Cargo dependency. The window is the clip's length
+  plus 1.3 s (`-ac`), and a guard drops a repeated tail.
 - **Names:** whisper's `--prompt` carries the vocabulary (followed people, meeting people, projects, features, the sprint's Jira keys;
-  ≤ 200 tokens), so "Jazer", "Trowel" and "AD-2320" come out spelled right. `resolve` catches what still doesn't.
-- **Hinglish comes out romanized** (P-D16's recommendation, applied to commands); S1 compares `--language auto` with `en` on Hinglish.
-- **Warm or cold:** `whisper-cli` loads the model on every run. If S1 measures ≤ 1.5 s p50 from release to text, cold, for a 5 s request,
-  it stays cold (D4 as written). Otherwise a warm worker exits after 5 minutes idle (A10's rule).
+  ≤ 200 tokens), so "Jazer", "Trowel" and "AD-2320" come out spelled right. `resolve` catches what still doesn't (Parakeet takes no
+  prompt and relies on `resolve`).
+- **Hinglish comes out in Latin script** (P-D16's recommendation, applied to requests): `-l en` does that. `auto` gave Devanagari and was
+  slower.
 - **Dictation stays as it is:** voxtype keeps Alt+Space and Right Alt for typing into windows; the assistant has its own key.
 - **During a call recording** the command is also on the meeting's `me` track. The assistant marks its span, and A6.5 leaves the span out
   of the transcript (tested with a fixture).
@@ -2082,9 +2114,17 @@ done. A10 (one-shot commands over eight fixed tools) was the first sketch of thi
   as `ds-change-with-ai` did): the conversation, questions as rows (↵ picks one), previews as A16's diff block or the pending action's
   text, and Undo for what was done. Typing in the field continues the conversation, and a Trowel command "Assistant" opens the view for
   typed use.
-- **Spoken replies:** none in this phase; replies are text on the Island and in the view (A10's rule). Local TTS (Piper or Kokoro) is
-  P-D34, for later.
-- **Answering a question:** hold the key again; the mic never opens by itself.
+- **Spoken replies (D34).** Every turn carries two texts: `say` (one or two sentences, written to be heard: no IDs, no URLs, numbers in
+  words) and the full text for the screen. `say` is spoken on this machine and played with `pw-play` while the Island shows it.
+  - Engine: sherpa-onnx offline TTS (approved in D21; the release used for diarization is the `no-tts` build, so the TTS build of the
+    same version is needed) with a Kokoro voice (English, and Hindi voices) or a Piper voice. Spike S1b picks it by time to first sound
+    (target ≤ 400 ms for a short sentence) and how it sounds to the human.
+  - It speaks sentence by sentence as the reply streams, so the first sentence plays before the rest is written.
+  - Holding the talk key stops it at once (barge-in), and so does the Island's Stop.
+  - While a call is being recorded it doesn't speak (it would be in the recording and in the room), and the reply is text only. Do Not
+    Disturb does the same. The volume is the system's.
+  - The voice process is the same long-lived helper as speech-to-text (A17.4), so the model is loaded once and exits with it.
+- **Answering a question:** hold the key again; the mic never opens by itself (until A17.9).
 
 ### A17.6 Keys and setup
 Hold **Super+Alt+Space** to talk (A10's key, free today: Omarchy's dictation has Alt+Space and Right Alt, Almanac has Super+Alt+R/M).
@@ -2094,9 +2134,11 @@ asking, with a backup (CLAUDE.md).
 ### A17.7 Spikes (before A17.4)
 - **S0, nothing built:** the human tries both examples and ten more in a Claude Code session that has Almanac's MCP, speaking through
   Omarchy's dictation (Alt+Space). Note which tools were missing and where resolution failed. It costs only the human's own turns.
-- **S1, speech:** 20 requests the human records (English, Hinglish, Hindi; with names, Jira keys and times), each under 10 s (a spike's
-  short test). Measured for each engine: words right, names right, time from release to text, peak RAM. Gate: names right in ≥ 18 of 20,
-  and ≤ 1.5 s p50.
+- **S1, speech:** the speed half is done (A17.4's table). The accuracy half: 20 requests the human records (English, Hinglish, Hindi; with
+  names, Jira keys and times), each under 10 s (a spike's short test), run through turbo `-l en` with a short window and the name prompt,
+  and through Parakeet v3. Gate: the meaning is right in ≥ 18 of 20, names right in ≥ 18 of 20, and ≤ 1.5 s p50 warm.
+- **S1b, voice out:** the TTS build of sherpa-onnx with one Kokoro and one Piper voice, English and Hindi. Measure time to first sound,
+  real-time factor and RAM, and the human picks the voice by ear.
 - **S2, brain:** the long-lived `claude` process with `--tools ""` and an MCP config. Check that the MCP tools are usable and two turns over
   stdin work, and measure start-up, first token and the time per tool call, plus a clean exit. About 10 `claude -p` turns: ask first.
 
@@ -2104,10 +2146,11 @@ asking, with a backup (CLAUDE.md).
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).
 2. A17.3: the engine with typed input and `almanac assistant` (fake `claude`; both examples as end-to-end tests).
 3. A17.5: the Trowel Assistant view (design system first).
-4. A17.4: voice, the Island, the key (after S1).
-5. Sending `slack_message` (after P-D32), and `day_draft`.
-6. Later: the LiteLLM tool loop as a backup, TTS (P-D34), a generic `trowel mcp` (P-D35), and handing a coding task to Claude Code in a
-   terminal (A10's `run_claude`, always confirmed).
+4. A17.4 and A17.5: voice in, the Island, the key (after S1), and spoken replies (after S1b).
+5. Slack's full access and `slack_message` sending (D32), and `day_draft`.
+6. A17.9: the wake word.
+7. Later: the LiteLLM tool loop as a backup, a generic `trowel mcp` (D35), and handing a coding task to Claude Code in a terminal
+   (A10's `run_claude`, always confirmed).
 
 ### A17 acceptance
 - The coverage test passes: every daemon op and Trowel op is a capability or excluded with a reason.
@@ -2122,6 +2165,25 @@ asking, with a backup (CLAUDE.md).
 - Voice, run once by the human (call count stated first): ≥ 18 of 20 spoken requests do the right thing; a timer by voice starts ≤ 3 s
   after release; a one-tool request shows its answer on the Island ≤ 6 s p50 after release.
 - A command spoken during a recorded call is not in that meeting's transcript.
+- A spoken reply starts ≤ 1 s after its text starts, stops within 100 ms when the key is held, and is never played during a recording.
+
+### A17.9 Wake word (later; the human asked for it, D36)
+- **What:** saying a keyword ("hey almanac", the human picks the words) starts listening, as holding the key does; the rest of A17 is
+  unchanged.
+- **How:** sherpa-onnx's keyword spotter, an open-vocabulary streaming model (a few MB) that takes the keyword as text, so a new phrase
+  needs no training. It runs in the long-lived voice helper on the CPU. openWakeWord (Python, needs a trained model per phrase) and
+  Porcupine (closed, needs an access key) are the alternatives, not chosen.
+- **Rules:**
+  - Audio before the keyword lives only in a 2 s ring buffer in memory and is never written or sent anywhere.
+  - Off while a call is being recorded (the meeting's words must not trigger it), while the screen is locked, and while the laptop
+    sleeps.
+  - The bar widget shows when it is listening for the keyword; a key and a Trowel toggle switch it off.
+  - A setting keeps it to AC power only (default off).
+  - A trigger with no speech after it closes after 4 s with no model call.
+- **Measured before it is turned on:** false triggers on hours of real audio that is already on disk (the recorded calls' `me` and `them`
+  tracks; gate ≤ 1 per 8 hours), misses on the human's own keyword said 50 times in different rooms and voices (gate ≥ 45 of 50), and
+  CPU cost while listening (gate ≤ 3 % of one core, measured with `proc_detail`).
+- **Asks first:** turning on the always-open mic is the human's switch, never a default.
 
 ---
 

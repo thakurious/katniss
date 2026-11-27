@@ -217,23 +217,6 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
 
-Voice assistant (PLAN A17, planned 2026-11-27; the human answers these before A17.3):
-- **P-D30 Speech engine for spoken requests:** whisper.cpp large-v3-turbo with a vocabulary prompt of names (recommended: handles
-  Hindi and Hinglish, already on disk) vs Parakeet TDT 0.6B v3 through voxtype (faster, but 25 European languages and no Hindi) vs whisper
-  `small`. Spike S1 decides with numbers; cold start unless S1 shows it is too slow.
-- **P-D31 Who confirms, and how:** never the model. The person confirms with ↵, a click on the Island, or a spoken yes ("yes", "send it",
-  "haan") that the host matches itself while the preview is on screen. Recommended: a spoken yes counts for local, system and outside
-  actions (Slack, mail, Jira) once the preview has been shown; social posts (D26) stay ↵ in Trowel only.
-- **P-D32 Almanac sends Slack messages as the human,** only as a confirmed pending action, through a second `slack-mcp` instance that is
-  started just to send it (the reading instance stays read-only). Until now Almanac has only read Slack.
-- **P-D33 Trowel's file search in the assistant:** file names, kinds and paths only, and ↵ opens the file (recommended) vs also sending the
-  matched passages to Claude.
-- **P-D34 Spoken replies:** none for now; text on the Island and in the Trowel view (recommended). Later, local TTS (Piper or Kokoro, a new
-  dependency, asked then).
-- **P-D35 Where Trowel's tools live:** Almanac calls Trowel's socket for the assistant (recommended; no Trowel change, Trowel stays free of
-  Almanac code) vs a generic `trowel mcp` in the Trowel repo that any agent could use (a Trowel decision, possible later).
-- **P-D36 Key and memory:** hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking); conversations kept
-  redacted for 7 days, never in the vault or the index.
 
 ## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
 The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
@@ -269,3 +252,43 @@ property of a project, not a work/personal split.
 ## D28. Almanac's own X spending cap, $5 a month (human, 2026-11-26)
 `social.x.monthly_cap_usd = 5` (about ₹470) by default, plus the spending limit in X's console as a backstop (reported as not always
 enforced). A send that would cross the cap is refused with the reason; the human raises it if they want.
+
+## D30. Voice assistant: speech-to-text is chosen by a real-time benchmark (human, 2026-11-27)
+The human doubted that large whisper is fast enough for spoken requests and asked for real-time benchmarks. The first numbers
+(PLAN A17.4) agree with them: large-v3-turbo as the meetings run it takes 4.6 to 8.4 s for a 3 to 13 s request, because whisper always
+encodes a 30 s window. The engine is chosen from measured latency *and* accuracy on the human's own recorded requests (spike S1, PLAN
+A17.7). Hindi and Hinglish must work, which Parakeet v3 alone cannot do.
+
+## D31. Who confirms: the person, by ↵, a click, or a spoken yes (human, 2026-11-27)
+The model never confirms. The person confirms a preview with ↵, a click on the Island, or a spoken yes ("yes", "send it", "haan") that
+the host matches itself while the preview is on screen. A spoken yes counts for local, system and outside actions (Slack, mail, Jira);
+social posts (D26) stay ↵ in Trowel only.
+
+## D32. Almanac gets full access to Slack (human, 2026-11-27)
+The human: "Give almanac full access to slack." Recorded as: the assistant may read any conversation live (not only the followed ones),
+search all of Slack, and send, reply in a thread, DM and upload as the human, with every send shown as a preview first (D31: a spoken
+yes is enough). What is *stored* and written into the Daybook stays the followed list (A12.3b). The transport stays the human's
+`slack-mcp` on the Slack Desktop session (D24): the reading instance keeps `SLACK_MCP_READONLY=1`, and a second instance with the write
+tools is started only to send a confirmed action. Reactions and edits need new tools in `slack-mcp` (the human's own tool); they are
+covered by this decision and added at build time with a backup.
+
+## D33. Trowel's search results go to the AI (human, 2026-11-27)
+The human: "Whatever trowel searches results should be given to me via AI." The assistant may pass the results of Trowel's searches
+(files with their matched passages, apps, snippets, the calculator, system commands) to Claude, which answers from them. Redaction
+(§1.6) runs first, and files with secret names (`.env*`, `*.pem`, `*.key`, `id_*`, `credentials*.json`, `secrets.*`) go by name only.
+**Clipboard history stays out:** it is a non-negotiable that it never leaves the machine (§1.10), and changing that needs the human to
+say so explicitly.
+
+## D34. Spoken replies (human, 2026-11-27)
+The assistant speaks its replies, generated on this machine. The engine is chosen by the same kind of benchmark as D30 (time to first
+sound, quality in English and Hindi). The recommended runtime is sherpa-onnx (already approved in D21), which runs Kokoro and Piper
+voices, so there is no new library. The rules are in PLAN A17.5.
+
+## D35. Trowel's tools are reached through Almanac (agent, 2026-11-27, the human said "as you see fit")
+Almanac calls Trowel's socket for the assistant. There is no Trowel change, and Trowel stays free of Almanac code. A generic
+`trowel mcp` for any agent stays a possible later Trowel decision.
+
+## D36. Push-to-talk now, a wake word later; conversations kept 7 days (human, 2026-11-27)
+Hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking). Conversations are kept redacted for 7 days and
+never go into the vault or the index. **Later the human wants a wake word** ("hey …", like "Hey Siri"): PLAN A17.9 plans it, and the
+capture layer is built from the start to take either trigger.
