@@ -385,6 +385,12 @@ Almanac must not eat the user's interactive budget.
 - Audio retention: `meetings.keep_audio_days = 14`, then audio is deleted and the transcript kept.
 - `almanac forget <entity|project|date-range>` deletes from DB, index, vault regions (asks to confirm).
 
+### 1.11 Voice-controllable by design (D40)
+
+Every feature is built so the voice assistant (A17) can do what the UI does: an op behind every action, a capability entry with a class
+and an undo, arguments a person can say, a spoken `said` reply, previews for anything that leaves the machine. The rules (V1–V12), the
+review checklist and the inventory format are in `docs/VOICE.md`; the inventory itself is `docs/CAPABILITIES.md`.
+
 ---
 
 ## A0. Bootstrap and spikes

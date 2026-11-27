@@ -29,6 +29,19 @@ job is to execute it. Read this file at the start of **every** session.
   look at the result with the offscreen Trowel harness (`~/Projects/trowel/ui/harness/run.sh` + `almanac trowel-ext`)
   before calling a screen done. If the design must change, that is a Trowel change: ask, and change it there.
 
+## Every feature is voice-controllable (D40)
+
+Everything a person can do through Trowel, the Island, the bar widget or the CLI must also be doable by voice. The rules are
+`docs/VOICE.md` (V1–V12); read them before building any feature, and check the change against its checklist. In short:
+
+- Every action calls an `almanacd` op; nothing is computed only in the UI. A feature isn't done while an action exists only in a view.
+- Every op has a capability entry (words for the model, argument schema, class, undo, example requests) or an `EXCLUDED` reason, in the
+  same commit (`docs/CAPABILITIES.md` until the A17.2 registry is code; then its coverage test enforces it).
+- Arguments can be said: names and titles resolve, dates and durations in words; new kinds join `resolve` and the speech vocabulary.
+- `outside` and `system` actions are previews the person confirms; the model never confirms. Local changes have an undo.
+- Replies carry a short `said` sentence; errors are in words; lists filter and count; slow ops stream steps.
+- One fake-model assistant test per new capability. Trowel's half is generic ("every action is a socket op"), in Trowel's `CLAUDE.md`.
+
 ## Sources of truth (in order)
 
 1. `docs/DECISIONS.md` (approved decisions) over `docs/PLAN.md` (the plan) over anything else.

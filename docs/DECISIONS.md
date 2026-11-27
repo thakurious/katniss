@@ -325,3 +325,13 @@ dropped; near-misses snapped to a known word, by spelling or by sound, only for 
 exactly one known Jira key becomes that key), and Claude given the same vocabulary plus `resolve`; (3) Parakeet is dropped and its
 model deleted. Hindi comes back later with a model trained on Hinglish (to be measured then), not with these. This replaces D30's open
 engine question; D30's rule (chosen by measurement) stands.
+
+## D40. Every feature is built to be voice-controlled (human, 2026-11-27)
+The human: "every new feature building going forward should be written in a way that it could be voice controlled", and next, a
+capability check of everything, so that whatever can be done through the UI in Trowel and Almanac can be done by voice. Recorded as:
+(1) the rules V1–V12 in `docs/VOICE.md` (an op behind every action, a capability entry or a reasoned exclusion, speakable arguments,
+"this" as context, classes with person-confirmed previews for `outside`/`system`, undo, safe repeats, a spoken `said` reply, filtering
+lists, progress in words, privacy by class, fake-model tests), binding through `CLAUDE.md` and PLAN §1.11; (2) the inventory
+`docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Trowel's half, generic and AI-free
+(every user-facing action is a socket op), added to Trowel's own `CLAUDE.md` in Trowel's repo; (4) what stays `person-only` (D25, D26)
+and mouse-only actions are listed with their reason, never left as silent gaps.
