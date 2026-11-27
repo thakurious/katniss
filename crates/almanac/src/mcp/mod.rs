@@ -194,6 +194,10 @@ impl Server {
         }
         match (tool.run)(backend, &args) {
             Ok(mut v) => {
+                // MCP's structuredContent is an object; jira-mcp and slack-mcp answer some reads with a list.
+                if !v.is_object() {
+                    v = json!({"result": v});
+                }
                 shape::redact_all(&mut v);
                 shape::fit(&mut v, self.max_bytes);
                 let text = serde_json::to_string(&v).unwrap_or_default();

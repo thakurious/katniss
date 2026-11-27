@@ -36,6 +36,7 @@ impl Backend for Fake {
                 {"name": "jira_delete_issue", "description": "Delete an issue.", "class": "system",
                  "inputSchema": {"type": "object", "properties": {"issue_key": {"type": "string"}}}}]}),
             "remote_tools" => return Err("Slack is off".into()),
+            "remote_read" if params["args"]["jql"] == "x" => json!([{"key": "AD-1"}]),
             "remote_propose" => {
                 json!({"action": 4, "title": "Create a task in AD: x", "preview": "- **summary:** x",
                                        "class": "outside", "status": "waiting for the person's confirmation: nothing has been sent"})
@@ -308,6 +309,14 @@ fn slack_and_jira_tools_are_offered_live_and_their_writes_only_ask() {
         )
     );
     assert_eq!(b.calls[1].0, "remote_propose");
+    // A list answer is wrapped: structuredContent must be an object.
+    let listed = ask(
+        &server,
+        &mut b,
+        &[json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "jira_search", "arguments": {"jql": "x"}}})],
+    );
+    assert!(listed[0]["result"]["structuredContent"].is_object());
     assert_eq!(r[2]["result"]["structuredContent"]["preview_id"], 4);
     assert!(r[2]["result"]["structuredContent"]["status"]
         .as_str()
