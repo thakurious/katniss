@@ -41,6 +41,7 @@ pub struct Config {
     pub slack: Slack,
     pub gmail: Gmail,
     pub mcp: Mcp,
+    pub social: Social,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -437,6 +438,59 @@ impl Default for Mcp {
     }
 }
 
+/// Social publishing (A15; LinkedIn only for now, D26 amendment 2). Every post waits for your ↵.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Social {
+    /// The profile posts are written for (its persona, its accounts).
+    pub default_profile: String,
+    /// The loopback port of the sign-in redirect (`http://127.0.0.1:<port>/callback`, registered on the app).
+    pub oauth_port: u16,
+    /// Where "Recent media" looks for images and videos.
+    pub media_dirs: Vec<String>,
+    /// Hosts a public post shouldn't name (the leak check warns).
+    pub private_hosts: Vec<String>,
+    /// Where the app's client id and secret and the tokens are kept: `keyring` (`secret-tool`) or `file` (0600 files
+    /// under `~/.config/almanac/secrets/`, for a machine without a keyring).
+    pub secrets: String,
+    pub linkedin: LinkedIn,
+}
+
+impl Default for Social {
+    fn default() -> Self {
+        Self {
+            default_profile: "dev".into(),
+            oauth_port: 47823,
+            media_dirs: vec!["~/Pictures".into(), "~/Videos".into()],
+            private_hosts: Vec::new(),
+            secrets: "keyring".into(),
+            linkedin: LinkedIn::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LinkedIn {
+    /// `Linkedin-Version` sent with every REST call (YYYYMM; each is supported about a year).
+    pub version: String,
+    /// Who sees a new post unless you pick otherwise: `PUBLIC` or `CONNECTIONS`.
+    pub visibility: String,
+    pub api_base: String,
+    pub oauth_base: String,
+}
+
+impl Default for LinkedIn {
+    fn default() -> Self {
+        Self {
+            version: "202611".into(),
+            visibility: "PUBLIC".into(),
+            api_base: "https://api.linkedin.com".into(),
+            oauth_base: "https://www.linkedin.com/oauth/v2".into(),
+        }
+    }
+}
+
 impl Config {
     /// Reads and validates `path`. A missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -625,6 +679,26 @@ impl Config {
                 "mcp.max_result_bytes",
                 "expected 2000 to 200000 bytes".into(),
             ));
+        }
+        one_of("social.secrets", &self.social.secrets, &["keyring", "file"], origin)?;
+        one_of(
+            "social.linkedin.visibility",
+            &self.social.linkedin.visibility,
+            &["PUBLIC", "CONNECTIONS"],
+            origin,
+        )?;
+        let v = &self.social.linkedin.version;
+        if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad(
+                "social.linkedin.version",
+                format!("expected YYYYMM like \"202611\", got {v:?}"),
+            ));
+        }
+        if self.social.oauth_port < 1024 {
+            return Err(bad("social.oauth_port", "expected a port from 1024".into()));
+        }
+        if self.social.default_profile.trim().is_empty() {
+            return Err(bad("social.default_profile", "is empty".into()));
         }
         if self.backfill.days > 3650 {
             return Err(bad(

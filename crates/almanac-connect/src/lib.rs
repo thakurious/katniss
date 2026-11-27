@@ -11,7 +11,10 @@ pub mod http;
 pub mod jira;
 pub mod jira_edit;
 pub mod jira_sync;
+pub mod linkedin;
 pub mod mcp;
+pub mod media;
+pub mod secrets;
 pub mod slack;
 pub mod triage;
 
