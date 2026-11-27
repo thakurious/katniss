@@ -13,6 +13,7 @@ pub mod paths;
 pub mod project;
 pub mod proto;
 pub mod redact;
+pub mod resolve;
 pub mod settings;
 pub mod store;
 pub mod todos;

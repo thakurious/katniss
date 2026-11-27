@@ -72,7 +72,7 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                 proto::err(Some(req.id), Code::BadRequest, "send hello first")
             }
             Ok(mut req) => {
-                let reply = match &agent {
+                let mut reply = match &agent {
                     Some(client) if req.op != "hello" => match crate::agent::gate(&d, &req.op) {
                         // Whatever the agent claims, a preview or an entry it makes carries its own name.
                         Ok(()) => {
@@ -84,6 +84,13 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                     },
                     _ => handle(&d, &req, &tx),
                 };
+                // V8: every successful reply says what happened in a sentence (an op that knows better sets its own).
+                if reply["ok"] == json!(true) && reply.get("said").is_none() {
+                    let today = d.clock.day_key(crate::state::now());
+                    if let Some(said) = crate::said::said(&req.op, &req.params, &reply, &today) {
+                        reply["said"] = json!(said);
+                    }
+                }
                 // Time logged or a status changed on a todo: Jira is looked at again at once (worklogs are proposed).
                 if reply["ok"] == json!(true)
                     && matches!(
@@ -356,6 +363,7 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "jira_options" => done(id, tokio::task::block_in_place(|| crate::connectors::jira_options(d, p))),
         "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
         "search" => done(id, ops::search(d, p)),
+        "resolve" => done(id, ops::resolve(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),
         "inbox_list" => done(id, ops::inbox_list(d, p)),

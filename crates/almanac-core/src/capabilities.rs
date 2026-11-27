@@ -328,6 +328,20 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "resolve",
+        what: "Turn what the person named into the things Almanac knows, ranked with why: todos (every state), Jira issues, people, Slack, projects, features, meetings; names match by sound too.",
+        args: "the words as said; kinds",
+        tools: &["find_by_name"],
+        examples: &[
+            ex(
+                "Which task is the authentication one?",
+                &[c("find_by_name", r#"{"text": "the authentication task", "kinds": ["todo"]}"#)],
+            ),
+            ex("Send Jusar a message.", &[c("find_by_name", r#"{"text": "Jusar", "kinds": ["person", "slack"]}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
         op: "session_turns",
         what: "The prompts and answers of one coding-agent session, in pages.",
         args: "the session, found by search_memory from what it was about",
@@ -513,7 +527,8 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[
             ex(
                 "Mark the task for the authentication feature done.",
-                &[c("list_todos", r#"{"text": "authentication"}"#), c("set_todo_status", r#"{"todo": 42, "status": "done"}"#)],
+                &[
+                    c("find_by_name", r#"{"text": "the task for the authentication feature", "kinds": ["todo"]}"#), c("set_todo_status", r#"{"todo": 42, "status": "done"}"#)],
             ),
             ex(
                 "Drop the invoice todo.",
@@ -1705,6 +1720,69 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Put 'call the bank' on the Island for an hour.")],
         ..T
     },
+    // ---- Trowel `scriptable` ops (Trowel branch scriptable-ops) ------------------------------------------------
+    Capability {
+        op: "panel_show",
+        what: "Show the panel on a view (clipboard, timers, processes, snippets, settings, Omarchy menu, themes) or an Almanac view (Todos, Jira sprint, Meetings, Inbox, …), with words typed in.",
+        class: Class::Local,
+        undo: Some("none needed: Esc closes it"),
+        args: "the view by name; what to type in",
+        examples: &[say("Open my todos."), say("Show me the clipboard history for GitHub.")],
+        ..T
+    },
+    Capability {
+        op: "open_url",
+        what: "Open a link (http, https, mailto, obsidian) in the browser or app: a PR, a Jira issue, a mail in Gmail, a note in Obsidian.",
+        class: Class::Local,
+        undo: Some("none needed: it only opens a window"),
+        args: "the link, from the item's op (url, obsidian_url)",
+        examples: &[say("Open that PR."), say("Open the meeting's note in Obsidian.")],
+        ..T
+    },
+    Capability {
+        op: "proc_list",
+        what: "The processes by name, with CPU, GPU, memory and disk, in one look.",
+        args: "the process or app by name; sort in words",
+        examples: &[say("What's using all the CPU?"), say("How much memory is Firefox using?")],
+        ..T
+    },
+    Capability {
+        op: "keyboard_lock",
+        what: "Lock every physical keyboard for a while (to clean it); the mouse keeps working and a timer unlocks it.",
+        class: Class::Local,
+        undo: Some("trowel.keyboard_unlock (or Unlock on the Island)"),
+        args: "how long in words (up to 30 minutes)",
+        examples: &[say("Lock the keyboard for a minute, I'm cleaning it.")],
+        ..T
+    },
+    Capability {
+        op: "keyboard_unlock",
+        what: "Unlock the keyboard now.",
+        class: Class::Local,
+        undo: Some("trowel.keyboard_lock again"),
+        examples: &[say("Unlock the keyboard.")],
+        ..T
+    },
+    Capability {
+        op: "keyboard_status",
+        what: "Whether the keyboard is locked and for how long.",
+        examples: &[say("Is the keyboard still locked?")],
+        ..T
+    },
+    Capability {
+        op: "autostart_get",
+        what: "Whether Trowel starts at login.",
+        examples: &[say("Does Trowel start when I log in?")],
+        ..T
+    },
+    Capability {
+        op: "autostart_set",
+        what: "Turn starting Trowel at login on or off. The person confirms.",
+        class: Class::System,
+        args: "on or off",
+        examples: &[say("Start Trowel when I log in.")],
+        ..T
+    },
 ];
 
 /// Ops that are not capabilities, with the reason (V2, `docs/VOICE.md` §4).
@@ -1760,8 +1838,9 @@ const fn x(target: Target, op: &'static str, reason: &'static str) -> Exclusion 
 }
 
 /// Every request of `trowel_proto::Op` (`~/Projects/trowel/crates/trowel-proto/src/ops.rs`, snake_case), as of Trowel
-/// `758d802` (protocol v5, `ext-ui-4`). Almanac doesn't depend on Trowel's crates, so this is a copy; the test
-/// `the_trowel_snapshot_matches_trowel` compares it with the Trowel checkout when there is one.
+/// `758d802` (protocol v5, `ext-ui-4`) plus the `scriptable` ops of Trowel's branch `scriptable-ops`. Almanac doesn't
+/// depend on Trowel's crates, so this is a copy; the test `the_trowel_snapshot_matches_trowel` checks that every op of
+/// the Trowel checkout is in it (a new one must be decided here), in Trowel's order.
 pub const TROWEL_OPS: &[&str] = &[
     "hello",
     "panel_opened",
@@ -1848,6 +1927,15 @@ pub const TROWEL_OPS: &[&str] = &[
     "ext_restart",
     "ext_run",
     "ext_view_state",
+    // Trowel branch `scriptable-ops` (2026-11-27, capability `scriptable`): not on Trowel's `main` until it merges.
+    "panel_show",
+    "open_url",
+    "proc_list",
+    "keyboard_lock",
+    "keyboard_unlock",
+    "keyboard_status",
+    "autostart_get",
+    "autostart_set",
 ];
 
 /// The entries and exclusions of one op (any variant).
@@ -1997,17 +2085,25 @@ mod tests {
             theirs.len(),
             file.display()
         );
+        // Every op of the checkout is in the copy, in the same order (a new one must be decided here); ops of a
+        // Trowel branch that isn't in this checkout yet may follow at the end.
         let ours: Vec<String> = TROWEL_OPS.iter().map(|s| s.to_string()).collect();
         assert_eq!(
-            ours,
-            theirs,
+            ours[..theirs.len().min(ours.len())],
+            theirs[..],
             "TROWEL_OPS is out of date with {}: copy the new list and decide each new op",
             file.display()
         );
+        let ahead = &ours[theirs.len()..];
         println!(
-            "TROWEL_OPS matches {} ({} ops)",
+            "TROWEL_OPS matches {} ({} ops){}",
             file.display(),
-            theirs.len()
+            theirs.len(),
+            if ahead.is_empty() {
+                String::new()
+            } else {
+                format!("; not in that checkout yet: {}", ahead.join(", "))
+            }
         );
     }
 

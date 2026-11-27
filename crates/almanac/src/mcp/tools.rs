@@ -113,6 +113,10 @@ pub fn all() -> Vec<Tool> {
     let none = || object(vec![], &[]);
     vec![
         // ---- what the person worked on -------------------------------------------------------------------------
+        op("find_by_name", "Find what the person named",
+            "Turn a name or a description the person said (\"the authentication task\", \"Jazer\", \"AD 12\", \"the design channel\", \"yesterday's planning call\") into the things Almanac knows, best first, each with its kind, the id other tools take, its state and why it matched. Covers todos of every state (suggested included), Jira issues, people from meetings, followed Slack channels and people, projects, features and meetings. Names also match by sound, so a misheard name still finds the person. When two candidates are close, ask the person which one.",
+            object(vec![("text", text("What the person said, as they said it.")), ("kinds", json!({"type": "array", "items": {"type": "string", "enum": ["todo", "jira", "person", "slack", "project", "feature", "meeting"]}, "description": "Only these kinds of thing."})), ("limit", limit(50))], &["text"]),
+            Read, "resolve", &[]),
         op("search_memory", "Search the person's work history",
             "Search everything Almanac remembers about the person's work: coding-agent sessions (Claude Code, Codex, opencode, Cursor), commits, pull requests, meeting notes and todos. Matches by keywords and meaning. Use it to answer \"what did I decide about X\", \"when did I change Y\" or \"who asked for Z\". Each hit has a kind and id: pass them to get_entity for the full text.",
             object(vec![

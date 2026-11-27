@@ -45,6 +45,52 @@ pub fn vault_id(kind: &str, id: &str) -> Option<String> {
 }
 
 /// `search {query, project?, since?, until?, kinds?, limit?}`: keyword and meaning, as `almanac search`.
+/// `resolve {text, kinds?, limit?}` (A17.2, V3): what was named, as ranked candidates across todos (every state), Jira
+/// issues, people, followed Slack channels and people, projects, features and meetings, each with why it matched.
+pub fn resolve(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let text = str_of(p, "text")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| bad("\"text\" (what the person named) is required"))?;
+    let kinds: Vec<String> = p
+        .get("kinds")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(k) = kinds
+        .iter()
+        .find(|k| !almanac_core::resolve::KINDS.contains(&k.as_str()))
+    {
+        return Err(bad(format!(
+            "{k:?} isn't a kind: {}",
+            almanac_core::resolve::KINDS.join(", ")
+        )));
+    }
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(8, |n| n.clamp(1, 50)) as usize;
+    let conn = d.db();
+    let found = almanac_core::resolve::resolve(&conn, text, &kinds, limit).map_err(internal)?;
+    let said = match found.as_slice() {
+        [] => format!("I don't know anything called \u{201c}{text}\u{201d}."),
+        [one] => format!("That's \u{201c}{}\u{201d}.", one.label),
+        [a, b, ..] if a.score - b.score >= 0.25 => format!("That's \u{201c}{}\u{201d}.", a.label),
+        [a, b, ..] => format!(
+            "Did you mean \u{201c}{}\u{201d} or \u{201c}{}\u{201d}?",
+            a.label, b.label
+        ),
+    };
+    Ok(
+        json!({"candidates": found.iter().map(|c| c.to_json()).collect::<Vec<_>>(),
+              "count": found.len(), "said": said}),
+    )
+}
+
 pub fn search(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let query = str_of(p, "query").ok_or_else(|| bad("\"query\" is required"))?;
     // Before taking the shared connection: this may wait on the embedder for up to its deadline.

@@ -15,6 +15,7 @@ mod indexing;
 mod meetings;
 mod ops;
 mod runner;
+mod said;
 mod server;
 mod settings_ops;
 mod state;

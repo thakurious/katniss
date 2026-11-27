@@ -35,14 +35,14 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 
 | Surface | Action (as the person sees it) | Op (Almanac or Trowel) | Class | Undo | Speakable arguments | Example request | Status |
 |---|---|---|---|---|---|---|---|
-| Trowel · commands | Open an Almanac view (Ask, Todos, Jira sprint, Memory, Work log, Meetings, Almanac settings, Compose mail, Inbox) | none (Trowel has no op to show a view, G1) | local | close it | the view by name | "Open my todos" | ui-only |
+| Trowel · commands | Open an Almanac view (Ask, Todos, Jira sprint, Memory, Work log, Meetings, Almanac settings, Compose mail, Inbox) | `trowel.panel_show` (G1 fixed) | local | close it | the view by name | "Open my todos" | op-only |
 | Trowel · commands | Close the day | `day_close` | spend | — | a day in words | "Close the day" | op-only |
 | Trowel · commands | Copy standup (the latest day that has one) | `days_list`, `trowel.calc_copy` | local | — | none | "Copy my standup" | op-only |
 | Trowel · search | From your work: rows in the main search | `search` | read | — | words | "Find my work on the Island" | voice-ready |
 | Trowel · Ask | Ask (↵), Ask as a follow-up (Shift ↵), Ask again (Ctrl R) | `ask` | spend | — | the question | "Ask Almanac what we decided" | op-only |
 | Trowel · Ask | Earlier questions and their answers | `ask_history` | read | — | how many | "What did I ask yesterday?" | op-only |
 | Trowel · Ask / Answer | Copy the answer, Copy as Markdown with sources (Ctrl Shift C) | `trowel.calc_copy` | local | — | none | "Copy that answer" | op-only |
-| Trowel · Ask / Answer | Open source N (Ctrl 2–4), Open the first source | `entity_get` + opening a note (G2) | local | — | the source's number | "Open the second source" | ui-only |
+| Trowel · Ask / Answer | Open source N (Ctrl 2–4), Open the first source | `entity_get`, `trowel.open_url` (G2 fixed) | local | — | the source's number | "Open the second source" | op-only |
 
 ### Trowel: Memory, an item, search hits
 
@@ -55,8 +55,8 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · Memory / item | A Daybook in full | `day_get` | read | — | a day in words | "Read me Friday's Daybook" | voice-ready |
 | Trowel · Memory / item | A day's timeline | `day_timeline` | read | — | a day in words | "What did I do this morning, in order?" | op-only |
 | Trowel · item | Copy the standup of a Daybook | `day_get`, `trowel.calc_copy` | local | — | a day in words | "Copy Friday's standup" | op-only |
-| Trowel · Memory / item / hit | Open in Obsidian | `entity_get` + opening a note (G2) | local | — | the item | "Open it in Obsidian" | ui-only |
-| Trowel · Memory / item / hit | Open the pull request, Open the commit on GitHub | `entity_get` + opening a URL (G2) | local | — | the item | "Open that PR" | ui-only |
+| Trowel · Memory / item / hit | Open in Obsidian | `entity_get`, `trowel.open_url` (G2 fixed) | local | — | the item | "Open it in Obsidian" | op-only |
+| Trowel · Memory / item / hit | Open the pull request, Open the commit on GitHub | `entity_get`, `trowel.open_url` (G2 fixed) | local | — | the item | "Open that PR" | op-only |
 | Trowel · Memory / item / hit | Copy Obsidian link (`obsidian_url` from the op, G3 fixed) | `entity_get`, `trowel.calc_copy` | local | — | the item | "Copy the Obsidian link" | op-only |
 | Trowel · Memory / item / hit | Copy the title, Copy the hash | `entity_get`, `trowel.calc_copy` | local | — | the item | "Copy that commit's hash" | op-only |
 
@@ -79,7 +79,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · Todos | Stop the timer form → Stop and save | `time_stop` | local | `time_delete` | what was done | "Stop the timer, I reviewed the PR" | voice-ready |
 | Trowel · Todos | Undo in the toast (Ctrl Z) | `todo_status`, `todo_update`, `time_add` | local | — | none ("undo that") | "Undo that" | voice-ready |
 | Trowel · Todos | Copy the text | `todo_get`, `trowel.calc_copy` | local | — | the todo | "Copy the invoice task's text" | op-only |
-| Trowel · Todos | Open the session (Ctrl ↵): the note it came from | `todo_get` + opening a note (G2) | local | — | the todo | "Open where that todo came from" | ui-only |
+| Trowel · Todos | Open the session (Ctrl ↵): the note it came from | `todo_get`, `trowel.open_url` (G2 fixed) | local | — | the todo | "Open where that todo came from" | op-only |
 | Trowel · Todos | Change with AI… (Shift ↵) → Propose (A16, unmerged) | `act_info`, `act_plan` | spend | — | the todo, the change in words | "Move this to Friday and log an hour on it" | op-only |
 | Trowel · Todos | Make these N changes (↵ on the diff) (A16, unmerged) | `act_apply` | system | per change | — | "Yes, make them" | op-only |
 | Trowel · Todos | Propose again (Ctrl R) (A16, unmerged) | `act_plan` | spend | — | the change in words | "Try again, but keep the due date" | op-only |
@@ -98,7 +98,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · Jira | Edit in Jira… (Ctrl 4) → Prepare the change | `jira_issue_edit` | outside | discard the preview | the key, fields in words | "Set AD-12 to three points" | voice-ready |
 | Trowel · Jira | Move to another status… (Ctrl 5) → Prepare the move | `jira_options`, `jira_move` | outside | discard the preview | the key, the status by name | "Move AD-12 to in progress" | voice-ready |
 | Trowel · Jira | Comment… (Ctrl 6) → Prepare the comment | `jira_comment` | outside | discard the preview | the key, the text | "Comment on AD-12 that the fix is on staging" | voice-ready |
-| Trowel · Jira | Open in Jira (Ctrl 7) | `jira_issue` + opening a URL (G2) | local | — | the key | "Open AD-12 in Jira" | ui-only |
+| Trowel · Jira | Open in Jira (Ctrl 7) | `jira_issue`, `trowel.open_url` (G2 fixed) | local | — | the key | "Open AD-12 in Jira" | op-only |
 | Trowel · Jira / Compose mail | Waiting to send: Send (↵) | `pending_confirm` | system | — | the preview by what it is | "Send it" | op-only |
 | Trowel · Jira / Compose mail | Waiting to send: Discard (Ctrl Delete) | `pending_discard` | system | — | the preview by what it is | "Throw that preview away" | op-only |
 
@@ -119,7 +119,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · Meetings | The list | `meeting_list` | read | — | how many | "Which calls did I record?" | voice-ready |
 | Trowel · Meetings | Chips In progress, Stopped; filter by title or person (G4 fixed) | `meeting_list` | read | — | state, words, a person | "Which meetings failed?" | voice-ready |
 | Trowel · Meetings / Meeting | Read the notes (↵), the transcript | `meeting_get` | read | — | the meeting by title or day | "What did we decide in this morning's call?" | voice-ready |
-| Trowel · Meetings / Meeting | Open the notes in Obsidian (Ctrl ↵) | `meeting_get` + opening a note (G2) | local | — | the meeting | "Open the call's notes" | ui-only |
+| Trowel · Meetings / Meeting | Open the notes in Obsidian (Ctrl ↵) | `meeting_get`, `trowel.open_url` (G2 fixed) | local | — | the meeting | "Open the call's notes" | op-only |
 | Trowel · Meetings / Meeting | Copy the summary (the notes without the transcript) | `meeting_get`, `trowel.calc_copy` | local | — | the meeting | "Copy the planning call's summary" | op-only |
 | Trowel · Meetings | Try again (↵ on a stopped one) | `meeting_do{retry}` | local | — | the meeting | "Try the failed meeting again" | op-only |
 | Trowel · Meetings | Transcribe now, even on battery | `meeting_do{retry_now}` | local | — | the meeting | "Transcribe it now, even on battery" | op-only |
@@ -134,7 +134,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · review | Add them all (Ctrl 2) | `meeting_do{add_all}` | local | drop each one | the meeting | "Add all the tasks from the planning call" | op-only |
 | Trowel · review | Discard them all (Ctrl 3) | `meeting_do{drop_all}` | local | accept each one | the meeting | "None of those tasks are mine" | op-only |
 | Trowel · review | Done reviewing | `meeting_do{finish_review}` | local | none yet | the meeting | "I'm done reviewing that call" | op-only |
-| Trowel · review | Open in Obsidian | `meeting_get` + opening a note (G2) | local | — | the meeting | "Open its note" | ui-only |
+| Trowel · review | Open in Obsidian | `meeting_get`, `trowel.open_url` (G2 fixed) | local | — | the meeting | "Open its note" | op-only |
 | CLI | almanac meeting diarize | `meeting_do{diarize}` | local | — | the meeting | "Split the voices of that call again" | op-only |
 
 ### Trowel: Inbox
@@ -168,7 +168,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Trowel · mail | Filter recent mail | `mail_search` | read | — | words, a sender | "Find the bank's mail about the invoice" | voice-ready |
 | Trowel · mail | New mail → Show the preview | `mail_compose` | outside | discard the preview | recipients, subject, the message | "Draft a mail to Asha about the demo" | voice-ready |
 | Trowel · mail | Reply… (↵) → Show the preview | `mail_compose` | outside | discard the preview | the mail it answers, the message | "Reply to the bank that I'll send it Monday" | voice-ready |
-| Trowel · mail | Open in Gmail (Ctrl 1) | `mail_list` + opening a URL (G2) | local | — | the mail | "Open that mail in Gmail" | ui-only |
+| Trowel · mail | Open in Gmail (Ctrl 1) | `mail_list`, `trowel.open_url` (G2 fixed) | local | — | the mail | "Open that mail in Gmail" | op-only |
 | Trowel · mail | Chip Waiting to send; Send; Discard | `pending_list`, `pending_confirm`, `pending_discard` | system | — | the preview by what it is | "Send the reply" | op-only |
 
 ### Island (Almanac's activities in Trowel's Island)
@@ -181,7 +181,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Island · stopped for silence | Undo (carry on in the same meeting) | `meeting_resume` | local | `meeting_stop` | none | "Keep recording, I'm still on the call" | voice-ready |
 | Island · "A call looks to be on" | (no button; says a call is on) | `meeting_live` | read | — | none | "Am I recording?" | voice-ready |
 | Island · timer | Stop (the todo timer) | `time_stop` | local | `time_delete` | none | "Stop the timer" | voice-ready |
-| Island · Inbox badge, "N due today", "Notes ready to review" | Open (opens the Inbox, Todos or the review) | none (G1) | local | — | the view | "Show me what's due today" | ui-only |
+| Island · Inbox badge, "N due today", "Notes ready to review" | Open (opens the Inbox, Todos or the review) | `trowel.panel_show` (G1 fixed) | local | — | the view | "Show me what's due today" | op-only |
 
 ### Bar widget (`plugin/io.github.thakurious.almanac`)
 
@@ -191,7 +191,7 @@ Op names: plain for `almanacd` (`todo_status`), `trowel.` for Trowel (`trowel.ti
 | Bar widget | Left click while recording: stop | `meeting_stop` | local | `meeting_resume` | none | "Stop recording" | voice-ready |
 | Bar widget | Left click after a stop for silence: carry on | `meeting_resume` | local | `meeting_stop` | none | "Carry on recording" | voice-ready |
 | Bar widget | Middle click twice: discard the recording | `meeting_stop{discard}` | system | — | none | "Discard the recording" | voice-ready |
-| Bar widget | Right click: open Meetings in Trowel | none (G1) | local | — | none | "Show my meetings" | ui-only |
+| Bar widget | Right click: open Meetings in Trowel | `trowel.panel_show` (G1 fixed) | local | — | none | "Show my meetings" | op-only |
 | Bar widget | Click while Almanac is down: start it | none (systemctl) | system | — | — | — | excluded: the assistant runs inside almanacd |
 | Bar widget | State, level meters, tooltip (drawn from the `subscribe` stream) | `meeting_live` | read | — | none | "Is the call being recorded?" | voice-ready |
 
@@ -241,14 +241,14 @@ assistant that would call them through Almanac's `almanac-trowel` client (D35) i
 
 | Surface | Action (as the person sees it) | Op (Almanac or Trowel) | Class | Undo | Speakable arguments | Example request | Status |
 |---|---|---|---|---|---|---|---|
-| Trowel · panel | Open the panel, or a view (Super D, `omarchy-shell trowel clipboard`, `… desk timers`) | none (shell IPC, not a socket op, G1) | local | close it | the view by name | "Open the clipboard history" | ui-only |
+| Trowel · panel | Open the panel, or a view (Super D, `omarchy-shell trowel clipboard`, `… desk timers`) | `trowel.panel_show` (G1 fixed) | local | close it | the view by name | "Open the clipboard history" | op-only |
 | Trowel · search | Search files (scopes All, Files, Images, Screenshots, Documents, Media, Code) | `trowel.search` | read | — | words, a kind | "Find the screenshot of the payment error" | op-only |
 | Trowel · search | A hit's preview | `trowel.preview` | read | — | the hit | "What does that PDF say about the due date?" | op-only |
 | Trowel · search | Open at the place that matched (↵) | `trowel.open` | local | — | the hit ("the second one") | "Open it" | op-only |
 | Trowel · search | Reveal in Files (Ctrl ↵) | `trowel.reveal` | local | — | the hit | "Show me where it is" | op-only |
 | Trowel · search | Quick Look (Ctrl Y) | `trowel.quick_look` | local | — | the hit | "Show it bigger" | op-only |
 | Trowel · search | Copy path (Ctrl C) | `trowel.copy_path` | local | — | the hit | "Copy that file" | op-only |
-| Trowel · search | Search the web (no results) | none (the panel opens the browser) | local | — | words | "Search the web for that error" | ui-only |
+| Trowel · search | Search the web (no results) | none | local | — | words | "Search the web for that error" | excluded: not built in Trowel (in the design only) |
 | Trowel · search | Weaker matches (fold), Tab between scopes | `trowel.search` | read | — | — | — | excluded: moving through a list (§4) |
 | Trowel · search | Applications: find and launch (↵), desktop actions (Ctrl K) | `trowel.apps_query`, `trowel.app_launch` | local | — | the app by name | "Open Firefox" | op-only |
 | Trowel · search | Hide from the launcher | `trowel.app_hide` | local | show it again | the app | "Hide the Avahi browser" | op-only |
@@ -264,7 +264,7 @@ assistant that would call them through Almanac's `almanac-trowel` client (D35) i
 | Trowel · clipboard | Pin (Ctrl Shift P) | `trowel.clip_pin` | local | unpin | the entry | "Pin the staging URL" | op-only |
 | Trowel · clipboard | Remove (Ctrl Delete) | `trowel.clip_delete` | system | — | the entry | "Delete that from the history" | op-only |
 | Trowel · clipboard | Save as snippet (Ctrl K) | `trowel.snippet_save` | local | `trowel.snippet_delete` | the entry, a name | "Save that as a snippet called address" | op-only |
-| Trowel · clipboard | Open a link | none (the panel runs the browser) | local | — | the entry | "Open the link I copied" | ui-only |
+| Trowel · clipboard | Open a link | `trowel.clip_get`, `trowel.open_url` (G10 fixed) | local | — | the entry | "Open the link I copied" | op-only |
 | Trowel · clipboard | Clear, Pause capturing (Ctrl K), Import Omarchy's history | `trowel.clip_clear`, `trowel.clip_pause`, `trowel.clip_import` | system | resume, delete the imported | how long | "Stop recording my clipboard for ten minutes" | op-only |
 | Trowel · snippets | The list, a snippet's text | `trowel.snippet_query`, `trowel.snippet_get` | read | — | the name or keyword | "What does my signature snippet say?" | op-only |
 | Trowel · snippets | Paste (↵), Copy (Ctrl ↵), fill {argument} blanks | `trowel.snippet_paste` | local | — | the snippet, the blanks' values | "Paste the meeting link for Thursday" | op-only |
@@ -278,10 +278,10 @@ assistant that would call them through Almanac's `almanac-trowel` client (D35) i
 | Trowel · timers | Cancel (Ctrl Delete) | `trowel.timer_cancel` | local | start it again with the time left | the timer | "Cancel the tea timer" | op-only |
 | Trowel · timers / Island | A finished timer: +5 min, Dismiss | `trowel.island_action`, `trowel.island_dismiss` | local | — | the timer | "Dismiss the timer" | op-only |
 | Trowel · processes | Apps or processes by CPU, GPU, memory, disk (Tab, Ctrl G) | `trowel.proc_subscribe` | read | — | sort in words | "What's using all the CPU?" | op-only |
-| Trowel · processes | A process's detail | `trowel.proc_detail` | read | — | the process by name (needs a list by name, G8) | "How much memory is Firefox using?" | op-only |
-| Trowel · processes | End… (↵, ↵ again), Force quit (Ctrl K) | `trowel.proc_kill` | system | — | the process by name (G8) | "Quit Chrome" | op-only |
+| Trowel · processes | A process's detail | `trowel.proc_list`, `trowel.proc_detail` | read | — | the process by name (G8 fixed) | "How much memory is Firefox using?" | op-only |
+| Trowel · processes | End… (↵, ↵ again), Force quit (Ctrl K) | `trowel.proc_list`, `trowel.proc_kill` | system | — | the process by name (G8 fixed) | "Quit Chrome" | op-only |
 | Trowel · processes | Copy PID | `trowel.calc_copy` | local | — | the process | "Copy Firefox's PID" | op-only |
-| Trowel · processes | Open btop (Ctrl K) | none (the panel runs a terminal) | local | — | none | "Open btop" | ui-only |
+| Trowel · processes | Open btop (Ctrl K) | `trowel.app_launch` (G10 fixed: btop's desktop entry) | local | — | none | "Open btop" | op-only |
 | Trowel · system commands | Toggles (Night Light, Keep Awake, Do Not Disturb, Hide Bar, Touchpad, Suspend in Menu) and their state | `trowel.system_commands`, `trowel.system_run{look}` | local | toggle it again | the toggle by name | "Turn on Night Light" | op-only |
 | Trowel · system commands | Restart Wi-Fi, Bluetooth, Audio, Shell; Next Background | `trowel.system_run{look}` | local | — | the command by name | "Restart the Wi-Fi" | op-only |
 | Trowel · system commands | Lock Screen, Sleep, Log Out, Restart, Shut Down (the last three ↵ twice) | `trowel.system_run{session}` | system | — | the command by name | "Shut down the laptop" | op-only |
@@ -289,7 +289,7 @@ assistant that would call them through Almanac's `almanac-trowel` client (D35) i
 | Trowel · Omarchy menu, Omarchy commands | Run a menu item or an omarchy-* script (installs, removals, updates) | `trowel.system_commands`, `trowel.system_run{omarchy}` | system | — | the item by name | "Update the system" | op-only |
 | Trowel · system commands | Pause / Resume Indexing | `trowel.pause`, `trowel.resume` | local | the other one | none | "Pause indexing" | op-only |
 | Trowel · system commands | Pause / Resume Clipboard History | `trowel.clip_pause` | local | the other one | how long | "Pause the clipboard history" | op-only |
-| Trowel · Lock keyboard | Lock for 15 s … 30 min (or a typed length) | none (the panel runs the trowel keyboard lock CLI, G9) | system | Unlock on the Island | the length in words | "Lock the keyboard for a minute, I'm cleaning it" | ui-only |
+| Trowel · Lock keyboard | Lock for 15 s … 30 min (or a typed length) | `trowel.keyboard_lock` (G9 fixed) | system | Unlock on the Island | the length in words | "Lock the keyboard for a minute, I'm cleaning it" | op-only |
 | Trowel · Lock keyboard / Island | Unlock | `trowel.island_action` | local | — | none | "Unlock the keyboard" | op-only |
 | Trowel · Extensions | The list with states | `trowel.ext_list` | read | — | none | "Is the Almanac extension running?" | op-only |
 | Trowel · Extensions | Restart (Ctrl R) | `trowel.ext_restart` | local | — | the extension | "Restart Almanac's extension" | op-only |
@@ -297,64 +297,59 @@ assistant that would call them through Almanac's `almanac-trowel` client (D35) i
 | Trowel · Island | Any activity's buttons; what is on it | `trowel.island_action`, `trowel.island_list` | local | the button's opposite | the activity and button | "What's on the Island?" | op-only |
 | Trowel · settings | Folders, code, launcher, clipboard limits and excluded apps, index speed, timer sound, pop to root, reduce motion, panel background | `trowel.config_get`, `trowel.config_set` | system | the previous value | the setting and value in words | "Add my Work folder to Trowel" | op-only |
 | Trowel · settings | The shortcut (hotkey recorder) | `trowel.set_hotkey` | system | the previous keys | the keys in words | "Make Trowel's shortcut super space" | op-only |
-| Trowel · settings | Start Trowel at login | none (the panel runs the trowel autostart CLI, G11) | system | turn it back | on or off | "Start Trowel when I log in" | ui-only |
+| Trowel · settings | Start Trowel at login | `trowel.autostart_get`, `trowel.autostart_set` (G11 fixed) | system | turn it back | on or off | "Start Trowel when I log in" | op-only |
 | Trowel · settings | Model status, download; health checks; index status | `trowel.model_status`, `trowel.doctor`, `trowel.status` | read | — | none | "Is Trowel healthy?" | op-only |
 | Trowel · settings | Download the model, clear the index | `trowel.model_download` | system | — | start or cancel | "Download the search model" | op-only |
-| Trowel · settings | Open the index or models folder | none (the panel runs xdg-open) | local | — | — | "Open Trowel's index folder" | ui-only |
+| Trowel · settings | Open the index or models folder | `trowel.open` (G10 fixed) | local | — | — | "Open Trowel's index folder" | op-only |
 | Trowel · onboarding | Welcome, folders (with estimates), code, shortcut, ready | `trowel.estimate`, `trowel.config_set` | system | — | folders by name | "How long would indexing my Downloads take?" | op-only |
 | Trowel · Quick Look | Previous / next result, close | none | — | — | — | — | excluded: moving through a window's list (§4) |
 
-## 3. Gaps
+## 3. Gaps, and how each was closed (D41: "fix everything", 2026-11-27)
 
-Every `ui-only` row above, and every op that exists without a tool, with what would close it and its size (S: under a day,
-one op or field and its test; M: a few days or a new kind of thing; L: a phase's worth). Nothing here is fixed yet: the human
-picks which to do.
+The audit's gaps, all closed in the same branch (Almanac `a17-capabilities`; Trowel `scriptable-ops`, not merged). Sizes were
+S unless said. What stays `op-only` waits only for the assistant's connection (A17.3), which calls every registry entry.
 
-### 3.1 ui-only (logic that lives only in a view, the bar widget or the CLI)
+### 3.1 ui-only (logic that lived only in a view, the bar widget or the CLI)
 
-| Id | Gap (rows) | What would close it | Size |
-|---|---|---|---|
-| G1 | **Showing a view.** Opening an Almanac or Trowel view from the assistant, the Island's "Open" buttons, the bar's right click, Super D: Trowel has no socket op that shows the panel or a view; it is shell IPC (`omarchy-shell trowel …`) or an Island button's `opens`. 7 rows. | A Trowel op `panel_show {view?, ext?, view_id?, params?}` (Trowel's repo, generic, per its "Scriptable by design" rule). Until then, an assistant-only host action that runs `omarchy-shell trowel desk <view>` for Trowel's views. | S (Trowel) |
-| G2 | **Opening a link or a note.** Open in Obsidian, the PR, the commit, Jira, Gmail, a todo's source, a meeting's note, an Ask source: the extension reads the URL or note from an op, then runs `xdg-open` itself. 9 rows. | An assistant-only host tool `open_link {url}` (http(s) and `obsidian://` only), fed by the URL or note path the read ops already return; or a Trowel op `open_url`. | S |
-| G3 | **Obsidian link.** Copy Obsidian link builds the `obsidian://` URL in the view (`obsidian_url`). | Return `obsidian_url` from `entity_get`, `meeting_get` and `day_get` next to `note`. | S |
-| G4 | **Filters only in a view.** Work log's text filter (`time_day` has none), Meetings' In progress / Stopped chips and filter (`meeting_list` has no state or text), Inbox's filter. V9. 3 rows. | `text` on `time_day`; `state` and `text` on `meeting_list` (and `list_meetings`); `text` on `inbox_list`. | S |
-| G5 | **Meeting review text.** The prefilled note (a gist of the notes) and "What Speaker N said" excerpts are computed in `trowel_meetings.rs`. | Return `note_suggestion` and per-voice `excerpts` from `meeting_get` (move the two pure functions to `almanacd`). | S |
-| G6 | **`almanac doctor`** runs its checks in the CLI. | An op `doctor` returning the same report (and `almanac_status` can include its failures). | M |
-| G7 | **CLI reads the database itself:** `almanac features`, `almanac search`, `almanac usage`. The first two have ops already (`features_list`, `search`); usage is partly in `settings_list`. | Trivial wiring for features and search (call the op); for usage, a `usage` op (or `settings_list`'s usage block) the CLI prints. | S |
-| G8 | **Processes by name.** `trowel.proc_detail` and `trowel.proc_kill` take pids; the only list is the `proc_subscribe` stream. | A Trowel one-shot `proc_list {text?, sort?}` (Trowel's repo). | S (Trowel) |
-| G9 | **Lock keyboard.** The QML runs the `trowel keyboard lock N` CLI; there is no socket op. | A Trowel op `keyboard_lock {seconds}` (and `keyboard_unlock`), the daemon scheduling the unlock as the CLI does (Trowel's repo). | S (Trowel) |
-| G10 | **Small desktop actions in Trowel's QML:** Search the web, open a copied link, Open btop, open the index or models folder. | G2's `open_link` covers the first two; `trowel.app_launch` with btop's desktop entry the third; the fourth stays the person's (settings). | S |
+| Id | Gap | Closed by |
+|---|---|---|
+| G1 | Showing a view (Almanac's views, the Island's Open buttons, the bar's right click, the panel itself) had no op: shell IPC only | Trowel `panel_show {view? \| ext+view_id, params?, query?}` (event to the panels; Panel.qml opens the view) |
+| G2 | Opening a link or note (Obsidian, PR, commit, Jira, Gmail, a todo's source, an Ask source): the extension ran `xdg-open` | Trowel `open_url {url}` (http, https, mailto, obsidian only), fed by the URL or `obsidian_url` the read ops return |
+| G3 | Copy Obsidian link built the URL in the view | `obsidian_url` in `entity_get`, `meeting_get`, `day_get` (`almanac_core::paths::obsidian_url`); the extension uses it |
+| G4 | Filters only in views: Work log, Meetings' chips, Inbox | `text` on `time_day` and `inbox_list`; `state` and `text` (and `counts`) on `meeting_list`; the views and MCP tools use them |
+| G5 | The meeting review's prefilled note and "What Speaker N said" were computed in `trowel_meetings.rs` | `meeting_get` returns `note_suggestion` and each voice's `excerpt` (`almanac_core::meeting_text`); the forms only show them |
+| G6 | `almanac doctor` only in the CLI (M) | op `doctor` (runs the CLI's checks from outside the daemon, `{checks, failed, warnings, said}`); MCP `almanac_doctor` |
+| G7 | CLI `usage` read the database itself | op `usage` over `almanac_llm::report` (the CLI prints the same report); MCP `usage_report`. `almanac search` and `almanac features` keep their offline path by design (A3.5: they work while almanacd is down); their ops `search` and `features_list` give the same |
+| G8 | Processes by name: only a stream | Trowel `proc_list {text, sort, group, limit}` |
+| G9 | Lock keyboard ran the `trowel keyboard lock` CLI from QML | Trowel `keyboard_lock {seconds}`, `keyboard_unlock`, `keyboard_status` (the CLI's own safety, unchanged); KeyLockView sends the op |
+| G10 | Small QML actions: open a copied link, Open btop, open the index or models folder | `open_url`; `app_launch {app_id: "btop"}`; `open {path}`. "Search the web" isn't built in Trowel (design only) |
+| G11 | Start Trowel at login ran the `trowel autostart` CLI from QML (found while fixing) | Trowel `autostart_get`, `autostart_set {on}`; Settings uses them |
 
-### 3.2 op-only (an op exists; no tool reaches it)
+### 3.2 op-only
 
-All of Trowel (49 entries) is op-only because there is no assistant yet: A17.3 builds it, with the Trowel tools generated from
-this registry. The Almanac ones, by what closes them:
+| Id | Was | Closed by |
+|---|---|---|
+| O1 | `meeting_resume` had no tool | MCP `resume_recording` |
+| O2 | `current_timer` read `time_day` | `current_timer` → `time_running {peek: true}` (leaves the idle-stop notice for the screen) |
+| O3–O8 | Meeting actions, deletes, spend ops, reads, project/job/sync ops, A16's ops | Registry entries with class and undo (and D41's former person-only ops as `system`/`spend`); they become tools on the assistant's connection (A17.3), which the registry generates. A16's entries come with its merge (the coverage test asks for them) |
 
-| Id | Op-only capability | What would close it | Size |
-|---|---|---|---|
-| O1 | `meeting_resume` (agents may already call it: `agent.rs` lists it, but no tool does) | A tool `resume_recording` (Record class). | S |
-| O2 | `time_running` (`current_timer` reads `time_day` instead) | Point `current_timer` at `time_running`. | S (trivial) |
-| O3 | `meeting_do{details}`, `{speaker}`, `{add_all}`, `{drop_all}`, `{finish_review}`, `{retry}`, `{retry_now}`, `{diarize}` | Assistant tools (local class, with the undo the registry names). Names in `details` need `resolve` for people (A17.2). | S |
-| O4 | `meeting_do{delete_audio}`, `{forget}`, `meeting_stop{discard}` | Assistant tools in the system class: a preview the person confirms (V5). Today the Island's "Discard this recording?" and Trowel's confirm sheets ask in the UI; the daemon doesn't enforce a confirmation. | S |
-| O5 | `day_close`, `meeting_do{resummarize}`, `agent_test` | Assistant tools in the spend class ("one model call: go ahead?"). A17.2's `day_draft` covers "draft today's Daybook now". | S |
-| O6 | `day_timeline`, `ask_history`, `todo_parse`, `settings_list`, `integration_options`, `jobs_list`, `backfill_status` | Read tools for the assistant (`settings_list` is already open to agents). | S |
-| O7 | `projects_rename`, `projects_exclude`, `jobs_retry`, `jobs_cancel`, `integration_sync` | Assistant tools (local). D25 refuses them to agents today; the assistant is the person asking, so the human decides whether they are tools or excluded. | S |
-| O8 | A16: `act_info`, `act_plan`, `act_discard` (unmerged) | When A16 merges: registry entries (the coverage test will demand them), and A17.2's `propose` tool into the engine. `act_apply` stays excluded (the person's ↵). | S |
+### 3.3 Across the board
 
-### 3.3 Across the board (from `docs/VOICE.md`, not one row)
-
-- **V8 `said`:** only `inbox_resolve` returns a spoken sentence today; every op needs `said` (M, mechanical, op by op).
-- **V3 `resolve`:** ids come from list filters today (todos by text, meetings by a list without a filter, entries by day). A17.2's
-  `resolve {text, kinds?}` (M) and G4's filters close most of it.
-- **V5 confirmation in the daemon:** deletes and discards are confirmed by the UI (the Island, Trowel's sheets), not by the daemon
-  (`meeting_stop {discard}`, `meeting_do {forget, delete_audio}`); the assistant's previews will be the first daemon-side
-  confirmation (A17.3).
-- **V10 steps:** only Ask streams; `day_close`, `meeting_do{resummarize}` and `integration_sync` say nothing while they run (S each).
+- **V8 `said`:** every successful reply now carries one (`almanacd/src/said.rs`, added by the dispatcher; an op that knows better
+  sets its own, as `inbox_resolve`, `doctor`, `usage`, `resolve`); a test runs every capability through it and refuses ids, links
+  and markdown in the sentence.
+- **V3 `resolve`:** op `resolve {text, kinds?, limit?}` (`almanac_core::resolve`): todos of every state, Jira issues (a spoken key
+  like "AD 12" too), people, followed Slack channels and people, projects, features, meetings, ranked with why; names also match by
+  sound (Soundex), so "Jusar" finds Jazer. MCP `find_by_name`.
+- **V5 confirmation in the daemon:** deletes and discards are still confirmed by the UI today; the assistant's connection turns
+  every `system`, `outside` and `spend` call into a confirmation the host asks (A17.3).
+- **V10 steps:** only Ask streams; `day_close`, `meeting_do{resummarize}` and `integration_sync` stream nothing yet (with A17.3's
+  `step` events).
 
 ## 4. Registry (generated from `crates/almanac-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Almanac (`almanacd`): 53 voice-ready, 35 op-only, 2 excluded
+### Almanac (`almanacd`): 54 voice-ready, 35 op-only, 2 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -372,6 +367,7 @@ this registry. The Almanac ones, by what closes them:
 | `projects_rename` | local | projects_rename back to the previous name | the project by name, the new name | none | "Rename the acme platform project to Platform." | op-only |
 | `projects_exclude` | local | projects_exclude with include, or the other way round | the project by name | none | "Stop tracking the scratch project." | op-only |
 | `search` | read | — | what to look for in plain words; project by name; days in words; kinds | `search_memory` | "What did we decide about the mandate retry?" | voice-ready |
+| `resolve` | read | — | the words as said; kinds | `find_by_name` | "Which task is the authentication one?" | voice-ready |
 | `session_turns` | read | — | the session, found by search_memory from what it was about | `get_session_turns` | "What did I ask Claude in the session about the review fixes?" | voice-ready |
 | `commits_list` | read | — | project by name, words in the message, days in words | `list_commits` | "What did I commit in almanac today?" | voice-ready |
 | `prs_list` | read | — | project by name, state (open, merged, closed), words in the title | `list_prs` | "Which pull requests are open?" | voice-ready |
@@ -449,7 +445,7 @@ this registry. The Almanac ones, by what closes them:
 | `hello` | — | — | — | none | — | excluded: the connection's handshake, not an action |
 | `subscribe` | — | — | — | none | — | excluded: the event stream the bar widget and the Island draw from, not an action |
 
-### Trowel (`troweld`): 0 voice-ready, 60 op-only, 27 excluded
+### Trowel (`troweld`): 0 voice-ready, 68 op-only, 27 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -513,6 +509,14 @@ this registry. The Almanac ones, by what closes them:
 | `trowel.clip_pause` | local | trowel.clip_pause with minutes 0 (resume), or pause again | how long in words | none | "Stop recording my clipboard for ten minutes." | op-only |
 | `trowel.clip_import` | local | trowel.clip_delete of the imported entries | none | none | "Import my old clipboard history." | op-only |
 | `trowel.island_post` | local | trowel.island_dismiss | the text; how long it stays | none | "Put 'call the bank' on the Island for an hour." | op-only |
+| `trowel.panel_show` | local | none needed: Esc closes it | the view by name; what to type in | none | "Open my todos." | op-only |
+| `trowel.open_url` | local | none needed: it only opens a window | the link, from the item's op (url, obsidian_url) | none | "Open that PR." | op-only |
+| `trowel.proc_list` | read | — | the process or app by name; sort in words | none | "What's using all the CPU?" | op-only |
+| `trowel.keyboard_lock` | local | trowel.keyboard_unlock (or Unlock on the Island) | how long in words (up to 30 minutes) | none | "Lock the keyboard for a minute, I'm cleaning it." | op-only |
+| `trowel.keyboard_unlock` | local | trowel.keyboard_lock again | none | none | "Unlock the keyboard." | op-only |
+| `trowel.keyboard_status` | read | — | none | none | "Is the keyboard still locked?" | op-only |
+| `trowel.autostart_get` | read | — | none | none | "Does Trowel start when I log in?" | op-only |
+| `trowel.autostart_set` | system | — | on or off | none | "Start Trowel when I log in." | op-only |
 | `trowel.hello` | — | — | — | none | — | excluded: the connection's handshake, not an action |
 | `trowel.panel_opened` | — | — | — | none | — | excluded: the panel's own bookkeeping, not an action |
 | `trowel.typing` | — | — | — | none | — | excluded: the panel's keystroke hint, not an action |
