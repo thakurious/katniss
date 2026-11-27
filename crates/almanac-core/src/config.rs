@@ -337,6 +337,9 @@ pub struct Jira {
     pub write_back: bool,
     /// Your own worklogs of the last this many days are read into the work log.
     pub worklog_days: u32,
+    /// The human's `jira-mcp` project folder, for full Jira control (D42): `uv run --directory … jira-mcp-server`.
+    pub mcp_dir: String,
+    pub uv_bin: String,
 }
 
 impl Default for Jira {
@@ -349,6 +352,8 @@ impl Default for Jira {
             sync_minutes: 10,
             write_back: false,
             worklog_days: 14,
+            mcp_dir: "~/.local/share/jira-mcp".into(),
+            uv_bin: "uv".into(),
         }
     }
 }

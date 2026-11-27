@@ -351,6 +351,10 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         // Network calls (a blocking HTTP client) must not run on the async worker itself.
         "jira_options" => done(id, tokio::task::block_in_place(|| crate::connectors::jira_options(d, p))),
         "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
+        // Each starts the human's slack-mcp or jira-mcp (a child process, network calls).
+        "remote_tools" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_tools(d, p))),
+        "remote_read" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_read(d, p))),
+        "remote_propose" => done(id, crate::connectors::remote_propose(d, p)),
         "search" => done(id, ops::search(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),
         "entity_get" => done(id, ops::entity_get(d, p)),

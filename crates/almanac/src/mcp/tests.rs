@@ -14,7 +14,7 @@ struct Fake {
 
 impl Backend for Fake {
     fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
-        self.calls.push((op.to_string(), params));
+        self.calls.push((op.to_string(), params.clone()));
         if let Some(e) = &self.fail {
             return Err(e.clone());
         }
@@ -27,6 +27,19 @@ impl Backend for Fake {
                 json!({"entries": [{"id": 1, "running": false}, {"id": 2, "running": true, "todo_text": "x"}]})
             }
             "status" => json!({"daemon": "ok"}),
+            "remote_tools" if params["server"] == "jira" => json!({"tools": [
+                {"name": "jira_search", "description": "Search issues with JQL.", "class": "read",
+                 "inputSchema": {"type": "object", "properties": {"jql": {"type": "string"}}, "required": ["jql"]}},
+                {"name": "jira_create_issue", "description": "Create an issue.", "class": "outside",
+                 "inputSchema": {"type": "object", "properties": {"project_key": {"type": "string"}, "summary": {"type": "string"},
+                     "description": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null}}, "required": ["project_key", "summary"]}},
+                {"name": "jira_delete_issue", "description": "Delete an issue.", "class": "system",
+                 "inputSchema": {"type": "object", "properties": {"issue_key": {"type": "string"}}}}]}),
+            "remote_tools" => return Err("Slack is off".into()),
+            "remote_propose" => {
+                json!({"action": 4, "title": "Create a task in AD: x", "preview": "- **summary:** x",
+                                       "class": "outside", "status": "waiting for the person's confirmation: nothing has been sent"})
+            }
             "integrations_status" => {
                 json!({"integrations": [{"integration": "jira"}], "pending": 1})
             }
@@ -252,4 +265,81 @@ fn garbage_gets_a_parse_error_and_a_batch_gets_a_batch_back() {
         .collect();
     assert_eq!(lines[0]["error"]["code"], -32700);
     assert_eq!(lines[1].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn slack_and_jira_tools_are_offered_live_and_their_writes_only_ask() {
+    let mut b = Fake::default();
+    let server = Server::new(20_000).with_remote(&mut b);
+    b.calls.clear();
+    let r = ask(
+        &server,
+        &mut b,
+        &[
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            call("jira_search", json!({"jql": "sprint = 10"})),
+            call(
+                "jira_create_issue",
+                json!({"project_key": "AD", "summary": "x", "description": null}),
+            ),
+        ],
+    );
+    let tools = r[0]["result"]["tools"].as_array().unwrap();
+    let by = |n: &str| tools.iter().find(|t| t["name"] == n).cloned();
+    assert!(by("slack_dm").is_none(), "Slack is off: none of its tools");
+    assert_eq!(
+        by("jira_search").unwrap()["annotations"]["readOnlyHint"],
+        true
+    );
+    let create = by("jira_create_issue").unwrap();
+    assert!(create["description"]
+        .as_str()
+        .unwrap()
+        .contains("NOTHING IS SENT"));
+    assert!(by("jira_delete_issue").unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .contains("can't be undone"));
+    assert_eq!(
+        b.calls[0],
+        (
+            "remote_read".into(),
+            json!({"server": "jira", "tool": "jira_search", "args": {"jql": "sprint = 10"}})
+        )
+    );
+    assert_eq!(b.calls[1].0, "remote_propose");
+    assert_eq!(r[2]["result"]["structuredContent"]["preview_id"], 4);
+    assert!(r[2]["result"]["structuredContent"]["status"]
+        .as_str()
+        .unwrap()
+        .contains("nothing has been sent"));
+}
+
+#[test]
+fn a_dry_run_changes_nothing_of_almanac_s_own() {
+    let mut b = Fake::default();
+    let server = Server::new(20_000).with_remote(&mut b).dry_run();
+    b.calls.clear();
+    let r = ask(
+        &server,
+        &mut b,
+        &[
+            call("add_todo", json!({"text": "call Robin"})),
+            call("search_memory", json!({"query": "auth"})),
+            call(
+                "jira_create_issue",
+                json!({"project_key": "AD", "summary": "x"}),
+            ),
+        ],
+    );
+    assert_eq!(
+        r[0]["result"]["structuredContent"]["would_call"],
+        "add_todo"
+    );
+    let ops: Vec<&str> = b.calls.iter().map(|(o, _)| o.as_str()).collect();
+    assert_eq!(
+        ops,
+        vec!["search", "remote_propose"],
+        "add_todo never reached the daemon"
+    );
 }
