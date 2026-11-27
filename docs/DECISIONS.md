@@ -217,6 +217,24 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
 
+Voice assistant (PLAN A17, planned 2026-11-27; the human answers these before A17.3):
+- **P-D30 Speech engine for spoken requests:** whisper.cpp large-v3-turbo with a vocabulary prompt of names (recommended: handles
+  Hindi and Hinglish, already on disk) vs Parakeet TDT 0.6B v3 through voxtype (faster, but 25 European languages and no Hindi) vs whisper
+  `small`. Spike S1 decides with numbers; cold start unless S1 shows it is too slow.
+- **P-D31 Who confirms, and how:** never the model. The person confirms with ↵, a click on the Island, or a spoken yes ("yes", "send it",
+  "haan") that the host matches itself while the preview is on screen. Recommended: a spoken yes counts for local, system and outside
+  actions (Slack, mail, Jira) once the preview has been shown; social posts (D26) stay ↵ in Trowel only.
+- **P-D32 Almanac sends Slack messages as the human,** only as a confirmed pending action, through a second `slack-mcp` instance that is
+  started just to send it (the reading instance stays read-only). Until now Almanac has only read Slack.
+- **P-D33 Trowel's file search in the assistant:** file names, kinds and paths only, and ↵ opens the file (recommended) vs also sending the
+  matched passages to Claude.
+- **P-D34 Spoken replies:** none for now; text on the Island and in the Trowel view (recommended). Later, local TTS (Piper or Kokoro, a new
+  dependency, asked then).
+- **P-D35 Where Trowel's tools live:** Almanac calls Trowel's socket for the assistant (recommended; no Trowel change, Trowel stays free of
+  Almanac code) vs a generic `trowel mcp` in the Trowel repo that any agent could use (a Trowel decision, possible later).
+- **P-D36 Key and memory:** hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking); conversations kept
+  redacted for 7 days, never in the vault or the index.
+
 ## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
 The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
 agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `almanac mcp`, stdio, tools only, a thin client of
