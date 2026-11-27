@@ -14,6 +14,7 @@ pub mod jira_sync;
 pub mod linkedin;
 pub mod mcp;
 pub mod media;
+pub mod publish;
 pub mod secrets;
 pub mod slack;
 pub mod triage;
