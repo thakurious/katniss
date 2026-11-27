@@ -349,3 +349,21 @@ that is needed and nothing is out of reach, but a misheard sentence alone can't 
 fixed, in Almanac and, for Trowel's ops, in Trowel's own repo under its rules (generic, AI-free). Supersedes, for the assistant only,
 D25 (4) and D38's "stay the person's" list. Proposed by the agent and stated to the human with the two choices above: the human may
 still ask for confirmations to go too.
+
+## D42. Almanac gets full Slack and Jira control (human, 2026-11-27)
+The human: "I want Almanac to have full Slack and Jira control, not just some control. Our MCPs already have this, Almanac should also
+have this." Recorded as (PLAN A17.2, A17.10): every tool of the human's `slack-mcp` (13) and `jira-mcp` (37) is an Almanac capability,
+reached by Almanac starting those servers itself (no new dependency); reads run, writes are previews the person confirms (D31, D25 kept:
+the model never confirms), deletes are `system` class. One request may chain several connections (Slack → Jira → T3) into one combined
+preview, answered all at once or per action. The coverage test places every tool those servers list, so a new tool is never a silent gap.
+This widens D32 (Slack) and adds Jira create/sprint/link/assign/estimate/version/delete beyond A12.2's sync and write-back.
+
+## D43. T3 Code by voice, built later (human, 2026-11-27)
+The human asked whether the voice assistant can drive T3 Code ("open the thread which deals with authentication in acme project",
+a one-line status, then "ask it to add MFA feature") and said to add it to the voice plan, to be built later. Recorded as PLAN A17.10:
+Almanac calls T3's own `t3` CLI (`thread list/show/start/send`, `app`) as a child process, with no T3 change and no new dependency;
+reading threads and opening T3 run at once, and sending or starting a thread is a preview the person confirms (D31). It comes after
+A17's core (A17.8 item 8), with spikes T0–T3 first; stopping a run and answering a thread's approvals stay excluded until T2 finds a
+way from outside T3.
+
+(Numbered D41 on its branch; renumbered at the merge because D41 "nothing is off limits" landed first.)

@@ -1,0 +1,1673 @@
+{
+ "slack": [
+  {
+   "name": "slack_status",
+   "description": "Whoami against Slack desktop. Does not print tokens.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "slack_statusArguments"
+   }
+  },
+  {
+   "name": "slack_find_user",
+   "description": "Find workspace users by name, email, @handle, or id.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "title": "Query",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object",
+    "title": "slack_find_userArguments"
+   }
+  },
+  {
+   "name": "slack_list_channels",
+   "description": "List public/private channels, optionally filtered by name.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Query"
+     }
+    },
+    "type": "object",
+    "title": "slack_list_channelsArguments"
+   }
+  },
+  {
+   "name": "slack_conversations",
+   "description": "Conversations by kind: public, private, mpim (group DM), im (DM). Joined ones by default, DMs included. query filters by name or person.",
+   "inputSchema": {
+    "properties": {
+     "kinds": {
+      "default": "public,private,mpim,im",
+      "title": "Kinds",
+      "type": "string"
+     },
+     "joined_only": {
+      "default": true,
+      "title": "Joined Only",
+      "type": "boolean"
+     },
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Query"
+     }
+    },
+    "type": "object",
+    "title": "slack_conversationsArguments"
+   }
+  },
+  {
+   "name": "slack_messages",
+   "description": "Messages of a channel, group DM or DM (name or id) between oldest and latest (epoch seconds or ISO date), newest first, up to 200 per page; pass next_cursor back as cursor for more. Each message has user_name, thread_ts, reply_count and a permalink.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "oldest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Oldest"
+     },
+     "latest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Latest"
+     },
+     "limit": {
+      "default": 100,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cursor"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object",
+    "title": "slack_messagesArguments"
+   }
+  },
+  {
+   "name": "slack_replies",
+   "description": "The messages of one thread, the parent first. thread_ts is the parent's ts.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "thread_ts": {
+      "title": "Thread Ts",
+      "type": "string"
+     },
+     "oldest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Oldest"
+     },
+     "limit": {
+      "default": 100,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cursor"
+     }
+    },
+    "required": [
+     "channel",
+     "thread_ts"
+    ],
+    "type": "object",
+    "title": "slack_repliesArguments"
+   }
+  },
+  {
+   "name": "slack_search",
+   "description": "Search messages with Slack's syntax: from:@name, in:#channel, after:2026-11-24, to:me, \"quoted phrase\".",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "title": "Query",
+      "type": "string"
+     },
+     "count": {
+      "default": 20,
+      "title": "Count",
+      "type": "integer"
+     },
+     "page": {
+      "default": 1,
+      "title": "Page",
+      "type": "integer"
+     },
+     "newest_first": {
+      "default": true,
+      "title": "Newest First",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object",
+    "title": "slack_searchArguments"
+   }
+  },
+  {
+   "name": "slack_user",
+   "description": "One person by user id, name, email or @handle (with title and time zone).",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "title": "Query",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object",
+    "title": "slack_userArguments"
+   }
+  },
+  {
+   "name": "slack_history",
+   "description": "Recent messages in a channel or DM id.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "limit": {
+      "default": 10,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "type": "object",
+    "title": "slack_historyArguments"
+   }
+  },
+  {
+   "name": "slack_post_message",
+   "description": "Post a text message to a channel name or id.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "thread_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Thread Ts"
+     }
+    },
+    "required": [
+     "channel",
+     "text"
+    ],
+    "type": "object",
+    "title": "slack_post_messageArguments"
+   }
+  },
+  {
+   "name": "slack_dm",
+   "description": "DM a user by name/email/@handle/id. files is a comma-separated list of local paths.",
+   "inputSchema": {
+    "properties": {
+     "user": {
+      "title": "User",
+      "type": "string"
+     },
+     "text": {
+      "default": "",
+      "title": "Text",
+      "type": "string"
+     },
+     "files": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Files"
+     }
+    },
+    "required": [
+     "user"
+    ],
+    "type": "object",
+    "title": "slack_dmArguments"
+   }
+  },
+  {
+   "name": "slack_upload",
+   "description": "Upload local files to a channel. files is a comma-separated list of paths.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "files": {
+      "title": "Files",
+      "type": "string"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Comment"
+     },
+     "thread_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Thread Ts"
+     }
+    },
+    "required": [
+     "channel",
+     "files"
+    ],
+    "type": "object",
+    "title": "slack_uploadArguments"
+   }
+  }
+ ],
+ "jira": [
+  {
+   "name": "jira_myself",
+   "description": "Get the authenticated Jira user profile.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "jira_myselfArguments"
+   }
+  },
+  {
+   "name": "jira_list_projects",
+   "description": "List Jira projects visible to the current user.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Query"
+     }
+    },
+    "type": "object",
+    "title": "jira_list_projectsArguments"
+   }
+  },
+  {
+   "name": "jira_list_issue_types",
+   "description": "List issue types (optionally for a project).",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Project Key"
+     }
+    },
+    "type": "object",
+    "title": "jira_list_issue_typesArguments"
+   }
+  },
+  {
+   "name": "jira_list_statuses",
+   "description": "List workflow statuses (optionally scoped to a project).",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Project Key"
+     }
+    },
+    "type": "object",
+    "title": "jira_list_statusesArguments"
+   }
+  },
+  {
+   "name": "jira_list_priorities",
+   "description": "List available priority levels.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "jira_list_prioritiesArguments"
+   }
+  },
+  {
+   "name": "jira_search",
+   "description": "Search issues with JQL. Returns summarized issue details.",
+   "inputSchema": {
+    "properties": {
+     "jql": {
+      "title": "Jql",
+      "type": "string"
+     },
+     "max_results": {
+      "default": 50,
+      "title": "Max Results",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "jql"
+    ],
+    "type": "object",
+    "title": "jira_searchArguments"
+   }
+  },
+  {
+   "name": "jira_my_issues",
+   "description": "Fetch issues assigned to the current user (default: open/in-progress only).",
+   "inputSchema": {
+    "properties": {
+     "project": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Project"
+     },
+     "include_done": {
+      "default": false,
+      "title": "Include Done",
+      "type": "boolean"
+     },
+     "max_results": {
+      "default": 100,
+      "title": "Max Results",
+      "type": "integer"
+     },
+     "jql_extra": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Jql Extra"
+     }
+    },
+    "type": "object",
+    "title": "jira_my_issuesArguments"
+   }
+  },
+  {
+   "name": "jira_get_issue",
+   "description": "Get full details for a single issue including subtasks and time tracking.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_get_issueArguments"
+   }
+  },
+  {
+   "name": "jira_list_epics",
+   "description": "List epics in a project (or default project).",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Project Key"
+     },
+     "max_results": {
+      "default": 50,
+      "title": "Max Results",
+      "type": "integer"
+     }
+    },
+    "type": "object",
+    "title": "jira_list_epicsArguments"
+   }
+  },
+  {
+   "name": "jira_get_children",
+   "description": "List child issues / stories under an epic or parent issue.",
+   "inputSchema": {
+    "properties": {
+     "parent_key": {
+      "title": "Parent Key",
+      "type": "string"
+     },
+     "max_results": {
+      "default": 100,
+      "title": "Max Results",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "parent_key"
+    ],
+    "type": "object",
+    "title": "jira_get_childrenArguments"
+   }
+  },
+  {
+   "name": "jira_list_versions",
+   "description": "List all versions/releases for a project.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_key"
+    ],
+    "type": "object",
+    "title": "jira_list_versionsArguments"
+   }
+  },
+  {
+   "name": "jira_get_transitions",
+   "description": "List available status transitions for an issue.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_get_transitionsArguments"
+   }
+  },
+  {
+   "name": "jira_create_issue",
+   "description": "Create an epic, story, task, bug, or subtask. Use parent_key for subtasks, epic_key for epic link.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "issue_type": {
+      "default": "Task",
+      "title": "Issue Type",
+      "type": "string"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Description"
+     },
+     "assignee": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": "me",
+      "title": "Assignee"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Priority"
+     },
+     "labels": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Labels"
+     },
+     "parent_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Parent Key"
+     },
+     "epic_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Epic Key"
+     },
+     "story_points": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Story Points"
+     },
+     "original_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Original Estimate"
+     },
+     "due_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Due Date"
+     }
+    },
+    "required": [
+     "project_key",
+     "summary"
+    ],
+    "type": "object",
+    "title": "jira_create_issueArguments"
+   }
+  },
+  {
+   "name": "jira_update_issue",
+   "description": "Update issue fields: summary, description, assignee, priority, labels, due date, story points, estimates.\n    epic_key sets the parent epic (team-managed parent, classic Epic Link fallback).\n    Pass extra raw Jira fields as JSON via fields_json.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "summary": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Summary"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Description"
+     },
+     "assignee": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Assignee"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Priority"
+     },
+     "labels": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Labels"
+     },
+     "due_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Due Date"
+     },
+     "story_points": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Story Points"
+     },
+     "original_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Original Estimate"
+     },
+     "remaining_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Remaining Estimate"
+     },
+     "epic_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Epic Key"
+     },
+     "fields_json": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Fields Json"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_update_issueArguments"
+   }
+  },
+  {
+   "name": "jira_delete_issue",
+   "description": "Permanently delete an issue (and optionally its subtasks). Destructive \u2014 confirm with user first.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "delete_subtasks": {
+      "default": true,
+      "title": "Delete Subtasks",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_delete_issueArguments"
+   }
+  },
+  {
+   "name": "jira_transition",
+   "description": "Change issue status by transition name, target status name, or transition id.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "transition": {
+      "title": "Transition",
+      "type": "string"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Comment"
+     }
+    },
+    "required": [
+     "issue_key",
+     "transition"
+    ],
+    "type": "object",
+    "title": "jira_transitionArguments"
+   }
+  },
+  {
+   "name": "jira_assign",
+   "description": "Assign an issue. Use 'me' for current user, or accountId/username/email. Null/empty to unassign.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "assignee": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": "me",
+      "title": "Assignee"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_assignArguments"
+   }
+  },
+  {
+   "name": "jira_add_comment",
+   "description": "Add a comment to an issue.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "body": {
+      "title": "Body",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key",
+     "body"
+    ],
+    "type": "object",
+    "title": "jira_add_commentArguments"
+   }
+  },
+  {
+   "name": "jira_list_comments",
+   "description": "List comments on an issue.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_list_commentsArguments"
+   }
+  },
+  {
+   "name": "jira_update_comment",
+   "description": "Update an existing comment.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "comment_id": {
+      "title": "Comment Id",
+      "type": "string"
+     },
+     "body": {
+      "title": "Body",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key",
+     "comment_id",
+     "body"
+    ],
+    "type": "object",
+    "title": "jira_update_commentArguments"
+   }
+  },
+  {
+   "name": "jira_delete_comment",
+   "description": "Delete a comment.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "comment_id": {
+      "title": "Comment Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key",
+     "comment_id"
+    ],
+    "type": "object",
+    "title": "jira_delete_commentArguments"
+   }
+  },
+  {
+   "name": "jira_add_worklog",
+   "description": "Log time on an issue. time_spent examples: '1h', '30m', '1h 30m', '2d'.\n\n    Daily budget (default 8h) is enforced for the worklog's calendar day (`started`\n    if set, otherwise today): if the request exceeds remaining time that day, only\n    the remaining amount is logged. Set bypass_daily_limit=true to override.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "time_spent": {
+      "title": "Time Spent",
+      "type": "string"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Comment"
+     },
+     "started": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Started"
+     },
+     "adjust_estimate": {
+      "default": "auto",
+      "title": "Adjust Estimate",
+      "type": "string"
+     },
+     "new_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "New Estimate"
+     },
+     "bypass_daily_limit": {
+      "default": false,
+      "title": "Bypass Daily Limit",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "issue_key",
+     "time_spent"
+    ],
+    "type": "object",
+    "title": "jira_add_worklogArguments"
+   }
+  },
+  {
+   "name": "jira_daily_worklog_budget",
+   "description": "Show worklog budget (default 8h) for a calendar day: spent, remaining, per-issue.\n    day is YYYY-MM-DD (optional, defaults to today). Pass the same day as a backdated\n    worklog's `started` date \u2014 the budget is for that day, not always today.",
+   "inputSchema": {
+    "properties": {
+     "day": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Day"
+     }
+    },
+    "type": "object",
+    "title": "jira_daily_worklog_budgetArguments"
+   }
+  },
+  {
+   "name": "jira_list_worklogs",
+   "description": "List worklogs for an issue.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_list_worklogsArguments"
+   }
+  },
+  {
+   "name": "jira_update_worklog",
+   "description": "Update an existing worklog entry.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "worklog_id": {
+      "title": "Worklog Id",
+      "type": "string"
+     },
+     "time_spent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Time Spent"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Comment"
+     },
+     "started": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Started"
+     }
+    },
+    "required": [
+     "issue_key",
+     "worklog_id"
+    ],
+    "type": "object",
+    "title": "jira_update_worklogArguments"
+   }
+  },
+  {
+   "name": "jira_delete_worklog",
+   "description": "Delete a worklog entry.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "worklog_id": {
+      "title": "Worklog Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key",
+     "worklog_id"
+    ],
+    "type": "object",
+    "title": "jira_delete_worklogArguments"
+   }
+  },
+  {
+   "name": "jira_set_estimate",
+   "description": "Set original/remaining time estimate and/or story points on an issue.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "original_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Original Estimate"
+     },
+     "remaining_estimate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Remaining Estimate"
+     },
+     "story_points": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Story Points"
+     }
+    },
+    "required": [
+     "issue_key"
+    ],
+    "type": "object",
+    "title": "jira_set_estimateArguments"
+   }
+  },
+  {
+   "name": "jira_create_version",
+   "description": "Create a project version/release (e.g. 'Release 2.1'). Idempotent \u2014 returns the existing\n    version instead of erroring if the name already exists. Dates are YYYY-MM-DD.\n    driver is an accountId or 'me' (release Driver field).",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Description"
+     },
+     "start_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Start Date"
+     },
+     "release_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Release Date"
+     },
+     "driver": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Driver"
+     }
+    },
+    "required": [
+     "project_key",
+     "name"
+    ],
+    "type": "object",
+    "title": "jira_create_versionArguments"
+   }
+  },
+  {
+   "name": "jira_set_version_driver",
+   "description": "Set the Driver on a project version/release. driver is an accountId or 'me'.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "driver": {
+      "default": "me",
+      "title": "Driver",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_key",
+     "version"
+    ],
+    "type": "object",
+    "title": "jira_set_version_driverArguments"
+   }
+  },
+  {
+   "name": "jira_release_version",
+   "description": "Mark a project version/release as released. `version` is the version name or id.\n    release_date defaults to today (YYYY-MM-DD) if not already set.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "release_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Release Date"
+     }
+    },
+    "required": [
+     "project_key",
+     "version"
+    ],
+    "type": "object",
+    "title": "jira_release_versionArguments"
+   }
+  },
+  {
+   "name": "jira_list_sprints",
+   "description": "List sprints for a project. state is a comma list: active, closed, future.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "state": {
+      "default": "active,closed,future",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_key"
+    ],
+    "type": "object",
+    "title": "jira_list_sprintsArguments"
+   }
+  },
+  {
+   "name": "jira_add_to_sprint",
+   "description": "Add issues to a sprint (name, id, or 'active'). Prefer this over double-logging hours\n    that already exist on tickets outside the sprint.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "sprint": {
+      "title": "Sprint",
+      "type": "string"
+     },
+     "issue_keys": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Issue Keys",
+      "type": "array"
+     }
+    },
+    "required": [
+     "project_key",
+     "sprint",
+     "issue_keys"
+    ],
+    "type": "object",
+    "title": "jira_add_to_sprintArguments"
+   }
+  },
+  {
+   "name": "jira_my_timesheet",
+   "description": "Current user's hours by worklog started date for a sprint, split in-sprint vs off-sprint.\n    Matches the board timesheet (filters apply to current sprint membership). start/end default\n    to the sprint dates. Weekday shortfall is target_hours (default 8) minus in-sprint hours;\n    today and weekends are flagged and not treated as a fill target.",
+   "inputSchema": {
+    "properties": {
+     "project_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Project Key"
+     },
+     "sprint": {
+      "default": "active",
+      "title": "Sprint",
+      "type": "string"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Start"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "End"
+     },
+     "target_hours": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Target Hours"
+     }
+    },
+    "type": "object",
+    "title": "jira_my_timesheetArguments"
+   }
+  },
+  {
+   "name": "jira_add_fix_version",
+   "description": "Attach an issue to a project version/release (fixVersions field \u2014 additive, doesn't\n    remove any version already on the issue). Create the version first with jira_create_version\n    if it doesn't exist yet.",
+   "inputSchema": {
+    "properties": {
+     "issue_key": {
+      "title": "Issue Key",
+      "type": "string"
+     },
+     "project_key": {
+      "title": "Project Key",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issue_key",
+     "project_key",
+     "version"
+    ],
+    "type": "object",
+    "title": "jira_add_fix_versionArguments"
+   }
+  },
+  {
+   "name": "jira_link_issues",
+   "description": "Create an issue link (Relates, Blocks, Clones, Duplicate, etc.).",
+   "inputSchema": {
+    "properties": {
+     "inward_key": {
+      "title": "Inward Key",
+      "type": "string"
+     },
+     "outward_key": {
+      "title": "Outward Key",
+      "type": "string"
+     },
+     "link_type": {
+      "default": "Relates",
+      "title": "Link Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "inward_key",
+     "outward_key"
+    ],
+    "type": "object",
+    "title": "jira_link_issuesArguments"
+   }
+  },
+  {
+   "name": "jira_open_board",
+   "description": "Start the local personal Jira board (HTML UI) and optionally open it in the browser.\n    Shows your issues with controls for status, estimates, story points, and time logging.",
+   "inputSchema": {
+    "properties": {
+     "port": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Port"
+     },
+     "open_browser": {
+      "default": true,
+      "title": "Open Browser",
+      "type": "boolean"
+     }
+    },
+    "type": "object",
+    "title": "jira_open_boardArguments"
+   }
+  },
+  {
+   "name": "jira_status",
+   "description": "Check credential/config status for the Jira MCP (does not print secrets).",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "jira_statusArguments"
+   }
+  }
+ ]
+}

@@ -17,9 +17,11 @@ const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub const INSTRUCTIONS: &str = "Almanac is the person's memory of their own work: what they built with coding agents, their commits and pull requests, \
 meetings they recorded, their todos and time, and (if they turned them on) the Slack conversations, email and Jira issues they follow. \
-Everything is local and read from what Almanac already stored; nothing is fetched live. Start with project_context when you begin work in a \
+Almanac's own tools read what it already stored. The slack_* and jira_* tools (when Slack or Jira is on) are the person's whole \
+Slack and Jira, live: read anything, and ask for any change (post, DM, upload; create, edit, move, assign, sprint, comment, log, \
+link, version, delete), which becomes a preview the person confirms. Start with project_context when you begin work in a \
 repository, search_memory for \"what did we decide about X\", and list_todos or get_day to see what is on their plate. \
-You can change Almanac's own data (todos, timers, time entries). You can never send anything: compose_mail and comment_on_jira only \
+You can change Almanac's own data (todos, timers, time entries). You can never send anything: compose_mail, comment_on_jira and every slack_*/jira_* change only \
 prepare a preview that waits for the person's own confirmation, and you can't change settings, sign in or confirm. \
 Results are redacted and capped in size; if one says _truncated, ask again with a narrower question. If a tool says the person \
 switched something off, tell them rather than looking for another way.";
@@ -43,6 +45,11 @@ impl Daemon {
 
 impl Backend for Daemon {
     fn client(&mut self, name: &str) {
+        if self.client_name != name {
+            // The tool list was read before the handshake named the agent: the next call reconnects as it, so its
+            // previews carry its name.
+            self.conn = None;
+        }
         self.client_name = name.to_string();
     }
 
@@ -83,9 +90,47 @@ impl Backend for Daemon {
     }
 }
 
+/// `almanac mcp --dry-run`: the live daemon answers every read; Slack and Jira are driven in this process (so it works
+/// before a daemon with D42 is installed), and nothing is changed anywhere: a write returns what it would do.
+pub struct DryRun {
+    inner: Daemon,
+    paths: almanac_core::paths::Paths,
+}
+
+impl DryRun {
+    pub fn new(paths: &almanac_core::paths::Paths) -> Self {
+        Self {
+            inner: Daemon::new(paths.socket()),
+            paths: paths.clone(),
+        }
+    }
+}
+
+impl Backend for DryRun {
+    fn client(&mut self, name: &str) {
+        self.inner.client(name);
+    }
+
+    fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
+        use almanac_connect::remote;
+        let p = match &params {
+            Value::Object(o) => o.clone(),
+            _ => Map::new(),
+        };
+        let cfg = almanac_core::settings::load(&self.paths).map_err(|e| e.to_string())?;
+        match op {
+            "remote_tools" => remote::op_tools(&cfg, &self.paths, &p),
+            "remote_read" => remote::op_read(&cfg, &self.paths, &p),
+            "remote_propose" => remote::op_propose(&cfg, None, &p, "", 0),
+            _ => self.inner.call(op, params),
+        }
+    }
+}
+
 pub struct Server {
     tools: Vec<Tool>,
     max_bytes: usize,
+    dry_run: bool,
 }
 
 impl Server {
@@ -93,7 +138,21 @@ impl Server {
         Self {
             tools: tools::all(),
             max_bytes,
+            dry_run: false,
         }
+    }
+
+    /// Adds the live Slack and Jira tools (D42) the daemon lists.
+    pub fn with_remote(mut self, backend: &mut dyn Backend) -> Self {
+        let taken: Vec<&'static str> = self.tools.iter().map(|t| t.name).collect();
+        self.tools.extend(tools::remote(backend, &taken));
+        self
+    }
+
+    /// Nothing is changed: Almanac's own writes answer what they would do, Slack and Jira writes their preview.
+    pub fn dry_run(mut self) -> Self {
+        self.dry_run = true;
+        self
     }
 
     fn tool_list(&self) -> Value {
@@ -125,8 +184,20 @@ impl Server {
         if let Err(e) = almanac_llm::schema::validate(&tool.schema, &Value::Object(args.clone())) {
             return Ok(failure(&format!("bad arguments: {e}")));
         }
+        let remote = tool.name.starts_with("slack_") || tool.name.starts_with("jira_");
+        if self.dry_run && tool.class != Class::Read && !remote {
+            let v = json!({"dry_run": true, "would_call": name, "arguments": args, "status": "dry run: nothing was done"});
+            let text = serde_json::to_string(&v).unwrap_or_default();
+            return Ok(
+                json!({"content": [{"type": "text", "text": text}], "structuredContent": v, "isError": false}),
+            );
+        }
         match (tool.run)(backend, &args) {
             Ok(mut v) => {
+                // MCP's structuredContent is an object; jira-mcp and slack-mcp answer some reads with a list.
+                if !v.is_object() {
+                    v = json!({"result": v});
+                }
                 shape::redact_all(&mut v);
                 shape::fit(&mut v, self.max_bytes);
                 let text = serde_json::to_string(&v).unwrap_or_default();
@@ -215,13 +286,23 @@ pub fn serve(
 }
 
 /// `almanac mcp`: the stdio server.
-pub fn run(paths: &almanac_core::paths::Paths) -> anyhow::Result<std::process::ExitCode> {
+pub fn run(
+    paths: &almanac_core::paths::Paths,
+    dry_run: bool,
+) -> anyhow::Result<std::process::ExitCode> {
     let config = almanac_core::settings::load(paths)?;
     let server = Server::new(config.mcp.max_result_bytes as usize);
-    let mut daemon = Daemon::new(paths.socket());
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
+    if dry_run {
+        let mut backend = DryRun::new(paths);
+        let server = server.with_remote(&mut backend).dry_run();
+        serve(&server, &mut backend, &mut stdin.lock(), &mut stdout.lock())?;
+    } else {
+        let mut daemon = Daemon::new(paths.socket());
+        let server = server.with_remote(&mut daemon);
+        serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
+    }
     Ok(std::process::ExitCode::SUCCESS)
 }
 

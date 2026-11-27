@@ -56,10 +56,12 @@ pub fn class_of(op: &str) -> Option<Class> {
         | "settings_list"
         | "usage"
         | "doctor"
-        | "resolve" => Class::Read,
+        | "resolve"
+        | "remote_tools"
+        | "remote_read" => Class::Read,
         "todo_add" | "todo_update" | "todo_status" | "todo_snooze" | "time_start" | "time_stop"
         | "time_add" | "time_update" | "time_delete" | "mail_compose" | "jira_comment"
-        | "jira_issue_edit" | "jira_move" => Class::Write,
+        | "jira_issue_edit" | "jira_move" | "remote_propose" => Class::Write,
         "meeting_start" | "meeting_stop" | "meeting_mark" | "meeting_resume" => Class::Record,
         _ => return None,
     })
@@ -96,10 +98,18 @@ mod tests {
             "mail_search",
             "pending_list",
             "settings_list",
+            "remote_tools",
+            "remote_read",
         ] {
             assert!(check(&c, op).is_ok(), "{op}");
         }
-        for op in ["todo_add", "mail_compose", "jira_comment", "time_start"] {
+        for op in [
+            "todo_add",
+            "mail_compose",
+            "jira_comment",
+            "time_start",
+            "remote_propose",
+        ] {
             assert!(check(&c, op).is_ok(), "{op} is allowed while writes are on");
         }
         assert!(

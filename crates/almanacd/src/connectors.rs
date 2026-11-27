@@ -12,6 +12,7 @@ use almanac_connect::gmail::{self, Gmail};
 use almanac_connect::google;
 use almanac_connect::jira::{Creds, Jira};
 use almanac_connect::jira_sync::{self, Opts};
+use almanac_connect::remote;
 use almanac_connect::slack::{self, Slack};
 use almanac_connect::triage::{self, Ask, ClientModel};
 use almanac_connect::Error as ConnectError;
@@ -257,6 +258,15 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
     let kind = claimed.action.kind.clone();
     let outcome: Result<Value, String> = match claimed.action.integration.as_str() {
         "jira" if kind == "close_todo" => jira_send_local(&conn, &claimed),
+        "slack" | "jira" if kind == "remote_call" => {
+            match remote::Remote::parse(&claimed.action.integration) {
+                Some(r) if !remote::write_back(&cfg, r) => {
+                    Err(format!("writing to {} is off in Settings", r.label()))
+                }
+                Some(r) => remote::send(&remote::launch(&cfg, &d.paths, r), &claimed),
+                None => Err("unknown server".into()),
+            }
+        }
         "jira" if !cfg.jira.write_back => Err("Jira write-back is off in Settings".into()),
         "jira" => jira_client(d, &cfg)
             .map_err(|e| e.to_string())
@@ -351,6 +361,24 @@ pub fn pending_discard(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             .and_then(Value::as_i64)
             .ok_or_else(|| bad("\"action\" is required"))?,
     )
+}
+
+/// `remote_tools {server}` (D42): every tool of the human's `slack-mcp` or `jira-mcp`, with its class.
+pub fn remote_tools(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    remote::op_tools(&config(d), &d.paths, p).map_err(bad)
+}
+
+/// `remote_read {server, tool, args}`: a read tool of either server, run live.
+pub fn remote_read(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    remote::op_read(&config(d), &d.paths, p).map_err(bad)
+}
+
+/// `remote_propose {server, tool, args, created_by?, dry_run?}`: any write of either server, as a preview that waits
+/// for the person's ↵ (sent by [`confirm`]).
+pub fn remote_propose(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let conn = d.db();
+    let t = now();
+    remote::op_propose(&config(d), Some(&conn), p, &d.clock.day_key(t), t).map_err(bad)
 }
 
 /// `mail_compose {to, cc?, subject, body, reply_to?, mode?: "send"|"draft"}`: a preview that waits for ↵. Also what
@@ -926,5 +954,49 @@ mod tests {
         let p = purge(&d, &obj(json!({"integration": "gmail"}))).unwrap();
         assert_eq!(p["integration"], "gmail");
         assert!(integ::selected(&d.db(), "gmail").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_jira_or_slack_write_through_the_daemon_is_sent_only_on_the_yes_and_once() {
+        let fake = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../almanac-connect/tests/fixtures/fake_remote_mcp.py"
+        );
+        let root = std::env::temp_dir().join(format!("almanacd-remote-srv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let d = daemon(
+            "remote",
+            &format!(
+                "[jira]\nenabled = true\nwrite_back = true\nuv_bin = \"{fake}\"\nmcp_dir = \"{dir}\"\n\
+                 [slack]\nenabled = true\nwrite_back = false\nuv_bin = \"{fake}\"\nserver_dir = \"{dir}\"\n",
+                dir = root.display()
+            ),
+        );
+        let calls = || std::fs::read_to_string(root.join("calls.log")).unwrap_or_default();
+        let tools = remote_tools(&d, &obj(json!({"server": "jira"}))).unwrap();
+        assert_eq!(tools["tools"].as_array().unwrap().len(), 37);
+        let r = remote_propose(
+            &d,
+            &obj(json!({"server": "jira", "tool": "jira_transition", "args": {"issue_key": "AD-7", "transition": "In Review"}})),
+        )
+        .unwrap();
+        assert_eq!(r["title"], "Move AD-7 to In Review");
+        assert_eq!(calls(), "", "nothing before the yes");
+        let id = r["action"].as_i64().unwrap();
+        let sent = confirm(&d, id).unwrap();
+        assert_eq!(sent["state"], "sent", "{sent}");
+        assert!(confirm(&d, id).is_err(), "a second yes sends nothing");
+        assert_eq!(calls().lines().count(), 1);
+        assert!(calls().starts_with("jira_transition "));
+        // Slack's write switch is off: not even a proposal.
+        let e = remote_propose(
+            &d,
+            &obj(
+                json!({"server": "slack", "tool": "slack_dm", "args": {"user": "a", "text": "b"}}),
+            ),
+        )
+        .unwrap_err();
+        assert!(e.1.contains("Slack: offer to post"), "{}", e.1);
     }
 }

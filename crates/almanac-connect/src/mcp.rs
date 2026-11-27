@@ -129,6 +129,12 @@ impl McpClient {
             .unwrap_or_default())
     }
 
+    /// The tools the server offers, as it describes them (name, description, input schema).
+    pub fn tool_defs(&mut self) -> Result<Vec<Value>, Error> {
+        let r = self.request("tools/list", json!({}))?;
+        Ok(r["tools"].as_array().cloned().unwrap_or_default())
+    }
+
     /// Calls one allowed tool and returns its JSON answer (tools here answer a JSON document as text).
     pub fn call(&mut self, tool: &str, args: Value) -> Result<Value, Error> {
         if !self.allowed.contains(tool) {

@@ -1089,6 +1089,31 @@ pub const CAPABILITIES: &[Capability] = &[
         ],
         ..BASE
     },
+    // ---- Almanac: the human's own slack-mcp and jira-mcp, every tool (D42) ------------------------------------------
+    // The MCP offers each live tool as `slack_*`/`jira_*` (named by the server at run time), so these stay op-only here
+    // until the A17.3 assistant reaches them; the classes per tool come from `remote_tools`.
+    Capability {
+        op: "remote_tools",
+        what: "Every tool of the person's slack-mcp or jira-mcp, live, with its class (read, write, delete); empty when that connection is off.",
+        args: "which server: slack or jira",
+        examples: &[say("What can you do in Jira?"), say("Which Slack actions do you have?")],
+        ..BASE
+    },
+    Capability {
+        op: "remote_read",
+        what: "Run a read tool of slack-mcp or jira-mcp live (search, list sprints, read a channel or issue). Refuses a write tool.",
+        args: "the server; the tool by name; its arguments (names, channels, sprints and dates as the server takes them)",
+        examples: &[say("Which sprints does AD have?"), say("Read the last messages in #priority-tech-fixes.")],
+        ..BASE
+    },
+    Capability {
+        op: "remote_propose",
+        what: "Any write of slack-mcp or jira-mcp (send a message, create or edit an issue, add to a sprint, delete) as a preview in the Inbox that the person confirms; nothing runs before that.",
+        class: Class::Outside,
+        args: "the server; the tool by name; its arguments",
+        examples: &[say("Create a Jira task in AD Sprint 10 for the SKU fix."), say("Tell Robin on Slack the Tidal link is fixed.")],
+        ..BASE
+    },
     // ---- Almanac: settings and integrations (the parts that are not the person's alone) --------------------------
     Capability {
         op: "settings_list",
@@ -2438,6 +2463,9 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("jira_issue_edit", "key:str!, summary:str, description:str, priority:str, labels:list, story_points:any, original_estimate:dur, remaining_estimate:dur, due:str"),
     ("jira_move", "key:str!, to:str!"),
     ("jira_comment", "key:str!, text:str!"),
+    ("remote_tools", "server:enum(slack|jira)!"),
+    ("remote_read", "server:enum(slack|jira)!, tool:str!, args:obj"),
+    ("remote_propose", "server:enum(slack|jira)!, tool:str!, args:obj"),
     ("settings_list", ""),
     ("usage", "days:int"),
     ("doctor", ""),

@@ -356,7 +356,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/almanac-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Almanac (`almanacd`): 54 voice-ready, 35 op-only, 5 excluded
+### Almanac (`almanacd`): 54 voice-ready, 38 op-only, 5 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -433,6 +433,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `jira_issue_edit` | outside | — | the key; the fields in words (three points, high priority, two hours remaining) | `edit_jira_issue` | "Set AD-12 to three points." | voice-ready |
 | `jira_move` | outside | — | the key; the status by the name Jira shows | `move_jira_issue` | "Move AD-12 to in progress." | voice-ready |
 | `jira_comment` | outside | — | the key; the comment | `comment_on_jira` | "Comment on AD-12 that the fix is on staging." | voice-ready |
+| `remote_tools` | read | — | which server: slack or jira | none | "What can you do in Jira?" | op-only |
+| `remote_read` | read | — | the server; the tool by name; its arguments (names, channels, sprints and dates as the server takes them) | none | "Which sprints does AD have?" | op-only |
+| `remote_propose` | outside | — | the server; the tool by name; its arguments | none | "Create a Jira task in AD Sprint 10 for the SKU fix." | op-only |
 | `settings_list` | read | — | none | none | "Are agents allowed to change my todos?" | op-only |
 | `usage` | read | — | how many days back | `usage_report` | "How much of my Claude limit have I used?" | voice-ready |
 | `doctor` | read | — | none | `almanac_doctor` | "Is anything broken in Almanac?" | voice-ready |

@@ -1,4 +1,4 @@
-//! The connectors of A12: Jira (REST), Slack (through the human's own `slack-mcp`, read tools only) and Gmail
+//! The connectors of A12 (and D42's full Slack and Jira control in [`remote`]): Jira (REST), Slack (through the human's own `slack-mcp`, read tools only) and Gmail
 //! (REST, read-only plus compose). Each reads only what the human selected in Settings and never writes to an
 //! outside service except through a [`almanac_core::integrations::Confirmed`] action: the one value only a human's
 //! confirmation can make.
@@ -12,6 +12,7 @@ pub mod jira;
 pub mod jira_edit;
 pub mod jira_sync;
 pub mod mcp;
+pub mod remote;
 pub mod slack;
 pub mod triage;
 

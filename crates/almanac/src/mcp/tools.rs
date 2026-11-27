@@ -107,6 +107,73 @@ fn custom(
     }
 }
 
+/// Every tool of the human's own `slack-mcp` and `jira-mcp` (D42), as the daemon lists them: reads run live, every other
+/// tool makes a preview that waits for the person. A server that is off or can't start adds nothing (and no error: the
+/// rest of Almanac still works). Names are the servers' own (`slack_messages`, `jira_create_issue`); one that clashes with
+/// an Almanac tool is left out.
+pub fn remote(backend: &mut dyn Backend, taken: &[&str]) -> Vec<Tool> {
+    let mut out = Vec::new();
+    for server in ["slack", "jira"] {
+        let Ok(r) = backend.call("remote_tools", json!({"server": server})) else {
+            continue;
+        };
+        let label = if server == "slack" { "Slack" } else { "Jira" };
+        for t in r["tools"].as_array().cloned().unwrap_or_default() {
+            let Some(name) = t["name"].as_str() else {
+                continue;
+            };
+            if taken.contains(&name) || out.iter().any(|o: &Tool| o.name == name) {
+                continue;
+            }
+            let class = t["class"].as_str().unwrap_or("outside");
+            let reads = matches!(class, "read" | "local");
+            let what = t["description"].as_str().unwrap_or("").trim();
+            let description = if reads {
+                format!("{label}, live: {what}")
+            } else {
+                format!(
+                    "{label}: {what} NOTHING IS SENT: this makes a preview that waits for the person's confirmation{}.",
+                    if class == "system" { " (it can't be undone, and the preview says so)" } else { "" }
+                )
+            };
+            let name: &'static str = Box::leak(name.to_string().into_boxed_str());
+            let title: &'static str = Box::leak(
+                format!(
+                    "{label}: {}",
+                    name.trim_start_matches(&format!("{server}_"))
+                        .replace('_', " ")
+                )
+                .into_boxed_str(),
+            );
+            let schema = match &t["inputSchema"] {
+                Value::Object(o) => Value::Object(o.clone()),
+                _ => object(vec![], &[]),
+            };
+            let op = if reads {
+                "remote_read"
+            } else {
+                "remote_propose"
+            };
+            out.push(Tool {
+                name,
+                title,
+                description,
+                schema,
+                class: if reads { Class::Read } else { Class::Write },
+                run: Box::new(move |b, args| {
+                    let r = b.call(op, json!({"server": server, "tool": name, "args": args}))?;
+                    if reads {
+                        return Ok(r);
+                    }
+                    Ok(json!({"status": r["status"], "preview_id": r["action"], "title": r["title"],
+                              "preview": r["preview"], "class": r["class"], "dry_run": r["dry_run"]}))
+                }),
+            });
+        }
+    }
+    out
+}
+
 /// Every tool, in the order a client lists them.
 pub fn all() -> Vec<Tool> {
     use Class::*;
