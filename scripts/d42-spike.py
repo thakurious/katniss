@@ -17,7 +17,7 @@ import tempfile
 import time
 
 HOME = os.path.expanduser("~")
-CONFIG_DIR = f"{HOME}/.local/state/omarchy/agents/accounts/claude/personal"
+ACCOUNTS = f"{HOME}/.local/state/omarchy/agents/accounts/claude"
 RUNS = f"{HOME}/.local/share/almanac/llm-runs"
 SYSTEM = """You are the person's spoken assistant on their laptop, with Almanac (their work memory) and their whole \
 Slack and Jira through the almanac tools (slack_* and jira_* are live). Today is {today}. This is a DRY RUN: every \
@@ -35,6 +35,7 @@ def main():
     ap.add_argument("--almanac", default=f"{HOME}/.local/bin/almanac")
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--effort", default="low")
+    ap.add_argument("--account", default="personal", help="Omarchy Claude account folder under ACCOUNTS")
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="d42-spike-"))
     a = ap.parse_args()
     os.makedirs(RUNS, exist_ok=True)
@@ -45,7 +46,7 @@ def main():
            "--effort", a.effort, "--no-session-persistence", "--setting-sources", "", "--tools", "",
            "--strict-mcp-config", "--mcp-config", cfg, "--allowedTools", "mcp__almanac",
            "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"))]
-    env = dict(os.environ, CLAUDE_CONFIG_DIR=CONFIG_DIR)
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=f"{ACCOUNTS}/{a.account}")
     t0 = time.monotonic()
     proc = subprocess.Popen(cmd, cwd=RUNS, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     events, calls, pending = [], [], {}
