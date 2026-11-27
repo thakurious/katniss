@@ -53,6 +53,19 @@ plan is complete; your job is to execute it. Read this file at the start of **ev
   The human signs off before gallery baselines change. If the design must change, change `design/system/` in the same
   commit and say why.
 
+## Scriptable by design (every new feature)
+
+Every user-facing action (a row's ↵ or Ctrl+K action, a form's submit, a toggle, an Island button, a Settings switch) is a socket op in
+`PROTOCOL.md` with typed parameters, and the QML calls that op instead of doing the work itself. The CLI, scripts and extensions can then
+do everything the panel does; Almanac's voice assistant reaches Trowel only this way. The rule names no client: Trowel stays standalone.
+
+- No action exists only in QML. Anything the UI works out (a filter, a default, the list it shows) is an op or part of one.
+- Ops take names and text queries, not only ids: an id-only op has a query op beside it (`apps_query` → `app_launch` is the pattern).
+- Each op's `PROTOCOL.md` row says what it changes and whether it needs a second confirmation; for destructive ops (as for Log Out and
+  `proc_kill`) the confirmation is enforced by the daemon, not only by the UI.
+- Replies and errors are words a person can read: an error `code` from the closed set plus a plain message.
+- A new op comes with its golden transcript or test (`TESTING.md`), like every op.
+
 ## Ask the human before
 
 - changing any decision in `DECISIONS.md`, a fidelity invariant, or a gate;
