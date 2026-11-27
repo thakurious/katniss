@@ -217,6 +217,7 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 - **P-D14 Speaker diarization with sherpa-onnx** (new dependency).
 - **P-D16 Default output script for Hinglish**: romanized (recommended) vs Devanagari vs as-spoken.
 
+
 ## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
 The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
 agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `almanac mcp`, stdio, tools only, a thin client of
@@ -269,3 +270,86 @@ property of a project, not a work/personal split.
 ## D28. Almanac's own X spending cap, $5 a month (human, 2026-11-26)
 `social.x.monthly_cap_usd = 5` (about ₹470) by default, plus the spending limit in X's console as a backstop (reported as not always
 enforced). A send that would cross the cap is refused with the reason; the human raises it if they want.
+
+## D30. Voice assistant: speech-to-text is chosen by a real-time benchmark (human, 2026-11-27)
+The human doubted that large whisper is fast enough for spoken requests and asked for real-time benchmarks. The first numbers
+(PLAN A17.4) agree with them: large-v3-turbo as the meetings run it takes 4.6 to 8.4 s for a 3 to 13 s request, because whisper always
+encodes a 30 s window. The engine is chosen from measured latency *and* accuracy on the human's own recorded requests (spike S1, PLAN
+A17.7). Hindi and Hinglish must work, which Parakeet v3 alone cannot do.
+
+## D31. Who confirms: the person, by ↵, a click, or a spoken yes (human, 2026-11-27)
+The model never confirms. The person confirms a preview with ↵, a click on the Island, or a spoken yes ("yes", "send it", "haan") that
+the host matches itself while the preview is on screen. A spoken yes counts for local, system and outside actions (Slack, mail, Jira);
+social posts (D26) stay ↵ in Trowel only.
+
+## D32. Almanac gets full access to Slack (human, 2026-11-27)
+The human: "Give almanac full access to slack." Recorded as: the assistant may read any conversation live (not only the followed ones),
+search all of Slack, and send, reply in a thread, DM and upload as the human, with every send shown as a preview first (D31: a spoken
+yes is enough). What is *stored* and written into the Daybook stays the followed list (A12.3b). The transport stays the human's
+`slack-mcp` on the Slack Desktop session (D24): the reading instance keeps `SLACK_MCP_READONLY=1`, and a second instance with the write
+tools is started only to send a confirmed action. Reactions and edits need new tools in `slack-mcp` (the human's own tool); they are
+covered by this decision and added at build time with a backup.
+
+## D33. Trowel's search results go to the AI (human, 2026-11-27)
+The human: "Whatever trowel searches results should be given to me via AI." The assistant may pass the results of Trowel's searches
+(files with their matched passages, apps, snippets, the calculator, system commands) to Claude, which answers from them. Redaction
+(§1.6) runs first, and files with secret names (`.env*`, `*.pem`, `*.key`, `id_*`, `credentials*.json`, `secrets.*`) go by name only.
+**Clipboard history stayed out** here (a §1.10 non-negotiable); the human then allowed it explicitly: D38.
+
+## D34. Spoken replies (human, 2026-11-27)
+The assistant speaks its replies, generated on this machine. The engine is chosen by the same kind of benchmark as D30 (time to first
+sound, quality in English and Hindi). The recommended runtime is sherpa-onnx (already approved in D21), which runs Kokoro and Piper
+voices, so there is no new library. The rules are in PLAN A17.5.
+**Amended by measurement (2026-11-27, spike S1b):** sherpa-onnx ≥ 2.0 no longer contains espeak-ng, so its Kokoro speaks only words in
+its English lexicon and its Hindi voices produce noise, and Kokoro runs at about real time on this CPU (≈ 2 s before the first sound).
+Piper's standalone binary speaks English and Hindi correctly with the first sound in 0.12–0.39 s. Proposed as P-D37.
+
+## D35. Trowel's tools are reached through Almanac (agent, 2026-11-27, the human said "as you see fit")
+Almanac calls Trowel's socket for the assistant. There is no Trowel change, and Trowel stays free of Almanac code. A generic
+`trowel mcp` for any agent stays a possible later Trowel decision.
+
+## D36. Push-to-talk now, a wake word later; conversations kept 7 days (human, 2026-11-27)
+Hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking). Conversations are kept redacted for 7 days and
+never go into the vault or the index. **Later the human wants a wake word** ("hey …", like "Hey Siri"): PLAN A17.9 plans it, and the
+capture layer is built from the start to take either trigger.
+
+## D37. Spoken replies with Piper's standalone binary, English only (human approved, 2026-11-27)
+Piper 2023.11.14-2 (rhasspy/piper, MIT; it bundles espeak-ng, GPL-3, and onnxruntime 1.14) runs as a child process of the voice
+helper, not linked. One voice: **`en_US-lessac-medium`** from rhasspy/piper-voices v1.0.0 (about 63 MB, in
+`~/.local/share/almanac/models/piper/`); the human wants **only English for the speaker**, so replies are spoken in English whatever
+language the request was in, and no Hindi voice is installed. Measured: first sound 0.12–0.35 s with the voice loaded, 0.48–0.61 s
+cold (PLAN A17.5). Upstream is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and
+kept as it is. Not chosen: sherpa-onnx 2.0.3 with an external phonemizer (a system `espeak-ng` package and more code), and Kokoro
+(about real time on this CPU). The same day the human also approved a Haiku run of spike S2: the assistant stays on Sonnet (A17.3).
+
+## D38. The voice assistant may read the clipboard history (human, 2026-11-27)
+Asked whether clipboard history should go to the AI too (D33 kept it out), the human said: "Allow it." This changes a non-negotiable
+(CLAUDE.md, PLAN §1.10) for **the voice assistant only**: when a request is about the clipboard, the assistant may fetch matching
+entries from Trowel (`clip_query`, ≤ 20 entries, text ≤ 2 KB each, redacted again by §1.6; images and files by kind, source app and
+name only) and pass them to Claude, and may paste, copy or pin an entry; deleting one is confirmed first, and clearing, pausing and
+importing stay the person's. Trowel's own capture rules still apply (password managers' copies, card numbers, keys and tokens are
+never stored; one-time codes expire after 2 minutes). Clipboard text is never indexed or written to the vault; the conversation log
+keeps it redacted for 7 days like any reply. Agents on Almanac's MCP still get no clipboard tool, and window titles still never leave
+the machine.
+
+## D39. Spoken requests are English only for now; names and keywords must come out right (human, 2026-11-27)
+After S1's accuracy half (21 requests the human recorded: 10 English, 8 Hinglish, 2 Hindi, 1 of their own), every engine got English
+right and none got Hinglish or Hindi right (forced English translated or made up words, auto and forced Hindi wrote Devanagari that
+garbled English words, Parakeet returned nothing). The human: English only for now, Hindi can wait, but names and other keywords must
+work. Recorded as: (1) the assistant listens for English; Hinglish and Hindi are not supported in this phase, and a request that comes
+out as nonsense gets "I didn't catch that" with the transcript on the Island, not a guess; (2) names and keywords get three layers:
+whisper's vocabulary prompt where it doesn't loop (PLAN A17.4), a deterministic cleanup before Claude (repeated sentences and words
+dropped; near-misses snapped to a known word, by spelling or by sound, only for words whisper took for names; a number that belongs to
+exactly one known Jira key becomes that key), and Claude given the same vocabulary plus `resolve`; (3) Parakeet is dropped and its
+model deleted. Hindi comes back later with a model trained on Hinglish (to be measured then), not with these. This replaces D30's open
+engine question; D30's rule (chosen by measurement) stands.
+
+## D40. Every feature is built to be voice-controlled (human, 2026-11-27)
+The human: "every new feature building going forward should be written in a way that it could be voice controlled", and next, a
+capability check of everything, so that whatever can be done through the UI in Trowel and Almanac can be done by voice. Recorded as:
+(1) the rules V1–V12 in `docs/VOICE.md` (an op behind every action, a capability entry or a reasoned exclusion, speakable arguments,
+"this" as context, classes with person-confirmed previews for `outside`/`system`, undo, safe repeats, a spoken `said` reply, filtering
+lists, progress in words, privacy by class, fake-model tests), binding through `CLAUDE.md` and PLAN §1.11; (2) the inventory
+`docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Trowel's half, generic and AI-free
+(every user-facing action is a socket op), added to Trowel's own `CLAUDE.md` in Trowel's repo; (4) what stays `person-only` (D25, D26)
+and mouse-only actions are listed with their reason, never left as silent gaps.
