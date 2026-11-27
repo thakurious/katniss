@@ -253,6 +253,13 @@ descriptions of public projects), a few posts by others pasted as references (ne
 the human writes, and two calibration rounds; the human's edits to sent posts carry it from there. The X developer app is created under
 the new account so it owns the app it posts with.
 
+## D26 amendment 2 (human, 2026-11-27): LinkedIn only for now
+"Let's build the system with LinkedIn only for now, can add other stuff later." A15 is built for **LinkedIn alone**: connection,
+posting (text, images, video), the AI modes and the persona. X moves to A15.5 (later) with Instagram and YouTube; its setup steps, API
+notes (§6) and D28 stay written for when it comes back. The code keeps the platform as a column and a parameter (posts, targets,
+accounts), so adding X later is a new connector and a new target, not a new design. Nothing about X is built, tested or shown until
+then.
+
 ## D27. Posts made from Almanac's data use public projects only; chosen during onboarding (human, 2026-11-26)
 A per-project switch `projects.public`, default off. The human picks the public projects in the social onboarding (A15.1), and can change
 them later in Settings or with `almanac project public <key> on|off`. "About a feature" and the persona's material use only public

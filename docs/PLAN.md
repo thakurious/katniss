@@ -1690,7 +1690,11 @@ real run of each integration, and nothing real is read until the human has chose
 
 ## A15. Social publishing: LinkedIn and X (D26)
 
-**Plan only (written 2026-11-26), nothing built.** The human wants what they build to be posted in public, in a voice of their own,
+**LinkedIn only for now (D26 amendment 2, 2026-11-27):** everything below that concerns X (its connection, composer field, preview
+card, checks, cost, ledger and cap) is deferred to A15.5 and not built; the schema keeps a `platform` column so X slots in later.
+Schema number: **16** (`016_social.sql`; 15 became A16's `todo_links`). The A15.0 spike's LinkedIn half is done (API-NOTES §5).
+
+**Plan written 2026-11-26.** The human wants what they build to be posted in public, in a voice of their own,
 without running social media by hand. The first three steps, in the human's order: **(1)** connect LinkedIn and X (X stays an option
 per post because it is paid), **(2)** post text written by the human or with AI help, with images or a video **the human picks** (no
 AI-made media yet), **(3)** build the human's persona. Instagram and YouTube come later (A15.5); GitHub is not treated as a social
@@ -1870,7 +1874,7 @@ text post written and approved by the human appears on both, with both URLs in P
 - Ledger: `social_spend(ts, platform, post_id, kind, usd)` from the price list in config (`social.x.prices`, so a price change is a
   config edit). The month's total against `social.x.monthly_cap_usd` (D28) refuses a send that would cross it, with the reason.
 
-**Storage (schema 15, `015_social.sql`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
+**Storage (schema 16, `016_social.sql`; 15 is A16's `todo_links`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
 updated_at)`, `posts(id, profile, created_by, mode, brief, source_ref, persona_version, state, created_at, updated_at)`,
 `post_texts(post_id, platform, draft, final, checks JSON)`, `post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height,
 duration_ms, alt)`, `post_targets(post_id, platform, state, remote_media JSON, remote_id, url, sending_at, posted_at, error, cost_usd)`,
@@ -1943,6 +1947,8 @@ persona". X money: about $0.015 a text post, $0.030 with one image or video (+$0
 more with a link; LinkedIn is free.
 
 ### A15.5 Later (not in this phase)
+**X** (D26 amendment 2): everything planned above for it (connection with PKCE and rotating refresh tokens, 280-character checks,
+media rules, per-post cost, the ledger and the $5 cap of D28), on the same posts and targets.
 Instagram (Creator or Business account; with Instagram Login the media must be at a public URL, with Facebook Login and a Page it can be
 uploaded directly), YouTube (uploads stay private until Google's audit, so ask for it early), Threads, Bluesky; AI-made images
 (rendered cards) and demo videos recorded by an agent in a sandbox with demo data (needs a §1.10 change for screenshots of the demo
