@@ -343,3 +343,11 @@ Almanac calls T3's own `t3` CLI (`thread list/show/start/send`, `app`) as a chil
 reading threads and opening T3 run at once, and sending or starting a thread is a preview the person confirms (D31). It comes after
 A17's core (A17.8 item 8), with spikes T0–T3 first; stopping a run and answering a thread's approvals stay excluded until T2 finds a
 way from outside T3.
+
+## D42. Almanac gets full Slack and Jira control (human, 2026-11-27)
+The human: "I want Almanac to have full Slack and Jira control, not just some control. Our MCPs already have this, Almanac should also
+have this." Recorded as (PLAN A17.2, A17.10): every tool of the human's `slack-mcp` (13) and `jira-mcp` (37) is an Almanac capability,
+reached by Almanac starting those servers itself (no new dependency); reads run, writes are previews the person confirms (D31, D25 kept:
+the model never confirms), deletes are `system` class. One request may chain several connections (Slack → Jira → T3) into one combined
+preview, answered all at once or per action. The coverage test places every tool those servers list, so a new tool is never a silent gap.
+This widens D32 (Slack) and adds Jira create/sprint/link/assign/estimate/version/delete beyond A12.2's sync and write-back.
