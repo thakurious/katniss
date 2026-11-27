@@ -50,7 +50,7 @@ Item {
     client.sendRouted("status", {})
     client.sendRouted("model_status", {})
     client.sendRouted("doctor", {})
-    autostartProbe.running = true
+    client.sendRouted("autostart_get", {})
     editorProbe.running = true
     clients.running = true
     hides.reload()
@@ -71,8 +71,9 @@ Item {
   function set(entry, v) {
     if (entry.id === "autostart") {
       root.autostart = v
-      autostart.command = ["trowel", "autostart", v ? "on" : "off"]
-      autostart.running = true
+      client.sendRouted("autostart_set", {
+        "on": !!v
+      })
     } else if (entry.id === "pause") {
       if (v)
         client.pause()
@@ -109,9 +110,13 @@ Item {
     else if (id === "clip_clear")
       client.clipClear(true)
     else if (id === "open_index")
-      Quickshell.execDetached(["xdg-open", root.expand((client.config || {}).index_dir)])
+      client.sendRouted("open", {
+        "path": root.expand((client.config || {}).index_dir)
+      })
     else if (id === "open_models")
-      Quickshell.execDetached(["xdg-open", root.expand((client.config || {}).models_dir)])
+      client.sendRouted("open", {
+        "path": root.expand((client.config || {}).models_dir)
+      })
     else if (id === "model_download") {
       client.modelDownload("start")
       root.toast("Downloading the model")
@@ -154,11 +159,15 @@ Item {
         root.toast("Removed " + msg.removed + " items")
       else if (op === "app_hide")
         hides.reload()
+      else if (op === "autostart_get" || op === "autostart_set")
+        root.autostart = msg.on === true
     }
     function onOpFailed(op, error) {
       if (op === "set_hotkey")
         root.hotkeyConflict = (error && error.message) ? error.message : "Couldn't set that shortcut."
-      if (op === "set_hotkey" || op === "doctor" || op === "status" || op === "model_status")
+      if (op === "autostart_set")
+        client.sendRouted("autostart_get", {})
+      if (op === "set_hotkey" || op === "doctor" || op === "status" || op === "model_status" || op === "autostart_set")
         root.toast((error && error.message) ? error.message : "Couldn't " + op.replace("_", " "))
     }
   }
@@ -171,17 +180,6 @@ Item {
     onFileChanged: reload()
   }
 
-  Process {
-    id: autostartProbe
-    command: ["trowel", "autostart", "status"]
-    stdout: StdioCollector {
-      onStreamFinished: root.autostart = String(text).indexOf("enabled") === 0
-    }
-  }
-  Process {
-    id: autostart
-    onExited: autostartProbe.running = true
-  }
   Process {
     id: editorProbe
     command: ["bash", "-c", "for e in cursor code codium zed nvim hx kate; do command -v \"$e\" >/dev/null && echo \"$e\"; done"]

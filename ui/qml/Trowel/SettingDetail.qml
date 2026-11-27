@@ -285,7 +285,9 @@ FocusScope {
       root.done()
     else if (it.kind === "entry") {
       if (e.mode === "folder")
-        Quickshell.execDetached(["xdg-open", root.store.expand(String(it.value))])
+        root.store.client.sendRouted("open", {
+          "path": root.store.expand(String(it.value))
+        })
     } else if (it.kind === "add")
       root.startAdd()
     else if (it.kind === "field")

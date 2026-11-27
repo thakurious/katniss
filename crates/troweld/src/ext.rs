@@ -878,6 +878,13 @@ impl Registry {
                 self.attach(sink);
                 Ok(self.list())
             }
+            Op::PanelShow {
+                view,
+                ext,
+                view_id,
+                params,
+                query,
+            } => self.panel_show(view, ext, view_id, params, query),
             Op::ExtQueryMain { text, gen } => self.query_main(sink, &text, gen),
             Op::ExtViewOpen {
                 ext,
@@ -1541,6 +1548,61 @@ impl Registry {
             );
         }
         Ok(json!({}))
+    }
+
+    /// `panel_show`: any client shows the panel on a view (Scriptable by design). A built-in `view` is a short name the
+    /// panel knows (it ignores one it doesn't); an extension's view must be declared by a connected extension. Sent as
+    /// the event `panel_show` to every panel; `not_ready` when no panel is connected.
+    fn panel_show(
+        &self,
+        view: Option<String>,
+        ext: Option<String>,
+        view_id: Option<String>,
+        params: Value,
+        query: Option<String>,
+    ) -> OpResult {
+        let inner = self.inner.lock().expect("ext");
+        let mut ev = json!({"event": "panel_show"});
+        match (&view, &ext) {
+            (Some(_), Some(_)) => {
+                return Err(bad("give a built-in view or an extension's view, not both"))
+            }
+            (Some(v), None) => {
+                if v.is_empty()
+                    || v.len() > 32
+                    || !v.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+                {
+                    return Err(bad(format!("{v:?} is not a view name")));
+                }
+                ev["view"] = json!(v);
+            }
+            (None, Some(e)) => {
+                let Some(id) = view_id.as_deref() else {
+                    return Err(bad("an extension's view needs view_id"));
+                };
+                let declared = inner
+                    .exts
+                    .get(e)
+                    .is_some_and(|x| x.views.iter().any(|v| str_of(v, "id") == Some(id)));
+                if !declared {
+                    return Err((ErrorCode::NotFound, format!("{e} has no view {id}")));
+                }
+                ev["ext"] = json!(e);
+                ev["view_id"] = json!(id);
+                ev["params"] = if params.is_null() { json!({}) } else { params };
+            }
+            (None, None) => {}
+        }
+        if let Some(q) = query.filter(|q| !q.is_empty()) {
+            ev["query"] = json!(q.chars().take(500).collect::<String>());
+        }
+        if inner.ui.is_empty() {
+            return Err((ErrorCode::NotReady, "the panel isn't running".into()));
+        }
+        for ui in &inner.ui {
+            send(ui, ev.clone());
+        }
+        Ok(json!({"panels": inner.ui.len()}))
     }
 
     /// `ext-ui-4` `ext_view_state`: the view's loading bar, the action bar's status (null: the default "N items"), its

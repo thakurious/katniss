@@ -229,6 +229,21 @@ wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, 
 Topic for `subscribe`: `island` (snapshot on subscribe, then the whole list on every change).
 Golden transcript: `tests/proto/v3-desk.jsonl`.
 
+### Scriptable (2026-11-27, `CLAUDE.md` "Scriptable by design"; additive, no protocol bump)
+
+What the panel used to do itself (shell IPC, `Quickshell.execDetached`, the `trowel` CLI), as ops any client can send. The hello
+capability `scriptable` says a daemon has them; a client checks it before sending one. Golden transcript:
+`tests/proto/v4-scriptable.jsonl`.
+
+| Op | Params | Reply / effect | Confirmation |
+|---|---|---|---|
+| `panel_show` | `{view?, ext?, view_id?, params?, query?}` | `{panels}`; event `panel_show {view? \| ext, view_id, params; query?}` to every panel (connections that sent `ext_list`). `view` is a built-in view's short name (`clipboard`, `timers`, `procs`, `snippets`, `settings`, `omarchy`, `themes`, `menu`, …; a name the panel doesn't know opens the search); `ext` + `view_id` must be a declared view of a connected extension (`not_found`); neither: the search. `query` (≤ 500 chars) is typed in. `not_ready` when no panel is connected. The same as `omarchy-shell trowel desk <view>` / `… ext <ext> <view>`. | none: it only shows |
+| `open_url` | `{url}` | `{}`; `xdg-open <url>`. Only `http://`, `https://`, `mailto:` and `obsidian://` with something after the scheme, no spaces or control characters; anything else is `bad_request`. The clipboard's "Open in browser" and a link in a clip's detail use it. | none |
+| `proc_list` | `{text="", sort=cpu, group=app, limit=20 (≤ 200)}` | `{rows:[ProcRow], count, totals}`: one look, without a subscription (a second sample 0.4 s later when the sampler has no rates yet). `text` matches a row's name or app id, case-insensitive. Own processes only, as the view. For `proc_detail` / `proc_kill` by name. | — |
+| `keyboard_lock` | `{seconds}` (≥ 1; the CLI caps it at 30 min) | `{lock}`: runs `trowel keyboard lock <seconds>` (the unlock timer is scheduled first, D27), then re-posts the Island's countdown. The Lock Keyboard view sends it. `io` with the CLI's message when it can't lock. | none: the Island's Unlock and the timer undo it |
+| `keyboard_unlock` / `keyboard_status` | `{}` | `{unlocked}` / `{lock}`: `trowel keyboard unlock` / `status`. | — |
+| `autostart_get` / `autostart_set` | `{}` / `{on}` | `{on, state}` (`state`: `trowel autostart status`'s word: `enabled`, `disabled`, `unavailable`, …). `set` runs `trowel autostart on\|off` (`systemctl --user enable\|disable --now troweld.socket`). Settings → Start at login uses them. | — |
+
 ### Extensions (v4, Phase 12, D39; the contract for authors is `EXTENSIONS.md`)
 
 An extension is a connection that says `hello` with `client:"extension"` and registers. `capabilities`

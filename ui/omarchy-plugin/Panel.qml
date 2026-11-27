@@ -661,6 +661,25 @@ Item {
           root.queryEdited()
         })
     }
+    // `panel_show` (any client, Scriptable by design): the panel opens on that view, as `omarchy-shell trowel desk
+    // <view>` or `… ext <ext> <view>` would, with the query typed in. An unknown built-in view opens the search.
+    onPanelShow: function (msg) {
+      if (msg.ext)
+        root.navigate("ext", {
+          "ext": msg.ext,
+          "view_id": msg.view_id,
+          "params": msg.params || ({})
+        }, "root")
+      else if (!root.opened || root.view !== (msg.view || ""))
+        root.open(JSON.stringify({
+          "view": msg.view || ""
+        }))
+      if (msg.query)
+        Qt.callLater(function () {
+          query.text = msg.query
+          root.queryEdited()
+        })
+    }
     // Protocol v5: an `ext_push` with no session (a toast's button) pushes onto what is on screen: an extension view
     // takes it into its trail, any other view is left for the extension's with Esc back to it.
     onExtPush: function (msg) {

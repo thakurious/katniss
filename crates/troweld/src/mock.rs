@@ -167,6 +167,19 @@ impl crate::desk::Host for MockHost {
             Some("omarchy-shell") => Ok("off\n".into()),
             Some("omarchy-theme-list") => Ok("Catppuccin\nGruvbox\nKanagawa\nTokyo Night\n".into()),
             Some("omarchy-theme-current") => Ok("Tokyo Night\n".into()),
+            // The `trowel` CLI the desk runs for the keyboard lock and autostart (nothing is locked or enabled).
+            Some("trowel") => Ok(match argv.get(1..).unwrap_or_default().join(" ").as_str() {
+                "autostart status" => "enabled\n".into(),
+                "keyboard status" => "{\"locked\":false}\n".into(),
+                "keyboard unlock" => "{\"unlocked\":[]}\n".into(),
+                a if a.starts_with("keyboard lock ") => {
+                    format!(
+                        "{{\"locked\":true,\"seconds\":{}}}\n",
+                        a.trim_start_matches("keyboard lock ")
+                    )
+                }
+                _ => String::new(),
+            }),
             _ => Ok(String::new()),
         }
     }

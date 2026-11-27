@@ -209,6 +209,8 @@ QtObject {
   signal extToast(var msg)
   // Protocol v5 (17.G): an extension pushes a view onto one of this panel's sessions; a detail view's surface.
   signal extPush(var msg)
+  // `panel_show` from any client (Scriptable by design): show the panel on a view.
+  signal panelShow(var msg)
   signal extViewDetail(var msg)
   // ext-ui-4: a view's loading bar, status text and search accessory.
   signal extViewState(var msg)
@@ -1218,6 +1220,8 @@ QtObject {
         root.extToast(msg)
       else if (msg.event === "ext_push")
         root.extPush(msg)
+      else if (msg.event === "panel_show")
+        root.panelShow(msg)
       else if (msg.event === "ext_view_detail")
         root.extViewDetail(msg)
       else if (msg.event === "ext_view_state")

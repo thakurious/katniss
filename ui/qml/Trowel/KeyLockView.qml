@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.Io
 import Quickshell
 import "KeyLockModel.js" as KeyLockModel
 
@@ -61,18 +60,18 @@ ViewBase {
     if (view.panel.selectedType !== "duration")
       return
     view.panel.dismiss()
-    lockProc.command = ["trowel", "keyboard", "lock", String(view.panel.selectedRow.seconds)]
-    lockProc.running = true
+    // The daemon's op (Scriptable by design): any client can lock the keyboard the same way.
+    view.client.sendRouted("keyboard_lock", {
+      "seconds": view.panel.selectedRow.seconds
+    })
   }
 
-  Process {
-    id: lockProc
-    stderr: StdioCollector {
-      id: lockErr
-    }
-    onExited: function (code) {
-      if (code !== 0)
-        Quickshell.execDetached(["notify-send", "-a", "Trowel", "Couldn't lock the keyboard", String(lockErr.text || "").trim()])
+  Connections {
+    target: view.client
+    function onOpFailed(op, error) {
+      // The panel is closed by then: say it where the person is looking.
+      if (op === "keyboard_lock")
+        Quickshell.execDetached(["notify-send", "-a", "Trowel", "Couldn't lock the keyboard", String((error && error.message) || "")])
     }
   }
 

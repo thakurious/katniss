@@ -166,8 +166,51 @@ mod tests {
         let v4_names = ops::KNOWN_OPS
             .iter()
             .skip_while(|n| **n != "ext_register")
+            .take_while(|n| **n != "panel_show")
             .collect::<Vec<_>>();
         assert_eq!(v4_names.len(), seen.len(), "a v4 op has no sample");
+    }
+
+    /// Scriptable by design (CLAUDE.md): what the panel did itself, as ops. Additive (D34): no protocol bump; the
+    /// hello capability `scriptable` says a daemon has them.
+    #[test]
+    fn every_scriptable_op_parses_and_is_known() {
+        let samples = [
+            r#"{"id":1,"op":"panel_show","view":"timers"}"#,
+            r#"{"id":1,"op":"panel_show","ext":"demo","view_id":"v","params":{"a":1},"query":"x"}"#,
+            r#"{"id":1,"op":"open_url","url":"https://example.com"}"#,
+            r#"{"id":1,"op":"proc_list","text":"firefox","sort":"ram"}"#,
+            r#"{"id":1,"op":"keyboard_lock","seconds":60}"#,
+            r#"{"id":1,"op":"keyboard_unlock"}"#,
+            r#"{"id":1,"op":"keyboard_status"}"#,
+            r#"{"id":1,"op":"autostart_get"}"#,
+            r#"{"id":1,"op":"autostart_set","on":false}"#,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for raw in samples {
+            let req: Request = serde_json::from_str(raw).unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(req.id, 1, "{raw}: params must not shadow the envelope id");
+            assert!(ops::KNOWN_OPS.contains(&req.op.name()), "{raw}");
+            // The panel's op goes where the panels are (the extension host); the rest are the desk's.
+            assert_eq!(req.op.is_v4(), req.op.name() == "panel_show", "{raw}");
+            assert_eq!(req.op.is_v3(), req.op.name() != "panel_show", "{raw}");
+            seen.insert(req.op.name());
+        }
+        let names = ops::KNOWN_OPS
+            .iter()
+            .skip_while(|n| **n != "panel_show")
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), seen.len(), "a scriptable op has no sample");
+        let r: Request = serde_json::from_str(r#"{"id":1,"op":"proc_list"}"#).unwrap();
+        assert_eq!(
+            r.op,
+            Op::ProcList {
+                text: String::new(),
+                sort: desk::ProcSort::Cpu,
+                group: desk::ProcGroup::App,
+                limit: 20
+            }
+        );
     }
 
     #[test]

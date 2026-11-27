@@ -131,7 +131,9 @@ ViewBase {
     else if (id === "plain")
       view.tertiary()
     else if (id === "browser") {
-      Quickshell.execDetached(["omarchy-launch-browser", r.title])
+      view.client.sendRouted("open_url", {
+        "url": String(r.title)
+      })
       view.panel.dismiss()
     } else if (id === "pin")
       view.togglePin()
@@ -383,7 +385,9 @@ ViewBase {
     content: view.content
     now: view.panel.now
     onOpenLink: function (url) {
-      Quickshell.execDetached(["omarchy-launch-browser", url])
+      view.client.sendRouted("open_url", {
+        "url": String(url)
+      })
       view.panel.dismiss()
     }
     onCopyText: function (text) {

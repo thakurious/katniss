@@ -203,7 +203,10 @@ DeskView {
     } else if (id === "group")
       view.toggleGroup()
     else if (id === "btop") {
-      Quickshell.execDetached(["xdg-terminal-exec", "btop"])
+      // btop's own desktop entry, through the launcher's op (Scriptable by design).
+      view.client.sendRouted("app_launch", {
+        "app_id": "btop"
+      })
       view.panel.dismiss()
     }
   }

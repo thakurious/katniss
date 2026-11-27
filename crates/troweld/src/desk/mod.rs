@@ -239,6 +239,21 @@ pub struct Desk {
 const NOTIFY_GLYPH: &str = "\u{f051b}";
 const ALARM: &str = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga";
 
+/// The links `open_url` opens: a browser's and mail's, and Obsidian's notes; nothing that runs a program or a file.
+pub fn open_url_allowed(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://", "mailto:", "obsidian://"]
+        .iter()
+        .any(|p| lower.starts_with(p) && lower.len() > p.len())
+        && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+/// `trowel autostart status` (`enabled`, `disabled`, `unavailable`, …) as `{on, state}`.
+fn autostart_state(out: &str) -> Value {
+    let state = out.trim().to_string();
+    json!({"on": state.starts_with("enabled"), "state": state})
+}
+
 fn bad(msg: impl Into<String>) -> (ErrorCode, String) {
     (ErrorCode::BadRequest, msg.into())
 }
@@ -276,7 +291,14 @@ impl Desk {
 
     /// Capabilities this build serves, for `hello`.
     pub fn capabilities(&self) -> &'static [&'static str] {
-        &["island", "procs", "system", "timers", "snippets"]
+        &[
+            "island",
+            "procs",
+            "system",
+            "timers",
+            "snippets",
+            "scriptable",
+        ]
     }
 
     fn poke(&self) {
@@ -600,11 +622,90 @@ impl Desk {
                 std::fs::write(&path, text).map_err(|e| io(format!("{path}: {e}")))?;
                 Ok(json!({"exported": n}))
             }
+            Op::OpenUrl { url } => {
+                let url = url.trim();
+                if !open_url_allowed(url) {
+                    return Err(bad("only http, https, mailto and obsidian links open"));
+                }
+                host.spawn(&["xdg-open".to_string(), url.to_string()])
+                    .map_err(io)?;
+                Ok(json!({}))
+            }
+            Op::ProcList {
+                text,
+                sort,
+                group,
+                limit,
+            } => Ok(self.proc_list(&text, sort, group, limit.clamp(1, 200))),
+            Op::KeyboardLock { seconds } => {
+                if seconds == 0 {
+                    return Err(bad("lock for how long? seconds must be at least 1"));
+                }
+                let out = self.trowel_cli(&["keyboard", "lock", &seconds.to_string()])?;
+                self.repost_keylock();
+                Ok(
+                    json!({"lock": serde_json::from_str::<Value>(out.trim()).unwrap_or(Value::Null)}),
+                )
+            }
+            Op::KeyboardUnlock => {
+                let out = self.trowel_cli(&["keyboard", "unlock"])?;
+                Ok(serde_json::from_str(out.trim()).unwrap_or_else(|_| json!({})))
+            }
+            Op::KeyboardStatus => {
+                let out = self.trowel_cli(&["keyboard", "status"])?;
+                Ok(
+                    json!({"lock": serde_json::from_str::<Value>(out.trim()).unwrap_or(Value::Null)}),
+                )
+            }
+            Op::AutostartGet => {
+                let out = self.trowel_cli(&["autostart", "status"])?;
+                Ok(autostart_state(&out))
+            }
+            Op::AutostartSet { on } => {
+                self.trowel_cli(&["autostart", if on { "on" } else { "off" }])?;
+                let out = self.trowel_cli(&["autostart", "status"])?;
+                Ok(autostart_state(&out))
+            }
             other => Err((
                 ErrorCode::UnknownOp,
                 format!("{} is not a desk op", other.name()),
             )),
         }
+    }
+
+    /// Runs the `trowel` CLI for what it already does safely (the keyboard lock schedules its own unlock first;
+    /// autostart is `systemctl --user`), so the op and the CLI are one implementation.
+    fn trowel_cli(&self, args: &[&str]) -> Result<String, (ErrorCode, String)> {
+        let mut argv = vec![self.host.trowel_exe()];
+        argv.extend(args.iter().map(|a| a.to_string()));
+        self.host
+            .capture(&argv, Duration::from_secs(15))
+            .map_err(|e| io(format!("trowel {}: {}", args.join(" "), e.trim())))
+    }
+
+    /// One look at the processes (`proc_list`): a second sample when the first had no rates yet, then the rows whose
+    /// name or app id contains `text`.
+    fn proc_list(&self, text: &str, sort: ProcSort, group: ProcGroup, limit: usize) -> Value {
+        let needle = text.trim().to_lowercase();
+        self.with_sampler(|s| {
+            if s.samples < 2 {
+                std::thread::sleep(Duration::from_millis(400));
+                s.sample(true);
+            }
+            let rows: Vec<_> = s
+                .rows(sort, group, false, 500)
+                .into_iter()
+                .filter(|r| {
+                    needle.is_empty()
+                        || r.name.to_lowercase().contains(&needle)
+                        || r.app_id
+                            .as_deref()
+                            .is_some_and(|a| a.to_lowercase().contains(&needle))
+                })
+                .take(limit)
+                .collect();
+            json!({"rows": rows, "count": rows.len(), "totals": s.totals})
+        })
     }
 
     fn timer_change(&self, id: i64, how: timers::Change) -> OpResult {
@@ -1438,6 +1539,51 @@ mod tests {
         assert!(
             !desk.procs.lock().unwrap().running,
             "the sampler stops with no one watching"
+        );
+    }
+}
+
+#[cfg(test)]
+mod scriptable_tests {
+    use super::*;
+
+    #[test]
+    fn open_url_opens_links_and_nothing_that_runs() {
+        for ok in [
+            "https://github.com/o/r/pull/1",
+            "http://localhost:3000",
+            "mailto:a@b.example",
+            "obsidian://open?vault=V&file=x",
+            "HTTPS://EXAMPLE.COM",
+        ] {
+            assert!(open_url_allowed(ok), "{ok}");
+        }
+        for no in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "/usr/bin/sh",
+            "https://x.com/a b",
+            "https://x.com/\n--arg",
+            "ssh://host",
+        ] {
+            assert!(!open_url_allowed(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn autostart_reads_the_cli_status() {
+        assert_eq!(
+            autostart_state("enabled\n"),
+            json!({"on": true, "state": "enabled"})
+        );
+        assert_eq!(
+            autostart_state("disabled"),
+            json!({"on": false, "state": "disabled"})
+        );
+        assert_eq!(
+            autostart_state("unavailable"),
+            json!({"on": false, "state": "unavailable"})
         );
     }
 }

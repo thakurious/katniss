@@ -500,6 +500,51 @@ pub enum Op {
         #[serde(default, deserialize_with = "present")]
         scope: Option<Option<String>>,
     },
+    // ---- Scriptable by design (CLAUDE.md): what the panel did itself, as ops any client can send -------------------
+    /// Show the panel on a built-in view (`view`: `clipboard`, `timers`, …; absent: the search), or an extension's view
+    /// (`ext` + `view_id`, `params`), with `query` typed in. Sent as `panel_show` to the panels.
+    PanelShow {
+        #[serde(default)]
+        view: Option<String>,
+        #[serde(default)]
+        ext: Option<String>,
+        #[serde(default)]
+        view_id: Option<String>,
+        #[serde(default)]
+        params: Value,
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Open a link in the person's browser or app: `http`, `https`, `mailto` and `obsidian` only.
+    OpenUrl {
+        url: String,
+    },
+    /// One look at the processes, by name: `text` matches a row's name or app id (empty: all), sorted, at most `limit`.
+    ProcList {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        sort: ProcSort,
+        #[serde(default)]
+        group: ProcGroup,
+        #[serde(default = "default_proc_list_limit")]
+        limit: usize,
+    },
+    /// Lock every physical keyboard for `seconds` (the Lock Keyboard command), unlocked by a timer that survives Trowel.
+    KeyboardLock {
+        seconds: u32,
+    },
+    KeyboardUnlock,
+    KeyboardStatus,
+    /// Whether Trowel starts at login, and turning that on or off.
+    AutostartGet,
+    AutostartSet {
+        on: bool,
+    },
+}
+
+fn default_proc_list_limit() -> usize {
+    20
 }
 
 /// A field that may be sent as `null` on purpose: absent is `None`, `null` is `Some(None)`.
@@ -638,6 +683,14 @@ pub const KNOWN_OPS: &[&str] = &[
     "ext_push",
     "ext_view_detail",
     "ext_view_state",
+    "panel_show",
+    "open_url",
+    "proc_list",
+    "keyboard_lock",
+    "keyboard_unlock",
+    "keyboard_status",
+    "autostart_get",
+    "autostart_set",
 ];
 
 impl Op {
@@ -687,6 +740,13 @@ impl Op {
                 | Self::TimerResume { .. }
                 | Self::TimerAdd { .. }
                 | Self::TimerCancel { .. }
+                | Self::OpenUrl { .. }
+                | Self::ProcList { .. }
+                | Self::KeyboardLock { .. }
+                | Self::KeyboardUnlock
+                | Self::KeyboardStatus
+                | Self::AutostartGet
+                | Self::AutostartSet { .. }
                 | Self::SnippetQuery { .. }
                 | Self::SnippetGet { .. }
                 | Self::SnippetSave { .. }
@@ -720,6 +780,7 @@ impl Op {
                 | Self::ExtPush { .. }
                 | Self::ExtViewDetail { .. }
                 | Self::ExtViewState { .. }
+                | Self::PanelShow { .. }
         )
     }
 
@@ -810,6 +871,14 @@ impl Op {
             Self::ExtPush { .. } => "ext_push",
             Self::ExtViewDetail { .. } => "ext_view_detail",
             Self::ExtViewState { .. } => "ext_view_state",
+            Self::PanelShow { .. } => "panel_show",
+            Self::OpenUrl { .. } => "open_url",
+            Self::ProcList { .. } => "proc_list",
+            Self::KeyboardLock { .. } => "keyboard_lock",
+            Self::KeyboardUnlock => "keyboard_unlock",
+            Self::KeyboardStatus => "keyboard_status",
+            Self::AutostartGet => "autostart_get",
+            Self::AutostartSet { .. } => "autostart_set",
         }
     }
 }
