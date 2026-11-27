@@ -2215,6 +2215,7 @@ asking, with a backup (CLAUDE.md).
 6. A17.9: the wake word.
 7. Later: the LiteLLM tool loop as a backup, a generic `trowel mcp` (D35), and handing a coding task to Claude Code in a terminal
    (A10's `run_claude`, always confirmed).
+8. Later (D41): A17.10, T3 Code by voice, after 1–4 work; its spikes T0–T3 first.
 
 ### A17 acceptance
 - The coverage test passes: every daemon op and Trowel op is a capability or excluded with a reason.
@@ -2250,6 +2251,61 @@ asking, with a backup (CLAUDE.md).
   tracks; gate ≤ 1 per 8 hours), misses on the human's own keyword said 50 times in different rooms and voices (gate ≥ 45 of 50), and
   CPU cost while listening (gate ≤ 3 % of one core, measured with `proc_detail`).
 - **Asks first:** turning on the always-open mic is the human's switch, never a default.
+
+### A17.10 T3 Code by voice (later; the human asked for it, D41; planned 2026-11-27, nothing built)
+- **What the human wants:** "Open the thread which deals with authentication in acme project" → the assistant picks the thread (or
+  asks which one when several fit), opens it in T3 Code and says one line of status; then "ask it to add MFA feature" → that prompt goes
+  to the thread. Also: open T3 Code, ask about threads ("what's running in almanac?"), start a thread in a project by voice.
+- **What this machine has (checked 2026-11-27, read only):**
+  - The `t3` CLI talks to the running T3 server: `t3 thread list --project <path inside the project> --json` (fields include
+    `threadId`, `title`, `status`, `settled`, `updatedAt`, `pullRequests`, `linkedPullRequest`, `link`, `model`), `t3 thread show <id>
+    --messages N --json` (full id only: a short prefix gives "no longer available"), `t3 thread start <project> <message>` (`--model`,
+    `--option effort=…`, `--worktree <base>`, `--branch`, `--wait`), `t3 thread send <id> <message>` (a busy thread takes it as its next
+    turn; `--wait` exits 2 when the thread waits for an answer), `t3 app [<path>]` (opens a project in the desktop app), `t3 project
+    add|remove|rename`.
+  - **There is no `t3 project list`.** T3's own `t3_project_list` exists only as an MCP tool for agents running inside T3. Almanac's own
+    `projects` (with their paths) are the list instead: each path is passed to `t3 thread list --project`, and a project unknown to T3
+    gives "No T3 Code project matches" and is skipped.
+  - T3 Code registers the `t3code://` URL scheme (`com.t3tools.T3Code.desktop`), so opening one thread is probably a link; its format is
+    not known yet (spike T1).
+  - Tried on the real data: "acme" fits three T3 projects (acme-platform, acme-orchestrator, acme-war-room), and
+    "authentication" in acme-platform fits three of its 17 thread titles (Keycloak web login, company-wide SSO PRD, phone OTP SSO
+    feasibility). So the first answer is usually a question, as with A17.0's examples.
+- **Capabilities** (A17.2 registry rows; Almanac calls `t3` as a child process with `--json`, no new dependency, nothing changed in T3):
+  | Capability | Calls | Class |
+  |---|---|---|
+  | `t3_threads {project?, query?}` | `t3 thread list` over the matching projects | read |
+  | `t3_thread {thread, messages?}` | `t3 thread show --json` | read |
+  | `t3_open {project?, thread?}` | Trowel `app_launch` for T3 Code, `t3 app <path>`, or the `t3code://` link (T1) | local (nothing to undo) |
+  | `t3_send {thread, text}` | `t3 thread send` | outside: a preview, sent on the person's yes |
+  | `t3_start {project, text, worktree?}` | `t3 thread start` | outside: a preview, sent on the person's yes |
+  Excluded until spike T2 shows a way from outside T3: stopping a run and answering a thread's approval or question. Always excluded:
+  deleting threads or projects and T3's settings (the person's own, as D25).
+- **Resolution:** `resolve` gets two kinds. `t3_project` matches T3 project names, Almanac project names and repo owner/name
+  ("acme" → the Acme-co repos). `t3_thread` matches titles first, then branch and PR titles, then the last messages (fetched
+  with `t3 thread show` for the top 10 by title and recency only, so no request reads every thread). Ties break by most recent
+  `updatedAt`. When two candidates are close, the answer is `ask_person` with up to three choices, each with its status ("1. Keycloak web
+  login, finished, PR open"). "It", "that thread" and "there" refer to the conversation's last resolved thread (the turn's context, as
+  "this" does for a Trowel row).
+- **One-line status:** from `t3 thread show`: running / waiting for you / finished / failed, how long ago, an open PR, and the gist
+  of the last reply. This is the `say` text (A17.5); the screen shows the last reply in full.
+- **Sending a prompt:** the preview shows the thread's title and the exact text ("Send to *Keycloak web login*: Add MFA to the web
+  login?"), confirmed by ↵, a click or a spoken yes (D31). By default the text is what the person said after the A17.4 cleanup. Claude
+  may only fix what was clearly misheard, never add requirements. A request that is plainly a draft ("write it up properly") lets
+  Claude expand it, shown in the same preview. A thread waiting for an answer is said so first ("It's waiting for your approval; send
+  anyway?"). Sending twice on two yeses sends once (idempotence: the pending action has one id).
+- **Privacy:** thread titles and messages are the person's own coding sessions (T3 runs Claude Code and Codex, whose sessions Almanac already
+  collects); they go to Claude
+  redacted by §1.6 like any tool result, and are not written to the vault or index by this path.
+- **Spikes first:** T0 project listing as above on all of Almanac's projects (time per `t3 thread list`; target ≤ 0.3 s each); T1 the
+  `t3code://` link that opens one thread (from T3's desktop file and its docs; fallback `t3 app <path>`); T2 a way to stop a run and
+  answer an approval from outside T3 (CLI, the server's API, or a T3 feature request), else they stay excluded; T3 what `send` does to a
+  thread that waits for an answer.
+- **Acceptance:** with a fake `t3` on PATH replaying recorded JSON and a fake `claude`: "open the thread which deals with
+  authentication in acme project" on the 2026-11-27 shape → a question with the candidates and nothing opened; with one match →
+  opened and a one-line status; "ask it to add MFA feature" → a preview for that thread, nothing sent before the yes (the fake `t3` fails
+  the test on an earlier `send`), sent once on the yes; a project T3 doesn't know is skipped without an error. By voice, once, by the
+  human: the same two requests end to end.
 
 ---
 

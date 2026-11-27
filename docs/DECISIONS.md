@@ -335,3 +335,11 @@ lists, progress in words, privacy by class, fake-model tests), binding through `
 `docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Trowel's half, generic and AI-free
 (every user-facing action is a socket op), added to Trowel's own `CLAUDE.md` in Trowel's repo; (4) what stays `person-only` (D25, D26)
 and mouse-only actions are listed with their reason, never left as silent gaps.
+
+## D41. T3 Code by voice, built later (human, 2026-11-27)
+The human asked whether the voice assistant can drive T3 Code ("open the thread which deals with authentication in acme project",
+a one-line status, then "ask it to add MFA feature") and said to add it to the voice plan, to be built later. Recorded as PLAN A17.10:
+Almanac calls T3's own `t3` CLI (`thread list/show/start/send`, `app`) as a child process, with no T3 change and no new dependency;
+reading threads and opening T3 run at once, and sending or starting a thread is a preview the person confirms (D31). It comes after
+A17's core (A17.8 item 8), with spikes T0–T3 first; stopping a run and answering a thread's approvals stay excluded until T2 finds a
+way from outside T3.
