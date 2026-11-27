@@ -1,5 +1,6 @@
 //! Config, database and migrations, models, redaction, project resolution and day logic.
 
+pub mod capabilities;
 pub mod config;
 pub mod dates;
 pub mod day;

@@ -253,3 +253,64 @@ fn garbage_gets_a_parse_error_and_a_batch_gets_a_batch_back() {
     assert_eq!(lines[0]["error"]["code"], -32700);
     assert_eq!(lines[1].as_array().unwrap().len(), 2);
 }
+
+/// The registry's voice-ready examples (`almanac_core::capabilities`, V12's data): each expected call is valid for its
+/// tool's schema and, run through the real tool, reaches the capability's daemon op. Every MCP tool is in the registry.
+#[test]
+fn every_voice_ready_example_reaches_its_op_through_the_real_tool() {
+    use almanac_core::capabilities::{Status, Target, CAPABILITIES};
+    let server = Server::new(20_000);
+    let mut checked = 0;
+    for cap in CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Almanac && c.status() == Status::VoiceReady)
+    {
+        for ex in cap.examples {
+            for (i, step) in ex.calls.iter().enumerate() {
+                let args: Value = serde_json::from_str(step.args).unwrap();
+                let mut b = Fake::default();
+                let r = ask(&server, &mut b, &[call(step.tool, args.clone())]);
+                assert_eq!(
+                    r[0]["result"]["isError"],
+                    json!(false),
+                    "{}: {:?} step {i}: {} {args} → {}",
+                    cap.label(),
+                    ex.said,
+                    step.tool,
+                    r[0]
+                );
+                if i + 1 == ex.calls.len() {
+                    assert!(
+                        b.calls.iter().any(|(op, _)| op == cap.op),
+                        "{}: {:?} calls {:?}, not {}",
+                        cap.label(),
+                        ex.said,
+                        b.calls,
+                        cap.op
+                    );
+                    if cap.variant == Some("discard") {
+                        assert_eq!(b.calls[0].1["discard"], json!(true), "{}", cap.label());
+                    }
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100, "{checked} calls checked");
+    for t in tools::all() {
+        assert!(
+            CAPABILITIES.iter().any(|c| c.tools.contains(&t.name)),
+            "MCP tool {} has no capability entry",
+            t.name
+        );
+    }
+    for cap in CAPABILITIES {
+        for t in cap.tools {
+            assert!(
+                tools::all().iter().any(|x| x.name == *t),
+                "{} names a tool that doesn't exist: {t}",
+                cap.label()
+            );
+        }
+    }
+}

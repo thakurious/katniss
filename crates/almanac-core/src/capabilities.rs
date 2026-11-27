@@ -1,0 +1,2061 @@
+//! The capability registry (PLAN A17.2, `docs/VOICE.md` V2): one entry per thing the voice assistant could do, for every
+//! `almanacd` op and every Trowel socket op, or an [`EXCLUDED`] line with the reason it must not be reachable.
+//!
+//! An entry says what the op does in words a model reads, its class (V5), how to undo it (V6), the arguments a person
+//! would say (V3), the MCP tools that already call it, and example requests as a person would say them. A voice-ready
+//! entry's examples carry the tool calls the model is expected to make for them, as data for the fake-model tests (V12);
+//! `crates/almanac/src/mcp/tests.rs` runs every one of them through the real MCP tools.
+//!
+//! Coverage is enforced by tests: `crates/almanacd/src/server.rs` fails on a dispatcher op (or a `meeting_do` action)
+//! without an entry or an exclusion, and this module fails on a Trowel op of [`TROWEL_OPS`] without one. Nothing here
+//! calls a model. The inventory of every UI action is `docs/CAPABILITIES.md`; its "Registry" section is [`markdown`].
+//!
+//! This is the first half of A17.2: the MCP tool list is not yet generated from it, and there is no assistant yet, so
+//! "voice-ready" means "an MCP tool calls it today and its arguments can be said".
+
+/// Whose socket the op is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Target {
+    /// `almanacd`'s socket.
+    Almanac,
+    /// `troweld`'s socket (D35: reached through Almanac's `almanac-trowel` client; no Trowel change).
+    Trowel,
+}
+
+/// How far an action reaches (`docs/VOICE.md` V5). `person-only` is not a class here: those ops are in [`EXCLUDED`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Reads; the assistant runs it.
+    Read,
+    /// Changes Almanac's or Trowel's own data and can be undone; runs, then offers Undo for 30 s.
+    Local,
+    /// Reaches another person or service (Slack, mail, Jira): a preview the person confirms.
+    Outside,
+    /// The session, a process, or deleting something: a preview the person confirms.
+    System,
+    /// Uses the model subscription: says the call count first.
+    Spend,
+}
+
+impl Class {
+    pub fn word(self) -> &'static str {
+        match self {
+            Class::Read => "read",
+            Class::Local => "local",
+            Class::Outside => "outside",
+            Class::System => "system",
+            Class::Spend => "spend",
+        }
+    }
+}
+
+/// Where an entry stands (`docs/VOICE.md` §6). `ui-only` and `excluded` are rows of the inventory, not entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// An MCP tool calls the op today and its arguments can be said.
+    VoiceReady,
+    /// The op exists but no tool reaches it yet.
+    OpOnly,
+}
+
+impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::VoiceReady => "voice-ready",
+            Status::OpOnly => "op-only",
+        }
+    }
+}
+
+/// One tool call the model is expected to make: an MCP tool name and its arguments as JSON.
+#[derive(Debug, Clone, Copy)]
+pub struct Call {
+    pub tool: &'static str,
+    pub args: &'static str,
+}
+
+/// A request as a person would say it, and (for a voice-ready entry) the calls that answer it, in order: lookups
+/// first, the capability's own call last. Ids in the arguments are the ones the lookups would return in a fixture.
+#[derive(Debug, Clone, Copy)]
+pub struct Example {
+    pub said: &'static str,
+    pub calls: &'static [Call],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Capability {
+    pub target: Target,
+    /// The socket op.
+    pub op: &'static str,
+    /// For an op that does several things by an argument (`meeting_do`'s `action`, `system_run`'s kind of command,
+    /// `meeting_stop`'s `discard`): which one this entry is.
+    pub variant: Option<&'static str>,
+    /// What it does, when to use it, what it doesn't do: the words the model reads.
+    pub what: &'static str,
+    pub class: Class,
+    /// How to undo it (required for `local`): the inverse op or the value it restores.
+    pub undo: Option<&'static str>,
+    /// The arguments a person names, and how each can be said (V3).
+    pub args: &'static str,
+    /// MCP tools that call this op today (`crates/almanac/src/mcp/tools.rs`). Empty: op-only.
+    pub tools: &'static [&'static str],
+    /// The `almanac` CLI has a command for it.
+    pub cli: bool,
+    pub examples: &'static [Example],
+}
+
+impl Capability {
+    pub fn status(&self) -> Status {
+        if self.tools.is_empty() {
+            Status::OpOnly
+        } else {
+            Status::VoiceReady
+        }
+    }
+
+    /// `todo_status`, `meeting_do{forget}`, `trowel.timer_start`: how the inventory names it.
+    pub fn label(&self) -> String {
+        let base = match self.target {
+            Target::Almanac => self.op.to_string(),
+            Target::Trowel => format!("trowel.{}", self.op),
+        };
+        match self.variant {
+            Some(v) => format!("{base}{{{v}}}"),
+            None => base,
+        }
+    }
+}
+
+/// An op that is not a capability, with the reason (V2).
+#[derive(Debug, Clone, Copy)]
+pub struct Exclusion {
+    pub target: Target,
+    pub op: &'static str,
+    pub variant: Option<&'static str>,
+    pub reason: &'static str,
+}
+
+impl Exclusion {
+    pub fn label(&self) -> String {
+        let base = match self.target {
+            Target::Almanac => self.op.to_string(),
+            Target::Trowel => format!("trowel.{}", self.op),
+        };
+        match self.variant {
+            Some(v) => format!("{base}{{{v}}}"),
+            None => base,
+        }
+    }
+}
+
+const BASE: Capability = Capability {
+    target: Target::Almanac,
+    op: "",
+    variant: None,
+    what: "",
+    class: Class::Read,
+    undo: None,
+    args: "none",
+    tools: &[],
+    cli: false,
+    examples: &[],
+};
+
+const T: Capability = Capability {
+    target: Target::Trowel,
+    ..BASE
+};
+
+const fn c(tool: &'static str, args: &'static str) -> Call {
+    Call { tool, args }
+}
+
+const fn ex(said: &'static str, calls: &'static [Call]) -> Example {
+    Example { said, calls }
+}
+
+/// A request for an op-only entry: no tool call yet.
+const fn say(said: &'static str) -> Example {
+    Example { said, calls: &[] }
+}
+
+const D: &str = "a day in words (today, yesterday, fri, -3d) or YYYY-MM-DD";
+const TODO_BY_TEXT: &str = "the todo, by words of its text (found with list_todos' text filter)";
+
+/// Every capability. Almanac's first, in the dispatcher's order of topics; then Trowel's, in `trowel_proto::Op` order.
+pub const CAPABILITIES: &[Capability] = &[
+    // ---- Almanac: status, days, projects ------------------------------------------------------------------------
+    Capability {
+        op: "status",
+        what: "The daemon's state and job queue. With integrations_status it explains why something is missing.",
+        tools: &["almanac_status"],
+        cli: true,
+        examples: &[
+            ex("Is Almanac working?", &[c("almanac_status", "{}")]),
+            ex("Is anything stuck in the queue?", &[c("almanac_status", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "integrations_status",
+        what: "Jira, Slack and Gmail: on or off, last read, problems, what is followed, previews waiting.",
+        tools: &["almanac_status"],
+        cli: true,
+        examples: &[
+            ex("Is Jira connected?", &[c("almanac_status", "{}")]),
+            ex("When did you last read Slack?", &[c("almanac_status", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jobs_list",
+        what: "Recent background jobs and their state (queued, running, failed, dead).",
+        args: "states in words (failed, queued)",
+        cli: true,
+        examples: &[say("Did any job fail today?"), say("What is Almanac working on right now?")],
+        ..BASE
+    },
+    Capability {
+        op: "jobs_retry",
+        what: "Run a failed, dead or cancelled job again.",
+        class: Class::Local,
+        undo: Some("jobs_cancel while it is still queued"),
+        args: "the job, from jobs_list (described by its kind and when it failed)",
+        cli: true,
+        examples: &[say("Try the failed summary job again.")],
+        ..BASE
+    },
+    Capability {
+        op: "jobs_cancel",
+        what: "Cancel a queued job.",
+        class: Class::Local,
+        undo: Some("jobs_retry"),
+        args: "the job, from jobs_list",
+        cli: true,
+        examples: &[say("Cancel the queued backfill job.")],
+        ..BASE
+    },
+    Capability {
+        op: "backfill_status",
+        what: "Which collectors still have a backfill to finish.",
+        cli: true,
+        examples: &[say("Is the backfill finished?")],
+        ..BASE
+    },
+    Capability {
+        op: "day_close",
+        what: "Write a day's Daybook now (one Sonnet call). Today unless a day is named.",
+        class: Class::Spend,
+        args: D,
+        cli: true,
+        examples: &[say("Close the day."), say("Write yesterday's Daybook again.")],
+        ..BASE
+    },
+    Capability {
+        op: "days_list",
+        what: "Recent days with their state (draft, closed, amended) and standup text.",
+        args: "how many days",
+        tools: &["list_days"],
+        cli: true,
+        examples: &[
+            ex("Which days are closed?", &[c("list_days", r#"{"limit": 7}"#)]),
+            ex("What was my last standup?", &[c("list_days", r#"{"limit": 3}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "day_get",
+        what: "A day's Daybook (summary, decisions, open loops, meetings, Slack and mail, standup) and its sessions and commits.",
+        args: D,
+        tools: &["get_day"],
+        examples: &[
+            ex("What did I do yesterday?", &[c("get_day", r#"{"day": "yesterday"}"#)]),
+            ex("Read me Friday's Daybook.", &[c("get_day", r#"{"day": "fri"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "day_timeline",
+        what: "What happened on a day in time order: sessions, meetings, commits and pull requests, by their stored titles.",
+        args: D,
+        examples: &[say("What did I do this morning, in order?")],
+        ..BASE
+    },
+    Capability {
+        op: "projects_list",
+        what: "The projects Almanac knows (a project is a git repository) and how much is recorded for each.",
+        tools: &["list_projects"],
+        cli: true,
+        examples: &[
+            ex("Which projects do you know?", &[c("list_projects", "{}")]),
+            ex("How many projects are you tracking?", &[c("list_projects", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "projects_rename",
+        what: "Change a project's display name.",
+        class: Class::Local,
+        undo: Some("projects_rename back to the previous name"),
+        args: "the project by name, the new name",
+        cli: true,
+        examples: &[say("Rename the acme platform project to Platform.")],
+        ..BASE
+    },
+    Capability {
+        op: "projects_exclude",
+        what: "Stop collecting a project (or collect it again). Existing data stays.",
+        class: Class::Local,
+        undo: Some("projects_exclude with include, or the other way round"),
+        args: "the project by name",
+        cli: true,
+        examples: &[say("Stop tracking the scratch project.")],
+        ..BASE
+    },
+    // ---- Almanac: work history ----------------------------------------------------------------------------------
+    Capability {
+        op: "search",
+        what: "Search sessions, commits, pull requests, meeting notes and todos by keywords and meaning.",
+        args: "what to look for in plain words; project by name; days in words; kinds",
+        tools: &["search_memory"],
+        examples: &[
+            ex("What did we decide about the mandate retry?", &[c("search_memory", r#"{"query": "mandate retry decision"}"#)]),
+            ex(
+                "Find last week's commits about the Jira sync.",
+                &[c("search_memory", r#"{"query": "Jira sync", "kinds": ["commit"], "since": "-7d"}"#)],
+            ),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "session_turns",
+        what: "The prompts and answers of one coding-agent session, in pages.",
+        args: "the session, found by search_memory from what it was about",
+        tools: &["get_session_turns"],
+        examples: &[
+            ex(
+                "What did I ask Claude in the session about the review fixes?",
+                &[
+                    c("search_memory", r#"{"query": "review fixes", "kinds": ["session"]}"#),
+                    c("get_session_turns", r#"{"session": "claude:s1", "role": "user"}"#),
+                ],
+            ),
+            ex("Read the end of that session.", &[c("get_session_turns", r#"{"session": "claude:s1", "offset": 40, "limit": 20}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "commits_list",
+        what: "Commits across the person's repositories, newest first.",
+        args: "project by name, words in the message, days in words",
+        tools: &["list_commits"],
+        examples: &[
+            ex("What did I commit in almanac today?", &[c("list_commits", r#"{"project": "almanac", "since": "today"}"#)]),
+            ex("List the commits that mention redaction.", &[c("list_commits", r#"{"text": "redaction"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "prs_list",
+        what: "Pull requests, newest first, with state and review state.",
+        args: "project by name, state (open, merged, closed), words in the title",
+        tools: &["list_prs"],
+        examples: &[
+            ex("Which pull requests are open?", &[c("list_prs", r#"{"state": "open"}"#)]),
+            ex("Find the PR about the Island.", &[c("list_prs", r#"{"text": "Island"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "entity_get",
+        what: "One session, commit, pull request, meeting or todo in full (summary, decisions, what changed).",
+        args: "the item, found by search_memory",
+        tools: &["get_entity"],
+        examples: &[
+            ex(
+                "Tell me more about the session where I fixed the skeleton.",
+                &[
+                    c("search_memory", r#"{"query": "skeleton fix", "kinds": ["session"]}"#),
+                    c("get_entity", r#"{"type": "session", "id": "claude:s1"}"#),
+                ],
+            ),
+            ex("What was in that pull request?", &[c("get_entity", r#"{"type": "pr", "id": "pr1"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "memory_list",
+        what: "The work timeline: features, sessions or pull requests, newest first.",
+        args: "kind, words in the title or project",
+        tools: &["list_memory"],
+        examples: &[
+            ex("What have I worked on lately?", &[c("list_memory", r#"{"kind": "feature", "limit": 10}"#)]),
+            ex("Show my recent sessions about Trowel.", &[c("list_memory", r#"{"kind": "session", "text": "Trowel"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "features_list",
+        what: "A project's features (a branch or a ticket: its sessions, commits and PRs) with their status.",
+        args: "project by name, status (active, merged, stale, abandoned)",
+        tools: &["list_features"],
+        examples: &[
+            ex("What's active in acme platform?", &[c("list_features", r#"{"project": "acme-platform", "status": "active"}"#)]),
+            ex("Which features got merged in almanac?", &[c("list_features", r#"{"project": "almanac", "status": "merged"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "project_context",
+        what: "Where a repository stands: active features, last sessions and their decisions, open todos, latest commits.",
+        args: "the repository by name (the assistant turns it into its folder)",
+        tools: &["project_context"],
+        examples: &[
+            ex("Where does the almanac repo stand?", &[c("project_context", r#"{"cwd": "/home/alex/Projects/almanac"}"#)]),
+            ex("What's going on in Trowel?", &[c("project_context", r#"{"cwd": "/home/alex/Projects/trowel"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "activity",
+        what: "Minutes per project in the foreground, with sessions and commits, for a day or a range.",
+        args: "days in words",
+        tools: &["activity_summary"],
+        examples: &[
+            ex("Where did my time go today?", &[c("activity_summary", r#"{"since": "today"}"#)]),
+            ex("How much did I work this week?", &[c("activity_summary", r#"{"since": "-7d", "until": "today"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "ask_history",
+        what: "Questions asked in Trowel's Ask before, with their answers.",
+        args: "how many",
+        examples: &[say("What did I ask Almanac yesterday?")],
+        ..BASE
+    },
+    // ---- Almanac: todos -----------------------------------------------------------------------------------------
+    Capability {
+        op: "todo_list",
+        what: "The person's todos: open and waiting by default; also done, suggested or all.",
+        args: "status in words, project by name, words in the text or a Jira key",
+        tools: &["list_todos"],
+        cli: true,
+        examples: &[
+            ex("What's on my plate?", &[c("list_todos", "{}")]),
+            ex("How many tasks are waiting on someone?", &[c("list_todos", r#"{"status": "waiting"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "todo_get",
+        what: "One todo with its notes, source, due date, Jira key and time logged.",
+        args: TODO_BY_TEXT,
+        tools: &["get_todo"],
+        examples: &[
+            ex(
+                "What are the notes on the invoice task?",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("get_todo", r#"{"todo": 42}"#)],
+            ),
+            ex("How much time is on that todo?", &[c("get_todo", r#"{"todo": 42}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "todo_parse",
+        what: "Read a quick-add line (+ send invoice fri #project @person) into text, due date, project and owner.",
+        args: "the line as said",
+        examples: &[say("Add send the invoice on Friday for acme.")],
+        ..BASE
+    },
+    Capability {
+        op: "todo_add",
+        what: "Add a todo. The same open todo twice returns the existing one.",
+        class: Class::Local,
+        undo: Some("todo_status dropped on the new todo"),
+        args: "the text; due date in words; project by name; owner by name; a Jira key",
+        tools: &["add_todo"],
+        cli: true,
+        examples: &[
+            ex("Remind me to send the invoice on Friday.", &[c("add_todo", r#"{"text": "Send the invoice", "due": "fri"}"#)]),
+            ex(
+                "Add a task for almanac: write the capability audit.",
+                &[c("add_todo", r#"{"text": "Write the capability audit", "project": "almanac"}"#)],
+            ),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "todo_update",
+        what: "Change a todo's text, due date, owner, project, Jira key or notes.",
+        class: Class::Local,
+        undo: Some("todo_update with the previous values"),
+        args: "the todo, by words of its text (list_todos' text filter); the new values in words",
+        tools: &["update_todo"],
+        cli: true,
+        examples: &[
+            ex(
+                "Move the invoice task to Monday.",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("update_todo", r#"{"todo": 42, "due": "mon"}"#)],
+            ),
+            ex("Rename that todo to send the final invoice.", &[c("update_todo", r#"{"todo": 42, "text": "Send the final invoice"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "todo_status",
+        what: "Set a todo to open, waiting, done or dropped (accepts or dismisses a suggestion). Done stops its timer.",
+        class: Class::Local,
+        undo: Some("todo_status back to the previous status"),
+        args: "the todo, by words of its text (list_todos' text filter); the state in words (done, drop it, back to open, waiting)",
+        tools: &["set_todo_status"],
+        cli: true,
+        examples: &[
+            ex(
+                "Mark the task for the authentication feature done.",
+                &[c("list_todos", r#"{"text": "authentication"}"#), c("set_todo_status", r#"{"todo": 42, "status": "done"}"#)],
+            ),
+            ex(
+                "Drop the invoice todo.",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("set_todo_status", r#"{"todo": 42, "status": "dropped"}"#)],
+            ),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "todo_snooze",
+        what: "Push a todo to a later day and hide it until then.",
+        class: Class::Local,
+        undo: Some("todo_update with the previous due date"),
+        args: "the todo, by words of its text (list_todos' text filter); the day in words (tomorrow, next week)",
+        tools: &["snooze_todo"],
+        cli: true,
+        examples: &[
+            ex(
+                "Snooze the invoice task to tomorrow.",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("snooze_todo", r#"{"todo": 42, "until": "tomorrow"}"#)],
+            ),
+            ex("Push that one to next week.", &[c("snooze_todo", r#"{"todo": 42, "until": "next week"}"#)]),
+        ],
+        ..BASE
+    },
+    // ---- Almanac: time ------------------------------------------------------------------------------------------
+    Capability {
+        op: "time_day",
+        what: "The work log: time entries of a day or a range with totals, and whether a timer runs.",
+        args: D,
+        tools: &["get_time", "current_timer"],
+        cli: true,
+        examples: &[
+            ex("How much did I log today?", &[c("get_time", r#"{"day": "today"}"#)]),
+            ex("Is a timer running?", &[c("current_timer", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "time_running",
+        what: "The running timer, if any (current_timer reads time_day instead).",
+        cli: true,
+        examples: &[say("What am I timing?")],
+        ..BASE
+    },
+    Capability {
+        op: "time_start",
+        what: "Start the timer on a todo; a timer on another todo stops first.",
+        class: Class::Local,
+        undo: Some("time_stop, then time_delete of the entry it made"),
+        args: TODO_BY_TEXT,
+        tools: &["start_timer"],
+        cli: true,
+        examples: &[
+            ex(
+                "Start the timer on the invoice task.",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("start_timer", r#"{"todo": 42}"#)],
+            ),
+            ex("Time this one.", &[c("start_timer", r#"{"todo": 42}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "time_stop",
+        what: "Stop the running timer, with a note; under 30 seconds is not kept.",
+        class: Class::Local,
+        undo: Some("time_delete of the entry it made, then time_start again"),
+        args: "what was done, in words",
+        tools: &["stop_timer"],
+        cli: true,
+        examples: &[
+            ex("Stop the timer.", &[c("stop_timer", "{}")]),
+            ex("Stop the timer, I reviewed the PR.", &[c("stop_timer", r#"{"note": "Reviewed the PR"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "time_add",
+        what: "Log a finished stretch of work on a todo (a Jira worklog is then proposed for the person to confirm).",
+        class: Class::Local,
+        undo: Some("time_delete of the new entry"),
+        args: "the todo, by words of its text (list_todos' text filter); the length in words (an hour and a half); the day in words",
+        tools: &["add_time"],
+        cli: true,
+        examples: &[
+            ex(
+                "Log an hour and a half on the invoice task.",
+                &[c("list_todos", r#"{"text": "invoice"}"#), c("add_time", r#"{"todo": 42, "duration": "1h 30m"}"#)],
+            ),
+            ex("Add 45 minutes yesterday to that todo.", &[c("add_time", r#"{"todo": 42, "duration": "45m", "day": "yesterday"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "time_update",
+        what: "Change a time entry's length, day or note.",
+        class: Class::Local,
+        undo: Some("time_update with the previous values"),
+        args: "the entry, found in get_time by its todo and day; the new values in words",
+        tools: &["update_time_entry"],
+        cli: true,
+        examples: &[
+            ex(
+                "Make today's invoice entry two hours.",
+                &[c("get_time", r#"{"day": "today"}"#), c("update_time_entry", r#"{"entry": 7, "duration": "2h"}"#)],
+            ),
+            ex("Change that entry's note to code review.", &[c("update_time_entry", r#"{"entry": 7, "note": "Code review"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "time_delete",
+        what: "Delete one time entry (what was already sent to Jira stays in Jira).",
+        class: Class::Local,
+        undo: Some("time_add with the entry's todo, length, day and note"),
+        args: "the entry, found in get_time",
+        tools: &["delete_time_entry"],
+        cli: true,
+        examples: &[
+            ex("Delete the last time entry.", &[c("get_time", r#"{"day": "today"}"#), c("delete_time_entry", r#"{"entry": 7}"#)]),
+            ex(
+                "Remove yesterday's twenty-minute entry.",
+                &[c("get_time", r#"{"day": "yesterday"}"#), c("delete_time_entry", r#"{"entry": 7}"#)],
+            ),
+        ],
+        ..BASE
+    },
+    // ---- Almanac: meetings --------------------------------------------------------------------------------------
+    Capability {
+        op: "meeting_list",
+        what: "Recorded calls: title, day, length, attendees, which step each is in.",
+        args: "how many (no text or state filter yet)",
+        tools: &["list_meetings"],
+        cli: true,
+        examples: &[
+            ex("Which calls did I record?", &[c("list_meetings", r#"{"limit": 20}"#)]),
+            ex("List my meetings.", &[c("list_meetings", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_get",
+        what: "A meeting's notes (summary, decisions, action items) and its transcript with who said what.",
+        args: "the meeting, found in list_meetings by title or day",
+        tools: &["get_meeting"],
+        cli: true,
+        examples: &[
+            ex(
+                "What did we decide in this morning's call?",
+                &[c("list_meetings", r#"{"limit": 5}"#), c("get_meeting", r#"{"meeting": "m1"}"#)],
+            ),
+            ex("Read me that meeting's action items.", &[c("get_meeting", r#"{"meeting": "m1"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "people_list",
+        what: "Names the person used as meeting attendees, the most used first.",
+        tools: &["list_people"],
+        examples: &[
+            ex("Who have I had meetings with?", &[c("list_people", "{}")]),
+            ex("Which names do you know from my calls?", &[c("list_people", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_live",
+        what: "Whether a recording runs now, the app in the call, and meetings still being processed.",
+        tools: &["live_meeting"],
+        cli: true,
+        examples: &[
+            ex("Am I recording?", &[c("live_meeting", "{}")]),
+            ex("Is the last call still being transcribed?", &[c("live_meeting", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_start",
+        what: "Start recording the microphone and the computer's audio (agents only when the person allowed it).",
+        class: Class::Local,
+        undo: Some("meeting_stop with discard"),
+        args: "a title in words",
+        tools: &["start_recording"],
+        cli: true,
+        examples: &[
+            ex("Record this call.", &[c("start_recording", "{}")]),
+            ex("Start recording, call it sprint planning.", &[c("start_recording", r#"{"title": "Sprint planning"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_stop",
+        what: "Stop the recording and queue it for transcription.",
+        class: Class::Local,
+        undo: Some("meeting_resume within 5 minutes (carries on in the same meeting)"),
+        tools: &["stop_recording"],
+        cli: true,
+        examples: &[
+            ex("Stop recording.", &[c("stop_recording", "{}")]),
+            ex("The call is over, stop the recording.", &[c("stop_recording", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_stop",
+        variant: Some("discard"),
+        what: "Stop the recording and throw the audio away. Nothing is kept.",
+        class: Class::System,
+        tools: &["stop_recording"],
+        cli: true,
+        examples: &[
+            ex("Throw this recording away.", &[c("stop_recording", r#"{"discard": true}"#)]),
+            ex("Discard the recording.", &[c("stop_recording", r#"{"discard": true}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_mark",
+        what: "Mark the current moment of the running recording, to find it in the notes.",
+        class: Class::Local,
+        undo: Some("none needed: a mark only highlights a moment (no op removes one yet)"),
+        tools: &["mark_moment"],
+        cli: true,
+        examples: &[
+            ex("Mark this moment.", &[c("mark_moment", "{}")]),
+            ex("Note this bit of the call.", &[c("mark_moment", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_resume",
+        what: "Undo a stop for silence within 5 minutes: carry on in the same meeting.",
+        class: Class::Local,
+        undo: Some("meeting_stop"),
+        cli: true,
+        examples: &[say("Keep recording, I'm still on the call.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("retry"),
+        what: "Try a meeting's failed step again (waits for power).",
+        class: Class::Local,
+        undo: Some("none needed: it only queues the step again"),
+        args: "the meeting by title or day",
+        cli: true,
+        examples: &[say("Try the failed meeting again.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("retry_now"),
+        what: "Try a meeting's failed step again now, even on battery.",
+        class: Class::Local,
+        undo: Some("none needed: it only queues the step again"),
+        args: "the meeting by title or day",
+        cli: true,
+        examples: &[say("Transcribe yesterday's call now, even on battery.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("details"),
+        what: "Save who was in a meeting, its title and a note (the only source of attendees).",
+        class: Class::Local,
+        undo: Some("meeting_do details with the previous names, title and note"),
+        args: "the meeting; names as said (resolved against people_list)",
+        examples: &[say("Jazer and Pia were in the planning call.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("speaker"),
+        what: "Name one voice of a meeting (Speaker 1 is Jazer).",
+        class: Class::Local,
+        undo: Some("meeting_do speaker with the previous name"),
+        args: "the meeting; the voice by its number; the name",
+        examples: &[say("Speaker two in the planning call was Jazer.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("diarize"),
+        what: "Tell the voices on the other side apart again (needs the audio).",
+        class: Class::Local,
+        undo: Some("none needed: it recomputes the voices"),
+        args: "the meeting",
+        cli: true,
+        examples: &[say("Split the voices of yesterday's call again.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("finish_review"),
+        what: "Mark a meeting's review done.",
+        class: Class::Local,
+        undo: Some("none yet (no op reopens a review)"),
+        args: "the meeting",
+        examples: &[say("I'm done reviewing the planning call.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("add_all"),
+        what: "Add every task a meeting found for the person to their todos.",
+        class: Class::Local,
+        undo: Some("todo_status dropped on each todo it added"),
+        args: "the meeting",
+        examples: &[say("Add all the tasks from the planning call.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("drop_all"),
+        what: "Discard every task a meeting suggested.",
+        class: Class::Local,
+        undo: Some("todo_status open on each dismissed task (accepts it)"),
+        args: "the meeting",
+        examples: &[say("None of the tasks from that call are mine.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("resummarize"),
+        what: "Write a meeting's notes again from its transcript (one model call).",
+        class: Class::Spend,
+        args: "the meeting",
+        cli: true,
+        examples: &[say("Write the notes of the planning call again.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("delete_audio"),
+        what: "Delete a meeting's recording from disk; the transcript and notes stay.",
+        class: Class::System,
+        args: "the meeting",
+        cli: true,
+        examples: &[say("Delete the audio of last week's calls.")],
+        ..BASE
+    },
+    Capability {
+        op: "meeting_do",
+        variant: Some("forget"),
+        what: "Forget a meeting: it, its transcript and its recording. Todos made from it stay.",
+        class: Class::System,
+        args: "the meeting",
+        cli: true,
+        examples: &[say("Forget the test call I recorded.")],
+        ..BASE
+    },
+    // ---- Almanac: Inbox and previews ----------------------------------------------------------------------------
+    Capability {
+        op: "inbox_list",
+        what: "Questions and warnings Almanac has for the person; only the person resolves them.",
+        args: "open or resolved",
+        tools: &["list_inbox"],
+        examples: &[
+            ex("Anything in my inbox?", &[c("list_inbox", "{}")]),
+            ex("What did you ask me about recently?", &[c("list_inbox", r#"{"state": "done"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "pending_list",
+        what: "Mails, Jira edits, moves, comments and worklogs prepared but not sent, with the exact text.",
+        args: "pending, sent or discarded",
+        tools: &["list_pending_actions"],
+        cli: true,
+        examples: &[
+            ex("What's waiting for me to send?", &[c("list_pending_actions", "{}")]),
+            ex("What did I send lately?", &[c("list_pending_actions", r#"{"state": "sent"}"#)]),
+        ],
+        ..BASE
+    },
+    // ---- Almanac: Slack, mail, Jira -----------------------------------------------------------------------------
+    Capability {
+        op: "slack_followed",
+        what: "The Slack channels and people Almanac follows, with how much is stored.",
+        tools: &["slack_followed"],
+        examples: &[
+            ex("Which Slack channels do you follow?", &[c("slack_followed", "{}")]),
+            ex("Do you read the design channel?", &[c("slack_followed", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "slack_search",
+        what: "Messages stored from followed Slack conversations, newest first.",
+        args: "words; a channel or a person by name; days in words",
+        tools: &["search_slack"],
+        examples: &[
+            ex("What did Jazer say yesterday?", &[c("search_slack", r#"{"person": "Jazer", "since": "yesterday", "until": "yesterday"}"#)]),
+            ex("Find Slack messages about the release.", &[c("search_slack", r#"{"query": "release"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "slack_thread",
+        what: "A stored Slack thread in order.",
+        args: "the thread, found by search_slack",
+        tools: &["get_slack_thread"],
+        examples: &[
+            ex(
+                "Read me the thread about the release.",
+                &[
+                    c("search_slack", r#"{"query": "release"}"#),
+                    c("get_slack_thread", r#"{"channel_id": "C1", "thread_ts": "1764000000.000100"}"#),
+                ],
+            ),
+            ex("Show the rest of that thread.", &[c("get_slack_thread", r#"{"channel_id": "C1", "thread_ts": "1764000000.000100"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "mail_search",
+        what: "Stored mail from followed Gmail labels; marketing left out unless asked.",
+        args: "words; a sender by name; important, fyi or ignore; days in words",
+        tools: &["search_mail"],
+        examples: &[
+            ex("Any important mail today?", &[c("search_mail", r#"{"verdict": "important", "since": "today"}"#)]),
+            ex("Find the bank's mail about the invoice.", &[c("search_mail", r#"{"query": "invoice", "from": "bank"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "mail_thread",
+        what: "Every stored mail of one thread with bodies.",
+        args: "the thread, found by search_mail",
+        tools: &["get_mail_thread"],
+        examples: &[
+            ex(
+                "Read me the whole invoice conversation.",
+                &[c("search_mail", r#"{"query": "invoice"}"#), c("get_mail_thread", r#"{"thread": "t1"}"#)],
+            ),
+            ex("What did they say in that thread?", &[c("get_mail_thread", r#"{"thread": "t1"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "mail_list",
+        what: "Recent mail from people and who the person writes to, to pick whom to answer.",
+        args: "how many",
+        tools: &["recent_mail_to_answer"],
+        examples: &[
+            ex("Which mails should I answer?", &[c("recent_mail_to_answer", r#"{"limit": 10}"#)]),
+            ex("Who wrote to me recently?", &[c("recent_mail_to_answer", "{}")]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "mail_compose",
+        what: "Write a mail: a preview that waits for the person's confirmation. Nothing is sent by the model.",
+        class: Class::Outside,
+        args: "recipients by name or address; subject; the message; the mail it answers",
+        tools: &["compose_mail"],
+        cli: true,
+        examples: &[
+            ex(
+                "Reply to the bank that I'll send it on Monday.",
+                &[
+                    c("search_mail", r#"{"from": "bank"}"#),
+                    c(
+                        "compose_mail",
+                        r#"{"to": "billing@bank.example", "subject": "Re: Invoice", "body": "I'll send it on Monday.", "reply_to": "mail1"}"#,
+                    ),
+                ],
+            ),
+            ex(
+                "Draft a mail to Asha about the demo on Thursday.",
+                &[c(
+                    "compose_mail",
+                    r#"{"to": "asha@example.com", "subject": "Demo on Thursday", "body": "Shall we do the demo on Thursday?", "draft": true}"#,
+                )],
+            ),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_issues",
+        what: "The person's Jira issues in active sprints with every field (Almanac's local copy).",
+        args: "words, status or sprint by name, label, priority, type, project key",
+        tools: &["list_jira_issues"],
+        examples: &[
+            ex("What's in my sprint?", &[c("list_jira_issues", "{}")]),
+            ex("Which Jira tasks are in progress?", &[c("list_jira_issues", r#"{"status": "In Progress"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_issue",
+        what: "One Jira issue with everything on it and the changes waiting.",
+        args: "the key as said (AD twelve), or found by list_jira_issues' words",
+        tools: &["get_jira_issue"],
+        examples: &[
+            ex("What's AD-12 about?", &[c("get_jira_issue", r#"{"key": "AD-12"}"#)]),
+            ex("How many points is AD-12?", &[c("get_jira_issue", r#"{"key": "AD-12"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_options",
+        what: "The statuses a Jira issue may move to now (read live) and the priority names.",
+        args: "the key",
+        tools: &["list_jira_transitions"],
+        examples: &[
+            ex("Where can AD-12 move?", &[c("list_jira_transitions", r#"{"key": "AD-12"}"#)]),
+            ex("Which statuses can I put AD-12 in?", &[c("list_jira_transitions", r#"{"key": "AD-12"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_issue_edit",
+        what: "Change a Jira issue's fields: a before/after preview the person confirms.",
+        class: Class::Outside,
+        args: "the key; the fields in words (three points, high priority, two hours remaining)",
+        tools: &["edit_jira_issue"],
+        examples: &[
+            ex("Set AD-12 to three points.", &[c("edit_jira_issue", r#"{"key": "AD-12", "story_points": 3}"#)]),
+            ex("Make AD-12 high priority.", &[c("edit_jira_issue", r#"{"key": "AD-12", "priority": "High"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_move",
+        what: "Move a Jira issue to a status by its name: a preview the person confirms.",
+        class: Class::Outside,
+        args: "the key; the status by the name Jira shows",
+        tools: &["move_jira_issue"],
+        examples: &[
+            ex("Move AD-12 to in progress.", &[c("move_jira_issue", r#"{"key": "AD-12", "to": "In Progress"}"#)]),
+            ex("Mark AD-12 done in Jira.", &[c("move_jira_issue", r#"{"key": "AD-12", "to": "Done"}"#)]),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "jira_comment",
+        what: "Write a comment on a Jira issue: a preview the person confirms.",
+        class: Class::Outside,
+        args: "the key; the comment",
+        tools: &["comment_on_jira"],
+        cli: true,
+        examples: &[
+            ex("Comment on AD-12 that the fix is on staging.", &[c("comment_on_jira", r#"{"key": "AD-12", "text": "The fix is on staging."}"#)]),
+            ex("Tell AD-12 I'm blocked on the API.", &[c("comment_on_jira", r#"{"key": "AD-12", "text": "Blocked on the API."}"#)]),
+        ],
+        ..BASE
+    },
+    // ---- Almanac: settings and integrations (the parts that are not the person's alone) --------------------------
+    Capability {
+        op: "settings_list",
+        what: "Every setting with its value and source, and the model usage of the last days.",
+        cli: true,
+        examples: &[say("Are agents allowed to change my todos?"), say("How much of my Claude limit have I used?")],
+        ..BASE
+    },
+    Capability {
+        op: "agent_test",
+        what: "One tiny real model call to the primary or backup agent, to see which answers.",
+        class: Class::Spend,
+        args: "primary or backup",
+        cli: true,
+        examples: &[say("Check that the backup agent works.")],
+        ..BASE
+    },
+    Capability {
+        op: "integration_sync",
+        what: "Read Jira, Slack or Gmail now instead of waiting for the next round.",
+        class: Class::Local,
+        undo: Some("none needed: reading again changes nothing the person made"),
+        args: "jira, slack or gmail",
+        cli: true,
+        examples: &[say("Refresh Jira."), say("Check my mail now.")],
+        ..BASE
+    },
+    Capability {
+        op: "integration_options",
+        what: "What could be followed in Slack or Gmail (channels, people, labels), read live.",
+        args: "slack or gmail",
+        examples: &[say("Which Slack channels could you follow?")],
+        ..BASE
+    },
+    // ---- Trowel: search and files (D33) -------------------------------------------------------------------------
+    Capability {
+        op: "search",
+        what: "Search the person's files (screenshots, photos, PDFs, documents, audio, video, code) by meaning and words, with the matched passages.",
+        args: "what to find in plain words",
+        examples: &[say("Find the invoice from March."), say("Where's the screenshot of the payment error?")],
+        ..T
+    },
+    Capability {
+        op: "preview",
+        what: "A search hit's preview text at the matched place.",
+        args: "the hit, from search",
+        examples: &[say("What does that PDF say about the due date?")],
+        ..T
+    },
+    Capability {
+        op: "open",
+        what: "Open a file at the place that matched (the page, the moment, the line).",
+        class: Class::Local,
+        undo: Some("none needed: it only opens a window"),
+        args: "the hit, from search (\"open it\", \"the second one\")",
+        examples: &[say("Open it."), say("Open the second one.")],
+        ..T
+    },
+    Capability {
+        op: "reveal",
+        what: "Show a file in the file manager.",
+        class: Class::Local,
+        undo: Some("none needed: it only opens a window"),
+        args: "the hit, from search",
+        examples: &[say("Show me where that file is.")],
+        ..T
+    },
+    Capability {
+        op: "copy_path",
+        what: "Copy a file (and its path) to the clipboard.",
+        class: Class::Local,
+        undo: Some("none needed: the clipboard keeps its history"),
+        args: "the hit, from search",
+        examples: &[say("Copy that file.")],
+        ..T
+    },
+    Capability {
+        op: "quick_look",
+        what: "Open the large preview of a hit.",
+        class: Class::Local,
+        undo: Some("none needed: Esc closes it"),
+        args: "the hit, from search",
+        examples: &[say("Show it bigger.")],
+        ..T
+    },
+    Capability {
+        op: "status",
+        what: "Trowel's index: how many files, what it is doing, problems.",
+        examples: &[say("Is Trowel still indexing?")],
+        ..T
+    },
+    Capability {
+        op: "config_get",
+        what: "Trowel's settings (folders, shortcut, clipboard limits); reading only.",
+        examples: &[say("Which folders does Trowel search?")],
+        ..T
+    },
+    Capability {
+        op: "model_status",
+        what: "Whether Trowel's search model is downloaded and verified.",
+        examples: &[say("Is the search model downloaded?")],
+        ..T
+    },
+    Capability {
+        op: "doctor",
+        what: "Trowel's health report.",
+        examples: &[say("Is anything wrong with Trowel?")],
+        ..T
+    },
+    // ---- Trowel: launcher -----------------------------------------------------------------------------------------
+    Capability {
+        op: "apps_query",
+        what: "Find an installed app by name (and its desktop actions).",
+        args: "the app's name as said",
+        examples: &[say("Open Firefox."), say("Open a private Firefox window.")],
+        ..T
+    },
+    Capability {
+        op: "app_launch",
+        what: "Launch an app (or one of its desktop actions) found by apps_query.",
+        class: Class::Local,
+        undo: Some("none needed: closing the app is the person's"),
+        args: "the app by name (apps_query first)",
+        examples: &[say("Launch Slack."), say("Start a new private Firefox window.")],
+        ..T
+    },
+    Capability {
+        op: "app_hide",
+        what: "Hide an app from the launcher, or show it again.",
+        class: Class::Local,
+        undo: Some("app_hide with hidden false"),
+        args: "the app by name",
+        examples: &[say("Hide the Avahi browser from the launcher.")],
+        ..T
+    },
+    Capability {
+        op: "home_get",
+        what: "Home's pinned apps and commands, in order.",
+        examples: &[say("What's pinned on Home?")],
+        ..T
+    },
+    Capability {
+        op: "home_pin",
+        what: "Pin an app or command to Home (at a position), or unpin it.",
+        class: Class::Local,
+        undo: Some("home_pin with the previous pinned state and position"),
+        args: "the app or command by name; first, last, or a position",
+        examples: &[say("Pin Obsidian to Home."), say("Unpin the calculator.")],
+        ..T
+    },
+    // ---- Trowel: clipboard (D38: the assistant only, never the MCP) --------------------------------------------
+    Capability {
+        op: "clip_query",
+        what: "Clipboard history entries matching words (≤ 20 to the model, text ≤ 2 KB, redacted; images and files by name).",
+        args: "words of the entry, its kind (link, image, color), its source app",
+        examples: &[say("What was the link I copied from GitHub?"), say("What did I copy before lunch?")],
+        ..T
+    },
+    Capability {
+        op: "clip_get",
+        what: "One clipboard entry the person picked, in full (capped as clip_query).",
+        args: "the entry, from clip_query",
+        examples: &[say("Read me the second one.")],
+        ..T
+    },
+    Capability {
+        op: "clip_paste",
+        what: "Paste a clipboard entry into the app the person was in, or copy it, or paste it as plain text.",
+        class: Class::Local,
+        undo: Some("none needed: Ctrl+Z in the app; the history keeps the entry"),
+        args: "the entry, from clip_query; paste, copy or plain",
+        examples: &[say("Paste what I copied before lunch."), say("Copy that link again.")],
+        ..T
+    },
+    Capability {
+        op: "clip_pin",
+        what: "Pin or unpin a clipboard entry.",
+        class: Class::Local,
+        undo: Some("clip_pin with the previous state"),
+        args: "the entry, from clip_query",
+        examples: &[say("Pin the staging URL I copied.")],
+        ..T
+    },
+    Capability {
+        op: "clip_delete",
+        what: "Remove one clipboard entry (D38: confirmed first).",
+        class: Class::System,
+        args: "the entry, from clip_query",
+        examples: &[say("Delete the password I just copied from the history.")],
+        ..T
+    },
+    // ---- Trowel: calculator ---------------------------------------------------------------------------------------
+    Capability {
+        op: "calc",
+        what: "Calculate: arithmetic, units, bases, dates and durations (offline).",
+        args: "the expression as said (five feet in centimetres)",
+        examples: &[say("What's 200 plus 15 percent?"), say("How many centimetres is five feet?")],
+        ..T
+    },
+    Capability {
+        op: "calc_history",
+        what: "Recent calculations.",
+        examples: &[say("What did I calculate last?")],
+        ..T
+    },
+    Capability {
+        op: "calc_copy",
+        what: "Copy or paste a calculation's result.",
+        class: Class::Local,
+        undo: Some("none needed: the clipboard keeps its history"),
+        args: "the result, from calc",
+        examples: &[say("Copy the result.")],
+        ..T
+    },
+    // ---- Trowel: Island, processes, system --------------------------------------------------------------------------
+    Capability {
+        op: "island_dismiss",
+        what: "Dismiss an activity on the Island (a finished timer's row too).",
+        class: Class::Local,
+        undo: Some("none needed: the producer posts it again when it changes"),
+        args: "the activity, from island_list",
+        examples: &[say("Dismiss the timer.")],
+        ..T
+    },
+    Capability {
+        op: "island_action",
+        what: "Press a button of an Island activity (unlock the keyboard, +5 minutes on a timer, stop).",
+        class: Class::Local,
+        undo: Some("the button's opposite, where it has one"),
+        args: "the activity and the button by its label",
+        examples: &[say("Unlock the keyboard."), say("Give the tea timer five more minutes.")],
+        ..T
+    },
+    Capability {
+        op: "island_list",
+        what: "What is on the Island now.",
+        examples: &[say("What's running on the Island?")],
+        ..T
+    },
+    Capability {
+        op: "proc_subscribe",
+        what: "Processes with CPU, GPU, memory and disk (a stream: the assistant reads one event, then unsubscribes).",
+        args: "sort by CPU, GPU, memory or disk",
+        examples: &[say("What's using all the CPU?")],
+        ..T
+    },
+    Capability {
+        op: "proc_detail",
+        what: "One process in full (command line, memory, threads, GPU engines).",
+        args: "the process by name (from proc_subscribe's rows)",
+        examples: &[say("How much memory is Firefox using?")],
+        ..T
+    },
+    Capability {
+        op: "proc_kill",
+        what: "End a process (SIGTERM) or force it (SIGKILL). Protected processes are refused by the daemon.",
+        class: Class::System,
+        args: "the process by name; force in words",
+        examples: &[say("Quit Chrome."), say("Force quit the frozen Electron app.")],
+        ..T
+    },
+    Capability {
+        op: "system_commands",
+        what: "The system commands, toggles with their state, Omarchy's menu, commands and themes.",
+        examples: &[say("Is Night Light on?"), say("Which themes do I have?")],
+        ..T
+    },
+    Capability {
+        op: "system_run",
+        variant: Some("look"),
+        what: "Toggles (Night Light, Keep Awake, Do Not Disturb, Hide Bar, Touchpad), restarting Wi-Fi, Bluetooth, audio or the shell, next background, a theme.",
+        class: Class::Local,
+        undo: Some("system_run the same toggle again, or the previous theme"),
+        args: "the command or theme by name",
+        examples: &[say("Turn on Night Light."), say("Switch to the Tokyo Night theme.")],
+        ..T
+    },
+    Capability {
+        op: "system_run",
+        variant: Some("session"),
+        what: "Lock Screen, Sleep, Log Out, Restart, Shut Down.",
+        class: Class::System,
+        args: "the command by name",
+        examples: &[say("Lock the screen."), say("Shut down the laptop.")],
+        ..T
+    },
+    Capability {
+        op: "system_run",
+        variant: Some("omarchy"),
+        what: "An Omarchy menu item or omarchy-* command (installs, removals and updates run Omarchy's own pickers).",
+        class: Class::System,
+        args: "the item by its name in Omarchy's menu",
+        examples: &[say("Update the system."), say("Install a font.")],
+        ..T
+    },
+    // ---- Trowel: timers -----------------------------------------------------------------------------------------
+    Capability {
+        op: "timer_start",
+        what: "Start a countdown on the Island (25m tea, 1h 30m, at 15:30).",
+        class: Class::Local,
+        undo: Some("timer_cancel"),
+        args: "the length or end time in words, and a label",
+        examples: &[say("Set a timer for 25 minutes for tea."), say("Remind me at half past three.")],
+        ..T
+    },
+    Capability {
+        op: "timer_parse",
+        what: "Read a spoken timer request into seconds and a label, without starting it.",
+        args: "the request as said",
+        examples: &[say("How long would a timer until four be?")],
+        ..T
+    },
+    Capability {
+        op: "timer_list",
+        what: "Running and recently finished timers.",
+        examples: &[say("How long is left on the tea timer?")],
+        ..T
+    },
+    Capability {
+        op: "timer_pause",
+        what: "Pause a running timer on the Island.",
+        class: Class::Local,
+        undo: Some("timer_resume"),
+        args: "the timer by its label (timer_list)",
+        examples: &[say("Pause the tea timer.")],
+        ..T
+    },
+    Capability {
+        op: "timer_resume",
+        what: "Resume a paused timer.",
+        class: Class::Local,
+        undo: Some("timer_pause"),
+        args: "the timer by its label",
+        examples: &[say("Resume the timer.")],
+        ..T
+    },
+    Capability {
+        op: "timer_add",
+        what: "Add time to a timer (on a finished one: start it again, snooze).",
+        class: Class::Local,
+        undo: Some("none: Trowel has no way to take time off (timer_cancel ends it)"),
+        args: "the timer by its label; the time in words",
+        examples: &[say("Five more minutes on the tea timer.")],
+        ..T
+    },
+    Capability {
+        op: "timer_cancel",
+        what: "Cancel a running or paused timer.",
+        class: Class::Local,
+        undo: Some("timer_start with the time that was left and the label"),
+        args: "the timer by its label",
+        examples: &[say("Cancel the tea timer.")],
+        ..T
+    },
+    // ---- Trowel: snippets ---------------------------------------------------------------------------------------
+    Capability {
+        op: "snippet_query",
+        what: "Find snippets by keyword or name.",
+        args: "the snippet's name or keyword as said",
+        examples: &[say("Which snippets do I have for addresses?")],
+        ..T
+    },
+    Capability {
+        op: "snippet_get",
+        what: "One snippet's text and placeholders.",
+        args: "the snippet by name (snippet_query)",
+        examples: &[say("What does my signature snippet say?")],
+        ..T
+    },
+    Capability {
+        op: "snippet_save",
+        what: "Create or change a snippet (name, keyword, text); duplicating is saving a copy.",
+        class: Class::Local,
+        undo: Some("snippet_delete of a new one, or snippet_save with the previous text"),
+        args: "the name, keyword and text in words",
+        examples: &[say("Save my new address as a snippet called home address."), say("Save that clipboard entry as a snippet.")],
+        ..T
+    },
+    Capability {
+        op: "snippet_delete",
+        what: "Delete a saved snippet (confirmed first).",
+        class: Class::System,
+        args: "the snippet by name",
+        examples: &[say("Delete the old signature snippet.")],
+        ..T
+    },
+    Capability {
+        op: "snippet_paste",
+        what: "Paste or copy a snippet, filling its {argument} blanks.",
+        class: Class::Local,
+        undo: Some("none needed: Ctrl+Z in the app"),
+        args: "the snippet by name; the blanks' values in words",
+        examples: &[say("Paste my signature."), say("Paste the meeting link snippet for Thursday.")],
+        ..T
+    },
+    Capability {
+        op: "snippet_import",
+        what: "Import snippets from a Raycast JSON file.",
+        class: Class::Local,
+        undo: Some("snippet_delete of each imported snippet"),
+        args: "the file by name (Trowel's search finds it)",
+        examples: &[say("Import my Raycast snippets.")],
+        ..T
+    },
+    Capability {
+        op: "snippet_export",
+        what: "Export every snippet to a Raycast JSON file.",
+        class: Class::Local,
+        undo: Some("none needed: it only writes the export file"),
+        args: "where to (default ~/trowel-snippets.json)",
+        examples: &[say("Export my snippets.")],
+        ..T
+    },
+    // ---- Trowel: extensions -------------------------------------------------------------------------------------
+    Capability {
+        op: "ext_list",
+        what: "Connected and known extensions with their state.",
+        examples: &[say("Is the Almanac extension running?")],
+        ..T
+    },
+    Capability {
+        op: "ext_restart",
+        what: "Restart a managed extension.",
+        class: Class::Local,
+        undo: Some("none needed: it comes back as it was"),
+        args: "the extension by name",
+        examples: &[say("Restart the Almanac extension.")],
+        ..T
+    },
+];
+
+/// Ops that are not capabilities, with the reason (V2, `docs/VOICE.md` §4).
+pub const EXCLUDED: &[Exclusion] = &[
+    // ---- Almanac ----
+    x(Target::Almanac, "hello", "the connection's handshake, not an action"),
+    x(Target::Almanac, "subscribe", "the event stream the bar widget and the Island draw from, not an action"),
+    x(
+        Target::Almanac,
+        "ask",
+        "the assistant is the model: it answers from search_memory and get_entity itself; Ask would be a second model call",
+    ),
+    x(Target::Almanac, "ask_cancel", "cancels an Ask, which the assistant doesn't use"),
+    x(Target::Almanac, "settings_set", "settings are the person's own (D25)"),
+    x(Target::Almanac, "integration_select", "what Almanac may read is the person's choice (D25, settings)"),
+    x(Target::Almanac, "integration_purge", "purging is the person's (D25)"),
+    x(Target::Almanac, "gmail_connect", "sign-ins are the person's (D25)"),
+    x(Target::Almanac, "pending_confirm", "the model never confirms (D25, D31): the host sends after the person's ↵, click or spoken yes"),
+    x(Target::Almanac, "pending_discard", "discarding a preview is the person's (D25)"),
+    x(Target::Almanac, "inbox_resolve", "resolving an Inbox item is the person's (D25)"),
+    x(Target::Almanac, "backfill_start", "a backfill spends many calls; the person runs it after a dry run (CLAUDE.md)"),
+    // ---- Trowel ----
+    x(Target::Trowel, "hello", "the connection's handshake, not an action"),
+    x(Target::Trowel, "panel_opened", "the panel's own bookkeeping, not an action"),
+    x(Target::Trowel, "typing", "the panel's keystroke hint, not an action"),
+    x(Target::Trowel, "cancel", "cancels the panel's own in-flight search"),
+    x(Target::Trowel, "thumbnail", "draws a row's picture; nothing for a model to read"),
+    x(Target::Trowel, "text_of_segment", "the panel's preview plumbing; preview covers reading a hit"),
+    x(Target::Trowel, "subscribe", "an event stream for the panel, not an action"),
+    x(Target::Trowel, "pause", "index control stays the person's (A17.2)"),
+    x(Target::Trowel, "resume", "index control stays the person's (A17.2)"),
+    x(Target::Trowel, "sync", "index control stays the person's (A17.2)"),
+    x(Target::Trowel, "config_set", "Trowel's settings are the person's own (A17.2)"),
+    x(Target::Trowel, "estimate", "onboarding's folder estimate, the person's setup"),
+    x(Target::Trowel, "model_download", "downloading the model is the person's (A17.2)"),
+    x(Target::Trowel, "set_hotkey", "the shortcut is the person's setting (A17.2)"),
+    x(Target::Trowel, "command_run", "records that a command ran (frecency), not an action"),
+    x(Target::Trowel, "clip_clear", "clearing the clipboard history stays the person's (D38)"),
+    x(Target::Trowel, "clip_pause", "pausing clipboard capture stays the person's (D38)"),
+    x(Target::Trowel, "clip_ingest", "internal: only Trowel's own capture may send it"),
+    x(Target::Trowel, "clip_import", "importing Omarchy's history stays the person's (D38)"),
+    x(Target::Trowel, "island_post", "the assistant's host posts its own activities (A17.5); a person doesn't ask to post one"),
+    x(Target::Trowel, "proc_unsubscribe", "ends the stream proc_subscribe opened; the host's plumbing"),
+    x(Target::Trowel, "ext_register", "the extension wire: what an extension sends about itself"),
+    x(Target::Trowel, "ext_update", "the extension wire"),
+    x(Target::Trowel, "ext_rows", "the extension wire"),
+    x(Target::Trowel, "ext_view_rows", "the extension wire"),
+    x(Target::Trowel, "ext_preview", "the extension wire"),
+    x(Target::Trowel, "ext_text", "the extension wire"),
+    x(Target::Trowel, "ext_toast", "the extension wire"),
+    x(Target::Trowel, "ext_push", "the extension wire"),
+    x(Target::Trowel, "ext_view_detail", "the extension wire"),
+    x(Target::Trowel, "ext_view_state", "the extension wire"),
+    x(Target::Trowel, "embed_texts", "Almanac's indexing plumbing, not an action"),
+    x(Target::Trowel, "ext_query_main", "the panel's wire for drawing extension rows"),
+    x(
+        Target::Trowel,
+        "ext_view_open",
+        "the panel's wire: opens a view session for a panel that draws it (showing a view to the person needs a panel op: a gap)",
+    ),
+    x(Target::Trowel, "ext_view_query", "the panel's wire"),
+    x(Target::Trowel, "ext_view_close", "the panel's wire"),
+    x(Target::Trowel, "ext_select", "the panel's wire"),
+    x(
+        Target::Trowel,
+        "ext_run",
+        "the panel's wire for a key pressed in an extension view; the assistant calls Almanac's ops, not Almanac's buttons",
+    ),
+];
+
+const fn x(target: Target, op: &'static str, reason: &'static str) -> Exclusion {
+    Exclusion {
+        target,
+        op,
+        variant: None,
+        reason,
+    }
+}
+
+/// Every request of `trowel_proto::Op` (`~/Projects/trowel/crates/trowel-proto/src/ops.rs`, snake_case), as of Trowel
+/// `758d802` (protocol v5, `ext-ui-4`). Almanac doesn't depend on Trowel's crates, so this is a copy; the test
+/// `the_trowel_snapshot_matches_trowel` compares it with the Trowel checkout when there is one.
+pub const TROWEL_OPS: &[&str] = &[
+    "hello",
+    "panel_opened",
+    "typing",
+    "search",
+    "cancel",
+    "thumbnail",
+    "preview",
+    "text_of_segment",
+    "open",
+    "reveal",
+    "copy_path",
+    "quick_look",
+    "subscribe",
+    "status",
+    "pause",
+    "resume",
+    "sync",
+    "config_get",
+    "config_set",
+    "estimate",
+    "model_status",
+    "model_download",
+    "doctor",
+    "set_hotkey",
+    "apps_query",
+    "app_launch",
+    "command_run",
+    "app_hide",
+    "home_get",
+    "home_pin",
+    "clip_query",
+    "clip_get",
+    "clip_paste",
+    "clip_pin",
+    "clip_delete",
+    "clip_clear",
+    "clip_pause",
+    "clip_ingest",
+    "clip_import",
+    "calc",
+    "calc_history",
+    "calc_copy",
+    "island_post",
+    "island_dismiss",
+    "island_action",
+    "island_list",
+    "proc_subscribe",
+    "proc_unsubscribe",
+    "proc_detail",
+    "proc_kill",
+    "system_commands",
+    "system_run",
+    "timer_start",
+    "timer_parse",
+    "timer_list",
+    "timer_pause",
+    "timer_resume",
+    "timer_add",
+    "timer_cancel",
+    "snippet_query",
+    "snippet_get",
+    "snippet_save",
+    "snippet_delete",
+    "snippet_paste",
+    "snippet_import",
+    "snippet_export",
+    "ext_register",
+    "ext_update",
+    "ext_rows",
+    "ext_view_rows",
+    "ext_preview",
+    "ext_text",
+    "ext_toast",
+    "ext_push",
+    "ext_view_detail",
+    "embed_texts",
+    "ext_list",
+    "ext_query_main",
+    "ext_view_open",
+    "ext_view_query",
+    "ext_view_close",
+    "ext_select",
+    "ext_restart",
+    "ext_run",
+    "ext_view_state",
+];
+
+/// The entries and exclusions of one op (any variant).
+pub fn decisions(target: Target, op: &str) -> (Vec<&'static Capability>, Vec<&'static Exclusion>) {
+    (
+        CAPABILITIES
+            .iter()
+            .filter(|c| c.target == target && c.op == op)
+            .collect(),
+        EXCLUDED
+            .iter()
+            .filter(|e| e.target == target && e.op == op)
+            .collect(),
+    )
+}
+
+/// True when an op (or one variant of it) has an entry or an exclusion.
+pub fn is_decided(target: Target, op: &str, variant: Option<&str>) -> bool {
+    CAPABILITIES
+        .iter()
+        .any(|c| c.target == target && c.op == op && (variant.is_none() || c.variant == variant))
+        || EXCLUDED.iter().any(|e| {
+            e.target == target && e.op == op && (variant.is_none() || e.variant == variant)
+        })
+}
+
+/// `(voice-ready, op-only, excluded)` for one target, counting entries and exclusions (variants separately).
+pub fn counts(target: Target) -> (usize, usize, usize) {
+    let of = |s: Status| {
+        CAPABILITIES
+            .iter()
+            .filter(|c| c.target == target && c.status() == s)
+            .count()
+    };
+    (
+        of(Status::VoiceReady),
+        of(Status::OpOnly),
+        EXCLUDED.iter().filter(|e| e.target == target).count(),
+    )
+}
+
+/// The "Registry" section of `docs/CAPABILITIES.md`: one row per entry and per exclusion.
+pub fn markdown() -> String {
+    let mut out = String::new();
+    for (target, title) in [
+        (Target::Almanac, "Almanac (`almanacd`)"),
+        (Target::Trowel, "Trowel (`troweld`)"),
+    ] {
+        let (ready, only, excluded) = counts(target);
+        out.push_str(&format!(
+            "### {title}: {ready} voice-ready, {only} op-only, {excluded} excluded\n\n\
+             | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |\n\
+             |---|---|---|---|---|---|---|\n"
+        ));
+        for c in CAPABILITIES.iter().filter(|c| c.target == target) {
+            let tools = if c.tools.is_empty() {
+                "none".to_string()
+            } else {
+                c.tools
+                    .iter()
+                    .map(|t| format!("`{t}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            out.push_str(&format!(
+                "| `{}` | {} | {} | {} | {} | \"{}\" | {} |\n",
+                c.label(),
+                c.class.word(),
+                c.undo.unwrap_or("—"),
+                c.args,
+                tools,
+                c.examples.first().map_or("", |e| e.said),
+                c.status().word(),
+            ));
+        }
+        for e in EXCLUDED.iter().filter(|e| e.target == target) {
+            out.push_str(&format!(
+                "| `{}` | — | — | — | none | — | excluded: {} |\n",
+                e.label(),
+                e.reason
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_trowel_op_has_an_entry_or_an_exclusion() {
+        let missing: Vec<&&str> = TROWEL_OPS
+            .iter()
+            .filter(|op| !is_decided(Target::Trowel, op, None))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "Trowel ops with neither a capability entry nor an EXCLUDED reason (docs/VOICE.md V2): {missing:?}"
+        );
+        let unknown: Vec<String> = CAPABILITIES
+            .iter()
+            .filter(|c| c.target == Target::Trowel && !TROWEL_OPS.contains(&c.op))
+            .map(Capability::label)
+            .chain(
+                EXCLUDED
+                    .iter()
+                    .filter(|e| e.target == Target::Trowel && !TROWEL_OPS.contains(&e.op))
+                    .map(Exclusion::label),
+            )
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "entries for ops Trowel doesn't have: {unknown:?}"
+        );
+        let (ready, only, excluded) = counts(Target::Trowel);
+        println!(
+            "Trowel: {} ops, {ready} voice-ready, {only} op-only, {excluded} excluded",
+            TROWEL_OPS.len()
+        );
+    }
+
+    /// The copy in [`TROWEL_OPS`] against Trowel's own enum, when the Trowel checkout is on this machine (it is not
+    /// in CI, where the snapshot alone is what the coverage test checks). `TROWEL_SRC` overrides the path.
+    #[test]
+    fn the_trowel_snapshot_matches_trowel() {
+        let src = std::env::var("TROWEL_SRC")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    .join("Projects/trowel")
+            });
+        let file = src.join("crates/trowel-proto/src/ops.rs");
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            println!(
+                "no Trowel checkout at {}: only the snapshot was checked",
+                src.display()
+            );
+            return;
+        };
+        let theirs = trowel_op_names(&text);
+        assert!(
+            theirs.len() > 50,
+            "parsed {} ops from {}",
+            theirs.len(),
+            file.display()
+        );
+        let ours: Vec<String> = TROWEL_OPS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            ours,
+            theirs,
+            "TROWEL_OPS is out of date with {}: copy the new list and decide each new op",
+            file.display()
+        );
+        println!(
+            "TROWEL_OPS matches {} ({} ops)",
+            file.display(),
+            theirs.len()
+        );
+    }
+
+    /// The variants of `pub enum Op` in snake_case (serde's `rename_all`), in order.
+    fn trowel_op_names(text: &str) -> Vec<String> {
+        let Some(start) = text.find("pub enum Op {") else {
+            return vec![];
+        };
+        let body = &text[start + "pub enum Op {".len()..];
+        let mut depth = 0i32;
+        let mut names = Vec::new();
+        for line in body.lines() {
+            let t = line.trim();
+            if depth == 0 {
+                if t.starts_with('}') {
+                    break;
+                }
+                let ident: String = t
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                if ident.starts_with(|c: char| c.is_ascii_uppercase())
+                    && matches!(
+                        t[ident.len()..].trim_start().chars().next(),
+                        None | Some('{' | '(' | ',')
+                    )
+                {
+                    let mut snake = String::new();
+                    for (i, ch) in ident.chars().enumerate() {
+                        if ch.is_ascii_uppercase() {
+                            if i > 0 {
+                                snake.push('_');
+                            }
+                            snake.push(ch.to_ascii_lowercase());
+                        } else {
+                            snake.push(ch);
+                        }
+                    }
+                    names.push(snake);
+                }
+            }
+            depth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+        }
+        names
+    }
+
+    #[test]
+    fn entries_are_unique_and_complete() {
+        let mut seen = HashSet::new();
+        for c in CAPABILITIES {
+            assert!(seen.insert(c.label()), "{} twice", c.label());
+            assert!(c.what.len() > 15, "{}: say what it does", c.label());
+            assert!(!c.examples.is_empty(), "{}: an example request", c.label());
+            if c.class == Class::Local {
+                assert!(
+                    c.undo.is_some(),
+                    "{}: a local capability names its undo (V6)",
+                    c.label()
+                );
+            }
+            if c.class == Class::Read {
+                assert!(
+                    c.undo.is_none(),
+                    "{}: a read has nothing to undo",
+                    c.label()
+                );
+            }
+            match c.status() {
+                Status::VoiceReady => {
+                    assert!(
+                        c.examples.len() >= 2,
+                        "{}: two example requests (V2)",
+                        c.label()
+                    );
+                    for e in c.examples {
+                        let last = e
+                            .calls
+                            .last()
+                            .unwrap_or_else(|| panic!("{}: {:?} has no call", c.label(), e.said));
+                        assert!(
+                            c.tools.contains(&last.tool),
+                            "{}: {:?} ends with {}, not one of its tools",
+                            c.label(),
+                            e.said,
+                            last.tool
+                        );
+                        for call in e.calls {
+                            let v: serde_json::Value = serde_json::from_str(call.args)
+                                .unwrap_or_else(|err| {
+                                    panic!("{}: {:?}: {err}", c.label(), call.args)
+                                });
+                            assert!(v.is_object(), "{}: arguments are an object", c.label());
+                        }
+                    }
+                    for t in c.tools {
+                        assert!(
+                            c.examples
+                                .iter()
+                                .any(|e| e.calls.last().is_some_and(|l| l.tool == *t)),
+                            "{}: no example ends with {t}",
+                            c.label()
+                        );
+                    }
+                }
+                Status::OpOnly => {
+                    for e in c.examples {
+                        assert!(
+                            e.calls.is_empty(),
+                            "{}: an op-only entry has no tool to call yet",
+                            c.label()
+                        );
+                    }
+                }
+            }
+            assert!(
+                !EXCLUDED
+                    .iter()
+                    .any(|e| e.target == c.target && e.op == c.op && e.variant == c.variant),
+                "{} is both an entry and excluded",
+                c.label()
+            );
+        }
+        for e in EXCLUDED {
+            assert!(seen.insert(e.label()), "{} twice", e.label());
+            assert!(e.reason.len() > 10, "{}: give the reason", e.label());
+        }
+    }
+
+    #[test]
+    fn privacy_by_class_holds() {
+        // V11: window titles and screenshots are never capabilities; the clipboard is Trowel's, reached only by the
+        // assistant (no MCP tool), and clearing, pausing and importing it are excluded (D38).
+        for c in CAPABILITIES {
+            let w = c.what.to_lowercase();
+            assert!(!w.contains("window title"), "{}", c.label());
+            if c.op.starts_with("clip_") {
+                assert!(
+                    c.tools.is_empty(),
+                    "{}: the clipboard is never an MCP tool (D38)",
+                    c.label()
+                );
+            }
+        }
+        for op in ["clip_clear", "clip_pause", "clip_import"] {
+            assert!(
+                EXCLUDED
+                    .iter()
+                    .any(|e| e.target == Target::Trowel && e.op == op),
+                "{op}"
+            );
+        }
+        // The model never confirms (D25, D31).
+        for op in [
+            "pending_confirm",
+            "pending_discard",
+            "inbox_resolve",
+            "settings_set",
+        ] {
+            assert!(
+                EXCLUDED
+                    .iter()
+                    .any(|e| e.target == Target::Almanac && e.op == op),
+                "{op}"
+            );
+        }
+    }
+
+    /// The inventory shows the registry as it is: `docs/CAPABILITIES.md` between the registry markers is [`markdown`].
+    /// `UPDATE_CAPABILITIES=1 cargo test -p almanac-core` rewrites it.
+    #[test]
+    fn the_inventory_shows_the_registry() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/CAPABILITIES.md");
+        let doc = std::fs::read_to_string(&path).expect("docs/CAPABILITIES.md");
+        let (start, end) = ("<!-- registry:start -->\n", "<!-- registry:end -->");
+        let a = doc.find(start).expect("registry start marker") + start.len();
+        let b = doc.find(end).expect("registry end marker");
+        let want = markdown();
+        if std::env::var("UPDATE_CAPABILITIES").is_ok() {
+            std::fs::write(&path, format!("{}{}{}", &doc[..a], want, &doc[b..])).expect("write");
+            return;
+        }
+        assert!(
+            doc[a..b] == want,
+            "docs/CAPABILITIES.md's registry section is out of date: run UPDATE_CAPABILITIES=1 cargo test -p almanac-core"
+        );
+    }
+
+    /// Every op the inventory's action tables name exists, and a row marked voice-ready only names voice-ready ops.
+    #[test]
+    fn the_inventory_names_only_real_ops() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/CAPABILITIES.md");
+        let doc = std::fs::read_to_string(&path).expect("docs/CAPABILITIES.md");
+        let actions = &doc[..doc.find("<!-- registry:start -->").expect("marker")];
+        let mut rows = 0;
+        for line in actions.lines().filter(|l| {
+            l.starts_with("| ") && !l.starts_with("| Surface") && !l.starts_with("|---")
+        }) {
+            let cols: Vec<&str> = line.split(" | ").collect();
+            if cols.len() < 8 {
+                continue;
+            }
+            rows += 1;
+            let status = cols[7].trim_end_matches(" |").trim();
+            for op in cols[2].split('`').skip(1).step_by(2) {
+                let (target, rest) = match op.strip_prefix("trowel.") {
+                    Some(r) => (Target::Trowel, r),
+                    None => (Target::Almanac, op),
+                };
+                let (name, variant) = match rest.split_once('{') {
+                    Some((n, v)) => (n, Some(v.trim_end_matches('}'))),
+                    None => (rest, None),
+                };
+                if op.starts_with("act_") {
+                    continue; // A16, not on this branch: checked when it is merged
+                }
+                assert!(
+                    is_decided(target, name, variant),
+                    "the inventory names {op:?}, which the registry doesn't know: {line}"
+                );
+                if status == "voice-ready" {
+                    let ready = CAPABILITIES.iter().any(|c| {
+                        c.target == target
+                            && c.op == name
+                            && c.variant == variant
+                            && c.status() == Status::VoiceReady
+                    });
+                    assert!(ready, "{op} is not voice-ready in the registry: {line}");
+                }
+            }
+            assert!(
+                ["voice-ready", "op-only", "ui-only"].contains(&status)
+                    || status.starts_with("excluded"),
+                "status {status:?}: {line}"
+            );
+        }
+        assert!(rows > 150, "the inventory lists every action ({rows} rows)");
+    }
+}

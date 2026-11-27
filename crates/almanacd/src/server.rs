@@ -515,3 +515,148 @@ fn subscribe(
     });
     proto::ok(id, json!({"subscribed": ["meeting"]}))
 }
+
+/// The capability coverage test (PLAN A17.2, `docs/VOICE.md` V2): every op this dispatcher answers, and every action
+/// of `meeting_do`, has an entry in `almanac_core::capabilities` or an `EXCLUDED` reason. The op names are read from
+/// this file's own source, so a new match arm without that decision fails here.
+#[cfg(test)]
+mod capability_coverage {
+    use almanac_core::capabilities::{self as caps, Status, Target};
+
+    /// The quoted names on the arms of `match` at `marker`'s depth: `"a" | "b" =>` and `"c" =>`.
+    fn arms(src: &str, marker: &str) -> Vec<String> {
+        let start = src
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker} not found"));
+        let body = &src[start..];
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut arm_depth = None;
+        for line in body.lines() {
+            let t = line.trim();
+            if arm_depth.is_none()
+                && (t.starts_with("match ") || t.contains(" match "))
+                && t.ends_with('{')
+            {
+                arm_depth = Some(depth + 1);
+            }
+            if Some(depth) == arm_depth && t.starts_with('"') {
+                let head = t.split("=>").next().unwrap_or("");
+                if t.contains("=>") {
+                    for part in head.split('|') {
+                        let p = part.trim();
+                        if let Some(name) = p.strip_prefix('"').and_then(|p| p.split('"').next()) {
+                            out.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            depth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+            if arm_depth.is_some() && depth < arm_depth.unwrap_or(0) {
+                break;
+            }
+        }
+        out
+    }
+
+    fn dispatcher_ops() -> Vec<String> {
+        let mut ops = arms(include_str!("server.rs"), "\nfn handle(");
+        ops.sort();
+        ops.dedup();
+        ops
+    }
+
+    #[test]
+    fn every_daemon_op_has_an_entry_or_an_exclusion() {
+        let ops = dispatcher_ops();
+        assert!(
+            ops.len() >= 77,
+            "parsed {} ops from the dispatcher: {ops:?}",
+            ops.len()
+        );
+        for known in [
+            "hello",
+            "todo_status",
+            "meeting_do",
+            "ask_cancel",
+            "jira_move",
+        ] {
+            assert!(ops.iter().any(|o| o == known), "the parser missed {known}");
+        }
+        let missing: Vec<&String> = ops
+            .iter()
+            .filter(|op| !caps::is_decided(Target::Almanac, op, None))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "almanacd ops with neither a capability entry nor an EXCLUDED reason (docs/VOICE.md V2): {missing:?}"
+        );
+        let stale: Vec<String> = caps::CAPABILITIES
+            .iter()
+            .filter(|c| c.target == Target::Almanac && !ops.contains(&c.op.to_string()))
+            .map(|c| c.label())
+            .chain(
+                caps::EXCLUDED
+                    .iter()
+                    .filter(|e| e.target == Target::Almanac && !ops.contains(&e.op.to_string()))
+                    .map(|e| e.label()),
+            )
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "entries for ops the dispatcher doesn't have: {stale:?}"
+        );
+        let (ready, only, excluded) = caps::counts(Target::Almanac);
+        println!(
+            "almanacd: {} ops; registry: {ready} voice-ready, {only} op-only, {excluded} excluded (variants counted apart)",
+            ops.len()
+        );
+    }
+
+    #[test]
+    fn every_meeting_action_has_an_entry() {
+        let actions = arms(include_str!("ops.rs"), "pub fn meeting_do(");
+        assert!(actions.len() >= 11, "{actions:?}");
+        for a in &actions {
+            assert!(
+                caps::is_decided(Target::Almanac, "meeting_do", Some(a)),
+                "meeting_do {{action: {a:?}}} has no capability entry"
+            );
+        }
+        for c in caps::CAPABILITIES.iter().filter(|c| c.op == "meeting_do") {
+            assert!(
+                actions.iter().any(|a| Some(a.as_str()) == c.variant),
+                "{} is not an action of meeting_do",
+                c.label()
+            );
+        }
+    }
+
+    /// The registry agrees with the agent gate (`agent.rs`, D25): what an MCP tool calls is open to agents, and what
+    /// is excluded as the person's is refused to them.
+    #[test]
+    fn the_registry_agrees_with_the_agent_gate() {
+        for c in caps::CAPABILITIES
+            .iter()
+            .filter(|c| c.target == Target::Almanac)
+        {
+            if c.status() == Status::VoiceReady {
+                assert!(
+                    crate::agent::class_of(c.op).is_some(),
+                    "{} has an MCP tool but agents may not call it",
+                    c.label()
+                );
+            }
+        }
+        for e in caps::EXCLUDED
+            .iter()
+            .filter(|e| e.target == Target::Almanac && e.op != "hello")
+        {
+            assert!(
+                crate::agent::class_of(e.op).is_none(),
+                "{} is excluded but agents may call it",
+                e.label()
+            );
+        }
+    }
+}

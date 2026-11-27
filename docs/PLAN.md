@@ -2017,6 +2017,10 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
   the assistant's tool list, and `almanac tools` prints it.
 - **Coverage test:** every op in `almanacd`'s dispatcher and every request in `trowel_proto` is in the registry or in `EXCLUDED` with a
   reason (for example `config_set`: "settings are the person's own, D25"). A new op without that decision fails CI.
+  **As built (2026-11-27, first half):** Almanac doesn't depend on Trowel's crates, so the Trowel side checks a copy of
+  `trowel_proto::Op`'s names (`TROWEL_OPS`, Trowel `758d802`, 85 ops); a second test compares the copy with the Trowel checkout when
+  it is on the machine (not in CI). The dispatcher's ops and `meeting_do`'s actions are read from `almanacd`'s own source. Not built
+  yet: generating the MCP tool list and `almanac tools` from the registry (today a test checks that they agree), and `resolve`.
 
 | Class | Examples | What the assistant does |
 |---|---|---|
