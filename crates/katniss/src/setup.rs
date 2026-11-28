@@ -18,7 +18,7 @@ pub fn extension_file(paths: &Paths) -> PathBuf {
 /// The managed-extension file: Katniss runs `exec` itself and restarts it (1 s, 5 s, 30 s).
 pub fn extension_toml(exe: &std::path::Path) -> String {
     format!(
-        "# Written by `katniss setup katniss-panel`. Remove this file to take Katniss out of Katniss.\nexec = [\"{}\", \"panel-ext\"]\nautostart = true\n",
+        "# Written by `katniss setup panel`. Remove this file to take the work views out of the panel.\nexec = [\"{}\", \"panel-ext\"]\nautostart = true\n",
         exe.display()
     )
 }
@@ -57,8 +57,8 @@ pub fn panel(paths: &Paths, yes: bool) -> anyhow::Result<ExitCode> {
     std::fs::create_dir_all(file.parent().expect("has a parent"))?;
     std::fs::write(&file, want)?;
     println!(
-        "Written. Katniss starts Katniss as an extension the next time it starts \
-         (`systemctl --user restart paneld`), or from Settings → Extensions."
+        "Written. The panel starts the work views the next time it starts \
+         (`systemctl --user restart katniss-paneld`), or from Settings → Extensions."
     );
     Ok(ExitCode::SUCCESS)
 }

@@ -244,7 +244,7 @@ fn write_systemd(dirs: &SetupDirs) -> Result<(), String> {
     let worker = dirs.bin_dir.join("katniss-worker");
     let unit_dir = dirs.config_home.join("systemd/user");
     let service = format!(
-        "[Unit]\nDescription=Katniss search daemon\nAfter=paneld.socket\nRequires=paneld.socket\n\n\
+        "[Unit]\nDescription=Katniss search daemon\nAfter=katniss-paneld.socket\nRequires=katniss-paneld.socket\n\n\
 [Service]\nType=notify\nExecStart={}\nEnvironment=KATNISS_PANEL_WORKER={}\nRestart=on-failure\nRestartSec=2\n\
 MemoryHigh=400M\nWatchdogSec=30\nNotifyAccess=main\n\n[Install]\nWantedBy=default.target\n",
         paneld.display(),
@@ -252,7 +252,7 @@ MemoryHigh=400M\nWatchdogSec=30\nNotifyAccess=main\n\n[Install]\nWantedBy=defaul
     );
     let socket = "\
 [Unit]\nDescription=Katniss daemon socket\n\n\
-[Socket]\nListenStream=%t/panel/paneld.sock\nSocketMode=0600\nDirectoryMode=0700\n\n\
+[Socket]\nListenStream=%t/katniss-panel/katniss-paneld.sock\nSocketMode=0600\nDirectoryMode=0700\n\n\
 [Install]\nWantedBy=sockets.target\n";
     fs::write(unit_dir.join("katniss-paneld.service"), service).map_err(io_err)?;
     fs::write(unit_dir.join("katniss-paneld.socket"), socket).map_err(io_err)?;

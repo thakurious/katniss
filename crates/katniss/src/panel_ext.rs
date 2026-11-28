@@ -3671,7 +3671,9 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let vault = paths.expand(&config.vault.path).display().to_string();
     let path = katniss_panel_link::socket_path();
     let mut link = Link::connect(&path, Duration::from_secs(5)).map_err(|e| {
-        anyhow::anyhow!("{e}. Katniss starts this on its own once the extension is set up (`katniss setup katniss-panel`)")
+        anyhow::anyhow!(
+            "{e}. the panel starts this on its own once it is set up (`katniss setup panel`)"
+        )
     })?;
     // Protocol v5's views, pushes and stream parts only for a Katniss that says it draws them.
     let v5 = link.has_capability("ext-ui-3");

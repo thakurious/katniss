@@ -616,7 +616,7 @@ fn log_dropped(inner: &mut Inner, ext: &str, view: &str, keys: &[String]) {
             .insert((ext.to_string(), view.to_string(), k.clone()))
         {
             eprintln!(
-                "paneld: extension {ext}: view {view}: an action's key {k:?} is not one an action may claim; \
+                "katniss-paneld: extension {ext}: view {view}: an action's key {k:?} is not one an action may claim; \
                  the action stays without it"
             );
         }
