@@ -36,13 +36,14 @@ yet approved are marked P-D.
  omarchy-shell bar widget "Katniss" (QML plugin): record button + state, talks to katnissd socket
 ```
 
-Two repos, one direction of dependency:
+One project, two daemons (D47; before it, Almanac and Trowel were two repos):
 
-- **Katniss** (`~/Projects/katniss-panel`) stays standalone and AI-free. Its phases 11–13
-  (`PHASE11-PLAN.md`) add generic extension points, then a redesign. Katniss uses them.
-- **Katniss** (this repo) depends on Katniss only over Katniss's socket (protocol v4). If Katniss isn't
-  running, Katniss still works (CLI, vault, MCP); the Katniss views and the Island simply aren't there,
-  and search falls back to keyword-only.
+- **The panel** (`katniss-paneld` + QML, formerly Trowel) is the launcher, search, clipboard, timers and Island. Its
+  search works without the model (keyword fallback) and it runs without the memory daemon.
+- **The memory** (`katnissd`, formerly Almanac) reaches the panel over the panel's socket (protocol v4) and draws its work
+  views in it as the `Work` extension. If the panel isn't running, the memory still works (CLI, vault, MCP); the work views
+  and the Island simply aren't there, and search falls back to keyword-only.
+- **Katniss** is the assistant who speaks for both; to her, all of it is her own ability.
 
 ### 0.1 Build order (both repos)
 
@@ -100,7 +101,7 @@ Katniss phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is re
    what was in it").
 2. Meetings on any platform are recorded from a **bar button**, transcribed **locally** (model loaded
    only while transcribing, then unloaded), and turned into notes and action items by AI.
-3. Todos and memory search live in Katniss (as extension views; Katniss stays standalone).
+3. Todos and memory search live in the panel (as the work views).
 4. It's a **laptop**: nothing may depend on running at night. Work closes when the machine is open.
 5. **No work/personal split.** Projects are the only partition.
 6. Power-user grade: direct, fast, keyboard-first, no bloat, every edge case handled.

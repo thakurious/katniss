@@ -94,7 +94,13 @@ pub fn update(text: &str, keys: &[(String, Value)]) -> String {
     for (k, v) in keys {
         let new = line(k, v);
         let prefix = format!("{k}:");
-        match lines.iter().position(|l| l.starts_with(&prefix)) {
+        // A note written before D47 carries `almanac_id`: the new key takes its line.
+        let legacy = (k == "katniss_id").then_some(crate::LEGACY_ID);
+        match lines
+            .iter()
+            .position(|l| l.starts_with(&prefix))
+            .or_else(|| legacy.and_then(|old| lines.iter().position(|l| l.starts_with(old))))
+        {
             Some(i) => lines[i] = new,
             None => lines.push(new),
         }

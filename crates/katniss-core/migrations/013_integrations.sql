@@ -12,11 +12,11 @@ CREATE TABLE sync_marks(
   PRIMARY KEY(integration, ref));
 
 -- Every write to an outside service waits here, as exactly the text that will be sent, until the human presses ↵.
--- `created_by` is `katniss-panel`, `katniss` (a rule) or `agent:<name>` (through Katniss's MCP, later): an agent can only
+-- `created_by` is `trowel`, `almanac` (a rule) or `agent:<name>` (through Almanac's MCP, later): an agent can only
 -- ever create a pending action, never send one.
 CREATE TABLE pending_actions(
   id INTEGER PRIMARY KEY, integration TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, preview TEXT NOT NULL,
-  payload TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', error TEXT, created_by TEXT NOT NULL DEFAULT 'katniss-panel',
+  payload TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', error TEXT, created_by TEXT NOT NULL DEFAULT 'trowel',
   todo_id INTEGER, dedupe TEXT UNIQUE, created_at INTEGER NOT NULL, resolved_at INTEGER, result TEXT);
 CREATE INDEX pending_state ON pending_actions(state);
 

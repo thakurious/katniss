@@ -55,7 +55,7 @@ END;
 CREATE TABLE chunk_vecs(chunk_id INTEGER PRIMARY KEY REFERENCES chunks ON DELETE CASCADE, vec BLOB);
 CREATE TABLE days(day TEXT PRIMARY KEY, state TEXT, draft_at INTEGER, closed_at INTEGER, amended_at INTEGER,
   daybook_hash TEXT, standup TEXT);
--- §1.4. `lane` is llm|cpu|io; `needs` is {"network","ac_or_battery_pct","idle","katniss-panel"}.
+-- §1.4. `lane` is llm|cpu|io; `needs` is {"network","ac_or_battery_pct","idle","trowel"}.
 CREATE TABLE jobs(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL,
   lane TEXT NOT NULL, state TEXT NOT NULL /* queued|running|done|failed|dead|cancelled */,
   priority INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
@@ -68,5 +68,5 @@ CREATE TABLE inbox(id INTEGER PRIMARY KEY, kind TEXT, key TEXT UNIQUE, title TEX
 CREATE TABLE window_spans(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, app TEXT, project_id INTEGER,
   idle INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE glossary(term TEXT PRIMARY KEY, kind TEXT /* person|project|product|jargon */, aliases TEXT);
-CREATE TABLE vault_files(katniss_id TEXT PRIMARY KEY, path TEXT, region_hashes TEXT, written_at INTEGER);
+CREATE TABLE vault_files(almanac_id TEXT PRIMARY KEY, path TEXT, region_hashes TEXT, written_at INTEGER);
 CREATE TABLE canvas_layout(project_id INTEGER, node_id TEXT, x INTEGER, y INTEGER, PRIMARY KEY(project_id,node_id));

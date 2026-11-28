@@ -246,7 +246,8 @@ impl Resolver {
         conn: &Connection,
         repo: &project::Repo,
     ) -> rusqlite::Result<Resolution> {
-        let ignored = repo.root.join(".katnissignore").exists();
+        let ignored =
+            repo.root.join(".katnissignore").exists() || repo.root.join(".almanacignore").exists(); // the old name (D47)
         let r = self.upsert_project(conn, &repo.key, ignored)?;
         let id = match &r {
             Resolution::Project { id, .. } => Some(*id),

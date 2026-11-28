@@ -20,16 +20,26 @@ pub trait Secrets: Send + Sync {
 /// The keyring through `secret-tool` (libsecret).
 pub struct Keyring;
 
+fn lookup(service: &str, key: &str) -> Option<String> {
+    let o = Command::new("secret-tool")
+        .args(["lookup", "service", service, "key", key])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !t.is_empty()).then_some(t)
+}
+
 impl Secrets for Keyring {
     fn get(&self, key: &str) -> Option<String> {
-        let o = Command::new("secret-tool")
-            .args(["lookup", "service", "katniss", "key", key])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        (o.status.success() && !t.is_empty()).then_some(t)
+        if let Some(v) = lookup("katniss", key) {
+            return Some(v);
+        }
+        // Stored before D47 under Almanac's name: copied to the new name once, the old entry left as it is.
+        let v = lookup("almanac", key)?;
+        let _ = self.put(key, &format!("Katniss {key}"), &v);
+        Some(v)
     }
 
     fn put(&self, key: &str, label: &str, value: &str) -> Result<(), String> {

@@ -27,6 +27,11 @@ pub use frontmatter::Value;
 
 const BEGIN: &str = "<!-- katniss:begin ";
 const END: &str = "<!-- katniss:end ";
+/// Markers and the id key of notes written before D47 (Almanac): still read; a region is rewritten with the new markers
+/// when it next changes, and the id line when the note's frontmatter is next written.
+const LEGACY_BEGIN: &str = "<!-- almanac:begin ";
+const LEGACY_END: &str = "<!-- almanac:end ";
+pub(crate) const LEGACY_ID: &str = "almanac_id:";
 const CLOSE: &str = " -->";
 /// The region hash that means "the user keeps this region; stop managing it".
 const FROZEN: &str = "frozen";
@@ -255,6 +260,7 @@ impl Vault {
     pub fn find_by_id(&self, id: &str) -> Option<PathBuf> {
         // Ids like `session:claude:x` are quoted by the renderer: search for the line as written.
         let needle = frontmatter::line("katniss_id", &Value::Str(id.to_string()));
+        let legacy = frontmatter::line("almanac_id", &Value::Str(id.to_string()));
         let mut stack = vec![self.root.clone()];
         while let Some(dir) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -268,7 +274,11 @@ impl Vault {
                 }
                 if p.is_dir() {
                     stack.push(p);
-                } else if name.ends_with(".md") && head(&p).lines().any(|l| l.trim() == needle) {
+                } else if name.ends_with(".md")
+                    && head(&p)
+                        .lines()
+                        .any(|l| l.trim() == needle || l.trim() == legacy)
+                {
                     return Some(p);
                 }
             }
@@ -281,7 +291,10 @@ impl Vault {
 fn belongs_to_another(path: &Path, id: &str) -> bool {
     head(path)
         .lines()
-        .find_map(|l| l.strip_prefix("katniss_id:"))
+        .find_map(|l| {
+            l.strip_prefix("katniss_id:")
+                .or_else(|| l.strip_prefix(LEGACY_ID))
+        })
         .is_some_and(|v| v.trim().trim_matches('"') != id)
 }
 
@@ -360,9 +373,16 @@ struct Found {
 fn parse_regions(path: &Path, text: &str) -> Result<BTreeMap<String, Found>, Error> {
     let mut out = BTreeMap::new();
     let mut at = 0;
-    while let Some(b) = text[at..].find(BEGIN) {
+    loop {
+        // The next begin marker, new or legacy; its end marker is of the same kind.
+        let (b, begin, end_kind) = match (text[at..].find(BEGIN), text[at..].find(LEGACY_BEGIN)) {
+            (Some(n), Some(o)) if o < n => (o, LEGACY_BEGIN, LEGACY_END),
+            (Some(n), _) => (n, BEGIN, END),
+            (None, Some(o)) => (o, LEGACY_BEGIN, LEGACY_END),
+            (None, None) => break,
+        };
         let start = at + b;
-        let name_from = start + BEGIN.len();
+        let name_from = start + begin.len();
         let Some(close) = text[name_from..].find(CLOSE) else {
             return Err(Error::Markers(
                 path.to_path_buf(),
@@ -371,7 +391,7 @@ fn parse_regions(path: &Path, text: &str) -> Result<BTreeMap<String, Found>, Err
         };
         let name = text[name_from..name_from + close].to_string();
         let body_from = name_from + close + CLOSE.len();
-        let end_marker = marker(END, &name);
+        let end_marker = marker(end_kind, &name);
         let Some(e) = text[body_from..].find(&end_marker) else {
             return Err(Error::Markers(
                 path.to_path_buf(),
@@ -479,5 +499,16 @@ mod tests {
             "<!-- katniss:begin a -->\n<!-- katniss:end a -->\n<!-- katniss:begin a -->\n<!-- katniss:end a -->"
         )
         .is_err());
+    }
+
+    #[test]
+    fn notes_written_before_the_rename_are_still_ours() {
+        // D47: an Almanac note's regions and id are read; a changed region is written with the new markers.
+        let t = "---\nalmanac_id: s1\n---\n\n# T\n<!-- almanac:begin a -->\nold\n<!-- almanac:end a -->\ntail\n";
+        let r = parse_regions(Path::new("n.md"), t).unwrap();
+        assert_eq!(r["a"].body.trim(), "old");
+        let fm = frontmatter::update(t, &[("katniss_id".into(), Value::Str("s1".into()))]);
+        assert!(fm.starts_with("---\nkatniss_id: s1\n---\n"), "{fm}");
+        assert!(!fm.contains("almanac_id"));
     }
 }

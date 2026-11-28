@@ -425,3 +425,23 @@ reasonable and the dependency taken: predict-woo/qwen3-tts.cpp (MIT) at a pinned
 twenty voices are designed from descriptions in words with the 1.7B VoiceDesign model (offline, converted once with a
 PyTorch venv in the build cache) and never cloned from a real person; they join `assistant.voice` beside Supertonic and
 Pocket, which stay as the light, GPU-free choices. The default stays Supertonic (works without the GPU install).
+
+## D47. One project named Katniss: Almanac and Trowel join it (human, 2026-11-28)
+
+**Decision.** Almanac, Trowel and the voice assistant are one project and one repository, `katniss`, so every next step is
+built with the whole system in view. Katniss is the project's name and the assistant's. Almanac becomes Katniss's memory
+(`katnissd`, `katniss`, `katniss-*` crates, `~/.local/share/katniss`, `~/.config/katniss`); Trowel becomes Katniss's panel
+(`katniss-paneld`, `katniss-panel`, `katniss-worker`, `katniss-panel-*` crates, `~/.local/share/katniss-panel`, QML module
+`Katniss`, shell plugins `io.github.thakurious.katniss` and `katniss-bar`). Both histories are kept (Trowel joined by an
+unrelated-history merge after its top-level files moved to `docs/panel/`). The names Almanac and Trowel are retired
+everywhere except historic logs and real backup file names.
+
+**Why.** Three projects made the assistant speak of "Almanac" as a tool she used. She should think and speak as the system
+itself, with first-party access, and agents working on it need the full context in one place.
+
+**What changes.** The product rule "Trowel stays standalone and AI-free / Trowel free of Almanac-specific code" is
+retired; the module boundary stays (two daemons, the extension protocol between them), so the panel still runs without the
+memory and search without the model. What the model reads names no product (a test enforces it). Screens name things by
+what they are ("Work", "Agents and integrations", "Voice"). The vault's region markers become `katniss:`; the old
+`almanac:` markers are still read and are rewritten when a region is next written. Trowel's own decisions stay in
+`docs/panel/DECISIONS.md` as "panel D<n>". The two GitHub repos stay as they are (not archived) until the human says.

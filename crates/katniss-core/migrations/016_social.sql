@@ -3,7 +3,7 @@
 -- an interrupted upload or send resumes instead of repeating. The platform is a column everywhere, so X comes later as
 -- a new target, not a new table.
 
--- D27: posts made from Katniss's own data use only projects marked public (picked in the social onboarding).
+-- D27: posts made from Almanac's own data use only projects marked public (picked in the social onboarding).
 ALTER TABLE projects ADD COLUMN public INTEGER NOT NULL DEFAULT 0;
 
 -- Who each profile posts as (filled from the platform after sign-in; the tokens themselves live in the keyring).
