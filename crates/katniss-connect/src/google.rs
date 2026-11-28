@@ -152,16 +152,28 @@ pub trait Vault {
 /// The keyring through `secret-tool` (libsecret).
 pub struct Keyring;
 
+const LEGACY_KEYRING_SERVICE: &str = "almanac-google-gmail";
+
+fn lookup(service: &str) -> Option<String> {
+    let o = Command::new("secret-tool")
+        .args(["lookup", KEYRING_ATTR.0, service])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !t.is_empty()).then_some(t)
+}
+
 impl Vault for Keyring {
     fn load(&self) -> Option<String> {
-        let o = Command::new("secret-tool")
-            .args(["lookup", KEYRING_ATTR.0, KEYRING_ATTR.1])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        (o.status.success() && !t.is_empty()).then_some(t)
+        if let Some(t) = lookup(KEYRING_ATTR.1) {
+            return Some(t);
+        }
+        // Stored before D47 under Almanac's name: copied to the new name once, the old entry left as it is.
+        let t = lookup(LEGACY_KEYRING_SERVICE)?;
+        let _ = self.save(&t);
+        Some(t)
     }
 
     fn save(&self, token: &str) -> Result<(), String> {
