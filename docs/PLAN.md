@@ -2416,6 +2416,11 @@ asking, with a backup (CLAUDE.md).
 - **S1b, voice out: done** (A17.5's table). The human approved Piper with one English voice (D37).
 - **S2, brain: done** on Sonnet and Haiku (A17.3). Next measurement: the same turns on Sonnet with `resolve` and the up-front context,
   once A17.2 and A17.3 exist (target: ≤ 2 model requests and ≤ 3 s for each of the three turns).
+  **Measured 2026-11-28 (A17.3 installed, `katniss assistant --dry-run`, Sonnet on `personal-team-2`): not met.** 3 model
+  requests in every turn, 8.5 s / 8.6 s / 5.4 s per turn (model 6.2 / 6.5 / 5.4 s); behaviour right in all three (the
+  authentication question with the suggested todos as choices; today's draft Daybook used; Slack write-back off named).
+  `ask_person` and a refused tool each cost one more round trip; 124–166 k input tokens a turn (mostly cached). PROGRESS has
+  the table.
 
 ### A17.8 Order
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).
