@@ -321,6 +321,16 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
     }
 }
 
+/// The commitment when the places include a person or a key (nothing named, so it can be rendered ahead).
+const COMMIT_PLAIN: &[&str] = &[
+    "That's a few places to look. A few seconds.",
+    "A few things to check. Give me a moment.",
+    "Several places to look. One moment.",
+    "That takes a few searches. Back in a moment.",
+    "A couple of places to check. Bear with me.",
+    "Let me go through those. A few seconds.",
+];
+
 /// The commitment for several places: the places named, then a rough time.
 const COMMIT_TAIL: &[&str] = &[
     "A few seconds.",
@@ -460,6 +470,22 @@ pub fn variants(c: &Cell) -> Vec<String> {
                 })
                 .collect()
         }
+        Cell::Commitment(ts)
+            if ts.iter().any(|t| {
+                matches!(
+                    t,
+                    Thing::Messages(_)
+                        | Thing::MessageTo(_)
+                        | Thing::Jira(_)
+                        | Thing::Person(_)
+                        | Thing::Meetings(Some(_))
+                )
+            }) =>
+        {
+            // Names make too many combinations to render ahead: a commitment that names nobody, said at once; the
+            // host's lines name the work as it runs.
+            COMMIT_PLAIN.iter().map(|s| s.to_string()).collect()
+        }
         Cell::Commitment(ts) => {
             let names: Vec<String> = ts.iter().map(Thing::short).collect();
             let places = match names.len() {
@@ -482,7 +508,7 @@ pub fn variants(c: &Cell) -> Vec<String> {
 /// The lines that can be said without knowing the request: pre-rendered per voice so they start at once.
 pub fn fixed_lines() -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
-    for pool in [NEUTRAL, AFTER_NO, RETRY] {
+    for pool in [NEUTRAL, AFTER_NO, RETRY, COMMIT_PLAIN] {
         v.extend(pool.iter().map(|s| s.to_string()));
     }
     for t in [
@@ -733,13 +759,15 @@ mod tests {
             ),
             Cell::AfterNo
         );
-        let c = variants(&Cell::Commitment(vec![
+        let c = variants(&Cell::Commitment(vec![Thing::Mail, Thing::Sprint]));
+        assert!(c[0].starts_with("Your mail and your sprint."), "{c:?}");
+        let named = variants(&Cell::Commitment(vec![
             Thing::Messages("Robin".into()),
             Thing::Sprint,
         ]));
         assert!(
-            c[0].starts_with("Robin's messages and your sprint."),
-            "{c:?}"
+            named.iter().all(|l| !l.contains("Robin")),
+            "names aren't rendered ahead: {named:?}"
         );
     }
 

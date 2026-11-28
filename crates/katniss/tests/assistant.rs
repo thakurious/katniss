@@ -987,8 +987,17 @@ fn her_question_is_asked_at_once_and_a_quick_answer_waits_its_turn() {
     assert_ne!(r["error"]["code"], "busy", "{r}");
     assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
     let lines = lines_when_quiet(&mut p, conv);
-    let questions: Vec<&Value> = lines.iter().filter(|l| l["slot"] == "question").collect();
-    assert_eq!(questions.len(), 1, "asked once: {lines:?}");
+    // Said once, sentence by sentence (a long line is split so its first sentence starts sooner).
+    let questions: Vec<&str> = lines
+        .iter()
+        .filter(|l| l["slot"] == "question")
+        .map(|l| l["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        questions,
+        vec!["No open task about that.", "Did you mean a suggested one?"],
+        "asked once: {lines:?}"
+    );
     assert!(
         !lines.iter().any(|l| l["turn"] == 1 && l["slot"] == "reply"),
         "her closing words repeat the question: not said again: {lines:?}"

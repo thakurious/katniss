@@ -686,6 +686,18 @@ fn warm_clips(d: &Arc<Daemon>) {
             lines.extend(ack::person_lines(&f));
         }
     }
+    // The Jira keys on her open todos: "Checking TD-74." is then ready too.
+    let keys: Vec<String> = d
+        .db()
+        .prepare(
+            "SELECT DISTINCT jira FROM todos WHERE jira IS NOT NULL AND jira != ''
+             AND COALESCE(status,'open') IN ('open','waiting') LIMIT 12",
+        )
+        .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0))?.collect())
+        .unwrap_or_default();
+    for k in keys {
+        lines.extend(ack::variants(&ack::Cell::Topical(ack::Thing::Jira(k))));
+    }
     crate::clips::warm(d, lines);
 }
 
@@ -945,6 +957,32 @@ fn say_line(
     if text.is_empty() {
         return false;
     }
+    // A long line goes sentence by sentence: the first starts sooner (a voice that renders a line whole waits for
+    // all of it), and the next is rendered while the first plays.
+    if kind != Kind::Ack {
+        let mut sp = speech::Splitter::default();
+        let mut parts = sp.feed(&text);
+        parts.extend(sp.flush());
+        if parts.len() > 1 {
+            for p in parts.iter().skip(1) {
+                mouth(d).prepare(&p.text, mood);
+            }
+            let mut any = false;
+            for p in parts {
+                any |= say_line(
+                    d,
+                    conv,
+                    kind,
+                    slot_name,
+                    &p.text,
+                    mood,
+                    cell.clone(),
+                    situation.clone(),
+                );
+            }
+            return any;
+        }
+    }
     {
         let mut convs = lock(&ENGINE.convs);
         let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
@@ -1193,6 +1231,8 @@ struct Running {
     name: String,
     work: narrate::Work,
     at: Instant,
+    /// Its doing line, chosen (and rendered ahead) when it started.
+    doing: Option<String>,
     /// Its doing line and its slow line were used; it has answered.
     told: bool,
     slow_told: bool,
@@ -1233,8 +1273,10 @@ impl Narrator {
     /// A tool call started: its line is rendered ahead, so it can start at once.
     fn started(&mut self, d: &Arc<Daemon>, speak: bool, id: &str, name: &str, args: &Value) {
         let wk = narrate::work(name, args, &self.people);
+        // One line, chosen now and rendered ahead: rendering every variant clogged the voice for the lines that count.
+        let doing = Self::pick("doing", &narrate::doing(&wk));
         if speak {
-            for l in narrate::doing(&wk).iter().chain(narrate::slow(&wk).iter()) {
+            if let Some(l) = &doing {
                 mouth(d).prepare(l, None);
             }
         }
@@ -1242,6 +1284,7 @@ impl Narrator {
         self.tools.push(Running {
             id: id.to_string(),
             name: name.to_string(),
+            doing,
             work: wk,
             at: Instant::now(),
             told: false,
@@ -1289,8 +1332,7 @@ impl Narrator {
             .find(|t| !t.told && (!t.answered || now.duration_since(t.at) < Duration::from_secs(4)))
         {
             t.told = true;
-            let pool = narrate::doing(&t.work);
-            if let Some(l) = Self::pick("doing", &pool) {
+            if let Some(l) = t.doing.clone() {
                 return Some((slot::HOST, l));
             }
         }
@@ -1362,13 +1404,18 @@ fn refusal(text: &str) -> Option<String> {
         .trim_start_matches("Error:")
         .trim_start_matches("error:")
         .trim();
+    // Only the first clause: the rest of a tool's error is written to her ("the person can switch on…"), not to be
+    // read out.
     let first: String = msg
-        .split_inclusive(['.', '!', '?'])
+        .split([':', ';', '.', '!', '?', '('])
         .next()
         .unwrap_or(msg)
         .chars()
-        .take(160)
+        .take(90)
         .collect();
+    if first.to_lowercase().contains("the person") || first.split_whitespace().count() < 2 {
+        return None;
+    }
     let first = first.trim().trim_end_matches(['.', ':', ';']).to_string();
     if first.is_empty() {
         return None;
@@ -1412,6 +1459,24 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
         let (cell, line) = {
             let mut h = lock(&ack::HISTORY);
             ack::choose(&understood, &people, &sit.ack, &mut h, ack::roll())
+        };
+        // Her first word must come at once: a line not rendered ahead (a Jira key, a name she rarely hears) gives way
+        // to one that is, of the same cell if any, else a neutral one; the named line is rendered for next time.
+        let line = match line {
+            Some(l)
+                if mouth::Paced::from_env().is_none()
+                    && crate::clips::ready_or_wait(d, &l, None, Duration::ZERO).is_none() =>
+            {
+                mouth(d).prepare(&l, None);
+                let ready: Vec<String> = ack::variants(&cell)
+                    .into_iter()
+                    .chain(ack::variants(&ack::Cell::Neutral))
+                    .filter(|v| crate::clips::ready_or_wait(d, v, None, Duration::ZERO).is_some())
+                    .collect();
+                let picked = lock(&ack::HISTORY).pick("neutral", &ready, ack::roll());
+                picked.or(Some(l))
+            }
+            other => other,
         };
         if let Some(l) = line {
             let s = json!({"cell": cell.name(), "follow_up": sit.ack.follow_up, "answer": sit.ack.answer,

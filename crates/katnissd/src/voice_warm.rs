@@ -180,9 +180,17 @@ fn reaper() {
     REAPER.call_once(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(30));
+            // Either helper in use keeps both: she is in a conversation.
+            let busy_render = lock(&RENDERER)
+                .as_ref()
+                .is_some_and(|x| x.last.elapsed() < IDLE);
+            let busy_live = lock(&HELPER)
+                .as_ref()
+                .is_some_and(|x| x.last.elapsed() < IDLE);
             for slot in [&HELPER, &RENDERER] {
                 let mut h = lock(slot);
-                if h.as_ref().is_some_and(|x| x.last.elapsed() > IDLE) {
+                if !busy_render && !busy_live && h.as_ref().is_some_and(|x| x.last.elapsed() > IDLE)
+                {
                     if let Some(mut x) = h.take() {
                         let _ = x.child.kill();
                         let _ = x.child.wait();
