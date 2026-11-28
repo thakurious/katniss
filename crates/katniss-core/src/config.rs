@@ -197,6 +197,8 @@ pub struct Models {
     pub synth: String,
     /// Change with AI (proposing changes to a todo and, later, other items from a request in words).
     pub act: String,
+    /// The voice assistant's conversations (A17.3): Sonnet, made fast by fewer round trips, not a smaller model.
+    pub assistant: String,
 }
 
 impl Default for Models {
@@ -205,6 +207,7 @@ impl Default for Models {
             bulk: "haiku".into(),
             synth: "sonnet".into(),
             act: "sonnet".into(),
+            assistant: "sonnet".into(),
         }
     }
 }
@@ -450,12 +453,28 @@ impl Default for Mcp {
 pub struct Assistant {
     /// Her voice: one of `voices::IDS`.
     pub voice: String,
+    /// The Claude Code config directory her conversations run on (the human chose `personal-team-2`, 2026-11-28);
+    /// empty: `llm.claude_config_dir`.
+    pub claude_config_dir: String,
+    /// `low`, `medium` or `high` (A17.3: low).
+    pub effort: String,
+    /// Conversations are kept this many days, redacted, then deleted (D36); never in the vault or the index.
+    pub keep_days: u32,
+    /// Her model process exits after this long without a turn (A17.3: 3 minutes).
+    pub idle_secs: u64,
+    /// She speaks her replies (voice and the panel); the CLI asks for it with `--speak`. Off: text only.
+    pub speak: bool,
 }
 
 impl Default for Assistant {
     fn default() -> Self {
         Self {
             voice: crate::voices::DEFAULT.into(),
+            claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal-team-2".into(),
+            effort: "low".into(),
+            keep_days: 7,
+            idle_secs: 180,
+            speak: true,
         }
     }
 }
@@ -552,6 +571,24 @@ impl Config {
             crate::voices::IDS,
             origin,
         )?;
+        one_of(
+            "assistant.effort",
+            &self.assistant.effort,
+            &["low", "medium", "high"],
+            origin,
+        )?;
+        if !(1..=90).contains(&self.assistant.keep_days) {
+            return Err(bad("assistant.keep_days", "expected 1 to 90 days".into()));
+        }
+        if !(30..=3600).contains(&self.assistant.idle_secs) {
+            return Err(bad(
+                "assistant.idle_secs",
+                "expected 30 to 3600 seconds".into(),
+            ));
+        }
+        if self.llm.models.assistant.trim().is_empty() {
+            return Err(bad("llm.models.assistant", "is empty".into()));
+        }
         parse_hhmm(&self.general.day_starts_at).ok_or_else(|| {
             bad(
                 "general.day_starts_at",

@@ -132,6 +132,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "llm.models.assistant",
+        "agents",
+        "Model for Katniss's conversations",
+        "What answers when you talk to Katniss (a Claude Code alias or id; sonnet is Sonnet 5.5).",
+        Ty::Text,
+        Applies::Live,
+    ),
+    key(
         "llm.claude_config_dir",
         "agents",
         "Claude account directory",
@@ -327,6 +335,30 @@ pub const KEYS: &[Key] = &[
             Applies::Live,
         )
     },
+    key(
+        "assistant.speak",
+        "agents",
+        "Katniss speaks her replies",
+        "Off: she answers on screen only. She never speaks during a recorded call.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
+        "assistant.keep_days",
+        "agents",
+        "Keep conversations with Katniss for",
+        "Days. Kept redacted on this laptop so you can see what you asked; never in the vault or the search index.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
+        "assistant.claude_config_dir",
+        "agents",
+        "Claude account for Katniss",
+        "The Claude Code config directory her conversations use. Empty: the one above.",
+        Ty::Text,
+        Applies::Live,
+    ),
     Key {
         choices: &["ask", "auto", "off"],
         ..key(
