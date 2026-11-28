@@ -1,6 +1,6 @@
 //! `katniss setup panel` (PLAN A5): registers Katniss as a managed Katniss extension by writing
 //! `~/.config/panel/extensions/katniss.toml`. That is another program's config directory, so the command
-//! says what it will write, asks, and keeps a `.bak.almanac-<timestamp>` of any file it replaces.
+//! says what it will write, asks, and keeps a `.bak.katniss-<timestamp>` of any file it replaces.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -50,7 +50,7 @@ pub fn panel(paths: &Paths, yes: bool) -> anyhow::Result<ExitCode> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let bak = file.with_extension(format!("toml.bak.almanac-{ts}"));
+        let bak = file.with_extension(format!("toml.bak.katniss-{ts}"));
         std::fs::copy(&file, &bak)?;
         println!("Backup: {}", bak.display());
     }
@@ -122,7 +122,7 @@ pub fn keys(paths: &Paths, yes: bool) -> anyhow::Result<ExitCode> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if let Some(new) = patched {
-        let bak = dir.join(format!("bindings.lua.bak.almanac-{ts}"));
+        let bak = dir.join(format!("bindings.lua.bak.katniss-{ts}"));
         std::fs::copy(&bindings, &bak)?;
         println!("Backup: {}", bak.display());
         std::fs::write(&bindings, new)?;

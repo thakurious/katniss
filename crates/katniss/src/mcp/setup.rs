@@ -1,5 +1,5 @@
 //! `katniss setup mcp` (A8.2): shows what registering Katniss's MCP server in each agent would change and, only with
-//! `--apply --agent <name>`, does it after asking, with a `.bak.almanac-<timestamp>` of the file first. These are
+//! `--apply --agent <name>`, does it after asking, with a `.bak.katniss-<timestamp>` of the file first. These are
 //! other programs' configs: nothing is touched unless you name the agent.
 
 use std::io::Write;
@@ -101,7 +101,7 @@ fn backup(file: &Path) -> anyhow::Result<Option<PathBuf>> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let bak = PathBuf::from(format!("{}.bak.almanac-{ts}", file.display()));
+    let bak = PathBuf::from(format!("{}.bak.katniss-{ts}", file.display()));
     std::fs::copy(file, &bak)?;
     Ok(Some(bak))
 }

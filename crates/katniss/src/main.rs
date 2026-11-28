@@ -49,8 +49,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum SetupCmd {
-    /// Make Katniss a Katniss extension (writes ~/.config/panel/extensions/katniss.toml after asking).
-    Katniss {
+    /// Show the work views in the panel (writes ~/.config/katniss-panel/extensions/katniss.toml after asking).
+    Panel {
         /// Don't ask.
         #[arg(long)]
         yes: bool,
@@ -438,7 +438,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Time { cmd } => return time::run(cli, paths, cmd),
         Cmd::Meeting { cmd } => return meeting::run(cli, paths, cmd),
         Cmd::Setup {
-            cmd: SetupCmd::Katniss { yes },
+            cmd: SetupCmd::Panel { yes },
         } => return setup::panel(paths, *yes),
         Cmd::Setup {
             cmd: SetupCmd::Keys { yes },

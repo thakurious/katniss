@@ -386,7 +386,7 @@ fn backup(path: &Path) -> Result<(), String> {
         .unwrap()
         .as_secs();
     let bak = path.parent().unwrap().join(format!(
-        "{}.bak.trowel-{ts}",
+        "{}.bak.katniss-{ts}",
         path.file_name().unwrap().to_string_lossy()
     ));
     fs::copy(path, bak).map_err(io_err)?;
