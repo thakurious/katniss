@@ -2,7 +2,7 @@
 // 134251f) with native/qwen3-tts.patch applied (synthesize_with_embedding gains a streaming callback; this target is
 // added to its CMakeLists): cmake -S ggml -B ggml/build -DGGML_VULKAN=ON && cmake --build ggml/build -j8 &&
 // cmake -S . -B build && cmake --build build -j8 --target katniss-tts. Models: TeALO/qwen3-tts-gguf (Apache-2.0)
-// qwen3-tts-0.6b-q8_0.gguf (rename to qwen3-tts-0.6b-f16.gguf, the name the loader opens) + qwen3-tts-tokenizer-f16.gguf.
+// qwen3-tts-0.6b-q8_0.gguf + qwen3-tts-tokenizer-f16.gguf in one folder (the loader finds the model by its prefix).
 // Set QWEN3_TTS_STREAM_CHUNK_FRAMES=12 (1 s first chunk at 12 Hz). Loads the models once, makes the speaker
 // embedding from one reference clip once, then for each stdin line streams speech and reports timing on stderr:
 //   READY <ms>            after loading
