@@ -17,6 +17,13 @@
   Wire shapes: `EXTENSIONS.md` §Protocol v5 and `PROTOCOL.md`.
 - **Key map**: every global key lives in `ui/qml/Trowel/KeyRouter.qml` and follows `system/02-keyboard.md`; the
   differences fixed in Phase 17.Q are listed in `UI-DESIGN.md` §3.4. Gate: `ui/harness/keymap/check.py`.
+- **Change with AI** (2026-11-26, Almanac asked for it): a pattern any Almanac view can offer (`Shift ↵` on the row, a
+  pushed `detail` view whose search bar is the request box, the proposal as a `diff` block, ↵ makes it). Built from
+  existing components and protocol shapes only; spec in `system/06-views-almanac.md` §Change with AI.
+- **Posts** (2026-11-27, Almanac asked for it, LinkedIn first): a composer (`form`), the post's preview as blocks
+  (text as literal paragraphs, `image` blocks, check callouts), scopes Write · Waiting · Sent · Problems, a pushed
+  `grid` of recent media, the LinkedIn card and public projects in Settings, three Island activities. Existing
+  components and protocol shapes only; spec in `system/06-views-almanac.md` §Posts.
 - **Batched Prose**: a long note draws its first 24 blocks at once and the rest in batches (`BENCHMARKS.md`, detail swap).
 
 ## Spec → code
