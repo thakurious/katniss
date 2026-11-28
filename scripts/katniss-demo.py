@@ -15,6 +15,7 @@ Usage: scripts/katniss-demo.py [--voice stoic] [--type] [--real] [--account pers
 Ctrl+C or "quit" ends it. Nothing here is Almanac's real assistant; it is a way to feel A17.11 before building it.
 """
 import argparse
+import importlib.util
 import json
 import os
 import queue
@@ -69,13 +70,23 @@ def ack_for(text):
 
 
 class Voice:
-    """The warm persona: katniss-tts reading lines on stdin, its audio into one long-running pw-play."""
+    """The warm persona: katniss-tts reading lines on stdin, its audio into one long-running pw-play.
+
+    Qwen on this laptop makes speech at about 1.0-1.2 x real time, so streaming it straight out starves the player at
+    every chunk (the cuts the human heard). A reply's total shortfall is (rate - 1) x its length; it is paid once,
+    before the reply starts (mostly while she is already working), never in the middle: the reply's audio is held
+    until what is queued plus held covers the shortfall still to come plus a margin, then it plays without a break.
+    A reply is one line (every line costs ~1 s before its first audio, so sentence by sentence was slower). The rate
+    and her speaking speed are measured from her own output and kept as running estimates."""
+
+    MARGIN = 0.6  # seconds of extra cushion
 
     def __init__(self, persona):
         ref = f"{TTS}/voices/{persona}.wav"
         if not os.path.exists(ref):
             sys.exit(f"no voice {persona!r}; voices: {', '.join(sorted(f[:-4] for f in os.listdir(TTS + '/voices')))}")
-        env = dict(os.environ, LD_LIBRARY_PATH=f"{TTS}/lib", QWEN3_TTS_STREAM_CHUNK_FRAMES="12")
+        env = dict(os.environ, LD_LIBRARY_PATH=f"{TTS}/lib", QWEN3_TTS_STREAM_CHUNK_FRAMES="12",
+                   QWEN3_TTS_STREAM_CONTEXT_FRAMES="12")
         self.p = subprocess.Popen([f"{TTS}/bin/katniss-tts", f"{TTS}/models", ref, "-", "8", "0.6"], env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         while True:
@@ -87,47 +98,100 @@ class Voice:
         threading.Thread(target=lambda: [None for _ in iter(self.p.stderr.readline, b"")], daemon=True).start()
         self.player = subprocess.Popen(["pw-play", "--raw", "--format", "f32", "--rate", "24000", "--channels", "1",
                                         "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.play_end = 0.0  # when what was handed to the player finishes playing (monotonic seconds)
         self.q = queue.Queue()
-        self.idle = threading.Event()
-        self.idle.set()
+        self.busy = 0
+        self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
 
     def say(self, text):
         text = re.sub(r"[*_`#>|]", "", text).strip()
-        if text:
-            self.idle.clear()
-            self.q.put(text)
+        # One line per reply: each line costs ~1 s before its first audio, so splitting into sentences is slower here.
+        sentences = [text] if text else []
+        if sentences:
+            with self.lock:
+                self.busy += 1
+            self.q.put(sentences)
 
-    def wait(self, limit=60):
+    def wait(self, limit=90):
         end = time.monotonic() + limit
-        while not self.q.empty() and time.monotonic() < end:
+        while time.monotonic() < end:
+            with self.lock:
+                if self.busy == 0:
+                    break
             time.sleep(0.05)
-        self.idle.wait(max(0.1, end - time.monotonic()))
+        # and until the player has played it
+        time.sleep(max(0.0, min(self.play_end - time.monotonic(), end - time.monotonic())))
+
+    def _read(self, n):
+        buf = b""
+        while len(buf) < n:  # an unbuffered pipe returns short reads; frames must stay aligned
+            chunk = self.p.stdout.read(n - len(buf))
+            if not chunk:
+                raise EOFError
+            buf += chunk
+        return buf
+
+    def _play(self, data):
+        now = time.monotonic()
+        self.play_end = max(self.play_end, now) + len(data) / 4 / 24000
+        try:
+            self.player.stdin.write(data)
+            self.player.stdin.flush()
+        except BrokenPipeError:
+            pass
 
     def _run(self):
-        out = self.p.stdout
+        rate, cps = 1.1, 12.0  # running estimates: generation time per audio second; characters per audio second
+        breath = bytes(4 * int(24000 * 0.12))
         while True:
-            text = self.q.get()
-            self.idle.clear()
-            self.p.stdin.write((text.replace("\n", " ") + "\n").encode())
-            self.p.stdin.flush()
-            while True:
-                head = out.read(4)
-                if len(head) < 4:
-                    return
-                (n,) = struct.unpack("<I", head)
-                if n == 0:
-                    break
-                data = out.read(n)
-                try:
-                    self.player.stdin.write(data)
-                    self.player.stdin.flush()
-                except BrokenPipeError:
-                    pass
-            # let the player drain this line before saying it's idle (rough: the line's length)
-            if self.q.empty():
-                time.sleep(0.3)
-                self.idle.set()
+            sentences = self.q.get()
+            try:
+                total_est = sum(len(x) for x in sentences) / cps
+                made, gen_start = 0.0, time.monotonic()
+                held, held_s, streaming = [], 0.0, False
+                for k, text in enumerate(sentences):
+                    self.p.stdin.write((text.replace("\n", " ") + "\n").encode())
+                    self.p.stdin.flush()
+                    line_audio = 0.0
+                    while True:
+                        (n,) = struct.unpack("<I", self._read(4))
+                        if n == 0:
+                            break
+                        data = self._read(n)
+                        secs = n / 4 / 24000
+                        made += secs
+                        line_audio += secs
+                        if streaming:
+                            self._play(data)
+                            continue
+                        held.append(data)
+                        held_s += secs
+                        r = max(rate, (time.monotonic() - gen_start) / made)
+                        shortfall = max(0.0, r - 1.0) * max(0.0, total_est - made) + self.MARGIN
+                        if max(0.0, self.play_end - time.monotonic()) + held_s >= shortfall:
+                            for d in held:
+                                self._play(d)
+                            held, streaming = [], True
+                    cps = 0.7 * cps + 0.3 * (len(text) / max(line_audio, 0.3))
+                    pause = breath if k < len(sentences) - 1 else b""
+                    if streaming:
+                        if pause:
+                            self._play(pause)
+                    else:
+                        held.append(pause)
+                        held_s += len(pause) / 4 / 24000
+                for d in held:  # the whole reply was made before the cushion was reached
+                    self._play(d)
+                if made > 0:
+                    rate = 0.6 * rate + 0.4 * ((time.monotonic() - gen_start) / made)
+                if os.environ.get("KATNISS_DEBUG"):
+                    print(f"      (spoke {made:.1f}s: {' '.join(sentences)[:60]}…)", flush=True)
+            except (EOFError, OSError):
+                return
+            finally:
+                with self.lock:
+                    self.busy -= 1
 
     def close(self):
         try:
@@ -164,6 +228,18 @@ def main():
     ap.add_argument("--model", default="sonnet")
     a = ap.parse_args()
 
+    # Who and what the person talks about, from the running almanacd (read-only agent connection): the names fix
+    # what whisper mishears before the model reads it (A17.4's cleanup), and the model gets them up front (A17.3).
+    spec = importlib.util.spec_from_file_location("vr", os.path.join(REPO, "scripts/a17-voice-requests.py"))
+    vr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vr)
+    try:
+        known = vr.daemon_data()
+    except OSError:
+        known = {"people": [], "projects": [], "jira": []}
+    people = [p.title() for p in known["people"]]
+    firsts = sorted({p.split()[0] for p in people})
+    vocab = firsts + people + known["projects"][:15] + known["jira"][:15] + vr.COMMAND_WORDS
     print("Loading her voice…", flush=True)
     voice = Voice(a.voice)
     almanac = f"{REPO}/target/debug/almanac"
@@ -179,7 +255,9 @@ def main():
     cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--model", a.model, "--effort", "low", "--no-session-persistence", "--setting-sources", "", "--tools", "",
            "--strict-mcp-config", "--mcp-config", cfg.name, "--allowedTools", "mcp__almanac",
-           "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"), mode=mode)]
+           "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"), mode=mode)
+           + (f"\nPeople the person talks to on Slack (speech-to-text may misspell them; map a near miss to one of "
+              f"these): {', '.join(people)}. Their projects: {', '.join(known['projects'][:15])}." if people else "")]
     env = dict(os.environ, CLAUDE_CONFIG_DIR=f"{ACCOUNTS}/{a.account}")
     brain = subprocess.Popen(cmd, cwd=RUNS, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, bufsize=1)
@@ -193,10 +271,15 @@ def main():
             voice.wait()
             if a.type:
                 heard = input("\nYou: ").strip()
-                took = 0.0
+                fixed = vr.cleanup(heard, vocab) if heard else heard
+                if fixed != heard:
+                    print(f"  understood: {fixed}")
+                heard = fixed
             else:
                 heard, took = record()
-                print(f"  heard ({took:.1f}s): {heard}")
+                fixed = vr.cleanup(heard, vocab) if heard else heard
+                print(f"  heard ({took:.1f}s): {heard}" + (f"\n  understood: {fixed}" if fixed != heard else ""))
+                heard = fixed
             if not heard:
                 continue
             if heard.lower().strip(" .!") in ("quit", "exit", "bye", "goodbye"):

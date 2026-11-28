@@ -3,7 +3,8 @@
 // added to its CMakeLists): cmake -S ggml -B ggml/build -DGGML_VULKAN=ON && cmake --build ggml/build -j8 &&
 // cmake -S . -B build && cmake --build build -j8 --target katniss-tts. Models: TeALO/qwen3-tts-gguf (Apache-2.0)
 // qwen3-tts-0.6b-q8_0.gguf + qwen3-tts-tokenizer-f16.gguf in one folder (the loader finds the model by its prefix).
-// Set QWEN3_TTS_STREAM_CHUNK_FRAMES=12 (1 s first chunk at 12 Hz). Loads the models once, makes the speaker
+// Set QWEN3_TTS_STREAM_CHUNK_FRAMES=12 (1 s first chunk at 12 Hz) and QWEN3_TTS_STREAM_CONTEXT_FRAMES=12 (the
+// library's floor; the default 48 re-decodes 5 x the audio and makes streaming slower than real time here). Loads the models once, makes the speaker
 // embedding from one reference clip once, then for each stdin line streams speech and reports timing on stderr:
 //   READY <ms>            after loading
 //   FIRST <ms>            when the first audio chunk of a line is ready (from reading the line)
@@ -13,6 +14,7 @@
 // the line being spoken (the next chunk is its last), so "stop" doesn't wait for the whole line to be generated.
 // Usage: katniss-tts <model_dir> <reference.wav> <out_prefix|-> [threads] [temperature]
 #include "qwen3_tts.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -73,6 +75,9 @@ int main(int argc, char ** argv) {
             }
             return !g_stop.load();
         };
+        // Streaming has no babble guard: a short line can run on for seconds. Cap the audio by the text
+        // (12 frames a second; she speaks ~12-15 characters a second), with room for a slow persona.
+        params.max_audio_tokens = std::min<int32_t>(4096, (int32_t)(line.size() * 1.8) + 24);
         auto r = tts.synthesize_with_embedding(line, emb.data(), (int32_t)emb.size(), params, cb);
         if (pcm) { put_u32(0); fflush(stdout); }
         if (!r.success && !g_stop) { fprintf(stderr, "ERROR %s\n", r.error_msg.c_str()); continue; }

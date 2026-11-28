@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 
 use almanac_core::voices::{self, Voice};
 
+/// Generation time per second of speech (S7: ≈ 1.0-1.1 on the Arc GPU), her speaking rate, and the cushion.
+const RATE: f64 = 1.1;
+const CHARS_PER_SEC: f64 = 12.0;
+const MARGIN_SECS: f64 = 0.6;
+
 /// How long the helper stays loaded without a line.
 pub const IDLE: Duration = Duration::from_secs(300);
 
@@ -178,10 +183,16 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
     *lock(&PLAYER) = Some(player);
     *lock(&BUSY) = Some(helper.child.id());
     let (first_tx, first_rx) = mpsc::channel();
+    // Qwen makes speech at ~1.0-1.1 x real time here, so streaming straight out would starve the player between
+    // chunks (cuts every second). The shortfall is paid once, before the line plays: hold its audio until what is held
+    // covers (rate - 1) x the rest of the line plus a margin (S7, the demo's finding).
+    let est_secs = line.chars().count() as f64 / CHARS_PER_SEC;
     std::thread::spawn(move || {
         let mut len = [0u8; 4];
         let mut first = true;
         let mut buf = Vec::new();
+        let mut held: Vec<u8> = Vec::new();
+        let (mut made, mut streaming) = (0.0f64, false);
         loop {
             if helper.stdout.read_exact(&mut len).is_err() {
                 break;
@@ -194,6 +205,17 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
             if helper.stdout.read_exact(&mut buf).is_err() {
                 break;
             }
+            made += n as f64 / 4.0 / 24_000.0;
+            if !streaming {
+                held.extend_from_slice(&buf);
+                let rate = RATE.max(started.elapsed().as_secs_f64() / made);
+                let shortfall = (rate - 1.0).max(0.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
+                if (held.len() as f64 / 4.0 / 24_000.0) < shortfall {
+                    continue;
+                }
+                streaming = true;
+                buf = std::mem::take(&mut held);
+            }
             if first {
                 let _ = first_tx.send(started.elapsed().as_millis() as u64);
                 first = false;
@@ -202,6 +224,15 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
                 if s.write_all(&buf).is_err() {
                     sink = None; // stopped: keep reading to the end of the line
                 }
+            }
+        }
+        if !held.is_empty() {
+            // a short line that ended before the cushion was reached
+            if first {
+                let _ = first_tx.send(started.elapsed().as_millis() as u64);
+            }
+            if let Some(s) = sink.as_mut() {
+                let _ = s.write_all(&held);
             }
         }
         drop(sink);

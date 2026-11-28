@@ -24,7 +24,7 @@ cp -u "$HERE/katniss-tts.cpp" src/katniss_tts.cpp
   cmake --build ggml/build -j"$(nproc)" >/dev/null; }
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build -j"$(nproc)" --target katniss-tts >/dev/null
-cp -u build/katniss-tts "$DEST/bin/"
+install -m 755 build/katniss-tts "$DEST/bin/katniss-tts"  # replaces a running copy safely
 cp -au ggml/build/src/libggml*.so* ggml/build/src/ggml-vulkan/libggml-vulkan.so* "$DEST/lib/" 2>/dev/null || true
 cp -au ggml/build/src/ggml-cpu/libggml-cpu.so* "$DEST/lib/" 2>/dev/null || true
 for f in qwen3-tts-0.6b-q8_0.gguf qwen3-tts-tokenizer-f16.gguf; do

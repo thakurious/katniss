@@ -437,6 +437,8 @@ pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
                 ),
                 // A 1 s first chunk: first audio ≈ 0.75 s warm and never behind real time (S6).
                 ("QWEN3_TTS_STREAM_CHUNK_FRAMES".into(), "12".into()),
+                // The library's floor (default 48): streaming at ≈ 1.0 x real time instead of ≈ 1.15 x (S7).
+                ("QWEN3_TTS_STREAM_CONTEXT_FRAMES".into(), "12".into()),
             ],
             stdin: Some(format!("{line}\nexit\n")),
             out: dir.join("preview-0.wav"),

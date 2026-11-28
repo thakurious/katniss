@@ -2517,6 +2517,18 @@ helper in almanacd (`voice_warm.rs`): one `katniss-tts` for the chosen persona, 
 mid-line by SIGUSR1, exiting after five idle minutes. A preview through the daemon: 6.2 s the first time in a session
 (load + speaker), 1.3 s after.
 
+**Live use of the Qwen voice (2026-11-28, the human's demo with `scripts/katniss-demo.py`).** Heard: short cuts every
+second or so. Measured: the chunk joins are clean; the cause is speed. Streaming at the library's default context (48
+frames re-decoded per 12-frame chunk) makes speech at ≈ 1.15–1.25 × real time on a long line, so the player runs dry at
+every chunk (lateness grew to 2.5 s over a 12 s line). Fixes, each measured: `QWEN3_TTS_STREAM_CONTEXT_FRAMES=12` (the
+library's floor; same boundary smoothness) brings it to ≈ 1.0–1.06 ×; each line costs ≈ 1 s before its first audio, so
+a reply is spoken as ONE line, not sentence by sentence (sentence by sentence was slower and gapped); and the reply's
+shortfall is paid once, before it plays: its audio is held until it covers (rate − 1) × the rest + 0.6 s. Result on 190-
+character replies: no gaps, first sound 2.9–4.5 s (short lines ≈ 1 s). Also: streaming has no babble guard, so a very
+short line ran on for 11.5 s; `katniss-tts` now caps each line's audio by its text. A17.5 uses the same rules
+(`voice_warm.rs`). Names: the demo now applies A17.4's cleanup with the person's followed people ("Sawyer" → Sasha) and
+gives the model the people up front (A17.3); the old live almanacd has no `resolve`, so `find_by_name` failed there.
+
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
   (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
