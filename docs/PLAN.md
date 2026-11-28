@@ -2378,8 +2378,8 @@ Nothing here is built; each part has a spike on the person's own data first.
   you" and nothing runs. The threshold comes from S3.
 - **Same check for:** a spoken "yes" to a preview, and the wake word (A17.9), so someone else's "yes" or "hey Katniss" does nothing.
   A voice match is not a password (a recording would pass), so `outside` and `system` actions keep their previews (D31).
-- **Overlapping speech** (someone talking over the person) makes the embedding unreliable. If S3 shows that, the answer is first a
-  headset or earbuds mic (open: which mic the person uses in a crowd), and only then a target-speaker extraction model, which is a new
+- **Overlapping speech** (someone talking over the person) makes the embedding unreliable (S3: 40 % pass at equal loudness). The
+  answer is the headphone mic the person almost always uses (2026-11-28), and only if that falls short a target-speaker extraction model, which is a new
   dependency and a new approval.
 - Nothing about other voices is kept: their stretches are dropped in memory, like the ring buffer of A17.9.
 
@@ -2406,6 +2406,28 @@ Nothing here is built; each part has a spike on the person's own data first.
 **4. Her voice (D45, replaces D37's voice choice once S6 picks).** Female, calm, low, steady. Chosen by the person's ear from stock
 voices; no voice cloned from a real person. First sound stays ≤ 1 s (A17 acceptance), which favours Piper; Kokoro only if S6 finds a
 voice worth its speed (it measured ≈ real time, A17.5).
+
+**Measured 2026-11-28 (S3, `scripts/a17-voice-check.py`, `native/almanac-voiceprint`; no model call, no recording).** 14 calls;
+speech found with Silero VAD (sherpa-onnx's `silero_vad.onnx`, 0.6 MB, part of D21's library); `me` pieces kept only while the far
+side was quiet; voiceprint = mean CAM++ embedding. At **threshold 0.60**:
+| Test | The person passes | Others pass (474 stretches of the calls' far side) |
+|---|---|---|
+| `me` pieces of other calls, 2–6 s | 94 % | 0.7 % |
+| `me` pieces, 1–2 s ("yes", "okay") | 75 % | 0.6 % |
+| the person's 35 recorded requests, voiceprint from the calls | 32/35 | 0.4 % |
+| **the same requests, voiceprint from their other requests** | **33/35** | **0.0 %** |
+| the person with another voice laid over at −6 dB / 0 dB | 77 % / 40 % | — |
+The first cut (loudness instead of VAD) let in noise that whisper hears as "Thank you." and scored 79 %; VAD is required. One call
+(20 Nov) scores low throughout (another mic or room). **Gate (≥ 98 % / ≤ 1 %) not met; others are kept out well, the person is
+sometimes refused.** Hence, in part 2: (a) **enrol from requests, not calls**: the voiceprint starts from the setup read-aloud (in
+the person's usual headphone mic, 2026-11-28: "almost always a headphone mic") and grows from each request that passed clearly
+(≥ 0.70), capped and averaged; calls are only a seed; (b) **three zones**: ≥ 0.60 acts; 0.40–0.60 acts only when VAD found one
+voice in the recording and nothing else is speaking (otherwise "Was that you?" on the Island, answered with the key); < 0.40 is
+dropped; (c) **a short "yes" is judged with its conversation**: a 1–2 s answer within 30 s of a request that passed is accepted
+at the middle zone, and a reply to an `outside`/`system` preview in another voice is never a yes; (d) overlap at 0 dB breaks it (40 %),
+which a headphone mic avoids in practice (the far voice is much quieter than the person's); the acceptance test with a real crowd
+is still to be run on the headphone mic. Limits: the "others" are voices through a call, not people in the room, and the calls'
+mic is unknown.
 
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track

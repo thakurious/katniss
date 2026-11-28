@@ -19,4 +19,5 @@ cp -a "$SRC"/lib/libonnxruntime.so* "$SRC"/lib/libsherpa-onnx-c-api.so* "$DEST/"
 cp seg/sherpa-onnx-pyannote-segmentation-3-0/model.onnx "$DEST/segmentation.onnx"
 cp emb.onnx "$DEST/embedding.onnx"
 gcc -O2 -I "$SRC/include" "$HERE/almanac-diarize.c" -o "$DEST/almanac-diarize" -L "$DEST" -lsherpa-onnx-c-api -Wl,-rpath,'$ORIGIN' 2>&1
+gcc -O2 -I "$SRC/include" "$HERE/almanac-voiceprint.c" -o "$DEST/almanac-voiceprint" -L "$DEST" -lsherpa-onnx-c-api -Wl,-rpath,'$ORIGIN' 2>&1
 echo "installed in $DEST"
