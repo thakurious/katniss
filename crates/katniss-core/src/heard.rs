@@ -212,11 +212,14 @@ pub fn snap(text: &str, vocab: &[String]) -> String {
             if m.len() == 1 && !text.contains(m[0].as_str()) {
                 // The key's letters as heard ("ARI 23-20"): its own prefix, or 2-4 capitals. Not "on", "a", "I".
                 let prefix = m[0].split_once('-').map_or("", |x| x.0);
-                let lead = usize::from(i > 0 && {
-                    let p = &words[i - 1];
-                    p.eq_ignore_ascii_case(prefix)
-                        || ((2..=4).contains(&p.len()) && p.chars().all(|c| c.is_ascii_uppercase()))
-                });
+                let lead = usize::from(
+                    i > 0 && {
+                        let p = &words[i - 1];
+                        p.eq_ignore_ascii_case(prefix)
+                            || ((2..=4).contains(&p.len())
+                                && p.chars().all(|c| c.is_ascii_uppercase()))
+                    },
+                );
                 // What follows the number ("2328." keeps its full stop).
                 let punct = &w[w.trim_end_matches(|c: char| !is_word_char(c)).len()..];
                 words.splice(i - lead..=i, [format!("{}{punct}", m[0])]);
@@ -340,10 +343,10 @@ pub fn ratio(a: &str, b: &str) -> f64 {
         // The longest common block, the earliest in `a` and then in `b` on ties (difflib's choice).
         let (mut best, mut bi, mut bj) = (0usize, 0usize, 0usize);
         let mut prev = vec![0usize; b.len() + 1];
-        for i in 0..a.len() {
+        for (i, x) in a.iter().enumerate() {
             let mut cur = vec![0usize; b.len() + 1];
-            for j in 0..b.len() {
-                if a[i] == b[j] {
+            for (j, y) in b.iter().enumerate() {
+                if x == y {
                     cur[j + 1] = prev[j] + 1;
                     let k = cur[j + 1];
                     if k > best {
@@ -457,21 +460,34 @@ mod tests {
             drop_repeats("send it to Jazer send it to Jazer send it to Jazer now"),
             "send it to Jazer now"
         );
-        assert_eq!(drop_repeats("it was very very good"), "it was very very good");
-        assert_eq!(drop_repeats("turn the light light on"), "turn the light light on");
+        assert_eq!(
+            drop_repeats("it was very very good"),
+            "it was very very good"
+        );
+        assert_eq!(
+            drop_repeats("turn the light light on"),
+            "turn the light light on"
+        );
     }
 
     #[test]
     fn a_number_of_one_known_key_becomes_the_key() {
         let v = vocab();
-        assert_eq!(cleanup("Move ARI 23-20 to review.", &v), "Move AD-2320 to review.");
+        assert_eq!(
+            cleanup("Move ARI 23-20 to review.", &v),
+            "Move AD-2320 to review."
+        );
         assert_eq!(cleanup("log an hour on 2328", &v), "log an hour on AD-2328");
         assert_eq!(
             cleanup("Move AD-2320 to review", &v),
             "Move AD-2320 to review",
             "already right"
         );
-        assert_eq!(cleanup("I spent 25 minutes", &v), "I spent 25 minutes", "too short");
+        assert_eq!(
+            cleanup("I spent 25 minutes", &v),
+            "I spent 25 minutes",
+            "too short"
+        );
     }
 
     #[test]
@@ -483,7 +499,10 @@ mod tests {
         );
         assert_eq!(cleanup("what did Mikrankh say", &v), "what did Mikrank say");
         assert_eq!(cleanup("open my Zira issues", &v), "open my Jira issues");
-        assert_eq!(cleanup("turn the light light on", &v), "turn the night light on");
+        assert_eq!(
+            cleanup("turn the light light on", &v),
+            "turn the night light on"
+        );
         assert_eq!(
             cleanup("check the stack trace", &v),
             "check the stack trace",
@@ -506,6 +525,9 @@ mod tests {
             cleanup("deploy acme-platform today", &v),
             "deploy acme-platform today"
         );
-        assert_eq!(cleanup("a follow-up for Robin", &v), "a follow up for Robin");
+        assert_eq!(
+            cleanup("a follow-up for Robin", &v),
+            "a follow up for Robin"
+        );
     }
 }

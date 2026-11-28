@@ -165,13 +165,11 @@ pub fn parse_line(line: &str, now: i64) -> Option<Line> {
     let v: Value = serde_json::from_str(line.trim()).ok()?;
     match v["type"].as_str()? {
         "system" if v["subtype"] == "init" => {
-            let tools = v["tools"]
-                .as_array()
-                .map_or(0, |t| {
-                    t.iter()
-                        .filter(|x| x.as_str().is_some_and(|s| s.starts_with("mcp__katniss__")))
-                        .count()
-                });
+            let tools = v["tools"].as_array().map_or(0, |t| {
+                t.iter()
+                    .filter(|x| x.as_str().is_some_and(|s| s.starts_with("mcp__katniss__")))
+                    .count()
+            });
             let connected = v["mcp_servers"].as_array().is_some_and(|s| {
                 s.iter()
                     .any(|x| x["name"] == "katniss" && x["status"] == "connected")
@@ -313,7 +311,14 @@ mod tests {
         let m = mcp_config(Path::new("/bin/katniss"), 7, true);
         assert_eq!(
             m["mcpServers"]["katniss"]["args"],
-            json!(["mcp", "--scope", "assistant", "--conversation", "7", "--dry-run"])
+            json!([
+                "mcp",
+                "--scope",
+                "assistant",
+                "--conversation",
+                "7",
+                "--dry-run"
+            ])
         );
     }
 
@@ -353,7 +358,10 @@ mod tests {
             panic!()
         };
         assert!(e.ok && !e.rate_limited);
-        assert_eq!((e.num_turns, e.input_tokens, e.output_tokens), (2, 9003, 40));
+        assert_eq!(
+            (e.num_turns, e.input_tokens, e.output_tokens),
+            (2, 9003, 40)
+        );
         let limited = r#"{"type":"result","subtype":"success","is_error":true,"result":"Claude usage limit reached","api_error_status":429}"#;
         let Some(Line::Result(e)) = parse_line(limited, 0) else {
             panic!()
@@ -367,10 +375,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(
-            parse_line(r#"{"type":"stream_event","event":{}}"#, 0),
-            None
-        );
+        assert_eq!(parse_line(r#"{"type":"stream_event","event":{}}"#, 0), None);
         assert_eq!(parse_line("not json", 0), None);
     }
 
@@ -383,6 +388,9 @@ mod tests {
         assert_eq!(screen, "- Pacing report\n- Invoice");
         assert_eq!(split_reply("Done."), ("Done.".into(), String::new()));
         let m: Value = serde_json::from_str(&user_message("hi \"there\"")).unwrap();
-        assert_eq!(m, json!({"type": "user", "message": {"role": "user", "content": "hi \"there\""}}));
+        assert_eq!(
+            m,
+            json!({"type": "user", "message": {"role": "user", "content": "hi \"there\""}})
+        );
     }
 }

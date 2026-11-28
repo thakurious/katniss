@@ -3,6 +3,7 @@
 //! with a connection that says it is an agent, so the daemon, not this file, decides what an agent may do. Nothing but
 //! protocol goes to stdout.
 
+pub mod assistant;
 pub mod setup;
 pub mod shape;
 pub mod tools;
@@ -31,6 +32,8 @@ pub struct Daemon {
     socket: PathBuf,
     client_name: String,
     conn: Option<crate::client::Client>,
+    /// `Some(conversation)`: the voice assistant's connection (A17.3), tagged with its conversation.
+    assistant: Option<i64>,
 }
 
 impl Daemon {
@@ -39,6 +42,22 @@ impl Daemon {
             socket,
             client_name: "agent".into(),
             conn: None,
+            assistant: None,
+        }
+    }
+
+    /// The voice assistant's connection for `conversation`: every capability, gated by the daemon (A17.2, D41).
+    pub fn assistant(socket: PathBuf, conversation: i64) -> Self {
+        Self {
+            assistant: Some(conversation),
+            ..Self::new(socket)
+        }
+    }
+
+    fn hello(&self) -> Value {
+        match self.assistant {
+            Some(n) => json!({"scope": "assistant", "client": "assistant", "conversation": n}),
+            None => json!({"scope": "agent", "client": self.client_name}),
         }
     }
 }
@@ -57,11 +76,8 @@ impl Backend for Daemon {
         for attempt in 0..2 {
             if self.conn.is_none() {
                 self.conn = Some(
-                    crate::client::Client::connect_as(
-                        &self.socket,
-                        json!({"scope": "agent", "client": self.client_name}),
-                    )
-                    .map_err(|e| e.to_string())?,
+                    crate::client::Client::connect_as(&self.socket, self.hello())
+                        .map_err(|e| e.to_string())?,
                 );
             }
             let c = self.conn.as_mut().expect("connected");
@@ -98,9 +114,9 @@ pub struct DryRun {
 }
 
 impl DryRun {
-    pub fn new(paths: &katniss_core::paths::Paths) -> Self {
+    pub fn over(inner: Daemon, paths: &katniss_core::paths::Paths) -> Self {
         Self {
-            inner: Daemon::new(paths.socket()),
+            inner,
             paths: paths.clone(),
         }
     }
@@ -129,6 +145,7 @@ impl Backend for DryRun {
 
 pub struct Server {
     tools: Vec<Tool>,
+    instructions: &'static str,
     max_bytes: usize,
     dry_run: bool,
     /// Stand-in ids a dry run hands out (-1, -2, …), so a chain (add a todo, then time it) can still be walked through.
@@ -139,10 +156,18 @@ impl Server {
     pub fn new(max_bytes: usize) -> Self {
         Self {
             tools: tools::all(),
+            instructions: INSTRUCTIONS,
             max_bytes,
             dry_run: false,
             dry_ids: std::cell::Cell::new(0),
         }
+    }
+
+    /// The voice assistant's tools (`assistant.rs`) instead of the agents'.
+    pub fn assistant(mut self) -> Self {
+        self.tools = assistant::all();
+        self.instructions = assistant::INSTRUCTIONS;
+        self
     }
 
     /// Adds the live Slack and Jira tools (D42) the daemon lists.
@@ -229,7 +254,7 @@ impl Server {
                     "protocolVersion": if VERSIONS.contains(&asked) { asked } else { VERSIONS[0] },
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "katniss", "title": "Katniss", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": INSTRUCTIONS,
+                    "instructions": self.instructions,
                 }))
             }
             "ping" => Ok(json!({})),
@@ -291,21 +316,29 @@ pub fn serve(
     }
 }
 
-/// `katniss mcp`: the stdio server.
+/// `katniss mcp`: the stdio server. `assistant`: the voice assistant's tools for that conversation (A17.3).
 pub fn run(
     paths: &katniss_core::paths::Paths,
     dry_run: bool,
+    assistant: Option<i64>,
 ) -> anyhow::Result<std::process::ExitCode> {
     let config = katniss_core::settings::load(paths)?;
-    let server = Server::new(config.mcp.max_result_bytes as usize);
+    let mut server = Server::new(config.mcp.max_result_bytes as usize);
+    if assistant.is_some() {
+        server = server.assistant();
+    }
+    let daemon = match assistant {
+        Some(n) => Daemon::assistant(paths.socket(), n),
+        None => Daemon::new(paths.socket()),
+    };
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     if dry_run {
-        let mut backend = DryRun::new(paths);
+        let mut backend = DryRun::over(daemon, paths);
         let server = server.with_remote(&mut backend).dry_run();
         serve(&server, &mut backend, &mut stdin.lock(), &mut stdout.lock())?;
     } else {
-        let mut daemon = Daemon::new(paths.socket());
+        let mut daemon = daemon;
         let server = server.with_remote(&mut daemon);
         serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
     }

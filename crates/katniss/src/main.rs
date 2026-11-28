@@ -114,6 +114,12 @@ enum Cmd {
         /// Change nothing: reads are real, every write (Katniss's, Slack's, Jira's) answers what it would do.
         #[arg(long)]
         dry_run: bool,
+        /// `assistant`: the voice assistant's tools (katnissd starts this for each conversation).
+        #[arg(long, value_parser = ["agent", "assistant"], default_value = "agent", hide = true)]
+        scope: String,
+        /// The assistant's conversation (with `--scope assistant`).
+        #[arg(long, hide = true)]
+        conversation: Option<i64>,
     },
     /// Run as a Katniss extension (Katniss starts this itself once `katniss setup panel` has run).
     PanelExt,
@@ -479,7 +485,15 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Voice { cmd } => return voice::run(cli, paths, cmd),
-        Cmd::Mcp { cmd: None, dry_run } => return mcp::run(paths, *dry_run),
+        Cmd::Mcp {
+            cmd: None,
+            dry_run,
+            scope,
+            conversation,
+        } => {
+            let assistant = (scope == "assistant").then(|| conversation.unwrap_or(0));
+            return mcp::run(paths, *dry_run, assistant);
+        }
         Cmd::Mcp {
             cmd: Some(McpCmd::Tools),
             ..

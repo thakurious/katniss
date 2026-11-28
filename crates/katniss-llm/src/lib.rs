@@ -2,8 +2,8 @@
 //! jobs that turn collected sessions into summaries (PLAN §1.7, A3).
 
 pub mod act;
-pub mod assistant;
 pub mod ask;
+pub mod assistant;
 pub mod claude;
 pub mod client;
 pub mod features;

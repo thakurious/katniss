@@ -475,6 +475,16 @@ fn the_model_reads_no_product_names() {
         bad(t.name, &t.description);
         bad(t.name, t.name);
     }
+    bad("assistant INSTRUCTIONS", super::assistant::INSTRUCTIONS);
+    for t in super::assistant::all() {
+        bad(t.name, t.title);
+        bad(t.name, &t.description);
+    }
+    // Her system prompt names one thing: her, in its first words.
+    let system = katniss_llm::assistant::SYSTEM;
+    assert!(system.starts_with("You are Katniss, "));
+    bad("SYSTEM", &system["You are Katniss, ".len()..]);
+    bad("TRY_OUT", katniss_llm::assistant::TRY_OUT);
     for c in katniss_core::capabilities::CAPABILITIES {
         bad(&c.label(), c.what);
         bad(&c.label(), c.args);

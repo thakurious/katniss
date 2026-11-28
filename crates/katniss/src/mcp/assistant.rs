@@ -1,0 +1,303 @@
+//! `katniss mcp --scope assistant` (PLAN A17.3): the voice assistant's own tool list, made from the capability
+//! registry (A17.2). It is the agents' tools (the same names and words, so what works for agents works for her), plus one
+//! generated tool for every capability no agent tool reaches (settings, confirmations, panel ops, …; D41), plus
+//! `ask_person`. Every call goes to `katnissd` on an `assistant` connection tagged with the conversation, so the
+//! daemon's gate decides (reads and local changes run, `system`/`spend` are held for the person, nothing confirms) and
+//! the conversation sees each step. Kept short: a generated tool's description is its capability's words and one line
+//! of how far it reaches.
+
+use katniss_core::capabilities::{self as caps, Capability, Class as CapClass, Target};
+use serde_json::{json, Map, Value};
+
+use super::tools::{self, Class, Tool};
+
+/// What the server tells the model about these tools (it names no product: they are her own abilities).
+pub const INSTRUCTIONS: &str = "These tools are your own abilities on the person's laptop: your memory of their work \
+(coding sessions, commits, pull requests, meetings, todos, time, Daybooks), their Slack and Jira live, the panel's apps, \
+timers, files, clipboard and system controls, and their settings. Reads run at once. Changes to their own todos, timers and \
+time run and can be undone. Anything that reaches another person or service, ends the session or a process, deletes, changes \
+a setting or uses the model subscription comes back as a preview or a question that waits for the person's own yes: say \
+what it will do and stop. You can never confirm. When unsure what they mean, call ask_person.";
+
+/// The tool's name for a capability no agent tool reaches: the op, with the variant for ops that do several things by
+/// an argument (`meeting_forget`, `meeting_discard`); the panel's `system_run` is one tool for all its kinds.
+fn name_of(c: &Capability) -> String {
+    match (c.target, c.op, c.variant) {
+        (Target::Katniss, "meeting_do", Some(v)) => format!("meeting_{v}"),
+        (Target::Katniss, "meeting_stop", Some(v)) => format!("meeting_{v}"),
+        (Target::Panel, op, _) => op.to_string(),
+        (_, op, _) => op.to_string(),
+    }
+}
+
+fn reach(class: CapClass) -> &'static str {
+    match class {
+        CapClass::Read => "",
+        CapClass::Local => " Runs at once; it can be undone.",
+        CapClass::Outside => " Makes a preview the person confirms.",
+        CapClass::System => " Waits for the person's yes.",
+        CapClass::Spend => " Uses the model subscription, so it waits for the person's yes.",
+    }
+}
+
+/// The JSON Schema of a capability's parameters, with each property described where the registry says how it is said.
+fn schema_of(c: &Capability, fixed: &[&str]) -> Value {
+    let mut s = caps::schema(caps::params_of(c)).unwrap_or_else(|_| json!({"type": "object"}));
+    if let Some(props) = s["properties"].as_object_mut() {
+        for f in fixed {
+            props.remove(*f);
+        }
+    }
+    if let Some(req) = s["required"].as_array_mut() {
+        req.retain(|r| !fixed.iter().any(|f| r == f));
+        if req.is_empty() {
+            s.as_object_mut().map(|o| o.remove("required"));
+        }
+    }
+    s
+}
+
+fn generated(c: &'static Capability, siblings: &[&'static Capability]) -> Tool {
+    let name: &'static str = Box::leak(name_of(c).into_boxed_str());
+    let (fixed, extra): (&[&str], Option<(&str, Value)>) = match (c.target, c.op, c.variant) {
+        (Target::Katniss, "meeting_do", Some(v)) => (&["action"], Some(("action", json!(v)))),
+        (Target::Katniss, "meeting_stop", Some(_)) => {
+            (&["discard"], Some(("discard", json!(true))))
+        }
+        _ => (&[], None),
+    };
+    let mut description = c.what.trim().to_string();
+    if !description.ends_with('.') {
+        description.push('.');
+    }
+    // A merged tool (the panel's system_run) says how far each kind reaches.
+    if siblings.len() > 1 {
+        for s in siblings {
+            description.push_str(&format!(
+                " {}:{}",
+                s.variant.unwrap_or("other"),
+                if reach(s.class).is_empty() {
+                    " runs."
+                } else {
+                    reach(s.class)
+                }
+            ));
+        }
+    } else {
+        description.push_str(reach(c.class));
+    }
+    if !matches!(c.args, "" | "none") {
+        description.push_str(&format!(" Say: {}.", c.args.trim_end_matches('.')));
+    }
+    let class = if c.class == CapClass::Read {
+        Class::Read
+    } else {
+        Class::Write
+    };
+    let (target, op) = (c.target, c.op);
+    Tool {
+        name,
+        title: name,
+        description,
+        schema: schema_of(c, fixed),
+        class,
+        run: Box::new(move |b, args| {
+            let mut p: Map<String, Value> = args.clone();
+            if let Some((k, v)) = &extra {
+                p.insert((*k).to_string(), v.clone());
+            }
+            match target {
+                Target::Katniss => b.call(op, Value::Object(p)),
+                Target::Panel => b.call("panel_call", json!({"op": op, "params": p})),
+            }
+        }),
+    }
+}
+
+/// `ask_person`: the question that ends her turn (A17.2's assistant-only tool). The host shows the choices and the person
+/// answers by voice, a number, ↵ or typing.
+fn ask_person() -> Tool {
+    Tool {
+        name: "ask_person",
+        title: "Ask the person",
+        description: "Ask the person one short question when you are unsure what they mean, and stop until they answer. Name \
+your best guess (\"Sasha or Mikrank?\"). Up to three choices, each a few words; leave them out for an open question."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "question": {"type": "string", "description": "The question, as you would say it."},
+            "choices": {"type": "array", "items": {"type": "string"}, "maxItems": 3, "description": "Up to three short answers to pick from."}},
+            "required": ["question"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("assistant_ask", Value::Object(args.clone()))),
+    }
+}
+
+/// Every tool she has: the agents' tools, `ask_person`, and one for each capability no agent tool reaches.
+pub fn all() -> Vec<Tool> {
+    let mut out = tools::all();
+    out.push(ask_person());
+    let mut seen: Vec<(Target, &str, Option<&str>)> = Vec::new();
+    for c in caps::CAPABILITIES.iter().filter(|c| c.tools.is_empty()) {
+        // The panel's system_run is one tool for its kinds; Katniss's variants are each their own.
+        let key = match c.target {
+            Target::Panel => (c.target, c.op, None),
+            Target::Katniss => (c.target, c.op, c.variant),
+        };
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let siblings: Vec<&'static Capability> = if c.target == Target::Panel {
+            caps::CAPABILITIES
+                .iter()
+                .filter(|s| s.target == c.target && s.op == c.op)
+                .collect()
+        } else {
+            vec![c]
+        };
+        let mut t = generated(c, &siblings);
+        if out.iter().any(|o| o.name == t.name) {
+            // A panel op named like one of hers (`search`, `status`): say whose it is.
+            t.name = Box::leak(format!("panel_{}", t.name).into_boxed_str());
+            t.title = t.name;
+        }
+        out.push(t);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::tools::Backend;
+
+    #[derive(Default)]
+    struct Rec(Vec<(String, Value)>);
+    impl Backend for Rec {
+        fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
+            self.0.push((op.to_string(), params));
+            Ok(json!({"ok": true}))
+        }
+    }
+
+    #[test]
+    fn every_capability_is_one_of_her_tools_and_names_are_unique() {
+        let tools = all();
+        let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "unique names");
+        for t in &tools {
+            assert!(
+                t.name.len() <= 64 && t.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                "{}",
+                t.name
+            );
+            assert_eq!(t.schema["type"], "object", "{}", t.name);
+        }
+        // Each capability is reached: by an agent tool it lists, or by the generated tool calling its op.
+        for c in caps::CAPABILITIES {
+            if !c.tools.is_empty() {
+                for name in c.tools {
+                    assert!(
+                        names.contains(name),
+                        "{}: tool {name} is missing",
+                        c.label()
+                    );
+                }
+                continue;
+            }
+            let reached = tools.iter().any(|t| {
+                let mut b = Rec::default();
+                let mut args = Map::new();
+                if c.op == "system_run" {
+                    args.insert("command_id".into(), json!("night-light"));
+                }
+                let _ = (t.run)(&mut b, &args);
+                b.0.iter().any(|(op, p)| match c.target {
+                    Target::Katniss => {
+                        op == c.op
+                            && match (c.op, c.variant) {
+                                ("meeting_do", Some(v)) => p["action"] == v,
+                                ("meeting_stop", Some(_)) => p["discard"] == true,
+                                _ => true,
+                            }
+                    }
+                    Target::Panel => op == "panel_call" && p["op"] == c.op,
+                })
+            });
+            assert!(reached, "{} has no tool", c.label());
+        }
+        assert!(names.contains(&"ask_person"));
+    }
+
+    #[test]
+    fn a_generated_tool_fixes_its_variant_and_a_panel_op_goes_through_the_panel_door() {
+        let tools = all();
+        let forget = tools.iter().find(|t| t.name == "meeting_forget").unwrap();
+        assert!(forget.schema["properties"].get("action").is_none());
+        assert!(
+            forget.description.contains("person's yes"),
+            "{}",
+            forget.description
+        );
+        let mut b = Rec::default();
+        let args = json!({"meeting": "m1"}).as_object().cloned().unwrap();
+        (forget.run)(&mut b, &args).unwrap();
+        assert_eq!(b.0[0].0, "meeting_do");
+        assert_eq!(b.0[0].1, json!({"meeting": "m1", "action": "forget"}));
+        let sys = tools.iter().find(|t| t.name == "system_run").unwrap();
+        for kind in ["look:", "session:", "omarchy:"] {
+            assert!(sys.description.contains(kind), "{}", sys.description);
+        }
+        let mut b = Rec::default();
+        let args = json!({"command_id": "night-light"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        (sys.run)(&mut b, &args).unwrap();
+        assert_eq!(
+            b.0[0],
+            (
+                "panel_call".into(),
+                json!({"op": "system_run", "params": {"command_id": "night-light"}})
+            )
+        );
+    }
+
+    /// "All of them, but optimized" (the human, 2026-11-28): what she reads stays bounded. Each model round trip
+    /// re-reads it from the prompt cache, so the size is the cost of a cold start, measured here.
+    #[test]
+    fn her_tool_list_stays_small() {
+        let tools = all();
+        let text: String = tools
+            .iter()
+            .map(|t| format!("{}{}{}", t.name, t.description, t.schema))
+            .collect();
+        let bytes = text.len() + INSTRUCTIONS.len();
+        // ≈ 4 bytes a token.
+        eprintln!(
+            "her tools: {} tools, {} bytes, ≈ {} tokens",
+            tools.len(),
+            bytes,
+            bytes / 4
+        );
+        assert!(
+            bytes < 70_000,
+            "{bytes} bytes (measured 55 kB on 2026-11-28)"
+        );
+        let generated: Vec<&Tool> = tools
+            .iter()
+            .filter(|t| !tools::all().iter().any(|a| a.name == t.name))
+            .collect();
+        for t in generated {
+            assert!(
+                t.description.len() <= 600,
+                "{}: {} bytes",
+                t.name,
+                t.description.len()
+            );
+        }
+    }
+}
