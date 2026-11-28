@@ -110,6 +110,11 @@ fn render(
 /// Starts rendering `text` in the chosen voice, unless it is ready or on its way.
 pub fn prepare(d: &Arc<Daemon>, text: &str, mood: Option<&str>) {
     let voice = crate::voice_ops::chosen(d);
+    // A Qwen persona has one helper on the GPU: rendering ahead would make her live lines wait for it (measured: a
+    // reply 5-9 s late). It streams its first audio in about a second anyway.
+    if matches!(voice.engine, Engine::Qwen(_)) {
+        return;
+    }
     let p = path(d, voice, text, mood);
     if usable(&p) {
         return;
@@ -156,10 +161,15 @@ pub fn warm(d: &Arc<Daemon>, lines: Vec<String>) {
             if usable(&p) {
                 continue;
             }
-            // A live line goes first.
-            let end = Instant::now() + Duration::from_secs(60);
-            while crate::voice_ops::playing() && Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(100));
+            // A live line goes first; for a Qwen persona (one helper on the GPU), only while she has been quiet a while.
+            let qwen = matches!(voice.engine, Engine::Qwen(_));
+            loop {
+                let quiet = !crate::voice_ops::playing()
+                    && (!qwen || crate::assistant::engine::quiet_for() > Duration::from_secs(20));
+                if quiet {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
             }
             {
                 let mut g = lock(&INFLIGHT);

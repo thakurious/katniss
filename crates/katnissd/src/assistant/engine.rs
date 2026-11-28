@@ -517,6 +517,20 @@ fn spec(d: &Daemon, conv: i64, dry_run: bool) -> brain::Spec {
     }
 }
 
+/// How long since any conversation last did something (a turn, the key, her voice): background voice work for the
+/// Qwen persona waits for a quiet spell so it never competes with a live line.
+pub fn quiet_for() -> Duration {
+    let convs = lock(&ENGINE.convs);
+    if convs.values().any(|c| c.busy) || MOUTH.get().is_some_and(Mouth::busy) {
+        return Duration::ZERO;
+    }
+    convs
+        .values()
+        .map(|c| c.last_used.elapsed())
+        .min()
+        .unwrap_or(Duration::MAX)
+}
+
 /// Starts her process for `conv` in the background, so it is up by the time the words are ready (A17.3).
 fn prewarm(d: &Arc<Daemon>, conv: i64) {
     {

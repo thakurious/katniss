@@ -1185,3 +1185,66 @@ fn the_judge_scores_a_run_from_its_verdicts() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Judge model requests: 2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The live judge's saved verdicts (before and after, `evals/assistant/verdicts/`) replay through the fake judge and
+/// give back exactly the scores the live runs recorded.
+#[test]
+fn the_saved_live_verdicts_replay_to_their_scores() {
+    for name in ["before", "after"] {
+        let saved_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../evals/assistant/verdicts/"
+        )
+        .to_string()
+            + name
+            + ".json";
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&saved_path).unwrap()).unwrap();
+        let dir = PathBuf::from(format!("/tmp/alma-replay-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        // A run with the same turns (the words stay on the machine that ran it; here they are stand-ins).
+        let mut by_request: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
+        for v in saved["verdicts"].as_array().unwrap() {
+            let id = v["id"].as_str().unwrap();
+            let (r, n) = id.rsplit_once('#').unwrap();
+            by_request
+                .entry(r.to_string())
+                .or_default()
+                .push(n.parse().unwrap());
+        }
+        let kept: Vec<Value> = by_request
+            .iter()
+            .map(|(r, ns)| {
+                json!({"request": r, "slow": false, "conversation": 1, "kept": {
+                    "turns": ns.iter().map(|n| json!({"turn": n, "heard": "a request", "say": "an answer"})).collect::<Vec<_>>(),
+                    "lines": ns.iter().map(|n| json!({"turn": n, "slot": "reply", "text": "an answer", "outcome": "said"})).collect::<Vec<_>>()}})
+            })
+            .collect();
+        std::fs::write(dir.join("run/conversations.json"), json!(kept).to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_katniss"))
+            .args(["assistant", "judge", "--live", "--run"])
+            .arg(dir.join("run"))
+            .env("HOME", &dir)
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_DATA_HOME", dir.join("data"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env(
+                "KATNISS_CLAUDE_BIN",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_judge.py"),
+            )
+            .env("FAKE_JUDGE_VERDICTS", &saved_path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let again: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("run/verdicts.json")).unwrap())
+                .unwrap();
+        assert_eq!(again["score"], saved["score"], "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
