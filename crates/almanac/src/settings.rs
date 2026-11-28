@@ -88,7 +88,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &SettingsCmd) -> anyhow::Result
     Ok(ExitCode::SUCCESS)
 }
 
-fn change(
+pub(crate) fn change(
     cli: &crate::Cli,
     paths: &Paths,
     key: &str,

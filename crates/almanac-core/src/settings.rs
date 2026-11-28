@@ -51,6 +51,8 @@ pub struct Key {
     pub help: &'static str,
     pub ty: Ty,
     pub choices: &'static [&'static str],
+    /// How each choice is shown, in the same order (empty: the choice itself).
+    pub choice_labels: &'static [&'static str],
     pub applies: Applies,
 }
 
@@ -69,6 +71,7 @@ const fn key(
         help,
         ty,
         choices: &[],
+        choice_labels: &[],
         applies,
     }
 }
@@ -305,6 +308,18 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     Key {
+        choices: crate::voices::IDS,
+        choice_labels: crate::voices::LABELS,
+        ..key(
+            "assistant.voice",
+            "agents",
+            "Katniss's voice",
+            "The voice Katniss answers in. All are local and female; Supertonic starts speaking fastest, Pocket has more character. Ctrl T plays the chosen one; `almanac voice preview <voice>` plays any, and so does asking Katniss.",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
         choices: &["ask", "auto", "off"],
         ..key(
             "meetings.auto_detect",
@@ -463,6 +478,7 @@ pub struct Item {
     pub help: &'static str,
     pub ty: Ty,
     pub choices: &'static [&'static str],
+    pub choice_labels: &'static [&'static str],
     pub applies: Applies,
     pub value: Value,
     pub source: Source,
@@ -500,6 +516,7 @@ pub fn items(paths: &Paths) -> Result<Vec<Item>, ConfigError> {
                 help: k.help,
                 ty: k.ty,
                 choices: k.choices,
+                choice_labels: k.choice_labels,
                 applies: k.applies,
                 value: config_value(&now, k.path),
                 source,
@@ -695,6 +712,7 @@ mod tests {
             ("worklog.idle_stop_minutes", "99999", "1440"),
             ("llm.models.bulk", "  ", "empty"),
             ("meetings.auto_detect", "sometimes", "not one of"),
+            ("assistant.voice", "jennifer", "not one of"),
             ("llm.enabled", "maybe", "on or off"),
         ] {
             let e = set(&p, key, raw).unwrap_err().to_string();

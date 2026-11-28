@@ -356,7 +356,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/almanac-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Almanac (`almanacd`): 54 voice-ready, 38 op-only, 5 excluded
+### Almanac (`almanacd`): 54 voice-ready, 41 op-only, 5 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -445,6 +445,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `ask` | spend | — | the question in words | none | "Ask Almanac what we decided about retries." | op-only |
 | `ask_cancel` | local | ask again | none | none | "Stop that answer." | op-only |
 | `settings_set` | system | — | the setting by its words (agent writes, primary agent, compose mail); the value in words | none | "Turn off agent writes." | op-only |
+| `voice_list` | read | — | none | none | "Which voices do you have?" | op-only |
+| `voice_preview` | read | — | the voice by name (vera, low and even); optionally the line to say | none | "Let me hear the Vera voice." | op-only |
+| `voice_stop` | read | — | none | none | "Stop." | op-only |
 | `integration_select` | system | — | slack or gmail; the channel, person or label by name (integration_options) | none | "Follow the design channel." | op-only |
 | `integration_purge` | system | — | jira, slack or gmail | none | "Forget everything from Slack." | op-only |
 | `gmail_connect` | system | — | with or without compose | none | "Connect Gmail." | op-only |

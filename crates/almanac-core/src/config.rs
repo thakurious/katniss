@@ -41,6 +41,7 @@ pub struct Config {
     pub slack: Slack,
     pub gmail: Gmail,
     pub mcp: Mcp,
+    pub assistant: Assistant,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -439,6 +440,22 @@ impl Default for Mcp {
     }
 }
 
+/// Katniss, the voice assistant (A17.11, D45).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Assistant {
+    /// Her voice: one of `voices::IDS`.
+    pub voice: String,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Self {
+            voice: crate::voices::DEFAULT.into(),
+        }
+    }
+}
+
 impl Config {
     /// Reads and validates `path`. A missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -472,6 +489,12 @@ impl Config {
             key,
             message,
         };
+        one_of(
+            "assistant.voice",
+            &self.assistant.voice,
+            crate::voices::IDS,
+            origin,
+        )?;
         parse_hhmm(&self.general.day_starts_at).ok_or_else(|| {
             bad(
                 "general.day_starts_at",
@@ -790,6 +813,7 @@ days = 30
                 "general.day_starts_at",
             ),
             ("[general]\ntimezone = \"Mars/Olympus\"", "general.timezone"),
+            ("[assistant]\nvoice = \"robot\"", "assistant.voice"),
             ("[general]\nidle_after_secs = 5", "general.idle_after_secs"),
             (
                 "[general]\nidle_after_secs = 90000",

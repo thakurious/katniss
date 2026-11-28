@@ -17,6 +17,7 @@ pub mod resolve;
 pub mod settings;
 pub mod store;
 pub mod todos;
+pub mod voices;
 pub mod worklog;
 
 /// Version of the workspace, shared by every binary and reported by `doctor`.

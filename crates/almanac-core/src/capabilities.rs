@@ -1199,6 +1199,27 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "voice_list",
+        what: "Katniss's voices: each one's name, how deep and how clear it is, and which one she speaks in now. To change it, settings_set assistant.voice.",
+        cli: true,
+        examples: &[say("Which voices do you have?"), say("What voice are you using?")],
+        ..BASE
+    },
+    Capability {
+        op: "voice_preview",
+        what: "Say a line in one of Katniss's voices so the person can hear it before choosing; plays a short sample and changes nothing. Not while a call is recorded.",
+        args: "the voice by name (vera, low and even); optionally the line to say",
+        cli: true,
+        examples: &[say("Let me hear the Vera voice."), say("Say something in the low Supertonic voice.")],
+        ..BASE
+    },
+    Capability {
+        op: "voice_stop",
+        what: "Stop a voice preview that is playing.",
+        examples: &[say("Stop."), say("That's enough, stop the sample.")],
+        ..BASE
+    },
+    Capability {
         op: "integration_select",
         what: "Follow or unfollow a Slack channel or person, or a Gmail label. The person confirms.",
         class: Class::System,
@@ -2475,6 +2496,9 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("ask", "question:str!, history:any"),
     ("ask_cancel", "ask:int!"),
     ("settings_set", "changes:obj!"),
+    ("voice_list", ""),
+    ("voice_preview", "voice:str, text:str"),
+    ("voice_stop", ""),
     ("integration_select", "integration:enum(slack|gmail)!, kind:str!, ref:str!, label:str, on:bool!, extra:any"),
     ("integration_purge", "integration:enum(jira|slack|gmail)!"),
     ("gmail_connect", "compose:bool"),

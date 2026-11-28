@@ -22,6 +22,7 @@ mod trowel_settings;
 mod trowel_todos;
 mod trowel_worklog;
 mod usage;
+mod voice;
 
 use std::process::ExitCode;
 
@@ -211,6 +212,11 @@ enum Cmd {
     Settings {
         #[command(subcommand)]
         cmd: settings::SettingsCmd,
+    },
+    /// Katniss's voices: list, hear one, choose one.
+    Voice {
+        #[command(subcommand)]
+        cmd: voice::VoiceCmd,
     },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
@@ -432,6 +438,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Voice { cmd } => return voice::run(cli, paths, cmd),
         Cmd::Mcp { cmd: None, dry_run } => return mcp::run(paths, *dry_run),
         Cmd::Mcp {
             cmd: Some(McpCmd::Tools),

@@ -22,14 +22,31 @@ pub fn show(item: &Value) -> String {
                 n.to_string()
             }
         }
-        Value::String(s) => s.clone(),
+        Value::String(s) => choice_label(item, s),
         other => other.to_string(),
     }
+}
+
+/// A choice as a person reads it: its label when the setting has labels (Katniss's voices), else the choice itself.
+fn choice_label(item: &Value, choice: &str) -> String {
+    let (Some(choices), Some(labels)) =
+        (item["choices"].as_array(), item["choice_labels"].as_array())
+    else {
+        return choice.to_string();
+    };
+    choices
+        .iter()
+        .position(|c| c == choice)
+        .and_then(|i| labels.get(i))
+        .and_then(Value::as_str)
+        .unwrap_or(choice)
+        .to_string()
 }
 
 fn group_of(key: &str) -> &'static str {
     match key {
         "llm.primary" | "llm.backup" | "llm.enabled" => "Agents",
+        k if k.starts_with("assistant.") => "Katniss",
         k if k.starts_with("mcp.") => "What agents may do",
         k if k.starts_with("llm.fallback.") => "opencode",
         k if k.starts_with("llm.") => "Claude",
@@ -116,6 +133,9 @@ pub fn setting_row(item: &Value, list: &Value) -> Value {
     }
     let mut actions =
         vec![json!({"id": "edit", "label": "Change", "keys": "enter", "opens": "form"})];
+    if key == "assistant.voice" {
+        actions.push(json!({"id": "test", "label": "Hear this voice", "keys": "ctrl+t"}));
+    }
     if key == "llm.primary" || (key == "llm.backup" && agent.is_some()) {
         actions.push(
             json!({"id": "test", "label": "Test this agent (one model call)", "keys": "ctrl+t"}),
@@ -379,17 +399,31 @@ pub fn preview(list: &Value, key: &str) -> Value {
         "settings.toml" => {
             json!({"label": "From", "value": "Settings (settings.toml)", "tone": "blue",
             "note": format!("without it: {}", match &item["base"] {
-                Value::String(s) => s.clone(), other => other.to_string() })})
+                Value::String(s) => choice_label(item, s), other => other.to_string() })})
         }
         "config.toml" => json!({"label": "From", "value": "config.toml"}),
         _ => json!({"label": "From", "value": "Almanac's default"}),
     });
     props.push(if restart_needed(item) {
         json!({"label": "Applies", "value": "after almanacd restarts", "tone": "warn"})
+    } else if key.starts_with("assistant.") {
+        json!({"label": "Applies", "value": "at once"})
     } else {
         json!({"label": "Applies", "value": "from the next job"})
     });
     let mut body = format!("{}\n", code_keys(str_of(item, "help")));
+    if key == "assistant.voice" {
+        body.push_str("\n**The voices** (deeper first in each kind; clarity is how much a listener caught):\n\n");
+        for v in almanac_core::voices::VOICES {
+            body.push_str(&format!(
+                "- {}: {} Hz, {} % clear, starts in {:.1} s\n",
+                v.label,
+                v.pitch_hz,
+                v.clarity,
+                f64::from(v.first_sound_ms) / 1000.0
+            ));
+        }
+    }
     if let Some(a) = agent_of(list, key) {
         body.push_str(&format!(
             "\n**{}** — {}\n",
@@ -441,7 +475,7 @@ pub fn form(list: &Value, key: &str) -> Value {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|c| json!({"id": c, "label": c}))
+                .map(|c| json!({"id": c, "label": choice_label(item, c.as_str().unwrap_or(""))}))
                 .collect::<Vec<_>>()
                 .into();
         }
@@ -485,6 +519,41 @@ mod tests {
             "usage": {"days": [{"day": "2026-11-25", "provider": "claude", "calls": 12, "failed": 1, "input": 120000, "output": 4000}],
                       "utilization": {"value": 0.17, "at": 1}}
         })
+    }
+
+    #[test]
+    fn katnisss_voice_is_shown_by_its_name_and_can_be_heard() {
+        let list = json!({"items": [
+            {"key": "assistant.voice", "section": "agents", "label": "Katniss's voice", "help": "h", "ty": "choice",
+             "choices": ["supertonic-4", "pocket-vera"], "choice_labels": ["Supertonic, low and even", "Pocket, Vera"],
+             "applies": "live", "value": "pocket-vera", "source": "settings.toml", "base": "supertonic-4"}],
+            "agents": {"primary": {}, "backup": null}});
+        let row = setting_row(&list["items"][0], &list);
+        assert_eq!(row["group"], "Katniss");
+        assert_eq!(row["accessories"][0]["text"], "Pocket, Vera");
+        assert!(row["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "test" && a["keys"] == "ctrl+t"));
+        let f = form(&list, "assistant.voice");
+        assert_eq!(
+            f["fields"][0]["value"], "pocket-vera",
+            "the form keeps the id"
+        );
+        assert_eq!(
+            f["fields"][0]["options"][0]["label"],
+            "Supertonic, low and even"
+        );
+        let p = preview(&list, "assistant.voice");
+        let props = p["properties"].as_array().unwrap();
+        assert_eq!(props[0]["value"], "Pocket, Vera");
+        assert!(props[1]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Supertonic, low and even"));
+        assert_eq!(props[2]["value"], "at once");
+        assert!(p["markdown"].as_str().unwrap().contains("Pocket, Azelma"));
     }
 
     #[test]

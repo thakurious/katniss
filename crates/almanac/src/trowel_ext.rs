@@ -2939,6 +2939,10 @@ impl Ext {
                             .as_array()
                             .is_some_and(|a| !a.is_empty());
                         self.toast(&match (swapped, restart) {
+                            _ if key == "assistant.voice" => {
+                                "Saved. Katniss speaks in this voice now; Ctrl T plays it"
+                                    .to_string()
+                            }
                             (true, _) => "Saved. The two agents traded places".to_string(),
                             (_, true) => "Saved. It applies after almanacd restarts".to_string(),
                             _ => "Saved. It applies from the next job".to_string(),
@@ -2947,6 +2951,19 @@ impl Ext {
                     }
                     // A refused value keeps the form open with the reason.
                     Err(e) => self.toast(&format!("Not saved: {e}")),
+                }
+            }
+            "test" if key == "assistant.voice" => {
+                // Its own connection: rendering takes a moment and the views keep the shared one.
+                let r = Client::connect(&self.socket).and_then(|mut c| {
+                    c.call_slow("voice_preview", json!({}), Duration::from_secs(30))
+                });
+                match r {
+                    Ok(v) => self.toast(&format!(
+                        "Playing {}",
+                        v["label"].as_str().unwrap_or("her voice")
+                    )),
+                    Err(e) => self.toast(&format!("Can't play it: {e}")),
                 }
             }
             "test" => {

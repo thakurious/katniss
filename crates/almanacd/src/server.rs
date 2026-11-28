@@ -333,6 +333,9 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         // `almanac doctor`'s checks, run by the CLI binary beside this one (it checks this daemon from outside).
         "doctor" => done(id, tokio::task::block_in_place(|| crate::settings_ops::doctor(d))),
         "settings_set" => done(id, crate::settings_ops::set(d, p)),
+        "voice_list" => done(id, crate::voice_ops::list(d)),
+        "voice_preview" => done(id, tokio::task::block_in_place(|| crate::voice_ops::preview(d, p))),
+        "voice_stop" => done(id, crate::voice_ops::stop()),
         "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
         "session_turns" => done(id, crate::agent_ops::session_turns(d, p)),
         "commits_list" => done(id, crate::agent_ops::commits_list(d, p)),
