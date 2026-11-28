@@ -7,7 +7,7 @@ index e1b58b1..e24527e 100644
      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
  )
 +
-+# Almanac spike (A17.11): a warm voice that reads lines from stdin
++# Katniss spike (A17.11): a warm voice that reads lines from stdin
 +add_executable(katniss-tts src/katniss_tts.cpp)
 +target_link_libraries(katniss-tts PRIVATE qwen3_tts)
 diff --git i/src/qwen3_tts.cpp w/src/qwen3_tts.cpp

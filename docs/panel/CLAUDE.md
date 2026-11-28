@@ -1,6 +1,6 @@
-# Trowel: rules for implementing agents
+# Katniss: rules for implementing agents
 
-Trowel is a Linux/Omarchy port of upstream DigUp (macOS), pinned as the `upstream/` submodule. The
+Katniss is a Linux/Omarchy port of upstream DigUp (macOS), pinned as the `upstream/` submodule. The
 plan is complete; your job is to execute it. Read this file at the start of **every** session.
 
 ## Start of every session
@@ -36,13 +36,13 @@ plan is complete; your job is to execute it. Read this file at the start of **ev
   `services/PluginRegistry.qml`). Check the source or headers, then record what you found in
   `PROGRESS.md` §Verified facts.
 - Follow phase order and gates in `EXECUTION-PLAN.md`. Don't start a phase whose gate is red. The
-  UI track may run against `troweld --mock` once Phase 1 has frozen the protocol.
+  UI track may run against `katniss-paneld --mock` once Phase 1 has frozen the protocol.
 - Only add dependencies the docs name. Ask before adding anything else.
 
 ## UI work (any QML, any extension-facing UI)
 
 - **The design system is the spec**: read `design/README.md` (rules, spec → code map), then the relevant sections of
-  `design/system/` (`README.md`, `01-anatomy`, `02-keyboard`, `03-motion`, `04-content-rendering`, `05-views-trowel`,
+  `design/system/` (`README.md`, `01-anatomy`, `02-keyboard`, `03-motion`, `04-content-rendering`, `05-views-katniss-panel`,
   `07-extension-protocol-v5`). Build from the existing components (`ListRow`, `ActionBar`, `ActionPanel`, `Toast`,
   `ConfirmSheet`, `Prose`, `ExtForm` fields, `DetailFrame`, …); don't hand-roll a row, a toast or text rendering.
 - Colours, fonts, radii and durations come from `Tokens` / `Type` / `Motion`; `scripts/ds-lint.py` (run by
@@ -57,7 +57,7 @@ plan is complete; your job is to execute it. Read this file at the start of **ev
 
 Every user-facing action (a row's ↵ or Ctrl+K action, a form's submit, a toggle, an Island button, a Settings switch) is a socket op in
 `PROTOCOL.md` with typed parameters, and the QML calls that op instead of doing the work itself. The CLI, scripts and extensions can then
-do everything the panel does; Almanac's voice assistant reaches Trowel only this way. The rule names no client: Trowel stays standalone.
+do everything the panel does; Katniss's voice assistant reaches Katniss only this way. The rule names no client: Katniss stays standalone.
 
 - No action exists only in QML. Anything the UI works out (a filter, a default, the list it shows) is an op or part of one.
 - Ops take names and text queries, not only ids: an id-only op has a query op beside it (`apps_query` → `app_launch` is the pattern).
@@ -70,7 +70,7 @@ do everything the panel does; Almanac's voice assistant reaches Trowel only this
 
 - changing any decision in `DECISIONS.md`, a fidelity invariant, or a gate;
 - touching the user's live desktop config (`~/.config/hypr/*`, `~/.config/omarchy/shell.json`,
-  enabled plugins). For spikes, use a dev plugin id (`io.github.thakurious.trowel-dev`), back the
+  enabled plugins). For spikes, use a dev plugin id (`io.github.thakurious.katniss-dev`), back the
   file up first (`<file>.bak.trowel-<timestamp>`), and record how to revert it in `PROGRESS.md`.
   Never touch the lock-screen plugin or anything that could leave the session unusable;
 - deleting user data, or indexing anything outside `testbed/` until Phase 5 acceptance (the real
@@ -99,4 +99,4 @@ context.
 
 Intel Core Ultra 7 258V, Arc 140V (Vulkan via Mesa ANV), 30 GB RAM, Omarchy (Arch, Hyprland 0.56
 with a Lua config, omarchy-shell = Quickshell 0.3.1, Qt 6.11), eDP-1 1920×1200@60 at scale 1.25,
-fcitx5. Model files (~865 MB) go in `~/.local/share/trowel/models`.
+fcitx5. Model files (~865 MB) go in `~/.local/share/katniss-panel/models`.

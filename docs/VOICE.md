@@ -1,18 +1,18 @@
 # Voice-controllable by design (D40)
 
-Everything a person can do in Almanac through Trowel, the Island, the bar widget or the CLI must also be doable by talking to the
+Everything a person can do in Katniss through Katniss, the Island, the bar widget or the CLI must also be doable by talking to the
 voice assistant (PLAN A17). This file is the rule every feature follows from now on, the checklist a change is reviewed against, and
-the format of the capability inventory. `CLAUDE.md` makes it binding; Trowel's own `CLAUDE.md` carries the generic half for Trowel's
+the format of the capability inventory. `CLAUDE.md` makes it binding; Katniss's own `CLAUDE.md` carries the generic half for Katniss's
 features ("scriptable by design", §5).
 
-The assistant reaches features only through ops: Almanac's `almanacd` socket ops and Trowel's socket ops (D35), described to the model
+The assistant reaches features only through ops: Katniss's `katnissd` socket ops and Katniss's socket ops (D35), described to the model
 by the capability registry (A17.2). So "voice-controllable" means: **an op exists for it, the op is in the registry, and a person can
 name its arguments out loud.**
 
 ## 1. The rules
 
-**V1. One op behind every action.** Every action a person can take (a Trowel row action or key, a form's submit, a chip, a view's
-command, an Island button, a bar-widget click, a CLI command, a setting) calls an `almanacd` op with a typed request. The UI holds no
+**V1. One op behind every action.** Every action a person can take (a Katniss row action or key, a form's submit, a chip, a view's
+command, an Island button, a bar-widget click, a CLI command, a setting) calls an `katnissd` op with a typed request. The UI holds no
 logic of its own: if a view works something out (a filter, a default, a grouping, a summary, a prefilled field), that is an op or part
 of one. A feature is not done while any of its actions exists only in the UI.
 
@@ -31,7 +31,7 @@ speech-to-text cleanup snaps near-misses to, A17.4), or it will be misheard.
 **V4. "This" works.** A view that shows or selects an item tells the assistant what it is (view id and row) when the assistant is opened
 from it or while it is on screen, so "mark this done" or "send this to Jazer" acts on what the person is looking at.
 
-**V5. A class, and the person confirms what leaves.** Each capability is one of: `read`, `local` (changes Almanac's or Trowel's own
+**V5. A class, and the person confirms what leaves.** Each capability is one of: `read`, `local` (changes Katniss's or Katniss's own
 data, can be undone), `outside` (reaches another person or service: Slack, mail, Jira, social), `system` (the session or a process:
 shutting down, ending a process, deleting), `spend` (uses the model subscription), `person-only` (settings, sign-ins, purges, confirming).
 `outside` and `system` actions are previews (a pending action or an A16 diff) that the person confirms with ↵, a click or a spoken
@@ -64,7 +64,7 @@ recorded tool call (no model in tests, CLAUDE.md). Its example requests join the
 
 ## 2. Checklist for a change
 
-- [ ] Every new action in Trowel, the Island, the bar widget or the CLI calls an op; nothing is computed only in the UI (V1).
+- [ ] Every new action in Katniss, the Island, the bar widget or the CLI calls an op; nothing is computed only in the UI (V1).
 - [ ] Each new op has a capability entry with class, undo, surfaces and example requests, or an `EXCLUDED` reason (V2, V5, V6).
 - [ ] Its arguments can be said: names and titles resolve, dates and durations in words, new kinds are in `resolve` and the
       vocabulary (V3).
@@ -77,34 +77,34 @@ recorded tool call (no model in tests, CLAUDE.md). Its example requests join the
 ## 3. How it is enforced
 
 - **Now:** this checklist in review, and `docs/CAPABILITIES.md` (the inventory, §6) updated in the same commit as the feature.
-- **From A17.2:** the capability registry in code, and the coverage test that fails on any `almanacd` op or Trowel op without an entry
+- **From A17.2:** the capability registry in code, and the coverage test that fails on any `katnissd` op or Katniss op without an entry
   or an exclusion.
 - **From A17.3:** the fake-model assistant tests, and the end-to-end acceptance of A17.
 
 ## 4. What does not have to be voice-controllable
 
 Since D41 nothing a person can do is off limits for the voice assistant: what D25 and D38 kept as the person's (confirming,
-discarding, settings, sign-ins, purging, resolving Inbox items, clipboard clear/pause/import, Trowel's settings) is a capability
+discarding, settings, sign-ins, purging, resolving Inbox items, clipboard clear/pause/import, Katniss's settings) is a capability
 too, in the `system` class (or `spend`), so it is a preview or a question the person answers by voice, ↵ or a click; the model
-never answers it itself (D31). D26's social posts stay ↵ in Trowel (LinkedIn's terms). What remains excluded is what is not an
+never answers it itself (D31). D26's social posts stay ↵ in Katniss (LinkedIn's terms). What remains excluded is what is not an
 action: handshakes, event streams, the extension and panel wire, and moving inside a view with the mouse or keys (selection,
 scrolling, paging, resizing). Each is listed with its reason, so a gap is never silent. Agents on the MCP keep D25 (`person-only`
 there means "not a tool").
 
-## 5. Trowel's side (generic, in Trowel's `CLAUDE.md`)
+## 5. Katniss's side (generic, in Katniss's `CLAUDE.md`)
 
-Trowel stays standalone and AI-free (D1), so its rule says nothing about voice or Almanac: **every user-facing action is a socket op**
+Katniss stays standalone and AI-free (D1), so its rule says nothing about voice or Katniss: **every user-facing action is a socket op**
 (`PROTOCOL.md`) with typed parameters; the QML calls the op and never does the action itself; ops accept names and text queries, not
 only ids; and each op says whether it needs a second confirmation. Any client (the CLI, a script, an extension) can then do what the
-panel does, and Almanac's assistant uses that through D35.
+panel does, and Katniss's assistant uses that through D35.
 
 ## 6. The capability inventory (`docs/CAPABILITIES.md`)
 
-One row per action a person can take, across Trowel's own views and Almanac's (views, Island, bar widget, CLI):
+One row per action a person can take, across Katniss's own views and Katniss's (views, Island, bar widget, CLI):
 
-| Surface | Action (as the person sees it) | Op (Almanac or Trowel) | Class | Undo | Speakable arguments | Example request | Status |
+| Surface | Action (as the person sees it) | Op (Katniss or Katniss) | Class | Undo | Speakable arguments | Example request | Status |
 |---|---|---|---|---|---|---|---|
 
 Status is one of: `voice-ready` (the op exists, the MCP or assistant can call it, arguments can be said), `op-only` (the op exists but
 is not yet a tool), `ui-only` (no op: a gap to fix under V1), `excluded` (with the reason, §4). The capability audit (the next step
-after A17's spikes) fills it from the real code: every `almanacd` op, every Trowel op, every Trowel and Almanac view's actions and keys.
+after A17's spikes) fills it from the real code: every `katnissd` op, every Katniss op, every Katniss and Katniss view's actions and keys.

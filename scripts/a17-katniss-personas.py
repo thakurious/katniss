@@ -21,8 +21,8 @@ import time
 import wave
 
 HOME = os.path.expanduser("~")
-Q = f"{HOME}/.cache/almanac-build/qwen3-tts.cpp"
-OUT = f"{HOME}/.local/share/almanac/voice-bench/katniss-personas"
+Q = f"{HOME}/.cache/katniss-build/qwen3-tts.cpp"
+OUT = f"{HOME}/.local/share/katniss/voice-bench/katniss-personas"
 
 LINES = [
     "On it. Checking Slack for Robin's messages.",

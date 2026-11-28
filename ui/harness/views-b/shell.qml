@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
-import "Trowel"
+import "Katniss"
 
 // Phase 17.F part B, offscreen: the surfaces the panel harness can't reach on its own. Onboarding's five steps in the
 // panel's window size (plus the model downloading and a failed download), Quick Look with a fake result, and the
@@ -140,7 +140,7 @@ ShellRoot {
       if (st.look) {
         look.forceActiveFocus()
       } else if (st.island) {
-        island.activities = [{"id": "note", "icon": "✎", "title": "Almanac note", "priority": 5, "actions": []}, {"id": "rec", "icon": "record", "title": "Recording", "priority": 4, "actions": []}]
+        island.activities = [{"id": "note", "icon": "✎", "title": "Katniss note", "priority": 5, "actions": []}, {"id": "rec", "icon": "record", "title": "Recording", "priority": 4, "actions": []}]
       } else {
         onboard.step = st.step
         onboard.modelInfo = st.model || ({})

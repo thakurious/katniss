@@ -1,10 +1,10 @@
-// Unit tests for ui/qml/Trowel/Keys.js (the key map as data, a QML `.pragma library` file) under node:
+// Unit tests for ui/qml/Katniss/Keys.js (the key map as data, a QML `.pragma library` file) under node:
 //   node scripts/keys-test.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/Keys.js", import.meta.url), "utf8").replace(/^\.pragma library\s*$/m, "");
+const src = readFileSync(new URL("../ui/qml/Katniss/Keys.js", import.meta.url), "utf8").replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { GLOBAL, POOL, READING, ANYWHERE, nameOf, meaningOf, labelName, bindable };", M);
 const K = M.M;

@@ -1,0 +1,19 @@
+[Unit]
+Description=Katniss search daemon
+Documentation=https://github.com/thakurious/katniss-panel
+After=katniss-paneld.socket
+Requires=katniss-paneld.socket
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/katniss-paneld
+Restart=on-failure
+RestartSec=2
+StartLimitBurst=5
+StartLimitIntervalSec=60
+MemoryHigh=400M
+WatchdogSec=30
+NotifyAccess=main
+
+[Install]
+WantedBy=default.target

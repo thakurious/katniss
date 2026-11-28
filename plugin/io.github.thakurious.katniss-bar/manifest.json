@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.thakurious.katniss-bar",
+  "name": "Katniss",
+  "version": "0.2.0",
+  "author": "thakurious",
+  "license": "MIT",
+  "description": "Records calls from the bar through katnissd: level meters, elapsed time, the processing step.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Katniss",
+    "description": "Click to start or stop a recording (it can also start by itself when a call begins). Middle click twice discards. Right click opens Katniss's Meetings.",
+    "category": "Audio",
+    "aliases": [
+      "katniss",
+      "record",
+      "call",
+      "meeting"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

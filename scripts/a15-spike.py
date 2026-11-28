@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A15.0 spike: check the LinkedIn and X API details the docs leave open (docs/PLAN.md A15.0).
 
-Throwaway: `almanac social …` replaces it in A15.1. Standard library only. Client ids and secrets come from the
+Throwaway: `katniss social …` replaces it in A15.1. Standard library only. Client ids and secrets come from the
 keyring (`secret-tool`, see docs/SOCIAL-SETUP.md); tokens are stored there too and never printed. Nothing public
 happens unless a `post`/`length` subcommand runs and the human types yes (or the agent passes --yes after the
 human said yes in chat).
@@ -45,14 +45,14 @@ WORK = tempfile.mkdtemp(prefix="a15-spike-")
 # ---------- keyring, HTTP, sign-in ----------
 
 def kr_get(key):
-    r = subprocess.run(["secret-tool", "lookup", "service", "almanac", "key", key], capture_output=True, text=True)
+    r = subprocess.run(["secret-tool", "lookup", "service", "katniss", "key", key], capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
         sys.exit(f"keyring: no '{key}' yet (docs/SOCIAL-SETUP.md)")
     return r.stdout.strip()
 
 
 def kr_put(key, label, value):
-    r = subprocess.run(["secret-tool", "store", "--label", label, "service", "almanac", "key", key],
+    r = subprocess.run(["secret-tool", "store", "--label", label, "service", "katniss", "key", key],
                        input=value, text=True, capture_output=True)
     if r.returncode != 0:
         sys.exit(f"keyring: could not store '{key}': {r.stderr.strip()}")
@@ -205,7 +205,7 @@ def li_auth(args):
     if "access_token" not in j:
         sys.exit(f"token exchange: {token_error(st, b)}")
     expires_in = int(j.get("expires_in", 0))
-    kr_put("social-linkedin-token", "Almanac LinkedIn token",
+    kr_put("social-linkedin-token", "Katniss LinkedIn token",
            json.dumps({"access_token": j["access_token"], "expires_at": int(time.time()) + expires_in}))
     print(f"LinkedIn token stored: expires in {expires_in // 86400} days; scope: {j.get('scope')}; "
           f"refresh token offered: {'yes' if 'refresh_token' in j else 'no'}")
@@ -278,7 +278,7 @@ def li_post(args):
 def li_length(args):
     tok = li_token()
     urn, name = li_person(tok)
-    text = ("Almanac length test, please ignore. " * 90)[:3001]
+    text = ("Katniss length test, please ignore. " * 90)[:3001]
     confirm(args, f"Post 3 001 characters to LinkedIn as {name}, Connections only, deleted at once if it is accepted")
     post = li_report(*li_create(args, tok, urn, li_escape(text), "CONNECTIONS"))
     if post:
@@ -310,7 +310,7 @@ def x_tokens():
 def x_store(j, username=None, old=None):
     t = {"access_token": j["access_token"], "refresh_token": j.get("refresh_token"),
          "expires_at": int(time.time()) + int(j.get("expires_in", 0)), "username": username or (old or {}).get("username")}
-    kr_put("social-x-token", "Almanac X token", json.dumps(t))
+    kr_put("social-x-token", "Katniss X token", json.dumps(t))
     return t
 
 
@@ -360,7 +360,7 @@ def x_whoami(args):
     d = json.loads(b)["data"]
     if t.get("username") != d["username"]:
         t["username"] = d["username"]
-        kr_put("social-x-token", "Almanac X token", json.dumps(t))
+        kr_put("social-x-token", "Katniss X token", json.dumps(t))
     print(f"X: @{d['username']} (id {d['id']})")
 
 
@@ -430,7 +430,7 @@ def selftest(args):
     with socket.socket() as s:
         s.bind(("127.0.0.1", PORT))
     for key in ("social-linkedin-client-id", "social-linkedin-client-secret", "social-x-client-id"):
-        r = subprocess.run(["secret-tool", "lookup", "service", "almanac", "key", key], capture_output=True, text=True)
+        r = subprocess.run(["secret-tool", "lookup", "service", "katniss", "key", key], capture_output=True, text=True)
         print(f"keyring {key}: {'present' if r.returncode == 0 and r.stdout.strip() else 'missing'}")
     print(f"selftest ok: escaping, PKCE, test video {os.path.getsize(vid)} B, test image {os.path.getsize(img)} B, port {PORT} free")
 

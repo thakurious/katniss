@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L4 panel checks on the offscreen harness against `troweld --mock` (build troweld first):
+"""L4 panel checks on the offscreen harness against `katniss-paneld --mock` (build katniss-paneld first):
     python3 -I ui/harness/check.py
 Asserts the selection and rows the plugin's Panel shows for scripted input; screenshots land in
 ui/harness/out/ for a look."""
@@ -123,7 +123,7 @@ steps = [
     {"do": "key", "key": 78, "mods": 67108864, "wait": 300}, {"do": "log", "what": "nav-ctrl-n-plain"},
     {"do": "key", "key": 78, "mods": 100663296, "wait": 500}, {"do": "log", "what": "nav-ctrl-n"},
     {"do": "esc", "wait": 500}, {"do": "log", "what": "nav-ctrl-n-back"},
-    # The query field's indexing badge (2026-11-26): what `status` says, as troweld sends it (a code pass shows only
+    # The query field's indexing badge (2026-11-26): what `status` says, as katniss-paneld sends it (a code pass shows only
     # once it has had work for 2 s, with cumulative numbers; between passes, and once a pass is done, nothing).
     {"do": "esc", "wait": 300}, {"do": "open", "wait": 400},
     {"do": "call", "fn": "harnessStatus", "args": [{"phase": "indexing", "main": {"done": 0, "total": 0}, "code": {"done": 30, "total": 120}}], "wait": 100}, {"do": "log", "what": "badge-code"},
@@ -170,33 +170,33 @@ ext = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logext", "what": "x
        {"do": "enter", "wait": 900}, {"do": "logext", "what": "x-off"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(ext), str(here / "out-ext")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
-# Phase 14: what an extension can draw (tests/ext-demo/almanac_like.py): chips, counts, group counts, a properties
+# Phase 14: what an extension can draw (tests/ext-demo/katniss_like.py): chips, counts, group counts, a properties
 # block, a toast with Undo, and a form that ↵ saves with a date picker and a searchable project.
-p14 = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200}, {"do": "logui", "what": "p14-open"},
+p14 = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:katniss:todos", "wait": 1200}, {"do": "logui", "what": "p14-open"},
        {"do": "down", "wait": 250}, {"do": "down", "wait": 250}, {"do": "down", "wait": 700}, {"do": "logui", "what": "p14-row"},
        {"do": "enter", "wait": 900}, {"do": "logui", "what": "p14-toast"},
        {"do": "up", "wait": 250}, {"do": "up", "wait": 250}, {"do": "up", "wait": 800},
        {"do": "logui", "what": "p14-form"}, {"do": "enter", "wait": 500}, {"do": "logui", "what": "p14-form-in"},
        {"do": "call", "target": "extform", "fn": "openPicker", "args": ["due", "fri"], "wait": 400}, {"do": "logui", "what": "p14-picker"}, {"do": "shot", "name": "p14-picker"}]
-p14b = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200},
+p14b = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:katniss:todos", "wait": 1200},
         {"do": "down", "wait": 250}, {"do": "down", "wait": 250}, {"do": "down", "wait": 700},
         {"do": "actions", "wait": 400}, {"do": "logui", "what": "p14-actions"}, {"do": "shot", "name": "p14-actions"}]
 # An action that opens a form (Edit, from Ctrl+K or its key) must leave the form on screen: the search view's own preview pane
 # must not also ask the extension and overwrite it with a plain preview.
-p14c = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:todos", "wait": 1200},
+p14c = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:katniss:todos", "wait": 1200},
         {"do": "down", "wait": 250}, {"do": "down", "wait": 700}, {"do": "logui", "what": "p14c-before"},
         {"do": "call", "target": "ext", "fn": "runAction", "args": ["edit"], "wait": 1200}, {"do": "logui", "what": "p14c-after"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14c), str(here / "out-p14c")], capture_output=True, text=True,
-                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "katniss_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14b), str(here / "out-p14b")], capture_output=True, text=True,
-                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "katniss_like.py"))).stdout
 out += subprocess.run([str(here / "run.sh"), json.dumps(p14), str(here / "out-p14")], capture_output=True, text=True,
-                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
-# Phase 17.E (design system forms): Almanac's Jira edit (ScreenJiraEdit) draws its title and description, the priority as a
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "katniss_like.py"))).stdout
+# Phase 17.E (design system forms): Katniss's Jira edit (ScreenJiraEdit) draws its title and description, the priority as a
 # segmented control with the current value selected, the status as a dropdown (one label given twice drawn once), number
 # and duration fields; the action bar's primary is the submit; a field that can't be read says why under it; ↵ (the
 # primary, with the form holding the keys) sends typed values.
-p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:jira", "wait": 1500}, {"do": "logui", "what": "p17e-list"},
+p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:katniss:jira", "wait": 1500}, {"do": "logui", "what": "p17e-list"},
         {"do": "call", "target": "extform", "fn": "logState", "args": ["p17e-form"]},
         {"do": "enter", "wait": 400}, {"do": "logui", "what": "p17e-in"},
         {"do": "call", "target": "extform", "fn": "openSelect", "args": ["status", ""], "wait": 300},
@@ -207,8 +207,8 @@ p17e = [{"do": "ready"}, {"do": "open"}, {"do": "command", "id": "ext:almanac:ji
         {"do": "call", "target": "extform", "fn": "set", "args": ["priority", "high"]},
         {"do": "enter", "wait": 900}, {"do": "logui", "what": "p17e-sent"}]
 out += subprocess.run([str(here / "run.sh"), json.dumps(p17e), str(here / "out-p17e")], capture_output=True, text=True,
-                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
-# Phase 17.G (protocol v5) against almanac_like.py: a row action's `push` and an extension's `ext_push` push a `detail`
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "katniss_like.py"))).stdout
+# Phase 17.G (protocol v5) against katniss_like.py: a row action's `push` and an extension's `ext_push` push a `detail`
 # view that Esc pops back to the exact row; the detail card spans the body (content 624 px, padding 20 × 28); the query
 # filters a transcript live and ↵ sends it with the enter action; a toast with the same id updates in place; an Ask
 # answer streams status → text → sources → suggestions → finish; Ctrl+2 opens source 2; → enters the reading zone (Tab
@@ -223,7 +223,7 @@ def rk(k, mods=0, text=""):
     return {"do": "readkey", "key": GK[k], "mods": mods, "text": text, "wait": 250}
 p17g = [{"do": "ready"}, {"do": "open"}, {"do": "log", "what": "g-caps"},
   # Calls: push by an action's `push` (no round trip), pop back to the row.
-  {"do": "command", "id": "ext:almanac:calls", "wait": 1200}, {"do": "logdetail", "what": "g-calls"}, {"do": "shot", "name": "calls"},
+  {"do": "command", "id": "ext:katniss:calls", "wait": 1200}, {"do": "logdetail", "what": "g-calls"}, {"do": "shot", "name": "calls"},
   {"do": "key-enter", "wait": 1200}, {"do": "logdetail", "what": "g-meeting"}, {"do": "shot", "name": "meeting"},
   {"do": "esc", "wait": 600}, {"do": "logdetail", "what": "g-back1"},
   # The second row: the action goes to the extension, which answers with ext_push.
@@ -242,7 +242,7 @@ p17g = [{"do": "ready"}, {"do": "open"}, {"do": "log", "what": "g-caps"},
   {"do": "call", "fn": "harnessSheet", "args": [False], "wait": 400}, {"do": "logdetail", "what": "g-guard-cancel"},
   {"do": "esc", "wait": 500}, {"do": "call", "fn": "harnessSheet", "args": [True], "wait": 700}, {"do": "logdetail", "what": "g-guard-ok"},
   # Ask: thinking, stream, sources, Ctrl+2, reading zone.
-  {"do": "open", "wait": 400}, {"do": "command", "id": "ext:almanac:ask", "wait": 700}, {"do": "logdetail", "what": "g-ask-mid"}, {"do": "shot", "name": "ask-thinking"},
+  {"do": "open", "wait": 400}, {"do": "command", "id": "ext:katniss:ask", "wait": 700}, {"do": "logdetail", "what": "g-ask-mid"}, {"do": "shot", "name": "ask-thinking"},
   {"do": "wait", "wait": 2600}, {"do": "logdetail", "what": "g-ask-done"}, {"do": "shot", "name": "ask"},
   key("2", CTRL, "2"), {"do": "logdetail", "what": "g-ctrl2"},
   {"do": "type", "text": "", "wait": 300},
@@ -258,7 +258,7 @@ p17g = [{"do": "ready"}, {"do": "open"}, {"do": "log", "what": "g-caps"},
   {"do": "esc", "wait": 600}, {"do": "logdetail", "what": "g-sessionless-back"},
 ]
 out += subprocess.run([str(here / "run.sh"), json.dumps(p17g), str(here / "out-p17g")], capture_output=True, text=True,
-                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "almanac_like.py"))).stdout
+                      env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "katniss_like.py"))).stdout
 # ext-ui-4 (Phase 17 completion contract) against demo.py: `ext_view_state` (loading bar + list skeleton, status),
 # the search accessory (dropdown by a real click and by Ctrl+K and keys, date by Ctrl+K and keys, status shown, Esc closes
 # the popover first), a view-level action key, `bad_key` coming back to the extension, a grid (2D arrows, a click, ↵,
@@ -349,7 +349,7 @@ if "--golden" in sys.argv:
     path.write_text(json.dumps(steady(states), indent=1, sort_keys=True) + "\n")
     print(f"recorded {len(states)} states in {path}")
     sys.exit(0)
-noise = [l for l in out.splitlines() if "HARNESS" not in l and not re.search(r"Cannot open: file:///tmp/trowel-mock|undefined member", l)]
+noise = [l for l in out.splitlines() if "HARNESS" not in l and not re.search(r"Cannot open: file:///tmp/katniss-panel-mock|undefined member", l)]
 
 checks = [
     ("strong app match is row 0 and selected", lambda s: s["fire"]["selection"] == "app:firefox" and s["fire"]["rows"][:2] == ["hdr:apps", "app:firefox"]),
@@ -377,7 +377,7 @@ checks = [
     ("Esc closes; reopening soon is All, not Code", lambda s: s["code-reopen"]["tab"] == "all" and s["code-reopen"]["codeMode"] is False),
     ("reopened after 90 s: a blank search (Home)", lambda s: s["popped"]["view"] == "search" and s["popped"]["query"] == "" and s["popped"]["phase"] == "home"),
     ("the summon payload opens the clipboard view", lambda s: s["bar-summon"]["view"] == "clipboard" and s["bar-summon"]["selection"] == "clip:808"),
-    ("'settings' finds the Trowel Settings command", lambda s: s["set-cmd"]["selection"] == "cmd:settings"),
+    ("'settings' finds the Katniss Settings command", lambda s: s["set-cmd"]["selection"] == "cmd:settings"),
     ("Enter on it opens Settings: every section, the shortcut first", lambda s: s["set-open"]["view"] == "settings" and s["set-open"]["selection"] == "set:hotkey" and "hdr:Index & Storage" in s["set-open"]["rows"]),
     ("Enter on a switch flips it from the list", lambda s: s["set-batt"]["setting"] == "battery" and s["set-batt"]["cfg"]["index_on_battery"] is True and not s["set-batt"]["detailFocus"]),
     ("← on a choice steps it down", lambda s: s["set-pop"]["cfg"]["ui"]["pop_to_root_seconds"] == 60 and s["set-pop"]["cfg"]["ui"]["reduce_motion"] is False),
@@ -396,7 +396,7 @@ checks = [
     ("a typed '10 tea' is offered and selected", lambda s: s["timer-typed"]["selection"] == "tnew:typed" and s["timer-typed"]["title"] == "Start 10:00 · tea"),
     ("Esc from Timer goes back", lambda s: s["timers-back"]["view"] == "search"),
     ("Process Monitor: grouped by app, the busiest first", lambda s: s["procs"]["view"] == "procs" and s["procs"]["rows"][0] == "app:app-ghostty-surface-transient-9.scope"),
-    ("Tab sorts by GPU: the worker first", lambda s: s["procs-gpu"]["procSort"] == "gpu" and s["procs-gpu"]["rows"][0] == "app:troweld.service"),
+    ("Tab sorts by GPU: the worker first", lambda s: s["procs-gpu"]["procSort"] == "gpu" and s["procs-gpu"]["rows"][0] == "app:katniss-paneld.service"),
     ("↵ once arms End", lambda s: s["procs-armed"]["procArmed"] == "app:app-ghostty-surface-transient-9.scope"),
     ("↵ twice ends it: gone from the list", lambda s: "app:app-ghostty-surface-transient-9.scope" not in s["procs-killed"]["rows"] and s["procs-killed"]["procArmed"] == ""),
     ("Esc from Process Monitor goes back", lambda s: s["procs-back"]["view"] == "search"),
@@ -475,8 +475,8 @@ checks = [
     ("17.B: Ctrl+K with nothing selected opens nothing", lambda s: s["ds-later-actions"]["actionsOpen"] is False),
     ("17.G: hello advertises ext-ui-3", lambda s: "ext-ui-3" in s["g-caps"]["caps"]),
     ("17.G: a row action's push opens a detail view on top, no round trip", lambda s: s["g-meeting"]["crumb"] == "Meeting" and s["g-meeting"]["layout"] == "detail" and s["g-meeting"]["depth"] == 1 and s["g-meeting"]["back"] == "Back" and s["g-meeting"]["title"].startswith("Orbit")),
-    ("17.G: Esc pops back to the same row", lambda s: s["g-back1"]["crumb"] == "Calls" and s["g-back1"]["depth"] == 0 and s["g-back1"]["selection"] == "x:almanac:m1" and s["g-calls"]["selection"] == "x:almanac:m1"),
-    ("17.G: ext_push from the extension pushes too, and pops back to its row", lambda s: s["g-pushed2"]["title"] == "Weekly sync" and s["g-pushed2"]["depth"] == 1 and s["g-back2"]["crumb"] == "Calls" and s["g-back2"]["selection"] == "x:almanac:m2"),
+    ("17.G: Esc pops back to the same row", lambda s: s["g-back1"]["crumb"] == "Calls" and s["g-back1"]["depth"] == 0 and s["g-back1"]["selection"] == "x:katniss:m1" and s["g-calls"]["selection"] == "x:katniss:m1"),
+    ("17.G: ext_push from the extension pushes too, and pops back to its row", lambda s: s["g-pushed2"]["title"] == "Weekly sync" and s["g-pushed2"]["depth"] == 1 and s["g-back2"]["crumb"] == "Calls" and s["g-back2"]["selection"] == "x:katniss:m2"),
     ("17.G: a detail view is drawn full width (no list, card 808, content 624, padding 20 x 28), the field live", lambda s: s["g-meeting"]["listShown"] is False and s["g-meeting"]["cardWidth"] >= 800 and s["g-meeting"]["contentWidth"] == 624 and s["g-meeting"]["padX"] == 28 and s["g-meeting"]["padY"] == 20 and s["g-meeting"]["fieldShown"] is True and s["g-meeting"]["blocks"][-1] == "transcript"),
     ("17.G: typing filters the transcript (hits drawn) and the status says so", lambda s: s["g-filter"]["query"] == "royalty" and s["g-filter"]["hits"] == 2 and s["g-filter"]["status"] == "2 matches in the transcript" and s["g-meeting"]["hits"] == 0),
     ("17.G: ↵ with text runs the enter action with the query", lambda s: s["g-enter-query"]["toast"] == "Opening in Obsidian at \u201croyalty\u201d"),
@@ -489,9 +489,9 @@ checks = [
     ("17.G: Ctrl+A then Ctrl+C copies the whole detail as plain text", lambda s: s["g-copy"]["allSelected"] is True and s["g-copy"]["copied"].startswith("Which payment providers do we use?\n\nYou use Stripe,") and "[1] Paygate provider with webhooks and refunds \u00b7 PR \u00b7 25 Aug" in s["g-copy"]["copied"]),
     ("17.G: a typed character leaves the reading zone into the query", lambda s: s["g-typed"]["reading"] is False and s["g-typed"]["query"] == "w"),
     ("17.G: a follow-up draws the earlier turn above (blocks_before, a folded mail) and clears the field", lambda s: s["g-followup"]["question"] == "And PayCo?" and s["g-followup"]["before"] == ["turn", "paragraph", "mail:collapsed"] and s["g-followup"]["query"] == "" and s["g-followup"]["streaming"] is False),
-    ("17.G: an ext_push without a session pushes onto the view on screen; Esc returns", lambda s: s["g-sessionless"]["crumb"] == "Meeting" and s["g-sessionless"]["depth"] == 1 and s["g-sessionless-back"]["crumb"] == "Ask Almanac" and s["g-sessionless-back"]["question"] == "And PayCo?"),
+    ("17.G: an ext_push without a session pushes onto the view on screen; Esc returns", lambda s: s["g-sessionless"]["crumb"] == "Meeting" and s["g-sessionless"]["depth"] == 1 and s["g-sessionless-back"]["crumb"] == "Ask Katniss" and s["g-sessionless-back"]["question"] == "And PayCo?"),
     ("17.G: a page form shows a readonly value and a disabled field", lambda s: s["g-form"]["formPage"] is True and s["g-form"]["form"]["fields"][0]["mode"] == "readonly" and s["g-form"]["form"]["fields"][0]["shown"].startswith("Orbit") and s["g-form"]["form"]["fields"][1]["disabled"] is True and s["g-form"]["footer"] == ["\u21b5 Save note", "esc Back"]),
-    ("17.G: dirty_guard: leaving a changed form asks; Cancel stays, Discard pops to the row", lambda s: s["g-guard"]["sheet"] is True and s["g-guard"]["sheetTitle"] == "Discard your changes?" and s["g-guard"]["crumb"] == "Meeting note" and s["g-guard-cancel"]["sheet"] is False and s["g-guard-cancel"]["crumb"] == "Meeting note" and s["g-guard-ok"]["crumb"] == "Calls" and s["g-guard-ok"]["selection"] == "x:almanac:m3"),
+    ("17.G: dirty_guard: leaving a changed form asks; Cancel stays, Discard pops to the row", lambda s: s["g-guard"]["sheet"] is True and s["g-guard"]["sheetTitle"] == "Discard your changes?" and s["g-guard"]["crumb"] == "Meeting note" and s["g-guard-cancel"]["sheet"] is False and s["g-guard-cancel"]["crumb"] == "Meeting note" and s["g-guard-ok"]["crumb"] == "Calls" and s["g-guard-ok"]["selection"] == "x:katniss:m3"),
     ("ext-ui-4: hello advertises ext-ui-4", lambda s: "ext-ui-4" in s["q-caps"]["caps"]),
     ("ext-ui-4: ext_view_state loading: the loading bar, a list skeleton instead of the empty state, its status", lambda s: s["q-loading"]["loading"] is True and s["q-loading"]["skeleton"] is True and s["q-loading"]["empty"] is False and s["q-loading"]["rows"] == [] and s["q-loading"]["status"] == "Reading the process list\u2026"),
     ("ext-ui-4: loading false ends both; the status ext_view_state sent replaces the view's", lambda s: s["q-loaded"]["loading"] is False and s["q-loaded"]["skeleton"] is False and s["q-loaded"]["status"] == "3 apps" and len(s["q-loaded"]["rows"]) == 3),
@@ -513,7 +513,7 @@ checks = [
     ("ext-ui-4: Ctrl+→ opens the tile's detail beside a 3-column grid, in reading focus; Esc closes it", lambda s: s["q-g-detail"]["grid"]["detail"] is True and s["q-g-detail"]["grid"]["cols"] == 3 and s["q-g-detail"]["reading"] is True and s["q-g-detail"]["previewTitle"] == "Screenshot 3" and s["q-g-detail-closed"]["grid"]["detail"] is False and s["q-g-detail-closed"]["grid"]["cols"] == 4 and s["q-g-detail-closed"]["reading"] is False),
     ("ext-ui-4: Esc returns to the search with its query and the hit selected", lambda s: s["q-back"]["view"] == "search" and s["q-back"]["query"] == "shots" and s["q-back"]["selection"] == "x:demo:g1" and s["q-back"]["stack"] == 0),
     ("ext-ui-4: ⌫ on the empty field does the same", lambda s: s["q-grid-again"]["layout"] == "grid" and s["q-back-bs"]["view"] == "search" and s["q-back-bs"]["query"] == "shots" and s["q-back-bs"]["selection"] == "x:demo:g1"),
-    ("badge: a code pass reads \"Indexing code 25%\" from troweld's cumulative numbers", lambda s: s["badge-code"]["badge"] == "Indexing code 25%"),
+    ("badge: a code pass reads \"Indexing code 25%\" from katniss-paneld's cumulative numbers", lambda s: s["badge-code"]["badge"] == "Indexing code 25%"),
     ("badge: the main index's pass comes first", lambda s: s["badge-main-first"]["badge"] == "Indexing 25%"),
     ("badge: a sync that found nothing, a finished pass and idle show nothing (no 0 % flash)", lambda s: (s["badge-sync-only"]["badge"], s["badge-code-done"]["badge"], s["badge-idle"]["badge"]) == ("", "", "")),
     ("the island holds the seeded timers", lambda s: s["island-state"]["island"] == ["timer:1", "timer:2"] and s["island-state"]["opened"] is True),

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """D42 spike: how far one request that crosses connections gets with full Slack and Jira control.
 
-Usage: scripts/d42-spike.py [--almanac PATH] [--model sonnet] [--effort low] [--out DIR] "the request"
+Usage: scripts/d42-spike.py [--katniss PATH] [--model sonnet] [--effort low] [--out DIR] "the request"
 
-Runs ONE `claude -p` with Almanac's MCP started as `almanac mcp --dry-run`: reads are real (the live daemon, the human's
-own slack-mcp and jira-mcp), and every write anywhere (Almanac's own, Slack's, Jira's) only answers what it would do,
+Runs ONE `claude -p` with Katniss's MCP started as `katniss mcp --dry-run`: reads are real (the live daemon, the human's
+own slack-mcp and jira-mcp), and every write anywhere (Katniss's own, Slack's, Jira's) only answers what it would do,
 so nothing is stored or sent. Same account and isolation as the S2 spike (CLAUDE_CONFIG_DIR, PLAN §1.7; no session
 saved, no settings, no built-in tools, cwd llm-runs). Writes `<out>/report.md` and `<out>/events.jsonl`: these hold
 the person's Slack and Jira text, so keep them out of the repo.
@@ -18,9 +18,9 @@ import time
 
 HOME = os.path.expanduser("~")
 ACCOUNTS = f"{HOME}/.local/state/omarchy/agents/accounts/claude"
-RUNS = f"{HOME}/.local/share/almanac/llm-runs"
-SYSTEM = """You are the person's spoken assistant on their laptop, with Almanac (their work memory) and their whole \
-Slack and Jira through the almanac tools (slack_* and jira_* are live). Today is {today}. This is a DRY RUN: every \
+RUNS = f"{HOME}/.local/share/katniss/llm-runs"
+SYSTEM = """You are the person's spoken assistant on their laptop, with Katniss (their work memory) and their whole \
+Slack and Jira through the katniss tools (slack_* and jira_* are live). Today is {today}. This is a DRY RUN: every \
 tool that changes something only returns the preview it would show the person, and nothing is stored or sent, so \
 carry the request out fully: read what you need, resolve names to the real people, channels, projects and sprints, \
 then call each write tool exactly as you would for real so its preview is produced. When a later step needs an \
@@ -32,7 +32,7 @@ what you could not do."""
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("request")
-    ap.add_argument("--almanac", default=f"{HOME}/.local/bin/almanac")
+    ap.add_argument("--katniss", default=f"{HOME}/.local/bin/katniss")
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--effort", default="low")
     ap.add_argument("--account", default="personal", help="Omarchy Claude account folder under ACCOUNTS")
@@ -41,10 +41,10 @@ def main():
     os.makedirs(RUNS, exist_ok=True)
     os.makedirs(a.out, exist_ok=True)
     cfg = os.path.join(a.out, "mcp.json")
-    json.dump({"mcpServers": {"almanac": {"command": a.almanac, "args": ["mcp", "--dry-run"]}}}, open(cfg, "w"))
+    json.dump({"mcpServers": {"katniss": {"command": a.katniss, "args": ["mcp", "--dry-run"]}}}, open(cfg, "w"))
     cmd = ["claude", "-p", a.request, "--output-format", "stream-json", "--verbose", "--model", a.model,
            "--effort", a.effort, "--no-session-persistence", "--setting-sources", "", "--tools", "",
-           "--strict-mcp-config", "--mcp-config", cfg, "--allowedTools", "mcp__almanac",
+           "--strict-mcp-config", "--mcp-config", cfg, "--allowedTools", "mcp__katniss",
            "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"))]
     env = dict(os.environ, CLAUDE_CONFIG_DIR=f"{ACCOUNTS}/{a.account}")
     t0 = time.monotonic()
@@ -63,7 +63,7 @@ def main():
             if ev.get("type") == "assistant":
                 for part in ev["message"].get("content", []):
                     if part.get("type") == "tool_use":
-                        pending[part["id"]] = {"tool": part["name"].removeprefix("mcp__almanac__"),
+                        pending[part["id"]] = {"tool": part["name"].removeprefix("mcp__katniss__"),
                                                "input": part["input"], "at": t}
                     elif part.get("type") == "text":
                         final = part["text"]

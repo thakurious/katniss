@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
-import "Trowel"
-import "Trowel/LucidePaths.js" as Lucide
+import "Katniss"
+import "Katniss/LucidePaths.js" as Lucide
 
 // Token specimen (Phase 17): every colour token on the panel, the type scale and every icon, saved as one
 // picture so a theme's derivation can be looked at. Offscreen only.
@@ -29,7 +29,7 @@ ShellRoot {
         spacing: 18
 
         Text {
-          text: "Trowel tokens · " + Tokens.model.mode + " · sans " + Type.sans + " · mono " + Type.mono
+          text: "Katniss tokens · " + Tokens.model.mode + " · sans " + Type.sans + " · mono " + Type.mono
           color: Tokens.text
           Component.onCompleted: Type.apply(this, Type.heading)
         }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Offscreen token specimen (Phase 17): ui/harness/tokens/run.sh [out.png]
-# Renders every design-system colour token, type style and Lucide icon in the theme TROWEL_THEME_DIR
+# Renders every design-system colour token, type style and Lucide icon in the theme KATNISS_PANEL_THEME_DIR
 # points at (default: the live Omarchy theme) and prints one HARNESS line with the resolved fonts and tokens.
 set -e
 H=$(dirname "$(readlink -f "$0")")

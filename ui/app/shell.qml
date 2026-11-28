@@ -1,14 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
-import "Trowel"
+import "Katniss"
 
-// trowel-app: search, Quick Look, Onboarding (Settings live in the panel, D26). Separate process
+// panel-app: search, Quick Look, Onboarding (Settings live in the panel, D26). Separate process
 // so a bug here cannot take down omarchy-shell (UI-DESIGN §1 / F18).
 ShellRoot {
   id: rootShell
   property string surface: {
-    var s = Quickshell.env("TROWEL_SURFACE")
+    var s = Quickshell.env("KATNISS_PANEL_SURFACE")
     return (s && s.length) ? s : "search"
   }
   // Folders Continue sets onboarded so indexing can start; keep the wizard
@@ -27,8 +27,8 @@ ShellRoot {
   FloatingWindow {
     id: main
     visible: rootShell.surface === "search" || rootShell.surface === "onboarding"
-    title: "Trowel"
-    // Onboarding takes the panel's window size (design system: Trowel views → Onboarding).
+    title: "Katniss"
+    // Onboarding takes the panel's window size (design system: Katniss views → Onboarding).
     implicitWidth: {
       if (rootShell.surface === "onboarding" || rootShell.wizardOpen || (client.config && client.config.onboarded === false))
         return Tokens.windowWidth
@@ -56,7 +56,7 @@ ShellRoot {
   FloatingWindow {
     id: look
     visible: rootShell.surface === "quicklook"
-    title: "Trowel Quick Look"
+    title: "Katniss Quick Look"
     implicitWidth: 1200
     implicitHeight: 800
     color: Tokens.window

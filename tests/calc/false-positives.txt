@@ -204,7 +204,7 @@ LocalSend
 File Transfer
 localsend
 firewall rules for the staging cluster, see ticket
-https://github.com/thakurious/trowel/pull/7
+https://github.com/thakurious/katniss-panel/pull/7
 #F2A22A
 fn main() { println!("hello"); }
 Screenshot 1920×1200

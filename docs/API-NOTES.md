@@ -35,10 +35,10 @@ marker file):
 
 | flags | model saw `CLAUDE.md` | hook fired |
 |---|---|---|
-| `--setting-sources ""` (Almanac) | no (`NONE`) | no |
+| `--setting-sources ""` (Katniss) | no (`NONE`) | no |
 | `--setting-sources project` (control) | yes (`PELICAN-77`) | yes |
 
-The init event with the Almanac flags shows: `tools: ["StructuredOutput"]`, `mcp_servers: []`, plugins only the
+The init event with the Katniss flags shows: `tools: ["StructuredOutput"]`, `mcp_servers: []`, plugins only the
 three `builtin` ones, none of the user's skills or `enabledPlugins`, `apiKeySource: "none"`, and (no
 `--bare`) `claude-haiku-5-5` for the alias `haiku`, `claude-sonnet-5-5` for `sonnet`.
 Not tested: a user-level `CLAUDE.md` in the config dir (the account dir's symlink points to a file that doesn't
@@ -74,7 +74,7 @@ One JSON object per line. Event types seen: `system/init`, `rate_limit_event`, `
 ```
 
 Sonnet 5.5 citations call (call 5): 27 deltas, time to first token 2.6 s, total 2.6 s, $0.0047, correct `[n]`
-markers on every claim. Citations are plain `[n]` text, validated by Almanac (plan §1.7), no API feature needed.
+markers on every claim. Citations are plain `[n]` text, validated by Katniss (plan §1.7), no API feature needed.
 
 ### Usage signal inside every call: `rate_limit_event`
 
@@ -89,7 +89,7 @@ Each `stream-json` run emits (also with `json`? **not checked**; use `stream-jso
 
 **Units: `utilization` here is a fraction (0.17 = 17 %); `resetsAt` is epoch seconds.** `status` values seen in
 the binary: `allowed`, `allowed_warning` (also carries `utilization`), `rejected`. **Not observed live:** the
-envelope of a call that is actually rate-limited. Almanac must treat `is_error:true` with
+envelope of a call that is actually rate-limited. Katniss must treat `is_error:true` with
 `status:"rejected"` (or an error `result` mentioning limits) as rate-limited; capture the real shape the first
 time it happens and add it here.
 
@@ -131,7 +131,7 @@ Everything else in the object is `null` placeholder fields; ignore unknown field
 will change). The credentials file holds `accessToken`, `refreshToken`, `expiresAt` (ms), `scopes`
 (`user:inference`, `user:profile`, …), `subscriptionType`; the access token had ~7 h left.
 
-Rules for Almanac:
+Rules for Katniss:
 - Read the token at call time, never copy or log it. **Never refresh it**: the refresh token is shared with
   Claude Code, so refreshing from a second client risks invalidating the interactive session. If
   `expiresAt` has passed, skip the endpoint and use `rate_limit_event` from the next `claude -p`; any `claude`
@@ -162,19 +162,19 @@ Rules for Almanac:
 - **Without `--standalone` the CLI talks to opencode's background service** (`opencode serve --service`; here an *older* build,
   2.2.6, than the CLI, 2.4.1). The service has its own environment, so `OPENCODE_DB`, `OPENCODE_CONFIG_CONTENT` and the other
   `OPENCODE_*` variables set by the caller are **ignored**: the run uses the live config and **writes its session into the human's
-  real `~/.local/share/opencode/opencode.db` (`session_v2`)**, where Almanac's own opencode collector would then ingest it as work.
+  real `~/.local/share/opencode/opencode.db` (`session_v2`)**, where Katniss's own opencode collector would then ingest it as work.
   (`--archived` did not keep it out of the table.) Even failed runs leave an empty session row.
 - **With `--standalone` the variables apply**: `OPENCODE_DB=<private file>` keeps the session out of the human's database
   (checked: 2 rows in the private file, 0 new in the real one), `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_CLAUDE_CODE`,
-  `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_FILEWATCHER` accepted. `OPENCODE_CONFIG_CONTENT` with an `agent.almanac`
-  entry was accepted too, and `--agent almanac` ran.
+  `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_FILEWATCHER` accepted. `OPENCODE_CONFIG_CONTENT` with an `agent.katniss`
+  entry was accepted too, and `--agent katniss` ran.
 - **Cost per call (standalone, trivial prompt, same Grok model):** 7.0–7.9 s wall (the model step itself is ~0.25 s; the rest is
   starting opencode) and **~12 000 input tokens** (the default prompt and tool list; the second call shows 11 857 of them as cache
   reads). Turning the tools off in the agent entry did not shrink it noticeably. The service path took 9.6 s on a cold start.
 - **Compare:** a direct `POST /chat/completions` to the same LiteLLM endpoint is 2–3 s, strict `json_schema`, ~100 input tokens (§3).
 - **Decision for the agents abstraction:** an `opencode` agent whose provider is OpenAI-compatible (`options.baseURL` + `apiKey`)
   is called directly with `reqwest`, exactly like the LiteLLM fallback today (fast, schema-validated, no session). Any other provider
-  runs `opencode run --standalone --format json` with a private `OPENCODE_DB` under `~/.local/share/almanac/llm-runs/`, cwd in that
+  runs `opencode run --standalone --format json` with a private `OPENCODE_DB` under `~/.local/share/katniss/llm-runs/`, cwd in that
   directory, a prompt that demands the JSON, validation and one retry in Rust. Never the background service.
 
 ## 5. LinkedIn, posting to a member's own profile (official docs read 2026-11-26 for A15; spike calls below)

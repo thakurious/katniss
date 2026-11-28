@@ -1,8 +1,8 @@
 # Content rendering
 
-Today an extension sends a Markdown string and Trowel hands it to Qt's `TextEdit.MarkdownText`. The audit shows the result: unthemed headings at Qt's sizes (an h1 at ~26 px next to 13 px body), dark-blue default links that cannot be read on a dark ground, indented "paragraphs" where Markdown had soft breaks, raw `[[wiki links]]`, tables in Qt's default grid, no code-block background, overlapping text at the bottom of long notes, and answer spacing faked with no-break spaces. Streaming answers are plain text until done and never become Markdown.
+Today an extension sends a Markdown string and Katniss hands it to Qt's `TextEdit.MarkdownText`. The audit shows the result: unthemed headings at Qt's sizes (an h1 at ~26 px next to 13 px body), dark-blue default links that cannot be read on a dark ground, indented "paragraphs" where Markdown had soft breaks, raw `[[wiki links]]`, tables in Qt's default grid, no code-block background, overlapping text at the bottom of long notes, and answer spacing faked with no-break spaces. Streaming answers are plain text until done and never become Markdown.
 
-The fix is one renderer: **Prose**. It draws a list of typed **blocks** with native QML delegates that use this system's tokens and nothing else. Every long text in Trowel goes through it: Ask answers, meeting notes and transcripts, Memory notes, Daybooks, mail bodies, Jira descriptions and comments, settings help, Inbox items, file passages.
+The fix is one renderer: **Prose**. It draws a list of typed **blocks** with native QML delegates that use this system's tokens and nothing else. Every long text in Katniss goes through it: Ask answers, meeting notes and transcripts, Memory notes, Daybooks, mail bodies, Jira descriptions and comments, settings help, Inbox items, file passages.
 
 ## Blocks
 
@@ -30,17 +30,17 @@ A detail is `{title?, subtitle?, accessories?, properties?, blocks[], actions_hi
 
 ### Inline text
 
-Inline text is a small, safe markup: `**strong**`, `*emphasis*`, `` `code` ``, `[label](url)`, `[n]` citations, `{day:2026-11-25}` dates (rendered with the date rules: "Today", "Fri", "27 Nov"), `{key:Ctrl K}` keycaps. Trowel renders it to Qt `StyledText` with token colors; nothing else is interpreted. Links are `accent-text` with a 40 % underline. `[[Obsidian links]]` become links labelled with their last path segment.
+Inline text is a small, safe markup: `**strong**`, `*emphasis*`, `` `code` ``, `[label](url)`, `[n]` citations, `{day:2026-11-25}` dates (rendered with the date rules: "Today", "Fri", "27 Nov"), `{key:Ctrl K}` keycaps. Katniss renders it to Qt `StyledText` with token colors; nothing else is interpreted. Links are `accent-text` with a 40 % underline. `[[Obsidian links]]` become links labelled with their last path segment.
 
 ### Legacy Markdown
 
-Until every extension sends blocks, Trowel converts a Markdown preview to blocks itself (CommonMark + GFM tables and task lists) before drawing, so legacy previews look the same as block previews. Front matter, HTML comments and Almanac region markers are dropped. A soft line break inside a paragraph is a space; a hard break (two spaces or `\`) is a line break.
+Until every extension sends blocks, Katniss converts a Markdown preview to blocks itself (CommonMark + GFM tables and task lists) before drawing, so legacy previews look the same as block previews. Front matter, HTML comments and Katniss region markers are dropped. A soft line break inside a paragraph is a space; a hard break (two spaces or `\`) is a line break.
 
 ## AI answers (Ask)
 
-The Ask view adopts the message-part model of Vercel's AI SDK UI (the same parts AI Elements draws) and maps each part to a Trowel component. Trowel does not run React or the SDK; it speaks the same vocabulary so an answer is a sequence of typed parts, not one string.
+The Ask view adopts the message-part model of Vercel's AI SDK UI (the same parts AI Elements draws) and maps each part to a Katniss component. Katniss does not run React or the SDK; it speaks the same vocabulary so an answer is a sequence of typed parts, not one string.
 
-| AI SDK part / AI Elements component | Trowel stream event | Drawn as |
+| AI SDK part / AI Elements component | Katniss stream event | Drawn as |
 | --- | --- | --- |
 | `reasoning` / `Reasoning`, `Loader` | `status` `{text}` ("Searching your history", "Reading 12 notes") | `Thinking`: 16 px spinner + shimmering status text, above the answer, removed when the first text arrives (kept collapsed as "Read 12 notes in 2.1 s" after) |
 | `text` / `Response` | `text-delta` `{delta}` | `Prose`: the deltas are parsed as inline Markdown **while streaming** (paragraph and list structure appear live), with the block caret at the end |
@@ -62,6 +62,6 @@ Rules for answers:
 ## Long text
 
 - **Selection and copy:** in reading mode, the whole detail is one selectable document: drag or Shift arrows select across blocks; Ctrl C copies the selection as plain text (Markdown for code blocks and tables); Ctrl A then Ctrl C copies everything.
-- **Size:** previews up to 64 KiB render whole; beyond that the extension sends the first 64 KiB plus `truncated: {shown, total, open_action}` and Trowel draws a closing callout "Showing the first 40 of 300 segments. Open the full transcript (Ctrl ↵)".
+- **Size:** previews up to 64 KiB render whole; beyond that the extension sends the first 64 KiB plus `truncated: {shown, total, open_action}` and Katniss draws a closing callout "Showing the first 40 of 300 segments. Open the full transcript (Ctrl ↵)".
 - **Transcripts:** grouped by speaker run, timestamps `mm:ss` (`h:mm:ss` past an hour), search hits in the query get `accent-soft` behind the segment and the detail scrolls to the first hit.
 - **Truncation in rows** is always end-ellipsis, except file paths (middle-ellipsis keeps the file name).

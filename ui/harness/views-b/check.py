@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Phase 17.F part B checks on the offscreen harness: Trowel's own views on the design system.
-    python3 -I ui/harness/views-b/check.py [out-dir]        (TROWEL_THEME_DIR picks the theme, as for run.sh)
-Runs ui/harness/views-b/run.sh (the panel against `troweld --mock` and the demo extension, then this folder's
+"""Phase 17.F part B checks on the offscreen harness: Katniss's own views on the design system.
+    python3 -I ui/harness/views-b/check.py [out-dir]        (KATNISS_PANEL_THEME_DIR picks the theme, as for run.sh)
+Runs ui/harness/views-b/run.sh (the panel against `katniss-paneld --mock` and the demo extension, then this folder's
 shell for Onboarding, Quick Look and the Island) and checks what each state logged; pictures land in out-dir
 (default ui/harness/out/views-b)."""
 import json, pathlib, re, subprocess, sys

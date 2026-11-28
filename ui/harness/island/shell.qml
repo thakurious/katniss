@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import Quickshell
-import "Trowel"
+import "Katniss"
 
 // Offscreen Island harness: IslandView in a plain window (no layer shell offscreen), driven
 // through its states; each step logs the shape's geometry and saves a picture.

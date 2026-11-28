@@ -1,12 +1,12 @@
 #!/bin/sh
 # Katniss's voices (PLAN A17.11, D45): installs the sherpa-onnx v2.0.3 TTS binary (D21's library, the build with TTS),
 # Supertonic 3 int8 (MIT), Pocket TTS int8 (CC-BY-4.0) and the stock reference clips of the Pocket voices in the catalog
-# (crates/almanac-core/src/voices.rs) into ~/.local/share/almanac/tts. Reuses what the spikes downloaded into
-# ~/.cache/almanac-build/sherpa-tts when it is there; otherwise downloads from the k2-fsa/sherpa-onnx releases and
+# (crates/katniss-core/src/voices.rs) into ~/.local/share/katniss/tts. Reuses what the spikes downloaded into
+# ~/.cache/katniss-build/sherpa-tts when it is there; otherwise downloads from the k2-fsa/sherpa-onnx releases and
 # Kyutai's tts-voices. About 270 MB. Idempotent: a second run changes nothing.
 set -eu
-WORK=${1:-$HOME/.cache/almanac-build/sherpa-tts}
-DEST=$HOME/.local/share/almanac/tts
+WORK=${1:-$HOME/.cache/katniss-build/sherpa-tts}
+DEST=$HOME/.local/share/katniss/tts
 REL=https://github.com/k2-fsa/sherpa-onnx/releases/download
 HF=https://huggingface.co/kyutai/tts-voices/resolve/main
 mkdir -p "$WORK" "$DEST/bin" "$DEST/lib" "$DEST/pocket-voices"

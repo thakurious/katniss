@@ -1,7 +1,7 @@
 #!/bin/sh
-# Phase 17.F part B, offscreen, in the theme TROWEL_THEME_DIR points at (default: the live Omarchy theme):
+# Phase 17.F part B, offscreen, in the theme KATNISS_PANEL_THEME_DIR points at (default: the live Omarchy theme):
 #   ui/harness/views-b/run.sh [out-dir]      (default ui/harness/out/views-b, git-ignored)
-# 1. The panel harness (ui/harness/run.sh, `troweld --mock` and the demo extension) through Settings, Pick theme,
+# 1. The panel harness (ui/harness/run.sh, `katniss-paneld --mock` and the demo extension) through Settings, Pick theme,
 #    Omarchy's menu, Omarchy commands and Extensions (steps.py).
 # 2. This folder's shell.qml: Onboarding's steps, Quick Look and the Island's unknown icon.
 # Prints the HARNESS lines; check.py reads them.

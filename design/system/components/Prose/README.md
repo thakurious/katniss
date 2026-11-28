@@ -1,6 +1,6 @@
 # Prose
 
-The block renderer: every long text in Trowel (answers, notes, transcripts, mail, descriptions, help) is a list of blocks drawn with these styles and nothing else.
+The block renderer: every long text in Katniss (answers, notes, transcripts, mail, descriptions, help) is a list of blocks drawn with these styles and nothing else.
 
 **Provide:** `blocks[]` (heading, paragraph, list, quote, code, table, divider, callout, properties, sources, transcript, diff, mail, timeline, image, metrics, actions_hint). Legacy Markdown is converted to blocks first.
 

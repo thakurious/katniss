@@ -13,9 +13,9 @@ Hard constraints, unchanged from Phase 8:
 
 - **File search does not change.** No fidelity invariant, search constant, prompt, schema column
   of `index.sqlite` or eval gate is touched. The P4 evals re-run with identical numbers at the end.
-- **QML never does work** (UI-DESIGN §1). Sampling, timers, ranking and storage live in `troweld`;
+- **QML never does work** (UI-DESIGN §1). Sampling, timers, ranking and storage live in `katniss-paneld`;
   the panel and the island only draw.
-- **No bar widget** (D25 stands). The island is a layer surface of the existing `trowel` plugin,
+- **No bar widget** (D25 stands). The island is a layer surface of the existing `katniss-panel` plugin,
   under the bar, not a bar entry; `shell.json` is not touched.
 - Every command runs through an allow-list in the daemon, never a string the UI builds.
 
@@ -23,22 +23,22 @@ Hard constraints, unchanged from Phase 8:
 
 ## 0. What exists today (verified 2026-10-26 on this machine)
 
-### Trowel
+### Katniss
 
 - Phase 8 shipped: launcher (apps, commands with learned frecency D19), calculator, clipboard
   history, Settings in the panel (D26), Lock Keyboard (D27), index speed (D28).
-- Built-in commands live in `ui/qml/Trowel/ListMerge.js` `COMMANDS` and open **views** inside the
+- Built-in commands live in `ui/qml/Katniss/ListMerge.js` `COMMANDS` and open **views** inside the
   panel: `clipboard`, `settings`, `keylock` (Panel.qml `root.view`). Each view has its own
   `ListView` (never a swapped model: 2026-10-16 recycled-delegate bug) and its own right pane.
   `Esc`/Backspace on an empty field returns to the search it came from (`goBack`).
-- The keyboard-lock countdown is `KeyLockPill.qml`: a `PanelWindow` (namespace `trowel-popup`,
+- The keyboard-lock countdown is `KeyLockPill.qml`: a `PanelWindow` (namespace `katniss-panel-popup`,
   `WlrLayer.Overlay`, anchored top, `margins.top: 2`, 22 px high). **It sits on top of the bar**
   (bar layer `omarchy-bar` is 0,0 1536×26 logical) and hides the clock. The human wants it below
   the bar, animated like a Dynamic Island, and the same surface reused for other activities.
 - The daemon already: writes the clipboard and sends the paste keystroke (D21, `clip_paste`),
   launches apps from a user-service context (L0.1), keeps `state.sqlite` (v4: apps, learned,
   clipboard, calc history), pushes events to subscribed clients (`subscribe` topics).
-- Harness: `ui/harness/run.sh` renders the plugin's Panel offscreen against `troweld --mock`
+- Harness: `ui/harness/run.sh` renders the plugin's Panel offscreen against `katniss-paneld --mock`
   (`check.py`, 35 checks). Layer surfaces other than the panel are stripped there (no layer-shell
   offscreen), so the island needs its own harness entry point (P2).
 
@@ -48,7 +48,7 @@ Hard constraints, unchanged from Phase 8:
   `drm-cycles-rcs` / `drm-total-cycles-rcs` (render), `-ccs` (compute: our Vulkan worker), `-vcs`
   / `-vecs` (video), `-bcs` (copy), plus memory `drm-resident-gtt`, `drm-resident-system`.
   GPU % of a process = Δ`drm-cycles-*` / Δ`drm-total-cycles-*` summed over its DRM fds. Hyprland,
-  quickshell and the trowel worker all show up.
+  quickshell and the katniss-panel worker all show up.
 - **Per-process disk**: `/proc/<pid>/io` `read_bytes`/`write_bytes` is readable for the user's own
   processes; root's (`/proc/1/io` is `0400 root`) are not. Rows we can't read show "—", never 0.
 - **CPU / RAM**: `/proc/<pid>/stat` (utime+stime), `/proc/<pid>/statm` (RSS);
@@ -97,8 +97,8 @@ It grows out of the bar's bottom edge on appear (scale-y from 0 at the top cente
 back into it on dismiss. Activities are ordered by priority (keyboard lock > timer done > running
 timer > others), at most two visible (split), the rest counted (`+2`).
 
-**Producers** post activities to the daemon (`island_post`), not to QML, so any part of Trowel and
-any script (`trowel island post …`) can use it:
+**Producers** post activities to the daemon (`island_post`), not to QML, so any part of Katniss and
+any script (`katniss-panel island post …`) can use it:
 
 ```json
 {"id": "timer:7", "icon": "timer", "title": "Tea", "subtitle": "Timer",
@@ -125,7 +125,7 @@ a running process-kill confirmation, now-playing, recording indicator: each is j
   of the last 60 s for CPU/GPU/RAM/Disk; GPU split by engine (render/compute/video); VRAM.
 - **Kill**: `Ctrl+K` → Terminate (SIGTERM), Force quit (SIGKILL, offered after 3 s if still alive),
   Copy PID, Show in btop. ↵ = Terminate with a second-↵ confirm (like Clear History). Protected
-  processes (Hyprland, omarchy-shell/quickshell, systemd --user, pipewire/wireplumber, dbus, troweld,
+  processes (Hyprland, omarchy-shell/quickshell, systemd --user, pipewire/wireplumber, dbus, katniss-paneld,
   the lock screen, the user's login shell's session leader) need typing the name, or are refused
   (P-D30).
 - Samples every 1 s **only while the view is open** (subscribe/unsubscribe); nothing runs otherwise.
@@ -142,7 +142,7 @@ state accessory (`On`/`Off` from `omarchy-toggle-enabled`):
 | Toggles | Night Light, Keep Awake (idle), Do Not Disturb, Hide Bar, Touchpad, Suspend in menu |
 | Restart | Restart Wi-Fi, Bluetooth, Audio, Shell |
 | Look | Next Background, Pick Theme (opens a theme list view: `omarchy-theme-list` / `-set`) |
-| Trowel | Pause/Resume Indexing, Pause Clipboard, Lock Keyboard, Trowel Settings |
+| Katniss | Pause/Resume Indexing, Pause Clipboard, Lock Keyboard, Katniss Settings |
 | Omarchy | "All Omarchy commands": every script with `omarchy:summary` and without `omarchy:hidden`, searchable, run in a terminal when it takes args |
 
 They join the main list's **Commands** section and learn frecency (D19). The daemon runs them from
@@ -229,10 +229,10 @@ harness checks for its view, the acceptance command and output pasted into `PROG
 
 ### P0. Spikes (1 day). Record every result in PROGRESS §Verified facts
 
-1. Island surface on the live shell (dev plugin id `io.github.thakurious.trowel-dev`, backup
+1. Island surface on the live shell (dev plugin id `io.github.thakurious.katniss-dev`, backup
    first): a `PanelWindow` anchored top with `margins.top` = bar height + 6, `mask: Region { item:
    shape }`; confirm clicks pass through beside it, it stays above windows and below the bar's
-   popups, blur via the existing `trowel-(panel|popup)` layer rule, and a spring morph runs at
+   popups, blur via the existing `katniss-panel-(panel|popup)` layer rule, and a spring morph runs at
    60 fps (`QSG_RENDER_TIMING=1`, no dropped frames over 60 s).
 2. Where omarchy-shell exposes the bar height and whether the bar can be at the bottom
    (`shell.json` `bar.position`); the island follows the top edge either way.
@@ -246,20 +246,20 @@ harness checks for its view, the acceptance command and output pasted into `PROG
 
 ### P1. Protocol v3, state v5, mock (1–2 days)
 
-`trowel-proto` ops above with serde tests; `state.sqlite` migration 4→5 (tested from a v4 copy);
-`troweld --mock` answers every new op from fixtures (processes with fake GPU/disk, two timers, five
+`katniss-panel-proto` ops above with serde tests; `state.sqlite` migration 4→5 (tested from a v4 copy);
+`katniss-paneld --mock` answers every new op from fixtures (processes with fake GPU/disk, two timers, five
 snippets, an island activity); golden transcripts in `proto_replay`.
 **Acceptance:** `cargo test --workspace` green; `proto_replay` covers each op; a v4 `state.sqlite`
 backup migrates and keeps its clipboard rows.
 
 ### P2. The Island (2–3 days)
 
-- Daemon: activity registry, priorities, TTLs, `island` topic; `trowel island post|dismiss` CLI.
+- Daemon: activity registry, priorities, TTLs, `island` topic; `katniss-panel island post|dismiss` CLI.
 - Plugin: `Island.qml` (replaces `KeyLockPill.qml`): states and morphs of §1.1, split bubble,
   expanded buttons → `island_action`, `reduce_motion`, theme tokens, multi-monitor (the focused
   monitor's top center).
-- Migrate Lock Keyboard: `trowel keyboard lock` posts `{id: "keylock", ends_at, actions: [Unlock]}`;
-  the timer-based unlock (D27) is unchanged; Unlock → `island_action` → `trowel keyboard unlock`.
+- Migrate Lock Keyboard: `katniss-panel keyboard lock` posts `{id: "keylock", ends_at, actions: [Unlock]}`;
+  the timer-based unlock (D27) is unchanged; Unlock → `island_action` → `katniss-panel keyboard unlock`.
 - Harness: an `island` entry point rendering each state offscreen (`ui/harness/island.sh`), pixel
   checks for size/position per state.
 **Acceptance:** live: a 10 s keyboard lock shows the island **below** the bar (bar clock fully
@@ -280,14 +280,14 @@ Parser (table-driven tests: `25m`, `1h 30m`, `90s`, `at 15:30`, `15:30 tea`, `ti
 rejects), scheduler (wall clock, survives restart; suspend handled through the existing F7
 `PrepareForSleep` hook), notifications + sound, island producer, Timer view.
 **Acceptance:** `cargo test` parser table; live: `timer 10s test` → island countdown → alert +
-sound + notification at 10 s (±0.5 s); a 2 min timer survives `systemctl --user restart troweld`.
+sound + notification at 10 s (±0.5 s); a 2 min timer survives `systemctl --user restart katniss-paneld`.
 
 ### P5. Process Monitor (3–4 days)
 
 Sampler (`/proc` + fdinfo + io + cgroup→app), sort/group, history ring, PSS on detail, kill with the
 P-D30 policy; Process Monitor view (chips, live list, sparklines in the pane, Ctrl+K actions).
 **Acceptance:** sampler ≤ 15 ms/tick p95 at ≥ 400 processes (BENCHMARKS row); a test process that
-burns CPU (`yes > /dev/null`) is top under CPU sort within 2 s and Terminate ends it; the trowel
+burns CPU (`yes > /dev/null`) is top under CPU sort within 2 s and Terminate ends it; the katniss-panel
 worker shows GPU % while indexing; protected processes refuse a plain Terminate; harness checks.
 
 ### P6. Snippets (2–3 days)
@@ -330,7 +330,7 @@ wants Snippets sooner.
   PKGBUILD), L0.5 password-manager copy, L6 extras (window switcher, clipboard OCR), 8U upstream
   parity U1–U12.
 - Human questions parked 2026-10-26: whether omasnap should save every capture (`--copy --save`)
-  or Trowel should OCR clipboard images (L6) — "leave it for now".
+  or Katniss should OCR clipboard images (L6) — "leave it for now".
 
 ## 8. Answers
 

@@ -10,7 +10,7 @@
 #include <vector>
 
 // Port of upstream/Sources/LlamaRuntime/LlamaEmbedder.swift.
-namespace trowel {
+namespace panel {
 
 struct WorkerInfo {
     std::string model = "google/embeddinggemma-2";
@@ -81,4 +81,4 @@ struct Models {
 
 Models locate_models();
 
-}  // namespace trowel
+}  // namespace panel

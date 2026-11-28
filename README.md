@@ -1,4 +1,4 @@
-# Almanac
+# Katniss
 
 The agent layer of this Omarchy laptop. It logs every piece of technical work (commits, pushes, PRs,
 Claude Code / Codex / opencode / Cursor / T3 Code sessions) and every meeting (recorded from a bar button,
@@ -8,5 +8,5 @@ Obsidian knowledge map, a daily Daybook and standup, todos, and proactive help o
 Status: **A0 (bootstrap and spikes) in progress.** Start with [`CLAUDE.md`](CLAUDE.md), then [`PROGRESS.md`](PROGRESS.md), then
 [`docs/PLAN.md`](docs/PLAN.md). Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
-Works with [Trowel](../digup-linux) (Super+D) through Trowel's extension protocol; Trowel itself stays a
+Works with [Katniss](../digup-linux) (Super+D) through Katniss's extension protocol; Katniss itself stays a
 standalone app.

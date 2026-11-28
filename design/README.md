@@ -1,7 +1,7 @@
 # Design
 
-- `system/` — **the Trowel design system** (tokens, type, motion, key map, components, content rendering, the extension
-  protocol's UI vocabulary, Trowel's and Almanac's views). It is the spec for how every Trowel surface looks, moves and
+- `system/` — **the Katniss design system** (tokens, type, motion, key map, components, content rendering, the extension
+  protocol's UI vocabulary, Katniss's and Katniss's views). It is the spec for how every Katniss surface looks, moves and
   is driven by the keyboard (decision P-D45 / D1). Read `system/README.md` first, then the numbered sections.
   It is a copy of the Claude Design artifact a private Claude Design canvas (version 1795609558-e377,
   2026-11-25), kept here so every agent can read it offline. **This copy is canonical**; change it in the same commit as
@@ -15,20 +15,20 @@
   `system/04-content-rendering.md`); `ext_view_state {loading, status, search_accessory, empty, scope}`; view
   `search_accessory` (dropdown, date, status); `layout: "grid"`; `push` from a main-search hit; `bad_key` at registration.
   Wire shapes: `EXTENSIONS.md` §Protocol v5 and `PROTOCOL.md`.
-- **Key map**: every global key lives in `ui/qml/Trowel/KeyRouter.qml` and follows `system/02-keyboard.md`; the
+- **Key map**: every global key lives in `ui/qml/Katniss/KeyRouter.qml` and follows `system/02-keyboard.md`; the
   differences fixed in Phase 17.Q are listed in `UI-DESIGN.md` §3.4. Gate: `ui/harness/keymap/check.py`.
-- **Change with AI** (2026-11-26, Almanac asked for it): a pattern any Almanac view can offer (`Shift ↵` on the row, a
+- **Change with AI** (2026-11-26, Katniss asked for it): a pattern any Katniss view can offer (`Shift ↵` on the row, a
   pushed `detail` view whose search bar is the request box, the proposal as a `diff` block, ↵ makes it). Built from
-  existing components and protocol shapes only; spec in `system/06-views-almanac.md` §Change with AI.
-- **Posts** (2026-11-27, Almanac asked for it, LinkedIn first): a composer (`form`), the post's preview as blocks
+  existing components and protocol shapes only; spec in `system/06-views-katniss.md` §Change with AI.
+- **Posts** (2026-11-27, Katniss asked for it, LinkedIn first): a composer (`form`), the post's preview as blocks
   (text as literal paragraphs, `image` blocks, check callouts), scopes Write · Waiting · Sent · Problems, a pushed
   `grid` of recent media, the LinkedIn card and public projects in Settings, three Island activities. Existing
-  components and protocol shapes only; spec in `system/06-views-almanac.md` §Posts.
+  components and protocol shapes only; spec in `system/06-views-katniss.md` §Posts.
 - **Batched Prose**: a long note draws its first 24 blocks at once and the rest in batches (`BENCHMARKS.md`, detail swap).
 
 ## Spec → code
 
-| Design system | QML (`ui/qml/Trowel/`) |
+| Design system | QML (`ui/qml/Katniss/`) |
 | --- | --- |
 | Tokens (colour, spacing, radii, sizes) | `Tokens.qml` (derived by `ThemeModel.js` from the Omarchy theme) |
 | Type | `Type.qml` (`Type.apply(item, Type.body)`, `Type.sans`, `Type.mono`) |

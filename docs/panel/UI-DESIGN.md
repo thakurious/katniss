@@ -1,7 +1,7 @@
 # UI design & motion spec
 
-> **Phase 17 (P-D45, decision D1):** the Trowel design system, `design/system/` (a copy of a private Claude Design canvas; the repo copy is canonical), is the spec
-> for how Trowel looks and moves (tokens, components, key map, motion, content rendering). Where this file and the design system
+> **Phase 17 (P-D45, decision D1):** the Katniss design system, `design/system/` (a copy of a private Claude Design canvas; the repo copy is canonical), is the spec
+> for how Katniss looks and moves (tokens, components, key map, motion, content rendering). Where this file and the design system
 > disagree on visuals, the design system wins; this file still holds the surfaces, behaviour and performance budgets. Code:
 > `ThemeModel.js`, `Tokens.qml`, `Type.qml`, `Motion.qml`, `Icon.qml` (Phase 17.A).
 
@@ -20,28 +20,28 @@ Verified environment: omarchy-shell (Quickshell 0.3.1, Qt 6.11) running from
 
 | Surface | Host | Why |
 |---|---|---|
-| **Quick panel** (upstream `SearchPanel`) | Omarchy shell **plugin** `trowel` (kind `panel`, `keepLoaded: true`), namespace `trowel-panel` | Summoning a panel is an IPC call into the already-running shell, so the open is instant. It gets `Color`/`Style` theme tokens for free and behaves like Omarchy's own launcher, clipboard and emoji overlays. |
-| ~~**Bar status**~~ (upstream `StatusMenu`) | none (D25) | Removed 2026-10-16 at the human's request: the panel footer shows indexing progress, `trowel-app` holds settings. |
-| **Main window, Quick Look, Onboarding, Model download** (Settings moved to the panel, D26) | `trowel-app`, a **separate Quickshell instance** (`quickshell -p /usr/share/trowel/app`) using `FloatingWindow` | Image grids, video playback (QtMultimedia) and long forms are heavy. Keeping them out of omarchy-shell means a Trowel bug can never take down the user's bar, notifications or **lock screen** (which run in that process). It uses the same QML components, so both look identical. |
-| **The Island** (D29) | the same plugin, its own layer surface (namespace `trowel-popup`, `WlrLayer.Overlay`, `Island.qml` + `IslandView.qml`) | Anything that keeps running after the panel closes (keyboard lock, timers, `trowel island post`). Just below the bar (`Style.bar.sizeHorizontal` + 6 px), centered on the monitor Hyprland had focused when it appeared; a fixed 420×240 surface with an input mask on the pill and bubble, never keyboard focus. |
-| Non-Omarchy fallback | `quickshell -p /usr/share/trowel/panel` runs the panel plugin's QML standalone, with a theme shim | So the panel still works on plain Hyprland or Sway. This is secondary; do not let it constrain the Omarchy design. |
+| **Quick panel** (upstream `SearchPanel`) | Omarchy shell **plugin** `katniss-panel` (kind `panel`, `keepLoaded: true`), namespace `katniss-panel-panel` | Summoning a panel is an IPC call into the already-running shell, so the open is instant. It gets `Color`/`Style` theme tokens for free and behaves like Omarchy's own launcher, clipboard and emoji overlays. |
+| ~~**Bar status**~~ (upstream `StatusMenu`) | none (D25) | Removed 2026-10-16 at the human's request: the panel footer shows indexing progress, `katniss-panel-app` holds settings. |
+| **Main window, Quick Look, Onboarding, Model download** (Settings moved to the panel, D26) | `katniss-panel-app`, a **separate Quickshell instance** (`quickshell -p /usr/share/katniss-panel/app`) using `FloatingWindow` | Image grids, video playback (QtMultimedia) and long forms are heavy. Keeping them out of omarchy-shell means a Katniss bug can never take down the user's bar, notifications or **lock screen** (which run in that process). It uses the same QML components, so both look identical. |
+| **The Island** (D29) | the same plugin, its own layer surface (namespace `katniss-panel-popup`, `WlrLayer.Overlay`, `Island.qml` + `IslandView.qml`) | Anything that keeps running after the panel closes (keyboard lock, timers, `katniss-panel island post`). Just below the bar (`Style.bar.sizeHorizontal` + 6 px), centered on the monitor Hyprland had focused when it appeared; a fixed 420×240 surface with an input mask on the pill and bubble, never keyboard focus. |
+| Non-Omarchy fallback | `quickshell -p /usr/share/katniss-panel/panel` runs the panel plugin's QML standalone, with a theme shim | So the panel still works on plain Hyprland or Sway. This is secondary; do not let it constrain the Omarchy design. |
 
-Shared code: `ui/qml/Trowel/` is a QML module with `Client.qml` (the protocol client), `Theme.qml`,
+Shared code: `ui/qml/Katniss/` is a QML module with `Client.qml` (the protocol client), `Theme.qml`,
 `Motion.qml`, and the components in §6. It is installed once and imported by both hosts. Quickshell
 0.3.1's qmlscanner will not register types from a path **outside** the `-p` config folder (relative
-`import "../qml/Trowel"` fails with `Client is not a type`). Each host therefore has a `Trowel`
-symlink to `../qml/Trowel` and uses `import "Trowel"`. The packaged layout can still install the
-module under `/usr/share/trowel/qml` once Phase 7 sets an import path.
+`import "../qml/Katniss"` fails with `Client is not a type`). Each host therefore has a `Katniss`
+symlink to `../qml/Katniss` and uses `import "Katniss"`. The packaged layout can still install the
+module under `/usr/share/katniss-panel/qml` once Phase 7 sets an import path.
 
 > Rule: **QML never does work.** No file I/O, no image decoding without `asynchronous: true`, no
-> sorting or filtering in JS, no `XMLHttpRequest`. The UI renders what `troweld` sends (PROTOCOL.md).
+> sorting or filtering in JS, no `XMLHttpRequest`. The UI renders what `katniss-paneld` sends (PROTOCOL.md).
 
 ## 2. Theme: follow Omarchy, keep DigUp's character
 
 ### 2.1 Token mapping
 
 Inside the shell, bind to `Color.*` and `Style.*` from `/usr/share/omarchy/shell/Commons`. In
-`trowel-app`, `Theme.qml` reproduces them by reading
+`katniss-panel-app`, `Theme.qml` reproduces them by reading
 `~/.local/state/omarchy/current/theme/{colors.toml,shell.toml}` with `FileView { watchChanges: true }`.
 That way a theme switch (`SUPER+SHIFT+CTRL+SPACE`) recolors both live, with **no restart**.
 
@@ -65,7 +65,7 @@ deliberate departure from macOS, and it is what makes the app feel at home on Om
 ### 2.2 Typography
 
 macOS uses SF Pro at fixed point sizes. Map them to Omarchy's font (`Style.font.*`, rem root
-`[font] base-size`) by **ratio**, so a user who enlarges the shell font enlarges Trowel too:
+`[font] base-size`) by **ratio**, so a user who enlarges the shell font enlarges Katniss too:
 
 | Element | macOS pt / weight | Token |
 |---|---|---|
@@ -83,7 +83,7 @@ also provides glyph icons).
 ### 2.3 Icons
 
 Kind icons (screenshot, image, pdf, doc, audio, video, code, folder) ship as **monochrome SVGs** in
-`ui/qml/Trowel/icons/`, tinted with `Color.foreground` through `MultiEffect.colorization`. Do not rely
+`ui/qml/Katniss/icons/`, tinted with `Color.foreground` through `MultiEffect.colorization`. Do not rely
 on the Nerd Font for kind icons, because themes change fonts. Thumbnails always replace icons once
 they load (§5).
 
@@ -110,7 +110,7 @@ At scale 1.25 every one of these is a fractional physical size. Set
 
 ```qml
 PanelWindow {
-  WlrLayershell.namespace: "trowel-panel"
+  WlrLayershell.namespace: "katniss-panel-panel"
   WlrLayershell.layer: WlrLayer.Overlay
   WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
   exclusionMode: ExclusionMode.Ignore
@@ -119,16 +119,16 @@ PanelWindow {
 }
 ```
 
-Ship `/usr/share/trowel/hypr/trowel.lua` and source it from the user's Hyprland config the same way
+Ship `/usr/share/katniss-panel/hypr/katniss-panel.lua` and source it from the user's Hyprland config the same way
 `omarchy-shell.lua` is sourced:
 
 ```lua
 -- verify keys against Hyprland 0.56's Lua layer_rule API before shipping
-hl.layer_rule({ match = { namespace = "^trowel-(panel|popup)$" }, no_anim = true, animation = "none",
+hl.layer_rule({ match = { namespace = "^katniss-panel-(panel|popup)$" }, no_anim = true, animation = "none",
                 blur = true, ignore_alpha = 0.3 })
 ```
 
-- `no_anim`: Omarchy disables compositor layer animations for its own panels. Trowel does the same and
+- `no_anim`: Omarchy disables compositor layer animations for its own panels. Katniss does the same and
   owns all motion in QML (§4), so the two can never double-animate.
 - `blur` + `ignore_alpha`: gives the macOS "vibrancy" behind the 0.75 background, and makes the blur
   follow the QML rounded corners instead of the rectangular surface.
@@ -168,7 +168,7 @@ ViewBase hooks (`primary`, `numbered(n)`, `editRow`, `copyKey`, `copyLink`, `loo
 `leaveScope`, `layoutKey`) and the actions they list with their keys. `ui/harness/keymap/check.py` presses every global
 key in every view.
 
-Trowel's own notes on that map:
+Katniss's own notes on that map:
 
 | Key | Here | Note |
 |---|---|---|
@@ -184,7 +184,7 @@ Trowel's own notes on that map:
 | Lock keyboard | `↵` locks the real keyboard | Never pressed by a harness |
 
 **Focus loss** hides the panel (upstream hides on `didResignActive`, Spotlight-style). Also hide
-when another Trowel window comes forward. On Hyprland, watch `HyprlandFocusedMonitor` and
+when another Katniss window comes forward. On Hyprland, watch `HyprlandFocusedMonitor` and
 `activewindow` changes, and a click outside the panel (a full-screen transparent catcher on the
 Overlay layer, the way Omarchy's menus do it).
 
@@ -233,7 +233,7 @@ Never animate `width` of text-bearing items (it re-lays out text every frame). A
 ## 5. Smoothness budget (acceptance criteria)
 
 This display runs at 60 Hz, so the frame budget is **16.6 ms**. Measured with
-`QSG_RENDER_TIMING=1` and the frame-time probe in `trowel debug ui-trace`:
+`QSG_RENDER_TIMING=1` and the frame-time probe in `katniss-panel debug ui-trace`:
 
 | Interaction | Budget |
 |---|---|
@@ -259,7 +259,7 @@ How to hit it:
 7. Profile with `QSG_RENDER_LOOP=threaded` (the default) and verify on battery with the
    `power-saver` profile, since Lunar Lake clocks down hard.
 
-## 6. Component library (`ui/qml/Trowel/`)
+## 6. Component library (`ui/qml/Katniss/`)
 
 Build these once, test them in a **gallery** (`quickshell -p ui/gallery`), and use them on every
 surface. Omarchy has a `dev-gallery` plugin you can copy the pattern from.
@@ -272,31 +272,31 @@ surface. Omarchy has a `dev-gallery` plugin you can copy the pattern from.
 | `ResultRow` | `SearchPanelView.swift` | Icon or thumbnail, title (LRM-prefixed), folder, excerpt with «» highlighted in DemiBold + accent underline, reason, place badge |
 | `GroupHeader`, `WeakerFold` | `SearchPanelView.swift` | |
 | `QueryField` | `SearchPanelView.swift` | IME-safe, with mode icon and count capsule |
-| `PreviewPane` | `Previews.swift` | Image, PDF band, code, passage, waveform, video (video only in `trowel-app`) |
+| `PreviewPane` | `Previews.swift` | Image, PDF band, code, passage, waveform, video (video only in `katniss-panel-app`) |
 | `HotkeyRecorder` | `Components.swift` (13 pt, padding 12, radius 9, accent stroke while recording) | Writes through `set_hotkey` |
 | `FolderRow` | `FolderChoices.swift` / `Estimates.swift` | Checkbox, path, live estimate (files · time · size), skip reasons |
 | `ProgressRing` | `StatusMenu.swift` | Bar icon states: idle, progress, paused, error |
 | `EmptyState`, `Banner` | various | |
 
 Reuse Omarchy's kit (`/usr/share/omarchy/shell/Ui`: `Toggle`, `Button`, `TextField`,
-`PopupCard`, `PanelSectionHeader`) **inside the shell plugin** for anything generic. `trowel-app`
+`PopupCard`, `PanelSectionHeader`) **inside the shell plugin** for anything generic. `katniss-panel-app`
 cannot import those, so it carries look-alikes built on the same tokens.
 
-## 7. `trowel-app` surfaces
+## 7. `katniss-panel-app` surfaces
 
 - **Main window** (`SearchWindow.swift`): default **1040×700**, minimum **820×520**. Query field
   and kind filters (All/Screenshots/Images/Documents/Video/Audio/Code with live counts) as a
   segmented control; an adaptive grid (cell **176–230 px**, image box **132 px**), with a code list
   in code mode; a **324 px** preview pane; a status bar; and a home view with example queries when
-  the field is empty. Hyprland floats it (window rule on class `trowel-app`: `float`, `center`,
+  the field is empty. Hyprland floats it (window rule on class `katniss-panel-app`: `float`, `center`,
   size 1040×700).
 - **Quick Look** (replaces `QLPreviewPanel`): a borderless floating window, 80 % of the monitor,
   opening at the matched place (PDF page scrolled to the band, video seeked to the moment and
   paused, code scrolled to the focus line). `Space`/`Esc` close it and `←`/`→` move through results.
   Sushi is only a fallback for kinds we can't render.
-- **Settings** (`SettingsWindow.swift`): **in the panel since D26**, as the Trowel Settings
-  command (list of settings + an editing pane, `SettingsModel.js`), not a `trowel-app` window. The
-  sections are upstream's tabs plus Launcher and Clipboard. Meaning follows upstream; **user-visible product name is Trowel** (DECISIONS D17), not DigUp,
+- **Settings** (`SettingsWindow.swift`): **in the panel since D26**, as the Katniss Settings
+  command (list of settings + an editing pane, `SettingsModel.js`), not a `katniss-panel-app` window. The
+  sections are upstream's tabs plus Launcher and Clipboard. Meaning follows upstream; **user-visible product name is Katniss** (DECISIONS D17), not DigUp,
   and Linux wording replaces “this Mac” / macOS. Extract remaining copy into `ui/strings.json`. General covers the hotkey recorder, start at login (systemd
   enable), index on battery (`AppSettings.batteryTitle/Detail`) and about. Folders shows per-root
   status (missing/unreadable), Add, and Skip. Code covers folders, the editor picker and turning it
@@ -315,8 +315,8 @@ Upstream's default is `⇧⌘Space`. **On Omarchy, `SUPER+SHIFT+SPACE` is taken*
 `SUPER+CTRL+SPACE` and `SUPER+ALT+SPACE`. Default to **`SUPER + D`** (free on this machine; "D" for "dig", a nod to
 upstream DigUp), and let the user rebind it.
 
-- Write the bind to a Trowel-owned file, `~/.config/hypr/trowel.lua`:
-  `o.bind("SUPER + D", "Trowel search", "omarchy-shell trowel toggle")`. Source it from
+- Write the bind to a Katniss-owned file, `~/.config/hypr/katniss-panel.lua`:
+  `o.bind("SUPER + D", "Katniss search", "omarchy-shell katniss-panel toggle")`. Source it from
   `~/.config/hypr/bindings.lua`, which is where Omarchy puts personal overrides. Install adds one
   `require`/`dofile` line idempotently, and uninstall removes it.
 - Before writing, detect conflicts by parsing `omarchy menu keybindings --print`, and show the
@@ -332,5 +332,5 @@ upstream DigUp), and let the user rebind it.
   light theme, one with `cornerRadius 0`, and one high-saturation accent. Check text contrast at
   ≥ 4.5:1 for body text and ≥ 3:1 for badges.
 - **Scale matrix**: 1.0, 1.25 (this laptop) and 2.0.
-- `trowel debug snapshot <surface> <state>` (the port of `Snapshot.swift`) renders headless
+- `katniss-panel debug snapshot <surface> <state>` (the port of `Snapshot.swift`) renders headless
   through `grim -g` on a fixed layer and diffs against the last accepted image (pixel threshold 1 %).

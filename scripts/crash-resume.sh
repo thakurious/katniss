@@ -2,8 +2,8 @@
 # Phase 3 acceptance: kill -9 the index helper; finished files are not re-embedded.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TROWEL="${TROWEL:-$ROOT/target/debug/trowel}"
-WORKDIR="${TMPDIR:-/tmp}/trowel-crash-resume-$$"
+KATNISS_PANEL="${KATNISS_PANEL:-$ROOT/target/debug/katniss-panel}"
+WORKDIR="${TMPDIR:-/tmp}/katniss-panel-crash-resume-$$"
 FILES="$WORKDIR/files"
 INDEX="$WORKDIR/index"
 mkdir -p "$FILES"
@@ -14,12 +14,12 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     >"$FILES/notes-$i.txt"
 done
 
-"$TROWEL" index "$FILES" --index "$INDEX" --fake >/dev/null
-before=$("$TROWEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
+"$KATNISS_PANEL" index "$FILES" --index "$INDEX" --fake >/dev/null
+before=$("$KATNISS_PANEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
 
 # A finished index must not grow vectors on a second pass.
-"$TROWEL" index "$FILES" --index "$INDEX" --fake >/dev/null
-after=$("$TROWEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
+"$KATNISS_PANEL" index "$FILES" --index "$INDEX" --fake >/dev/null
+after=$("$KATNISS_PANEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
 if [[ "$before" != "$after" ]]; then
   echo "re-embedded finished files: vectors $before -> $after" >&2
   exit 1
@@ -27,15 +27,15 @@ fi
 
 lost=0
 for round in $(seq 1 50); do
-  "$TROWEL" index-service "$FILES" --index "$INDEX" --fake --backfill --linger 2 \
-    >/tmp/trowel-crash-resume.out 2>/tmp/trowel-crash-resume.err &
+  "$KATNISS_PANEL" index-service "$FILES" --index "$INDEX" --fake --backfill --linger 2 \
+    >/tmp/katniss-panel-crash-resume.out 2>/tmp/katniss-panel-crash-resume.err &
   pid=$!
   sleep 0.05
   kill -9 "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 done
 
-now=$("$TROWEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
+now=$("$KATNISS_PANEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
 if [[ "$now" -lt "$before" ]]; then
   echo "lost vectors after kill -9: $before -> $now" >&2
   exit 1
@@ -47,8 +47,8 @@ if [[ "$now" -gt "$before" ]]; then
   lost=1
 fi
 
-"$TROWEL" index "$FILES" --index "$INDEX" --fake >/dev/null
-final=$("$TROWEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
+"$KATNISS_PANEL" index "$FILES" --index "$INDEX" --fake >/dev/null
+final=$("$KATNISS_PANEL" status --index "$INDEX" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["vectors"])')
 if [[ "$final" != "$now" && "$final" != "$before" ]]; then
   echo "resume re-embedded: before=$before now=$now final=$final" >&2
   exit 1

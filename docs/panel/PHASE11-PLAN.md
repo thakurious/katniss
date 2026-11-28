@@ -5,9 +5,9 @@ Status: **implemented 2026-11-18/19 (see PROGRESS.md "Handoff"); the human's liv
 rules in `CLAUDE.md` apply unchanged: one phase per branch, tests with each task, gates with pasted
 output, ask before changing a decision in `DECISIONS.md`.
 
-Trowel stays a **standalone, AI-free app** that anyone on Omarchy can install. Nothing in these
-phases names Almanac (the separate agent layer in `~/Projects/almanac`, see its `docs/PLAN.md`) or
-calls any LLM. Phase 12 adds *generic* extension points; Almanac is only their first user.
+Katniss stays a **standalone, AI-free app** that anyone on Omarchy can install. Nothing in these
+phases names Katniss (the separate agent layer in `~/Projects/katniss`, see its `docs/PLAN.md`) or
+calls any LLM. Phase 12 adds *generic* extension points; Katniss is only their first user.
 
 | Phase | Branch | What | Depends on |
 |---|---|---|---|
@@ -27,7 +27,7 @@ Found live on 2026-11-18 (screenshots taken with `grim` while driving the panel 
 
 | # | Finding | Evidence | Fixed in |
 |---|---|---|---|
-| F1 | Super+D reopens a view that was opened **directly** (`omarchy-shell trowel clipboard`), so muscle-memory typing goes to the wrong place | Opened Clipboard directly, closed, Super+D, typed `night` → searched clipboard. `open()` in `Panel.qml:469` restores any view within `popToRootSeconds` | 11.2 |
+| F1 | Super+D reopens a view that was opened **directly** (`omarchy-shell katniss-panel clipboard`), so muscle-memory typing goes to the wrong place | Opened Clipboard directly, closed, Super+D, typed `night` → searched clipboard. `open()` in `Panel.qml:469` restores any view within `popToRootSeconds` | 11.2 |
 | F2 | Empty query shows nothing | Open question 6(b); `onQueryEdited` returns early on empty text (`Panel.qml:963`) | 11.3 |
 | F3 | Placeholder advertises only file search | `Panel.qml:1872` | 11.5 |
 | F4 | Panel background 75 % opaque; windows behind bleed through list and preview | `Theme.qml` `panelFill` alpha 0.75; visible in every screenshot | 11.7, 13 |
@@ -39,18 +39,18 @@ Found live on 2026-11-18 (screenshots taken with `grim` while driving the panel 
 | F10 | Open from `PROGRESS.md`: watchdog kill after resume (OQ1), sampler p95 (OQ4), Island clicks untested (OQ5) | `PROGRESS.md` §Open questions | 11.9–11.11 |
 
 Not audited yet (task 11.12 does it): Settings, Timer, Snippets/Create Snippet, Omarchy Menu, Pick
-Theme, Process Monitor, Lock Keyboard, Onboarding, the Island, Quick Look in `trowel-app`.
+Theme, Process Monitor, Lock Keyboard, Onboarding, the Island, Quick Look in `katniss-panel-app`.
 
 ---
 
 ## Phase 11: UX fixes and the panel split (`phase-11-ux`)
 
-### 11.1 Split `Panel.qml` into views (behaviour-preserving) — DONE in source 2026-11-18 (files are flat `Trowel/*View.qml`, see PROGRESS.md)
+### 11.1 Split `Panel.qml` into views (behaviour-preserving) — DONE in source 2026-11-18 (files are flat `Katniss/*View.qml`, see PROGRESS.md)
 
 **Goal:** each view is one QML file implementing one interface; `Panel.qml` becomes the shell (layer
 surface, field, footer, action panel, toast, routing). No user-visible change.
 
-**Interface** (`ui/qml/Trowel/views/View.qml`, an `Item` every view extends):
+**Interface** (`ui/qml/Katniss/views/View.qml`, an `Item` every view extends):
 
 | Member | Type | Today's equivalent |
 |---|---|---|
@@ -78,7 +78,7 @@ selection, fromSearch}` entries, replacing `clipFromSearch`, `settingsFromSearch
 
 **Steps:**
 1. Before touching code, record golden traces: run the existing `ui-trace` harness against
-   `troweld --mock` and add one scripted trace per view (open, type, move, ↵, Ctrl+K, Esc, Back).
+   `katniss-paneld --mock` and add one scripted trace per view (open, type, move, ↵, Ctrl+K, Esc, Back).
    Save under `tests/ui-traces/phase11/`.
 2. Move one view at a time, starting with the smallest (`KeyLockView`), then Settings, Clipboard,
    the desk views, Menu, and Search last. After each move, rerun all traces.
@@ -98,8 +98,8 @@ it**. Each entry point (`toggle`, `clipboard`, `settings`, `desk <view>`) keeps 
 So:
 - Super+D → Clipboard (from search) → close → Super+D within 90 s: back in Clipboard, with Esc
   returning to the search (as today).
-- `trowel clipboard` → close → Super+D: **main search, empty**.
-- `trowel clipboard` → close → `trowel clipboard` within 90 s: Clipboard as left.
+- `katniss-panel clipboard` → close → Super+D: **main search, empty**.
+- `katniss-panel clipboard` → close → `katniss-panel clipboard` within 90 s: Clipboard as left.
 
 **Code:** `ViewStack` stores `entry` on each stack. `open(payload)` picks the remembered stack for
 that entry, if fresh.
@@ -198,8 +198,8 @@ If the user moved the selection before ↵, act immediately (they chose a row on
 
 ### 11.8 Sensitive clipboard filter (P-D38)
 
-**Detector** `crates/troweld/src/clip/sensitive.rs`, pure functions with a test corpus
-`crates/troweld/tests/fixtures/sensitive/*.txt`:
+**Detector** `crates/katniss-paneld/src/clip/sensitive.rs`, pure functions with a test corpus
+`crates/katniss-paneld/tests/fixtures/sensitive/*.txt`:
 
 | Class | Rule | Action |
 |---|---|---|
@@ -215,9 +215,9 @@ If the user moved the selection before ↵, act immediately (they chose a row on
 - **One-time cleanup:** on first start after the upgrade, scan existing history; if any rows match
   `card`/`secret`, post an Island activity "Found 3 sensitive items in clipboard history" with
   buttons **Remove** / **Keep**. Remove deletes them and their blobs.
-- Also exported for other programs: `trowel sensitive-check` reads stdin and prints
-  `{"class":"card"|"secret"|"otp"|null}`. (Almanac uses the same rules from its own copy; keep the
-  fixture corpus identical. See Almanac `docs/PLAN.md` §A1.6.)
+- Also exported for other programs: `katniss-panel sensitive-check` reads stdin and prints
+  `{"class":"card"|"secret"|"otp"|null}`. (Katniss uses the same rules from its own copy; keep the
+  fixture corpus identical. See Katniss `docs/PLAN.md` §A1.6.)
 
 **Tests:** corpus of ≥ 60 positives and ≥ 200 negatives (UUIDs, SHAs, phone numbers, catalog numbers, order
 ids like `MB2C/2627/005762`, timestamps, prices). Gate: 100 % of positives, 0 false positives on the
@@ -225,8 +225,8 @@ negative corpus.
 
 ### 11.9 Resume robustness (OQ1)
 
-1. Reproduce: `systemctl suspend` with `troweld` busy (an indexing pass running) and idle; 10 cycles
-   each; after each, `coredumpctl list troweld --since -5min` must be empty and `trowel doctor`
+1. Reproduce: `systemctl suspend` with `katniss-paneld` busy (an indexing pass running) and idle; 10 cycles
+   each; after each, `coredumpctl list katniss-paneld --since -5min` must be empty and `katniss-panel doctor`
    green.
 2. Review `logind.rs`/`power.rs`: the watchdog ping thread must not share a lock with work that can block
    past `WatchdogSec/2` (15 s). After `PrepareForSleep(false)`, send `WATCHDOG=1` immediately and
@@ -245,7 +245,7 @@ E-core. If they pick (b), change `interval_ms` default to 1500 and update BENCHM
 
 Install `ydotool` (ask first, it needs a root daemon; alternatively `wlrctl`, which works through
 wlr-virtual-pointer without root). Script `scripts/live-island-clicks.sh`: post an activity with
-buttons, find its geometry via `omarchy-shell trowel debugIsland` (add this IPC: returns the
+buttons, find its geometry via `omarchy-shell katniss-panel debugIsland` (add this IPC: returns the
 Island's on-screen rects), move and click, and assert the `island_action` arrives. Run Unlock, Pause,
 +1 min.
 
@@ -254,7 +254,7 @@ Island's on-screen rects), move and click, and assert the `island_action` arrive
 For each view not yet audited, run this checklist live and file findings into `PROGRESS.md`; fix the
 ones that are bugs in this phase, and add design notes to Phase 13:
 
-- First open, empty state copy, loading state, error state (daemon down: stop `troweld` and open).
+- First open, empty state copy, loading state, error state (daemon down: stop `katniss-paneld` and open).
 - Keyboard: every key in UI-DESIGN §3.4 does what the footer says; Esc ladder; Backspace on empty;
   Ctrl+K lists everything the footer shows plus more; Tab focus never gets lost (field always
   regains focus after an action).
@@ -282,18 +282,18 @@ ones that are bugs in this phase, and add design notes to Phase 13:
 
 ## Phase 12: Extensions (`phase-12-extensions`, protocol v4)
 
-**Goal:** another local program can add things to Trowel without Trowel knowing what it is: commands
+**Goal:** another local program can add things to Katniss without Katniss knowing what it is: commands
 in the main list, a prefix-routed result source, full views (list + preview), simple forms,
 streamed text answers, and Island activities (already possible). Also `embed_texts` so extensions can
 reuse the on-device embedder instead of loading a second model.
 
 ### 12.1 Model
 
-- An **extension** is any process running as the same uid that connects to `troweld.sock`, sends
+- An **extension** is any process running as the same uid that connects to `katniss-paneld.sock`, sends
   `hello` with `client:"extension"`, then `ext_register`. It stays connected; when the connection
   closes, everything it registered disappears from the UI (no stale rows).
-- Optional **managed** extensions: `~/.config/trowel/extensions/<id>.toml` with
-  `exec = ["almanac", "trowel-ext"]`, `autostart = true`. `troweld` starts them (no socket
+- Optional **managed** extensions: `~/.config/katniss-panel/extensions/<id>.toml` with
+  `exec = ["katniss", "panel-ext"]`, `autostart = true`. `katniss-paneld` starts them (no socket
   activation leak: reuse the D-`fix-sd-listen-env-leak` spawn path), restarts with backoff (1 s, 5 s,
   30 s, then gives up and shows the extension as failed in Settings).
 - Enabled/disabled per extension in Settings → Extensions (persisted in `config.toml`
@@ -311,7 +311,7 @@ reuse the on-device embedder instead of loading a second model.
 | `ext_preview` | `{request_id, preview:Preview}` | answer to `ext_preview_request` |
 | `ext_text` | `{stream_id, delta?, replace?, done?, error?}` | streamed text for a `text` preview (answers) |
 | `ext_toast` | `{text, ttl_ms?}` | toast in the panel if open |
-| `embed_texts` | `{texts:[≤64 strings ≤ 8 KiB], purpose:"document"\|"query"}` | `{vectors:[base64 fp16 LE], dim, model:"embeddinggemma-2"}`; `not_ready` if the worker is down (caller retries). Purpose selects EmbeddingGemma's task prefix (same prefixes Trowel uses, PORT-MAP fidelity). Budget: 64 texts ≤ 400 ms on Vulkan |
+| `embed_texts` | `{texts:[≤64 strings ≤ 8 KiB], purpose:"document"\|"query"}` | `{vectors:[base64 fp16 LE], dim, model:"embeddinggemma-2"}`; `not_ready` if the worker is down (caller retries). Purpose selects EmbeddingGemma's task prefix (same prefixes Katniss uses, PORT-MAP fidelity). Budget: 64 texts ≤ 400 ms on Vulkan |
 
 Daemon → extension events (on the extension's connection):
 
@@ -385,7 +385,7 @@ are refused at register time.
 
 ### 12.5 Tests and docs
 
-- `crates/troweld/tests/extensions.rs`: register, query fan-out with deadline, late answers dropped, cancel on
+- `crates/katniss-paneld/tests/extensions.rs`: register, query fan-out with deadline, late answers dropped, cancel on
   supersede, disconnect cleans up, disabled refused, managed restart backoff, `embed_texts` vector
   equals the worker's embedding for the same text (cosine ≥ 0.999).
 - `tests/ext-demo/` a tiny Rust extension (counter view, echo source, form, streamed text) used by
@@ -404,7 +404,7 @@ keystroke p95 still within UI-DESIGN §5 with one `global` source that answers i
 
 ## Phase 13: Redesign (`phase-13-design`)
 
-**Goal:** Trowel looks like a first-class Omarchy app: calm, legible, dense without clutter,
+**Goal:** Katniss looks like a first-class Omarchy app: calm, legible, dense without clutter,
 theme-true, with crisp motion. Behaviour unchanged.
 
 ### 13.1 Directions first (human picks)
@@ -467,9 +467,9 @@ UI-DESIGN §5 budgets unchanged; live check by the human.
   `embed_texts` exposes vectors to extensions only (an exception to PROTOCOL §4's "vectors never cross
   this socket", which was about UI latency; the reasoning still holds for UIs).
 - **P-D42 Extension UI (Phase 14, human 2026-11-23)**: the human asked for a professional, keyboard-first look for what extensions draw
-  (design canvas: Raycast-inspired, a private Claude Design canvas). Trowel gains generic, additive pieces (protocol v4
+  (design canvas: Raycast-inspired, a private Claude Design canvas). Katniss gains generic, additive pieces (protocol v4
   fields, capability `ext-ui-2`): several chips per row, group counts and tones, chip counts and a starting chip, a properties block and title in
   markdown previews, toasts with an Undo button (Ctrl+Z), Ctrl+1…9 actions, ↵ saving forms, a date picker, a searchable choice, the `circle` and
-  `checkcircle` row icons. Trowel stays free of Almanac code; `tests/ext-demo/almanac_like.py` is the stand-in used for screenshots and traces.
+  `checkcircle` row icons. Katniss stays free of Katniss code; `tests/ext-demo/katniss_like.py` is the stand-in used for screenshots and traces.
 - **P-D40 Visual direction** (13.1): the human's pick.
 - **P-D41 Panel background setting** (11.7): Solid / Frosted / Clear, default Frosted 0.94.

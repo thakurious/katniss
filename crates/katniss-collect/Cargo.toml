@@ -1,0 +1,20 @@
+[package]
+name = "katniss-collect"
+description = "Collectors: git, GitHub, and agent sessions (Claude Code, Codex, opencode, Cursor)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+katniss-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+chrono-tz = { workspace = true }
+
+[lints]
+workspace = true

@@ -3,9 +3,9 @@
 Approved decisions are `D<n>`. Proposals waiting for the human are `P-D<n>`; an agent must not build on a
 P-D until it is approved (then rename it D<n> with the date and "(human, YYYY-MM-DD)").
 
-## D1. Separate repo and daemon, Trowel stays standalone (human, 2026-11-18)
-Almanac is its own project. It talks to Trowel only through Trowel's public socket protocol (v4
-extensions, Trowel PHASE11-PLAN §Phase 12). Trowel never names Almanac.
+## D1. Separate repo and daemon, Katniss stays standalone (human, 2026-11-18)
+Katniss is its own project. It talks to Katniss only through Katniss's public socket protocol (v4
+extensions, Katniss PHASE11-PLAN §Phase 12). Katniss never names Katniss.
 
 ## D2. Projects are the only partition (human, 2026-11-18)
 No work/personal split. Project = normalized git remote URL, else `local:<path>` (PLAN §1.5).
@@ -20,119 +20,119 @@ Speech recognition runs in a process spawned per job that exits when done (PLAN 
 ## D5. Claude subscription as the backbone, LiteLLM Grok as fallback (human, 2026-11-18)
 No API key. Sonnet for synthesis, Haiku for bulk, run through `claude -p` on the user's subscription.
 Fallback: Grok 4.7 on Acme LiteLLM (config and key read live from opencode's config), only when
-Claude usage has < 10 % left or Claude is unavailable. Bulk work also pauses above 60 % so Almanac
+Claude usage has < 10 % left or Claude is unavailable. Bulk work also pauses above 60 % so Katniss
 doesn't starve interactive use (PLAN §1.7).
 
 ## D11. Maestro Daybook and meetnotes are reference only (human, 2026-11-18)
-Both are outdated and may have bugs; the Maestro Daybook was too short. Almanac doesn't port their
+Both are outdated and may have bugs; the Maestro Daybook was too short. Katniss doesn't port their
 code; it retires them after its own replacements pass (PLAN A4.6, A6.11) and follows the Daybook
 depth rules (PLAN A4.3).
 
-## D6. Rust daemon + CLI (agent, 2026-11-18; matches Trowel)
-`almanacd` and `almanac` in Rust; the bar widget in QML (omarchy-shell plugin).
+## D6. Rust daemon + CLI (agent, 2026-11-18; matches Katniss)
+`katnissd` and `katniss` in Rust; the bar widget in QML (omarchy-shell plugin).
 
 ## D7. Git activity from reflogs, not hooks (agent, 2026-11-18)
 A global `core.hooksPath` would disable repo hooks and is overridden by husky-style repos. Reflogs +
 inotify + periodic sweeps see everything (PLAN A2.1).
 
 ## D8. Obsidian is a generated view; the DB is the source of truth (agent, 2026-11-18)
-Almanac writes only inside marked regions; user text is never touched (PLAN §1.9).
+Katniss writes only inside marked regions; user text is never touched (PLAN §1.9).
 
-## D9. Almanac replaces the Maestro Daybook (agent, 2026-11-18)
+## D9. Katniss replaces the Maestro Daybook (agent, 2026-11-18)
 Same file path (`Daybook/YYYY/YYYY-MM-DD.md`); existing Maestro regions are preserved.
 
-## D10. Embeddings come from Trowel's `embed_texts` (agent, 2026-11-18)
-One embedding model in RAM (EmbeddingGemma 2, multilingual, on the GPU). Without Trowel, search is
+## D10. Embeddings come from Katniss's `embed_texts` (agent, 2026-11-18)
+One embedding model in RAM (EmbeddingGemma 2, multilingual, on the GPU). Without Katniss, search is
 keyword-only (PLAN §1.8).
 
 ## D17. Claude account, backfill depth, name (human, 2026-11-19)
-Almanac uses the omarchy `personal` Claude Code account (`~/.local/state/omarchy/agents/accounts/claude/personal`,
+Katniss uses the omarchy `personal` Claude Code account (`~/.local/state/omarchy/agents/accounts/claude/personal`,
 plan Pro) with LiteLLM Grok 4.7 as the fallback, thresholds as in D5. Backfill defaults to **120 days** (estimate
-shown before anything is spent). The name "Almanac" stays.
+shown before anything is spent). The name "Katniss" stays.
 
-## D19. Connectors: Jira, Slack and Gmail feed and update the task list; Trowel is the one place to manage it (human, 2026-11-23)
-Product goal: (1) a log of everything done, fully searchable from Trowel; (2) Jira, Slack and Gmail connected so
-tasks arrive in the Todos list automatically and can be managed, and written back, from Trowel. This **widens A11**
+## D19. Connectors: Jira, Slack and Gmail feed and update the task list; Katniss is the one place to manage it (human, 2026-11-23)
+Product goal: (1) a log of everything done, fully searchable from Katniss; (2) Jira, Slack and Gmail connected so
+tasks arrive in the Todos list automatically and can be managed, and written back, from Katniss. This **widens A11**
 (read-only Daybook evidence) into a new phase **A12 Connectors**, built after A7 Todos (each todo records its
 source from A7 on). Order: Jira (credentials exist), then Slack, then Gmail (Google sign-in; most sensitive text).
 Rules: only the Jira projects, Slack channels and Gmail labels the human selects are read, nothing by default;
 only clear assignments to the user become todos, the rest are Inbox candidates for approval; **every write
 back to an outside service (transition, comment, Slack reply, mail) waits for the human's confirmation in
-Trowel**; redaction applies before any LLM call or index write; all Trowel-facing actions are Almanac extension
-views (Trowel stays free of Almanac code). A11 keeps Soak and Packaging; its Jira/Slack evidence for the Daybook
+Katniss**; redaction applies before any LLM call or index write; all Katniss-facing actions are Katniss extension
+views (Katniss stays free of Katniss code). A11 keeps Soak and Packaging; its Jira/Slack evidence for the Daybook
 moves into A12.
 
-**Amendment (human, 2026-11-23): Almanac's own task tracker is primary.** Every todo and feature has an Almanac id and a
-title in the human's words; a Jira key is an alias field (`jira: AD-2404` plus its URL) that search, Trowel and the
+**Amendment (human, 2026-11-23): Katniss's own task tracker is primary.** Every todo and feature has a Katniss id and a
+title in the human's words; a Jira key is an alias field (`jira: AD-2404` plus its URL) that search, Katniss and the
 vault find by number, never the primary identifier or a note title. A Jira ticket that arrives (A12) creates or links a
 todo with `source = jira`; it does not replace it. Closing a ticket in Jira proposes closing the todo, and write-back stays confirm-first.
 
 ## D18. Stopgap call recorder before A6 (agent, 2026-11-19, at the human's request)
-The human asked for a bar button to record today's calls for analysis. `scripts/almanac-rec` (bash + `pw-record` +
-`ffmpeg`) and the bar plugin `plugin/io.github.thakurious.almanac` provide it now; A6 replaces both with the daemon's
+The human asked for a bar button to record today's calls for analysis. `scripts/katniss-rec` (bash + `pw-record` +
+`ffmpeg`) and the bar plugin `plugin/io.github.thakurious.katniss-bar` provide it now; A6 replaces both with the daemon's
 capture. Recordings are local, un-transcribed, and kept until deleted (A6's 14-day retention is not enforced yet).
 
 ## D20. A6 is built in two steps; what the first step changes (agent, 2026-11-24, for the human to review)
 **Step 1 (branch `a6-meetings`) is the processing pipeline**, working on the folders the stopgap recorder (D18) leaves: the
 daemon adopts a finished folder as a meeting, transcribes both tracks with whisper.cpp (D13), writes notes, todos, a vault note
-and search chunks, and Trowel's Meetings view shows and drives all of it. **Step 2 (done, D21) is capture inside the daemon**
+and search chunks, and Katniss's Meetings view shows and drives all of it. **Step 2 (done, D21) is capture inside the daemon**
 (A6.3), the bar widget talking to it (A6.2), the Island mirror, "Mark moment", auto-stop and the calendar (A6.10): they need a real
 call on a headset to verify (D12), and the recorder script keeps working meanwhile.
 Deviations from the A6 text, each easy to reverse:
 - **No cleanup pass for English** (A6.6): when whisper says the meeting is English, the Haiku clean-up is skipped (it would only
   fix glossary spellings) and the glossary goes to the Sonnet notes call instead. Hindi and Hinglish meetings are cleaned (at most
   30 Haiku calls a meeting; an answer whose ids don't match is asked once more, then the spoken words are kept).
-- **Audio is never deleted by Almanac on its own.** `meetings.keep_audio_days` is read but not enforced, because deleting the
-  user's recordings is the user's call; "Delete the recording, keep the notes" in Trowel does it per meeting.
+- **Audio is never deleted by Katniss on its own.** `meetings.keep_audio_days` is read but not enforced, because deleting the
+  user's recordings is the user's call; "Delete the recording, keep the notes" in Katniss does it per meeting.
 - **No speaker names yet** (P-D14 not decided): `me` is "Me", `them` is "Them".
-- **whisper.cpp lives in `~/.local/share/almanac/whisper/`** (built from `cb4da34` with Vulkan; the build tree is
-  `~/.cache/almanac-build/whisper.cpp`); its path is `meetings.whisper_bin`. The daemon sets `LD_LIBRARY_PATH` to that folder
+- **whisper.cpp lives in `~/.local/share/katniss/whisper/`** (built from `cb4da34` with Vulkan; the build tree is
+  `~/.cache/katniss-build/whisper.cpp`); its path is `meetings.whisper_bin`. The daemon sets `LD_LIBRARY_PATH` to that folder
   when it starts the child.
-- **Transcription waits for AC or a battery of at least 50 %** (§1.4); "Transcribe now" in Trowel (or `almanac meeting retry
+- **Transcription waits for AC or a battery of at least 50 %** (§1.4); "Transcribe now" in Katniss (or `katniss meeting retry
   --now`) skips that for one meeting.
 - **Calls are detected by themselves and recorded without a calendar match** (the human asked for it, 2026-11-24; A9.3 said
   "never auto-record without a calendar match", which needs the calendar of A6.10 that doesn't exist yet). `meetings.auto_detect =
-  "auto"` (set in `~/.config/almanac/config.toml`, backup `config.toml.bak.almanac-*`): when a browser, Slack, Zoom, Teams or Discord
+  "auto"` (set in `~/.config/katniss/config.toml`, backup `config.toml.bak.almanac-*`): when a browser, Slack, Zoom, Teams or Discord
   holds a *running microphone stream* in PipeWire for 6 s, the daemon starts the bar recorder; it stops it 30 seconds after the stream
   is gone (first 2 minutes, which was too slow in the first real call), and only if it started it itself. Stopping by hand is respected until the call ends. The Island says "● Recording …" while
   it runs. A browser microphone stream for something that isn't a call (dictation) records too, until 30 seconds after it ends;
   recordings under 45 s are dropped. **This records other people's voices without asking them: use a headset, and say so on calls
   where that matters.** `ask` (the default for everyone else) only shows "A call looks to be on". Turn it off with `auto_detect =
   "off"`. The app list is `meetings.detect_apps`.
-- **After a meeting the person reviews it; Almanac never names people and only proposes tasks for the person** (human, 2026-11-24,
+- **After a meeting the person reviews it; Katniss never names people and only proposes tasks for the person** (human, 2026-11-24,
   after the first real notes named a person that doesn't exist). The notes prompt may not write a name unless the person typed it;
   tasks are for "Me" only, need a quote from the transcript that shows the commitment ("I will…"), are capped at 8 and are stored as
   **suggested** todos: nothing reaches the todo list until the person adds it. When the notes are ready an Island notice "Meeting
-  notes ready to review" appears (for a week); its button opens Trowel's Meetings view in review mode: a form for who was there (typed
+  notes ready to review" appears (for a week); its button opens Katniss's Meetings view in review mode: a form for who was there (typed
   names, split on commas) and a note, the notes, each proposed task (↵ adds it, Ctrl+⌫ discards, Ctrl+E edits), "Add all" and
   "Discard all", and "Done reviewing". The names and the note go into the meeting's search text ("Meeting with Sasha, Mara.
   Description: …") and the vault note, so "what did we discuss with Sasha on 21st November 2026" finds it (tested without a model).
-  Typed names also join `people`, so later transcripts spell them the same way. The names are picked in a `tags` field (Trowel
+  Typed names also join `people`, so later transcripts spell them the same way. The names are picked in a `tags` field (Katniss
   Phase 15): chosen names are capsules, typing searches the saved list (most used first), a name that isn't saved is offered as
   "Add …" and is saved when the form is. **The review completes by itself** once the form has been saved (even empty) and no
   proposed task waits for a yes or a no (also after the last task is added or discarded); "Done reviewing" does it earlier. Then
-  the list shows the meeting without "Needs review" and the Island lets go. Needs Trowel Phase 15 (P-D43: an Island button can
+  the list shows the meeting without "Needs review" and the Island lets go. Needs Katniss Phase 15 (P-D43: an Island button can
   open an extension view).
 - A silent window (peak below −50 dBFS) is never sent to whisper; a recording with no speech at all stops at "transcribing" with
   the reason, instead of producing empty notes.
 
 ## D21. A6 step 2: capture in the daemon, the calendar, speaker names (agent, 2026-11-24; sherpa-onnx approved by the human)
-- **Capture is the daemon's** (`almanacd/src/capture.rs`, `almanac-audio::capture`): one `pw-record` per track, 30 s WAV segments, restart on a
+- **Capture is the daemon's** (`katnissd/src/capture.rs`, `katniss-audio::capture`): one `pw-record` per track, 30 s WAV segments, restart on a
   device change or a dying recorder, pause on sleep (a sleep over 15 minutes ends the meeting), 8 s proof that audio arrives, less than
   1 GB free refuses and 300 MB stops, both tracks quiet for 10 minutes stops with an undo for 5 minutes, a killed daemon's recording is
-  saved from the audio on disk at the next start, "Mark moment". It replaces `scripts/almanac-rec` (D18), which is kept as a file but no longer used.
+  saved from the audio on disk at the next start, "Mark moment". It replaces `scripts/katniss-rec` (D18), which is kept as a file but no longer used.
 - **The bar widget follows the daemon** over its socket (`subscribe`): level meters, elapsed time, the processing step, grey when
-  almanacd is down. **Deviation:** middle click discards after pressing it twice within 4 s (the Island's "Discard this recording?" is
-  the other way to do it) and the right click opens Trowel's Meetings instead of a menu. The Island shows `● 12:41 title` with Stop /
-  Mark moment / Discard and an Undo after a silence stop. `almanac setup keys` binds SUPER+ALT+R and SUPER+ALT+M (the human said yes; it backs
+  katnissd is down. **Deviation:** middle click discards after pressing it twice within 4 s (the Island's "Discard this recording?" is
+  the other way to do it) and the right click opens Katniss's Meetings instead of a menu. The Island shows `● 12:41 title` with Stop /
+  Mark moment / Discard and an Undo after a silence stop. `katniss setup keys` binds SUPER+ALT+R and SUPER+ALT+M (the human said yes; it backs
   up `bindings.lua` and adds one `require`).
-- **Google Calendar** (A6.10): desktop OAuth client copied from Meetnotes' `client_secret.json` to `~/.config/almanac/google_client.json`,
+- **Google Calendar** (A6.10): desktop OAuth client copied from Meetnotes' `client_secret.json` to `~/.config/katniss/google_client.json`,
   loopback redirect with PKCE, refresh token in the keyring (`secret-tool`), `calendar.readonly`. A meeting that starts inside an event
   (±10 min) takes its title. **The guests' display names are offered in the names field, never saved or put in the notes by themselves**
   (the human's rule: names are typed by the person). `auto_detect = "auto-calendar"` records only while an event is on.
-- **Speaker names** (P-D14 → approved): `native/almanac-diarize.c`, built by `native/build.sh` against the sherpa-onnx C API (release
+- **Speaker names** (P-D14 → approved): `native/katniss-diarize.c`, built by `native/build.sh` against the sherpa-onnx C API (release
   v2.0.3, Apache 2.0) with the pyannote segmentation 3.0 model and a 3D-Speaker CAM++ embedding model (about 65 MB in
-  `~/.local/share/almanac/sherpa/`). It is a child process per 10-minute window of the `them` track; voices are joined across windows by
+  `~/.local/share/katniss/sherpa/`). It is a child process per 10-minute window of the `them` track; voices are joined across windows by
   cosine similarity (0.60), ordered by speaking time, and the lines are labelled "Speaker N". The person names a voice in the review
   (a `tags` field over the saved names); the name goes on its lines and the voice joins that person's voiceprint (averaged), and a later
   meeting names a voice by itself at cosine 0.75. Not a Cargo dependency, so nothing in `Cargo.toml` changed.
@@ -142,8 +142,8 @@ Deviations from the A6 text, each easy to reverse:
 
 ## D22. Time and a daily work log on todos (human, 2026-11-25; the agent built it before A8 at the human's request)
 The human asked for daily work logging and time tracking on todos, to be filled from Jira later (A12) and available for todos
-made by hand. Chosen: (1) **both a timer and typed entries**: start/stop a timer on a todo (Trowel `Ctrl+T`, the Island Stop
-button, `almanac time`) and add or edit entries by hand (`1h 30m`, `45m`, on any day); (2) **entries are per day, on a todo,
+made by hand. Chosen: (1) **both a timer and typed entries**: start/stop a timer on a todo (Katniss `Ctrl+T`, the Island Stop
+button, `katniss time`) and add or edit entries by hand (`1h 30m`, `45m`, on any day); (2) **entries are per day, on a todo,
 with a note** (what was done); a *Work log* view lists a day with its total; (3) built **before A8**.
 Rules: one timer at a time (starting another stops the first); only open or waiting todos can be timed; finishing or dropping a
 todo stops its timer; a timer under 30 s is dropped; an entry is 1 min to 16 h; a timer stops at the last input after
@@ -151,13 +151,13 @@ todo stops its timer; a timer under 30 s is dropped; an entry is 1 min to 16 h; 
 sleep, and the person is told once ("Timer stopped because you were away") with a button to add a note; notes are redacted like
 every stored text; nothing is logged by a model or without the person. Entries have `source` (`timer`, `manual`, later `jira`)
 and `external_id` so a Jira worklog is the same row and is never sent or fetched twice. Table `time_entries` (migration 11).
-**Not built, on purpose:** the *suggested entries* (Almanac drafting "you worked 2 h in ledger today" from sessions, commits and
+**Not built, on purpose:** the *suggested entries* (Katniss drafting "you worked 2 h in ledger today" from sessions, commits and
 meetings for the person to confirm) wait for A9.4's time per project, which they need to be right; Jira worklog sync is A12;
 the Daybook does not show time yet.
 
 ## D23. No Google Calendar (human, 2026-11-25)
-The human does not want Google Calendar in Almanac: Almanac records the calls itself and names them (`Call HH:MM`, or the title the
-person gives), so a calendar adds nothing. **Removed:** A6.10 (OAuth, keyring token, `calendar_events`, the 10-minute job, `almanac
+The human does not want Google Calendar in Katniss: Katniss records the calls itself and names them (`Call HH:MM`, or the title the
+person gives), so a calendar adds nothing. **Removed:** A6.10 (OAuth, keyring token, `calendar_events`, the 10-minute job, `katniss
 calendar`), meeting titles and guest names from events, the `meetings.auto_detect = "auto-calendar"` mode (now `ask | auto | off`),
 `sources.calendar`, A9.3's "calendar match" confidence (a call is detected from the microphone stream alone) and the Today view's
 calendar list. Migration 12 drops the table, `meetings.calendar_event_id` and the job. **Gmail** will be built later as its own
@@ -165,12 +165,12 @@ integration (Google sign-in then, with its own client), not through this code. `
 deleted at the human's request (that included an old Google token and client file).
 
 ## D24. A12 comes before A8: integrations without an agent, and a Settings page (human, 2026-11-25)
-The human wants the next phase to be **Jira, Slack and Gmail integrations that do not depend on any agent, plus an Almanac Settings page**
+The human wants the next phase to be **Jira, Slack and Gmail integrations that do not depend on any agent, plus a Katniss Settings page**
 that sets the primary and backup agents and manages the integrations, **before the MCP server (A8)**. Chosen: all three integrations in
 this phase (Gmail included); selectable agents are **Claude Code and opencode**; for Slack the human asked to use "the Slack MCP the agents
 use". Recorded as: (1) *agent independent* = each integration calls its service itself, and the model only classifies, with any agent
-as primary or backup; (2) Settings is a Trowel view that writes an overlay `settings.toml`, not the hand-edited `config.toml`;
-(3) **Slack goes through an MCP client inside Almanac to the human's existing `slack-mcp` (Slack Desktop session), read tools only**, which
+as primary or backup; (2) Settings is a Katniss view that writes an overlay `settings.toml`, not the hand-edited `config.toml`;
+(3) **Slack goes through an MCP client inside Katniss to the human's existing `slack-mcp` (Slack Desktop session), read tools only**, which
 **reverses the earlier "never Slack Desktop cookies" rule for this one tool**: the plan marks it for the human's confirmation at the start of
 A12.3 (the alternative is a Slack internal app, which needs workspace-admin approval); (4) Gmail uses the existing Google OAuth client of
 project `acme` after the human agrees to its copy, scope `gmail.readonly`; (5) Jira uses REST with the existing `jira-mcp` credentials.
@@ -178,17 +178,17 @@ Write-back to any service stays confirm-first (D19). A12 in `docs/PLAN.md` has t
 
 ## D24 amendment (human, 2026-11-25): Slack tracking in the Daybook, and a Slack MCP for any agent
 The human asked for (1) constant daily tracking of chosen Slack channels and people, logged into the Daybook by the end of the day, and (2) a
-Slack MCP on this machine usable by any agent. Both are in A12.3b. Claude's own Slack connector cannot be used by Almanac (it is Claude's
+Slack MCP on this machine usable by any agent. Both are in A12.3b. Claude's own Slack connector cannot be used by Katniss (it is Claude's
 sign-in); the transport question of D24 point 3 stays open until the start of A12.3 because tracking needs more than the existing
 `slack-mcp` offers (since-timestamp reads, threads).
 
-## D24 amendment 2 (human, 2026-11-25): primary is Claude; no MCP is attached to opencode; Almanac's MCP is the agent-agnostic one
-(1) The human's own `slack-mcp` is a **reference** for building Almanac's agent-agnostic MCP (A8, with Slack tools that read Almanac's
-local store), usable from any model. **Nothing is attached to opencode** (or to any agent's config) by Almanac: `opencode.json` is not
+## D24 amendment 2 (human, 2026-11-25): primary is Claude; no MCP is attached to opencode; Katniss's MCP is the agent-agnostic one
+(1) The human's own `slack-mcp` is a **reference** for building Katniss's agent-agnostic MCP (A8, with Slack tools that read Katniss's
+local store), usable from any model. **Nothing is attached to opencode** (or to any agent's config) by Katniss: `opencode.json` is not
 edited, and `SLACK_MCP_READONLY=1` was not added there. (2) The primary agent is **Claude Code**; opencode (provider/model such as
 `acme-litellm/grok-4.7`) is the **backup**, and both can be changed in Settings later. (3) opencode is called directly for an
 OpenAI-compatible provider, otherwise as `opencode run --standalone` with a private database (`docs/API-NOTES.md` §4); never through
-opencode's background service, which would write Almanac's calls into the human's own opencode sessions. (4) A failing primary hands the
+opencode's background service, which would write Katniss's calls into the human's own opencode sessions. (4) A failing primary hands the
 call to the backup (PLAN A12.1); before this phase only a rate limit or high usage did.
 
 ## D13. Speech engine: whisper.cpp large-v3-turbo q5_0 on Vulkan, Silero VAD (human, 2026-11-19)
@@ -202,14 +202,14 @@ a Hinglish fine-tune, OpenVINO on the NPU. Revisit if real meeting notes come ou
 
 ## D12. Capture: two `pw-record` streams, restart-and-stitch, no echo-cancel (human, 2026-11-19)
 Mic = default source, speakers = default sink monitor, each a `pw-record` stream; when the default device changes or a
-recorder dies, that track is restarted and its segments stitched by wall-clock name (what `scripts/almanac-rec`, D18, does).
+recorder dies, that track is restarted and its segments stitched by wall-clock name (what `scripts/katniss-rec`, D18, does).
 No `libpipewire-module-echo-cancel`; a headset is recommended for clean tracks, and A6.5's echo removal drops `me` copies of
 remote speech. Still to verify on a real call: Bluetooth A2DP→HFP switch and suspend mid-recording (gap measured and logged
 in PROGRESS the first time it happens; no separate spike).
 
 ## D15. Idle detection via Wayland `ext-idle-notify-v1` (human, 2026-11-19)
 New dependencies approved for this: `wayland-client`, and `wayland-protocols` (feature `staging`), which carries the
-generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A helper thread in `almanacd` reports
+generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A helper thread in `katnissd` reports
 `IdleStart`/`IdleEnd` (A1.3); logind's `IdleHint` isn't used (Hyprland doesn't set it without hypridle).
 
 ## Proposed
@@ -219,28 +219,28 @@ generated `ext-idle-notify-v1` bindings that `wayland-client` alone lacks. A hel
 
 
 ## D25. One agent-agnostic MCP with everything in it; agents can ask, never send (human, 2026-11-25)
-The human asked for the MCP to be built fully and merged: every capability and everything Almanac has access to reachable by any
-agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `almanac mcp`, stdio, tools only, a thin client of
-`almanacd` (`docs/MCP.md`); (2) reading is unrestricted (the stores of Slack, Gmail and Jira only hold what the person chose to
-follow); (3) agents may change Almanac's own data (switch `mcp.allow_writes`, default on) and may start recordings only if the person
+The human asked for the MCP to be built fully and merged: every capability and everything Katniss has access to reachable by any
+agent, provider- and model-agnostic ("point any model to its MCP"). Recorded as: (1) `katniss mcp`, stdio, tools only, a thin client of
+`katnissd` (`docs/MCP.md`); (2) reading is unrestricted (the stores of Slack, Gmail and Jira only hold what the person chose to
+follow); (3) agents may change Katniss's own data (switch `mcp.allow_writes`, default on) and may start recordings only if the person
 allows it (`mcp.allow_recording`, default off); (4) **an agent can only create previews: mail and Jira writes (D19, D24) are sent by the
 person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge and Inbox resolution on any agent connection**;
 (5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
-(`almanac setup mcp --agent X --apply`), never done by Almanac on its own.
+(`katniss setup mcp --agent X --apply`), never done by Katniss on its own.
 
 ## D29. Change with AI: say what should change, one ↵ makes the diff (human, 2026-11-26)
-The human asked for an AI way to control each task from inside Almanac, Almanac-only or Jira-synced: type what they want ("add this
-time log", "add this commit from the project") and the model (Sonnet 5.5, changeable in Settings) updates the task in Almanac and, for a
+The human asked for an AI way to control each task from inside Katniss, Katniss-only or Jira-synced: type what they want ("add this
+time log", "add this commit from the project") and the model (Sonnet 5.5, changeable in Settings) updates the task in Katniss and, for a
 Jira task, in Jira too. They said this "use AI to control" pattern will be repeated for other things. Chosen by the human: (1) every
-proposed change, Almanac's and Jira's, is shown as a diff first and **one ↵ makes all of it** (D22 and D25 stand: nothing is logged or
-sent without the person); (2) the key is **Shift ↵** (Trowel's global tertiary slot) on every view that offers it; (3) **one structured
-call** with the context Almanac gathers, no tools, so the backup agent works too; (4) the pattern is specified in **Trowel's design
-system** (docs only, Trowel branch `ds-change-with-ai`). Recorded as PLAN A16: a generic engine in the daemon (adapters per kind,
+proposed change, Katniss's and Jira's, is shown as a diff first and **one ↵ makes all of it** (D22 and D25 stand: nothing is logged or
+sent without the person); (2) the key is **Shift ↵** (Katniss's global tertiary slot) on every view that offers it; (3) **one structured
+call** with the context Katniss gathers, no tools, so the backup agent works too; (4) the pattern is specified in **Katniss's design
+system** (docs only, Katniss branch `ds-change-with-ai`). Recorded as PLAN A16: a generic engine in the daemon (adapters per kind,
 todos first), `llm.models.act` (default `sonnet`), migration 15 `todo_links`, and no `act_*` op for agents (it spends the subscription
 and its ↵ sends to Jira).
 
 ## D26. Social publishing, LinkedIn and X first (human, 2026-11-26)
-The human wants Almanac to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
+The human wants Katniss to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
 first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so it is an option ticked per post); (2) post text
 **written by the human or AI-assisted**, with **images or a video the human picks** (no AI-made media for now); (3) build the human's
 **persona** (profiles; the default is `dev`). Instagram and YouTube come later; GitHub is not treated as a social platform. Recorded
@@ -261,13 +261,13 @@ notes (§6) and D28 stay written for when it comes back. The code keeps the plat
 accounts), so adding X later is a new connector and a new target, not a new design. Nothing about X is built, tested or shown until
 then.
 
-## D27. Posts made from Almanac's data use public projects only; chosen during onboarding (human, 2026-11-26)
+## D27. Posts made from Katniss's data use public projects only; chosen during onboarding (human, 2026-11-26)
 A per-project switch `projects.public`, default off. The human picks the public projects in the social onboarding (A15.1), and can change
-them later in Settings or with `almanac projects public <project> on|off`. "About a feature" and the persona's material use only public
+them later in Settings or with `katniss projects public <project> on|off`. "About a feature" and the persona's material use only public
 projects; the leak check warns when a post names a project that isn't public. D2 stands: projects stay the only partition; this is a
 property of a project, not a work/personal split.
 
-## D28. Almanac's own X spending cap, $5 a month (human, 2026-11-26)
+## D28. Katniss's own X spending cap, $5 a month (human, 2026-11-26)
 `social.x.monthly_cap_usd = 5` (about ₹470) by default, plus the spending limit in X's console as a backstop (reported as not always
 enforced). A send that would cross the cap is refused with the reason; the human raises it if they want.
 
@@ -280,18 +280,18 @@ A17.7). Hindi and Hinglish must work, which Parakeet v3 alone cannot do.
 ## D31. Who confirms: the person, by ↵, a click, or a spoken yes (human, 2026-11-27)
 The model never confirms. The person confirms a preview with ↵, a click on the Island, or a spoken yes ("yes", "send it", "haan") that
 the host matches itself while the preview is on screen. A spoken yes counts for local, system and outside actions (Slack, mail, Jira);
-social posts (D26) stay ↵ in Trowel only.
+social posts (D26) stay ↵ in Katniss only.
 
-## D32. Almanac gets full access to Slack (human, 2026-11-27)
-The human: "Give almanac full access to slack." Recorded as: the assistant may read any conversation live (not only the followed ones),
+## D32. Katniss gets full access to Slack (human, 2026-11-27)
+The human: "Give katniss full access to slack." Recorded as: the assistant may read any conversation live (not only the followed ones),
 search all of Slack, and send, reply in a thread, DM and upload as the human, with every send shown as a preview first (D31: a spoken
 yes is enough). What is *stored* and written into the Daybook stays the followed list (A12.3b). The transport stays the human's
 `slack-mcp` on the Slack Desktop session (D24): the reading instance keeps `SLACK_MCP_READONLY=1`, and a second instance with the write
 tools is started only to send a confirmed action. Reactions and edits need new tools in `slack-mcp` (the human's own tool); they are
 covered by this decision and added at build time with a backup.
 
-## D33. Trowel's search results go to the AI (human, 2026-11-27)
-The human: "Whatever trowel searches results should be given to me via AI." The assistant may pass the results of Trowel's searches
+## D33. Katniss's search results go to the AI (human, 2026-11-27)
+The human: "Whatever katniss-panel searches results should be given to me via AI." The assistant may pass the results of Katniss's searches
 (files with their matched passages, apps, snippets, the calculator, system commands) to Claude, which answers from them. Redaction
 (§1.6) runs first, and files with secret names (`.env*`, `*.pem`, `*.key`, `id_*`, `credentials*.json`, `secrets.*`) go by name only.
 **Clipboard history stayed out** here (a §1.10 non-negotiable); the human then allowed it explicitly: D38.
@@ -304,19 +304,19 @@ voices, so there is no new library. The rules are in PLAN A17.5.
 its English lexicon and its Hindi voices produce noise, and Kokoro runs at about real time on this CPU (≈ 2 s before the first sound).
 Piper's standalone binary speaks English and Hindi correctly with the first sound in 0.12–0.39 s. Proposed as P-D37.
 
-## D35. Trowel's tools are reached through Almanac (agent, 2026-11-27, the human said "as you see fit")
-Almanac calls Trowel's socket for the assistant. There is no Trowel change, and Trowel stays free of Almanac code. A generic
-`trowel mcp` for any agent stays a possible later Trowel decision.
+## D35. Katniss's tools are reached through Katniss (agent, 2026-11-27, the human said "as you see fit")
+Katniss calls Katniss's socket for the assistant. There is no Katniss change, and Katniss stays free of Katniss code. A generic
+`katniss-panel mcp` for any agent stays a possible later Katniss decision.
 
 ## D36. Push-to-talk now, a wake word later; conversations kept 7 days (human, 2026-11-27)
-Hold Super+Alt+Space to talk (written to `~/.config/hypr/almanac.lua` after asking). Conversations are kept redacted for 7 days and
+Hold Super+Alt+Space to talk (written to `~/.config/hypr/katniss.lua` after asking). Conversations are kept redacted for 7 days and
 never go into the vault or the index. **Later the human wants a wake word** ("hey …", like "Hey Siri"): PLAN A17.9 plans it, and the
 capture layer is built from the start to take either trigger.
 
 ## D37. Spoken replies with Piper's standalone binary, English only (human approved, 2026-11-27)
 Piper 2023.11.14-2 (rhasspy/piper, MIT; it bundles espeak-ng, GPL-3, and onnxruntime 1.14) runs as a child process of the voice
 helper, not linked. One voice: **`en_US-lessac-medium`** from rhasspy/piper-voices v1.0.0 (about 63 MB, in
-`~/.local/share/almanac/models/piper/`); the human wants **only English for the speaker**, so replies are spoken in English whatever
+`~/.local/share/katniss/models/piper/`); the human wants **only English for the speaker**, so replies are spoken in English whatever
 language the request was in, and no Hindi voice is installed. Measured: first sound 0.12–0.35 s with the voice loaded, 0.48–0.61 s
 cold (PLAN A17.5). Upstream is archived (its successor, OHF-Voice/piper1-gpl, is GPL and Python-first), so the binary is pinned and
 kept as it is. Not chosen: sherpa-onnx 2.0.3 with an external phonemizer (a system `espeak-ng` package and more code), and Kokoro
@@ -325,11 +325,11 @@ kept as it is. Not chosen: sherpa-onnx 2.0.3 with an external phonemizer (a syst
 ## D38. The voice assistant may read the clipboard history (human, 2026-11-27)
 Asked whether clipboard history should go to the AI too (D33 kept it out), the human said: "Allow it." This changes a non-negotiable
 (CLAUDE.md, PLAN §1.10) for **the voice assistant only**: when a request is about the clipboard, the assistant may fetch matching
-entries from Trowel (`clip_query`, ≤ 20 entries, text ≤ 2 KB each, redacted again by §1.6; images and files by kind, source app and
+entries from Katniss (`clip_query`, ≤ 20 entries, text ≤ 2 KB each, redacted again by §1.6; images and files by kind, source app and
 name only) and pass them to Claude, and may paste, copy or pin an entry; deleting one is confirmed first, and clearing, pausing and
-importing stay the person's. Trowel's own capture rules still apply (password managers' copies, card numbers, keys and tokens are
+importing stay the person's. Katniss's own capture rules still apply (password managers' copies, card numbers, keys and tokens are
 never stored; one-time codes expire after 2 minutes). Clipboard text is never indexed or written to the vault; the conversation log
-keeps it redacted for 7 days like any reply. Agents on Almanac's MCP still get no clipboard tool, and window titles still never leave
+keeps it redacted for 7 days like any reply. Agents on Katniss's MCP still get no clipboard tool, and window titles still never leave
 the machine.
 
 ## D39. Spoken requests are English only for now; names and keywords must come out right (human, 2026-11-27)
@@ -346,32 +346,32 @@ engine question; D30's rule (chosen by measurement) stands.
 
 ## D40. Every feature is built to be voice-controlled (human, 2026-11-27)
 The human: "every new feature building going forward should be written in a way that it could be voice controlled", and next, a
-capability check of everything, so that whatever can be done through the UI in Trowel and Almanac can be done by voice. Recorded as:
+capability check of everything, so that whatever can be done through the UI in Katniss and Katniss can be done by voice. Recorded as:
 (1) the rules V1–V12 in `docs/VOICE.md` (an op behind every action, a capability entry or a reasoned exclusion, speakable arguments,
 "this" as context, classes with person-confirmed previews for `outside`/`system`, undo, safe repeats, a spoken `said` reply, filtering
 lists, progress in words, privacy by class, fake-model tests), binding through `CLAUDE.md` and PLAN §1.11; (2) the inventory
-`docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Trowel's half, generic and AI-free
-(every user-facing action is a socket op), added to Trowel's own `CLAUDE.md` in Trowel's repo; (4) what stays `person-only` (D25, D26)
+`docs/CAPABILITIES.md`, filled by the capability audit and kept current with every feature; (3) Katniss's half, generic and AI-free
+(every user-facing action is a socket op), added to Katniss's own `CLAUDE.md` in Katniss's repo; (4) what stays `person-only` (D25, D26)
 and mouse-only actions are listed with their reason, never left as silent gaps.
 
 ## D41. Nothing is off limits by voice (human, 2026-11-27)
 After the capability audit (`docs/CAPABILITIES.md`), the human: "lets just fix everything, my main goal is complete control over
-trowel and almanac using voice so nothing is really off limits." Recorded as: (1) **every** user-facing action in Trowel and Almanac
+katniss-panel and katniss using voice so nothing is really off limits." Recorded as: (1) **every** user-facing action in Katniss and Katniss
 becomes a capability of the voice assistant, including what D25 and D38 kept as the person's: settings, sign-ins, purging,
-confirming and discarding previews, Inbox answers, backfills, clipboard clear/pause/import, Trowel's settings, hotkey, index control and
+confirming and discarding previews, Inbox answers, backfills, clipboard clear/pause/import, Katniss's settings, hotkey, index control and
 model download. Only what is not an action stays excluded (handshakes, event streams, the extension and panel wire, paging); (2) the
 model still never confirms alone (D31 stands): `outside`, `system` and `spend` capabilities, and the former person-only ones, are
 previews or questions that the person answers by voice ("yes", "send it"), ↵ or a click, matched by the host; so a spoken yes is all
 that is needed and nothing is out of reach, but a misheard sentence alone can't send, delete or change a setting; (3) this is the
 **voice assistant's** scope (A17.3's assistant connection); agents on the MCP keep D25 as it is; (4) the gaps of the audit are all
-fixed, in Almanac and, for Trowel's ops, in Trowel's own repo under its rules (generic, AI-free). Supersedes, for the assistant only,
+fixed, in Katniss and, for Katniss's ops, in Katniss's own repo under its rules (generic, AI-free). Supersedes, for the assistant only,
 D25 (4) and D38's "stay the person's" list. Proposed by the agent and stated to the human with the two choices above: the human may
 still ask for confirmations to go too.
 
-## D42. Almanac gets full Slack and Jira control (human, 2026-11-27)
-The human: "I want Almanac to have full Slack and Jira control, not just some control. Our MCPs already have this, Almanac should also
-have this." Recorded as (PLAN A17.2, A17.10): every tool of the human's `slack-mcp` (13) and `jira-mcp` (37) is an Almanac capability,
-reached by Almanac starting those servers itself (no new dependency); reads run, writes are previews the person confirms (D31, D25 kept:
+## D42. Katniss gets full Slack and Jira control (human, 2026-11-27)
+The human: "I want Katniss to have full Slack and Jira control, not just some control. Our MCPs already have this, Katniss should also
+have this." Recorded as (PLAN A17.2, A17.10): every tool of the human's `slack-mcp` (13) and `jira-mcp` (37) is a Katniss capability,
+reached by Katniss starting those servers itself (no new dependency); reads run, writes are previews the person confirms (D31, D25 kept:
 the model never confirms), deletes are `system` class. One request may chain several connections (Slack → Jira → T3) into one combined
 preview, answered all at once or per action. The coverage test places every tool those servers list, so a new tool is never a silent gap.
 This widens D32 (Slack) and adds Jira create/sprint/link/assign/estimate/version/delete beyond A12.2's sync and write-back.
@@ -379,7 +379,7 @@ This widens D32 (Slack) and adds Jira create/sprint/link/assign/estimate/version
 ## D43. T3 Code by voice, built later (human, 2026-11-27)
 The human asked whether the voice assistant can drive T3 Code ("open the thread which deals with authentication in acme project",
 a one-line status, then "ask it to add MFA feature") and said to add it to the voice plan, to be built later. Recorded as PLAN A17.10:
-Almanac calls T3's own `t3` CLI (`thread list/show/start/send`, `app`) as a child process, with no T3 change and no new dependency;
+Katniss calls T3's own `t3` CLI (`thread list/show/start/send`, `app`) as a child process, with no T3 change and no new dependency;
 reading threads and opening T3 run at once, and sending or starting a thread is a preview the person confirms (D31). It comes after
 A17's core (A17.8 item 8), with spikes T0–T3 first; stopping a run and answering a thread's approvals stay excluded until T2 finds a
 way from outside T3.
@@ -405,7 +405,7 @@ agent; the human asked for it to be planned.
 
 ## D45. The assistant is Katniss, with a female voice (human, 2026-11-28)
 The human: "I need a female voice, the voice assistant will be named 'katniss' inspired from JLaw's character in hunger games, so i am
-aiming for that." Recorded as: (1) the assistant's name is **Katniss**: the Island, the Trowel view's title, its replies and the default
+aiming for that." Recorded as: (1) the assistant's name is **Katniss**: the Island, the Katniss view's title, its replies and the default
 wake word (A17.9: "Katniss" or "hey Katniss", measured as A17.9 says before it is turned on); (2) **a female voice with that character**
 (calm, low, steady, a little dry), chosen by the human's ear from stock voices in spike S6 (Piper's female English voices first, as
 D37's engine, and Kokoro's for comparison). It is not a copy of the actress's voice: no voice is cloned from a real person; (3) the
@@ -421,7 +421,7 @@ I want to build a catalog for about 20 voices, each with distinct personality." 
 while loaded, 0 % CPU idle; it loads on demand and exits after five minutes without a line (D4's rule), so that was judged
 reasonable and the dependency taken: predict-woo/qwen3-tts.cpp (MIT) at a pinned commit with `native/qwen3-tts.patch`
 (streaming for a cached speaker), the warm driver `native/katniss-tts.cpp`, GGML with Vulkan, built and installed by
-`native/qwen-tts.sh` like `almanac-diarize` (no Cargo dependency); model Qwen3-TTS-12Hz-0.6B-Base Q8_0 (Apache-2.0). The
+`native/qwen-tts.sh` like `katniss-diarize` (no Cargo dependency); model Qwen3-TTS-12Hz-0.6B-Base Q8_0 (Apache-2.0). The
 twenty voices are designed from descriptions in words with the 1.7B VoiceDesign model (offline, converted once with a
 PyTorch venv in the build cache) and never cloned from a real person; they join `assistant.voice` beside Supertonic and
 Pocket, which stay as the light, GPU-free choices. The default stays Supertonic (works without the GPU install).

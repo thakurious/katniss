@@ -1,4 +1,4 @@
-/* Trowel components — the reference stylesheet. Every number here is the number the QML port uses.
+/* Katniss components — the reference stylesheet. Every number here is the number the QML port uses.
    Class prefix tw-. Colors only through tokens; no literal colors except shadows' rgba inside tokens. */
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap");
 

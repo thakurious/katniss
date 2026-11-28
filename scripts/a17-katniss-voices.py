@@ -49,7 +49,7 @@ VOICES = {
 }
 
 
-T = os.path.expanduser("~/.cache/almanac-build/sherpa-tts")
+T = os.path.expanduser("~/.cache/katniss-build/sherpa-tts")
 PK = f"{T}/sherpa-onnx-pocket-tts-int8-2026-01-26/sherpa-onnx-pocket-tts-int8-2026-01-26"
 ST = f"{T}/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 KT = f"{T}/kitten-mini-en-v0_8/kitten-mini-en-v0_8"
@@ -101,7 +101,7 @@ def join(parts, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.expanduser("~/.local/share/almanac/voice-bench/katniss-voices"))
+    ap.add_argument("--out", default=os.path.expanduser("~/.local/share/katniss/voice-bench/katniss-voices"))
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--set", choices=["first", "new"], default="first")
     a = ap.parse_args()

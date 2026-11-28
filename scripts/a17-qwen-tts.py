@@ -2,10 +2,10 @@
 """Spike S6, round three (PLAN A17.11, D45): Qwen3-TTS 0.6B through OpenVINO (babelvox) on this laptop's CPU and Arc GPU
 (the NPU needs Intel's NPU driver package, not installed).
 
-Runs inside its own venv, never Almanac's: ~/.cache/almanac-build/qwen-tts-venv/bin/python scripts/a17-qwen-tts.py
-(`python3 -m venv ~/.cache/almanac-build/qwen-tts-venv && .../pip install babelvox`; the models, ~2.5 GB, download on first use).
+Runs inside its own venv, never Katniss's: ~/.cache/katniss-build/qwen-tts-venv/bin/python scripts/a17-qwen-tts.py
+(`python3 -m venv ~/.cache/katniss-build/qwen-tts-venv && .../pip install babelvox`; the models, ~2.5 GB, download on first use).
 Voices: babelvox's bundled female speakers (lou, cindy) and Kyutai's stock voices (the Pocket TTS reference clips in
-~/.cache/almanac-build/sherpa-tts/pocket-voices/, with their transcript when one is given) through Qwen's cloning. For each:
+~/.cache/katniss-build/sherpa-tts/pocket-voices/, with their transcript when one is given) through Qwen's cloning. For each:
 the five Katniss lines into qwen-<device>-<voice>.wav, and the time to make line 1 (what she pays before the first sound
 when a line is made whole) and the real-time factor over all five.
 """
@@ -18,8 +18,8 @@ import numpy as np
 import soundfile as sf
 from babelvox import BabelVox, SpeakerLibrary
 
-OUT = os.path.expanduser("~/.local/share/almanac/voice-bench/katniss-voices")
-REFS = os.path.expanduser("~/.cache/almanac-build/sherpa-tts/pocket-voices")
+OUT = os.path.expanduser("~/.local/share/katniss/voice-bench/katniss-voices")
+REFS = os.path.expanduser("~/.cache/katniss-build/sherpa-tts/pocket-voices")
 LINES = [
     "On it. Checking Slack for Robin's messages.",
     "Robin flagged three things today. I'm drafting the ticket now.",
@@ -36,13 +36,13 @@ def main():
     for dev in devices:
         t0 = time.monotonic()
         kw = dict(precision="int8", use_cp_kv_cache=True, use_kv_cache=True,
-                  cache_dir=os.path.expanduser("~/.cache/almanac-build/qwen-ov-cache"))
+                  cache_dir=os.path.expanduser("~/.cache/katniss-build/qwen-ov-cache"))
         if dev == "NPU":
             kw.update(device="NPU", talker_buckets=[64, 128, 256])
         elif dev == "GPU":
             kw.update(device="GPU")
         tts = BabelVox(**kw)
-        tts.speaker_library = SpeakerLibrary(os.path.expanduser("~/.cache/almanac-build/qwen-speakers"))
+        tts.speaker_library = SpeakerLibrary(os.path.expanduser("~/.cache/katniss-build/qwen-speakers"))
         print(json.dumps({"device": dev, "load_s": round(time.monotonic() - t0, 1)}), flush=True)
         for v in voices:
             args = {"speaker": v} if v in ("lou", "cindy") else {"ref_audio": os.path.join(REFS, f"{v}.wav"),

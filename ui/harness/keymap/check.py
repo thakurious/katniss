@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Phase 17.Q round 2: the keymap check (design system → Keyboard, "Verification"). Every view is driven through every
-global key by real key events (QtTest) on the offscreen panel against `troweld --mock` and the demo extension
+global key by real key events (QtTest) on the offscreen panel against `katniss-paneld --mock` and the demo extension
 (tests/ext-demo/demo.py), and each key is checked against its documented meaning in the view it was pressed in (or a
 documented "nothing" where it doesn't apply). Quick Look (its own window) runs in this folder's shell.
-    python3 -I ui/harness/keymap/check.py [out-dir]        (build troweld first)
+    python3 -I ui/harness/keymap/check.py [out-dir]        (build katniss-paneld first)
 Also checked: no view offers an action on a key outside the global keys and the View keys pool; the reading zone's
 Shift+arrows select across blocks; ↑↓ from a detail view's query walk a transcript's hits; no QML warnings."""
 import json, os, pathlib, re, subprocess, sys, concurrent.futures
@@ -148,7 +148,7 @@ for line in out.splitlines():
     if m:
         st[m.group(1)] = json.loads(m.group(2))
 harmless = ("window masks", "QTestRootObject", "windowShown", "Totals:", "Config:", "PASS   :", "Start testing", "Finished testing",
-            "********", "Cannot open: file:///tmp/trowel-mock", "undefined member")
+            "********", "Cannot open: file:///tmp/katniss-panel-mock", "undefined member")
 noise = [l for l in out.splitlines() if l.strip() and "HARNESS" not in l and not any(h in l for h in harmless)
          and re.search(r"ERROR|WARN|TypeError|ReferenceError|Error|FAIL", l)]
 
@@ -241,7 +241,7 @@ def expect(view, cfg, name, b, a):
     if name == "shift+enter":
         return a["last"] == "tertiary", "the tertiary action (when there is one)"
     if name == "ctrl+,":
-        return a["view"] == "settings" and a["opened"], "Trowel settings"
+        return a["view"] == "settings" and a["opened"], "Katniss settings"
     if name in ("right", "ctrl+right"):
         d = cfg["detail"]
         if name == "right" and b["rowStep"] > 1 and not b["query"] and d != "grid":
@@ -268,7 +268,7 @@ def expect(view, cfg, name, b, a):
             return a["scope"] == b["homeScope"] and same_place(b, a), "back to the default scope"
         if b["depth"] > 0:
             return a["opened"] and (a["depth"] < b["depth"] or a["view"] != b["view"]), "pops the view"
-        return not a["opened"], "closes Trowel"
+        return not a["opened"], "closes Katniss"
     if name == "backspace":
         if b["query"]:
             return a["query"] == b["query"][:-1], "deletes a character"
@@ -276,7 +276,7 @@ def expect(view, cfg, name, b, a):
             return a["opened"] and (a["depth"] < b["depth"] or a["view"] != b["view"]) and a["last"] == "pop", "pops the view"
         return nothing(b, a), "nothing (a root view)"
     if name == "ctrl+w":
-        return not a["opened"], "closes Trowel"
+        return not a["opened"], "closes Katniss"
     return False, "no expectation"
 
 

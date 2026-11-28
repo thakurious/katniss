@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Index churn bench: troweld + its indexing helper against a temp code root, replaying the file
+"""Index churn bench: katniss-paneld + its indexing helper against a temp code root, replaying the file
 changes that made the live helper restart all day (2026-11-26: 275 helper starts and a model load
 each in 24 h). Nothing outside a temp folder is read or written; the worker is
 `fake_worker.py` (same protocol, a 4 s "model load"), so no GPU and no model files are needed.
@@ -206,14 +206,14 @@ def resident_seconds(table, t0, t1):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin-dir", required=True, help="folder with troweld and trowel")
+    ap.add_argument("--bin-dir", required=True, help="folder with katniss-paneld and katniss-panel")
     ap.add_argument("--scale", type=float, default=1.0, help="divide every scenario time by this")
     ap.add_argument("--out", help="write the result as JSON here")
     ap.add_argument("--keep", action="store_true", help="keep the temp folder")
     args = ap.parse_args()
     bins = pathlib.Path(args.bin_dir).resolve()
     k = args.scale
-    root = pathlib.Path(tempfile.mkdtemp(prefix="trowel-churn-"))
+    root = pathlib.Path(tempfile.mkdtemp(prefix="katniss-panel-churn-"))
     code, app, lib, files = make_tree(root)
     models = root / "models"
     models.mkdir()
@@ -238,16 +238,16 @@ def main():
         "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"), "XDG_RUNTIME_DIR": str(root),
         "XDG_CONFIG_HOME": str(root), "XDG_CACHE_HOME": str(root / "cache"), "XDG_DATA_HOME": str(root / "data"),
         "XDG_DATA_DIRS": str(root / "sys"), "OMARCHY_PATH": str(root / "omarchy"),
-        "WAYLAND_DISPLAY": "trowel-test-no-compositor", "TROWEL": str(bins / "trowel"),
-        "TROWEL_NO_SCOPE": "1", "TROWEL_WORKER": str(worker), "TROWEL_MODELS": str(models),
-        "TROWEL_LINGER": str(60 / k), "FAKE_WORKER_LOG": str(wlog),
+        "WAYLAND_DISPLAY": "katniss-panel-test-no-compositor", "KATNISS_PANEL": str(bins / "katniss-panel"),
+        "KATNISS_PANEL_NO_SCOPE": "1", "KATNISS_PANEL_WORKER": str(worker), "KATNISS_PANEL_MODELS": str(models),
+        "KATNISS_PANEL_LINGER": str(60 / k), "FAKE_WORKER_LOG": str(wlog),
         "FAKE_WORKER_LOAD": str(4 / k), "FAKE_WORKER_TEXT": "0.02",
     })
-    sock = root / "troweld.sock"
-    daemon = subprocess.Popen([str(bins / "troweld"), "--socket", str(sock), "--index", str(index),
+    sock = root / "katniss-paneld.sock"
+    daemon = subprocess.Popen([str(bins / "katniss-paneld"), "--socket", str(sock), "--index", str(index),
                                "--config", str(root / "config.toml"), "--state-dir", str(root / "state")],
                               env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=open(root / "troweld.log", "w"))
+                              stderr=open(root / "katniss-paneld.log", "w"))
     procs = Procs(str(index), str(worker))
     procs.start()
     status = Status(sock)

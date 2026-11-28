@@ -1,7 +1,7 @@
 import QtQuick
-import "Trowel"
+import "Katniss"
 
-// trowel-app's search window (the panel's search in a window of its own), on the design system's tokens. Ctrl Y opens
+// panel-app's search window (the panel's search in a window of its own), on the design system's tokens. Ctrl Y opens
 // Quick Look on the selection (Space types, design system → Keyboard); Quick Look's ← / → walk the results here.
 Item {
   id: root
@@ -258,7 +258,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
         anchors.leftMargin: Tokens.space4
-        text: client.bannerText.length ? client.bannerText : (client.connected ? (client.state || "Ready") : "Trowel's index isn't running")
+        text: client.bannerText.length ? client.bannerText : (client.connected ? (client.state || "Ready") : "Katniss's index isn't running")
         color: Tokens.textSecondary
         Component.onCompleted: Type.apply(this, Type.caption)
       }

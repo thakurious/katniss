@@ -3,14 +3,14 @@
 
     python3 -I scripts/gallery.py [--themes a,b,c] [--scale 1.25] [--update] [--tolerance PCT]
 
-For each theme it runs the offscreen harness against `troweld --mock` with TROWEL_THEME_DIR pointing at
+For each theme it runs the offscreen harness against `katniss-paneld --mock` with KATNISS_PANEL_THEME_DIR pointing at
 that theme (the live theme is never touched), saving `target/gallery/<theme>/<view>.png`. Then it
 compares each image with `tests/gallery-baseline/<theme>/<view>.png` (ImageMagick `compare`, 2 %
 per-channel fuzz): a view fails when more than --tolerance percent (default 0.2) of its pixels differ,
 and a diff image lands in `target/gallery/<theme>/diff/`. `--update` copies the renders to the
 baseline: only after a human has looked at them (`target/gallery/<theme>/*.png`).
 
-Needs a built `target/debug/troweld` and Quickshell, like `ui/harness/check.py`. The default themes
+Needs a built `target/debug/katniss-paneld` and Quickshell, like `ui/harness/check.py`. The default themes
 are two dark, one light and one warm-light: catppuccin, tokyo-night, catppuccin-latte, rose-pine.
 """
 import json, os, pathlib, shutil, subprocess, sys
@@ -42,7 +42,7 @@ steps = [
 
 
 def render(theme, out, scale):
-    env = dict(os.environ, TROWEL_THEME_DIR=str(themes_dir / theme))
+    env = dict(os.environ, KATNISS_PANEL_THEME_DIR=str(themes_dir / theme))
     if scale != "1":
         env["QT_SCALE_FACTOR"] = scale
     shutil.rmtree(out, ignore_errors=True)

@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
 import Quickshell
-import "Trowel"
+import "Katniss"
 
 // Phase 17.Q round 2, offscreen: Quick Look (its own window, not the panel) through every global key, by real key events
 // (QtTest). Before each key it is shown again on a fake result; after it, one HARNESS line says what happened: closed,

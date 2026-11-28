@@ -1,0 +1,21 @@
+[package]
+name = "katniss-vault"
+description = "Obsidian writer: regions, Bases and Canvas."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+katniss-core = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+
+[dev-dependencies]
+katniss-llm = { workspace = true }
+
+[lints]
+workspace = true

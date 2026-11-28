@@ -27,7 +27,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-UA = "TrowelTestbed/0.1 (Linux port of DigUp evals; https://github.com/thakurious/digup-linux)"
+UA = "PanelTestbed/0.1 (Linux port of DigUp evals; https://github.com/thakurious/digup-linux)"
 HDRS = {"User-Agent": UA}
 
 # Commons titles that match the eval queries (not the macOS User Pictures set).
@@ -639,7 +639,7 @@ def lang_screenshot(path: Path, size, title, language, lines):
     for text, pts, color, banner in lines:
         if banner:
             d.rounded_rectangle((b[0], y, b[2], y + 90), 10, fill=(255, 230, 230))
-        tmp = Path("/tmp") / f"trowel-lang-{os.getpid()}.png"
+        tmp = Path("/tmp") / f"katniss-panel-lang-{os.getpid()}.png"
         pango_png(text, tmp, f"{face} {pts}", max(width - 40, 400))
         strip = Image.open(tmp).convert("RGBA")
         x = b[0] + 20
@@ -1057,7 +1057,7 @@ def main():
     synthetic = tb / "synthetic"
     size = monitor_size()
     print(f"== photos (Wikimedia) ==")
-    download_photos(synthetic / "img", Path("/tmp/trowel-photo-cache"))
+    download_photos(synthetic / "img", Path("/tmp/katniss-panel-photo-cache"))
     print(f"== screenshots {size[0]}x{size[1]} ==")
     make_screenshots(synthetic / "screenshots", size)
     print("== docs ==")

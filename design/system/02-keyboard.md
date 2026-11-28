@@ -1,6 +1,6 @@
 # Keyboard
 
-Trowel is used with the keyboard first; the mouse works everywhere but is never required. This page is the complete key map. A view may add keys only from the "View keys" pool below and may never change the meaning of a global key.
+Katniss is used with the keyboard first; the mouse works everywhere but is never required. This page is the complete key map. A view may add keys only from the "View keys" pool below and may never change the meaning of a global key.
 
 ## Focus model
 
@@ -8,7 +8,7 @@ There are four focus zones. Exactly one has focus at a time, and the action bar 
 
 | Zone | How you get there | What the keys do | How you leave |
 | --- | --- | --- | --- |
-| **Query** (default) | Opening Trowel, Esc from any other zone | Typing filters; ↑↓ move the list selection while the caret stays in the query | — |
+| **Query** (default) | Opening Katniss, Esc from any other zone | Typing filters; ↑↓ move the list selection while the caret stays in the query | — |
 | **Action panel** | Ctrl K | Typing filters actions; ↑↓ move; ↵ runs; Ctrl 1–9 run directly | Esc or Ctrl K |
 | **Detail (reading)** | → on an empty query, or Ctrl → anywhere, or clicking the detail card | ↑↓ scroll 3 lines, Space / Shift Space and PgDn / PgUp scroll a page, Home / End; Tab / Shift Tab move between links, citations and sources; ↵ opens the focused link; Ctrl A selects all text; Ctrl C copies the selection (or everything when nothing is selected) | Esc, ←, or typing a character (which goes to the query) |
 | **Form** | ↵ on a row whose primary action is "Edit…"/"Fill in…", or a form layout view opening | Tab / Shift Tab next/previous field; ↵ submits from a one-line field; Ctrl ↵ submits from anywhere (including multi-line fields, where ↵ is a new line); field keys below | Esc (keeps the draft; Esc again on the list discards it after a ConfirmSheet if it changed) |
@@ -34,13 +34,13 @@ The detail card shows a 2 px `focus` ring while it has focus (reading mode). The
 | Ctrl Delete | Remove / delete / drop the selection. Undoable deletes happen at once with an Undo toast; irreversible ones open a ConfirmSheet |
 | Ctrl Z | Undo the last action while its toast is showing |
 | Ctrl Y | Quick Look the selected file or image (search, clipboard images, screenshots) |
-| Ctrl , | Trowel settings |
+| Ctrl , | Katniss settings |
 | → (empty query) / Ctrl → | Focus the detail for reading |
-| Esc | Step back, in this order: close the open popover → leave the form or reading zone → clear the query → leave the scope filter for the view's default scope → pop the view → close Trowel |
+| Esc | Step back, in this order: close the open popover → leave the form or reading zone → clear the query → leave the scope filter for the view's default scope → pop the view → close Katniss |
 | ⌫ on an empty query | Pop the view (in a root view: nothing) |
-| Ctrl W | Close Trowel from anywhere |
+| Ctrl W | Close Katniss from anywhere |
 
-**Removed from today's map:** Space as Quick Look (Space now always types), Ctrl 1–7 as kind tabs in search (now Tab), Ctrl N as "New" (now Ctrl Shift N), Ctrl O in every view (now only an action "Open in Trowel window" in search), Tab as "move into the pane" in Settings (now → or ↵).
+**Removed from today's map:** Space as Quick Look (Space now always types), Ctrl 1–7 as kind tabs in search (now Tab), Ctrl N as "New" (now Ctrl Shift N), Ctrl O in every view (now only an action "Open in Katniss window" in search), Tab as "move into the pane" in Settings (now → or ↵).
 
 ## View keys (the only extra keys a view or extension may bind)
 
@@ -56,7 +56,7 @@ The detail card shows a 2 px `focus` ring while it has focus (reading mode). The
 | Ctrl G | Toggle grouping (Process Monitor: apps ↔ processes) |
 | Ctrl ↑ / Ctrl ↓ | Reorder (pins on Home) |
 
-An extension declares keys from this pool and the global numbered keys only. Trowel refuses anything else at registration with a clear error, so a shortcut can never silently do nothing (today Ctrl T and Ctrl L are listed by Almanac but Trowel drops them).
+An extension declares keys from this pool and the global numbered keys only. Katniss refuses anything else at registration with a clear error, so a shortcut can never silently do nothing (today Ctrl T and Ctrl L are listed by Katniss but Katniss drops them).
 
 ## Field keys (forms)
 
@@ -77,7 +77,7 @@ The panel lists, in order: the primary action (↵), the secondary (Ctrl ↵), t
 
 ## Mouse
 
-Click selects a row; double click runs ↵; right click opens the action panel for that row; clicking a scope tab selects it; clicking outside the window closes Trowel; the action bar's buttons are clickable. Hover never changes the selection.
+Click selects a row; double click runs ↵; right click opens the action panel for that row; clicking a scope tab selects it; clicking outside the window closes Katniss; the action bar's buttons are clickable. Hover never changes the selection.
 
 ## Verification
 

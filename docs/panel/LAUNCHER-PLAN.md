@@ -20,16 +20,16 @@ regression gate at the end of L4.
 
 ## 0. What exists today (verified 2026-10-13 on this machine)
 
-### Trowel
+### Katniss
 
-- `troweld` is a resident user daemon (socket-activated) that owns the index and answers PROTOCOL
-  v1 over `$XDG_RUNTIME_DIR/trowel/troweld.sock`. The ops are `search`, `typing`, `preview`,
+- `katniss-paneld` is a resident user daemon (socket-activated) that owns the index and answers PROTOCOL
+  v1 over `$XDG_RUNTIME_DIR/katniss-panel/katniss-paneld.sock`. The ops are `search`, `typing`, `preview`,
   `thumbnail`, `open`, `reveal`, `copy_path`, `quick_look`, config, status and doctor.
-- The quick panel is the omarchy-shell plugin `io.github.thakurious.trowel` (`kind: panel`,
+- The quick panel is the omarchy-shell plugin `io.github.thakurious.katniss` (`kind: panel`,
   `keepLoaded`). It is a 780 px panel: a 330 px list plus a 450 px preview column, using two-phase
   keyword→hybrid search with `gen` stale-dropping. The flat `ListModel` in `Client.qml` holds
   `rowType` `row|header|fold`.
-- `trowel-app` is a separate Quickshell instance that holds the main window, Quick Look, Settings
+- `katniss-panel-app` is a separate Quickshell instance that holds the main window, Quick Look, Settings
   and Onboarding.
 - Rule (UI-DESIGN §1): **QML never does work.** Ranking and filtering live in the daemon.
 - PROTOCOL §4 `copy_path`: "the daemon never touches the clipboard". **This plan changes that**
@@ -53,7 +53,7 @@ regression gate at the end of L4.
   `clipboard-images/<sha256>.<ext>`. It skips `x-kde-passwordManagerHint` and
   `CLIPBOARD_STATE=sensitive`. Pasting runs `wl-copy`, sleeps 0.15 s, then
   `wtype -M shift -k Insert -m shift` (works in terminals and GUI apps).
-  - The gaps are what Trowel can fill:
+  - The gaps are what Katniss can fill:
     - It captures only plain text and PNG: no files (`text/uri-list` / `x-special/gnome-copied-files`), no HTML, JPEG or WebP.
     - Timestamps are display strings like `"Tuesday 14:03"`.
     - Search is a substring match in JS.
@@ -62,9 +62,9 @@ regression gate at the end of L4.
   - On this machine the history has 250 text entries, 50 image entries and 0 file entries.
 - Tools present: `wl-clipboard 2.3.0`, `wtype 0.4`, `uwsm-app`, `gtk-launch`. The systemd user env
   carries `WAYLAND_DISPLAY=wayland-1`, `HYPRLAND_INSTANCE_SIGNATURE` and `DISPLAY` (uwsm imports
-  them), so `troweld` can talk to the compositor.
+  them), so `katniss-paneld` can talk to the compositor.
 - Taken binds: Super+Space (Omarchy menu), Super+Alt+Space (Apps menu), Super+Ctrl+V (clipboard
-  manager), Super+C/V (universal copy and paste). Trowel owns Super+D.
+  manager), Super+C/V (universal copy and paste). Katniss owns Super+D.
 - 166 `.desktop` files are installed (the Omarchy webapps are ordinary `.desktop` files in
   `~/.local/share/applications`).
 
@@ -145,24 +145,24 @@ Typing a calculation puts a card at the top. It is selected, so `Enter` copies t
 
 ## 2. Proposed decisions (need sign-off)
 
-**P-D18. Scope.** Trowel becomes a launcher plus clipboard manager plus file search. The product
-is still Trowel, and Super+D stays the bind. We do **not** take or offer to take Super+Space (the
+**P-D18. Scope.** Katniss becomes a launcher plus clipboard manager plus file search. The product
+is still Katniss, and Super+D stays the bind. We do **not** take or offer to take Super+Space (the
 Omarchy menu). *(Approved: only the Super+Ctrl+V opt-in of D23 is offered.)*
 
-**P-D19. Apps are indexed by `troweld`, launched the Omarchy way.** The daemon parses `.desktop`
+**P-D19. Apps are indexed by `katniss-paneld`, launched the Omarchy way.** The daemon parses `.desktop`
 files itself. It does this with a hand-written Desktop Entry parser (the format is INI-like, about
 200 lines, so no new crate is needed). It watches the application dirs with the existing `notify`
 crate. Ranking is a **Rust port of Omarchy's `AppSearch.js` `fuzzyScore`** plus a frecency term. It
 launches with `uwsm-app -- gtk-launch <id>.desktop`, byte-for-byte what `AppLibrary.launch` runs.
 *Rejected:* declaring `kind: "menu"` to get `shell.appLibrary`. That breaks the "QML never does
 work" rule (JS sort per keystroke inside the lock-screen process), isn't available to
-`trowel-app` or the CLI, couples us to a facade that is undocumented beyond one README sentence, and
+`katniss-panel-app` or the CLI, couples us to a facade that is undocumented beyond one README sentence, and
 offers no frecency. Desktop actions (`[Desktop Action x]`) can't go through `gtk-launch`, so for
 those the daemon expands `Exec` field codes per the spec and runs `uwsm-app -- <argv>`.
 
-**P-D20. Trowel captures its own clipboard history, in its own store.** The daemon supervises
-`wl-paste --watch trowel clip-capture` (no new dependency; Omarchy does the same). It keeps metadata
-in `~/.local/share/trowel/state.sqlite` and blobs in `~/.local/share/trowel/clipboard/` (`0700` dir,
+**P-D20. Katniss captures its own clipboard history, in its own store.** The daemon supervises
+`wl-paste --watch katniss-panel clip-capture` (no new dependency; Omarchy does the same). It keeps metadata
+in `~/.local/share/katniss-panel/state.sqlite` and blobs in `~/.local/share/katniss-panel/clipboard/` (`0700` dir,
 `0600` files). It is a separate database from `index.sqlite`, so D16 schema parity and F10 are
 untouched. On first enable it **imports** Omarchy's `clipboard-history.json` (and the images it
 references) once. *Rejected:* reading Omarchy's JSON as the source of truth. It is written by
@@ -180,16 +180,16 @@ v1 ops are unchanged. Plugin, app and daemon ship in one package, so the existin
 → restart" handshake rule is enough.
 
 **P-D23. Coexistence with `omarchy.clipboard`.** Both watchers can run, since reading the clipboard
-is harmless. `trowel setup` *offers* (it never does this silently) two changes: rebinding
-Super+Ctrl+V to `omarchy-shell trowel clipboard`, and adding `omarchy.clipboard` to
+is harmless. `katniss-panel setup` *offers* (it never does this silently) two changes: rebinding
+Super+Ctrl+V to `omarchy-shell katniss-panel clipboard`, and adding `omarchy.clipboard` to
 `disabledPlugins[]` so there is one history. Each change is backed up as
-`<file>.bak.trowel-<ts>` and recorded for `trowel uninstall`. That is the CLAUDE.md desktop-config
+`<file>.bak.trowel-<ts>` and recorded for `katniss-panel uninstall`. That is the CLAUDE.md desktop-config
 rule.
 
 **P-D24. Calculator engine: `fend-core`, in-process, offline.** `fend-core` is a Rust crate (MIT,
 no transitive dependencies) that evaluates arbitrary-precision arithmetic, units (`5 ft to cm`,
 `3 GiB in MB`), number bases (`0xff to binary`), percentages, functions (`sqrt`, `sin`, `ln`) and
-some dates/times. It runs inside `troweld` in well under a millisecond, with an interrupt hook for
+some dates/times. It runs inside `katniss-paneld` in well under a millisecond, with an interrupt hook for
 timeouts. That makes it the only option that fits the per-keystroke budget without a subprocess.
 **This is a new dependency and needs approval.** Verify its API and features at the pinned version
 in L0. *Rejected:* `qalc` (libqalculate 5.12, 16 MB plus curl/icu/mpfr/gmp, not installed). It is
@@ -212,7 +212,7 @@ which already has `id` (found in L1; `PROTOCOL.md` §4 "Launcher" is the contrac
 |---|---|---|
 | `apps_query` | `{text, limit=8, gen}` | `{gen, rows:[AppRow]}`. An empty `text` returns frecency order. Supersedes the connection's older `apps_query`, like `search`. |
 | `app_launch` | `{app_id, action?}` | `{}`. Records a launch for frecency. |
-| `app_hide` | `{app_id, hidden:bool}` | `{}`. Writes `~/.config/trowel/launcher.hides` (Trowel-owned; Omarchy's file in `$OMARCHY_PATH` is read-only). |
+| `app_hide` | `{app_id, hidden:bool}` | `{}`. Writes `~/.config/katniss-panel/launcher.hides` (Katniss-owned; Omarchy's file in `$OMARCHY_PATH` is read-only). |
 
 ```jsonc
 // AppRow
@@ -241,7 +241,7 @@ which already has `id` (found in L1; `PROTOCOL.md` §4 "Launcher" is the contrac
 {"id":812, "kind":"text|link|color|code|image|files|html",
  "preview":"firewall rules for…",                    // ≤ 200 chars, whitespace-collapsed
  "mimes":["text/html","text/plain"], "bytes":1824,
- "thumb":"/home/u/.cache/trowel/clip/812@132.png",   // images and single-image files
+ "thumb":"/home/u/.cache/katniss-panel/clip/812@132.png",   // images and single-image files
  "files":2, "color":"#F2A22A", "domain":"github.com",
  "source_app":"firefox",                              // Hyprland activewindow class at capture time
  "created":1791869354, "last_used":1791869354, "uses":3, "pinned":false}
@@ -267,7 +267,7 @@ which already has `id` (found in L1; `PROTOCOL.md` §4 "Launcher" is the contrac
 Copying and pasting a result go through the same daemon clipboard path as `clip_paste`
 (P-D21). That path is `calc_copy {text, expr?, mode:"copy"|"paste"}` (`expr` goes to `calc_history`).
 
-`troweld --mock` gets canned apps (about 30 real-looking entries with icons) , clipboard (all
+`katniss-paneld --mock` gets canned apps (about 30 real-looking entries with icons) , clipboard (all
 seven kinds) and a calculator stub (a handful of fixed expressions), so the UI track can start against the mock before L2 and L3 land, as Phase 6 did.
 
 ---
@@ -279,9 +279,9 @@ it touches no Phase 7 gate. One PR per sub-phase.
 
 ### L0. Spikes and verification (1–2 days). Record every result in PROGRESS §Verified facts
 
-1. **Launch from the daemon**: `troweld` (systemd user service) runs
+1. **Launch from the daemon**: `katniss-paneld` (systemd user service) runs
    `uwsm-app -- gtk-launch firefox.desktop`. Verify the app lands in `app-graphical.slice` with
-   `systemctl --user status`, not in `troweld.service`, and that Wayland env plus
+   `systemctl --user status`, not in `katniss-paneld.service`, and that Wayland env plus
    `XDG_ACTIVATION_TOKEN`/focus behave. If focus-stealing prevention blocks it, launch from the
    plugin with `Quickshell.execDetached` and keep the daemon as the source of the argv.
 2. **MIME offers**: run `wl-paste --list-types` after copying from Nautilus (file and folder),
@@ -314,12 +314,12 @@ plan or doc change before L2.
 
 ### L1. Protocol v2, state DB, mock (2 days)
 
-- `trowel-proto`: the §3 types, round-trip tests, and `protocol: 2`.
-- `troweld/src/state.rs`: `state.sqlite` with the `apps_launches(id, count, last)`,
+- `katniss-panel-proto`: the §3 types, round-trip tests, and `protocol: 2`.
+- `katniss-paneld/src/state.rs`: `state.sqlite` with the `apps_launches(id, count, last)`,
   `clip_entries(...)`, `clip_blobs(sha256, ext, bytes, refcount)` and `clip_fts` tables (FTS5 with
   the **same tokenizer string** as the index, for consistent Unicode behavior). `quick_check` on
   open and quarantine on failure (F10 parity).
-- `troweld --mock`: §3 fixtures. Add golden transcripts in `tests/proto/v2_*.jsonl`.
+- `katniss-paneld --mock`: §3 fixtures. Add golden transcripts in `tests/proto/v2_*.jsonl`.
 
 **Acceptance:** `cargo test --workspace` green, `proto_replay` passes v1 **and** v2 transcripts
 against the mock, the real daemon speaks v2 (`daemon.rs`: v2 hello, v2 ops `not_ready` until L2/L3,
@@ -329,13 +329,13 @@ depend on an index; the real daemon's protocol behavior is tested in `daemon.rs`
 
 ### L2. Application index (engine, 3–4 days)
 
-- `troweld/src/apps/desktop_entry.rs`: Desktop Entry spec parser that handles localized
+- `katniss-paneld/src/apps/desktop_entry.rs`: Desktop Entry spec parser that handles localized
   `Name[xx]` (use `LANG`), `Keywords`, `Actions`, `TryExec` (hide when missing), `Terminal`,
   `NoDisplay`, `Hidden`, `OnlyShowIn`/`NotShowIn`, and `Exec` field-code expansion. Desktop ids
   follow the spec: path relative to `applications/`, with `/` → `-`.
 - Scan order and dedup are exactly `hidden-entries.sh`: `~/.local/share/applications`, then each
-  `XDG_DATA_DIRS`, then `~/.nix-profile`. Hidden ids are Omarchy's `launcher.hides`, Trowel's
-  `~/.config/trowel/launcher.hides`, and computed hides.
+  `XDG_DATA_DIRS`, then `~/.nix-profile`. Hidden ids are Omarchy's `launcher.hides`, Katniss's
+  `~/.config/katniss-panel/launcher.hides`, and computed hides.
 - `apps/rank.rs`: port `AppSearch.js` (`fuzzyScore`, `wordText`, `entryAcronym`,
   `allTermsMatch`), citing `/usr/share/omarchy/shell/services/AppSearch.js:<line>`. Frecency is
   applied **only as a tiebreak inside the same score band** (for example, two prefix matches) and
@@ -347,7 +347,7 @@ depend on an index; the real daemon's protocol behavior is tested in `daemon.rs`
   Resolve the current GTK icon theme first if `gsettings get org.gnome.desktop.interface icon-theme`
   is set (Omarchy sets it per theme). Verify this in L0.
 - `notify` watches on every applications dir, plus Omarchy's `launcher.hides`.
-- CLI: `trowel apps [query] [--json]` and `trowel launch <id> [--action a]`.
+- CLI: `katniss-panel apps [query] [--json]` and `katniss-panel launch <id> [--action a]`.
 
 **Tests:** a fixture tree of `.desktop` files (webapp, flatpak export, `OnlyShowIn=GNOME`,
 `TryExec` missing, actions, localized names, a duplicate id in user and system dirs).
@@ -355,13 +355,13 @@ depend on an index; the real daemon's protocol behavior is tested in `daemon.rs`
 and our Rust ranker over the **installed** entries for 200 queries (every name prefix of length
 1–4, acronyms, multi-word queries) and diffs the order with frecency disabled. **Zero diffs.**
 
-**Acceptance:** the parity gate passes; `trowel apps fire` lists Firefox first in < 2 ms
-(`--json` includes `took_us`); `trowel launch firefox` opens Firefox in `app-graphical.slice`;
+**Acceptance:** the parity gate passes; `katniss-panel apps fire` lists Firefox first in < 2 ms
+(`--json` includes `took_us`); `katniss-panel launch firefox` opens Firefox in `app-graphical.slice`;
 installing a new `.desktop` file shows it within 1 s. *(This machine has no Firefox; the human's
 browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro` → Chromium, and
-`trowel launch omacalc`.)*
+`katniss-panel launch omacalc`.)*
 
-**Found while building L2 (2026-10-15; the code follows these, `troweld/src/apps/`):**
+**Found while building L2 (2026-10-15; the code follows these, `katniss-paneld/src/apps/`):**
 - **The entry set is Quickshell's, not `hidden-entries.sh`'s.** Omarchy's list is
   `DesktopEntries.applications` (`AppLibrary.qml:53`), so the parser and scanner port Quickshell
   0.3.1 `src/core/desktopentry.cpp` (read at tag `v0.3.1`): dirs are `$XDG_DATA_HOME/applications`
@@ -372,7 +372,7 @@ browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro`
   `~/.nix-profile`, regular files only) is ported separately and only decides computed hides.
 - **`TryExec` hides an entry Omarchy shows.** Quickshell ignores it, but GIO refuses to load such a
   file, so `gtk-launch` cannot start it (`Gio.DesktopAppInfo.new("dev.zed.Zed.desktop")` →
-  NULL on this machine). Trowel hides it; Omarchy lists a dead entry.
+  NULL on this machine). Katniss hides it; Omarchy lists a dead entry.
 - **Frecency tiers, not bands.** `fuzzyScore` branches are not monotonic in score (a late haystack
   hit can score below an acronym hit), so sorting by branch first would not reproduce Omarchy's
   order. The tier is `score > 9500` (every name-prefix match on a name under 500 UTF-16 units):
@@ -391,7 +391,7 @@ browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro`
   dropped, `%` literal inside quotes. Actions run under `uwsm-app` (in `xdg-terminal-exec` when
   `Terminal=true`); the app itself always goes through `gtk-launch <id>.desktop`, never a shell
   (ids contain spaces and quotes, e.g. `No Man's Sky`).
-- `trowel launch` asks the daemon (so the launch counts); when no daemon with apps answers, it
+- `katniss-panel launch` asks the daemon (so the launch counts); when no daemon with apps answers, it
   launches in-process and says it wasn't recorded.
 - Parity gate: `scripts/apps-parity.sh` (+ `apps-parity.mjs`) generates ~550 queries from the
   installed entries; a deliberate mutation of the inner-match penalty produced 34 diffs, so the gate
@@ -399,7 +399,7 @@ browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro`
 
 ### L3. Clipboard engine (4–5 days)
 
-- **Capture**: the daemon supervises `wl-paste --watch trowel clip-capture` (restart with backoff,
+- **Capture**: the daemon supervises `wl-paste --watch katniss-panel clip-capture` (restart with backoff,
   `PR_SET_PDEATHSIG`, a `doctor` row). `clip-capture` reads `wl-paste --list-types`, then:
   1. Skips the entry when the env has `CLIPBOARD_STATE=sensitive`, the offer includes
      `x-kde-passwordManagerHint`, or the source app is excluded (default exclusions are the
@@ -424,7 +424,7 @@ browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro`
   - Pinned entries are never evicted.
   - Blob GC is **refcounted**, so the 145 MB orphan problem that Omarchy's store has cannot happen.
   - The GC runs on ingest and hourly.
-- **Thumbnails**: reuse the `previews.rs` / libvips path to write `~/.cache/trowel/clip/<id>@{64,132,264}.png`
+- **Thumbnails**: reuse the `previews.rs` / libvips path to write `~/.cache/katniss-panel/clip/<id>@{64,132,264}.png`
   off-thread. The first paint shows the kind icon, as file rows do (UI-DESIGN §5).
 - **Restore** (`clip_paste`):
   - text: `wl-copy` (text/plain);
@@ -433,28 +433,28 @@ browser is Chrome. Demonstrated with installed apps: `ghost` → Ghostty, `chro`
   - files: `wl-copy --type text/uri-list` (L0.3: one offer pastes into Chromium, Nautilus and Strata with the real file name; no multi-type offer needed).
 
   Paste mode then sleeps 150 ms (L0.4: 48/48 landings at ≥ 25 ms across Ghostty, Chromium, GTK4, Qt6; the panel layer unmaps ≤ 162 ms after `toggle`) and sends the `wtype` Shift+Insert.
-- **Import**: `trowel clip import-omarchy` (also offered by setup) converts the JSON order into
+- **Import**: `katniss-panel clip import-omarchy` (also offered by setup) converts the JSON order into
   `created` timestamps (newest first, 1 s apart, since the real times are lost) and copies, rather
   than moves, the referenced images. It never deletes Omarchy's files.
-- **Privacy**: `clip_pause` (incognito), `trowel clip clear`, `trowel uninstall --purge` removing
+- **Privacy**: `clip_pause` (incognito), `katniss-panel clip clear`, `katniss-panel uninstall --purge` removing
   `state.sqlite` and blobs, and the doctor reports blob bytes. Nothing leaves the machine.
-- CLI: `trowel clip list|get|paste|pin|delete|clear|pause|import-omarchy`.
+- CLI: `katniss-panel clip list|get|paste|pin|delete|clear|pause|import-omarchy`.
 
 **Tests:** classifier tables, dedup/bump, retention and refcount GC (including a crash between blob
 write and row insert, which leaves no orphan after the next GC), capture with stub `wl-paste`
 binaries on `PATH` (the CI has no compositor), and the sensitive skip. **Live test on this machine**
 (`scripts/clip-live.sh`): `wl-copy` text, PNG, a Nautilus file copy and HTML, then assert each
-appears in `trowel clip list --json` within **300 ms**, and that `clip paste --mode copy` round-trips
+appears in `katniss-panel clip list --json` within **300 ms**, and that `clip paste --mode copy` round-trips
 byte-identical (`wl-paste | sha256sum`).
 
 **Acceptance:** the live script passes; 1000 entries query in < 5 ms; an 8 MB 4K screenshot
 ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan blobs.
 
-**Found while building L3 (2026-10-15; the code follows these, `troweld/src/clip/`):**
+**Found while building L3 (2026-10-15; the code follows these, `katniss-paneld/src/clip/`):**
 
-- **Capture plumbing.** The daemon passes `TROWEL_SOCKET`, `TROWEL_CLIP_SPOOL`
-  (`$XDG_RUNTIME_DIR/trowel/clip-spool`, `0700`), `TROWEL_CLIP_MAX_BYTES` and
-  `TROWEL_CLIP_EXCLUDE` to `wl-paste --watch`, which hands them to `trowel clip-capture`. Pausing
+- **Capture plumbing.** The daemon passes `KATNISS_PANEL_SOCKET`, `KATNISS_PANEL_CLIP_SPOOL`
+  (`$XDG_RUNTIME_DIR/katniss-panel/clip-spool`, `0700`), `KATNISS_PANEL_CLIP_MAX_BYTES` and
+  `KATNISS_PANEL_CLIP_EXCLUDE` to `wl-paste --watch`, which hands them to `katniss-panel clip-capture`. Pausing
   (incognito) or `capture = false` **stops the watcher**, so nothing is even read. `clip_ingest` is
   accepted only from a process whose parent (or grandparent) is the watcher's pid, and only with
   files in the spool directory. `CLIPBOARD_STATE` `clear`/`nil` is skipped like `sensitive`.
@@ -475,7 +475,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
   Color 4 math) so the UI can draw a swatch.
 - **Default excluded apps:** `1password`, `bitwarden`, `com.bitwarden.desktop`, `keepassxc`,
   `org.keepassxc.keepassxc` (L0.5: no real copy carried a hint, so the class list is the main guard).
-- **`clip_import` op added.** The plan named `trowel clip import-omarchy` but no op, and the daemon
+- **`clip_import` op added.** The plan named `katniss-panel clip import-omarchy` but no op, and the daemon
   is the only writer of `state.sqlite`, so the CLI asks the daemon. Existing entries are skipped,
   not bumped.
 - **HTML restore (resolved 2026-10-22, human's bug report).** `wl-copy --type text/html` also offers
@@ -488,7 +488,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
 
 ### L2c. Calculator engine (2 days, after L1, in parallel with L2/L3)
 
-- `troweld/src/calc.rs` wraps `fend-core`, with one `Context` per daemon. Settings:
+- `katniss-paneld/src/calc.rs` wraps `fend-core`, with one `Context` per daemon. Settings:
   - **Interrupt after 20 ms**, so a pathological input such as `10^10^10` returns nothing instead
     of blocking the connection.
   - Precision capped at 16 significant digits for display. `copy` holds the full value.
@@ -531,7 +531,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
 - **Pretty print**: `*` → `×`, `/` → `÷`, and thin-space grouping in `pretty_expr`.
 - **History**: append to `calc_history` in `state.sqlite` when a result is copied or pasted.
   Keystrokes are never recorded.
-- CLI: `trowel calc "<expr>" [--json]`, which is also the test harness.
+- CLI: `katniss-panel calc "<expr>" [--json]`, which is also the test harness.
 
 **Tests:**
 - An expression table of about 150 rows with expected `copy` strings: arithmetic, precedence,
@@ -543,16 +543,16 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
 - A timeout test: `10^10^10` and deep nesting return within 25 ms with no result.
 - A fuzz test: random strings never panic.
 
-**Acceptance:** the table and the corpus are green; `trowel calc "5 ft to cm" --json` returns
+**Acceptance:** the table and the corpus are green; `katniss-panel calc "5 ft to cm" --json` returns
 `152.4 cm` with `took_us` < 1000; `calc` p95 < 1 ms over the table.
 
-**Found while building L2c (2026-10-15; the code follows these, `troweld/src/calc.rs`):**
+**Found while building L2c (2026-10-15; the code follows these, `katniss-paneld/src/calc.rs`):**
 - **Crash guard.** fend's parser overflows a 2 MiB thread stack at ~300 nested parentheses and
   *aborts the process* (not catchable). The gate now refuses input over **256 chars** or nested
   deeper than **32** brackets, and the fend thread has a **16 MiB** stack (8× margin).
   `deep_input_never_crashes` sweeps seven recursive shapes up to depth 1000.
 - **Warm-up.** fend builds unit tables on first use (~0.5–1 ms). `Calculator::new` evaluates one
-  conversion before serving, so the first keystroke doesn't pay it; `trowel calc --json` reports
+  conversion before serving, so the first keystroke doesn't pay it; `katniss-panel calc --json` reports
   it separately as `warmup_us`. Without it the one-shot acceptance command measured 0.9–1.5 ms.
 - **Display precision.** The 16-significant-digit cap applies to fractional results only;
   integers are never rounded (`2^64` shows all 20 digits, grouped). fend's 10-place padding of
@@ -568,7 +568,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
   a successful copy. `plain` behaves like `paste`. The paste keystroke uses Omarchy's 150 ms until
   L0.4 measures it.
 - Harness: `tests/calc/table.tsv` (146 rows), `tests/calc/false-positives.txt`,
-  `trowel calc --bench FILE` / `--corpus FILE [--quiet]`, and `scripts/calc-corpus.sh` for this
+  `katniss-panel calc --bench FILE` / `--corpus FILE [--quiet]`, and `scripts/calc-corpus.sh` for this
   machine's apps, testbed file names and Omarchy clipboard (local only, clipboard text never
   printed).
 
@@ -589,7 +589,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
 - **Default selection**: row 0. When a strong app match (score band ≥ name-prefix) exists it is row
   0, so typing `fire⏎` launches Firefox, which is the Raycast feel. Otherwise row 0 is the first
   file result, as today.
-- **New components** in `ui/qml/Trowel/`: `AppRow.qml` (32 px icon, name, generic name, action-count
+- **New components** in `ui/qml/Katniss/`: `AppRow.qml` (32 px icon, name, generic name, action-count
   badge), `ClipRow.qml` (kind glyph or thumbnail, preview, `source_app · 2 m ago`, pin glyph),
   `ActionPanel.qml` (popover with keycaps and fuzzy filter), `KindChips.qml` (clipboard filter) and
   `Toast.qml` (undo delete).
@@ -611,12 +611,12 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
   Super+Ctrl+V takeover (P-D23) and the hidden-apps list.
 - **Motion**: the existing `Motion.qml` tokens only. Section insertion uses the same row-enter
   transition as file groups. Nothing new to tune.
-- IPC: `omarchy-shell trowel clipboard` (opens straight into the clipboard view) and
-  `omarchy-shell trowel apps`.
+- IPC: `omarchy-shell katniss-panel clipboard` (opens straight into the clipboard view) and
+  `omarchy-shell katniss-panel apps`.
 - Add `ui/gallery` entries for every new component × 4 themes × 3 scales (UI-DESIGN §9).
 
 **Acceptance:**
-- The UI-DESIGN §5 budgets still hold, measured with `trowel debug ui-trace` extended with
+- The UI-DESIGN §5 budgets still hold, measured with `katniss-panel debug ui-trace` extended with
   `apps_query` and `clip_query`. Apps paint in the frame after the keystroke.
 - Typing `5 ft to cm` shows `152.4 cm` in the frame after the response, and `Enter` puts `152.4`
   on the clipboard (verified with `wl-paste`).
@@ -645,7 +645,7 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
   properties to themselves, so group headers were blank and the fold count 0.
 - **Offscreen harness** (`ui/harness/`): Qt's offscreen platform has no layer-shell backend, so
   `prep.py` copies the plugin's Panel with a `FloatingWindow` in place of `PanelWindow` and test
-  hooks, stubs `qs.Commons`, and `check.py` asserts selection and rows against `troweld --mock`. It
+  hooks, stubs `qs.Commons`, and `check.py` asserts selection and rows against `katniss-paneld --mock`. It
   never touches the live session.
 
 **Found while building L4, slice 2 (2026-10-16):**
@@ -659,12 +659,12 @@ ingests in < 150 ms (thumbnail excluded); 24 h of normal use leaves zero orphan 
   set it, so the bar widget couldn't show it. `status` gains `clip_paused_until` (absent while
   capturing; PROTOCOL §4). The bar shows a dot on its icon while paused, and its popup gains
   "Clipboard history…" (`summon` payload `{"view":"clipboard"}`) and a pause/resume entry.
-- **Settings "Launcher & Clipboard"** (`trowel-app`): capture on/off, the three limits, excluded
+- **Settings "Launcher & Clipboard"** (`katniss-panel-app`): capture on/off, the three limits, excluded
   apps (chips, plus the classes of the windows open now from `hyprctl -j clients`), import from
-  Omarchy, clear, and the hidden-apps list (read from `~/.config/trowel/launcher.hides`, "Show"
-  sends `app_hide false`). The Super+Ctrl+V takeover stays in `trowel setup` (L5) because it edits
+  Omarchy, clear, and the hidden-apps list (read from `~/.config/katniss-panel/launcher.hides`, "Show"
+  sends `app_hide false`). The Super+Ctrl+V takeover stays in `katniss-panel setup` (L5) because it edits
   the Hyprland config; the tab says so.
-- `trowel debug ui-trace` probes `apps_query`, `calc` and `clip_query` when advertised, each with a
+- `katniss-panel debug ui-trace` probes `apps_query`, `calc` and `clip_query` when advertised, each with a
   one-frame (16 ms) budget.
 
 **Commands (human, 2026-10-16):** the clipboard is reached Raycast-style, as a **command** in the
@@ -677,7 +677,7 @@ field return to the search (query and selection restored).
 
 **Learning and pop to root (human, 2026-10-22; D19 amended).** Raycast-style, ported from oma-cast
 (`typecraft-dev/oma-cast` `90efedd`):
-- `troweld/src/learn.rs` ports `Frecency.js` (`score`, `visit`, `recordVisit`: λ = ln 2/10 per day,
+- `katniss-paneld/src/learn.rs` ports `Frecency.js` (`score`, `visit`, `recordVisit`: λ = ln 2/10 per day,
   +100 per open, 20 terms, 17-day term window) and `Ranker.js` `searchTermMatch` (exact, prefix,
   overbounds 1–3). `state.sqlite` v4 adds `learned(item, anchor, opened_at, terms)`, keyed
   `app:<id>` / `cmd:<id>`, seeded from `apps_launches` (score at `last` = 1 + 100·the old sum).
@@ -697,9 +697,9 @@ field return to the search (query and selection restored).
 
 ### L5. Omarchy integration and hardening (2–3 days)
 
-- `trowel setup`: the opt-in prompts from P-D18 and P-D23, each with a backup and recorded in the
+- `katniss-panel setup`: the opt-in prompts from P-D18 and P-D23, each with a backup and recorded in the
   uninstall manifest; `--no-prompt` defaults to "no".
-- `trowel doctor` rows:
+- `katniss-panel doctor` rows:
   - the clipboard watcher is alive;
   - `wl-paste` and `wtype` are present;
   - the compositor supports data-control;
@@ -715,7 +715,7 @@ field return to the search (query and selection restored).
 - Add fault-injection tests for each row (TESTING §7 style), and include the units in the PKGBUILD.
 
 **Acceptance:** each new ROBUSTNESS row has a passing automated test. A fresh-account
-`makepkg -si` → `trowel setup` → Super+D launches an app, pastes a clipboard image and finds a file.
+`makepkg -si` → `katniss-panel setup` → Super+D launches an app, pastes a clipboard image and finds a file.
 
 ### L6. Raycast extras (backlog, each its own small PR after L5; prioritize with the human)
 
@@ -726,7 +726,7 @@ field return to the search (query and selection restored).
 | Emoji | the `omarchy.emojis` plugin's `emojis.json` | `:` prefix; paste through the clip paste path. |
 | Clipboard OCR | the existing tesseract extractor | Makes screenshots text-searchable in `clip_fts`. Gated by the power policy. |
 | Clipboard semantic search | the existing query encoder plus worker | Embed clipboard images and text **in `state.sqlite` only**, ranked by plain cosine plus FTS. It must **not** reuse or alter `Searcher` math. Needs its own small eval. |
-| Snippets / quicklinks | `~/.config/trowel/snippets.toml` | Text expansion with `{clipboard}` / `{date}` placeholders. |
+| Snippets / quicklinks | `~/.config/katniss-panel/snippets.toml` | Text expansion with `{clipboard}` / `{date}` placeholders. |
 
 ---
 

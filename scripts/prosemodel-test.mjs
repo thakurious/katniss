@@ -1,11 +1,11 @@
-// Unit tests for ui/qml/Trowel/ProseModel.js under node:  node scripts/prosemodel-test.mjs
-// The fallback Markdown → blocks parser must produce the block JSON of the 17.C/D/E contract §1 (what troweld
+// Unit tests for ui/qml/Katniss/ProseModel.js under node:  node scripts/prosemodel-test.mjs
+// The fallback Markdown → blocks parser must produce the block JSON of the 17.C/D/E contract §1 (what katniss-paneld
 // sends as preview.blocks), and the inline HTML may only carry <b> <i> <s> <code> <a href> <cite> <br>.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/ProseModel.js", import.meta.url), "utf8")
+const src = readFileSync(new URL("../ui/qml/Katniss/ProseModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { parse, inline, rich, richCode, plain, blocksOf, escapeHtml, linksOf, blocksText, linkSpans, selectedPlain, joinSelection };", M);
@@ -78,8 +78,8 @@ test("citations: brackets and superscripts", () => {
   assert.equal(P.inline("x² + y"), "x<cite>2</cite> + y");
 });
 
-test("front matter and HTML comments (Almanac region markers) are dropped", () => {
-  const md = "---\ntitle: x\ntags: [a]\n---\n<!-- almanac:begin summary -->\nHello\n<!-- almanac:end summary -->\n\nBye <!-- note -->there";
+test("front matter and HTML comments (Katniss region markers) are dropped", () => {
+  const md = "---\ntitle: x\ntags: [a]\n---\n<!-- katniss:begin summary -->\nHello\n<!-- katniss:end summary -->\n\nBye <!-- note -->there";
   assert.deepEqual(parse(md), [{ type: "paragraph", html: "Hello" }, { type: "paragraph", html: "Bye there" }]);
   assert.deepEqual(parse("Text\n<!-- unterminated mid-stream"), [{ type: "paragraph", html: "Text" }]);
 });
@@ -169,8 +169,8 @@ test("streaming prefixes never throw and keep structure", () => {
   assert.deepEqual(parse("- step one\n- st").map((x) => x.type), ["list"]);
 });
 
-test("blocksOf prefers troweld's blocks", () => {
-  const given = [{ type: "paragraph", html: "from troweld" }];
+test("blocksOf prefers katniss-paneld's blocks", () => {
+  const given = [{ type: "paragraph", html: "from katniss-paneld" }];
   assert.equal(P.blocksOf(given, "# other"), given);
   assert.deepEqual(plain(P.blocksOf(undefined, "hi")), [{ type: "paragraph", html: "hi" }]);
   assert.deepEqual(plain(P.blocksOf(null, "")), []);

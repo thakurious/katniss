@@ -24,151 +24,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "almanac"
-version = "0.1.0"
-dependencies = [
- "almanac-collect",
- "almanac-connect",
- "almanac-core",
- "almanac-index",
- "almanac-llm",
- "almanac-trowel",
- "anyhow",
- "chrono",
- "clap",
- "rusqlite",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "almanac-audio"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "hound",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "almanac-collect"
-version = "0.1.0"
-dependencies = [
- "almanac-core",
- "chrono",
- "chrono-tz",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "almanac-connect"
-version = "0.1.0"
-dependencies = [
- "almanac-core",
- "almanac-llm",
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "regex",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "almanac-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "chrono-tz",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "almanac-index"
-version = "0.1.0"
-dependencies = [
- "almanac-core",
- "almanac-trowel",
- "chrono",
- "chrono-tz",
- "rusqlite",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "almanac-llm"
-version = "0.1.0"
-dependencies = [
- "almanac-core",
- "chrono",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "almanac-trowel"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "half",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "almanac-vault"
-version = "0.1.0"
-dependencies = [
- "almanac-core",
- "almanac-llm",
- "chrono",
- "chrono-tz",
- "rusqlite",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "almanacd"
-version = "0.1.0"
-dependencies = [
- "almanac-audio",
- "almanac-collect",
- "almanac-connect",
- "almanac-core",
- "almanac-index",
- "almanac-llm",
- "almanac-trowel",
- "almanac-vault",
- "chrono",
- "chrono-tz",
- "hound",
- "rusqlite",
- "serde_json",
- "tokio",
- "wayland-client",
- "wayland-protocols",
- "zbus",
-]
-
-[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1195,6 +1050,208 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef4fc70d0ab7e5b6bafa30216a6b48705ea964cdfc29c050f2412295eba58077"
 dependencies = [
  "mutate_once",
+]
+
+[[package]]
+name = "katniss"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "katniss-collect",
+ "katniss-connect",
+ "katniss-core",
+ "katniss-index",
+ "katniss-llm",
+ "katniss-panel-link",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "katniss-audio"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hound",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "katniss-collect"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "katniss-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "katniss-connect"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "katniss-core",
+ "katniss-llm",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "katniss-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "katniss-index"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "katniss-core",
+ "katniss-panel-link",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "katniss-llm"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "katniss-core",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "katniss-panel-cli"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "katniss-panel-core",
+ "katniss-panel-proto",
+ "katniss-paneld",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "katniss-panel-core"
+version = "0.1.0"
+dependencies = [
+ "half",
+ "kamadak-exif",
+ "memmap2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "unicode-normalization",
+ "walkdir",
+]
+
+[[package]]
+name = "katniss-panel-link"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "half",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "katniss-panel-proto"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "katniss-paneld"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "fend-core",
+ "katniss-panel-core",
+ "katniss-panel-proto",
+ "libc",
+ "notify",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
+name = "katniss-vault"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "katniss-core",
+ "katniss-llm",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "katnissd"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "hound",
+ "katniss-audio",
+ "katniss-collect",
+ "katniss-connect",
+ "katniss-core",
+ "katniss-index",
+ "katniss-llm",
+ "katniss-panel-link",
+ "katniss-vault",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus",
 ]
 
 [[package]]
@@ -2232,63 +2289,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
-]
-
-[[package]]
-name = "trowel-cli"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "serde",
- "serde_json",
- "thiserror",
- "trowel-core",
- "trowel-proto",
- "troweld",
-]
-
-[[package]]
-name = "trowel-core"
-version = "0.1.0"
-dependencies = [
- "half",
- "kamadak-exif",
- "memmap2",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "unicode-normalization",
- "walkdir",
-]
-
-[[package]]
-name = "trowel-proto"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "troweld"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "fend-core",
- "libc",
- "notify",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "sha2",
- "toml",
- "trowel-core",
- "trowel-proto",
 ]
 
 [[package]]

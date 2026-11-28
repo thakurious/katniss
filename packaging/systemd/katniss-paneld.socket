@@ -1,0 +1,11 @@
+[Unit]
+Description=Katniss daemon socket
+Documentation=https://github.com/thakurious/katniss-panel
+
+[Socket]
+ListenStream=%t/katniss-panel/katniss-paneld.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

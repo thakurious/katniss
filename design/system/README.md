@@ -1,6 +1,6 @@
-Trowel is the keyboard launcher of an Omarchy laptop, and Almanac is the memory that lives inside it. This system defines how every Trowel surface looks, moves and responds to keys: the built-in views (search, clipboard, snippets, timers, processes, settings, menus), every extension view Almanac draws (Ask, Todos, Jira, Work log, Meetings, Memory, Mail, Inbox, Settings), the Island and the forms between them. Where this book and the code disagree, this book wins and the code is a bug.
+Katniss is the keyboard launcher of an Omarchy laptop, and Katniss is the memory that lives inside it. This system defines how every Katniss surface looks, moves and responds to keys: the built-in views (search, clipboard, snippets, timers, processes, settings, menus), every extension view Katniss draws (Ask, Todos, Jira, Work log, Meetings, Memory, Mail, Inbox, Settings), the Island and the forms between them. Where this book and the code disagree, this book wins and the code is a bug.
 
-Read the sections in order: **Anatomy** (the window and its five layouts), **Keyboard** (one key map for every view), **Motion**, **Content rendering** (how text, answers, transcripts and diffs are drawn), **Trowel views** and **Almanac views** (every screen, specified), **Extension protocol v5** (what an extension may ask for), **Audit** (what is wrong today, with evidence) and **Implementation plan**.
+Read the sections in order: **Anatomy** (the window and its five layouts), **Keyboard** (one key map for every view), **Motion**, **Content rendering** (how text, answers, transcripts and diffs are drawn), **Katniss views** and **Katniss views** (every screen, specified), **Extension protocol v5** (what an extension may ask for), **Audit** (what is wrong today, with evidence) and **Implementation plan**.
 
 ## Principles
 
@@ -15,7 +15,7 @@ Read the sections in order: **Anatomy** (the window and its five layouts), **Key
 
 ### Color
 
-Trowel follows the live Omarchy theme. Five inputs come from `colors.toml`: `background`, `foreground`, `accent`, and the mode (dark or light by luminance of `background`). Every token is derived from those inputs with fixed rules, so any of the 24 Omarchy themes produces a legible panel. The values shown in this system are the derivation for the live theme (dark) and for Catppuccin Latte (light).
+Katniss follows the live Omarchy theme. Five inputs come from `colors.toml`: `background`, `foreground`, `accent`, and the mode (dark or light by luminance of `background`). Every token is derived from those inputs with fixed rules, so any of the 24 Omarchy themes produces a legible panel. The values shown in this system are the derivation for the live theme (dark) and for Catppuccin Latte (light).
 
 - **Neutrals** are `foreground` mixed into `background` at fixed weights: `surface-1` 4 % (light 3.5 %), `surface-2` 6.5 % (5.5 %), `selected` 10 % (8.5 %), `border` 10 % (12 %), `border-strong` 20 % (24 %). `raised` is 7.5 % in dark and pure white in light.
 - **Text tiers** are solved, not picked: `text-secondary` is the lightest mix of `foreground` toward `background` that still reaches 4.6:1 on `selected`; `text-tertiary` the lightest that reaches 3:1 on `surface-1`. Each is solved on the worst ground the panel can show at its opacity (Frosted 0.94 over a black and a white backdrop), so on the live theme `text-secondary` is `#989999` in the panel against `#8f908f` on a solid ground. Use `text-tertiary` only for placeholders, disabled text and separators.
@@ -29,7 +29,7 @@ In code, tokens live in `Tokens.qml` with camel-case names (`surface1`, `textSec
 
 ## Type
 
-Set the interface in Inter (variable, already installed on Omarchy) with features `cv11` and `ss01`, and data in JetBrains Mono. The sizes below are at Omarchy font base 12; Trowel multiplies them by base / 12 and rounds.
+Set the interface in Inter (variable, already installed on Omarchy) with features `cv11` and `ss01`, and data in JetBrains Mono. The sizes below are at Omarchy font base 12; Katniss multiplies them by base / 12 and rounds.
 
 - `query` 17/24 for the search field. `title-lg` 18/24 semibold for the detail title. `heading` 15/20 semibold for prose headings. `row-title` 13/18 medium for every list row title. `body` 13/20 for prose and values. `label` 12/16 medium for labels and tags. `caption` 12/16 for status and help. `section` 11/16 semibold, sentence case, for section headers.
 - `code` 12/18 mono for code, paths, PIDs and command lines; `numeric` 12/16 mono with tabular figures for timestamps and durations; `numeric-lg` 32/36 for the calculator and timers.
@@ -48,7 +48,7 @@ Three levels only. Level 0: everything on `window`. Level 1: the detail card and
 
 ### Motion
 
-Motion explains where something came from. Durations are `duration-instant` 60, `duration-fast` 120, `duration-base` 160 and `duration-slow` 240 ms; things arrive with `ease-out` and leave with `ease-in`. The **Motion** section lists every animated moment. Reduce Motion (the Trowel setting or GNOME's `enable-animations=false`) sets every duration to 0 except crossfades, which keep 60 ms.
+Motion explains where something came from. Durations are `duration-instant` 60, `duration-fast` 120, `duration-base` 160 and `duration-slow` 240 ms; things arrive with `ease-out` and leave with `ease-in`. The **Motion** section lists every animated moment. Reduce Motion (the Katniss setting or GNOME's `enable-animations=false`) sets every duration to 0 except crossfades, which keep 60 ms.
 
 ### States
 
@@ -71,11 +71,11 @@ Todo and task status lives in one 14 px glyph, never in a tag: an empty `tw-ring
 
 ## Content and voice
 
-Trowel and Almanac speak plainly, in the second person, in sentence case.
+Katniss and Katniss speak plainly, in the second person, in sentence case.
 
 - **Name things by what people recognize.** "Jira sprint", "Work log", "Waiting to send", not "pending actions" or "connectors".
 - **Actions start with a verb and name the object when it is not obvious:** "Mark done", "Log time…", "Open in Jira", "Forget this meeting". An ellipsis means the action opens a form.
-- **Status is short and factual:** "29 tasks · 3 sprints", "Saved", "Sent to Jira", "Couldn't send: Jira said 403. Sign in again under Almanac settings → Integrations."
+- **Status is short and factual:** "29 tasks · 3 sprints", "Saved", "Sent to Jira", "Couldn't send: Jira said 403. Sign in again under Katniss settings → Integrations."
 - **Errors say what went wrong and what to do**, never "Error:" or an apology.
 - **Dates:** "Today", "Yesterday", "Tomorrow", weekday names within ±6 days ("Fri"), then "27 Nov", then "27 Nov 2025" outside the current year. Never ISO dates in rows. Times are 24-hour "14:05". Durations "4 h", "1 h 22 min", "45 min", "under a minute".
 - **Counts** go in section headers and scope tabs, right-aligned or after the label, in tabular figures.

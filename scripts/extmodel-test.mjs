@@ -1,9 +1,9 @@
-// Unit tests for ui/qml/Trowel/ExtModel.js under node:  node scripts/extmodel-test.mjs
+// Unit tests for ui/qml/Katniss/ExtModel.js under node:  node scripts/extmodel-test.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/ExtModel.js", import.meta.url), "utf8")
+const src = readFileSync(new URL("../ui/qml/Katniss/ExtModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { glyph, commands, prefixSource, hasSources, rowItem, grouped, mainSections, actionForKey, panelActions, keyName, parseDate, formValues, shiftDay, shiftMonth, monthGrid, filterOptions, optionLabel, tagsOf, addTag, removeTag, tagSuggestions, parseNumber, parseDuration, uniqueOptions, optionIndex, fieldMode, formRows, focusable, isDirty, newStream, applyText, seconds, thinking, answerStatus, allSources, sourceFor, detailActions, viewFrame, shortDay, accessoryOf, accessoryTrigger, accessoryAction, accessoryItems, withAccessoryValue, tiles, emptyText };", M);

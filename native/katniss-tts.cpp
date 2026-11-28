@@ -1,4 +1,4 @@
-// katniss-tts: a warm Qwen3-TTS voice for Almanac's spike (A17.11). Built inside predict-woo/qwen3-tts.cpp (MIT, commit
+// katniss-tts: a warm Qwen3-TTS voice for Katniss's spike (A17.11). Built inside predict-woo/qwen3-tts.cpp (MIT, commit
 // 134251f) with native/qwen3-tts.patch applied (synthesize_with_embedding gains a streaming callback; this target is
 // added to its CMakeLists): cmake -S ggml -B ggml/build -DGGML_VULKAN=ON && cmake --build ggml/build -j8 &&
 // cmake -S . -B build && cmake --build build -j8 --target katniss-tts. Models: TeALO/qwen3-tts-gguf (Apache-2.0)
@@ -10,7 +10,7 @@
 //   FIRST <ms>            when the first audio chunk of a line is ready (from reading the line)
 //   DONE <ms> <audio_s>   when the line is finished; the line's audio is written to <out_prefix><n>.wav
 // With <out_prefix> "-", the audio goes to stdout instead, as it is made: chunks of 24 kHz mono f32le, each after its
-// length in bytes (u32 LE), and a zero length at the end of every line (almanacd pipes them into pw-play). SIGUSR1 stops
+// length in bytes (u32 LE), and a zero length at the end of every line (katnissd pipes them into pw-play). SIGUSR1 stops
 // the line being spoken (the next chunk is its last), so "stop" doesn't wait for the whole line to be generated.
 // Usage: katniss-tts <model_dir> <reference.wav> <out_prefix|-> [threads] [temperature]
 #include "qwen3_tts.h"

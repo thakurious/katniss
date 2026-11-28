@@ -8,7 +8,7 @@ backend="${1:-all}"
 run() {
   local name="$1"
   echo "=== parity $name ==="
-  cargo run -q -p trowel-cli -- parity --backend "$name"
+  cargo run -q -p katniss-panel-cli -- parity --backend "$name"
 }
 
 case "$backend" in

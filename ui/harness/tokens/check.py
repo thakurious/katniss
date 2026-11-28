@@ -10,10 +10,10 @@ here = pathlib.Path(__file__).resolve().parent
 out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else here.parent / "out-tokens"
 out.mkdir(parents=True, exist_ok=True)
 themes = ["catppuccin", "tokyo-night", "catppuccin-latte", "rose-pine"]
-icons = len(list((here.parent.parent / "qml" / "Trowel" / "icons" / "lucide").glob("*.svg")))
+icons = len(list((here.parent.parent / "qml" / "Katniss" / "icons" / "lucide").glob("*.svg")))
 failed = 0
 for t in themes:
-    env = dict(os.environ, TROWEL_THEME_DIR=f"/usr/share/omarchy/themes/{t}")
+    env = dict(os.environ, KATNISS_PANEL_THEME_DIR=f"/usr/share/omarchy/themes/{t}")
     r = subprocess.run([str(here / "run.sh"), str(out / f"{t}.png")], env=env, capture_output=True, text=True)
     line = next((l for l in r.stdout.splitlines() if "HARNESS tokens " in l), None)
     if not line:

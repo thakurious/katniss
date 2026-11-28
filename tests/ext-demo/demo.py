@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A demo Trowel extension, stdlib only (see EXTENSIONS.md): a `Todos` view with chips, a `!` source
+"""A demo Katniss extension, stdlib only (see EXTENSIONS.md): a `Todos` view with chips, a `!` source
 that streams two answers, a markdown preview, a streamed text preview, a form, and an action.
 
 ext-ui-4 (Phase 17 completion contract): a `Filters` view with a dropdown search accessory, `ext_view_state` loading
@@ -10,11 +10,11 @@ accessory: a picked day selects no scope (`ext_view_state {scope: null, empty: {
 declared empty text (`empty: null`); its rows carry two tags, one long enough that the pair must shrink and elide.
 A `Notes` detail view (layout `detail`) with a transcript whose segments the query marks as hits.
 
-    demo.py [socket]      default $XDG_RUNTIME_DIR/trowel/troweld.sock
+    demo.py [socket]      default $XDG_RUNTIME_DIR/panel/katniss-paneld.sock
 """
 import datetime, json, os, socket, struct, sys, threading, time, zlib
 
-path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "trowel", "troweld.sock")
+path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "katniss-panel", "katniss-paneld.sock")
 s = socket.socket(socket.AF_UNIX)
 s.connect(path)
 rfile = s.makefile("r")
@@ -59,7 +59,7 @@ def png(path, w, h, rgb):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-shots_dir = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "trowel-demo-shots-%d" % os.getpid())
+shots_dir = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "katniss-panel-demo-shots-%d" % os.getpid())
 os.makedirs(shots_dir, exist_ok=True)
 SHOT_COLORS = [(122, 162, 247), (158, 206, 106), (247, 118, 142), (224, 175, 104), (187, 154, 247), (125, 207, 255)]
 shots = []
@@ -73,8 +73,8 @@ for i in range(7):
     if img:
         r["image"] = img
     shots.append(r)
-APPS = [("firefox", "Firefox", "3 processes"), ("ghostty", "Ghostty", "2 processes"), ("troweld", "troweld", "1 process")]
-PROCS = [("p1", "firefox", "pid 812"), ("p2", "firefox-bin", "pid 813"), ("p3", "ghostty", "pid 901"), ("p4", "zsh", "pid 902"), ("p5", "troweld", "pid 77")]
+APPS = [("firefox", "Firefox", "3 processes"), ("ghostty", "Ghostty", "2 processes"), ("katniss-paneld", "katniss-paneld", "1 process")]
+PROCS = [("p1", "firefox", "pid 812"), ("p2", "firefox-bin", "pid 813"), ("p3", "ghostty", "pid 901"), ("p4", "zsh", "pid 902"), ("p5", "katniss-paneld", "pid 77")]
 
 
 def rows_for(text="", chip=""):
@@ -103,10 +103,10 @@ def day_rows():
     if not day[0]:
         return []
     return [{"id": "d1", "title": "Standup", "subtitle": day[0] + " · 10:00", "icon": "calendar", "actions": [{"id": "open", "label": "Open", "keys": "enter"}]},
-            {"id": "d2", "title": "Trowel review", "subtitle": day[0] + " · 15:30", "icon": "calendar", "actions": [{"id": "open", "label": "Open", "keys": "enter"}]}]
+            {"id": "d2", "title": "Katniss review", "subtitle": day[0] + " · 15:30", "icon": "calendar", "actions": [{"id": "open", "label": "Open", "keys": "enter"}]}]
 
 
-LOG = [("w1", "Reviewed the Trowel keymap", "today", "10:12"), ("w2", "Paired on the Island", "today", "14:40"),
+LOG = [("w1", "Reviewed the Katniss keymap", "today", "10:12"), ("w2", "Paired on the Island", "today", "14:40"),
        ("w3", "Wrote the release notes", "week", "Mon 16:05"), ("w4", "Fixed the tag eliding", "week", "Tue 11:20"),
        ("w5", "Planned Phase 18", "all", "2 Nov")]
 # Two tags per row; w1's second is long, w2's pair is too wide for the row's 45 % (they shrink and elide, never clip).
@@ -198,7 +198,7 @@ send({"op": "ext_register", "ext": "demo", "name": "Demo", "version": "0.1", "ic
                  "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Done"}, {"id": "later", "label": "Later"}],
                  "empty": {"title": "Nothing to do", "subtitle": "Action items from meetings land here",
                            "by_chip": {"later": {"title": "Nothing for later", "subtitle": "Snoozed todos wait here"}}}}]})
-# ext-ui-4 views, only when this Trowel speaks it (else the demo stays a v5 demo).
+# ext-ui-4 views, only when this Katniss speaks it (else the demo stays a v5 demo).
 EXT4_VIEWS = [
     {"id": "filters", "title": "Filters", "icon": "activity", "placeholder": "Filter", "layout": "list-detail",
      "search_accessory": {"kind": "dropdown", "id": "group", "label": "Group", "value": "apps",
@@ -293,7 +293,7 @@ for line in rfile:
             p = {"type": "markdown", "title": shot["title"] if shot else row,
                  "properties": [{"label": "Taken", "value": shot["subtitle"] if shot else ""}, {"label": "File", "value": os.path.basename(shot.get("image", "")) or "none"}],
                  "markdown": "A screenshot from the demo album. **↵** opens it."}
-        elif row in ("firefox", "ghostty", "troweld") or row.startswith("p"):
+        elif row in ("firefox", "ghostty", "katniss-paneld") or row.startswith("p"):
             p = {"type": "markdown", "markdown": "## " + row + "\n\nGrouped by " + ("apps" if group_by[0] == "apps" else "processes") + "."}
         elif row == "t1":
             p = {"type": "markdown", "markdown": "## Send revised mapping\n\nFrom **Weekly sync**, due Friday.\n\n- Metrix fields\n- Owner: Ronan", "footer": "Weekly sync · 14 Nov"}
@@ -303,7 +303,7 @@ for line in rfile:
             threading.Thread(target=lambda sid=p["stream_id"]: (time.sleep(0.1), stream(sid)), daemon=True).start()
         elif row == "new":
             p = {"type": "form", "fields": [{"id": "text", "label": "Todo", "kind": "text", "required": True}, {"id": "due", "label": "Due", "kind": "date"},
-                                              {"id": "project", "label": "Project", "kind": "choice", "value": "a", "options": [{"id": "a", "label": "Almanac"}, {"id": "b", "label": "Trowel"}]}],
+                                              {"id": "project", "label": "Project", "kind": "choice", "value": "a", "options": [{"id": "a", "label": "Katniss"}, {"id": "b", "label": "Katniss"}]}],
                  "submit": {"id": "save", "label": "Save"}}
         else:
             p = {"type": "markdown", "markdown": "No notes for this one."}

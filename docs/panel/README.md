@@ -1,4 +1,4 @@
-# Trowel
+# Katniss
 
 **A Raycast-style command bar for [Omarchy](https://omarchy.org): app launcher, inline calculator,
 clipboard history, on-device search inside your files, timers, a process monitor, snippets and
@@ -27,7 +27,7 @@ on **Clipboard History** to open your clipboard inside the panel: text, links, c
 formatted text, images and copied files, searchable, with a preview and pins. Enter pastes into the
 app you were in; `Ctrl+Enter` only copies; `Ctrl+Delete` removes it; `Shift+Enter` pastes as plain
 text; Tab cycles All · Text · Images · Files · Links · Colors (Images is a thumbnail grid); `Esc`
-goes back to your search. (`omarchy-shell trowel clipboard` opens the history directly, for a key
+goes back to your search. (`omarchy-shell katniss-panel clipboard` opens the history directly, for a key
 binding.)
 
 More commands, each a view inside the panel:
@@ -44,16 +44,16 @@ More commands, each a view inside the panel:
   Bluetooth / Audio / Shell, Next Background, **Pick Theme**, and **Omarchy Commands** (every
   `omarchy-*` script, searchable).
 - **Lock Keyboard** (to clean it; the Island shows the countdown and an Unlock button) and
-  **Trowel Settings** (`Ctrl+,`).
+  **Katniss Settings** (`Ctrl+,`).
 
-`omarchy-shell trowel desk timers|procs|snippets` opens a view directly. **Every feature, its keys
+`omarchy-shell katniss-panel desk timers|procs|snippets` opens a view directly. **Every feature, its keys
 and its limits: [FEATURES.md](FEATURES.md).**
 
 Everywhere: **`Ctrl+K`** opens the actions for the selected item (an app's desktop actions, hide an
 app, pin/delete a clip, the calculator's hex/binary forms, reveal a file, …). `↑`/`↓` move, `Esc`
 closes. Full keyboard map: [UI-DESIGN.md §3.4](UI-DESIGN.md).
 
-The Trowel app window ("Trowel" in the app launcher, or `quickshell -p /usr/share/trowel/app`) has search,
+The Katniss app window ("Katniss" in the app launcher, or `quickshell -p /usr/share/katniss-panel/app`) has search,
 Quick Look and Settings: folders, code folders, the shortcut, and **Launcher & Clipboard** (capture
 on/off, how much to keep, apps never to record, import Omarchy's history, hidden apps).
 
@@ -64,22 +64,22 @@ Requirements: Omarchy (Hyprland 0.56 with the Lua config, omarchy-shell / Quicks
 the model.
 
 ```bash
-git clone --recurse-submodules https://github.com/thakurious/trowel.git && cd trowel
+git clone --recurse-submodules https://github.com/thakurious/panel.git && cd katniss-panel
 scripts/build-llama.sh                 # the embedding worker (llama.cpp, Vulkan)
 cargo build --release
-target/release/trowel setup --from-tree "$PWD"
+target/release/katniss-panel setup --from-tree "$PWD"
 ```
 
-`setup` installs `trowel`, `troweld` and `trowel-worker` into `~/.local/bin`, the omarchy-shell plugin
-(`io.github.thakurious.trowel`), the Super+D bind, and the `troweld.socket` user unit. Every config
+`setup` installs `katniss-panel`, `katniss-paneld` and `katniss-worker` into `~/.local/bin`, the omarchy-shell plugin
+(`io.github.thakurious.katniss`), the Super+D bind, and the `katniss-paneld.socket` user unit. Every config
 file it touches is backed up as `<file>.bak.trowel-<timestamp>`. **Restart omarchy-shell once**
 (`omarchy restart shell`), press **Super+D**, and pick the folders to search; the model (865 MB)
-downloads once. A packaged install is `makepkg -si` in `packaging/`, then `trowel setup`.
+downloads once. A packaged install is `makepkg -si` in `packaging/`, then `katniss-panel setup`.
 
 ```bash
-trowel doctor              # what's wrong, and how to fix it
-trowel uninstall           # plugin, bind and units
-trowel uninstall --purge   # also ~/.local/share/trowel (index, clipboard history) and config
+katniss-panel doctor              # what's wrong, and how to fix it
+katniss-panel uninstall           # plugin, bind and units
+katniss-panel uninstall --purge   # also ~/.local/share/katniss-panel (index, clipboard history) and config
 ```
 
 Clipboard history coexists with Omarchy's own (Super+Ctrl+V): both can run, and reading the
@@ -88,38 +88,38 @@ clipboard is harmless.
 ## Command line
 
 ```bash
-trowel calc "5 ft to cm"            # 152.4 cm
-trowel apps fire                    # what the launcher would show
-trowel launch firefox               # launch and count it, like the panel
-trowel clip list [query] [--kind link]
-trowel clip get 812 | paste 812 --mode paste | pin 812 | delete 812 | clear [--all]
-trowel clip pause [minutes] | resume | import-omarchy
-trowel search "payment error screenshot"
-trowel status | doctor
-trowel timer start 25m tea | list | cancel 3
-trowel island post backup "Backing up" --progress 0.4 --button stop:Stop   # any script can
-trowel island watch backup --once                                           # prints the button pressed
-trowel keyboard lock 30 | unlock | status
+katniss-panel calc "5 ft to cm"            # 152.4 cm
+katniss-panel apps fire                    # what the launcher would show
+katniss-panel launch firefox               # launch and count it, like the panel
+katniss-panel clip list [query] [--kind link]
+katniss-panel clip get 812 | paste 812 --mode paste | pin 812 | delete 812 | clear [--all]
+katniss-panel clip pause [minutes] | resume | import-omarchy
+katniss-panel search "payment error screenshot"
+katniss-panel status | doctor
+katniss-panel timer start 25m tea | list | cancel 3
+katniss-panel island post backup "Backing up" --progress 0.4 --button stop:Stop   # any script can
+katniss-panel island watch backup --once                                           # prints the button pressed
+katniss-panel keyboard lock 30 | unlock | status
 ```
 
 ## Privacy
 
-Everything runs on this computer. Trowel goes online only to download its model, once. Clipboard
-history lives in `~/.local/share/trowel/state.sqlite` and `~/.local/share/trowel/clipboard/` (owner
+Everything runs on this computer. Katniss goes online only to download its model, once. Clipboard
+history lives in `~/.local/share/katniss-panel/state.sqlite` and `~/.local/share/katniss-panel/clipboard/` (owner
 only, `0600`), is capped at 1000 items / 30 days / 512 MB by default (pins are kept), and skips copies
 an app marks as a password, copies from 1Password, Bitwarden and KeePassXC, and any app you add in
-Settings. Pausing (Ctrl+K → "Pause capturing", or `trowel clip pause`) stops the watcher entirely.
+Settings. Pausing (Ctrl+K → "Pause capturing", or `katniss-panel clip pause`) stops the watcher entirely.
 
 ## How it works
 
-- **`troweld`** (Rust, systemd user service): the file index (crawler, extractors, `trowel-worker`
+- **`katniss-paneld`** (Rust, systemd user service): the file index (crawler, extractors, `katniss-worker`
   running EmbeddingGemma 2 through llama.cpp on Vulkan, hybrid vector + SQLite FTS5 search), the app
   index (Desktop Entry parser, Omarchy's ranking, inotify), the calculator
   ([`fend-core`](https://github.com/printfn/fend), in-process, 20 ms limit), and the clipboard (a
   supervised `wl-paste --watch`, a content-addressed blob store with refcounted GC).
-- **UI**: an omarchy-shell plugin panel on the Overlay layer and a separate `trowel-app` Quickshell
-  window, both following the live Omarchy theme. They speak JSON lines to `troweld` over
-  `$XDG_RUNTIME_DIR/trowel/troweld.sock` ([PROTOCOL.md](PROTOCOL.md), v3). Timers, snippets and
+- **UI**: an omarchy-shell plugin panel on the Overlay layer and a separate `katniss-panel-app` Quickshell
+  window, both following the live Omarchy theme. They speak JSON lines to `katniss-paneld` over
+  `$XDG_RUNTIME_DIR/katniss-panel/katniss-paneld.sock` ([PROTOCOL.md](PROTOCOL.md), v3). Timers, snippets and
   the process sampler live in the daemon too; the panel and the Island only draw.
 - **Fidelity:** file search matches upstream DigUp's vectors (cosine ≥ 0.999 against reference
   vectors), prompts, tokenizer and search math, and its recall evals, so results are the same as on a
@@ -143,10 +143,10 @@ cargo test --workspace                        # Rust: units, daemon, protocol tr
 cargo clippy --workspace --all-targets -- -D warnings
 node scripts/listmerge-test.mjs               # the panel's list rules (ListMerge.js)
 node scripts/deskmodel-test.mjs               # Phase 9 view rows and formatting (DeskModel.js)
-python3 -I ui/harness/check.py                # the real panel, offscreen, against troweld --mock
+python3 -I ui/harness/check.py                # the real panel, offscreen, against katniss-paneld --mock
 python3 -I ui/harness/island/check.py         # the Island's states, offscreen
 scripts/clip-live.sh                          # clipboard round trips on the real compositor
-troweld --mock --socket /tmp/t.sock           # canned daemon for UI work
+katniss-paneld --mock --socket /tmp/t.sock           # canned daemon for UI work
 quickshell -p ui/gallery                      # every component, live-themed
 ```
 
@@ -158,14 +158,14 @@ code.
 
 | Doc | What it covers |
 |---|---|
-| [FEATURES.md](FEATURES.md) | Everything Trowel does, with keys and limits: search, launcher, calculator, clipboard, commands, the Island. |
+| [FEATURES.md](FEATURES.md) | Everything Katniss does, with keys and limits: search, launcher, calculator, clipboard, commands, the Island. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How DigUp works (engine, runtimes, data model, algorithms) and the Linux architecture. |
 | [PORT-MAP.md](PORT-MAP.md) | Every DigUp component and its Linux replacement, and what must match bit for bit. |
 | [DECISIONS.md](DECISIONS.md) | The load-bearing decisions (D1–D34) with rationale and rejected alternatives. |
 | [EXECUTION-PLAN.md](EXECUTION-PLAN.md) | Phases, tasks, deliverables and acceptance gates. |
 | [LAUNCHER-PLAN.md](LAUNCHER-PLAN.md) | Phase 8: launcher, calculator and clipboard design, and what building it found. |
 | [PHASE9-PLAN.md](PHASE9-PLAN.md) | Phase 9: the Island, Process Monitor, System Commands, Timers, Snippets (built 2026-10-26). |
-| [PROTOCOL.md](PROTOCOL.md) | The `troweld` socket protocol v2 (search, previews, status, config, apps, clipboard, calculator). |
+| [PROTOCOL.md](PROTOCOL.md) | The `katniss-paneld` socket protocol v2 (search, previews, status, config, apps, clipboard, calculator). |
 | [UI-DESIGN.md](UI-DESIGN.md) | Theme mapping, panel geometry, keyboard map, motion, smoothness budgets, visual QA. |
 | [ROBUSTNESS.md](ROBUSTNESS.md) | Failure modes (inotify limits, poison files, GPU loss, suspend, disk full, corruption) and their handling. |
 | [BENCHMARKS.md](BENCHMARKS.md) | This machine's performance targets and measurements. |

@@ -3,8 +3,8 @@ import Quickshell
 // Phase 17.Q acceptance: a 64 KiB note swapped into the reading pane. Logs, over 20 swaps after a warm-up: f1 = blocks
 // assigned → the start of the frame that draws them (the budget, ≤ 50 ms), swap = one frame later, full = every block
 // drawn, sync = the assignment itself. Run by run.sh.
-import "Trowel"
-import "Trowel/ProseModel.js" as PM
+import "Katniss"
+import "Katniss/ProseModel.js" as PM
 ShellRoot {
   FloatingWindow {
     id: win

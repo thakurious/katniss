@@ -1,16 +1,16 @@
-# Writing a Trowel extension (protocol v4, with the v5 additions)
+# Writing a Katniss extension (protocol v4, with the v5 additions)
 
-An extension is any program, running as you, that connects to Trowel's socket and says what it
-adds. Trowel does not know what the rows mean: it draws them, sends the user's typing and keys back,
+An extension is any program, running as you, that connects to Katniss's socket and says what it
+adds. Katniss does not know what the rows mean: it draws them, sends the user's typing and keys back,
 and removes everything the moment the connection closes. No SDK is needed; the wire is
 newline-delimited JSON (see `PROTOCOL.md` §1–2 for the envelope).
 
-Trowel itself stays free of AI and of any particular extension. `embed_texts` (below) lets an
-extension reuse the embedder Trowel already loads, so none has to load a second model.
+Katniss itself stays free of AI and of any particular extension. `embed_texts` (below) lets an
+extension reuse the embedder Katniss already loads, so none has to load a second model.
 
 ## Connecting
 
-1. Connect to `$TROWEL_SOCKET`, else `$XDG_RUNTIME_DIR/trowel/troweld.sock`.
+1. Connect to `$KATNISS_PANEL_SOCKET`, else `$XDG_RUNTIME_DIR/katniss-panel/katniss-paneld.sock`.
 2. `{"id":1,"op":"hello","protocol":4,"client":"extension","pid":<pid>}`.
 3. `{"id":2,"op":"ext_register", ...}` (below). Registering again replaces what you registered.
    `ext_update` replaces only the parts you send.
@@ -87,7 +87,7 @@ characters and your rows appear under your header between Applications and Files
             {"id":"open-source","label":"Open meeting note","keys":"ctrl+enter"},
             {"id":"snooze","label":"Snooze to tomorrow"}]}
 ```
-`id` and `title` are required. `icon` is one of Trowel's glyphs (`doc text folder image link timer
+`id` and `title` are required. `icon` is one of Katniss's glyphs (`doc text folder image link timer
 snippet terminal lock app code video audio pdf files clipboard pin settings keyboard process palette
 power`); anything else draws as a document. `group` puts a header before the first row of each
 consecutive group. `tone` is `ok`, `warn` or `muted`. Up to 200 rows per answer, 12 actions per row.
@@ -103,7 +103,7 @@ pool, `ctrl+e`, `ctrl+c`, `ctrl+shift+c`, `ctrl+delete`, `ctrl+z`); on a row any
 {"type":"form","fields":[{"id":"text","label":"Todo","kind":"text","required":true},
    {"id":"due","label":"Due","kind":"date"},{"id":"note","label":"Note","kind":"multiline"},
    {"id":"project","label":"Project","kind":"choice","value":"a",
-    "options":[{"id":"a","label":"Almanac"},{"id":"b","label":"Trowel"}]}],
+    "options":[{"id":"a","label":"Katniss"},{"id":"b","label":"Katniss"}]}],
  "submit":{"id":"save","label":"Save"}}
 {"type":"image","file":"/abs/path.png"}
 ```
@@ -119,10 +119,10 @@ You keep sending Markdown; the daemon adds the parsed form for the panel. Every 
 reaches panels with `preview.blocks` beside the untouched `markdown`, and every `ext_text` reaches them with `blocks`
 of the whole stream so far (the text preview's `initial`, then your deltas, a `replace` starting it again; at most
 64 KiB is kept, and the stream is forgotten after `done`, `error`, or when you disconnect). The field is additive: an
-older panel ignores it and draws `markdown` / the deltas as before. Don't send `blocks` yourself; troweld writes them.
+older panel ignores it and draws `markdown` / the deltas as before. Don't send `blocks` yourself; katniss-paneld writes them.
 
 Parsing is CommonMark with GFM tables, task lists and strikethrough. Before parsing, YAML front matter and HTML comments
-(Almanac region markers included) are dropped and `[[path|label]]` / `[[path]]` become links to `obsidian-wiki:path`
+(Katniss region markers included) are dropped and `[[path|label]]` / `[[path]]` become links to `obsidian-wiki:path`
 (labelled with the last path segment without `.md` when there is no label); fenced code and code spans are left alone.
 Superscript digit runs (`¹`, `⁶ ¹¹` = 6 and 11, `⁶¹¹` = 611) and `[3]` (digits only; `[3](x)` stays a link) become
 citations.
@@ -144,13 +144,13 @@ escaped text.
 ### Embeddings
 
 `embed_texts` returns `{"vectors":[base64 …],"dim":768,"model":"embeddinggemma-2"}`: little-endian
-fp16, one per text, using Trowel's own task prefixes (`document` or `query`). It answers `not_ready`
+fp16, one per text, using Katniss's own task prefixes (`document` or `query`). It answers `not_ready`
 while the worker is down: retry after a second. The worker starts on demand and unloads when idle
 like for any other use, so keep batches to 64 texts.
 
 ## Phase 14 additions (capability `ext-ui-2` in `hello`)
 
-All optional; an older Trowel ignores them. They exist so an extension can look like the rest of the panel.
+All optional; an older Katniss ignores them. They exist so an extension can look like the rest of the panel.
 
 - **Several chips on a row**: `"accessories": [{"text":"Fri 20 Nov","tone":"warn"},{"text":"AD-2299","tone":"blue"}]`
   (up to 4; `tone` is `ok`, `warn`, `muted`, `accent` or `blue`; a chip without text is dropped). A lone
@@ -180,17 +180,17 @@ All optional; an older Trowel ignores them. They exist so an extension can look 
 
 ## Phase 17 additions (design system, all additive; older panels ignore them)
 
-Spec: the Trowel design system (DECISIONS P-D45). Rows, previews and forms keep their v4 shapes; these fields are new.
+Spec: the Katniss design system (DECISIONS P-D45). Rows, previews and forms keep their v4 shapes; these fields are new.
 
 **Rows.** `glyph: {kind, tone?, value?}` draws a 14 px status shape instead of the icon: `ring` (to do), `half` (in progress),
 `dashed` (suggested), `tick` (done), `spinner` (working), `progress` (`value` 0–1), `dot`. `tone` is `warning`, `info`,
 `success`, `danger` or `accent` (a `ring` with `warning` is overdue). `keywords: [string]` are matched by the filter but never
 shown (put a ticket key there instead of in the title). Rows are one 36 px line: `title`, then `subtitle` inline (it hides when
 the row is narrow), then at most two `accessories` in a list-detail view (three in a list): send the most important first. Tones
-gain `danger`; `ok`, `warn`, `blue`, `muted` keep working. `icon` may also be any Lucide name (`ui/qml/Trowel/icons/lucide`).
+gain `danger`; `ok`, `warn`, `blue`, `muted` keep working. `icon` may also be any Lucide name (`ui/qml/Katniss/icons/lucide`).
 
 **Previews.** A markdown preview may carry `subtitle` (one line under the title) and `tags: [{text, tone}]` (identity: a key,
-a type, a project); don't repeat what a property row says. Markdown is drawn by Trowel's own renderer from `blocks` (above):
+a type, a project); don't repeat what a property row says. Markdown is drawn by Katniss's own renderer from `blocks` (above):
 headings, paragraphs, nested and task lists, code, quotes, tables, links, `[n]` or superscript citations, Obsidian wiki links.
 
 **Forms.** `title` and `description` are drawn above the fields. Fields may set `help`, `placeholder`, `optional` and `error`
@@ -206,7 +206,7 @@ gives each chip its own empty text. `ext_toast.style` is `progress`, `success`, 
 ## Protocol v5 (Phase 17.G, capability `ext-ui-3` in `hello`; all additive)
 
 A v4 extension keeps working unchanged. Say `hello` with `protocol: 4` as before; check `capabilities` for `ext-ui-3`
-before relying on anything below. Trowel stays generic: nothing here knows what an "answer" or a "meeting" is.
+before relying on anything below. Katniss stays generic: nothing here knows what an "answer" or a "meeting" is.
 
 **View layouts.** A view's `layout` is `"list-detail"` (the default; v4's `"list-preview"` means the same), `"list"` (the
 list at full width, no pane, no previews asked) or `"detail"` (one full-width reading surface, no list). Any other value
@@ -215,7 +215,7 @@ command's icon). `scopes` / `default_scope` are accepted as aliases of `chips` /
 `by_scope`) gives each one its empty text.
 
 **Pushing a view.** `ext_push {view_session, view_id, params?}` pushes your view `view_id` on top of the view whose
-session that is; Trowel then sends `ext_view_open` for it as usual (with `params`). Esc or ⌫ on an empty field pops back:
+session that is; Katniss then sends `ext_view_open` for it as usual (with `params`). Esc or ⌫ on an empty field pops back:
 the view below comes back as it was (rows, query, chip, detail) on the exact row it was on, without asking you again, and
 the pushed session gets `ext_view_close`. Without `view_session` (a toast's button, say) every open panel pushes it onto
 whatever it shows (an extension view takes it into its trail; any other view opens it with Esc back). `view_id` must be
@@ -233,7 +233,7 @@ live: typing sends `ext_view_query` (a follow-up box, a transcript filter), and 
 was taken). The card spans the panel (6 px margins), its content column is at most 680 px with 20 × 28 padding; ↑↓ and
 PgUp/PgDn from the field scroll it. When a transcript segment has `hit: true` the card scrolls to the first hit.
 
-**Streams (Ask).** `ext_text` may carry these parts besides `delta` / `replace` (troweld relays them, cleaned):
+**Streams (Ask).** `ext_text` may carry these parts besides `delta` / `replace` (katniss-paneld relays them, cleaned):
 - `status`: a thinking line ("Searching your history…", "Reading 12 notes") drawn with a spinner and a shimmer until the
   first text arrives, then collapsed to a caption with a check; send a last `status` with `finish` ("Read 12 notes") and
   the caption reads "Read 12 notes in 2.1 s".
@@ -247,7 +247,7 @@ A part alone after the stream finished leaves the text as drawn. A `text` previe
 answer in the heading style) and `blocks_before` (blocks drawn above the question: earlier turns of a conversation, under
 a rule). A whole conversation can also be sent as blocks with `turn` separators.
 
-**More blocks.** You may send `preview.blocks` yourself (a markdown preview, a detail, `blocks_before`); troweld keeps them
+**More blocks.** You may send `preview.blocks` yourself (a markdown preview, a detail, `blocks_before`); katniss-paneld keeps them
 and only parses `markdown` into blocks when there are none. They are cleaned to these shapes (unknown kinds dropped, at
 most 6 deep, 256 KiB of JSON); every `H` is cut to the inline tags of §Blocks, everything else escaped; plain fields are
 drawn as plain text:
@@ -266,26 +266,26 @@ A diff strikes the old value through. A `collapsed` mail is one line "From · da
 Property values are plain text.
 
 **Blocks of `ext-ui-4` (Phase 17.Q).** Send these only when `hello` lists `ext-ui-4` (an older panel draws an unknown
-kind as an empty paragraph). troweld cleans them in `crates/troweld/src/ext_blocks.rs`:
+kind as an empty paragraph). katniss-paneld cleans them in `crates/katniss-paneld/src/ext_blocks.rs`:
 ```json
 {"type":"timeline","items":[{"time":"09:12","title":"Session on **subscription**","meta":"Claude Code · 42 min","icon":"terminal","tone":"info"}]}
 {"type":"metrics","items":[{"label":"Claude subscription","value":"62 %","tone":"warning","hint":"resets Fri","sparkline":[12,18,31,44,62]}]}
 {"type":"image","path":"/home/you/Pictures/whiteboard.png","alt":"The whiteboard after standup","max_height":240}
 ```
 - `timeline`: 28 px rows: `time` (plain, drawn in the tabular `numeric` style in a column as wide as the widest time), a
-  16 px `icon` (a Lucide name; otherwise, or for a name Trowel doesn't ship, a dot) on a rail joining the rows, `title`
-  (inline Markdown, converted by troweld to H; send `html` with H instead if you already have it) and `meta` (plain,
+  16 px `icon` (a Lucide name; otherwise, or for a name Katniss doesn't ship, a dot) on a rail joining the rows, `title`
+  (inline Markdown, converted by katniss-paneld to H; send `html` with H instead if you already have it) and `meta` (plain,
   `text-tertiary`, right). `tone` (`accent`, `success`, `warning`, `danger`, `info`, `neutral`; the v4 `ok`, `warn`,
   `blue`, `muted` are mapped) colours the icon or dot. At most 500 rows: the rest are cut and counted in `more`, drawn
-  as "N more". Rows without a title are dropped. troweld answers with `{time, html, meta?, icon?, tone?}` items.
+  as "N more". Rows without a title are dropped. katniss-paneld answers with `{time, html, meta?, icon?, tone?}` items.
 - `metrics`: tiles 8 px apart, four to a row (five or more wrap): `label` (caption), `value` (plain, `numeric` 15/20, in
   the tone's colour when `tone` is set), `hint` (one plain `text-tertiary` line), `sparkline` (numbers; the last 120
   finite ones are kept) drawn as a line in the tone's colour, else the accent, over its soft fill. Every tile of the block
   keeps the same height. At most 16 tiles; a tile needs a `label`. The Process Monitor's detail is drawn by the same
   component.
 - `image`: a local absolute `path` (`file` is read as `path`; a `file://` URL without percent-escapes as its path) to a
-  `png`, `jpg`/`jpeg`, `gif`, `webp` or `bmp` that troweld can `stat` as a file. Anything else (a web URL, a relative
-  path, `..`, a missing file, a folder, another extension) keeps the block with `path: ""`, and Trowel draws the error
+  `png`, `jpg`/`jpeg`, `gif`, `webp` or `bmp` that katniss-paneld can `stat` as a file. Anything else (a web URL, a relative
+  path, `..`, a missing file, a folder, another extension) keeps the block with `path: ""`, and Katniss draws the error
   state ("Can't show <alt>"). The picture is fitted to the reading width (never enlarged past its own size), at most
   `max_height` px tall (48–1200, default 360), with `radiusMd` corners, a skeleton while it loads, and `alt` (plain) as
   its caption. Not to be confused with the `image` *preview* type (`{type:"image", file}`), which is unchanged.
@@ -311,14 +311,14 @@ to another row. `layout: "page"` keeps the fields in a column of at most 520 px 
 **Toasts.** `ext_toast.toast_id` (named so because `id` is the request envelope's): a toast with the same `toast_id` as
 the visible one updates it in place, words and icon only (`progress` "Sharing…" → `success` "Shared").
 
-**Island.** `island_post` activity `icon` is a Lucide name (or an older glyph name); troweld passes it through untouched
+**Island.** `island_post` activity `icon` is a Lucide name (or an older glyph name); katniss-paneld passes it through untouched
 and the Island draws an unknown name as circle-help.
 
-`tests/ext-demo/almanac_like.py` uses all of it (views `ask`, `calls`, `meeting`, `note`); `ui/harness/check.py` drives it.
+`tests/ext-demo/katniss_like.py` uses all of it (views `ask`, `calls`, `meeting`, `note`); `ui/harness/check.py` drives it.
 
 ## ext-ui-4 (Phase 17 completion; capability `ext-ui-4` in `hello`; all additive)
 
-Send these only when `hello` lists `ext-ui-4`; a Trowel without it refuses `ext_view_state` and ignores the
+Send these only when `hello` lists `ext-ui-4`; a Katniss without it refuses `ext_view_state` and ignores the
 new fields. `tests/ext-demo/demo.py` uses each of them (views `filters`, `days`, `shots`, the `albums` global source) and
 `ui/harness/check.py` drives it.
 
@@ -365,7 +365,7 @@ one of its options shows the first; a date `value` that isn't a real `YYYY-MM-DD
 `ctrl+shift+c` (copy a link), `ctrl+delete` (remove), `ctrl+z` (undo). A view may declare its own `actions` (no row:
 "Refresh", "New…"; `ext_action` arrives with `row_id: ""`; they are listed in Ctrl+K after the selection's): one with any
 other key fails `ext_register` / `ext_update` with error `bad_key`, whose message names the view, the action and the key.
-On a row (or a detail's actions) such a key is dropped and the action kept; Trowel logs it once per view and key.
+On a row (or a detail's actions) such a key is dropped and the action kept; Katniss logs it once per view and key.
 v4's `ctrl+n` and `space` are no longer accepted.
 
 **Layout `grid`.** Rows drawn as tiles, four a row: the row's `image` (a local absolute path; URLs and relative paths are
@@ -382,15 +382,15 @@ with the same query, your hit selected again once your source has answered.
 
 ## Managed extensions
 
-Put `~/.config/trowel/extensions/<id>.toml` beside `config.toml`:
+Put `~/.config/katniss-panel/extensions/<id>.toml` beside `config.toml`:
 
 ```toml
-exec = ["almanac", "trowel-ext"]
+exec = ["katniss", "panel-ext"]
 autostart = true
 ```
-Trowel starts it with `TROWEL_SOCKET` and `TROWEL_EXTENSION` (the file's stem) set, restarts it when
+Katniss starts it with `KATNISS_PANEL_SOCKET` and `KATNISS_PANEL_EXTENSION` (the file's stem) set, restarts it when
 it exits (after 1 s, 5 s, 30 s), then gives up: Extensions shows it as **Failed** with the reason,
-and Ctrl+K → Restart tries again. `trowel doctor` has an `extensions` line.
+and Ctrl+K → Restart tries again. `katniss-panel doctor` has an `extensions` line.
 
 ## Example (Python, stdlib only)
 
@@ -399,7 +399,7 @@ and Ctrl+K → Restart tries again. `trowel doctor` has an `extensions` line.
 ```python
 import json, os, socket
 s = socket.socket(socket.AF_UNIX)
-s.connect(os.environ.get("TROWEL_SOCKET") or os.environ["XDG_RUNTIME_DIR"] + "/trowel/troweld.sock")
+s.connect(os.environ.get("KATNISS_PANEL_SOCKET") or os.environ["XDG_RUNTIME_DIR"] + "/katniss-panel/katniss-paneld.sock")
 n = 0
 def send(**o):
     global n; n += 1; o["id"] = n; s.sendall((json.dumps(o) + "\n").encode())
@@ -413,7 +413,7 @@ for line in s.makefile():
              rows=[{"id": "greeting", "title": "Hello, " + (m["text"] or "world")}])
 ```
 
-Type `> Ana` in Trowel and a row "Hello, Ana" appears under **Hello**.
+Type `> Ana` in Katniss and a row "Hello, Ana" appears under **Hello**.
 
 ## Limits and guarantees
 

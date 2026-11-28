@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Design-system lint for Trowel's QML (Phase 17 completion): new UI must use the tokens, not literals.
+"""Design-system lint for Katniss's QML (Phase 17 completion): new UI must use the tokens, not literals.
 
-Fails on, in ui/qml/Trowel/*.qml and ui/omarchy-plugin/*.qml:
+Fails on, in ui/qml/Katniss/*.qml and ui/omarchy-plugin/*.qml:
   - colour literals ("#rrggbb", "#aarrggbb", "#rgb") and Qt.rgba/rgb/hsla/hsva built from numbers only
     (deriving from a token, e.g. Qt.rgba(Tokens.scrim.r, ..., 0.6), is fine)  -> use Tokens.*
   - font sizes as numbers (pixelSize / pointSize) and font family names as strings  -> use Type.* or Tokens.px()
@@ -33,7 +33,7 @@ RULES = [
 def files(argv):
     if argv:
         return [pathlib.Path(a) for a in argv]
-    return sorted((ROOT / "ui/qml/Trowel").glob("*.qml")) + sorted((ROOT / "ui/omarchy-plugin").glob("*.qml"))
+    return sorted((ROOT / "ui/qml/Katniss").glob("*.qml")) + sorted((ROOT / "ui/omarchy-plugin").glob("*.qml"))
 
 
 def main(argv):

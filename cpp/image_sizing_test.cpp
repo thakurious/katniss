@@ -3,9 +3,9 @@
 #include <cstdio>
 #include <vector>
 
-using trowel::resize_bicubic;
-using trowel::Size;
-using trowel::target_size;
+using panel::resize_bicubic;
+using panel::Size;
+using panel::target_size;
 
 static int failures = 0;
 

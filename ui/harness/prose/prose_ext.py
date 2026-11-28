@@ -3,12 +3,12 @@
 note (markdown with a title and properties), an Ask answer streamed in small Markdown deltas with citations, a
 code-heavy note, and a stream that fails (the danger callout with Retry). Used by ui/harness/prose/check.py.
 
-    prose_ext.py [socket]      default $XDG_RUNTIME_DIR/trowel/troweld.sock
+    prose_ext.py [socket]      default $XDG_RUNTIME_DIR/panel/katniss-paneld.sock
 """
 import json, os, socket, sys, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
-path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "trowel", "troweld.sock")
+path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "katniss-panel", "katniss-paneld.sock")
 s = socket.socket(socket.AF_UNIX)
 s.connect(path)
 rfile = s.makefile("r")
@@ -26,7 +26,7 @@ def send(obj):
 MEETING = """---
 date: 2026-11-25
 ---
-<!-- almanac:begin summary -->
+<!-- katniss:begin summary -->
 ## Summary
 
 - Orbit royalty reports have started arriving, but the account holders for those songs don't exist in Madworks yet.
@@ -44,7 +44,7 @@ Ingest the reports now and hold the statements until the accounts exist. See [AD
 - [ ] Send the revised mapping to Ronan
 - [x] Book the offsite venue
 - [ ] Draft the royalty flow for [[Projects/acme-platform|Acme]]
-<!-- almanac:end summary -->
+<!-- katniss:end summary -->
 
 ## Transcript
 
@@ -64,7 +64,7 @@ ANSWER = """The Metrix webhook went down at 18:40 on Tuesday and came back at 20
 3. A replay job back-fills anything missed:
 
 ```sh
-almanac replay --source metrix --since "2026-11-24 18:40" --dry-run
+katniss replay --source metrix --since "2026-11-24 18:40" --dry-run
 ```
 
 | When | What | Who |
@@ -90,14 +90,14 @@ pub const TOKENIZER: &str = "unicode61 remove_diacritics 2 tokenchars '-_'";
 
 | Gate | Command | Budget | Owner | Status |
 |---|---|---|---|---|
-| Parity | `scripts/parity.sh` | cosine ≥ 0.999 | Trowel | green |
-| Evals | `cargo test -p evals` | MRR ≥ 0.82 | Trowel | green |
+| Parity | `scripts/parity.sh` | cosine ≥ 0.999 | Katniss | green |
+| Evals | `cargo test -p evals` | MRR ≥ 0.82 | Katniss | green |
 """
 
 ROWS = [
     {"id": "meeting", "title": "Orbit royalty ingestion scope", "subtitle": "Weekly sync · 8 min", "icon": "audio", "group": "Notes"},
     {"id": "ask", "title": "Why was the webhook down?", "subtitle": "Ask", "icon": "text", "group": "Notes"},
-    {"id": "code", "title": "Release checklist", "subtitle": "Trowel", "icon": "doc", "group": "Notes"},
+    {"id": "code", "title": "Release checklist", "subtitle": "Katniss", "icon": "doc", "group": "Notes"},
     {"id": "fail", "title": "An answer that fails", "subtitle": "Ask", "icon": "text", "group": "Notes"},
     {"id": "day", "title": "Daybook · Wed 25 Nov", "subtitle": "6 sessions · 2 meetings", "icon": "calendar", "group": "Notes"},
 ]

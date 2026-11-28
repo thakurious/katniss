@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WCAG AA contrast of Trowel's text tokens on its panel, for every Omarchy theme.
+"""WCAG AA contrast of Katniss's text tokens on its panel, for every Omarchy theme.
 
     python3 -I scripts/contrast-check.py [--themes DIR ...] [--legacy] [--panel-alpha A]
 

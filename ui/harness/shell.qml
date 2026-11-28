@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 import Quickshell
 
-// Offscreen harness: drives Panel through a scripted session against `troweld --mock` and
+// Offscreen harness: drives Panel through a scripted session against `katniss-paneld --mock` and
 // saves each state to out/<name>.png. Never touches the live session.
 ShellRoot {
   id: shell

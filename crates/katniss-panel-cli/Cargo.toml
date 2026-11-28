@@ -1,0 +1,19 @@
+[package]
+name = "katniss-panel-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "katniss-panel"
+path = "src/main.rs"
+
+[dependencies]
+katniss-panel-core = { path = "../katniss-panel-core" }
+katniss-paneld = { path = "../katniss-paneld" }
+katniss-panel-proto = { path = "../katniss-panel-proto" }
+base64 = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

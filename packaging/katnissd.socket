@@ -1,0 +1,10 @@
+[Unit]
+Description=Katniss daemon socket
+
+[Socket]
+ListenStream=%t/katniss/katnissd.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace trowel {
+namespace panel {
 namespace {
 
 class LlamaError : public std::runtime_error {
@@ -80,7 +80,7 @@ bool file_exists(const std::string &path) {
 }
 
 std::vector<std::string> model_folders() {
-    for (const char *key : {"TROWEL_MODELS", "DIGUP_MODELS"}) {
+    for (const char *key : {"KATNISS_PANEL_MODELS", "DIGUP_MODELS"}) {
         auto chosen = env_or(key);
         if (!chosen.empty()) {
             return {chosen};
@@ -88,7 +88,7 @@ std::vector<std::string> model_folders() {
     }
     std::string xdg = env_or("XDG_DATA_HOME");
     std::string installed =
-        (xdg.empty() ? home_dir() + "/.local/share" : xdg) + "/trowel/models";
+        (xdg.empty() ? home_dir() + "/.local/share" : xdg) + "/katniss-panel/models";
     std::string hub = env_or("HF_HUB_CACHE");
     if (hub.empty()) {
         auto hf = env_or("HF_HOME");
@@ -476,4 +476,4 @@ mtmd_bitmap *Embedder::load(const std::string &path, bool image, int budget) {
     return prefix;
 }
 
-}  // namespace trowel
+}  // namespace panel

@@ -1,0 +1,804 @@
+//! `katnissd.sock`: newline-delimited JSON, one task per connection, same-uid peers only (PLAN A1.4,
+//! Katniss PROTOCOL §1–3).
+
+use std::os::unix::fs::MetadataExt;
+use std::sync::Arc;
+
+use katniss_core::jobs;
+use katniss_core::proto::{self, Code, Request};
+use katniss_core::store;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+
+use crate::state::{now, Daemon};
+use crate::{ask, ops};
+
+pub async fn serve(d: Arc<Daemon>, listener: UnixListener) {
+    let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                eprintln!("katnissd: accept failed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let peer = stream.peer_cred().ok().map(|c| c.uid());
+        if uid.is_none() || peer != uid {
+            eprintln!("katnissd: refused a connection from uid {peer:?}");
+            continue;
+        }
+        tokio::spawn(connection(d.clone(), stream));
+    }
+}
+
+async fn connection(d: Arc<Daemon>, stream: UnixStream) {
+    let (rd, mut wr) = stream.into_split();
+    let mut rd = BufReader::new(rd);
+    // Replies and events (an Ask streams) share one writer, so lines never interleave.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    tokio::spawn(async move {
+        while let Some(v) = rx.recv().await {
+            if write(&mut wr, &v).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut greeted = false;
+    // Set by a `hello` with `scope: "agent"`: this connection then gets only what `agent::gate` allows (A8).
+    let mut agent: Option<String> = None;
+    // `scope: "assistant"` (A17.2, D41): every capability, with `system`/`spend` calls held for the person.
+    let mut assistant = false;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let limit = proto::MAX_LINE as u64 + 1;
+        match (&mut rd).take(limit).read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if buf.len() > proto::MAX_LINE {
+            let _ = tx.send(json!({"error": "too_large"}));
+            return;
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let reply = match proto::parse_request(line) {
+            Err((id, why)) => proto::err(id, Code::BadRequest, why),
+            Ok(req) if !greeted && req.op != "hello" => {
+                proto::err(Some(req.id), Code::BadRequest, "send hello first")
+            }
+            Ok(mut req) => {
+                let mut reply = match &agent {
+                    Some(client) if req.op != "hello" => match crate::agent::gate(&d, &req.op) {
+                        // Whatever the agent claims, a preview or an entry it makes carries its own name.
+                        Ok(()) => {
+                            req.params
+                                .insert("created_by".into(), json!(format!("agent:{client}")));
+                            handle(&d, &req, &tx)
+                        }
+                        Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
+                    },
+                    _ if assistant && req.op != "hello" => assistant_call(&d, &req, &tx),
+                    _ => handle(&d, &req, &tx),
+                };
+                // V8: every successful reply says what happened in a sentence (an op that knows better sets its own).
+                if reply["ok"] == json!(true) && reply.get("said").is_none() {
+                    let today = d.clock.day_key(crate::state::now());
+                    if let Some(said) = crate::said::said(&req.op, &req.params, &reply, &today) {
+                        reply["said"] = json!(said);
+                    }
+                }
+                // Time logged or a status changed on a todo: Jira is looked at again at once (worklogs are proposed).
+                if reply["ok"] == json!(true)
+                    && matches!(
+                        req.op.as_str(),
+                        "time_add"
+                            | "time_stop"
+                            | "time_update"
+                            | "time_delete"
+                            | "todo_status"
+                            | "jira_issue_edit"
+                            | "act_apply"
+                    )
+                {
+                    crate::connectors::sync_now("jira");
+                }
+                let said_hello = req.op == "hello" && reply["ok"] == json!(true);
+                greeted |= said_hello;
+                if said_hello
+                    && req.params.get("scope").and_then(Value::as_str) == Some("assistant")
+                {
+                    assistant = true;
+                }
+                if said_hello
+                    && agent.is_none()
+                    && req.params.get("scope").and_then(Value::as_str) == Some("agent")
+                {
+                    let name: String = req
+                        .params
+                        .get("client")
+                        .and_then(Value::as_str)
+                        .unwrap_or("agent")
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || "-_. ".contains(*c))
+                        .take(40)
+                        .collect();
+                    agent = Some(if name.trim().is_empty() {
+                        "agent".into()
+                    } else {
+                        name.trim().to_string()
+                    });
+                }
+                reply
+            }
+        };
+        // Null: the op already queued its own reply (an Ask must answer before its first event).
+        if !reply.is_null() && tx.send(reply).is_err() {
+            return;
+        }
+    }
+}
+
+async fn write(wr: &mut tokio::net::unix::OwnedWriteHalf, v: &Value) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(v).expect("serialize");
+    line.push(b'\n');
+    wr.write_all(&line).await
+}
+
+fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSender<Value>) -> Value {
+    let id = req.id;
+    let p = &req.params;
+    match req.op.as_str() {
+        "hello" => match p.get("protocol").and_then(Value::as_u64) {
+            Some(v) if v == u64::from(proto::PROTOCOL) => proto::ok(
+                id,
+                json!({
+                    "protocol": proto::PROTOCOL,
+                    "daemon": katniss_core::VERSION,
+                    "capabilities": ["status", "jobs", "projects", "backfill"],
+                }),
+            ),
+            other => proto::err(
+                Some(id),
+                Code::BadRequest,
+                format!(
+                    "protocol {other:?} not spoken (daemon speaks {}); Katniss was updated, restart the client",
+                    proto::PROTOCOL
+                ),
+            ),
+        },
+        "status" => proto::ok(id, d.status()),
+        "jobs_list" => {
+            let states: Vec<&str> = p
+                .get("states")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let limit = p.get("limit").and_then(Value::as_i64).unwrap_or(50).clamp(1, 1000);
+            match jobs::list(&d.db(), &states, limit) {
+                Ok(list) => proto::ok(id, json!({"jobs": list})),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "jobs_retry" | "jobs_cancel" => {
+            let Some(job) = p.get("job").and_then(Value::as_i64) else {
+                return proto::err(Some(id), Code::BadRequest, "\"job\" (a job id) is required");
+            };
+            let db = d.db();
+            match jobs::get(&db, job) {
+                Ok(None) => proto::err(Some(id), Code::NotFound, format!("no job {job}")),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+                Ok(Some(before)) => {
+                    let changed = if req.op == "jobs_retry" {
+                        jobs::retry(&db, job, now())
+                    } else {
+                        jobs::cancel(&db, job, now())
+                    };
+                    match changed {
+                        Ok(changed) => proto::ok(id, json!({"changed": changed, "was": before.state})),
+                        Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+                    }
+                }
+            }
+        }
+        "backfill_start" => {
+            let days = p
+                .get("days")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::from(d.config.backfill.days));
+            if !(1..=3650).contains(&days) {
+                return proto::err(Some(id), Code::BadRequest, "\"days\" must be 1..3650");
+            }
+            let db = d.db();
+            let t = now();
+            match katniss_collect::backfill::start(&db, &d.config, days as u32) {
+                Ok(sources) => {
+                    // Run the collectors now instead of at their next turn.
+                    let _ = db.execute(
+                        "UPDATE jobs SET next_at=?1, updated_at=?1 WHERE kind='collect' AND state='queued'",
+                        [t],
+                    );
+                    proto::ok(id, json!({"days": days, "sources": sources}))
+                }
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "backfill_status" => match katniss_collect::backfill::pending(&d.db()) {
+            Ok(p) => proto::ok(
+                id,
+                json!({"pending": p.into_iter().map(|(s, days)| json!({"source": s, "days": days})).collect::<Vec<_>>()}),
+            ),
+            Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+        },
+        "day_close" => {
+            let day = match p.get("day").and_then(Value::as_str) {
+                Some(d) if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok() => d.to_string(),
+                Some(_) => return proto::err(Some(id), Code::BadRequest, "\"day\" must be YYYY-MM-DD"),
+                None => d.clock.day_key(now()),
+            };
+            if !d.llm().enabled || !d.config.vault.enabled {
+                return proto::err(
+                    Some(id),
+                    Code::BadRequest,
+                    "closing a day needs llm.enabled and vault.enabled in config.toml",
+                );
+            }
+            match crate::dayclose::request(&d.db(), &day, now()) {
+                Ok(()) => proto::ok(id, json!({"day": day, "queued": true})),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "days_list" => {
+            let limit = p.get("limit").and_then(Value::as_i64).unwrap_or(14).clamp(1, 400);
+            let db = d.db();
+            let rows = db
+                .prepare("SELECT day, COALESCE(state, ''), draft_at, closed_at, amended_at, standup FROM days ORDER BY day DESC LIMIT ?1")
+                .and_then(|mut q| {
+                    q.query_map([limit], |r| {
+                        Ok(json!({"day": r.get::<_, String>(0)?, "state": r.get::<_, String>(1)?,
+                                  "draft_at": r.get::<_, Option<i64>>(2)?, "closed_at": r.get::<_, Option<i64>>(3)?,
+                                  "amended_at": r.get::<_, Option<i64>>(4)?, "standup": r.get::<_, Option<String>>(5)?}))
+                    })
+                    .and_then(|r| r.collect::<Result<Vec<_>, _>>())
+                });
+            match rows {
+                Ok(days) => proto::ok(id, json!({"days": days})),
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "projects_list" => {
+            let db = d.db();
+            match store::list_projects(&db) {
+                Ok(mut list) => {
+                    // Keys excluded in config.toml apply even before a collector meets the project.
+                    let cfg: Vec<String> = d
+                        .config
+                        .projects
+                        .exclude
+                        .iter()
+                        .map(|k| k.to_ascii_lowercase())
+                        .collect();
+                    for p in &mut list {
+                        p.excluded |= cfg.contains(&p.key.to_ascii_lowercase());
+                    }
+                    proto::ok(id, json!({"projects": list}))
+                }
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "projects_rename" | "projects_exclude" => {
+            let Some(sel) = p.get("project").and_then(Value::as_str) else {
+                return proto::err(Some(id), Code::BadRequest, "\"project\" (id, key or name) is required");
+            };
+            let db = d.db();
+            let found = match store::find_project(&db, sel) {
+                Ok(Ok(pid)) => pid,
+                Ok(Err(store::FindError::NotFound)) => {
+                    return proto::err(Some(id), Code::NotFound, format!("no project {sel:?}; see `katniss projects list`"))
+                }
+                Ok(Err(store::FindError::Ambiguous(keys))) => {
+                    return proto::err(
+                        Some(id),
+                        Code::BadRequest,
+                        format!("{sel:?} matches several projects ({}); use the key", keys.join(", ")),
+                    )
+                }
+                Err(e) => return proto::err(Some(id), Code::Internal, e.to_string()),
+            };
+            let done = if req.op == "projects_rename" {
+                let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
+                    return proto::err(Some(id), Code::BadRequest, "\"name\" is required");
+                };
+                store::rename_project(&db, found, name)
+            } else {
+                let excluded = p.get("excluded").and_then(Value::as_bool).unwrap_or(true);
+                store::set_project_excluded(&db, found, excluded)
+            };
+            match done {
+                Ok(()) => match store::list_projects(&db) {
+                    Ok(list) => proto::ok(id, json!({"project": list.into_iter().find(|x| x.id == found)})),
+                    Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+                },
+                Err(e) => proto::err(Some(id), Code::Internal, e.to_string()),
+            }
+        }
+        "settings_list" => done(id, crate::settings_ops::list(d)),
+        // The usage report `katniss usage` prints; the usage endpoint may be asked (cached 60 s).
+        "usage" => done(id, tokio::task::block_in_place(|| crate::settings_ops::usage_report(d, p))),
+        // `katniss doctor`'s checks, run by the CLI binary beside this one (it checks this daemon from outside).
+        "doctor" => done(id, tokio::task::block_in_place(|| crate::settings_ops::doctor(d))),
+        "settings_set" => done(id, crate::settings_ops::set(d, p)),
+        "voice_list" => done(id, crate::voice_ops::list(d)),
+        "voice_preview" => done(id, tokio::task::block_in_place(|| crate::voice_ops::preview(d, p))),
+        "voice_stop" => done(id, crate::voice_ops::stop()),
+        "agent_test" => done(id, crate::settings_ops::agent_test(d, p)),
+        "session_turns" => done(id, crate::agent_ops::session_turns(d, p)),
+        "commits_list" => done(id, crate::agent_ops::commits_list(d, p)),
+        "prs_list" => done(id, crate::agent_ops::prs_list(d, p)),
+        "features_list" => done(id, crate::agent_ops::features_list(d, p)),
+        "day_get" => done(id, crate::agent_ops::day_get(d, p)),
+        "day_timeline" => done(id, crate::agent_ops::day_timeline(d, p)),
+        "project_context" => done(id, crate::agent_ops::project_context(d, p)),
+        "activity" => done(id, crate::agent_ops::activity(d, p)),
+        "slack_followed" => done(id, crate::agent_ops::slack_followed(d, p)),
+        "slack_search" => done(id, crate::agent_ops::slack_search(d, p)),
+        "slack_thread" => done(id, crate::agent_ops::slack_thread(d, p)),
+        "mail_search" => done(id, crate::agent_ops::mail_search(d, p)),
+        "mail_thread" => done(id, crate::agent_ops::mail_thread(d, p)),
+        "jira_issues" => done(id, crate::agent_ops::jira_issues(d, p)),
+        "jira_issue" => done(id, crate::agent_ops::jira_issue(d, p)),
+        "integrations_status" => done(id, crate::connectors::status(d)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "integration_options" => done(id, tokio::task::block_in_place(|| crate::connectors::options(d, p))),
+        "integration_select" => done(id, crate::connectors::select(d, p)),
+        "integration_purge" => done(id, crate::connectors::purge(d, p)),
+        "integration_sync" => {
+            crate::connectors::sync_now(p.get("integration").and_then(Value::as_str).unwrap_or("all"));
+            proto::ok(id, json!({"queued": true}))
+        }
+        "gmail_connect" => done(id, crate::connectors::gmail_connect(d, p)),
+        "social_status" => done(id, crate::social::status(d)),
+        "social_app" => done(id, crate::social::store_app(d, p)),
+        "social_connect" => done(id, crate::social::connect(d, p)),
+        "social_refresh" => done(id, tokio::task::block_in_place(|| crate::social::refresh(d, p))),
+        "social_disconnect" => done(id, crate::social::disconnect(d, p)),
+        "social_projects" => done(id, crate::social::projects(d)),
+        "social_media" => done(id, crate::social::media(d, p)),
+        "social_project_public" => done(id, crate::social::project_public(d, p)),
+        "post_create" => done(id, tokio::task::block_in_place(|| crate::social::create(d, p))),
+        "post_edit" => done(id, crate::social::edit(d, p)),
+        "post_get" => done(id, crate::social::get(d, p)),
+        "post_list" => done(id, crate::social::list(d, p)),
+        "post_retry" => done(id, crate::social::retry(d, p)),
+        "post_resolve" => done(id, crate::social::resolve(d, p)),
+        "post_delete" => done(id, tokio::task::block_in_place(|| crate::social::delete(d, p))),
+        "pending_list" => done(id, crate::connectors::pending_list(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "pending_confirm" => done(id, tokio::task::block_in_place(|| crate::connectors::pending_confirm(d, p))),
+        "pending_discard" => done(id, crate::connectors::pending_discard(d, p)),
+        "mail_compose" => done(id, crate::connectors::mail_compose(d, p)),
+        "mail_list" => done(id, crate::connectors::mail_list(d, p)),
+        "jira_issue_edit" => done(id, crate::connectors::jira_issue_edit(d, p)),
+        "jira_move" => done(id, crate::connectors::jira_move(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "jira_options" => done(id, tokio::task::block_in_place(|| crate::connectors::jira_options(d, p))),
+        "jira_comment" => done(id, crate::connectors::jira_comment(d, p)),
+        // Each starts the human's slack-mcp or jira-mcp (a child process, network calls).
+        "remote_tools" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_tools(d, p))),
+        "remote_read" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_read(d, p))),
+        "remote_propose" => done(id, crate::connectors::remote_propose(d, p)),
+        // Change with AI: a proposal is one model call and making it may send to Jira, so neither runs on the async
+        // worker itself.
+        "act_info" => done(id, crate::act::info(d, p)),
+        "act_plan" => done(id, tokio::task::block_in_place(|| crate::act::plan(d, p))),
+        "act_apply" => done(id, tokio::task::block_in_place(|| crate::act::apply(d, p))),
+        "act_discard" => done(id, crate::act::discard(d, p)),
+        "search" => done(id, ops::search(d, p)),
+        "resolve" => done(id, ops::resolve(d, p)),
+        "memory_list" => done(id, ops::memory_list(d, p)),
+        "entity_get" => done(id, ops::entity_get(d, p)),
+        "inbox_list" => done(id, ops::inbox_list(d, p)),
+        "ask_history" => done(id, ops::ask_history(d, p)),
+        "todo_list" => done(id, ops::todo_list(d, p)),
+        "meeting_list" => done(id, ops::meeting_list(d, p)),
+        "people_list" => done(id, ops::people_list(d, p)),
+        "meeting_live" => proto::ok(id, crate::detect::live(d)),
+        "meeting_start" => done(id, ops::meeting_start(d, p)),
+        "meeting_stop" => done(id, ops::meeting_stop(d, p)),
+        "meeting_mark" => done(id, ops::meeting_mark(d, p)),
+        "meeting_resume" => done(id, ops::meeting_resume(d, p)),
+        "subscribe" => subscribe(d, id, p, tx),
+        "meeting_get" => done(id, ops::meeting_get(d, p)),
+        "meeting_do" => done(id, ops::meeting_do(d, p)),
+        "todo_get" => done(id, ops::todo_get(d, p)),
+        "todo_add" => done(id, ops::todo_add(d, p)),
+        "todo_parse" => done(id, ops::todo_parse(d, p)),
+        "todo_update" => done(id, ops::todo_update(d, p)),
+        "todo_status" => done(id, ops::todo_status(d, p)),
+        "todo_snooze" => done(id, ops::todo_snooze(d, p)),
+        "time_start" => done(id, ops::time_start(d, p)),
+        "time_stop" => done(id, ops::time_stop(d, p)),
+        "time_running" => done(id, ops::time_running(d, p)),
+        "time_add" => done(id, ops::time_add(d, p)),
+        "time_update" => done(id, ops::time_update(d, p)),
+        "time_delete" => done(id, ops::time_delete(d, p)),
+        "time_day" => done(id, ops::time_day(d, p)),
+        // Network calls (a blocking HTTP client) must not run on the async worker itself.
+        "inbox_resolve" => done(id, tokio::task::block_in_place(|| ops::inbox_resolve(d, p))),
+        "ask" => ask_start(d, id, p, tx),
+        // The assistant's door to Katniss (D35): one Katniss op, gated by its capability on an assistant connection.
+        "panel_call" => match tokio::task::block_in_place(|| crate::assistant::panel_call(p)) {
+            Ok(v) => proto::ok(id, v),
+            Err(e) => proto::err(Some(id), Code::Internal, e),
+        },
+        // What the assistant holds for the person (D31, D41), and the person's answer (never an assistant's or agent's).
+        "confirm_list" => proto::ok(id, crate::assistant::list()),
+        "confirm_answer" => confirm_answer(d, id, p, tx),
+        "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
+            Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),
+            None => proto::err(Some(id), Code::BadRequest, "\"ask\" (the number from the reply) is required"),
+        },
+        other => proto::err(Some(id), Code::UnknownOp, format!("unknown op {other:?}")),
+    }
+}
+
+/// One call on an assistant connection: run, held for the person, or refused (`assistant.rs`).
+fn assistant_call(
+    d: &Arc<Daemon>,
+    req: &Request,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    use crate::assistant::{gate, hold, persons_only, Gate};
+    use katniss_core::capabilities::Target;
+    if persons_only(&req.op) {
+        return proto::err(
+            Some(req.id),
+            Code::Forbidden,
+            "only the person answers a held action (D31)",
+        );
+    }
+    let (target, op, params) = if req.op == "panel_call" {
+        let op = req
+            .params
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let params = req
+            .params
+            .get("params")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        (Target::Panel, op, params)
+    } else {
+        (Target::Katniss, req.op.clone(), req.params.clone())
+    };
+    match gate(target, &op, &params) {
+        Gate::Run => handle(d, req, tx),
+        Gate::Confirm(_, question) => proto::ok(req.id, hold(target, &op, params, question)),
+        Gate::Refuse(why) => proto::err(Some(req.id), Code::Forbidden, why),
+    }
+}
+
+/// `confirm_answer {held, yes}`: the person's answer to a held call. Yes runs it as it was asked; no drops it. Once only.
+fn confirm_answer(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let Some(n) = p.get("held").and_then(Value::as_u64) else {
+        return proto::err(
+            Some(id),
+            Code::BadRequest,
+            "\"held\" (the number of the held action) is required",
+        );
+    };
+    let Some(h) = crate::assistant::take(n) else {
+        return proto::err(
+            Some(id),
+            Code::NotFound,
+            "nothing is waiting for that answer any more",
+        );
+    };
+    if p.get("yes") != Some(&json!(true)) {
+        return proto::ok(id, json!({"dropped": true, "said": "All right, I won't."}));
+    }
+    match h.target {
+        katniss_core::capabilities::Target::Katniss => handle(
+            d,
+            &Request {
+                id,
+                op: h.op,
+                params: h.params,
+            },
+            tx,
+        ),
+        katniss_core::capabilities::Target::Panel => {
+            let mut call = serde_json::Map::new();
+            call.insert("op".into(), json!(h.op));
+            call.insert("params".into(), Value::Object(h.params));
+            match tokio::task::block_in_place(|| crate::assistant::panel_call(&call)) {
+                Ok(v) => proto::ok(id, v),
+                Err(e) => proto::err(Some(id), Code::Internal, e),
+            }
+        }
+    }
+}
+
+fn done(id: u64, r: ops::OpResult) -> Value {
+    match r {
+        Ok(v) => proto::ok(id, v),
+        Err((code, message)) => proto::err(Some(id), code, message),
+    }
+}
+
+/// `ask {question, history?: [{q, a}]}`: replies `{ask: n}` at once, then streams `ask_*` events.
+fn ask_start(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let Some(question) = p
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    else {
+        return proto::err(Some(id), Code::BadRequest, "\"question\" is required");
+    };
+    if !d.llm().enabled {
+        return proto::err(
+            Some(id),
+            Code::NotReady,
+            "Ask needs the LLM; set `[llm] enabled = true` in config.toml",
+        );
+    }
+    let history: Vec<(String, String)> = p
+        .get("history")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| Some((t["q"].as_str()?.to_string(), t["a"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (n, stop) = ask::register();
+    let _ = tx.send(proto::ok(id, json!({"ask": n})));
+    let (d, tx, question) = (d.clone(), tx.clone(), question.to_string());
+    std::thread::spawn(move || {
+        let question_text = question.clone();
+        let send = |ev| {
+            let _ = tx.send(ask::event_json(n, ev));
+        };
+        match katniss_core::db::open(&d.paths.db_file()) {
+            Err(e) => send(ask::Event::Failed(e.to_string())),
+            Ok(conn) => {
+                let client = katniss_llm::Client::new(&d.llm(), &d.paths);
+                let embed = |q: &str| {
+                    katniss_index::embed::query_vector(q, std::time::Duration::from_secs(2))
+                };
+                let note_path = |i: &str| ask::note_path_in(&conn, i);
+                let env = ask::Env {
+                    conn: &conn,
+                    client: &client,
+                    clock: &d.clock,
+                    now: now(),
+                    embed: &embed,
+                    note_path: &note_path,
+                };
+                ask::run(&env, &question, &history, &stop, &mut |ev| {
+                    if let ask::Event::Done {
+                        text,
+                        citations,
+                        mode,
+                        ..
+                    } = &ev
+                    {
+                        ask::save(&conn, now(), &question_text, text, citations, mode);
+                    }
+                    send(ev)
+                });
+            }
+        }
+        ask::finish(n);
+    });
+    Value::Null
+}
+
+/// `subscribe {topics: ["meeting"]}`: replies at once, then sends `{"event":"meeting", ...}` (what `meeting_live`
+/// answers) whenever it changes, at most every 100 ms and at least every second, until the connection closes.
+fn subscribe(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &serde_json::Map<String, Value>,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
+    let topics: Vec<&str> = p
+        .get("topics")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !topics.contains(&"meeting") {
+        return proto::err(
+            Some(id),
+            Code::BadRequest,
+            "topics: [\"meeting\"] is the one topic there is",
+        );
+    }
+    let (d, tx) = (d.clone(), tx.clone());
+    tokio::spawn(async move {
+        let mut last = Value::Null;
+        let mut quiet = 0;
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+        loop {
+            tick.tick().await;
+            let mut v = crate::detect::live(&d);
+            v["event"] = json!("meeting");
+            quiet += 1;
+            if v != last || quiet >= 10 {
+                if tx.send(v.clone()).is_err() {
+                    return;
+                }
+                last = v;
+                quiet = 0;
+            } else if tx.is_closed() {
+                return;
+            }
+        }
+    });
+    proto::ok(id, json!({"subscribed": ["meeting"]}))
+}
+
+/// The capability coverage test (PLAN A17.2, `docs/VOICE.md` V2): every op this dispatcher answers, and every action
+/// of `meeting_do`, has an entry in `katniss_core::capabilities` or an `EXCLUDED` reason. The op names are read from
+/// this file's own source, so a new match arm without that decision fails here.
+#[cfg(test)]
+mod capability_coverage {
+    use katniss_core::capabilities::{self as caps, Status, Target};
+
+    /// The quoted names on the arms of `match` at `marker`'s depth: `"a" | "b" =>` and `"c" =>`.
+    fn arms(src: &str, marker: &str) -> Vec<String> {
+        let start = src
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker} not found"));
+        let body = &src[start..];
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut arm_depth = None;
+        for line in body.lines() {
+            let t = line.trim();
+            if arm_depth.is_none()
+                && (t.starts_with("match ") || t.contains(" match "))
+                && t.ends_with('{')
+            {
+                arm_depth = Some(depth + 1);
+            }
+            if Some(depth) == arm_depth && t.starts_with('"') {
+                let head = t.split("=>").next().unwrap_or("");
+                if t.contains("=>") {
+                    for part in head.split('|') {
+                        let p = part.trim();
+                        if let Some(name) = p.strip_prefix('"').and_then(|p| p.split('"').next()) {
+                            out.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            depth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+            if arm_depth.is_some() && depth < arm_depth.unwrap_or(0) {
+                break;
+            }
+        }
+        out
+    }
+
+    fn dispatcher_ops() -> Vec<String> {
+        let mut ops = arms(include_str!("server.rs"), "\nfn handle(");
+        ops.sort();
+        ops.dedup();
+        ops
+    }
+
+    #[test]
+    fn every_daemon_op_has_an_entry_or_an_exclusion() {
+        let ops = dispatcher_ops();
+        assert!(
+            ops.len() >= 77,
+            "parsed {} ops from the dispatcher: {ops:?}",
+            ops.len()
+        );
+        for known in [
+            "hello",
+            "todo_status",
+            "meeting_do",
+            "ask_cancel",
+            "jira_move",
+        ] {
+            assert!(ops.iter().any(|o| o == known), "the parser missed {known}");
+        }
+        let missing: Vec<&String> = ops
+            .iter()
+            .filter(|op| !caps::is_decided(Target::Katniss, op, None))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "katnissd ops with neither a capability entry nor an EXCLUDED reason (docs/VOICE.md V2): {missing:?}"
+        );
+        let stale: Vec<String> = caps::CAPABILITIES
+            .iter()
+            .filter(|c| c.target == Target::Katniss && !ops.contains(&c.op.to_string()))
+            .map(|c| c.label())
+            .chain(
+                caps::EXCLUDED
+                    .iter()
+                    .filter(|e| e.target == Target::Katniss && !ops.contains(&e.op.to_string()))
+                    .map(|e| e.label()),
+            )
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "entries for ops the dispatcher doesn't have: {stale:?}"
+        );
+        let (ready, only, excluded) = caps::counts(Target::Katniss);
+        println!(
+            "katnissd: {} ops; registry: {ready} voice-ready, {only} op-only, {excluded} excluded (variants counted apart)",
+            ops.len()
+        );
+    }
+
+    #[test]
+    fn every_meeting_action_has_an_entry() {
+        let actions = arms(include_str!("ops.rs"), "pub fn meeting_do(");
+        assert!(actions.len() >= 11, "{actions:?}");
+        for a in &actions {
+            assert!(
+                caps::is_decided(Target::Katniss, "meeting_do", Some(a)),
+                "meeting_do {{action: {a:?}}} has no capability entry"
+            );
+        }
+        for c in caps::CAPABILITIES.iter().filter(|c| c.op == "meeting_do") {
+            assert!(
+                actions.iter().any(|a| Some(a.as_str()) == c.variant),
+                "{} is not an action of meeting_do",
+                c.label()
+            );
+        }
+    }
+
+    /// The registry agrees with the agent gate (`agent.rs`, D25): what an MCP tool calls is open to agents, and what
+    /// is excluded as the person's is refused to them.
+    #[test]
+    fn the_registry_agrees_with_the_agent_gate() {
+        for c in caps::CAPABILITIES
+            .iter()
+            .filter(|c| c.target == Target::Katniss)
+        {
+            if c.status() == Status::VoiceReady {
+                assert!(
+                    crate::agent::class_of(c.op).is_some(),
+                    "{} has an MCP tool but agents may not call it",
+                    c.label()
+                );
+            }
+        }
+        for e in caps::EXCLUDED
+            .iter()
+            .filter(|e| e.target == Target::Katniss && e.op != "hello")
+        {
+            assert!(
+                crate::agent::class_of(e.op).is_none(),
+                "{} is excluded but agents may call it",
+                e.label()
+            );
+        }
+    }
+}

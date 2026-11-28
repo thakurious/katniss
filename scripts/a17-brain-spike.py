@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""A17 spike S2: one long-lived `claude -p` process per conversation, with Almanac's MCP, over stream-json.
+"""A17 spike S2: one long-lived `claude -p` process per conversation, with Katniss's MCP, over stream-json.
 
 Usage: scripts/a17-brain-spike.py [--model sonnet] [--effort low] "first request" "second request" ...
 
 Measures, per turn: time to the first word of the answer, each tool call (name, time from the call to its result),
-and the whole turn; plus process start-up to `init` and a clean exit after stdin closes. READ ONLY: every Almanac
+and the whole turn; plus process start-up to `init` and a clean exit after stdin closes. READ ONLY: every Katniss
 write tool is removed with --disallowedTools and only the read tools below are allowed, so nothing changes. Runs on
-the subscription account Almanac uses (CLAUDE_CONFIG_DIR, PLAN §1.7), with no session saved, no settings, no
-built-in tools, cwd ~/.local/share/almanac/llm-runs (ignored by the collector). Each turn is 1 + (tool rounds) model
+the subscription account Katniss uses (CLAUDE_CONFIG_DIR, PLAN §1.7), with no session saved, no settings, no
+built-in tools, cwd ~/.local/share/katniss/llm-runs (ignored by the collector). Each turn is 1 + (tool rounds) model
 requests: say the count before running it.
 """
 import argparse
@@ -20,16 +20,16 @@ import time
 
 HOME = os.path.expanduser("~")
 CONFIG_DIR = f"{HOME}/.local/state/omarchy/agents/accounts/claude/personal"
-RUNS = f"{HOME}/.local/share/almanac/llm-runs"
+RUNS = f"{HOME}/.local/share/katniss/llm-runs"
 READ = ["list_todos", "get_todo", "search_memory", "get_entity", "get_day", "list_days", "activity_summary",
         "slack_followed", "search_slack", "get_slack_thread", "list_people", "list_projects", "project_context",
-        "list_jira_issues", "get_jira_issue", "almanac_status", "current_timer", "get_time", "list_meetings",
+        "list_jira_issues", "get_jira_issue", "katniss_status", "current_timer", "get_time", "list_meetings",
         "get_meeting", "list_features", "list_inbox", "list_pending_actions"]
 WRITE = ["add_todo", "update_todo", "set_todo_status", "snooze_todo", "start_timer", "stop_timer", "add_time",
          "update_time_entry", "delete_time_entry", "compose_mail", "comment_on_jira", "edit_jira_issue",
          "move_jira_issue", "start_recording", "stop_recording", "mark_moment"]
-SYSTEM = """You are the person's spoken assistant on their laptop, over Almanac (their work memory: todos, Jira, Slack \
-they follow, meetings, Daybook) through the almanac tools. Today is {today}. This is a READ-ONLY test: you cannot \
+SYSTEM = """You are the person's spoken assistant on their laptop, over Katniss (their work memory: todos, Jira, Slack \
+they follow, meetings, Daybook) through the katniss tools. Today is {today}. This is a READ-ONLY test: you cannot \
 change or send anything. When a request needs a change, find exactly what it is (resolve vague names to the real \
 item first) and end with one short question proposing it, e.g. "Mark 'X' done?". When the request is ambiguous, \
 ask with at most 3 numbered choices. Keep every reply to 1-2 short sentences meant to be heard: no IDs, URLs or \
@@ -45,13 +45,13 @@ def main():
     os.makedirs(RUNS, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         cfg = os.path.join(tmp, "mcp.json")
-        json.dump({"mcpServers": {"almanac": {"command": f"{HOME}/.local/bin/almanac", "args": ["mcp"]}}},
+        json.dump({"mcpServers": {"katniss": {"command": f"{HOME}/.local/bin/katniss", "args": ["mcp"]}}},
                   open(cfg, "w"))
         cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--model", a.model, "--effort", a.effort, "--no-session-persistence",
                "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--mcp-config", cfg,
-               "--allowedTools", *[f"mcp__almanac__{t}" for t in READ],
-               "--disallowedTools", *[f"mcp__almanac__{t}" for t in WRITE],
+               "--allowedTools", *[f"mcp__katniss__{t}" for t in READ],
+               "--disallowedTools", *[f"mcp__katniss__{t}" for t in WRITE],
                "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"))]
         env = dict(os.environ, CLAUDE_CONFIG_DIR=CONFIG_DIR)
         t0 = time.monotonic()
@@ -107,7 +107,7 @@ def main():
                 msg = e.get("message") or {}
                 for block in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
                     if block.get("type") == "tool_use" and e.get("type") == "assistant":
-                        calls[block["id"]] = (t, block["name"].removeprefix("mcp__almanac__"), block.get("input"))
+                        calls[block["id"]] = (t, block["name"].removeprefix("mcp__katniss__"), block.get("input"))
                     if block.get("type") == "tool_result":
                         results[block.get("tool_use_id")] = (t, bool(block.get("is_error")))
             result = events[end][1]

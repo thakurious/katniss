@@ -6,9 +6,9 @@
     scripts/a17-voice-requests.py analyze              # run the engines, score them, write results.md
     scripts/a17-voice-requests.py rescore --tag X      # re-apply the cleanup and scoring to saved transcripts
 
-The requests come from templates filled at run time from almanacd (followed Slack people, projects, the sprint's Jira
+The requests come from templates filled at run time from katnissd (followed Slack people, projects, the sprint's Jira
 keys, recent PRs) over a read-only agent connection, so no names live in this repo. Clips and results go to
-~/.local/share/almanac/voice-bench/<session>/ (0700, files 0600): they are your voice, keep them out of the repo.
+~/.local/share/katniss/voice-bench/<session>/ (0700, files 0600): they are your voice, keep them out of the repo.
 Scoring per engine: key terms heard (alternatives with "|", e.g. "25|twenty five"), names heard (fuzzy, as speech
 mangles them), time from the end of speech to text with the model already loaded (warm) and from a cold start.
 Meaning is judged by reading results.md. Stdlib only.
@@ -27,11 +27,11 @@ import time
 import wave
 
 HOME = os.path.expanduser("~")
-ROOT = os.path.join(HOME, ".local/share/almanac/voice-bench")
-SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "almanac/almanacd.sock")
+ROOT = os.path.join(HOME, ".local/share/katniss/voice-bench")
+SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "katniss/katnissd.sock")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# (id, language, what to say, reference in Latin script, key terms, name slots). {P1}… are filled from almanacd.
+# (id, language, what to say, reference in Latin script, key terms, name slots). {P1}… are filled from katnissd.
 TEMPLATES = [
     ("en01", "English", "Start a 25 minute timer for code review.", None, ["25|twenty five", "timer", "code review"], []),
     ("en02", "English", "Mark the task for the authentication feature done.", None, ["authentication", "done"], []),
@@ -80,7 +80,7 @@ NAME_TEMPLATES = [
      ["{PR2J_KEYS}", "sprint"], []),
     ("n12", "English", "Show me what I did in {PR3J_SAY} this week.", "Show me what I did in {PR3J} this week.",
      ["{PR3J_KEYS}", "this week"], []),
-    ("n13", "English", "Open the Inbox in Trowel.", None, ["inbox", "trowel"], []),
+    ("n13", "English", "Open the Inbox in Katniss.", None, ["inbox", "katniss-panel"], []),
     ("n14", "English", "Turn on keep awake for an hour.", None, ["keep awake", "hour"], []),
     ("n15", "English", "Paste the link I copied from GitHub this morning.", None, ["link", "github", "morning"], []),
 ]
@@ -97,12 +97,12 @@ ENGINES = {
     "turbo-en-full+names": ("turbo-en-full-p", True),  # English, the whole 30 s window (slower, no truncation)
 }
 # Words a request is likely to contain besides names: the cleanup snaps near-misses ("Zira", "light light") to them.
-COMMAND_WORDS = ["Jira", "Slack", "Daybook", "Trowel", "Almanac", "Island", "Inbox", "todo", "sprint", "standup",
+COMMAND_WORDS = ["Jira", "Slack", "Daybook", "Katniss", "Katniss", "Island", "Inbox", "todo", "sprint", "standup",
                  "night light", "do not disturb", "keep awake", "timer", "recording", "meeting", "worklog", "Obsidian"]
 DEFAULT_ENGINES = "turbo-en-short,turbo-en-short+names,turbo-en-full+names"
 
 
-# ---------- almanacd, read-only ----------
+# ---------- katnissd, read-only ----------
 
 def daemon_data():
     import socket
@@ -126,7 +126,7 @@ def daemon_data():
     keys = [i["key"] for i in issues if i.get("status") not in ("Done", "Done/Prod")] or ["AD-2320"]
     prs = [p["number"] for p in call("prs_list", limit=10).get("prs", []) if p.get("number")] or [1510]
     projects = [p["name"] for p in call("projects_list").get("projects", [])]
-    project = next((p for p in projects if p == "acme-platform"), projects[0] if projects else "almanac")
+    project = next((p for p in projects if p == "acme-platform"), projects[0] if projects else "katniss")
     return {"people": people, "jira": keys, "prs": prs, "projects": projects, "project": project}
 
 
@@ -178,7 +178,7 @@ def fill(data, which="main"):
         out.append({"id": rid, "lang": lang, "say": say.format(**v), "ref": (ref or say).format(**v),
                     "keys": [k.format(**v) for k in keys], "names": [v[n] for n in names]})
     vocab = data["people"][:16] + [proj] + data["projects"][:10] + data["jira"][:10] + \
-        ["Almanac", "Trowel", "Daybook", "Slack", "Jira"]
+        ["Katniss", "Katniss", "Daybook", "Slack", "Jira"]
     return out, ", ".join(dict.fromkeys(vocab))
 
 
@@ -205,7 +205,7 @@ def fill_names(data):
                     "keys": [k.format(**v) for k in keys_], "names": [v[n] for n in names]})
     used = people[:8] + projects + keys
     vocab = used + data["people"][:16] + data["projects"][:10] + data["jira"][:10] + \
-        ["Almanac", "Trowel", "Daybook", "Slack", "Jira"]
+        ["Katniss", "Katniss", "Daybook", "Slack", "Jira"]
     return out, ", ".join(dict.fromkeys(vocab))
 
 
@@ -510,7 +510,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("list", "record", "analyze", "rescore"):
         sp = sub.add_parser(name)
-        sp.add_argument("--dir", help="session folder (default: the newest under ~/.local/share/almanac/voice-bench)")
+        sp.add_argument("--dir", help="session folder (default: the newest under ~/.local/share/katniss/voice-bench)")
         if name in ("analyze", "rescore"):
             sp.add_argument("--tag", default="", help="results-<tag>.md instead of results.md")
         if name == "analyze":

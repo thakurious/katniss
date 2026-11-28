@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pin llama.cpp at b11461, apply upstream/scripts/llama.cpp-no-logits.patch, and
-# build trowel-worker for vulkan, cpu, or both. Mirrors upstream/scripts/build-llama.sh
+# build katniss-worker for vulkan, cpu, or both. Mirrors upstream/scripts/build-llama.sh
 # with Metal swapped for Vulkan (EXECUTION-PLAN Phase 0).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,9 +20,9 @@ esac
 
 if [[ "$backend" == "sizing" ]]; then
   cmake -S "$ROOT/cpp" -B "$ROOT/cpp/build-sizing" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DTROWEL_BUILD_WORKER=OFF
-  cmake --build "$ROOT/cpp/build-sizing" -j "$JOBS" --target trowel-image-sizing-test
-  echo "Built $ROOT/cpp/build-sizing/trowel-image-sizing-test"
+    -DCMAKE_BUILD_TYPE=Release -DKATNISS_PANEL_BUILD_WORKER=OFF
+  cmake --build "$ROOT/cpp/build-sizing" -j "$JOBS" --target katniss-panel-image-sizing-test
+  echo "Built $ROOT/cpp/build-sizing/katniss-panel-image-sizing-test"
   exit 0
 fi
 
@@ -43,8 +43,8 @@ build_one() {
   local build="$ROOT/cpp/build-$name"
   cmake -S "$ROOT/cpp" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
-    -DTROWEL_VULKAN="$vulkan" \
-    -DTROWEL_BUILD_WORKER=ON \
+    -DKATNISS_PANEL_VULKAN="$vulkan" \
+    -DKATNISS_PANEL_BUILD_WORKER=ON \
     -DBUILD_SHARED_LIBS=OFF \
     -DGGML_NATIVE=OFF \
     -DLLAMA_BUILD_MTMD=ON \
@@ -56,8 +56,8 @@ build_one() {
     -DLLAMA_BUILD_APP=OFF \
     -DLLAMA_BUILD_UI=OFF \
     -DLLAMA_OPENSSL=OFF
-  cmake --build "$build" -j "$JOBS" --target trowel-worker trowel-image-sizing-test
-  echo "Built $build/trowel-worker ($name)"
+  cmake --build "$build" -j "$JOBS" --target katniss-worker katniss-panel-image-sizing-test
+  echo "Built $build/katniss-worker ($name)"
 }
 
 if [[ "$backend" == "all" || "$backend" == "vulkan" ]]; then

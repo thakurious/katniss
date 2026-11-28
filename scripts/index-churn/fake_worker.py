@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for `trowel-worker` (same JSON-lines protocol, `cpp/main.cpp`) for the index churn
+"""A stand-in for `katniss-worker` (same JSON-lines protocol, `cpp/main.cpp`) for the index churn
 bench (`scripts/index-churn/bench.py`). It "loads the model" for FAKE_WORKER_LOAD seconds
 (default 4: the real Vulkan load is 3-5 s), answers `text`/`image`/`audio` with deterministic unit
 vectors after FAKE_WORKER_TEXT seconds per input, and appends one line per load, request and quit

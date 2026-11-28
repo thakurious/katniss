@@ -5,12 +5,12 @@ Usage: scripts/a17-tts-bench.py <out dir> [--threads 4]
 
 Two runtimes:
 - sherpa-onnx v2.0.3 (the TTS build, `sherpa-onnx-v2.0.3-linux-x64-shared`) with Kokoro multi-lang v1.0 int8, extracted
-  under ~/.cache/almanac-build/sherpa-tts/ (each archive into a folder of its own name, from the k2-fsa/sherpa-onnx
+  under ~/.cache/katniss-build/sherpa-tts/ (each archive into a folder of its own name, from the k2-fsa/sherpa-onnx
   releases `v2.0.3` and `tts-models`). sherpa-onnx >= 2.0 no longer has espeak-ng: Kokoro speaks only words in its
   English lexicon (Hindi comes out as noise), and Piper/Kitten voices need an external phonemizer, so they are not run.
 - Piper's standalone binary (rhasspy/piper 2023.11.14-2, `piper_linux_x86_64.tar.gz`, espeak-ng bundled) in
-  ~/.cache/almanac-build/piper/bin/piper, voices (`.onnx` + `.onnx.json` from huggingface rhasspy/piper-voices v1.0.0)
-  in ~/.cache/almanac-build/piper/voices. For each voice and sentence: cold = a new process (load + speak, ms), speak = the
+  ~/.cache/katniss-build/piper/bin/piper, voices (`.onnx` + `.onnx.json` from huggingface rhasspy/piper-voices v1.0.0)
+  in ~/.cache/katniss-build/piper/voices. For each voice and sentence: cold = a new process (load + speak, ms), speak = the
 synthesis time the tool reports for the first sentence, warm = the time one more sentence adds once the model is
 running (speak(text twice) - speak(text once)), which is what a long-lived helper pays before the first sound.
 Writes <voice>-<sentence>.wav into <out dir> for listening. Stdlib only.
@@ -24,9 +24,9 @@ import shutil
 import tempfile
 import time
 
-PIPER = os.path.expanduser("~/.cache/almanac-build/piper/bin/piper/piper")
-PIPER_VOICES = os.path.expanduser("~/.cache/almanac-build/piper/voices")
-D = os.path.expanduser("~/.cache/almanac-build/sherpa-tts")
+PIPER = os.path.expanduser("~/.cache/katniss-build/piper/bin/piper/piper")
+PIPER_VOICES = os.path.expanduser("~/.cache/katniss-build/piper/voices")
+D = os.path.expanduser("~/.cache/katniss-build/sherpa-tts")
 BIN = f"{D}/sherpa-onnx-v2.0.3-linux-x64-shared/sherpa-onnx-v2.0.3-linux-x64-shared/bin/sherpa-onnx-offline-tts"
 K = f"{D}/kokoro-int8-multi-lang-v1_0/kokoro-int8-multi-lang-v1_0"
 

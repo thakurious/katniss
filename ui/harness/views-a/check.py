@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 17.F part A checks on the offscreen harness: Trowel's own views on the design system.
+"""Phase 17.F part A checks on the offscreen harness: Katniss's own views on the design system.
     python3 -I ui/harness/views-a/check.py [out-dir]
 Runs views-a/run.sh (steps.json) and checks what the restyle must keep or newly do: search never shows a centred
 "Searching…" and says "No results for …" once the search is done; the calculator card is selected; the clipboard

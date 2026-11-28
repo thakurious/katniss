@@ -5,13 +5,13 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
-import "Trowel"
-import "Trowel/ListMerge.js" as ListMerge
-import "Trowel/ExtModel.js" as ExtModel
+import "Katniss"
+import "Katniss/ListMerge.js" as ListMerge
+import "Katniss/ExtModel.js" as ExtModel
 
 // UI-DESIGN §3 quick panel. Production plugin id (DECISIONS D12/D17). The panel is a shell: the
 // layer surface, the field, the footer, the selection and the way back. Each screen is a view
-// (Trowel/*View.qml, PHASE11-PLAN 11.1) that owns its list, its pane and the rules for its rows.
+// (Katniss/*View.qml, PHASE11-PLAN 11.1) that owns its list, its pane and the rules for its rows.
 Item {
   id: root
 
@@ -56,7 +56,7 @@ Item {
   readonly property alias accessoryHost: query.accessoryHost
   // Popovers that hang over the body from the query band (the search accessory's menu and calendar).
   readonly property alias popoverHost: popoverHost
-  // Phase 17.Q round 2: the focus model and the global key map in one place (Trowel/KeyRouter.qml).
+  // Phase 17.Q round 2: the focus model and the global key map in one place (Katniss/KeyRouter.qml).
   readonly property alias router: keys
   // ext-ui-4: the search hit a pushed view came from, selected again once the search's rows are back.
   property string keepSelection: ""
@@ -95,7 +95,7 @@ Item {
   }
 
   readonly property bool needsOnboarding: root.wizardOpen || (root.configKnown && client.config && client.config.onboarded === false)
-  readonly property string pluginId: (manifest && manifest.id) ? String(manifest.id) : "io.github.thakurious.trowel"
+  readonly property string pluginId: (manifest && manifest.id) ? String(manifest.id) : "io.github.thakurious.katniss"
   // Phase 17.B (D4): one fixed size for every view, 820 × 520 at font base 12 (design system → Anatomy).
   readonly property int panelWidth: Tokens.windowWidth
   readonly property int listWidth: Tokens.listWidth
@@ -438,7 +438,7 @@ Item {
 
   // Esc, one step at a time (design system → Keyboard): close a sheet, the action panel or a popover (a form or the
   // reading zone leave on their own Esc), clear the query, leave the scope filter for the view's default scope, pop
-  // the view, close Trowel.
+  // the view, close Katniss.
   function escapeStep() {
     if (confirmSheet.open)
       confirmSheet.cancel()
@@ -548,7 +548,7 @@ Item {
 
   IpcHandler {
     id: ipc
-    target: "trowel"
+    target: "katniss-panel"
     function open(): void {
       root.open("{}")
     }
@@ -573,7 +573,7 @@ Item {
       else
         root.open('{"view": "settings"}')
     }
-    // `omarchy-shell trowel ext <extension> <view>`: opens an extension's view (the bar widget of an extension).
+    // `omarchy-shell panel ext <extension> <view>`: opens an extension's view (the bar widget of an extension).
     function ext(extension: string, view: string): void {
       root.navigate("ext", {
         "ext": extension,
@@ -588,7 +588,7 @@ Item {
           "view": view
         }))
     }
-    // Debugging without keystrokes: `omarchy-shell trowel debugState` etc.
+    // Debugging without keystrokes: `omarchy-shell panel debugState` etc.
     function debugState(): string {
       var seen = root.current.debugRows()
       return JSON.stringify({
@@ -613,7 +613,7 @@ Item {
     }
   }
 
-  // P-D29: the Dynamic Island under the bar (the keyboard lock, timers, any `trowel island post`).
+  // P-D29: the Dynamic Island under the bar (the keyboard lock, timers, any `panel island post`).
   Island {
     client: daemon
     barHeight: Style.bar.sizeHorizontal || 26
@@ -661,7 +661,7 @@ Item {
           root.queryEdited()
         })
     }
-    // `panel_show` (any client, Scriptable by design): the panel opens on that view, as `omarchy-shell trowel desk
+    // `panel_show` (any client, Scriptable by design): the panel opens on that view, as `omarchy-shell panel desk
     // <view>` or `… ext <ext> <view>` would, with the query typed in. An unknown built-in view opens the search.
     onPanelShow: function (msg) {
       if (msg.ext)
@@ -730,7 +730,7 @@ Item {
     visible: root.mapped
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.namespace: "trowel-panel"
+    WlrLayershell.namespace: "katniss-panel-panel"
     WlrLayershell.layer: WlrLayer.Overlay
     // Keyboard goes back to the app at the *start* of the close (UI-DESIGN §4).
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None

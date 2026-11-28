@@ -1,7 +1,7 @@
-# `troweld` socket protocol (v4)
+# `katniss-paneld` socket protocol (v4)
 
-The contract between the daemon and every UI surface (Omarchy panel plugin, `trowel-app`, bar widget,
-`trowel` CLI, test clients). **Freeze it at the end of Phase 1** so UI work can proceed against a mock
+The contract between the daemon and every UI surface (Omarchy panel plugin, `katniss-panel-app`, bar widget,
+`katniss-panel` CLI, test clients). **Freeze it at the end of Phase 1** so UI work can proceed against a mock
 daemon while the engine is built (see `EXECUTION-PLAN.md`). Any later change must bump `protocol`.
 
 **v2** (D22, Phase 8 L1) adds the applications, clipboard and calculator ops in §4 "Launcher". Every
@@ -17,16 +17,16 @@ with upstream.
 
 ## 1. Transport
 
-- Unix stream socket at `$XDG_RUNTIME_DIR/trowel/troweld.sock`. The directory is created `0700` and the
+- Unix stream socket at `$XDG_RUNTIME_DIR/katniss-panel/katniss-paneld.sock`. The directory is created `0700` and the
   socket `0600`. Reject peers whose `SO_PEERCRED` uid differs from the daemon's.
 - Framing: one UTF-8 JSON object per line (`\n`). Max line **4 MiB**; a longer line closes the
   connection with `{"error":"too_large"}`.
 - Many concurrent clients. Each connection is independent; the daemon never blocks on a slow reader.
   Each connection has a bounded outbound queue (256 messages). On overflow the daemon drops queued
   `status` events (only the newest one is kept) and never drops responses.
-- Socket activation: `troweld.socket` (systemd) so the first client starts the daemon. A UI that
-  can't connect within 2 s shows the "Trowel isn't running" state with a **Start** action
-  (`systemctl --user start troweld`), never a spinner forever.
+- Socket activation: `katniss-paneld.socket` (systemd) so the first client starts the daemon. A UI that
+  can't connect within 2 s shows the "Katniss isn't running" state with a **Start** action
+  (`systemctl --user start katniss-paneld`), never a spinner forever.
 
 ## 2. Envelope
 
@@ -60,10 +60,10 @@ The first request on every connection:
 
 The daemon speaks v2 and v3 (D34: v3 only adds ops). It answers `hello` with the client's own
 version, so a v2 panel keeps working beside a v3 one. Any other version gets `ok:false,
-code:"bad_request"` and the UI shows "Trowel was updated, restart it".
+code:"bad_request"` and the UI shows "Katniss was updated, restart it".
 
 `capabilities` gains `apps`, `clipboard` and `calc` (D22) as the daemon serves them: `calc` since
-L2c, `apps` since L2, `clipboard` since L3. `troweld --mock` advertises and serves all three from
+L2c, `apps` since L2, `clipboard` since L3. `katniss-paneld --mock` advertises and serves all three from
 canned fixtures.
 
 ## 4. Operations
@@ -106,11 +106,11 @@ Groups: `{"kind":"screenshots","title":"Screenshots","rows":[...],"total":N}` in
 
 | op | params | result |
 |---|---|---|
-| `thumbnail` | `{segment_id or path, size, code?}` | `{file}` is a PNG/JPEG path in `$XDG_CACHE_HOME/trowel/thumbs/` (sizes 64/132/264/528). For whole files, check the freedesktop thumbnail cache (`~/.cache/thumbnails/{normal,large,x-large}`) first. `code:true` looks up the segment in `code.sqlite` (ids are per-store). |
+| `thumbnail` | `{segment_id or path, size, code?}` | `{file}` is a PNG/JPEG path in `$XDG_CACHE_HOME/katniss-panel/thumbs/` (sizes 64/132/264/528). For whole files, check the freedesktop thumbnail cache (`~/.cache/thumbnails/{normal,large,x-large}`) first. `code:true` looks up the segment in `code.sqlite` (ids are per-store). |
 | `preview` | `{segment_id, width, code?}` | `{type:"image"\|"pdf_page"\|"code"\|"text"\|"audio"\|"video", file?, band?:[y0,y1], lines?:[{n,text}], focus_line?, text?, peaks?:[...], frame?, start?, end?, duration?}` For a PDF page, `band` is the matched band in page coordinates 0–1. For audio, `peaks` holds about 400 normalized values for the waveform. `code:true` uses the code index; segment ids do not cross `index.sqlite` / `code.sqlite`. |
 | `text_of_segment` | `{segment_id, code?}` | `{text, original?}` |
 
-The daemon caches previews (LRU, 256 MB on disk under `$XDG_CACHE_HOME/trowel/previews`) and serves
+The daemon caches previews (LRU, 256 MB on disk under `$XDG_CACHE_HOME/katniss-panel/previews`) and serves
 repeat requests in under 5 ms.
 
 ### Actions
@@ -120,7 +120,7 @@ repeat requests in under 5 ms.
 | `open` | `{segment_id\|path, code?, loc?}` | Opens at the matched place: `evince -p` / `zathura -P` for PDF pages, `mpv --start=` for media, the editor at the line for code, otherwise `xdg-open`. Neovim (and Helix) run in `xdg-terminal-exec`. If the chosen editor is missing, the next installed one, then `xdg-open`. See `PORT-MAP.md` §D `CodeEditors`. |
 | `reveal` | `{path}` | `org.freedesktop.FileManager1.ShowItems`, falling back to opening the parent folder. |
 | `copy_path` | `{path}` | Returns `{text}`. The daemon also copies the file to the clipboard with `wl-copy` (D21): `image/*` for pictures, `text/uri-list` for everything else. |
-| `quick_look` | `{segment_id}` | Asks `trowel-app` to open the large preview at the place, starting the app if needed. |
+| `quick_look` | `{segment_id}` | Asks `katniss-panel-app` to open the large preview at the place, starting the app if needed. |
 
 ### Indexing control & settings
 
@@ -135,7 +135,7 @@ repeat requests in under 5 ms.
 | `estimate` | `{paths:[...], code?:bool}` | `{per_path:[{path, files, by_kind, est_seconds, est_bytes, skips:[...]}]}`, streamed per path as `estimate` events. |
 | `model_status` | `{}` | `{present, verified, bytes, total, downloading, error?}` |
 | `model_download` | `{action:"start"\|"cancel"}` | Sends progress as `model` events. |
-| `doctor` | `{}` | The same report as `trowel doctor --json` (see `ROBUSTNESS.md`). |
+| `doctor` | `{}` | The same report as `katniss-panel doctor --json` (see `ROBUSTNESS.md`). |
 | `set_hotkey` | `{chord}` | Writes the Hyprland bind (see `UI-DESIGN.md` §8). Returns `{conflict?: "Toggle top bar"}`. |
 
 ### Launcher (v2)
@@ -149,7 +149,7 @@ request `id` (the op's params are flattened into the envelope).
 | `apps_query` | `{text="", limit=8, gen, commands?:[id]}` | `{gen, rows:[AppRow], took_us?, commands?:[{id, frecency, term?}]}`. An empty `text` returns frecency order. Rows are ranked with what was learned (D19 as amended): an app opened before with this query (`term` `exact`/`prefix`) comes first. `commands` echoes the requested built-in command ids that have been run, with the same signal for `text`, so the UI can rank its command section. Supersedes the connection's older `apps_query`. |
 | `app_launch` | `{app_id, action?, query?}` | `{}`. Runs `uwsm-app -- gtk-launch <id>.desktop` (actions: their `Exec`, split like Quickshell), records a launch, and learns `query` (what was typed when the app was picked) as a search term. `not_found` for an unknown app or action, `io` when the launcher can't start. |
 | `command_run` | `{command_id, query?}` | `{}`. A built-in command ran from the search: learned like an app launch (`cmd:<id>`). Any id is accepted. |
-| `app_hide` | `{app_id, hidden}` | `{}`. Writes `~/.config/trowel/launcher.hides`. |
+| `app_hide` | `{app_id, hidden}` | `{}`. Writes `~/.config/katniss-panel/launcher.hides`. |
 | `home_get` | `{}` | `{pins:[{item_id, app?:AppRow}]}`: Home's pinned items in order (D37). `item_id` is `app:<desktop id>` or `cmd:<command id>`; an app item carries its row, and a pinned app that isn't installed (or is hidden) is left out until it's back. Added 2026-11-18 (additive, D34 rule). |
 | `home_pin` | `{item_id, pinned, position?}` | `{}`. Pins at `position` (clamped, default last) or unpins; pinning a pinned item moves it. `bad_request` for other id shapes. Stored in `state.sqlite` `home_pins` (schema v6). |
 | `clip_query` | `{text="", kinds?:[ClipKind], limit=50, offset=0, gen}` | `{gen, rows:[ClipRow], total}`, pinned first, then most recently copied or pasted. `text`: every word must match, as a case-insensitive substring of the preview or the first 2 KiB of the content (`creation` finds `AccountCreation`, `#F2A`, `://`), or as a word prefix anywhere (FTS, the index's tokenizer). An unknown kind is `bad_request`. `limit` ≤ 500. |
@@ -160,7 +160,7 @@ request `id` (the op's params are flattened into the envelope).
 | `clip_delete` | `{clip_id}` | `{}`, or `not_found`. |
 | `clip_clear` | `{keep_pinned=true}` | `{removed}` |
 | `clip_pause` | `{minutes?}` | `{paused_until}`: a Unix time, `0` = capturing, `-1` = until resumed. `minutes:0` resumes, absent pauses until resumed. |
-| `clip_ingest` | `{types:[mime], offers:[{mime, file}], source_app?}` | Internal: only `trowel clip-capture` run by the daemon's own `wl-paste --watch` (checked by peer pid ancestry) may send it, and only with files in `$XDG_RUNTIME_DIR/trowel/clip-spool/`; anything else is `bad_request`. Returns `{clip_id, new}`, or `{skipped:true}` (paused, excluded app, sensitive, empty). The daemon deletes the spool files. |
+| `clip_ingest` | `{types:[mime], offers:[{mime, file}], source_app?}` | Internal: only `katniss-panel clip-capture` run by the daemon's own `wl-paste --watch` (checked by peer pid ancestry) may send it, and only with files in `$XDG_RUNTIME_DIR/katniss-panel/clip-spool/`; anything else is `bad_request`. Returns `{clip_id, new}`, or `{skipped:true}` (paused, excluded app, sensitive, empty). The daemon deletes the spool files. |
 | `clip_import` | `{source="omarchy"}` | `{imported, skipped}`. Copies `~/.local/state/omarchy/clipboard-history.json` and its images in (newest first, 1 s apart); entries already stored are skipped, Omarchy's files are left alone. Another `source` is `bad_request`. |
 | `calc` | `{text, force=false, gen}` | `{gen, result?: CalcResult, error?, took_us?}`. No `result` means "not a calculation" (no card). `error` only with `force`. Supersedes the connection's older `calc`. |
 | `calc_history` | `{limit=20}` | `{rows:[{expr, result, at}]}`, newest first. |
@@ -183,7 +183,7 @@ Optional fields are **absent** when empty, never `null`. `ClipKind` is the close
 
 // ClipRow
 {"id":812, "kind":"text", "preview":"firewall rules for…", "mimes":["text/html","text/plain"],
- "bytes":1824, "thumb":"/home/u/.cache/trowel/clip/812@132.png", "files":2, "color":"#F2A22A",
+ "bytes":1824, "thumb":"/home/u/.cache/katniss-panel/clip/812@132.png", "files":2, "color":"#F2A22A",
  "domain":"github.com", "source_app":"firefox",
  "created":1791869354, "last_used":1791869354, "uses":3, "pinned":false}
 
@@ -194,7 +194,7 @@ Optional fields are **absent** when empty, never `null`. `ClipKind` is the close
 
 ### Desk (v3, Phase 9, `PHASE9-PLAN.md`, D29–D34)
 
-Island, process monitor, system commands, timers and snippets. Types are `trowel_proto::desk`.
+Island, process monitor, system commands, timers and snippets. Types are `katniss_panel_proto::desk`.
 Fields named after their object (`activity_id`, `timer_id`, `snippet_id`, `command_id`): a bare `id`
 would collide with the envelope, and for the same reason a reply that carries a timer or a snippet
 wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, `procs`, `system`,
@@ -231,18 +231,18 @@ Golden transcript: `tests/proto/v3-desk.jsonl`.
 
 ### Scriptable (2026-11-27, `CLAUDE.md` "Scriptable by design"; additive, no protocol bump)
 
-What the panel used to do itself (shell IPC, `Quickshell.execDetached`, the `trowel` CLI), as ops any client can send. The hello
+What the panel used to do itself (shell IPC, `Quickshell.execDetached`, the `katniss-panel` CLI), as ops any client can send. The hello
 capability `scriptable` says a daemon has them; a client checks it before sending one. Golden transcript:
 `tests/proto/v4-scriptable.jsonl`.
 
 | Op | Params | Reply / effect | Confirmation |
 |---|---|---|---|
-| `panel_show` | `{view?, ext?, view_id?, params?, query?}` | `{panels}`; event `panel_show {view? \| ext, view_id, params; query?}` to every panel (connections that sent `ext_list`). `view` is a built-in view's short name (`clipboard`, `timers`, `procs`, `snippets`, `settings`, `omarchy`, `themes`, `menu`, …; a name the panel doesn't know opens the search); `ext` + `view_id` must be a declared view of a connected extension (`not_found`); neither: the search. `query` (≤ 500 chars) is typed in. `not_ready` when no panel is connected. The same as `omarchy-shell trowel desk <view>` / `… ext <ext> <view>`. | none: it only shows |
+| `panel_show` | `{view?, ext?, view_id?, params?, query?}` | `{panels}`; event `panel_show {view? \| ext, view_id, params; query?}` to every panel (connections that sent `ext_list`). `view` is a built-in view's short name (`clipboard`, `timers`, `procs`, `snippets`, `settings`, `omarchy`, `themes`, `menu`, …; a name the panel doesn't know opens the search); `ext` + `view_id` must be a declared view of a connected extension (`not_found`); neither: the search. `query` (≤ 500 chars) is typed in. `not_ready` when no panel is connected. The same as `omarchy-shell katniss-panel desk <view>` / `… ext <ext> <view>`. | none: it only shows |
 | `open_url` | `{url}` | `{}`; `xdg-open <url>`. Only `http://`, `https://`, `mailto:` and `obsidian://` with something after the scheme, no spaces or control characters; anything else is `bad_request`. The clipboard's "Open in browser" and a link in a clip's detail use it. | none |
 | `proc_list` | `{text="", sort=cpu, group=app, limit=20 (≤ 200)}` | `{rows:[ProcRow], count, totals}`: one look, without a subscription (a second sample 0.4 s later when the sampler has no rates yet). `text` matches a row's name or app id, case-insensitive. Own processes only, as the view. For `proc_detail` / `proc_kill` by name. | — |
-| `keyboard_lock` | `{seconds}` (≥ 1; the CLI caps it at 30 min) | `{lock}`: runs `trowel keyboard lock <seconds>` (the unlock timer is scheduled first, D27), then re-posts the Island's countdown. The Lock Keyboard view sends it. `io` with the CLI's message when it can't lock. | none: the Island's Unlock and the timer undo it |
-| `keyboard_unlock` / `keyboard_status` | `{}` | `{unlocked}` / `{lock}`: `trowel keyboard unlock` / `status`. | — |
-| `autostart_get` / `autostart_set` | `{}` / `{on}` | `{on, state}` (`state`: `trowel autostart status`'s word: `enabled`, `disabled`, `unavailable`, …). `set` runs `trowel autostart on\|off` (`systemctl --user enable\|disable --now troweld.socket`). Settings → Start at login uses them. | — |
+| `keyboard_lock` | `{seconds}` (≥ 1; the CLI caps it at 30 min) | `{lock}`: runs `katniss-panel keyboard lock <seconds>` (the unlock timer is scheduled first, D27), then re-posts the Island's countdown. The Lock Keyboard view sends it. `io` with the CLI's message when it can't lock. | none: the Island's Unlock and the timer undo it |
+| `keyboard_unlock` / `keyboard_status` | `{}` | `{unlocked}` / `{lock}`: `katniss-panel keyboard unlock` / `status`. | — |
+| `autostart_get` / `autostart_set` | `{}` / `{on}` | `{on, state}` (`state`: `katniss-panel autostart status`'s word: `enabled`, `disabled`, `unavailable`, …). `set` runs `katniss-panel autostart on\|off` (`systemctl --user enable\|disable --now katniss-paneld.socket`). Settings → Start at login uses them. | — |
 
 ### Extensions (v4, Phase 12, D39; the contract for authors is `EXTENSIONS.md`)
 
@@ -297,7 +297,7 @@ Events to an extension: `ext_query`, `ext_cancel`, `ext_view_open`, `ext_view_qu
 The daemon coalesces status events to at most **4 per second**, enough for a smooth progress ring
 without flooding QML.
 
-## 5. Config (`~/.config/trowel/config.toml`)
+## 5. Config (`~/.config/katniss-panel/config.toml`)
 
 It mirrors `AppSettings.swift` field-for-field, and the daemon is the only writer:
 
@@ -305,8 +305,8 @@ It mirrors `AppSettings.swift` field-for-field, and the daemon is the only write
 roots = ["~/Desktop", "~/Documents", "~/Downloads", "~/Pictures"]
 excluded_folders = []
 excluded_types = []
-index_dir = "~/.local/share/trowel/index"
-models_dir = "~/.local/share/trowel/models"
+index_dir = "~/.local/share/katniss-panel/index"
+models_dir = "~/.local/share/katniss-panel/models"
 hotkey = "SUPER + D"
 index_on_battery = false
 encoder_idle_seconds = 600
@@ -344,13 +344,13 @@ Linux paths are bytes; JSON strings are not. Any path that isn't valid UTF-8 is 
 
 ## 7. Conformance
 
-- `crates/trowel-proto` holds the serde types, and `ui/qml/Trowel/Client.qml` is the only QML code
+- `crates/katniss-panel-proto` holds the serde types, and `ui/qml/Katniss/Client.qml` is the only QML code
   that speaks this protocol.
 - `tests/proto/*.jsonl` holds golden request/response transcripts (v1 ops and `v2-*.jsonl`),
-  replayed against `troweld --mock` (canned results and synthetic latency) in CI. The real daemon's
-  handshake and op behavior is covered by `crates/troweld/tests/daemon.rs`, because its results
+  replayed against `katniss-paneld --mock` (canned results and synthetic latency) in CI. The real daemon's
+  handshake and op behavior is covered by `crates/katniss-paneld/tests/daemon.rs`, because its results
   depend on a real index rather than fixtures.
-- `troweld --mock` is a Phase-1 deliverable. It is what lets UI work start in week 2.
+- `katniss-paneld --mock` is a Phase-1 deliverable. It is what lets UI work start in week 2.
 
 ### Extension UI additions (Phase 14, P-D42)
 
@@ -362,7 +362,7 @@ Additive fields inside protocol v4 (`hello` capabilities gains `ext-ui-2`): row 
 ### Blocks (Phase 17.D, P-D45)
 
 Additive, daemon-written fields inside protocol v4: an `ext_preview` event whose preview has `type:"markdown"` carries
-`preview.blocks` (the markdown parsed by `crates/troweld/src/blocks.rs`; `markdown` is kept), and every `ext_text` event
+`preview.blocks` (the markdown parsed by `crates/katniss-paneld/src/blocks.rs`; `markdown` is kept), and every `ext_text` event
 carries `blocks` of the stream's whole text so far (`initial`, then deltas, `replace` restarting it; ≤ 64 KiB per stream,
 per extension and `stream_id`, dropped on `done`, `error` or disconnect). Older panels ignore the field. Block shapes and
 the allowed inline HTML: `EXTENSIONS.md` §Blocks.
@@ -377,9 +377,9 @@ New extension ops `ext_push` and `ext_view_detail` (table above); `ext_text` gai
 `list-preview` is rewritten to it), `detail` or `list` (`ext-ui-4` adds `grid`), anything else is `bad_request`; `scopes` / `default_scope` are
 copied to `chips` / `default_chip` when those are absent; a non-string `icon` is dropped. A row's or a detail's action
 may carry `push: {view_id, params}` (kept only with a `view_id`; `params` default `{}`). Previews keep extension-sent
-`blocks` and a text preview's `blocks_before`, cleaned by `crates/troweld/src/ext_blocks.rs` (kinds of 17.D plus
+`blocks` and a text preview's `blocks_before`, cleaned by `crates/katniss-paneld/src/ext_blocks.rs` (kinds of 17.D plus
 callout, sources, transcript, diff, mail with `collapsed`, turn, properties; inline HTML cut to the 17.D tag set; ≤ 6
-deep; ≤ 256 KiB JSON else `bad_request`); troweld adds `blocks` from `markdown` only when there are none. `island_post`
+deep; ≤ 256 KiB JSON else `bad_request`); katniss-paneld adds `blocks` from `markdown` only when there are none. `island_post`
 `icon` is passed through untouched (a Lucide name).
 
 ### Blocks of `ext-ui-4` (Phase 17.Q)
@@ -387,7 +387,7 @@ deep; ≤ 256 KiB JSON else `bad_request`); troweld adds `blocks` from `markdown
 Extension blocks gain `timeline` (`items[{time, title (inline Markdown → H) | html (H), meta?, icon?, tone?}]`, ≤ 500,
 the rest counted in `more`), `metrics` (`items[{label, value, tone?, hint?, sparkline?: [number]}]`, ≤ 16 tiles, ≤ 120
 finite samples each) and `image` (`{path, alt, max_height?}`: kept only when `path` (or `file`, or a `file://` URL with
-no percent-escapes) is an absolute path without `..` to a png/jpg/jpeg/gif/webp/bmp that troweld can `stat` as a file,
+no percent-escapes) is an absolute path without `..` to a png/jpg/jpeg/gif/webp/bmp that katniss-paneld can `stat` as a file,
 else `path: ""` (the panel's error state); `max_height` clamped to 48–1200). Tones are `accent`, `success`, `warning`,
 `danger`, `info`, `neutral` (v4 `ok`/`warn`/`blue`/`muted` mapped; anything else dropped); an icon is kept when it looks
 like a Lucide name. Cleaning is idempotent. Shapes: `EXTENSIONS.md` §Protocol v5, "Blocks of ext-ui-4". An extension sends
@@ -398,9 +398,9 @@ Additive inside protocol v4; the author's contract is `EXTENSIONS.md` §ext-ui-4
 an extension sends these shapes only when it is listed.
 
 - New extension op `ext_view_state` (table above). Round 2 (Phase 17.Q, still `ext-ui-4`): it also carries `empty` and
-  `scope` (table above); a Trowel that predates them ignores the two fields.
+  `scope` (table above); a Katniss that predates them ignores the two fields.
 - View declarations may carry `search_accessory`, one of `{kind:"dropdown", id, label?, options:[{id,label}], value}`,
-  `{kind:"date", id, label?, value:"YYYY-MM-DD"|null, placeholder?}`, `{kind:"status", text, icon?}`. troweld cleans it
+  `{kind:"date", id, label?, value:"YYYY-MM-DD"|null, placeholder?}`, `{kind:"status", text, icon?}`. katniss-paneld cleans it
   (unknown fields dropped; a dropdown's options without both `id` and `label` dropped, at most 64, `value` outside them
   becomes the first option's id; a date `value` must be a real `YYYY-MM-DD` or null); a missing `id`/`text`/`options`,
   an unknown `kind` or a bad date is `bad_request` naming the view. The same cleaning applies to `ext_view_state`.
@@ -412,7 +412,7 @@ an extension sends these shapes only when it is listed.
   style?, confirm?, push?}]`, run by the panel with `row_id:""`); one whose `keys` is anything else (v4's `ctrl+n` and
   `space` included, or a non-string) fails `ext_register` / `ext_update` with `bad_key` and a message naming the view,
   the action and the key. A row's (or `ext_view_detail`'s, or a main-search row's) action with such a key keeps the
-  action without `keys`; troweld logs the drop to its stderr (the journal) once per (extension, view, key), the view
+  action without `keys`; katniss-paneld logs the drop to its stderr (the journal) once per (extension, view, key), the view
   being the view id, or `source:<id>` for a main-search source.
 - `layout:"grid"` is accepted. A row may carry `image`: a local absolute path (no URL, no `file://`, no `..`); anything
   else is dropped from the row.

@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace trowel {
+namespace panel {
 namespace {
 
 constexpr std::int32_t kPrecision = 22;
@@ -185,4 +185,4 @@ std::vector<std::uint8_t> resize_bicubic(const std::uint8_t *source, int width, 
     return std::vector<std::uint8_t>(source, source + static_cast<std::size_t>(width) * height * 3);
 }
 
-}  // namespace trowel
+}  // namespace panel

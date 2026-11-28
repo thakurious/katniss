@@ -12,13 +12,13 @@
 {"recv": {"id": 5, "ok": true, "panels": 1}}
 {"send": {"id": 6, "op": "panel_show", "view": "Rm -rf"}}
 {"recv": {"id": 6, "ok": false, "error": {"code": "bad_request", "message": "\"Rm -rf\" is not a view name"}}}
-{"send": {"id": 7, "op": "panel_show", "ext": "almanac"}}
+{"send": {"id": 7, "op": "panel_show", "ext": "katniss"}}
 {"recv": {"id": 7, "ok": false, "error": {"code": "bad_request", "message": "an extension's view needs view_id"}}}
-{"send": {"id": 8, "op": "panel_show", "ext": "almanac", "view_id": "todos"}}
-{"recv": {"id": 8, "ok": false, "error": {"code": "not_found", "message": "almanac has no view todos"}}}
+{"send": {"id": 8, "op": "panel_show", "ext": "katniss", "view_id": "todos"}}
+{"recv": {"id": 8, "ok": false, "error": {"code": "not_found", "message": "katniss has no view todos"}}}
 {"send": {"id": 9, "op": "open_url", "url": "https://github.com/o/r/pull/42"}}
 {"recv": {"id": 9, "ok": true}}
-{"send": {"id": 10, "op": "open_url", "url": "obsidian://open?vault=V&file=Almanac%2Fx"}}
+{"send": {"id": 10, "op": "open_url", "url": "obsidian://open?vault=V&file=Katniss%2Fx"}}
 {"recv": {"id": 10, "ok": true}}
 {"send": {"id": 11, "op": "open_url", "url": "file:///etc/passwd"}}
 {"recv": {"id": 11, "ok": false, "error": {"code": "bad_request", "message": "only http, https, mailto and obsidian links open"}}}

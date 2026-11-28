@@ -1,10 +1,10 @@
-// Unit tests for ui/qml/Trowel/DeskModel.js (Phase 9 views) under node:
+// Unit tests for ui/qml/Katniss/DeskModel.js (Phase 9 views) under node:
 //   node scripts/deskmodel-test.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/DeskModel.js", import.meta.url), "utf8")
+const src = readFileSync(new URL("../ui/qml/Katniss/DeskModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { endsAt, clock, duration, bytes, rate, pct, systemCommands, stateCommands, timerCommand, keywordHits, timerRows, metric, procRows, scriptRows, themeRows, snippetRows, parts, SORTS, menuSearch, menuRows, menuCommands, menuTitle, menuScore };", M);

@@ -6,13 +6,13 @@ Usage: scripts/katniss-demo.py [--voice stoic] [--type] [--real] [--account pers
 - Ears: Enter starts recording the default mic (pw-record, 16 kHz), Enter stops; local whisper large-v3-turbo -l en
   (D39). With --type you type the command instead.
 - Brain: one long-lived `claude -p` (stream-json, no session saved, no built-in tools, the account's CLAUDE_CONFIG_DIR,
-  cwd llm-runs; PLAN A17.3) with Almanac's MCP from this checkout: reads are live (memory, todos, meetings, Slack and
-  Jira through the human's MCPs). Writes are DRY RUNS unless --real: then Almanac's own data (todos, timers, time) can
-  change; Slack, Jira and mail stay previews that wait in Almanac's Inbox for the person's confirmation, as always.
+  cwd llm-runs; PLAN A17.3) with Katniss's MCP from this checkout: reads are live (memory, todos, meetings, Slack and
+  Jira through the human's MCPs). Writes are DRY RUNS unless --real: then Katniss's own data (todos, timers, time) can
+  change; Slack, Jira and mail stay previews that wait in Katniss's Inbox for the person's confirmation, as always.
   One model conversation per run; each command is 1-4 model requests on the subscription.
 - Voice: the warm Qwen persona (native/qwen-tts.sh, `<data>/tts/qwen`), streamed into one pw-play. She acknowledges
   at once (a line made locally from what was heard, no model), says a short line before each step, then answers.
-Ctrl+C or "quit" ends it. Nothing here is Almanac's real assistant; it is a way to feel A17.11 before building it.
+Ctrl+C or "quit" ends it. Nothing here is Katniss's real assistant; it is a way to feel A17.11 before building it.
 """
 import argparse
 import importlib.util
@@ -31,14 +31,14 @@ import time
 
 HOME = os.path.expanduser("~")
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TTS = f"{HOME}/.local/share/almanac/tts/qwen"
-WHISPER = f"{HOME}/.cache/almanac-build/whisper.cpp/build/bin/whisper-cli"
-TURBO = f"{HOME}/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin"
+TTS = f"{HOME}/.local/share/katniss/tts/qwen"
+WHISPER = f"{HOME}/.cache/katniss-build/whisper.cpp/build/bin/whisper-cli"
+TURBO = f"{HOME}/.local/share/katniss/models/ggml-large-v3-turbo-q5_0.bin"
 ACCOUNTS = f"{HOME}/.local/state/omarchy/agents/accounts/claude"
-RUNS = f"{HOME}/.local/share/almanac/llm-runs"
+RUNS = f"{HOME}/.local/share/katniss/llm-runs"
 
-SYSTEM = """You are Katniss, the person's spoken assistant on their laptop. You reach their work through the almanac \
-tools: Almanac's memory of their coding sessions, commits, PRs, meetings, todos, time and Daybooks, and their Slack and \
+SYSTEM = """You are Katniss, the person's spoken assistant on their laptop. You reach their work through the katniss \
+tools: Katniss's memory of their coding sessions, commits, PRs, meetings, todos, time and Daybooks, and their Slack and \
 Jira (slack_* and jira_* tools are live). Today is {today}. {mode}
 
 How you talk (you are heard, not read):
@@ -253,7 +253,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--voice", default="stoic", help="a persona id: stoic, serious, warm, dry, …")
     ap.add_argument("--type", action="store_true", help="type commands instead of speaking them")
-    ap.add_argument("--real", action="store_true", help="let her change Almanac's own data (todos, timers, time)")
+    ap.add_argument("--real", action="store_true", help="let her change Katniss's own data (todos, timers, time)")
     ap.add_argument("--account", default="personal-team-2")
     ap.add_argument("--model", default="sonnet")
     a = ap.parse_args()
@@ -261,7 +261,7 @@ def main():
     # PipeWire client stalls every sound on the laptop.
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
 
-    # Who and what the person talks about, from the running almanacd (read-only agent connection): the names fix
+    # Who and what the person talks about, from the running katnissd (read-only agent connection): the names fix
     # what whisper mishears before the model reads it (A17.4's cleanup), and the model gets them up front (A17.3).
     spec = importlib.util.spec_from_file_location("vr", os.path.join(REPO, "scripts/a17-voice-requests.py"))
     vr = importlib.util.module_from_spec(spec)
@@ -275,21 +275,21 @@ def main():
     vocab = firsts + people + known["projects"][:15] + known["jira"][:15] + vr.COMMAND_WORDS
     print("Loading her voice…", flush=True)
     voice = Voice(a.voice)
-    almanac = f"{REPO}/target/debug/almanac"
-    if not os.path.exists(almanac):
-        sys.exit("build first: cargo build -p almanac")
-    mode = ("Changes to Almanac's own data (todos, timers, time) really happen." if a.real else
+    katniss = f"{REPO}/target/debug/katniss"
+    if not os.path.exists(katniss):
+        sys.exit("build first: cargo build -p katniss")
+    mode = ("Changes to Katniss's own data (todos, timers, time) really happen." if a.real else
             "This is a TRY-OUT: every tool that changes something only returns what it would do; nothing is stored "
             "or sent. Say plainly that it would happen, e.g. \"I'd add that todo for you.\" A change answers with a "
             "stand-in id: use it to carry on with the next step (add a todo, then time it), so the whole request is "
             "walked through, then say in one sentence what would have happened.")
     os.makedirs(RUNS, exist_ok=True)
     cfg = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    json.dump({"mcpServers": {"almanac": {"command": almanac, "args": ["mcp"] + ([] if a.real else ["--dry-run"])}}}, cfg)
+    json.dump({"mcpServers": {"katniss": {"command": katniss, "args": ["mcp"] + ([] if a.real else ["--dry-run"])}}}, cfg)
     cfg.close()
     cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--model", a.model, "--effort", "low", "--no-session-persistence", "--setting-sources", "", "--tools", "",
-           "--strict-mcp-config", "--mcp-config", cfg.name, "--allowedTools", "mcp__almanac",
+           "--strict-mcp-config", "--mcp-config", cfg.name, "--allowedTools", "mcp__katniss",
            "--system-prompt", SYSTEM.format(today=time.strftime("%A %d %B %Y, %H:%M"), mode=mode)
            + (f"\nPeople the person talks to on Slack (speech-to-text may misspell them; map a near miss to one of "
               f"these): {', '.join(people)}. Their projects: {', '.join(known['projects'][:15])}." if people else "")]
@@ -348,7 +348,7 @@ def main():
                             voice.say(spoken, on_start=show)
                         elif part.get("type") == "tool_use":
                             args = json.dumps(part.get("input"), ensure_ascii=False)
-                            print(f"    → {part['name'].removeprefix('mcp__almanac__')} {args[:140]}")
+                            print(f"    → {part['name'].removeprefix('mcp__katniss__')} {args[:140]}")
                 elif ev.get("type") == "result":
                     if ev.get("is_error") or ev.get("subtype") != "success":
                         print(f"  (the model said: {str(ev.get('result'))[:200]})")

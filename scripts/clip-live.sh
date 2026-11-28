@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# L3 live acceptance (LAUNCHER-PLAN.md L3): a scratch troweld against the real compositor copies
-# text, a PNG, a file and HTML with wl-copy, checks each shows up in `trowel clip list` within
+# L3 live acceptance (LAUNCHER-PLAN.md L3): a scratch katniss-paneld against the real compositor copies
+# text, a PNG, a file and HTML with wl-copy, checks each shows up in `katniss-panel clip list` within
 # 300 ms, and that `clip paste --mode copy` round-trips byte-identical (`wl-paste | sha256sum`).
 #
 # Isolated from the live daemon: its own runtime dir, socket, state, cache and config, deleted at
@@ -15,7 +15,7 @@ case "$WAYLAND_DISPLAY" in
   /*) WL=$WAYLAND_DISPLAY ;;
   *) WL=$REAL_RUNTIME/$WAYLAND_DISPLAY ;;
 esac
-SCR=$(mktemp -d "$REAL_RUNTIME/trowel-clip-live.XXXXXX")
+SCR=$(mktemp -d "$REAL_RUNTIME/katniss-panel-clip-live.XXXXXX")
 DPID=
 cleanup() {
   [ -n "$DPID" ] && kill "$DPID" 2>/dev/null && wait "$DPID" 2>/dev/null
@@ -25,20 +25,20 @@ cleanup() {
 trap cleanup EXIT
 # hyprctl finds Hyprland through $XDG_RUNTIME_DIR/hypr.
 [ -d "$REAL_RUNTIME/hypr" ] && ln -s "$REAL_RUNTIME/hypr" "$SCR/hypr"
-mkdir -p "$SCR/trowel" "$SCR/files"
+mkdir -p "$SCR/katniss-panel" "$SCR/files"
 
-export XDG_RUNTIME_DIR=$SCR WAYLAND_DISPLAY=$WL XDG_CACHE_HOME=$SCR/cache TROWEL=$BIN/trowel
-"$BIN/troweld" --fake --socket "$SCR/trowel/troweld.sock" --state-dir "$SCR/state" \
-  --config "$SCR/config.toml" --index "$SCR/index" 2>"$SCR/troweld.log" &
+export XDG_RUNTIME_DIR=$SCR WAYLAND_DISPLAY=$WL XDG_CACHE_HOME=$SCR/cache KATNISS_PANEL=$BIN/katniss-panel
+"$BIN/katniss-paneld" --fake --socket "$SCR/katniss-panel/katniss-paneld.sock" --state-dir "$SCR/state" \
+  --config "$SCR/config.toml" --index "$SCR/index" 2>"$SCR/katniss-paneld.log" &
 DPID=$!
-trowel() { "$BIN/trowel" "$@"; }
+katniss-panel() { "$BIN/katniss-panel" "$@"; }
 
 ms() { date +%s%3N; }
-fail() { echo "FAIL: $*" >&2; sed 's/^/  troweld: /' "$SCR/troweld.log" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; sed 's/^/  katniss-paneld: /' "$SCR/katniss-paneld.log" >&2; exit 1; }
 
 # Wait for the watcher. Its start-up capture of whatever was on the clipboard stays private.
 for _ in $(seq 100); do
-  [ -S "$SCR/trowel/troweld.sock" ] && trowel clip list --json >/dev/null 2>&1 && break
+  [ -S "$SCR/katniss-panel/katniss-paneld.sock" ] && katniss-panel clip list --json >/dev/null 2>&1 && break
   sleep 0.05
 done
 sleep 0.5
@@ -47,7 +47,7 @@ sleep 0.5
 appears() {
   local pred=$1 start=$2 out
   for _ in $(seq 300); do
-    out=$(trowel clip list -n 50 --json 2>/dev/null | python3 -I -c '
+    out=$(katniss-panel clip list -n 50 --json 2>/dev/null | python3 -I -c '
 import json, sys
 pred = sys.argv[1]
 for r in json.load(sys.stdin)["rows"]:
@@ -62,7 +62,7 @@ for r in json.load(sys.stdin)["rows"]:
   return 1
 }
 
-TOKEN="trowel-live-$$-$RANDOM"
+TOKEN="katniss-panel-live-$$-$RANDOM"
 results=()
 ID=
 check() { # name pred start budget → sets $ID
@@ -74,7 +74,7 @@ check() { # name pred start budget → sets $ID
 }
 
 # An explicit type: bare `wl-copy` first sniffs the MIME type with xdg-mime (~150 ms here),
-# which would count against Trowel's budget.
+# which would count against Katniss's budget.
 t=$(ms); printf '%s text' "$TOKEN" | wl-copy --type text/plain
 check text "r['kind']=='text' and '$TOKEN text' in r['preview']" "$t" 300
 TEXT_ID=$ID
@@ -96,7 +96,7 @@ HTML_ID=$ID
 # The PNG's thumbnail is rendered off-thread (libvips) and shows up in its row.
 thumb=
 for _ in $(seq 100); do
-  thumb=$(trowel clip list -n 50 --json | python3 -I -c '
+  thumb=$(katniss-panel clip list -n 50 --json | python3 -I -c '
 import json, sys
 print(next((r.get("thumb", "") for r in json.load(sys.stdin)["rows"] if r["id"] == int(sys.argv[1])), ""))' "$PNG_ID")
   [ -n "$thumb" ] && break
@@ -108,7 +108,7 @@ results+=("png thumbnail $(vipsheader "$thumb" 2>/dev/null | sed 's/.*: //')")
 # Round trips through the daemon's wl-copy.
 sleep 1.1 # past the 1 s self-copy window of the previous paste
 roundtrip() { # id type expected-sha
-  trowel clip paste "$1" --mode copy || fail "paste $1"
+  katniss-panel clip paste "$1" --mode copy || fail "paste $1"
   sleep 0.2
   local got
   got=$(wl-paste --no-newline --type "$2" | sha256sum | cut -d' ' -f1)
@@ -120,7 +120,7 @@ roundtrip "$TEXT_ID" text/plain "$(printf '%s text' "$TOKEN" | sha256sum | cut -
 roundtrip "$FILE_ID" text/uri-list \
   "$(printf 'file://%s\r\n' "$SCR/files/${TOKEN}%20file.txt" | sha256sum | cut -d' ' -f1)"
 
-kind=$(trowel clip list -n 50 --json | python3 -I -c '
+kind=$(katniss-panel clip list -n 50 --json | python3 -I -c '
 import json, sys
 print([r["kind"] for r in json.load(sys.stdin)["rows"] if r["id"] == int(sys.argv[1])][0])' "$HTML_ID")
 results+=("html entry kind=$kind")

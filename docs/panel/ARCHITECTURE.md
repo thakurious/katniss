@@ -241,31 +241,31 @@ indexer on a laptop.
 
 ```
 ┌──────────────────────────── UI (Wayland, all QML) ───────────────────┐
-│  omarchy-shell plugin `trowel`: quick panel (SUPER+D) + bar widget     ┼──┐
-│  trowel-app (own Quickshell): main window, Quick Look, Settings, Onb.  ┼──┤
-│  trowel CLI / test clients                                             ┼──┤
+│  omarchy-shell plugin `katniss-panel`: quick panel (SUPER+D) + bar widget     ┼──┐
+│  katniss-panel-app (own Quickshell): main window, Quick Look, Settings, Onb.  ┼──┤
+│  katniss-panel CLI / test clients                                             ┼──┤
 └──────────────────────────────────────────────────────────────────────┘  │
-                          $XDG_RUNTIME_DIR/trowel/troweld.sock (PROTOCOL.md)│
-┌──────────────────────────── troweld (Rust daemon) ────────────────────┐  │
+                          $XDG_RUNTIME_DIR/katniss-panel/katniss-paneld.sock (PROTOCOL.md)│
+┌──────────────────────────── katniss-paneld (Rust daemon) ────────────────────┐  │
 │  watcher · Searcher (brute-force fp16) · SQLite (read) · previews     │◄─┘
 │  supervisor (backoff, poison files, parity self-test) · config owner  │
 │  spawns/owns:                                                         │
-│    • trowel index-service   (Rust): crawl+extract+embed, per-task      │
-│    • trowel worker [--text-only] (C++): llama.cpp VULKAN + mtmd        │
+│    • katniss-panel index-service   (Rust): crawl+extract+embed, per-task      │
+│    • katniss-panel worker [--text-only] (C++): llama.cpp VULKAN + mtmd        │
 │  model memory lives ONLY in the worker; freed on idle                 │
 └───────────────────────────────────────────────────────────────────────┘
         │ inotify                    │ Vulkan/Mesa ANV (Arc 140V)
    ~/Desktop ~/Documents ...      EmbeddingGemma 2 Q8_0 GGUF (text + mmproj)
 ```
 
-- **`troweld`**: the resident Rust daemon. It runs the watcher and the read-side `Searcher`, owns
+- **`katniss-paneld`**: the resident Rust daemon. It runs the watcher and the read-side `Searcher`, owns
   `config.toml`, generates thumbnails and previews, and supervises the indexing helper and the query
   worker (ROBUSTNESS.md). It serves every UI over the socket in `PROTOCOL.md`. It holds no model and
   releases the vector matrix when idle (as the app releases it with the encoder).
-  **Single-writer rule:** only `trowel index-service` writes the index DBs. The daemon opens them
+  **Single-writer rule:** only `katniss-panel index-service` writes the index DBs. The daemon opens them
   read-only (WAL), except for config-driven deletes (code search off → delete `code.sqlite`), which
   happen only while the helper is stopped.
-- **`trowel index-service`** — Rust. Port of `IndexService.swift` + `Indexer` + extractors. Runs as a
+- **`katniss-panel index-service`** — Rust. Port of `IndexService.swift` + `Indexer` + extractors. Runs as a
   short-lived process (spawned on change), exits after `linger`. Talks the **same stdin/stdout JSON
   event protocol** so it can also run headless/testing. Linux additions to that protocol: a
   `code_pass` event and `pass_done`/`pass_total` on code `file` events (the code pass's cumulative
@@ -274,17 +274,17 @@ indexer on a laptop.
 - **Code changes → helper** (2026-11-26): the code watcher waits for `code_quiet_seconds` of quiet
   while a helper runs (its worker likely warm); when none does, for the code to settle 60 s
   (upstream's `codeQuietSeconds`) and 5 min after the last helper ended, at most 10 min from the
-  first change; troweld tracks its helper by a spawn
+  first change; katniss-paneld tracks its helper by a spawn
   id and restarts it only on `exited`, so one helper runs at a time. `status.code` shows a code pass
   only once it has had files to embed for 2 s, with the pass's cumulative numbers.
-- **`trowel worker`** — C++ (~500 LOC). Port of `LlamaEmbedder.swift` + `ImageSizing.swift` +
+- **`katniss-panel worker`** — C++ (~500 LOC). Port of `LlamaEmbedder.swift` + `ImageSizing.swift` +
   `WorkerService.swift` against llama.cpp (Vulkan) + `mtmd`. **Exactly the upstream JSON-lines
   protocol**, so the Rust engine treats it as one `Embedder` backend and can be swapped.
-- **`trowel`** — Rust CLI: `estimate | index | search | status | eval` (+ `worker`, `index-service`).
+- **`katniss-panel`** — Rust CLI: `estimate | index | search | status | eval` (+ `worker`, `index-service`).
 - **UI**: all QML (`DECISIONS.md` D4, `UI-DESIGN.md`). An omarchy-shell plugin hosts the quick
-  panel and bar widget; `trowel-app` (a separate Quickshell instance) hosts the main window, Quick
-  Look, Settings and Onboarding. Both import the shared `Trowel` QML module and are thin clients of
-  `troweld`.
+  panel and bar widget; `katniss-panel-app` (a separate Quickshell instance) hosts the main window, Quick
+  Look, Settings and Onboarding. Both import the shared `Katniss` QML module and are thin clients of
+  `katniss-paneld`.
 
 ### B.1 Why Rust for the engine
 
@@ -312,17 +312,17 @@ SYCL stall bug on the 258V) makes **Vulkan** the correct default here; this mach
 
 | macOS | Linux |
 |---|---|
-| `NSVisualEffectView`/`NSGlassEffectView` behind-window blur, radius 18 | `PanelWindow` on the **Overlay** layer (namespace `trowel-panel`) plus a Hyprland Lua `layer_rule` with `blur` + `ignore_alpha` + `no_anim`; the radius comes from the Omarchy theme |
+| `NSVisualEffectView`/`NSGlassEffectView` behind-window blur, radius 18 | `PanelWindow` on the **Overlay** layer (namespace `katniss-panel-panel`) plus a Hyprland Lua `layer_rule` with `blur` + `ignore_alpha` + `no_anim`; the radius comes from the Omarchy theme |
 | Floating key panel, Spotlight placement | omarchy-shell `panel` plugin (`keepLoaded`), exclusive keyboard focus, same placement math (top at 16 % of the focused monitor) |
 | `NSMenu` status item | none: dropped by D25 (no bar widget) |
-| `QLPreviewPanel` Quick Look | `trowel-app` Quick Look window at the matched place; Sushi as a fallback |
-| SwiftUI windows (main, Settings, Onboarding) | `trowel-app` Quickshell `FloatingWindow`s, same QML components |
-| `UserDefaults` (`AppSettings`) | `~/.config/trowel/config.toml`, owned by `troweld` |
+| `QLPreviewPanel` Quick Look | `katniss-panel-app` Quick Look window at the matched place; Sushi as a fallback |
+| SwiftUI windows (main, Settings, Onboarding) | `katniss-panel-app` Quickshell `FloatingWindow`s, same QML components |
+| `UserDefaults` (`AppSettings`) | `~/.config/katniss-panel/config.toml`, owned by `katniss-paneld` |
 | FSEvents | inotify via `notify` |
-| Carbon global hotkey | Hyprland Lua bind (default `SUPER + D`; `SUPER+SHIFT+SPACE` is taken on Omarchy) → `omarchy-shell trowel toggle` |
+| Carbon global hotkey | Hyprland Lua bind (default `SUPER + D`; `SUPER+SHIFT+SPACE` is taken on Omarchy) → `omarchy-shell katniss-panel toggle` |
 | `open`/Apple Events | `xdg-open`/`gio open`; `org.freedesktop.FileManager1.ShowItems` for reveal |
 | IOKit power/thermal | `/sys/class/power_supply`, UPower DBus, `power-profiles-daemon` |
-| `SMAppService` login item | systemd `--user` socket + service (`troweld.socket`/`.service`) |
+| `SMAppService` login item | systemd `--user` socket + service (`katniss-paneld.socket`/`.service`) |
 | FSEvents persistent history | **none**: full reconcile on start and resume (ROBUSTNESS F1) |
 | Sparkle | pacman/AUR |
 

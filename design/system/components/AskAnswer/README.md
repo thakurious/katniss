@@ -1,6 +1,6 @@
 # AskAnswer
 
-An answer from Almanac, drawn from typed parts the way Vercel's AI SDK UI and AI Elements model them: status (reasoning / loader), text (response), sources, suggestions, finish, error.
+An answer from Katniss, drawn from typed parts the way Vercel's AI SDK UI and AI Elements model them: status (reasoning / loader), text (response), sources, suggestions, finish, error.
 
 **Provide:** the question, then stream events: `status`, `text_delta`, `source`, `suggestions`, `finish`, `error`.
 

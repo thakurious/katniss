@@ -7,7 +7,7 @@ Cold = a new process per clip (the model loads, then transcribes: what push-to-t
 Warm = (time for 4 copies of the clip in one process - time for 1) / 3, i.e. transcription with the model loaded
 (whisper only; voxtype takes one file, so Parakeet's warm time is cold minus the load time its -v log prints).
 Prints one JSON line per clip and engine. Clips are the person's voice: keep them out of the repo.
-Stdlib only. Needs Almanac's whisper.cpp build, the turbo model, and for Parakeet voxtype's ONNX build with
+Stdlib only. Needs Katniss's whisper.cpp build, the turbo model, and for Parakeet voxtype's ONNX build with
 `voxtype-onnx-avx2 setup --download --model parakeet-tdt-0.6b-v3-int8` (that does not change voxtype's config).
 """
 import argparse
@@ -20,8 +20,8 @@ import time
 import wave
 
 HOME = os.path.expanduser("~")
-WHISPER = f"{HOME}/.cache/almanac-build/whisper.cpp/build/bin/whisper-cli"
-TURBO = f"{HOME}/.local/share/almanac/models/ggml-large-v3-turbo-q5_0.bin"
+WHISPER = f"{HOME}/.cache/katniss-build/whisper.cpp/build/bin/whisper-cli"
+TURBO = f"{HOME}/.local/share/katniss/models/ggml-large-v3-turbo-q5_0.bin"
 BASE_EN = f"{HOME}/.local/share/voxtype/models/ggml-base.en.bin"
 VOXTYPE_ONNX = "/usr/lib/voxtype/voxtype-onnx-avx2"
 HEADER = ("Loading audio file", "Audio format", "Processing ")

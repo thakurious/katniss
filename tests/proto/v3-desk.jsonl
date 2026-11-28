@@ -23,4 +23,4 @@
 {"send": {"id": 12, "op": "system_run", "command_id": "rm -rf ~"}}
 {"recv": {"id": 12, "ok": false, "error": {"code": "not_found", "message": "no system command rm -rf ~"}}}
 {"send": {"id": 13, "op": "proc_kill", "pids": [1300], "signal": "term"}}
-{"recv": {"id": 13, "ok": false, "error": {"code": "not_allowed", "message": "Ending Hyprland would end your session, so Trowel won't"}}}
+{"recv": {"id": 13, "ok": false, "error": {"code": "not_allowed", "message": "Ending Hyprland would end your session, so Katniss won't"}}}

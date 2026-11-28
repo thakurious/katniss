@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtTest
 import Quickshell
-import "Trowel"
-import "Trowel/ProseModel.js" as PM
+import "Katniss"
+import "Katniss/ProseModel.js" as PM
 import "fixtures.js" as F
 
 // Prose specimen (Phase 17.D): realistic notes, answers and code drawn by Prose in detail-pane-sized cards,
@@ -22,7 +22,7 @@ ShellRoot {
     { "name": "meeting", "blocks": PM.parse(F.meeting) },
     { "name": "answer", "blocks": PM.parse(F.answer) },
     { "name": "code", "blocks": PM.parse(F.code) },
-    { "name": "troweld", "blocks": F.blocks },
+    { "name": "katniss-paneld", "blocks": F.blocks },
     { "name": "stream", "blocks": PM.parse(F.stream), "caret": true },
     { "name": "q", "blocks": F.q(shell.repo) }
   ]

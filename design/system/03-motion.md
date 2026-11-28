@@ -1,6 +1,6 @@
 # Motion
 
-Motion in Trowel is short, physical and always explains a change of place. Nothing loops except progress (loading bar, spinner, skeleton shimmer, the recording dot, the stream caret). Tokens: `duration-instant` 60, `duration-fast` 120, `duration-base` 160, `duration-slow` 240 ms; `ease-out` cubic-bezier(0.16, 1, 0.3, 1) for arriving, `ease-in` cubic-bezier(0.4, 0, 1, 1) for leaving, `ease-standard` cubic-bezier(0.2, 0, 0, 1) for in-place changes. In QML use `Easing.Bezier` with `bezierCurve: [x1, y1, x2, y2, 1, 1]`.
+Motion in Katniss is short, physical and always explains a change of place. Nothing loops except progress (loading bar, spinner, skeleton shimmer, the recording dot, the stream caret). Tokens: `duration-instant` 60, `duration-fast` 120, `duration-base` 160, `duration-slow` 240 ms; `ease-out` cubic-bezier(0.16, 1, 0.3, 1) for arriving, `ease-in` cubic-bezier(0.4, 0, 1, 1) for leaving, `ease-standard` cubic-bezier(0.2, 0, 0, 1) for in-place changes. In QML use `Easing.Bezier` with `bezierCurve: [x1, y1, x2, y2, 1, 1]`.
 
 ## Every animated moment
 

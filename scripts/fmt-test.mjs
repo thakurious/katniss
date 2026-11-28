@@ -1,11 +1,11 @@
-// Unit tests for ui/qml/Trowel/Fmt.js (a QML `.pragma library` file) under node: the design system's dates and
+// Unit tests for ui/qml/Katniss/Fmt.js (a QML `.pragma library` file) under node: the design system's dates and
 // durations (README → Content and voice).
 //   node scripts/fmt-test.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/Fmt.js", import.meta.url), "utf8").replace(/^\.pragma library\s*$/m, "");
+const src = readFileSync(new URL("../ui/qml/Katniss/Fmt.js", import.meta.url), "utf8").replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { day, dayTime, time, duration, times, count, escapeHtml };", M);
 const F = M.M;

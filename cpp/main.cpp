@@ -50,7 +50,7 @@ std::string b64_encode(const std::vector<float> &floats) {
     return out;
 }
 
-json info_fields(const trowel::WorkerInfo &info) {
+json info_fields(const panel::WorkerInfo &info) {
     return json{{"model", info.model},
                 {"revision", info.revision},
                 {"runtime", info.runtime},
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
             backend = argv[i] + 10;
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             std::fprintf(stderr,
-                         "trowel-worker [--backend vulkan|cpu] [--text-only]\n"
+                         "katniss-worker [--backend vulkan|cpu] [--text-only]\n"
                          "JSON-lines on stdin: info | text | image | audio | quit\n");
             return 0;
         }
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
         emit({{"ready", false}, {"error", "backend must be vulkan or cpu"}});
         return 1;
     }
-#ifdef TROWEL_VULKAN
+#ifdef KATNISS_PANEL_VULKAN
     const bool built_vulkan = true;
 #else
     const bool built_vulkan = false;
@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
     const bool use_gpu = backend == "vulkan";
     if (use_gpu && !built_vulkan) {
         emit({{"ready", false},
-              {"error", "this trowel-worker was built CPU-only; rebuild with TROWEL_VULKAN=ON"}});
+              {"error", "this katniss-worker was built CPU-only; rebuild with KATNISS_PANEL_VULKAN=ON"}});
         return 1;
     }
     if (!use_gpu && built_vulkan) {
@@ -117,13 +117,13 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "[llama.cpp worker] --backend cpu on a Vulkan build: n_gpu_layers=0\n");
     }
 
-    std::unique_ptr<trowel::Embedder> embedder;
+    std::unique_ptr<panel::Embedder> embedder;
     try {
-        auto models = trowel::locate_models();
+        auto models = panel::locate_models();
         if (!text_only && !models.media) {
             throw std::runtime_error("mmproj-embeddinggemma-2-Q8_0.gguf isn't downloaded yet");
         }
-        embedder = std::make_unique<trowel::Embedder>(models.text, models.media, text_only, use_gpu);
+        embedder = std::make_unique<panel::Embedder>(models.text, models.media, text_only, use_gpu);
     } catch (const std::exception &e) {
         emit({{"ready", false}, {"error", e.what()}});
         return 1;
@@ -159,12 +159,12 @@ int main(int argc, char **argv) {
                 emit({{"id", id}, {"ok", true}, {"info", fields}});
                 continue;
             }
-            std::vector<trowel::Embedding> embeddings;
+            std::vector<panel::Embedding> embeddings;
             if (op == "text") {
                 auto vecs = embedder->embed_texts(inputs);
                 embeddings.reserve(vecs.size());
                 for (auto &v : vecs) {
-                    embeddings.push_back(trowel::Embedding{std::move(v), std::nullopt});
+                    embeddings.push_back(panel::Embedding{std::move(v), std::nullopt});
                 }
             } else if (op == "image") {
                 const int budget = req.value("budget", 280);

@@ -43,7 +43,7 @@ Text tabs (26 high, 12 px medium, `radius-sm`); the selected tab has a `selected
 | `form` | One full-width form, field column ≤ 520 wide, labels above fields | Creating or editing something with more than three fields: New snippet, Edit Jira issue, Compose mail |
 | `grid` | Square cells, 4 columns (list-detail: 3), gap 8 | Images: clipboard images, screenshots |
 
-A view declares its layout; Trowel never switches layout on its own. A list-detail view may push a `detail` or `form` view for one item (↵ "Open", Ctrl E "Edit…"); Esc pops back to the exact row.
+A view declares its layout; Katniss never switches layout on its own. A list-detail view may push a `detail` or `form` view for one item (↵ "Open", Ctrl E "Edit…"); Esc pops back to the exact row.
 
 Short forms (three fields or fewer: Log time, Comment, Move) stay in the detail card of `list-detail` with the list visible; long forms push the `form` layout.
 

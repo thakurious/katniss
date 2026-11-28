@@ -7,7 +7,7 @@
 
 // Port of upstream/Sources/LlamaRuntime/ImageSizing.swift.
 // transformers' Gemma 4 image processor + Pillow-exact bicubic (a = −0.5).
-namespace trowel {
+namespace panel {
 
 struct Size {
     int height = 0;
@@ -23,4 +23,4 @@ std::optional<Size> target_size(int height, int width, int budget);
 std::vector<std::uint8_t> resize_bicubic(const std::uint8_t *source, int width, int height,
                                          int to_width, int to_height);
 
-}  // namespace trowel
+}  // namespace panel

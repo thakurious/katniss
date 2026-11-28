@@ -1,10 +1,10 @@
 import QtQuick
 import Quickshell
-import "Trowel"
+import "Katniss"
 
 ShellRoot {
   FloatingWindow {
-    title: "Trowel gallery"
+    title: "Katniss gallery"
     implicitWidth: 1040
     implicitHeight: 700
     color: Theme.background
@@ -22,7 +22,7 @@ ShellRoot {
         spacing: 18
 
         Text {
-          text: "Trowel components"
+          text: "Katniss components"
           color: Theme.foreground
           font.pixelSize: Theme.querySize
           font.weight: Font.DemiBold
@@ -41,7 +41,7 @@ ShellRoot {
 
         Banner {
           width: parent.width
-          text: "Trowel isn't running"
+          text: "Katniss isn't running"
           action: "Start"
         }
 
@@ -253,7 +253,7 @@ ShellRoot {
               "pinned": true
             }, {
               "kind": "link",
-              "title": "https://github.com/thakurious/trowel/pull/7",
+              "title": "https://github.com/thakurious/katniss-panel/pull/7",
               "domain": "github.com",
               "sourceApp": "google-chrome",
               "lastUsed": Date.now() / 1000 - 4000

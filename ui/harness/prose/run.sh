@@ -1,6 +1,6 @@
 #!/bin/sh
 # Offscreen Prose specimen (Phase 17.D): ui/harness/prose/run.sh [out.png]
-# Draws realistic meeting notes, an Ask answer, code and tables with Prose in the theme TROWEL_THEME_DIR points
+# Draws realistic meeting notes, an Ask answer, code and tables with Prose in the theme KATNISS_PANEL_THEME_DIR points
 # at (default: the live Omarchy theme), saves one picture and prints one HARNESS line per card.
 set -e
 H=$(dirname "$(readlink -f "$0")")

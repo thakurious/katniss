@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generates ui/qml/Trowel/LucidePaths.js from the vendored Lucide SVGs (Phase 17, decision D7).
+"""Generates ui/qml/Katniss/LucidePaths.js from the vendored Lucide SVGs (Phase 17, decision D7).
 
     python3 -I scripts/lucide-paths.py [--check]
 
-Each icon in ui/qml/Trowel/icons/lucide/*.svg (lucide-static, ISC, see LICENSE there) becomes one SVG
+Each icon in ui/qml/Katniss/icons/lucide/*.svg (lucide-static, ISC, see LICENSE there) becomes one SVG
 path string in a 24×24 box, so Icon.qml draws it as a stroked Shape in any colour (tinting an SVG
 image does not work: see KindIcon.qml). circle, rect (with rx), line, polyline and polygon are turned
 into path commands. `--check` exits 1 when the generated file is out of date.
@@ -12,8 +12,8 @@ import pathlib, re, sys
 import xml.etree.ElementTree as ET
 
 root = pathlib.Path(__file__).resolve().parent.parent
-icons = root / "ui" / "qml" / "Trowel" / "icons" / "lucide"
-out = root / "ui" / "qml" / "Trowel" / "LucidePaths.js"
+icons = root / "ui" / "qml" / "Katniss" / "icons" / "lucide"
+out = root / "ui" / "qml" / "Katniss" / "LucidePaths.js"
 
 
 def num(v):

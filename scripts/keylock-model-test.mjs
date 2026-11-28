@@ -1,10 +1,10 @@
-// Unit tests for ui/qml/Trowel/KeyLockModel.js (a QML `.pragma library` file) under node:
+// Unit tests for ui/qml/Katniss/KeyLockModel.js (a QML `.pragma library` file) under node:
 //   node scripts/keylock-model-test.mjs
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/KeyLockModel.js", import.meta.url), "utf8")
+const src = readFileSync(new URL("../ui/qml/Katniss/KeyLockModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { label, clock, parse, rows, MAX_SECONDS };", M);

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Katniss
+Comment=On-device multimodal file search
+Exec=quickshell -p /usr/share/katniss-panel/app
+Icon=katniss-panel
+Terminal=false
+Categories=Utility;FileTools;
+StartupWMClass=katniss-panel-app
+X-Katniss-Surface=search

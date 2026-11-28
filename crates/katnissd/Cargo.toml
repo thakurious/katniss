@@ -1,0 +1,35 @@
+[package]
+name = "katnissd"
+description = "The Katniss daemon (collectors, jobs, LLM calls, vault writer, socket API)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+katniss-core = { workspace = true }
+katniss-collect = { workspace = true }
+katniss-audio = { workspace = true }
+katniss-vault = { workspace = true }
+katniss-panel-link = { workspace = true }
+chrono = { workspace = true }
+katniss-llm = { workspace = true }
+katniss-connect = { workspace = true }
+katniss-index = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+tokio = { workspace = true }
+zbus = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
+
+[dev-dependencies]
+hound = { workspace = true }
+chrono-tz = { workspace = true }
+rusqlite = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+zbus = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "katniss"
+description = "The Katniss CLI (also hosts the mcp and transcribe subcommands)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+katniss-core = { workspace = true }
+katniss-collect = { workspace = true }
+katniss-llm = { workspace = true }
+katniss-connect = { workspace = true }
+katniss-index = { workspace = true }
+katniss-panel-link = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

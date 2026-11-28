@@ -3,7 +3,7 @@
 set -euo pipefail
 REV=bfcd298762cc34d0357ece5ebdd31791a3a374d8
 REPO=ggml-org/embeddinggemma-2-GGUF
-DEST="${TROWEL_MODELS:-${XDG_DATA_HOME:-$HOME/.local/share}/trowel/models}"
+DEST="${KATNISS_PANEL_MODELS:-${XDG_DATA_HOME:-$HOME/.local/share}/katniss-panel/models}"
 mkdir -p "$DEST"
 
 download() {

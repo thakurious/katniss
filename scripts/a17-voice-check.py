@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Spike S3 (PLAN A17.11, D44): can a voiceprint tell the person's voice from everyone else's?
 
-Usage: scripts/a17-voice-check.py [--voiceprint PATH_TO_almanac-voiceprint] [--per-track 80] [--out DIR]
+Usage: scripts/a17-voice-check.py [--voiceprint PATH_TO_katniss-voiceprint] [--per-track 80] [--out DIR]
 
-Uses only what is on disk: the recorded calls in ~/.local/share/almanac/meetings/<id>/{me,them}/*.wav (16 kHz mono,
+Uses only what is on disk: the recorded calls in ~/.local/share/katniss/meetings/<id>/{me,them}/*.wav (16 kHz mono,
 30 s chunks with the same names on both tracks). No model call, no recording, nothing written outside --out.
 1. Speech stretches (Silero VAD through sherpa-onnx, as A17.4 will run it) cut to 1-6 s pieces, the length of a request. A `me` stretch is kept
    only while the `them` track is quiet at the same time, so the far side leaking into the mic doesn't count as the
    person. `them` is everyone else on the calls.
-2. Embeddings with D21's CAM++ model (native/almanac-voiceprint). The calls are split by order: odd ones enrol (the
+2. Embeddings with D21's CAM++ model (native/katniss-voiceprint). The calls are split by order: odd ones enrol (the
    voiceprint is the mean of their `me` embeddings), even ones test.
 3. Scores (cosine to the voiceprint) for test `me` (must pass) and every `them` (must fail): pass rates by threshold, by
    stretch length, and with another voice mixed over the person's at -6 dB and 0 dB.
@@ -27,9 +27,9 @@ import tempfile
 import wave
 
 HOME = os.path.expanduser("~")
-MEET = os.path.join(HOME, ".local/share/almanac/meetings")
-SHERPA = os.path.join(HOME, ".local/share/almanac/sherpa")
-VAD = os.path.join(HOME, ".cache/almanac-build/sherpa/silero_vad.onnx")
+MEET = os.path.join(HOME, ".local/share/katniss/meetings")
+SHERPA = os.path.join(HOME, ".local/share/katniss/sherpa")
+VAD = os.path.join(HOME, ".cache/katniss-build/sherpa/silero_vad.onnx")
 RATE = 16000
 
 
@@ -41,7 +41,7 @@ def read(path):
 
 
 def vad(exe, wavs):
-    """Silero's speech stretches per WAV (native/almanac-voiceprint --vad)."""
+    """Silero's speech stretches per WAV (native/katniss-voiceprint --vad)."""
     p = subprocess.run([exe, "--vad", VAD], capture_output=True, text=True, input="".join(w + "\n" for w in wavs))
     return {r["wav"]: r["segments"] for r in map(json.loads, p.stdout.splitlines())}
 
@@ -122,7 +122,7 @@ def mixed(items, rnd, out_dir, db_over):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--voiceprint", default=os.path.join(SHERPA, "almanac-voiceprint"))
+    ap.add_argument("--voiceprint", default=os.path.join(SHERPA, "katniss-voiceprint"))
     ap.add_argument("--per-track", type=int, default=80)
     ap.add_argument("--out", default=tempfile.mkdtemp(prefix="voice-check-"))
     a = ap.parse_args()

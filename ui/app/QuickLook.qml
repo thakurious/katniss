@@ -1,7 +1,7 @@
 import QtQuick
-import "Trowel"
+import "Katniss"
 
-// Quick Look (UI-DESIGN §7; design system: Trowel views → Quick Look): its own 1200 × 800 window with the panel's
+// Quick Look (UI-DESIGN §7; design system: Katniss views → Quick Look): its own 1200 × 800 window with the panel's
 // tokens. A 44 px title bar (the file's name, where the match is as a tag, "Esc closes"), then the preview fitted on
 // `window`. ← / → show the previous / next result (`step`), Space or Esc closes, Ctrl ↵ reveals the file in the file
 // manager, Ctrl C copies its path. Phase 17.Q round 2 (design system → Keyboard): ↵ opens the file (the result's primary)

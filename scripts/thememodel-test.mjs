@@ -1,4 +1,4 @@
-// Unit tests for ui/qml/Trowel/ThemeModel.js (Phase 17, design system tokens) under node:
+// Unit tests for ui/qml/Katniss/ThemeModel.js (Phase 17, design system tokens) under node:
 //   node scripts/thememodel-test.mjs [--print]
 // Derives every token for each Omarchy theme the way Theme.qml does and asserts the design system's
 // contrast promises on the worst ground (Frosted 0.94 over a black and a white backdrop, and Solid 0.98).
@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 
-const src = readFileSync(new URL("../ui/qml/Trowel/ThemeModel.js", import.meta.url), "utf8")
+const src = readFileSync(new URL("../ui/qml/Katniss/ThemeModel.js", import.meta.url), "utf8")
   .replace(/^\.pragma library\s*$/m, "");
 const M = {};
 vm.runInNewContext(src + "\nthis.M = { derive, pairs, floor, hex, toHex, mix, contrast, oklch, isLight };", M);

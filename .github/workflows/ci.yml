@@ -13,7 +13,7 @@ jobs:
         run: |
           rustup default stable
           rustup component add rustfmt clippy
-      # dbus-daemon backs the simulated-suspend test (crates/almanacd/tests/daemon.rs).
+      # dbus-daemon backs the simulated-suspend test (crates/katnissd/tests/daemon.rs).
       - name: test dependencies
         run: sudo apt-get install -y --no-install-recommends dbus
       - name: fmt
@@ -23,3 +23,9 @@ jobs:
       # No network in tests: the LLM client is tested against a local fake server (A3.1).
       - name: test
         run: cargo test --workspace
+      - name: image sizing (the panel's C++ helper)
+        run: |
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          cmake -S cpp -B cpp/build-sizing -G Ninja -DKATNISS_PANEL_BUILD_WORKER=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build cpp/build-sizing --target katniss-panel-image-sizing-test
+          cpp/build-sizing/katniss-panel-image-sizing-test

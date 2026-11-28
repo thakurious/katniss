@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 17.D gate for Prose (build troweld first):
+"""Phase 17.D gate for Prose (build katniss-paneld first):
     python3 -I ui/harness/prose/check.py [out-dir]
 1. The Prose specimen (ui/harness/prose/run.sh) in a dark and a light theme: each card draws every block it was
    given, with no QML warnings.
@@ -36,11 +36,11 @@ def noise(text):
 want = {"meeting": ["heading", "list", "heading", "paragraph", "quote", "heading", "list", "heading", "paragraph", "paragraph", "paragraph"],
         "answer": ["paragraph", "paragraph", "list", "code", "table"],
         "code": ["heading", "paragraph", "list", "code", "table", "divider", "paragraph"],
-        "troweld": ["heading", "paragraph", "quote", "heading", "list", "divider"],
+        "katniss-paneld": ["heading", "paragraph", "quote", "heading", "list", "divider"],
         "stream": ["heading", "paragraph", "list"],
         "q": ["metrics", "heading", "timeline", "transcript", "image", "image", "image"]}
 for theme in ["tokyo-night", "catppuccin-latte"]:
-    env = dict(os.environ, TROWEL_THEME_DIR=f"/usr/share/omarchy/themes/{theme}")
+    env = dict(os.environ, KATNISS_PANEL_THEME_DIR=f"/usr/share/omarchy/themes/{theme}")
     r = subprocess.run([str(here / "run.sh"), str(out / f"specimen-{theme}.png")], env=env, capture_output=True, text=True)
     s = states(r.stdout)
     for name, types in want.items():
@@ -98,7 +98,7 @@ checks += [
      s.get("day-drag", {}).get("copied", "").startswith("10:00  Standup with Jazer and Ronan\n14:05  PR #1479 merged\n16:30  Orbit royalty ingestion scope\n\nOrbit call\n\n00:04 Jazer: Okay, so two things today")
      and s.get("day-drag", {}).get("allSelected") is False and s.get("day-drag", {}).get("reading") is True),
     ("pane: no QML warnings", not noise(r.stdout)),
-    ("pane: nothing is handed to Qt's MarkdownText", "TextEdit.MarkdownText" not in (repo / "ui" / "qml" / "Trowel" / "ExtPane.qml").read_text()),
+    ("pane: nothing is handed to Qt's MarkdownText", "TextEdit.MarkdownText" not in (repo / "ui" / "qml" / "Katniss" / "ExtPane.qml").read_text()),
 ]
 failed = 0
 for name, ok in checks:

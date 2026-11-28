@@ -1,10 +1,10 @@
 # Social setup: LinkedIn and X (A15)
 
-What you do once, by hand, before Almanac can post for you. About 30 minutes, plus a few dollars of X credits.
+What you do once, by hand, before Katniss can post for you. About 30 minutes, plus a few dollars of X credits.
 Platform screens change; if a label here doesn't match, look for the closest one and tell the agent what you saw.
 
 **Never paste a secret into a chat.** Client ids and secrets go straight into the keyring with the `secret-tool` commands below
-(each one asks for the value; paste it and press Enter). Almanac reads them at call time and never prints them.
+(each one asks for the value; paste it and press Enter). Katniss reads them at call time and never prints them.
 
 ## 1. A LinkedIn Page (you have none yet)
 
@@ -13,8 +13,8 @@ A LinkedIn developer app must belong to a Page, and **it stays tied to that Page
 work, with organization type *Self-employed*. The app form's "LinkedIn Page" box only searches Pages that already exist, so make the
 Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), then come back and pick it. The form's note about a
 "default Company page for individual developers" is for LinkedIn's data-portability products (EEA and Switzerland), not for posting.
-**The Page only owns the app; posts go to your personal profile.** Almanac signs in as you and posts with you as the author
-(`urn:li:person:…`); the Page stays empty. Posting as the Page would need a different, restricted permission that Almanac doesn't ask for.
+**The Page only owns the app; posts go to your personal profile.** Katniss signs in as you and posts with you as the author
+(`urn:li:person:…`); the Page stays empty. Posting as the Page would need a different, restricted permission that Katniss doesn't ask for.
 
 1. On linkedin.com, signed in as yourself: **For Business** (top right; "Work" on some layouts) → **Create a Company Page** → **Company**.
 2. Fill in: name, public URL, industry (*Software Development*), size (*0–1 employees*), type (*Self-employed*), a square logo
@@ -24,7 +24,7 @@ Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), the
 ## 2. The LinkedIn developer app
 
 1. Open <https://www.linkedin.com/developers/apps/new>.
-2. **App name:** e.g. `Almanac (personal)`. **LinkedIn Page:** the Page from step 1. **Privacy policy URL:** leave empty if it's
+2. **App name:** e.g. `Katniss (personal)`. **LinkedIn Page:** the Page from step 1. **Privacy policy URL:** leave empty if it's
    optional (if it is required, your Page URL will do). **App logo:** a square image from disk. Agree to the terms → **Create app**.
 3. **Settings** tab → the Page association → **Verify** → open the link it gives you (you are the Page's admin) → **Approve**.
 4. **Products** tab → **Request access** for **Share on LinkedIn** and for **Sign In with LinkedIn using OpenID Connect**. Both are
@@ -35,15 +35,15 @@ Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), the
 6. Still on **Auth**: store the **Client ID** and the **Primary Client Secret**:
 
    ```sh
-   secret-tool store --label='Almanac LinkedIn client id' service almanac key social-linkedin-client-id
-   secret-tool store --label='Almanac LinkedIn client secret' service almanac key social-linkedin-client-secret
+   secret-tool store --label='Katniss LinkedIn client id' service katniss key social-linkedin-client-id
+   secret-tool store --label='Katniss LinkedIn client secret' service katniss key social-linkedin-client-secret
    ```
 
 ## 3. The new X account
 
 1. Create it on x.com (X asks for an email and, usually, a phone number). Pick the handle with care; the display name and bio can
    wait, the persona step suggests them.
-2. No Premium needed (Almanac assumes none: posts of up to 280 characters).
+2. No Premium needed (Katniss assumes none: posts of up to 280 characters).
 
 ## 4. The X developer app (signed in as the **new** account)
 
@@ -52,7 +52,7 @@ Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), the
    > A personal tool on my own laptop that posts to my own account. I write or approve every post and press send myself; drafts may
    > be written with AI help. No replies to others, likes, follows or DMs. It reads only my own recent posts, to confirm a post went
    > through.
-3. **New App**: a name (e.g. `almanac-<handle>`) and a short description.
+3. **New App**: a name (e.g. `katniss-<handle>`) and a short description.
 4. In the app's **User authentication settings** (OAuth 2.0):
    - App permissions: **Read and write**
    - Type of app: **Native App** (a public client: no client secret, the sign-in uses PKCE)
@@ -61,12 +61,12 @@ Page first (its "+ Create a new LinkedIn Page" link does that in a new tab), the
 5. Store the OAuth 2.0 **Client ID** (other keys the console shows, such as API key, bearer token or access token, are not used):
 
    ```sh
-   secret-tool store --label='Almanac X client id' service almanac key social-x-client-id
+   secret-tool store --label='Katniss X client id' service katniss key social-x-client-id
    ```
 
 6. **Billing:** verify the phone number, add a card, buy credits. **$5 is plenty to start** (a text post costs $0.015). X's docs say
    the first purchase earns a one-time $20 credit that expires after 3 months. Auto-recharge is optional (its minimum is $5). Set a
-   **spending limit** (e.g. $5 a month) as a backstop; Almanac also stops itself at $5 a month (D28).
+   **spending limit** (e.g. $5 a month) as a backstop; Katniss also stops itself at $5 a month (D28).
 
 ## 5. Tell the agent "setup done"
 
@@ -85,5 +85,5 @@ The agent then runs the test run (A15.0 spike) with `scripts/a15-spike.py`. What
 - LinkedIn: delete the app in the developer portal; the Page can stay or be deactivated from its admin view; revoke the app under
   *Settings → Data privacy → Permitted services*.
 - X: revoke the app under *Settings → Security and account access → Apps and sessions → Connected apps*; delete the app in the console.
-- Keyring: `secret-tool clear service almanac key <key>` for each key above, plus `social-linkedin-token` and `social-x-token` once
+- Keyring: `secret-tool clear service katniss key <key>` for each key above, plus `social-linkedin-token` and `social-x-token` once
   they exist.

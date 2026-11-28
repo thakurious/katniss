@@ -1,6 +1,6 @@
-# Trowel features
+# Katniss features
 
-Everything Trowel does, where to find it, and its keys. Press **Super+D** to open the panel; every
+Everything Katniss does, where to find it, and its keys. Press **Super+D** to open the panel; every
 command below is found by typing its name (or a keyword) there. `Ctrl+K` shows the actions for the
 selected item anywhere, and `Esc` steps back one level at a time. The full key map is
 [UI-DESIGN.md §3.4](UI-DESIGN.md); design decisions are numbered in [DECISIONS.md](DECISIONS.md).
@@ -24,7 +24,7 @@ the first one. Short texts that name an app (`fire`, `sl`) keep files below it, 
 "Show all N files".
 
 The panel reopens where you left it within 90 s (Raycast's pop to root; set in Settings), but only
-for the way it was opened: Super+D after `omarchy-shell trowel clipboard` is a fresh search (D36).
+for the way it was opened: Super+D after `omarchy-shell katniss-panel clipboard` is a fresh search (D36).
 
 ## Commands (views inside the panel)
 
@@ -33,30 +33,30 @@ Text, links, colors, code, formatted text, images and files you copied, searchab
 ↵ pastes into the app you were in, `Ctrl+Enter` copies, `Shift+Enter` pastes as plain text,
 `Ctrl+Delete` removes, `Ctrl+Shift+P` pins, `Tab` cycles All · Text · Images · Files · Links ·
 Colors. `Ctrl+K` → Save as snippet, Clear, Pause capturing. Password managers' copies, excluded
-apps, card numbers and keys or tokens are never recorded; one-time codes leave after two minutes (D38). Direct: `omarchy-shell trowel clipboard`.
+apps, card numbers and keys or tokens are never recorded; one-time codes leave after two minutes (D38). Direct: `omarchy-shell katniss-panel clipboard`.
 
-### Trowel Settings (D26) — `Ctrl+,`
+### Katniss Settings (D26) — `Ctrl+,`
 Folders, code folders, the shortcut, clipboard limits and excluded apps, hidden apps, index speed
 (gentle / balanced / full, D28), timer sound, pop to root, reduce motion, model and health checks.
 ↵ flips a switch or opens the editing pane; ←/→ change a choice.
 
 ### Lock Keyboard (D27)
 Pick 15 s … 30 min (or type `45`, `3m`). Every physical keyboard is ignored; the mouse works, the
-power button and virtual keyboards stay on, and a systemd timer unlocks it even if Trowel stops.
-The countdown and an **Unlock** button are on the Island. CLI: `trowel keyboard lock 30`.
+power button and virtual keyboards stay on, and a systemd timer unlocks it even if Katniss stops.
+The countdown and an **Unlock** button are on the Island. CLI: `katniss-panel keyboard lock 30`.
 
 ### Timer (D32)
 Presets, or type `25m`, `1h 30m`, `90s`, `at 15:30`, `10 tea` (a bare number is minutes here).
 ↵ starts it and closes the panel; on a running timer ↵ pauses / resumes, `Ctrl+Delete` cancels,
 `Ctrl+K` adds 1 or 5 minutes. Timers keep wall-clock end times in the daemon, so they survive the
 panel closing, a restart and sleep. When one ends: the Island expands with **+5 min / Dismiss**, a
-notification, and a chime (Settings → Timer Sound). CLI: `trowel timer start 25m tea | list | cancel`.
+notification, and a chime (Settings → Timer Sound). CLI: `katniss-panel timer start 25m tea | list | cancel`.
 
 ### Process Monitor (D30)
 Each app (or, with `Ctrl+G`, each process) with CPU, GPU (from the `xe` driver's per-client
 counters), memory and disk; `Tab` sorts by CPU · GPU · Memory · Disk. The pane shows the command
 line and 60-second graphs. ↵ arms **End**, ↵ again sends SIGTERM; `Ctrl+K` → Force quit, Copy PID,
-Open btop. Only your own processes; Hyprland, the shell, systemd and Trowel are refused, and
+Open btop. Only your own processes; Hyprland, the shell, systemd and Katniss are refused, and
 PipeWire, D-Bus, fcitx5 and the portals need their name typed. It samples once a second only while
 the view is open.
 
@@ -64,7 +64,7 @@ the view is open.
 Saved text with a name and an optional keyword. Placeholders filled when it pastes: `{clipboard}`,
 `{date}`, `{time}`, `{datetime}`, `{date:%d %b}`, `{uuid}`, `{argument:name}` (the pane asks).
 ↵ pastes, `Ctrl+Enter` copies, `Ctrl+N` new, `Ctrl+E` edit, `Ctrl+Delete` delete; `Ctrl+K` also
-Duplicate, Export to `~/trowel-snippets.json`, Import `~/raycast-snippets.json` (Raycast's format).
+Duplicate, Export to `~/katniss-panel-snippets.json`, Import `~/raycast-snippets.json` (Raycast's format).
 Snippets don't expand while typing in other apps (that would need an fcitx5 addon).
 
 ### System commands (D31)
@@ -81,7 +81,7 @@ Snippets don't expand while typing in other apps (that would need an fcitx5 addo
   pickers and scripts in its terminal.
 - **Omarchy Commands:** every `omarchy-*` script with a summary, searchable; ones that ask
   questions open in Omarchy's terminal.
-- **Trowel:** Pause / Resume Indexing, Pause / Resume Clipboard History.
+- **Katniss:** Pause / Resume Indexing, Pause / Resume Clipboard History.
 
 Only a fixed allow-list runs; the panel sends ids, never command lines.
 
@@ -105,21 +105,21 @@ bubble beside it; hover (or a click) expands it with a progress bar and up to th
 alert expands and bounces once. It never takes the keyboard and only its shape takes clicks.
 
 ```bash
-trowel island post backup "Backing up" --progress 0.4 --value 40% --button stop:Stop --ttl 600
-trowel island watch backup --once      # prints {"activity_id":"backup","action":"stop"} on a click
-trowel island dismiss backup
+katniss-panel island post backup "Backing up" --progress 0.4 --value 40% --button stop:Stop --ttl 600
+katniss-panel island watch backup --once      # prints {"activity_id":"backup","action":"stop"} on a click
+katniss-panel island dismiss backup
 ```
 
 ## Direct entry points
 
 | Command | Opens |
 |---|---|
-| `omarchy-shell trowel toggle` | the panel (Super+D) |
-| `omarchy-shell trowel clipboard` | Clipboard History |
-| `omarchy-shell trowel settings` | Settings |
-| `omarchy-shell trowel desk timers\|procs\|snippets\|omarchy\|themes` | that view |
+| `omarchy-shell katniss-panel toggle` | the panel (Super+D) |
+| `omarchy-shell katniss-panel clipboard` | Clipboard History |
+| `omarchy-shell katniss-panel settings` | Settings |
+| `omarchy-shell katniss-panel desk timers\|procs\|snippets\|omarchy\|themes` | that view |
 
 ## Privacy
 
-Everything runs on this computer; Trowel goes online only to download its model once. The index,
-clipboard history, timers and snippets live under `~/.local/share/trowel` (owner only).
+Everything runs on this computer; Katniss goes online only to download its model once. The index,
+clipboard history, timers and snippets live under `~/.local/share/katniss-panel` (owner only).

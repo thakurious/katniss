@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # L2c false-positive gate on this machine's own text (LAUNCHER-PLAN.md L2c). Local only: nothing
 # here is committed, and the clipboard corpus is checked with --quiet so its text is never printed.
-#   scripts/calc-corpus.sh [trowel-binary]
+#   scripts/calc-corpus.sh [katniss-panel-binary]
 set -euo pipefail
-TROWEL=${1:-target/release/trowel}
-TB=${TROWEL_EVAL:-/tmp/trowel-eval}
+KATNISS_PANEL=${1:-target/release/katniss-panel}
+TB=${KATNISS_PANEL_EVAL:-/tmp/katniss-panel-eval}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
@@ -40,6 +40,6 @@ fi
 
 echo "apps $(wc -l <"$out/apps.txt")  files $(wc -l <"$out/files.txt")  clipboard $(wc -l <"$out/clip.txt") (single-line text)"
 status=0
-"$TROWEL" calc --corpus "$out/apps.txt" --corpus "$out/files.txt" || status=1
-"$TROWEL" calc --corpus "$out/clip.txt" --quiet || status=1
+"$KATNISS_PANEL" calc --corpus "$out/apps.txt" --corpus "$out/files.txt" || status=1
+"$KATNISS_PANEL" calc --corpus "$out/clip.txt" --quiet || status=1
 exit $status

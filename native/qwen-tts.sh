@@ -2,12 +2,12 @@
 # Katniss's Qwen voices (PLAN A17.11, D45, approved by the human 2026-11-28 once real time was shown at ~2.5 GB while
 # loaded): builds predict-woo/qwen3-tts.cpp (MIT; C++17 + GGML, Vulkan for the Arc GPU) at a pinned commit with
 # native/qwen3-tts.patch and native/katniss-tts.cpp, fetches Qwen3-TTS 0.6B Base Q8_0 + its tokenizer (Apache-2.0,
-# TeALO/qwen3-tts-gguf, 1.6 GB), and installs into ~/.local/share/almanac/tts/qwen/{bin,lib,models}. The persona voices
+# TeALO/qwen3-tts-gguf, 1.6 GB), and installs into ~/.local/share/katniss/tts/qwen/{bin,lib,models}. The persona voices
 # (their reference clips) go into .../qwen/voices, made by scripts/a17-katniss-personas.py. Idempotent.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-WORK=${1:-$HOME/.cache/almanac-build}
-DEST=$HOME/.local/share/almanac/tts/qwen
+WORK=${1:-$HOME/.cache/katniss-build}
+DEST=$HOME/.local/share/katniss/tts/qwen
 COMMIT=134251fbf573036f4aebb0a2283a4fbfe7c31633
 HF=https://huggingface.co/TeALO/qwen3-tts-gguf/resolve/main
 mkdir -p "$WORK" "$DEST/bin" "$DEST/lib" "$DEST/models" "$DEST/voices"

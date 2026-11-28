@@ -5,7 +5,7 @@ Usage: scripts/a17-voice-resolve.py [--dir SESSION] [--engines a,b] [--meaning] 
 
 1. Names: for every engine's cleaned transcript in results*.json, each name, Jira key and project the request holds is
    looked up the way the assistant will (A17.2's `resolve`, sound matching included) through
-   `cargo run -p almanac-core --example resolve`, on the live database opened read-only. The model picks the span that is
+   `cargo run -p katniss-core --example resolve`, on the live database opened read-only. The model picks the span that is
    a name; here every 1-3 word span is tried, and the entity counts as found when one span's best candidate is the right
    one (the truth is the best candidate for the correct spelling). "ask" = found, but resolve would ask which one.
 2. --meaning: ONE `claude -p` call (no tools, no session, the account's own CLAUDE_CONFIG_DIR) reads every transcript of
@@ -22,10 +22,10 @@ import subprocess
 import time
 
 HOME = os.path.expanduser("~")
-ROOT = os.path.join(HOME, ".local/share/almanac/voice-bench")
-DB = os.path.join(HOME, ".local/share/almanac/almanac.sqlite")
+ROOT = os.path.join(HOME, ".local/share/katniss/voice-bench")
+DB = os.path.join(HOME, ".local/share/katniss/katniss.sqlite")
 ACCOUNTS = f"{HOME}/.local/state/omarchy/agents/accounts/claude"
-RUNS = f"{HOME}/.local/share/almanac/llm-runs"
+RUNS = f"{HOME}/.local/share/katniss/llm-runs"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Words that are never the name: the request's own verbs and fillers (the model would not pick them).
 STOP = set("""a an the to on in at of for from with my me i you it is are was be do did does have has had what what's when
@@ -41,14 +41,14 @@ def targets(req):
         first = k.split("|")[0]
         if re.fullmatch(r"[A-Z]+-\d+", first):
             out.append((first, ("jira",)))
-        elif first in ("almanac", "analytics-platform"):
+        elif first in ("katniss", "analytics-platform"):
             out.append((first, ("project",)))
     return out
 
 
 class Resolver:
     def __init__(self):
-        subprocess.run(["cargo", "build", "-q", "-p", "almanac-core", "--example", "resolve"], cwd=REPO, check=True)
+        subprocess.run(["cargo", "build", "-q", "-p", "katniss-core", "--example", "resolve"], cwd=REPO, check=True)
         exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(REPO, "target")), "debug/examples/resolve")
         self.p = subprocess.Popen([exe, DB], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.cache = {}
@@ -141,9 +141,9 @@ def main():
         meaning(a, sdir, reqs, rows, resolve)
 
 
-SYSTEM = """You are the person's spoken assistant on their laptop (Almanac: their work memory, todos, time, meetings, \
-Slack, Jira, PRs, projects; Trowel: their launcher, with an Inbox, keep-awake, clipboard history). Each line below is \
-what speech-to-text heard for one spoken request, with the names Almanac's lookup found in it by sound. For each, \
+SYSTEM = """You are the person's spoken assistant on their laptop (Katniss: their work memory, todos, time, meetings, \
+Slack, Jira, PRs, projects; Katniss: their launcher, with an Inbox, keep-awake, clipboard history). Each line below is \
+what speech-to-text heard for one spoken request, with the names Katniss's lookup found in it by sound. For each, \
 say what you would do: the action in a few words, its arguments (people, keys, projects, times, the message text), \
 or, if you can't tell what was meant, the one question you would ask instead. Don't guess wildly: a wrong action is \
 worse than a question. Answer ONLY a JSON array of {"line": n, "action": "...", "args": {...}, "ask": null or "..."}."""

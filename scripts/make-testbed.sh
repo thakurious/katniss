@@ -1,6 +1,6 @@
 #!/bin/bash
 # Linux port of upstream/scripts/make-testbed.sh.
-# Never samples the live home directory (CLAUDE.md). Default is /tmp/trowel-eval so
+# Never samples the live home directory (CLAUDE.md). Default is /tmp/katniss-panel-eval so
 # GitRepos.enter_root does not walk into this repo's .git (code eval 41/41).
 #
 # Needs: ffmpeg, vips, pango-view, chromium, python3 + Pillow, network
@@ -8,7 +8,7 @@
 #   scripts/make-testbed.sh [dir]
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-TB="${1:-/tmp/trowel-eval}"
+TB="${1:-/tmp/katniss-panel-eval}"
 command -v ffmpeg >/dev/null || { echo "needs ffmpeg"; exit 1; }
 command -v vips >/dev/null || { echo "needs vips"; exit 1; }
 command -v pango-view >/dev/null || { echo "needs pango-view (pango)"; exit 1; }
@@ -91,9 +91,9 @@ echo "== code/ =="
 python3 -I "$REPO/upstream/scripts/testbed/make_code.py" "$TB/code"
 
 cat > "$TB/README.md" <<'EOF'
-# Trowel eval testbed (Linux)
+# Katniss eval testbed (Linux)
 
-Built by `scripts/make-testbed.sh`. Delete any time. Default path is `/tmp/trowel-eval`
+Built by `scripts/make-testbed.sh`. Delete any time. Default path is `/tmp/katniss-panel-eval`
 so a code crawl does not inherit this git repo.
 
 - `synthetic/`: Wikimedia photos, rendered UI screenshots, TTS, penguin/zebra/parrot video,
@@ -107,6 +107,6 @@ EOF
 echo "== done: $TB =="
 du -sh "$TB" 2>/dev/null
 echo "index with:"
-echo "  trowel index $TB/synthetic $TB/traps --index $TB/index --exclude $TB/traps/linux"
-echo "  trowel index $TB/code --code --index $TB/index"
-echo "  trowel eval evals/synthetic.json --index $TB/index --base $TB"
+echo "  katniss-panel index $TB/synthetic $TB/traps --index $TB/index --exclude $TB/traps/linux"
+echo "  katniss-panel index $TB/code --code --index $TB/index"
+echo "  katniss-panel eval evals/synthetic.json --index $TB/index --base $TB"
