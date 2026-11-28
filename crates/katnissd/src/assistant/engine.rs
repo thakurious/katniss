@@ -470,6 +470,10 @@ fn reaper(d: &Arc<Daemon>) {
 /// "listening"; the words follow with `assistant_turn` on the same conversation.
 pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
     reaper(d);
+    // Holding the key while she speaks stops her at once (barge-in, A17.5).
+    if let Some(m) = MOUTH.get() {
+        m.stop();
+    }
     let source = p.get("source").and_then(Value::as_str).unwrap_or("voice");
     let conv = match conversation(d, p, source) {
         Ok(c) => c,
