@@ -229,6 +229,7 @@ pub struct Dispatch {
     pub vault: crate::vault::VaultHandler,
     pub dayclose: crate::dayclose::DayCloseHandler,
     pub meetings: crate::meetings::MeetingHandler,
+    pub social: crate::social::SocialHandler,
 }
 
 impl Handler for Dispatch {
@@ -240,6 +241,7 @@ impl Handler for Dispatch {
             || self.vault.handles(kind)
             || self.dayclose.handles(kind)
             || self.meetings.handles(kind)
+            || self.social.handles(kind)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
@@ -255,6 +257,8 @@ impl Handler for Dispatch {
             self.dayclose.run(job, ctx)
         } else if self.meetings.handles(&job.kind) {
             self.meetings.run(job, ctx)
+        } else if self.social.handles(&job.kind) {
+            self.social.run(job, ctx)
         } else {
             self.collect.run(job, ctx)
         }
@@ -396,6 +400,10 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
         vault: crate::vault::VaultHandler { d: d.clone() },
         dayclose: crate::dayclose::DayCloseHandler::new(d.clone()),
         meetings: crate::meetings::MeetingHandler::new(d.clone()),
+        social: crate::social::SocialHandler {
+            d: d.clone(),
+            notify: true,
+        },
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

@@ -2942,3 +2942,444 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
     assert!(on.values().all(|n| *n == 0), "{on:?}");
     rows_follow_the_design_system(&trowel);
 }
+
+/// A `claude` for Change with AI: a proposal call (its schema has `reply`) gets a recorded proposal; anything else
+/// (the daemon's own background work) the plain answer.
+const FAKE_CLAUDE_ACT: &str = r#"#!/bin/bash
+if [[ "$*" == *'"reply"'* ]]; then
+  cat > "$(dirname "$0")/../act-input.txt"
+  echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"structured_output":{"reply":"Logs 1 h 30 min today and links the pacing fix.","changes":[{"op":"log_time","value":null,"minutes":90,"day":null,"ref":null,"note":"Pacing fix"},{"op":"link","value":null,"minutes":null,"day":null,"ref":"a1b2c3d4e5f6","note":null},{"op":"link","value":null,"minutes":null,"day":null,"ref":"ffffffffffff","note":null}]},"usage":{"input_tokens":5,"output_tokens":7}}'
+  exit 0
+fi
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":5,"result":"ok","usage":{"input_tokens":1,"output_tokens":1}}'
+"#;
+
+/// Change with AI (design system: Almanac views › Change with AI): `Shift ↵` on a todo pushes the `change` view; a
+/// request in its field is proposed (Thinking, then the reply and a `diff`); nothing changes before ↵ on an empty field;
+/// ↵ makes it once and the todo shows the linked commit.
+#[test]
+fn change_with_ai_proposes_a_diff_and_enter_on_an_empty_field_makes_it_once() {
+    let root = Root::new("e2e-change");
+    seed(&root);
+    {
+        let c = almanac_core::db::open(&root.db()).unwrap();
+        c.execute("INSERT INTO commits(sha, project_id, ts, subject) VALUES('a1b2c3d4e5f6a7b8', 1, ?1, 'fix: pacing rounding')", [now() - 600]).unwrap();
+        c.execute("INSERT INTO todos(id, text, owner, status, project_id, created_at, updated_at) VALUES(70, 'Pacing report', 'me', 'open', 1, ?1, ?1)", [now()]).unwrap();
+    }
+    install_bin(&root, "claude", FAKE_CLAUDE_ACT);
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3"]);
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    let view = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "change")
+        .expect("the change view");
+    assert_eq!(
+        (view["layout"].as_str(), view["icon"].as_str()),
+        (Some("detail"), Some("sparkles"))
+    );
+
+    // The todo's row has Shift ↵, which pushes the view for this todo.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 3, "view_id": "todos", "params": {}}),
+    );
+    let rows = last_for(&trowel, "ext_view_rows", 3, "the todos", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x["id"] == "t|70"))
+    });
+    let row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "t|70")
+        .unwrap()
+        .clone();
+    let ai = row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "ai")
+        .expect("Change with AI")
+        .clone();
+    assert_eq!(ai["keys"], "shift+enter");
+    assert_eq!(
+        ai["push"],
+        json!({"view_id": "change", "params": {"kind": "todo", "id": "70"}})
+    );
+    // Listed after ↵ (and Ctrl ↵ when the todo has a source), before the rest: the action panel's order.
+    let keys: Vec<&str> = row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["keys"].as_str())
+        .collect();
+    assert_eq!(keys[0], "enter");
+    assert!(
+        keys.iter().position(|k| *k == "shift+enter") < keys.iter().position(|k| *k == "ctrl+e"),
+        "{keys:?}"
+    );
+
+    // Opened: what it can do and reads, no model call yet.
+    trowel.push_event(json!({"event": "ext_view_open", "view_session": 50, "view_id": "change", "params": ai["push"]["params"]}));
+    let first = first_for(&trowel, "ext_view_detail", 50, "the intro", |v| {
+        v["preview"]["blocks"].is_array()
+    });
+    assert_eq!(first["preview"]["title"], "Pacing report", "{first}");
+    assert!(first["preview"]["blocks"][0]["html"]
+        .as_str()
+        .unwrap()
+        .contains("nothing changes until you press ↵"));
+    assert_eq!(first["actions"][0]["id"], "propose");
+    assert!(
+        !root.0.join("act-input.txt").exists(),
+        "no call before a request"
+    );
+
+    // A request: Thinking, then the reply and the diff; ↵ now makes it.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "", "action_id": "propose", "view_session": 50,
+                             "query": "log 1h30 for the pacing fix and link my last commit"}),
+    );
+    let thinking = first_for(&trowel, "ext_view_detail", 50, "Thinking", |v| {
+        v["preview"]["type"] == "text"
+    });
+    assert_eq!(thinking["clear_query"], true);
+    assert_eq!(thinking["status"], "Proposing…");
+    let proposed = last_for(&trowel, "ext_view_detail", 50, "the proposal", |v| {
+        v["preview"]["blocks"]
+            .as_array()
+            .is_some_and(|b| b.iter().any(|x| x["type"] == "diff"))
+    });
+    let blocks = proposed["preview"]["blocks"].as_array().unwrap();
+    let diff = blocks.iter().find(|b| b["type"] == "diff").unwrap();
+    assert_eq!(
+        diff["rows"][0],
+        json!({"label": "Time · Today", "new": "+ 1 h 30 min · Pacing fix"})
+    );
+    assert_eq!(diff["rows"][1]["new"], "a1b2c3d fix: pacing rounding");
+    assert!(
+        blocks.iter().any(|b| b["tone"] == "warning"),
+        "the unknown commit is not proposed"
+    );
+    assert_eq!(proposed["actions"][0]["id"], "apply");
+    assert_eq!(proposed["actions"][0]["label"], "Make these 2 changes");
+    assert!(proposed["status"]
+        .as_str()
+        .unwrap()
+        .starts_with("2 changes in"));
+    let input = std::fs::read_to_string(root.0.join("act-input.txt")).unwrap();
+    assert!(input.contains("Pacing report") && input.contains("a1b2c3d4e5f6"));
+    let db = rusqlite::Connection::open(root.db()).unwrap();
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70"),
+        0,
+        "nothing before ↵"
+    );
+
+    // ↵ on the empty field makes it, once.
+    trowel.push_event(json!({"event": "ext_action", "row_id": "", "action_id": "apply", "view_session": 50, "query": ""}));
+    toast_with(&trowel, "2 changes made");
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70 AND seconds=5400"),
+        1
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM todo_links WHERE todo_id=70 AND ref='a1b2c3d4e5f6a7b8'"),
+        1
+    );
+    let made = last_for(&trowel, "ext_view_detail", 50, "made", |v| {
+        v["status"] == "Made 2 changes"
+    });
+    assert_eq!(made["actions"][0]["id"], "propose", "nothing left to make");
+    trowel.push_event(json!({"event": "ext_action", "row_id": "", "action_id": "apply", "view_session": 50, "query": ""}));
+    toast_with(&trowel, "Type what should change");
+    assert_eq!(
+        count("SELECT count(*) FROM time_entries WHERE todo_id=70"),
+        1,
+        "↵ twice makes it once"
+    );
+
+    // The todo's detail lists the linked commit.
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 900, "row_id": "t|70", "view_session": 3}));
+    let p = wait_for("the todo's preview", 20, || {
+        rows_for(&trowel, "ext_preview", "request_id", 900)
+    });
+    assert!(
+        p.to_string().contains("Linked work")
+            && p.to_string().contains("a1b2c3d fix: pacing rounding"),
+        "{p}"
+    );
+    rows_follow_the_design_system(&trowel);
+}
+
+/// Posts (A15, LinkedIn only): the composer offers the newest pictures, its submit makes a post that waits with its
+/// exact preview (the text literal, the picture as an image block), nothing reaches LinkedIn before ↵, ↵ posts it
+/// once (the picture uploaded once), a second ↵ posts nothing, and Settings has the LinkedIn card and the projects.
+#[test]
+fn a_post_is_composed_previewed_and_goes_to_linkedin_once_on_enter() {
+    use almanac_connect::fake::{Reply, Server};
+    let li = Server::start_full(|m, path, _| {
+        let ok = |b: &str| Reply {
+            status: 200,
+            body: b.into(),
+            headers: vec![],
+        };
+        match (m, path.split('?').next().unwrap_or("")) {
+            ("GET", "/v2/userinfo") => ok(r#"{"sub":"P1","name":"Test Person"}"#),
+            ("POST", "/rest/images") => {
+                ok(r#"{"value":{"uploadUrl":"up/img","image":"urn:li:image:I1"}}"#)
+            }
+            ("PUT", "/up/img") => ok(""),
+            ("POST", "/rest/posts") => Reply {
+                status: 201,
+                body: String::new(),
+                headers: vec![("x-restli-id".into(), "urn:li:share:42".into())],
+            },
+            _ => Reply {
+                status: 404,
+                body: "{}".into(),
+                headers: vec![],
+            },
+        }
+    });
+    let root = Root::new("e2e-posts");
+    seed(&root);
+    let pictures = root.0.join("home/Pictures");
+    std::fs::create_dir_all(&pictures).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend_from_slice(&1200u32.to_be_bytes());
+    png.extend_from_slice(&630u32.to_be_bytes());
+    let shot = pictures.join("recorder.png");
+    std::fs::write(&shot, &png).unwrap();
+    let cfg = root.0.join("config/almanac/config.toml");
+    let mut toml = std::fs::read_to_string(&cfg).unwrap();
+    toml.push_str(&format!(
+        "\n[social]\nsecrets = \"file\"\nmedia_dirs = [\"~/Pictures\"]\n\n[social.linkedin]\napi_base = \"{}\"\n",
+        li.base
+    ));
+    std::fs::write(&cfg, toml).unwrap();
+    let secrets = root.0.join("config/almanac/secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    std::fs::write(secrets.join("social-linkedin-client-id"), "cid").unwrap();
+    std::fs::write(secrets.join("social-linkedin-client-secret"), "sec").unwrap();
+    std::fs::write(
+        secrets.join("social-linkedin-token"),
+        json!({"access_token": "tok", "expires_at": now() + 52 * 86_400}).to_string(),
+    )
+    .unwrap();
+
+    let trowel = MockTrowel::start(&root.0.join("trowel"));
+    trowel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3", "ext-ui-4"]);
+    let _daemon = Proc(root.command(&almanacd_bin(), &trowel.path).spawn().unwrap());
+    wait_for("almanacd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    // Who the token belongs to, as the CLI's sign-in does.
+    let who = {
+        use std::io::{BufRead, Write};
+        let mut s = std::os::unix::net::UnixStream::connect(root.socket()).unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let mut send = |v: Value| -> Value {
+            writeln!(s, "{v}").unwrap();
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            serde_json::from_str(&l).unwrap()
+        };
+        send(
+            json!({"id": 1, "op": "hello", "protocol": almanac_core::proto::PROTOCOL, "client": "test"}),
+        );
+        send(json!({"id": 2, "op": "social_refresh", "platform": "linkedin"}))
+    };
+    assert_eq!(who["account"], "Test Person", "{who}");
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_almanac")), &trowel.path);
+    ext.arg("trowel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = trowel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "posts" && c["icon"] == "send"));
+    let media_view = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "media")
+        .expect("the Recent media grid");
+    assert_eq!(media_view["layout"], "grid");
+
+    // Write: the composer, its Media offering the newest picture.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 3, "view_id": "posts", "params": {}}),
+    );
+    let rows = last_for(&trowel, "ext_view_rows", 3, "the Write rows", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x["id"] == "pn|new"))
+    });
+    assert!(
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["id"] != "pn|signin"),
+        "signed in: no sign-in row"
+    );
+    assert!(rows["status"]
+        .as_str()
+        .unwrap()
+        .contains("LinkedIn sign-in lasts 5"));
+    trowel.push_event(json!({"event": "ext_preview_request", "request_id": 801, "row_id": "pn|new", "view_session": 3}));
+    let form = wait_for("the composer", 20, || {
+        rows_for(&trowel, "ext_preview", "request_id", 801)
+    });
+    let fields = form["preview"]["fields"].as_array().unwrap().clone();
+    let media = fields.iter().find(|f| f["id"] == "media").unwrap();
+    assert_eq!(media["kind"], "tags");
+    assert_eq!(
+        media["options"][0],
+        json!({"id": shot.display().to_string(), "label": "recorder.png"})
+    );
+
+    // Show the preview: the post waits, the scope moves to Waiting.
+    let text = "Shipped the recorder (finally) #rust\n\n*not bold*";
+    trowel.push_event(json!({"event": "ext_action", "row_id": "pn|new", "action_id": "post-preview", "view_session": 3,
+        "form": {"text": text, "media": [shot.display().to_string()], "alt": "The recorder's window", "visibility": "public"}}));
+    toast_with(&trowel, "exactly what goes to LinkedIn");
+    wait_for("the scope moves to Waiting", 20, || {
+        trowel.received().into_iter().find(|v| {
+            v["op"] == "ext_view_state" && v["view_session"] == 3 && v["scope"] == "waiting"
+        })
+    });
+    let waiting = last_for(&trowel, "ext_view_rows", 3, "the waiting post", |v| {
+        v["rows"].as_array().is_some_and(|r| {
+            r.iter()
+                .any(|x| x["id"].as_str().is_some_and(|i| i.starts_with("po|")))
+        })
+    });
+    let row = waiting["rows"][0].clone();
+    assert_eq!(row["title"], "Shipped the recorder (finally) #rust");
+    assert_eq!(row["actions"][0]["id"], "post");
+    assert_eq!(row["accessories"][0]["text"], "1 image");
+    let id = row["id"].as_str().unwrap().to_string();
+    trowel.push_event(
+        json!({"event": "ext_preview_request", "request_id": 802, "row_id": id, "view_session": 3}),
+    );
+    let p = wait_for("the post's preview", 20, || {
+        rows_for(&trowel, "ext_preview", "request_id", 802)
+    });
+    let blocks = p["preview"]["blocks"].as_array().unwrap();
+    assert_eq!(
+        blocks[0]["html"], "Shipped the recorder (finally) #rust",
+        "{p}"
+    );
+    assert_eq!(
+        blocks[1]["html"], "*not bold*",
+        "nothing is read as Markdown"
+    );
+    let image = blocks.iter().find(|b| b["type"] == "image").unwrap();
+    assert_eq!(image["path"], shot.display().to_string());
+    assert_eq!(image["alt"], "The recorder's window");
+    assert_eq!(p["preview"]["title"], "LinkedIn post");
+    assert_eq!(li.count("POST /rest/posts"), 0, "nothing before ↵");
+
+    // ↵ posts it once; the picture is uploaded once; a second ↵ sends nothing.
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": id, "action_id": "post", "view_session": 3}),
+    );
+    toast_with(&trowel, "Posting to LinkedIn");
+    let db = rusqlite::Connection::open(root.db()).unwrap();
+    wait_for("the post on LinkedIn", 30, || {
+        let st: String = db
+            .query_row(
+                "SELECT state FROM posts ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (st == "posted").then_some(())
+    });
+    assert_eq!(li.count("POST /rest/posts"), 1);
+    assert_eq!(li.count("PUT /up/img"), 1);
+    let url: String = db
+        .query_row("SELECT url FROM post_targets", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(url, "https://www.linkedin.com/feed/update/urn:li:share:42/");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": id, "action_id": "post", "view_session": 3}),
+    );
+    wait_for("the second ↵ answered", 20, || {
+        trowel.received().into_iter().find(|v| {
+            v["op"] == "ext_toast"
+                && v["text"].as_str().is_some_and(|t| {
+                    t.starts_with("Not posted again: It was posted to LinkedIn today")
+                })
+        })
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(li.count("POST /rest/posts"), 1, "↵ twice posts once");
+
+    // Sent: the post with its link.
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 3, "text": "", "filter": "sent"}),
+    );
+    let sent = last_for(&trowel, "ext_view_rows", 3, "the Sent scope", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x["glyph"]["kind"] == "tick"))
+    });
+    assert_eq!(sent["rows"][0]["actions"][0]["id"], "open");
+
+    // Settings › Integrations: the LinkedIn card and the projects posts may use.
+    trowel.push_event(
+        json!({"event": "ext_view_open", "view_session": 9, "view_id": "settings", "params": {}}),
+    );
+    trowel.push_event(
+        json!({"event": "ext_view_query", "view_session": 9, "text": "", "filter": "integrations"}),
+    );
+    let s = last_for(&trowel, "ext_view_rows", 9, "the LinkedIn card", |v| {
+        v["rows"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x["id"] == "sl|linkedin"))
+    });
+    let card = s["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "sl|linkedin")
+        .unwrap();
+    assert_eq!(card["accessories"][0]["text"], "On");
+    assert_eq!(card["subtitle"], "as Test Person");
+    let project = s["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pp|1")
+        .expect("ledger");
+    assert_eq!(project["actions"][0]["id"], "public");
+    trowel.push_event(
+        json!({"event": "ext_action", "row_id": "pp|1", "action_id": "public", "view_session": 9}),
+    );
+    toast_with(&trowel, "ledger is public");
+    let public: i64 = db
+        .query_row("SELECT public FROM projects WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(public, 1);
+    rows_follow_the_design_system(&trowel);
+}

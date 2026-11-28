@@ -201,6 +201,18 @@ fn actions(t: &Value) -> Vec<Value> {
     a
 }
 
+/// Adds **Change with AI…** (`Shift ↵`) to an open or waiting todo's row, after its secondary action: Trowel's action
+/// panel lists ↵, Ctrl ↵, Shift ↵, then the numbered ones.
+pub fn add_change_action(row: &mut Value, id: &str) {
+    if let Some(a) = row["actions"].as_array_mut() {
+        let at = a
+            .iter()
+            .position(|x| x["keys"] != "enter" && x["keys"] != "ctrl+enter")
+            .unwrap_or(a.len());
+        a.insert(at, crate::trowel_ext::change_row_action("todo", id));
+    }
+}
+
 /// A todo's row. `group` is chosen by the caller (due group, or the status for Done and Suggested).
 pub fn todo_row(t: &Value, today: &str, group: &str) -> Value {
     todo_row_at(t, today, group, chrono::Utc::now().timestamp())
@@ -279,6 +291,36 @@ pub fn add_preview(typed: &str, q: &Value, today: &str) -> Value {
     }
     json!({"type": "markdown", "title": q["text"].as_str().filter(|t| !t.is_empty()).unwrap_or(typed), "properties": props,
            "markdown": "Press **↵** to add it. Say it the way you would: a date at the end (`fri`, `tomorrow`, `+3d`, `next week`, `12 dec`), `#project`, `@person` (a todo you wait on), a ticket like `AD-77` (kept as an alias, never the name)."})
+}
+
+/// The commits and PRs linked to a todo, newest first: `- [a1b2c3d fix: pacing](url) · ledger · Today`.
+fn linked_work(links: &[Value], today: &str) -> String {
+    links
+        .iter()
+        .map(|l| {
+            let short = l["short"].as_str().unwrap_or("");
+            let title = crate::trowel_blocks::escape_md(
+                l["title"].as_str().unwrap_or("(no longer in Almanac)"),
+            );
+            let head = match l["url"].as_str() {
+                Some(u) => format!("[{short} {title}]({u})"),
+                None => format!("{short} {title}"),
+            };
+            let mut meta: Vec<String> = Vec::new();
+            if let Some(p) = l["project"].as_str() {
+                meta.push(p.to_string());
+            }
+            if let Some(d) = l["day"].as_str() {
+                meta.push(crate::trowel_ext::short_day(d, today));
+            }
+            if meta.is_empty() {
+                format!("- {head}")
+            } else {
+                format!("- {head} · {}", meta.join(" · "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn new_row() -> Value {
@@ -407,6 +449,9 @@ pub fn todo_preview(t: &Value, today: &str, issue: Option<&Value>) -> Value {
             "## Waiting to send\n\n{}\n\nNothing has gone to Jira yet: each one waits for your ↵.",
             items.join("\n")
         ));
+    }
+    if let Some(links) = t["links"].as_array().filter(|l| !l.is_empty()) {
+        body.push(format!("## Linked work\n\n{}", linked_work(links, today)));
     }
     let also: Vec<&str> = t["also_in"]
         .as_array()

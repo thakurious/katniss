@@ -132,6 +132,23 @@ mod tests {
             "meeting_do",
             "projects_exclude",
             "ask",
+            // Change with AI is the person's: it spends their subscription and its ↵ sends to Jira.
+            "act_info",
+            "act_plan",
+            "act_apply",
+            "act_discard",
+            // Social (A15): agents will only draft (D25); connecting, sending, retrying and deleting are the person's.
+            "social_app",
+            "social_connect",
+            "social_disconnect",
+            "social_project_public",
+            "post_create",
+            "post_edit",
+            "post_retry",
+            "post_resolve",
+            "post_delete",
+            // The file names in the person's media folders stay with the person's own screens.
+            "social_media",
             "subscribe",
             "no_such_op",
         ] {

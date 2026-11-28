@@ -130,6 +130,8 @@ impl Ext {
                 .as_array()
                 .into_iter()
                 .flatten()
+                // Posts wait in the Posts view, with their own preview.
+                .filter(|a| a["integration"] != "social")
                 .filter(|a| {
                     needle.is_empty()
                         || a["title"]
@@ -279,7 +281,7 @@ impl Ext {
     }
 
     /// Re-sends the open views of these kinds.
-    fn refresh_views_of(self: &Arc<Self>, which: &[&str], chip: Option<&str>) {
+    pub(super) fn refresh_views_of(self: &Arc<Self>, which: &[&str], chip: Option<&str>) {
         let sessions: Vec<(u64, u64)> = {
             let mut g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             g.iter_mut()

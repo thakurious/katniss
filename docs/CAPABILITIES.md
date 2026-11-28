@@ -356,7 +356,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/almanac-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Almanac (`almanacd`): 54 voice-ready, 41 op-only, 5 excluded
+### Almanac (`almanacd`): 54 voice-ready, 49 op-only, 16 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -436,6 +436,14 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `remote_tools` | read | — | which server: slack or jira | none | "What can you do in Jira?" | op-only |
 | `remote_read` | read | — | the server; the tool by name; its arguments (names, channels, sprints and dates as the server takes them) | none | "Which sprints does AD have?" | op-only |
 | `remote_propose` | outside | — | the server; the tool by name; its arguments | none | "Create a Jira task in AD Sprint 10 for the SKU fix." | op-only |
+| `post_create` | local | pending_discard of the waiting post, by the person | the text; files by name (social_media); who sees it (connections only) | none | "Draft a LinkedIn post saying I shipped the meeting recorder." | op-only |
+| `post_edit` | local | post_edit with the reply's previous values | which post, by its words (post_list text); the new text; a file by name; who sees it | none | "Add the recorder demo video to the post." | op-only |
+| `post_list` | read | — | the state; words in the post | none | "How many posts are waiting?" | op-only |
+| `post_get` | read | — | the post, found with post_list's text filter | none | "Read me the post that's waiting." | op-only |
+| `social_media` | read | — | words in the file name | none | "What screenshots did I take today?" | op-only |
+| `social_status` | read | — | none | none | "Is LinkedIn connected?" | op-only |
+| `social_refresh` | read | — | the platform (linkedin) | none | "Check my LinkedIn sign-in." | op-only |
+| `social_projects` | read | — | none | none | "Which projects are public?" | op-only |
 | `settings_list` | read | — | none | none | "Are agents allowed to change my todos?" | op-only |
 | `usage` | read | — | how many days back | `usage_report` | "How much of my Claude limit have I used?" | voice-ready |
 | `doctor` | read | — | none | `almanac_doctor` | "Is anything broken in Almanac?" | voice-ready |
@@ -455,6 +463,17 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `pending_discard` | system | — | the preview, by what it is | none | "Throw the AD-12 comment away." | op-only |
 | `inbox_resolve` | system | — | the item by what it asks; the answer by its words | none | "Yes, file it under the existing feature." | op-only |
 | `backfill_start` | spend | — | how many days back | none | "Import the last two weeks." | op-only |
+| `post_retry` | — | — | — | none | — | excluded: sends a failed post again: sending is the person's (D26) |
+| `post_resolve` | — | — | — | none | — | excluded: the answer to “Did it post?”: Inbox answers are the person's (D25), and Send it again sends (D26) |
+| `post_delete` | — | — | — | none | — | excluded: removes something public, and asks first (D26) |
+| `social_connect` | — | — | — | none | — | excluded: sign-ins are the person's (D25) |
+| `social_app` | — | — | — | none | — | excluded: the app's secrets are typed by the person, never spoken or shown (D25) |
+| `social_disconnect` | — | — | — | none | — | excluded: sign-ins are the person's (D25) |
+| `social_project_public` | — | — | — | none | — | excluded: what may be made public is the person's choice (D27) |
+| `act_info` | — | — | — | none | — | excluded: Change with AI's head (the typed way to change an item with the model); the assistant changes items with their own ops |
+| `act_plan` | — | — | — | none | — | excluded: Change with AI's proposal: a model call on the typed path; the assistant is the spoken path to the same changes |
+| `act_apply` | — | — | — | none | — | excluded: the person's ↵ on a Change with AI proposal (D29) |
+| `act_discard` | — | — | — | none | — | excluded: throws away a Change with AI proposal on the person's screen |
 | `hello` | — | — | — | none | — | excluded: the connection's handshake, not an action |
 | `subscribe` | — | — | — | none | — | excluded: the event stream the bar widget and the Island draw from, not an action |
 | `trowel_call` | — | — | — | none | — | excluded: the assistant's door to Trowel: each Trowel op has its own entry, which gates it |

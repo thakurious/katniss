@@ -11,9 +11,20 @@ pub struct Seen {
     pub line: String,
     pub body: String,
     pub auth: String,
+    /// The body's length in bytes (binary uploads lose bytes in `body`'s lossy text).
+    pub len: usize,
+    /// Every header, lower-case names.
+    pub headers: Vec<(String, String)>,
 }
 
-pub type Handler = dyn Fn(&str, &str, &str) -> (u16, String) + Send + Sync;
+/// An answer with headers (LinkedIn returns the new post's URN in `x-restli-id`, an upload's `ETag`).
+pub struct Reply {
+    pub status: u16,
+    pub body: String,
+    pub headers: Vec<(String, String)>,
+}
+
+pub type Handler = dyn Fn(&str, &str, &str) -> Reply + Send + Sync;
 
 pub struct Server {
     pub base: String,
@@ -24,6 +35,20 @@ impl Server {
     /// `handler(method, path_and_query, body) -> (status, json body)`.
     pub fn start(
         handler: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static,
+    ) -> Server {
+        Self::start_full(move |m, p, b| {
+            let (status, body) = handler(m, p, b);
+            Reply {
+                status,
+                body,
+                headers: Vec::new(),
+            }
+        })
+    }
+
+    /// Like [`Server::start`], answering with headers.
+    pub fn start_full(
+        handler: impl Fn(&str, &str, &str) -> Reply + Send + Sync + 'static,
     ) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -45,11 +70,14 @@ impl Server {
                         parts.next().unwrap_or("").to_string(),
                         parts.next().unwrap_or("").to_string(),
                     );
-                    let (mut len, mut auth) = (0usize, String::new());
+                    let (mut len, mut auth, mut headers) = (0usize, String::new(), Vec::new());
                     loop {
                         let mut h = String::new();
                         if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
                             break;
+                        }
+                        if let Some((k, v)) = h.split_once(':') {
+                            headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
                         }
                         let lower = h.to_ascii_lowercase();
                         if let Some(v) = lower.strip_prefix("content-length:") {
@@ -66,12 +94,21 @@ impl Server {
                         line: format!("{method} {path}"),
                         body: body.clone(),
                         auth,
+                        len,
+                        headers,
                     });
-                    let (status, out) = handler(&method, &path, &body);
+                    let r = handler(&method, &path, &body);
+                    let extra: String = r
+                        .headers
+                        .iter()
+                        .map(|(k, v)| format!("{k}: {v}\r\n"))
+                        .collect();
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
-                        out.len()
+                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        r.status,
+                        r.body.len(),
+                        r.body
                     );
                 });
             }

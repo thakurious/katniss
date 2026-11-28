@@ -228,6 +228,17 @@ person's ↵, and the daemon refuses confirm, discard, settings, sign-in, purge 
 (5) results are redacted again and capped at 20 KB; (6) registering the server in an agent's config is opt-in per agent
 (`almanac setup mcp --agent X --apply`), never done by Almanac on its own.
 
+## D29. Change with AI: say what should change, one ↵ makes the diff (human, 2026-11-26)
+The human asked for an AI way to control each task from inside Almanac, Almanac-only or Jira-synced: type what they want ("add this
+time log", "add this commit from the project") and the model (Sonnet 5.5, changeable in Settings) updates the task in Almanac and, for a
+Jira task, in Jira too. They said this "use AI to control" pattern will be repeated for other things. Chosen by the human: (1) every
+proposed change, Almanac's and Jira's, is shown as a diff first and **one ↵ makes all of it** (D22 and D25 stand: nothing is logged or
+sent without the person); (2) the key is **Shift ↵** (Trowel's global tertiary slot) on every view that offers it; (3) **one structured
+call** with the context Almanac gathers, no tools, so the backup agent works too; (4) the pattern is specified in **Trowel's design
+system** (docs only, Trowel branch `ds-change-with-ai`). Recorded as PLAN A16: a generic engine in the daemon (adapters per kind,
+todos first), `llm.models.act` (default `sonnet`), migration 15 `todo_links`, and no `act_*` op for agents (it spends the subscription
+and its ↵ sends to Jira).
+
 ## D26. Social publishing, LinkedIn and X first (human, 2026-11-26)
 The human wants Almanac to post what they build in public, in a persona of their own, so they don't handle social media by hand. The
 first three steps, in their order: (1) connect **LinkedIn and X** (X is paid, so it is an option ticked per post); (2) post text
@@ -243,9 +254,16 @@ descriptions of public projects), a few posts by others pasted as references (ne
 the human writes, and two calibration rounds; the human's edits to sent posts carry it from there. The X developer app is created under
 the new account so it owns the app it posts with.
 
+## D26 amendment 2 (human, 2026-11-27): LinkedIn only for now
+"Let's build the system with LinkedIn only for now, can add other stuff later." A15 is built for **LinkedIn alone**: connection,
+posting (text, images, video), the AI modes and the persona. X moves to A15.5 (later) with Instagram and YouTube; its setup steps, API
+notes (§6) and D28 stay written for when it comes back. The code keeps the platform as a column and a parameter (posts, targets,
+accounts), so adding X later is a new connector and a new target, not a new design. Nothing about X is built, tested or shown until
+then.
+
 ## D27. Posts made from Almanac's data use public projects only; chosen during onboarding (human, 2026-11-26)
 A per-project switch `projects.public`, default off. The human picks the public projects in the social onboarding (A15.1), and can change
-them later in Settings or with `almanac project public <key> on|off`. "About a feature" and the persona's material use only public
+them later in Settings or with `almanac projects public <project> on|off`. "About a feature" and the persona's material use only public
 projects; the leak check warns when a post names a project that isn't public. D2 stands: projects stay the only partition; this is a
 property of a project, not a work/personal split.
 

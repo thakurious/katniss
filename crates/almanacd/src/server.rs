@@ -104,6 +104,7 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                             | "time_delete"
                             | "todo_status"
                             | "jira_issue_edit"
+                            | "act_apply"
                     )
                 {
                     crate::connectors::sync_now("jira");
@@ -362,6 +363,21 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
             proto::ok(id, json!({"queued": true}))
         }
         "gmail_connect" => done(id, crate::connectors::gmail_connect(d, p)),
+        "social_status" => done(id, crate::social::status(d)),
+        "social_app" => done(id, crate::social::store_app(d, p)),
+        "social_connect" => done(id, crate::social::connect(d, p)),
+        "social_refresh" => done(id, tokio::task::block_in_place(|| crate::social::refresh(d, p))),
+        "social_disconnect" => done(id, crate::social::disconnect(d, p)),
+        "social_projects" => done(id, crate::social::projects(d)),
+        "social_media" => done(id, crate::social::media(d, p)),
+        "social_project_public" => done(id, crate::social::project_public(d, p)),
+        "post_create" => done(id, tokio::task::block_in_place(|| crate::social::create(d, p))),
+        "post_edit" => done(id, crate::social::edit(d, p)),
+        "post_get" => done(id, crate::social::get(d, p)),
+        "post_list" => done(id, crate::social::list(d, p)),
+        "post_retry" => done(id, crate::social::retry(d, p)),
+        "post_resolve" => done(id, crate::social::resolve(d, p)),
+        "post_delete" => done(id, tokio::task::block_in_place(|| crate::social::delete(d, p))),
         "pending_list" => done(id, crate::connectors::pending_list(d, p)),
         // Network calls (a blocking HTTP client) must not run on the async worker itself.
         "pending_confirm" => done(id, tokio::task::block_in_place(|| crate::connectors::pending_confirm(d, p))),
@@ -377,6 +393,12 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         "remote_tools" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_tools(d, p))),
         "remote_read" => done(id, tokio::task::block_in_place(|| crate::connectors::remote_read(d, p))),
         "remote_propose" => done(id, crate::connectors::remote_propose(d, p)),
+        // Change with AI: a proposal is one model call and making it may send to Jira, so neither runs on the async
+        // worker itself.
+        "act_info" => done(id, crate::act::info(d, p)),
+        "act_plan" => done(id, tokio::task::block_in_place(|| crate::act::plan(d, p))),
+        "act_apply" => done(id, tokio::task::block_in_place(|| crate::act::apply(d, p))),
+        "act_discard" => done(id, crate::act::discard(d, p)),
         "search" => done(id, ops::search(d, p)),
         "resolve" => done(id, ops::resolve(d, p)),
         "memory_list" => done(id, ops::memory_list(d, p)),

@@ -62,11 +62,12 @@ Two repos, one direction of dependency:
 | 12 | Almanac | **A12 Connectors + Settings (D24), moved before A8** | Jira, Slack, Gmail without an agent in the loop; a Settings page for agents and integrations |
 | 12b | Almanac | A8 MCP + agent hooks | Memory inside every agent; agent inbox (now after A12) |
 | 13 | Almanac | A9 proactive | Morning brief, pre-meeting brief, meeting auto-detect, time tracking, failed-command help |
-| 14 | Almanac | A10 voice (replaced by A17, row 18) | Push-to-talk commands |
+| 14 | Almanac | A10 voice (replaced by A17, row 19) | Push-to-talk commands |
 | 15 | Almanac | A11 hardening | 7-day soak, packaging |
 | 16 | Almanac | (A12 connectors moved to row 12, D24) | |
 | 17 | Almanac | A15 social publishing (D26; planned 2026-11-26, not started) | LinkedIn and X connected; posts with the human's text or AI help and the human's images/video, sent on ↵; a persona |
-| 18 | Almanac | A17 voice assistant (planned 2026-11-27, not started; D30–D36) | Speak or type a request; Claude resolves it over every Almanac and Trowel capability, asks when unsure, and anything that leaves the machine waits for the person's yes |
+| 18 | Almanac | A16 Change with AI (D29; built 2026-11-26 for todos) | Say what should change on an item; one model call proposes a diff; ↵ makes it in Almanac and Jira |
+| 19 | Almanac | A17 voice assistant (planned 2026-11-27, not started; D30–D36) | Speak or type a request; Claude resolves it over every Almanac and Trowel capability, asks when unsure, and anything that leaves the machine waits for the person's yes |
 
 Trowel phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/trowel/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Trowel views).
@@ -1700,7 +1701,11 @@ real run of each integration, and nothing real is read until the human has chose
 
 ## A15. Social publishing: LinkedIn and X (D26)
 
-**Plan only (written 2026-11-26), nothing built.** The human wants what they build to be posted in public, in a voice of their own,
+**LinkedIn only for now (D26 amendment 2, 2026-11-27):** everything below that concerns X (its connection, composer field, preview
+card, checks, cost, ledger and cap) is deferred to A15.5 and not built; the schema keeps a `platform` column so X slots in later.
+Schema number: **16** (`016_social.sql`; 15 became A16's `todo_links`). The A15.0 spike's LinkedIn half is done (API-NOTES §5).
+
+**Plan written 2026-11-26.** The human wants what they build to be posted in public, in a voice of their own,
 without running social media by hand. The first three steps, in the human's order: **(1)** connect LinkedIn and X (X stays an option
 per post because it is paid), **(2)** post text written by the human or with AI help, with images or a video **the human picks** (no
 AI-made media yet), **(3)** build the human's persona. Instagram and YouTube come later (A15.5); GitHub is not treated as a social
@@ -1723,7 +1728,7 @@ exercised by a real call** (the A15.0 spike does that and corrects this section 
 - **Agent independent, like A12:** Almanac talks to LinkedIn and X itself (`almanac-connect`, blocking `reqwest`, the keyring through
   `secret-tool`; **no new dependency**: chunks go as raw bytes to LinkedIn and as base64 JSON to X, so `reqwest`'s multipart feature is
   not needed). The model only writes text. No third-party scheduler, no platform MCP server.
-- **Idempotent and crash-safe:** one job per (post, platform), key `social-publish:<post_id>:<platform>`, I/O lane, needs network.
+- **Idempotent and crash-safe:** one job per (post, platform), key `social-publish:<post_id>:<platform>:<generation>` (the generation goes up on Retry / Send again, so a finished job never blocks the next), I/O lane, needs network.
   Uploaded media ids are kept and reused. Neither API has an idempotency key, so the outcome of an interrupted send is checked, never
   guessed (A15.2 *Publish*).
 - **Money is shown before ↵.** X charges per request; the preview shows the estimate, Almanac's own monthly cap refuses a send that
@@ -1775,7 +1780,7 @@ Connections-only on LinkedIn and deleted afterwards if they want):**
 
 **Onboarding** (`almanac social setup`, Trowel "Set up social"; can be run again): (1) connect LinkedIn; (2) connect X (skippable);
 (3) **pick the public projects** (D27): every Almanac project with its last activity, none ticked, excluded projects not listed; the
-choice is `projects.public` and changes later in Settings or with `almanac project public <key> on|off`; (4) build the persona (A15.3)
+choice is `projects.public` and changes later in Settings or with `almanac projects public <project> on|off`; (4) build the persona (A15.3)
 now or later.
 
 **Profiles:** `[social.profiles.dev]` is the default (`social.default_profile = "dev"`): the accounts it posts to, the platforms ticked
@@ -1783,7 +1788,7 @@ by default, its persona (A15.3). One profile is used now; more profiles are conf
 
 **Settings → Integrations:** cards *LinkedIn* and *X*: connected as whom, token expiry, last post, problems; Connect / Reconnect /
 Disconnect (removes the keyring entries and links to the platform's page for revoking the app). The X card shows the month's spend
-against the cap. **CLI:** `almanac social connect linkedin|x`, `almanac social status`, `almanac social disconnect <platform>`.
+against the cap. **CLI:** `almanac social connect linkedin` (asks for the app's client id and secret on the terminal the first time, without echo for the secret), `almanac social status`, `almanac social disconnect linkedin [--forget-app]`, `almanac social setup`, `almanac social projects`. Where secrets live: `social.secrets = "keyring"` (default) or `"file"` (0600 files under `~/.config/almanac/secrets/`, for a machine without a keyring, and the tests).
 `almanac doctor` gets a `social` line (connected, expiry, the pinned LinkedIn version's sunset, ffprobe present).
 
 **Proof of write access (the smallest slice of A15.2):** a text-only post as written, through the same pending action and publish
@@ -1797,6 +1802,13 @@ Inbox item 7 days before, not one per day; a 401 is a "Reconnect" warning, not a
 text post written and approved by the human appears on both, with both URLs in PROGRESS.
 
 ### A15.2 Posting: text, images, video
+
+**Built 2026-11-27 (step 2, LinkedIn only):** the Trowel command and view **Posts** (scopes Write · Waiting · Sent · Problems),
+specified in Trowel's design system `06-views-almanac.md` §Posts (Trowel branch `ds-posts`, docs only). The composer's *Media* is a
+`tags` field whose choices are the newest pictures and videos of `social.media_dirs` (op `social_media`; a full path can be typed),
+and a waiting post's Ctrl+2 pushes the **Recent media** grid (`ext-ui-4`); the XDG portal picker is not built. *How* and *Feature*
+join the form with the AI modes; X's fields come with A15.5. Every action is an `almanacd` op (VOICE.md V1; rows in
+`docs/CAPABILITIES.md`). The text below is the original plan.
 
 **Composer (Trowel command and view "Post"; existing field kinds, no Trowel change):**
 - Fields: *Text* (multiline); *How* (choice: As written · Polish in my voice · Write from my prompt · About a feature); *Feature*
@@ -1880,11 +1892,11 @@ text post written and approved by the human appears on both, with both URLs in P
 - Ledger: `social_spend(ts, platform, post_id, kind, usd)` from the price list in config (`social.x.prices`, so a price change is a
   config edit). The month's total against `social.x.monthly_cap_usd` (D28) refuses a send that would cross it, with the reason.
 
-**Storage (schema 15, `015_social.sql`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
+**Storage (schema 16, `016_social.sql`; 15 is A16's `todo_links`):** `social_accounts(platform, profile, account_id, handle, name, token_expires_at, status,
 updated_at)`, `posts(id, profile, created_by, mode, brief, source_ref, persona_version, state, created_at, updated_at)`,
 `post_texts(post_id, platform, draft, final, checks JSON)`, `post_media(post_id, ord, path, sha256, bytes, kind, mime, width, height,
 duration_ms, alt)`, `post_targets(post_id, platform, state, remote_media JSON, remote_id, url, sending_at, posted_at, error, cost_usd)`,
-`social_spend`, and `projects.public INTEGER NOT NULL DEFAULT 0` (D27). `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
+`projects.public INTEGER NOT NULL DEFAULT 0` (D27) and `persona_versions`; `social_spend` comes with X (LinkedIn is free). A post's states: `waiting` (its pending action is open: this is what a draft is) → `sending` → `posted` | `partial` | `failed` | `unknown`, or `discarded` / `deleted`. `almanac post delete` (asks first: it removes something public) calls the platform's delete and keeps the row as
 `deleted`.
 
 **Tests:** escaping (every reserved character, mentions, URLs, round trip); X weighted counting (cases copied from twitter-text's
@@ -1953,11 +1965,77 @@ persona". X money: about $0.015 a text post, $0.030 with one image or video (+$0
 more with a link; LinkedIn is free.
 
 ### A15.5 Later (not in this phase)
+**X** (D26 amendment 2): everything planned above for it (connection with PKCE and rotating refresh tokens, 280-character checks,
+media rules, per-post cost, the ledger and the $5 cap of D28), on the same posts and targets.
 Instagram (Creator or Business account; with Instagram Login the media must be at a public URL, with Facebook Login and a Page it can be
 uploaded directly), YouTube (uploads stay private until Google's audit, so ask for it early), Threads, Bluesky; AI-made images
 (rendered cards) and demo videos recorded by an agent in a sandbox with demo data (needs a §1.10 change for screenshots of the demo
 screen only); scheduled posts (LinkedIn's terms rule out unattended posting); comments and analytics (LinkedIn's `r_member_social` is
 restricted; X reads cost money).
+
+---
+
+## A16. Change with AI (D29)
+
+**Built 2026-11-26 (branch `a16-change-with-ai`), todos first.** The human asked for an AI way to change each task, Almanac-only or
+Jira-synced ("add this time log", "add this commit from the project"), with a model chosen in Settings, and said the pattern will be
+repeated for other things. The UI is specified in Trowel's design system (`~/Projects/trowel/design/system/06-views-almanac.md` §Change
+with AI, branch `ds-change-with-ai` in Trowel, docs only).
+
+### A16.1 The engine (any kind of item)
+- **Daemon ops** (`almanacd/src/act/`): `act_info {kind, item}` (title, what it can change, what it reads, warnings; no model call,
+  nothing live), `act_plan {kind, item, request, history?}` (one model call; replies `{plan, reply, changes[{label, old?, new, outside}],
+  refused[], provider, model, elapsed_ms}`), `act_apply {plan, kind, item}`, `act_discard {plan}`. The item is `item`, not `id`: the
+  socket's requests carry their own `id`. None of them is open to an agent's connection (`agent.rs`).
+- **One call** (`almanac-llm/src/act.rs`): a fixed system prompt, then TODAY, OPERATIONS (the item's allowed operations, one line each
+  with their fields), CONTEXT (JSON the adapter builds) and the last ≤ 4 requests of the conversation, then the request. The schema is
+  the same for every kind: `{reply, changes[≤ 12]: {op (enum of the item's operations now), value, minutes, day, ref, note}}` with the
+  unused fields null. Class `Act`: routed like Ask (the person waits), model `llm.models.act` (default `sonnet`, Sonnet 5.5; Settings ›
+  Agents "Model for Change with AI"), backup agent behind it, `llm_usage.purpose = act-<kind>`, effort low. Redaction runs before it as
+  for every call. An answer with an operation outside the enum fails the schema (retried once, then "Couldn't propose").
+- **Checked, then shown:** the adapter checks every proposed change against the item (references must be among what CONTEXT offered;
+  dates, lengths and statuses valid) and turns it into a diff row; anything else is a "Not proposed: …" line and is never made.
+- **Made once:** a proposal is kept in the daemon's memory for 2 h (it is not durable state), scoped to its database. ↵ makes it only
+  if the item's fingerprint (its fields, time entries, links, the Jira issue's fields and pending Jira actions) is unchanged since the
+  proposal; a new proposal for the same item replaces the waiting one; ↵ twice makes it once. The item's own changes are one SQLite
+  transaction (all or none); outside changes (Jira) are then made as pending actions (`created_by = change-with-ai`) and confirmed at once,
+  because ↵ on the exact diff is the person's confirmation (D19, D25). One that Jira refuses stays in Jira › Waiting to send.
+- **A new kind** is an `Adapter` (`context`, `fingerprint`, `check`, `apply`) registered in `act::adapter`, plus `Shift ↵` on its rows
+  (`trowel_ext::change_row_action(kind, id)`). The Trowel view (`trowel_ext/change.rs`) knows no kind.
+
+### A16.2 Todos
+- **Operations:** `set_text`, `set_due`, `set_notes`, `add_note`, `set_status` (open, waiting, done, dropped), `set_waiting_on`, `snooze`,
+  `log_time`, `log_time_almanac_only`, `edit_time`, `delete_time`, `link` and `unlink` (a commit or PR). For a todo linked to a Jira issue
+  that Almanac holds, with Jira write-back on: `jira_status` (only the statuses Jira offers from where the issue is, read live when the
+  proposal is made), `jira_comment`, and `jira_summary | description | priority | labels | story_points | original_estimate |
+  remaining_estimate | due`. `log_time` on such a todo also proposes the Jira worklog of the same entry (refused when it would pass
+  `daily_worklog_limit_hours`); sending sets the entry's `external_id`, so the sync never sends it again.
+- **Rules:** a todo from Jira keeps its words and due date in step with Jira, so `set_text` / `set_due` are refused there with the Jira
+  way to do it; time goes on open or waiting todos, on today or a day before, 1 min to 16 h; a running timer, an entry from Jira or one
+  already sent is not edited here; a Jira field edit is refused while another edit of that issue waits to be sent (one ↵ must not send
+  edits made elsewhere).
+- **It reads:** the todo and its last 30 time entries; its linked work; the commits of its project from the last 14 days (≤ 40; every
+  project's last 3 days when it has none) plus any commit the request names by hash; the project's 15 latest PRs plus any `#n` named;
+  the Jira issue as Almanac holds it.
+- **Linked work:** table `todo_links (todo_id, kind, ref, created_at)` (migration 15); `todo_get` / `todo_list` answers carry `links`;
+  the todo's detail lists them under "Linked work" (commit link on GitHub when the project is a GitHub repository).
+- **Trowel:** `Shift ↵` **Change with AI…** on open and waiting todos (protocol v5 only) pushes the `change` view. Before a request it says
+  what it can change and reads; ↵ with text proposes (Thinking "Reading the todo, N time entries, N commits", then the reply, the `diff`,
+  "Not proposed", and the hint line); ↵ on an empty field makes it ("Make these N changes"); Ctrl R proposes again; Ctrl Delete throws it
+  away. ↵ is decided by the field, not the label Trowel had: text in the field always proposes.
+
+### A16 acceptance
+With a fake `claude` and a fake Jira (no model call, nothing sent anywhere real): a request on a todo becomes a checked diff; nothing
+changes before ↵; ↵ makes it once (time entry, link, due date) and the other todo's time is untouched; an unknown commit, another todo's
+time entry and time in the future are refused; a todo changed after the proposal is not changed; a newer proposal replaces the older;
+with write-back on, one ↵ logs the time here and sends the worklog, the move and the field edit to Jira once each (none before ↵); with
+write-back off no Jira operation is offered and a model that tries one gets its answer refused; agents can't call any `act_*` op; the
+end-to-end test drives it through Almanac's mock Trowel (`change_with_ai_proposes_a_diff_and_enter_on_an_empty_field_makes_it_once`);
+the screens were looked at offscreen against the real Trowel panel (`troweld --mock`).
+
+### A16.3 Later
+Adapters for Jira sprint rows, meetings (names, tasks), features, mail drafts and Settings; undo of a made proposal; a voice request
+(A10) into the same engine.
 
 ---
 

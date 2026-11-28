@@ -7,7 +7,7 @@ use super::*;
 use crate::trowel_blocks as b;
 
 /// The views drawn as one reading surface (`ext_view_detail`), not as a list.
-pub const DETAIL_VIEWS: [&str; 3] = ["answer", "meeting", "item"];
+pub const DETAIL_VIEWS: [&str; 4] = ["answer", "meeting", "item", "change"];
 
 /// Memory rows per page: with the two rows that page, an answer stays within Trowel's 200 rows.
 pub const PAGE: u64 = 198;
@@ -197,6 +197,10 @@ impl Ext {
             );
             return true;
         }
+        if let (Some(id), "ai") = (row_id.strip_prefix("t|"), action) {
+            self.push(view, "change", json!({"kind": "todo", "id": id}));
+            return true;
+        }
         if let (Some(id), "read") = (row_id.strip_prefix("mt|"), action) {
             self.push(view, "meeting", json!({"id": id}));
             return true;
@@ -237,6 +241,7 @@ impl Ext {
                 let _loading = self.loading(Some(session));
                 self.item_detail(session, &params)
             }
+            "change" => self.change_view(session, &params),
             _ => {}
         }
     }
@@ -254,6 +259,7 @@ impl Ext {
         };
         match view.as_str() {
             "answer" => self.answer_action(session, action, query),
+            "change" => self.change_action(session, action, query),
             "meeting" => {
                 let id = params["id"].as_str().unwrap_or("").to_string();
                 if action == "review" {
@@ -719,7 +725,14 @@ impl Ext {
 
     /// A toast that a later one with the same `id` replaces in place (progress → success). The contract calls the field
     /// `id`, but an op's `id` is the request envelope's (each request has its own), so it travels as `toast_id`.
-    fn toast_with(&self, id: &str, style: &str, text: &str, action: Option<Value>, ttl_ms: u64) {
+    pub(super) fn toast_with(
+        &self,
+        id: &str,
+        style: &str,
+        text: &str,
+        action: Option<Value>,
+        ttl_ms: u64,
+    ) {
         let mut t = json!({"toast_id": id, "style": style, "text": text, "ttl_ms": ttl_ms});
         if let Some(a) = action {
             t["action"] = a;

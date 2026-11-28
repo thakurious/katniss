@@ -1,6 +1,7 @@
 //! LLM client over `claude -p` with the LiteLLM fallback: prompts, schemas, usage ledger, and the
 //! jobs that turn collected sessions into summaries (PLAN §1.7, A3).
 
+pub mod act;
 pub mod ask;
 pub mod claude;
 pub mod client;

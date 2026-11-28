@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
+mod change;
 mod connect;
+mod posts;
 mod ui4;
 mod v5;
 
@@ -57,6 +59,10 @@ const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
     ("meetings", "failed", "Nothing stopped", "A meeting whose transcript or notes failed shows here, ready to try again."),
     ("inbox", "open", "Nothing needs you", "Almanac asks here when it isn't sure."),
     ("inbox", "done", "Nothing resolved yet", "Questions you answer move here."),
+    ("posts", "write", "Nothing to write with", "Almanac isn't answering; start it with almanac start."),
+    ("posts", "waiting", "Nothing waiting", "A post waits here until you press ↵ on its preview. Agents can prepare posts; only you post them."),
+    ("posts", "sent", "Nothing posted yet", "Posts you send appear here with their link."),
+    ("posts", "problems", "No problems", "A post LinkedIn refused, or one that may not have gone out, waits here for you."),
 ];
 
 /// `(command or view, Lucide icon for protocol v5, the glyph an older Trowel draws)`. Every command's icon differs.
@@ -75,6 +81,9 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("answer", "sparkles", "sparkles"),
     ("meeting", "mic", "audio"),
     ("item", "book", "files"),
+    ("change", "sparkles", "sparkles"),
+    ("posts", "send", "text"),
+    ("media", "images", "image"),
 ];
 
 fn icon_of(id: &str, v5: bool) -> &'static str {
@@ -106,6 +115,14 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
             json!({"id": "item", "title": "Memory", "layout": "detail", "placeholder": "",
             "empty": {"title": "Nothing to show", "subtitle": "This item is gone from Almanac."}}),
         );
+        if ui4 {
+            views.push(json!({"id": "media", "title": "Recent media", "layout": "grid",
+                "placeholder": "Filter by file name, or type a path",
+                "empty": {"title": "No images or videos yet", "subtitle": "Almanac looks in Pictures and Videos; the folders are social.media_dirs in config.toml."}}));
+        }
+        views.push(json!({"id": "change", "title": "Change with AI", "layout": "detail",
+            "placeholder": "Say what should change, like log 1h 30m today",
+            "empty": {"title": "This todo is gone", "subtitle": "It was finished elsewhere, merged or forgotten."}}));
     }
     for c in r["commands"].as_array_mut().into_iter().flatten() {
         let id = c["id"].as_str().unwrap_or("").to_string();
@@ -166,6 +183,9 @@ fn registration_base() -> Value {
             {"id": "mail", "name": "Compose mail", "subtitle": "Write or answer a mail; you see it whole before it is sent",
              "keywords": ["email", "gmail", "write", "reply", "send", "compose", "almanac"],
              "opens_view": "mail", "icon": "text"},
+            {"id": "posts", "name": "Posts", "subtitle": "Write a LinkedIn post and see it whole before it goes out",
+             "keywords": ["linkedin", "post", "share", "social", "publish", "build in public", "almanac"],
+             "opens_view": "posts", "icon": "text"},
             {"id": "inbox", "name": "Inbox", "subtitle": "Questions and warnings from Almanac",
              "keywords": ["approvals", "review", "questions", "almanac"], "opens_view": "inbox", "icon": "inbox"},
             {"id": "close-day", "name": "Close the day", "subtitle": "Write today's Daybook now",
@@ -217,6 +237,11 @@ fn registration_base() -> Value {
              "chips": [{"id": "all", "label": "All"}, {"id": "processing", "label": "In progress"},
                        {"id": "failed", "label": "Stopped"}],
              "empty": {"title": "No meetings yet", "subtitle": "Record a call from the bar; its notes and todos appear here"}},
+            {"id": "posts", "title": "Posts", "placeholder": "Filter posts by their words",
+             "layout": "list-preview", "default_chip": "write",
+             "chips": [{"id": "write", "label": "Write"}, {"id": "waiting", "label": "Waiting"},
+                       {"id": "sent", "label": "Sent"}, {"id": "problems", "label": "Problems"}],
+             "empty": {"title": "Nothing here", "subtitle": "Write a post under Write; it waits for your ↵ before it goes to LinkedIn"}},
             {"id": "inbox", "title": "Inbox", "placeholder": "Filter", "layout": "list-preview", "default_chip": "open",
              "chips": [{"id": "open", "label": "Open"}, {"id": "done", "label": "Resolved"}],
              "empty": {"title": "Nothing needs you", "subtitle": "Almanac asks here when it isn't sure"}}
@@ -600,6 +625,11 @@ fn capitalized(s: &str) -> String {
 }
 
 /// `push` on an action (protocol v5): running it opens the extension's view `view_id` on top, without a round trip.
+/// The `Shift ↵` **Change with AI…** action of an item's row.
+pub fn change_row_action(kind: &str, id: &str) -> Value {
+    change::row_action(kind, id)
+}
+
 fn push_action(id: &str, label: &str, view: &str, params: Value) -> Value {
     json!({"id": id, "label": label, "keys": "enter", "push": {"view_id": view, "params": params}})
 }
@@ -1134,6 +1164,10 @@ enum Undo {
     Added(i64),
     /// A time entry was deleted: undoing logs it again `(todo, seconds, day, note)`.
     Time(i64, i64, String, String),
+    /// A project's public switch was flipped from this value.
+    Public(i64, bool),
+    /// A waiting post was changed: undoing puts back `post_edit`'s `previous`.
+    Post(i64, Value),
 }
 
 /// The form showing in the Todos or Work log preview, besides a todo's own edit form.
@@ -1176,6 +1210,10 @@ struct ViewState {
     turns: Vec<String>,
     /// The Work log: the day picked with the date accessory (`ext-ui-4`); `None` shows the chip's days.
     day: Option<String>,
+    /// The Posts view: the waiting post whose edit form is showing.
+    post_editing: Option<i64>,
+    /// The Posts view: a composer submit that was refused, kept with `(field, reason)` so nothing typed is lost.
+    post_draft: Option<(Value, Option<(String, String)>)>,
     /// The answer view (`ext-ui-4`): the finished stream whose parts this view was last sent, so typing in the
     /// follow-up field (each keystroke redraws the view) doesn't send them again.
     parts_sent: Option<String>,
@@ -1406,6 +1444,8 @@ impl Ext {
             "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
+            "posts" => self.posts_view_rows(&text, &chip),
+            "media" => self.media_view_rows(&text),
             "jira" => self.jira_view_rows(&text, &chip),
             "meetings" => match review {
                 Some(id) => self.meeting_review_rows(session, &id),
@@ -1452,7 +1492,7 @@ impl Ext {
                         "today"
                     } else if view == "settings" {
                         "agents"
-                    } else if view == "mail" {
+                    } else if view == "mail" || view == "posts" {
                         "write"
                     } else {
                         "all"
@@ -1475,6 +1515,8 @@ impl Ext {
                             composing: None,
                             turns: Vec::new(),
                             day: None,
+                            post_editing: None,
+                            post_draft: None,
                             parts_sent: None,
                         },
                     );
@@ -1504,6 +1546,7 @@ impl Ext {
                 }
                 _ => {
                     g.remove(&session);
+                    change::forget(session);
                     return;
                 }
             }
@@ -1591,6 +1634,8 @@ impl Ext {
             .filter(|(k, _)| matches!(*k, "mx" | "ma" | "md" | "mf"))
         {
             self.review_row_preview(kind, id)
+        } else if let Some(p) = self.posts_preview(&row_id, body["view_session"].as_u64()) {
+            p
         } else if let Some(p) = self.connect_preview(&row_id, body["view_session"].as_u64()) {
             p
         } else if let Some(key) = row_id.strip_prefix("s|") {
@@ -1842,6 +1887,8 @@ impl Ext {
                 me.entity_action(kind, id, &action);
             } else if row_id == "new" || row_id.starts_with("add|") || row_id.starts_with("t|") {
                 me.todo_action(&row_id, &action, view, &form);
+            } else if me.posts_action(&row_id, &action, &form, view) {
+                // a post, the composer, Recent media, the LinkedIn card or a public project
             } else if me.connect_action(&row_id, &action, &form, view) {
                 // an integration card, something to follow, a pending action or the composer
             } else if let Some(key) = row_id.strip_prefix("s|") {
@@ -2755,11 +2802,15 @@ impl Ext {
         }
         let todos = v["todos"].as_array().cloned().unwrap_or_default();
         for t in &todos {
-            rows.push(crate::trowel_todos::todo_row(
+            let mut row = crate::trowel_todos::todo_row(
                 t,
                 &today_key,
                 &crate::trowel_todos::group_for(t, status),
-            ));
+            );
+            if self.v5 && matches!(t["status"].as_str(), Some("open" | "waiting")) {
+                crate::trowel_todos::add_change_action(&mut row, &t["todo"].to_string());
+            }
+            rows.push(row);
         }
         let n = todos.len();
         Ok((
@@ -2838,7 +2889,9 @@ impl Ext {
         let list = self.dcall("settings_list", json!({}))?;
         let today = self.today().format("%Y-%m-%d").to_string();
         let mut rows = if chip == "integrations" {
-            self.integration_cards(text)?
+            let mut r = self.integration_cards(text)?;
+            r.extend(self.social_settings_rows(text));
+            r
         } else {
             Vec::new()
         };
@@ -3173,6 +3226,23 @@ impl Ext {
                 "time_add",
                 json!({"todo": todo, "duration": secs, "day": day, "note": note}),
             ),
+            Undo::Public(project, was) => {
+                let r = self.dcall(
+                    "social_project_public",
+                    json!({"project": project, "on": was}),
+                );
+                self.refresh_views_of(&["settings"], None);
+                r
+            }
+            Undo::Post(post, previous) => {
+                let r = self.dcall(
+                    "post_edit",
+                    json!({"post": post, "text": previous["text"], "visibility": previous["visibility"],
+                           "media": previous["media"]}),
+                );
+                self.refresh_views_of(&["posts", "inbox"], None);
+                r
+            }
         };
         match r {
             Ok(_) => self.toast("Undone"),
@@ -3443,6 +3513,9 @@ impl Ext {
                     .send("island_dismiss", json!({"activity_id": "almanac-timer"}));
                 self.refresh_todo_views(Some((None, None)));
             }
+            (a, "open") if a.starts_with("almanac-post-") => {
+                self.post_island_action(a);
+            }
             ("almanac-undo", "undo") => {
                 dismiss("almanac-undo");
                 if let Err(e) = self.dcall("meeting_resume", json!({})) {
@@ -3485,6 +3558,7 @@ impl Ext {
     }
 
     fn island_tick(&self) {
+        self.posts_island();
         let items = self
             .dcall("inbox_list", json!({"state": "open"}))
             .ok()
@@ -4249,6 +4323,7 @@ mod tests {
                 "meetings",
                 "settings",
                 "mail",
+                "posts",
                 "inbox",
                 "close-day",
                 "copy-standup"
@@ -4625,6 +4700,73 @@ mod tests {
                 &json!({"integration": "jira", "title": "t", "preview": "  **To:** x\n\n  body"}),
             ),
         ));
+        // Posts (A15): every row state, the composer and edit forms, the previews, the LinkedIn card, a project.
+        {
+            use crate::trowel_posts as po;
+            let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).unwrap().naive_utc();
+            let now = 1_795_514_400; // 2026-11-24 10:00 UTC
+            let summary = |state: &str, target: &str| {
+                json!({"post": 4, "state": state, "first_line": "Shipped the recorder (finally)", "media": 1,
+                       "media_words": "1 image", "created_by": "human", "created_at": now - 86_400, "updated_at": now,
+                       "blocked": state == "failed", "action": 9,
+                       "targets": [{"platform": "linkedin", "state": target, "error": "LinkedIn refused it",
+                                    "url": "https://www.linkedin.com/feed/update/urn:li:share:1/",
+                                    "visibility": "PUBLIC", "posted_at": now}]})
+            };
+            sent.push(("posts", po::new_row()));
+            for st in ["needs_app", "expired", "not_connected"] {
+                sent.push(("posts", po::signin_row(st)));
+            }
+            for (state, target) in [
+                ("waiting", "draft"),
+                ("sending", "uploading"),
+                ("posted", "posted"),
+                ("deleted", "deleted"),
+                ("failed", "failed"),
+                ("unknown", "unknown"),
+            ] {
+                let sm = summary(state, target);
+                sent.push(("posts", po::post_row(&sm, today, &local)));
+                let post = json!({"post": 4, "state": state, "summary": sm, "blocked": [], "frames": [],
+                    "full": {"post": {"created_by": "agent:claude", "updated_at": now},
+                             "texts": [{"text": "Shipped *it*\n\nSecond", "checks": [{"level": "warn", "code": "email", "message": "Has an email address"}]}],
+                             "media": [{"ord": 0, "path": "/p/a.png", "kind": "image", "alt": "The window", "bytes": 2048}],
+                             "targets": sm["targets"]}});
+                sent.push((
+                    "post preview",
+                    po::post_preview(&post, Some("Sam"), false, today, &local),
+                ));
+                if state == "waiting" {
+                    sent.push(("post form", po::edit_form(&post, &[])));
+                }
+            }
+            sent.push((
+                "post form",
+                po::compose_form(
+                    None,
+                    None,
+                    &[json!({"id": "/p/a.png", "label": "a.png"})],
+                    "PUBLIC",
+                ),
+            ));
+            for (state, days) in [
+                ("connected", 52),
+                ("connected", 3),
+                ("needs_app", 0),
+                ("expired", 0),
+                ("problem", 9),
+            ] {
+                let st = json!({"accounts": [{"state": state, "account": "Sam", "days_left": days, "expires_at": now + days * 86_400, "error": "refused"}],
+                                "posted": 3, "waiting": 1, "public_projects": 2});
+                sent.push(("settings", po::card_row(&st)));
+                sent.push(("card preview", po::card_preview(&st, today, &local)));
+            }
+            for public in [true, false] {
+                let p = json!({"id": 3, "key": "almanac", "name": "Almanac", "public": public, "last_ts": now});
+                sent.push(("settings", po::project_row(&p)));
+                sent.push(("project preview", po::project_preview(&p, today, &local)));
+            }
+        }
         // Protocol v5: rows that push views, the reading views' actions, previews made of blocks.
         for kind in [
             "feature", "session", "pr", "commit", "meeting", "todo", "day",
@@ -4700,7 +4842,37 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .insert(0, timeline);
+        // Posts with ext-ui-4: the Recent media grid, its preview, a post's pictures as image blocks.
+        let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).unwrap().naive_utc();
+        let now = 1_795_600_800;
+        let media = json!({"path": "/p/a.png", "name": "a.png", "folder": "/p", "kind": "image", "bytes": 2048, "modified": now});
+        let video = json!({"path": "/v/d.mp4", "name": "d.mp4", "folder": "/v", "kind": "video", "bytes": 9_000_000,
+                           "modified": now, "frame": "/c/tile.png"});
+        let post = json!({"post": 4, "state": "waiting", "blocked": [], "frames": [{"ord": 1, "file": "/c/f.png"}],
+            "summary": {"media_words": "Video"},
+            "full": {"post": {"created_by": "human", "updated_at": now},
+                     "texts": [{"text": "Hi", "checks": []}],
+                     "media": [{"ord": 0, "path": "/p/a.png", "kind": "image", "alt": "The window", "bytes": 2048},
+                               {"ord": 1, "path": "/v/d.mp4", "kind": "video", "duration_ms": 4000, "bytes": 9_000_000}],
+                     "targets": [{"visibility": "PUBLIC", "state": "draft"}]}});
         vec![
+            (
+                "media",
+                crate::trowel_posts::media_tile(&media, today, &local),
+            ),
+            (
+                "media",
+                crate::trowel_posts::media_tile(&video, today, &local),
+            ),
+            ("media", crate::trowel_posts::typed_tile("/p/b.png")),
+            (
+                "media preview",
+                crate::trowel_posts::media_preview(&video, today, &local),
+            ),
+            (
+                "post preview ui4",
+                crate::trowel_posts::post_preview(&post, None, true, today, &local),
+            ),
             ("registration ui4", registration_for(true, true)),
             (
                 "usage ui4",
@@ -4746,9 +4918,14 @@ mod tests {
             with[0]["search_accessory"],
             json!({"kind": "date", "id": "day", "label": "Pick a day", "value": null, "placeholder": "Pick a day…"})
         );
-        // Apart from it, the ext-ui-4 registration is the v5 one.
+        // Apart from it and the views only ext-ui-4 can draw (a grid), the ext-ui-4 registration is the v5 one.
         let mut same = r.clone();
-        for v in same["views"].as_array_mut().unwrap() {
+        let views = same["views"].as_array_mut().unwrap();
+        assert!(views
+            .iter()
+            .any(|v| v["id"] == "media" && v["layout"] == "grid"));
+        views.retain(|v| v["layout"] != "grid");
+        for v in views {
             v.as_object_mut().unwrap().remove("search_accessory");
         }
         assert_eq!(same, registration(true));
@@ -4760,7 +4937,7 @@ mod tests {
         }
         assert!(!old
             .iter()
-            .any(|b| matches!(b["type"].as_str(), Some("timeline" | "metrics"))));
+            .any(|b| matches!(b["type"].as_str(), Some("timeline" | "metrics" | "image"))));
         for (what, v) in &sent {
             let s = v.to_string();
             assert!(
@@ -4813,13 +4990,23 @@ mod tests {
         }
         let kinds: Vec<&str> = blocks.iter().filter_map(|b| b["type"].as_str()).collect();
         assert!(
-            kinds.contains(&"timeline") && kinds.contains(&"metrics"),
+            kinds.contains(&"timeline") && kinds.contains(&"metrics") && kinds.contains(&"image"),
             "{kinds:?}"
         );
+        for b in blocks.iter().filter(|b| b["type"] == "image") {
+            // An absolute path to a picture Trowel can stat, a caption, a height in Trowel's range.
+            let path = b["path"].as_str().unwrap();
+            assert!(path.starts_with('/') && !path.contains(".."), "{b}");
+            assert!(b["alt"].is_string(), "{b}");
+            assert!(
+                (48..=1200).contains(&b["max_height"].as_i64().unwrap()),
+                "{b}"
+            );
+        }
         for b in blocks {
             let t = b["type"].as_str().unwrap_or("?");
             assert!(
-                BLOCKS.contains(&t) || t == "timeline" || t == "metrics",
+                BLOCKS.contains(&t) || t == "timeline" || t == "metrics" || t == "image",
                 "{b}"
             );
             if t == "timeline" {

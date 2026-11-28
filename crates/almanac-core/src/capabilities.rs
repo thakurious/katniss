@@ -1114,6 +1114,70 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Create a Jira task in AD Sprint 10 for the SKU fix."), say("Tell Robin on Slack the Tidal link is fixed.")],
         ..BASE
     },
+    // ---- Almanac: LinkedIn posts (A15, D26/D27; every post waits for the person's own send) -----------------------
+    Capability {
+        op: "post_create",
+        what: "Write a LinkedIn post and show its exact preview; it waits until the person sends it.",
+        class: Class::Local,
+        undo: Some("pending_discard of the waiting post, by the person"),
+        args: "the text; files by name (social_media); who sees it (connections only)",
+        cli: true,
+        examples: &[say("Draft a LinkedIn post saying I shipped the meeting recorder."), say("Make a post with my last screenshot.")],
+        ..BASE
+    },
+    Capability {
+        op: "post_edit",
+        what: "Change a waiting post's text, audience or files.",
+        class: Class::Local,
+        undo: Some("post_edit with the reply's previous values"),
+        args: "which post, by its words (post_list text); the new text; a file by name; who sees it",
+        examples: &[say("Add the recorder demo video to the post."), say("Make the waiting post connections only.")],
+        ..BASE
+    },
+    Capability {
+        op: "post_list",
+        what: "Posts by state (waiting, sent, problems) and words, with a count for each state.",
+        args: "the state; words in the post",
+        cli: true,
+        examples: &[say("How many posts are waiting?"), say("Did my post about the recorder go out?")],
+        ..BASE
+    },
+    Capability {
+        op: "post_get",
+        what: "One post as it will appear on LinkedIn.",
+        args: "the post, found with post_list's text filter",
+        cli: true,
+        examples: &[say("Read me the post that's waiting.")],
+        ..BASE
+    },
+    Capability {
+        op: "social_media",
+        what: "The newest pictures and videos in the media folders, to attach to a post.",
+        args: "words in the file name",
+        examples: &[say("What screenshots did I take today?")],
+        ..BASE
+    },
+    Capability {
+        op: "social_status",
+        what: "Whether LinkedIn is connected, as whom, and how many days the sign-in has left.",
+        cli: true,
+        examples: &[say("Is LinkedIn connected?"), say("When do I have to sign in to LinkedIn again?")],
+        ..BASE
+    },
+    Capability {
+        op: "social_refresh",
+        what: "Ask LinkedIn who the stored sign-in belongs to (one network call).",
+        args: "the platform (linkedin)",
+        examples: &[say("Check my LinkedIn sign-in.")],
+        ..BASE
+    },
+    Capability {
+        op: "social_projects",
+        what: "Which projects posts may name (public) and which stay private.",
+        cli: true,
+        examples: &[say("Which projects are public?")],
+        ..BASE
+    },
     // ---- Almanac: settings and integrations (the parts that are not the person's alone) --------------------------
     Capability {
         op: "settings_list",
@@ -1834,6 +1898,17 @@ pub const CAPABILITIES: &[Capability] = &[
 /// Ops that are not capabilities, with the reason (V2, `docs/VOICE.md` §4).
 pub const EXCLUDED: &[Exclusion] = &[
     // ---- Almanac ----
+    x(Target::Almanac, "post_retry", "sends a failed post again: sending is the person's (D26)"),
+    x(Target::Almanac, "post_resolve", "the answer to \u{201c}Did it post?\u{201d}: Inbox answers are the person's (D25), and Send it again sends (D26)"),
+    x(Target::Almanac, "post_delete", "removes something public, and asks first (D26)"),
+    x(Target::Almanac, "social_connect", "sign-ins are the person's (D25)"),
+    x(Target::Almanac, "social_app", "the app's secrets are typed by the person, never spoken or shown (D25)"),
+    x(Target::Almanac, "social_disconnect", "sign-ins are the person's (D25)"),
+    x(Target::Almanac, "social_project_public", "what may be made public is the person's choice (D27)"),
+    x(Target::Almanac, "act_info", "Change with AI's head (the typed way to change an item with the model); the assistant changes items with their own ops"),
+    x(Target::Almanac, "act_plan", "Change with AI's proposal: a model call on the typed path; the assistant is the spoken path to the same changes"),
+    x(Target::Almanac, "act_apply", "the person's \u{21b5} on a Change with AI proposal (D29)"),
+    x(Target::Almanac, "act_discard", "throws away a Change with AI proposal on the person's screen"),
     x(Target::Almanac, "hello", "the connection's handshake, not an action"),
     x(Target::Almanac, "subscribe", "the event stream the bar widget and the Island draw from, not an action"),
     x(Target::Almanac, "trowel_call", "the assistant's door to Trowel: each Trowel op has its own entry, which gates it"),
@@ -2487,6 +2562,14 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("remote_tools", "server:enum(slack|jira)!"),
     ("remote_read", "server:enum(slack|jira)!, tool:str!, args:obj"),
     ("remote_propose", "server:enum(slack|jira)!, tool:str!, args:obj"),
+    ("post_create", "text:str!, media:list, visibility:enum(PUBLIC|CONNECTIONS)"),
+    ("post_edit", "post:int!, text:str, visibility:enum(PUBLIC|CONNECTIONS), media:list, add_media:str"),
+    ("post_list", "scope:enum(waiting|sent|problems), text:str, limit:int"),
+    ("post_get", "post:int!"),
+    ("social_media", "text:str, limit:int"),
+    ("social_status", ""),
+    ("social_refresh", "platform:enum(linkedin)!"),
+    ("social_projects", ""),
     ("settings_list", ""),
     ("usage", "days:int"),
     ("doctor", ""),

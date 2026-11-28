@@ -245,7 +245,8 @@ pub fn normalize(field: &str, v: &Value) -> Result<Value, String> {
     })
 }
 
-fn same(field: &str, a: &Value, b: &Value) -> bool {
+/// Whether two values of a field are the same for Jira.
+pub fn same(field: &str, a: &Value, b: &Value) -> bool {
     match (field, a, b) {
         ("labels", Value::Array(x), Value::Array(y)) => {
             let (mut x, mut y): (Vec<&str>, Vec<&str>) = (
@@ -263,7 +264,8 @@ fn same(field: &str, a: &Value, b: &Value) -> bool {
     }
 }
 
-fn existing_update(conn: &Connection, key: &str) -> Result<Option<i64>, Error> {
+/// The edit of `key` already waiting to be sent, if any.
+pub fn existing_update(conn: &Connection, key: &str) -> Result<Option<i64>, Error> {
     conn.query_row(
         "SELECT id FROM pending_actions WHERE integration='jira' AND kind='jira_update' AND state='pending'
          AND json_extract(payload,'$.key')=?1",
