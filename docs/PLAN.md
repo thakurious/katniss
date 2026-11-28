@@ -2463,7 +2463,22 @@ usable for live replies on this laptop**; kept for listening.
 **On the NPU (2026-11-28, the human: "try with npu once"):** after installing `intel-npu-driver` + `intel-npu-compiler` and adding
 the person to `render`, every part compiled for the NPU ("Intel(R) AI Boost", 138 s the first time, then cached) and the speech is
 as clear as on the CPU, but it is still **1.8–2.2 × slower than real time and 6–8 s to line 1**. babelvox's "real time" was not
-reached here. Qwen3-TTS stays out of live replies.
+reached here. Qwen3-TTS stays out of live replies (through babelvox).
+**Qwen3-TTS through qwen3-tts.cpp on the Arc GPU (2026-11-28, the human: "look further on how we can get qwen's voice
+working"): it works live.** predict-woo/qwen3-tts.cpp (MIT, C++17 + GGML, the same engine as whisper.cpp) built with
+`GGML_VULKAN=ON`, the 0.6B Base model at Q8_0 (TeALO/qwen3-tts-gguf, Apache-2.0, 1.3 GB + 273 MB tokenizer). Cold, one
+process per line, it looked slow (3 × real time on a short line: loading and the speaker encoder, 0.9 s, dominate). Warm
+(`native/katniss-tts.cpp`, with `native/qwen3-tts.patch` adding streaming to `synthesize_with_embedding`): models loaded
+once, the speaker embedding made once per voice, `QWEN3_TTS_STREAM_CHUNK_FRAMES=12`: **first audio 0.72–0.81 s after a
+line is sent, each line finished faster than it plays** (2.5–6.0 s for 2.9–6.7 s of audio; at 6 frames first audio is
+0.40 s but generation is right at real time, so it may stall). Transformer and vocoder on `Vulkan0`; on the CPU alone it is
+1.6 × slower than real time (the vocoder is what the GPU saves). Whisper heard all five lines word for word in every voice
+tried (a Qwen-made `cindy` reference and the VCTK stock voices vera, eve, anna) at temperature 0.6 with a fixed speaker
+embedding, which also keeps one voice's character steady across lines (the human heard babelvox's vera change line to
+line). Pocket TTS with a Qwen-made reference (Qwen's sound at Pocket's speed) was clear for `cindy`, slurred for `lou`.
+**So Qwen3-TTS is a candidate for live replies, and any clean, licensed reference clip becomes a voice:** VCTK (110
+speakers, CC-BY-4.0), Kyutai's donated voices (CC0), LibriTTS-R (CC-BY-4.0), or voices described in words with the 1.7B
+VoiceDesign model (offline only, to make reference clips). Building it into Almanac is a new native dependency (asks first).
 
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track

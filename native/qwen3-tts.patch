@@ -1,0 +1,49 @@
+diff --git i/CMakeLists.txt w/CMakeLists.txt
+index e1b58b1..e24527e 100644
+--- i/CMakeLists.txt
++++ w/CMakeLists.txt
+@@ -294,3 +294,7 @@ add_test(NAME decoder_test
+     COMMAND test_decoder
+     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+ )
++
++# Almanac spike (A17.11): a warm voice that reads lines from stdin
++add_executable(katniss-tts src/katniss_tts.cpp)
++target_link_libraries(katniss-tts PRIVATE qwen3_tts)
+diff --git i/src/qwen3_tts.cpp w/src/qwen3_tts.cpp
+index 475e343..ef57e41 100644
+--- i/src/qwen3_tts.cpp
++++ w/src/qwen3_tts.cpp
+@@ -443,7 +443,8 @@ bool Qwen3TTS::extract_speaker_embedding(const float * ref_samples, int32_t n_re
+ 
+ tts_result Qwen3TTS::synthesize_with_embedding(const std::string & text,
+                                                 const float * embedding, int32_t embedding_size,
+-                                                const tts_params & params) {
++                                                const tts_params & params,
++                                                const StreamingAudioCallback & on_audio) {
+     tts_result result;
+ 
+     if (!models_loaded_) {
+@@ -456,7 +457,7 @@ tts_result Qwen3TTS::synthesize_with_embedding(const std::string & text,
+         return result;
+     }
+ 
+-    return synthesize_internal(text, embedding, params, result);
++    return synthesize_internal(text, embedding, params, result, "", on_audio ? &on_audio : nullptr);
+ }
+ 
+ tts_result Qwen3TTS::synthesize_voice_design(const std::string & text,
+diff --git i/src/qwen3_tts.h w/src/qwen3_tts.h
+index 3669113..b34e8b5 100644
+--- i/src/qwen3_tts.h
++++ w/src/qwen3_tts.h
+@@ -141,7 +141,8 @@ public:
+     // embedding_size: must match hidden_size (typically 1024)
+     tts_result synthesize_with_embedding(const std::string & text,
+                                           const float * embedding, int32_t embedding_size,
+-                                          const tts_params & params = tts_params());
++                                          const tts_params & params = tts_params(),
++                                          const StreamingAudioCallback & on_audio = nullptr);
+ 
+     /// Generate speech with in-context voice cloning (ICL mode).
+     /// Combines speaker embedding + reference codec tokens + transcript
