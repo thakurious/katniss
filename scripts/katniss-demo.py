@@ -21,6 +21,7 @@ import os
 import queue
 import random
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -120,6 +121,12 @@ class Voice:
                 if self.busy == 0:
                     break
             time.sleep(0.05)
+        else:
+            # The player stopped taking audio. Seen when an earlier demo was paused with Ctrl Z: its paused pw-play
+            # stalls PipeWire for every stream, so nothing plays and this pipe fills.
+            print("  (her audio is stuck: PipeWire isn't playing. If another demo is paused, end it: jobs, then "
+                  "kill %1)", flush=True)
+            return
         # and until the player has played it
         time.sleep(max(0.0, min(self.play_end - time.monotonic(), end - time.monotonic())))
 
@@ -227,6 +234,9 @@ def main():
     ap.add_argument("--account", default="personal-team-2")
     ap.add_argument("--model", default="sonnet")
     a = ap.parse_args()
+    # Ignored before her helpers start, so they inherit it: a Ctrl Z would pause her pw-play with the job, and a paused
+    # PipeWire client stalls every sound on the laptop.
+    signal.signal(signal.SIGTSTP, signal.SIG_IGN)
 
     # Who and what the person talks about, from the running almanacd (read-only agent connection): the names fix
     # what whisper mishears before the model reads it (A17.4's cleanup), and the model gets them up front (A17.3).
@@ -264,8 +274,11 @@ def main():
     events = queue.Queue()
     threading.Thread(target=lambda: [events.put(l) for l in brain.stdout], daemon=True).start()
 
+    signal.signal(signal.SIGTSTP, lambda *_: print("\n  (Ctrl Z is off here: Ctrl C or say \"quit\" ends the demo)",
+                                                   flush=True))
     print(f"Katniss is ready ({a.voice}; {'real changes' if a.real else 'try-out: changes are only described'}).")
     voice.say("I'm here. What do you need?")
+    voice.wait(limit=20)
     try:
         while True:
             voice.wait()
