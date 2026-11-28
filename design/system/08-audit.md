@@ -18,7 +18,7 @@ Every screen below was rendered and looked at, not inferred: the real panel QML 
 | Memory | All, Features (error), Sessions, PRs |
 | Mail | Write with the compose form, reply selection, empty Waiting to send, action panel |
 | Inbox | Open (empty), Resolved |
-| Katniss settings | Agents, Integrations, Following, Meetings and time, Usage, a setting's form |
+| Agents and integrations | Agents, Integrations, Following, Meetings and time, Usage, a setting's form |
 | Island | compact, split, more, progress, expanded, alert, alert settled |
 
 **Not reachable offscreen:** meeting Review mode (the `review` action sets state but the view did not redraw; may be a real bug, check live), real key events inside form fields, Frosted blur, Quick Look, onboarding steps 2–5, the bar widget, and anything that sends.
@@ -31,7 +31,7 @@ Every screen below was rendered and looked at, not inferred: the real panel QML 
 2. **Jira Edit and Move open to a blank pane for 2–6 s** (only the row's title, centred) before the form appears; there is no loading state.
 3. **Memory → Features: "Can't read this: nothing is stored for feature 592 (not_found)"** as the preview of the first feature.
 4. **The action panel survives Esc in the harness path and overlays later screens**; with no actions it shows "Search actions" with "No matching actions" drawn under the field (Mail, Memory, Inbox).
-5. **Jira "Waiting to send" empty state says "No Jira tasks · Turn Jira on in Katniss settings"** while Jira is on; one empty text serves every scope.
+5. **Jira "Waiting to send" empty state says "No Jira tasks · Turn Jira on in Agents and integrations"** while Jira is on; one empty text serves every scope.
 6. **Katniss keys Katniss drops:** Ctrl T (Start the timer) and Ctrl L (Log time…) show no shortcut in the action panel because Katniss only accepts a fixed key list.
 7. **Rows run under the action bar:** the last list row's icon overlaps the footer text (Ask, Memory, Mail).
 8. **A settings row with no title** (Claude account directory): only a path tag is drawn.
@@ -40,7 +40,7 @@ Every screen below was rendered and looked at, not inferred: the real panel QML 
 ### Text rendering (the "very bad" part)
 
 10. Meeting notes: an h1 "Summary" at ~26 px beside 13 px body; the date line indented as if quoted; bullets indented 40 px; the last line of a long note overprinted by a timestamp ("…creator studio. 03:32").
-11. Links in Qt's default dark blue on a near-black ground (Katniss settings help, Memory, Suggested todos): unreadable.
+11. Links in Qt's default dark blue on a near-black ground (Agents and integrations help, Memory, Suggested todos): unreadable.
 12. Memory session notes: soft line breaks turned into indented runs; tables in Qt's default grid with doubled borders; `[[Katniss/Projects/…|…]]` printed raw in PR notes.
 13. Ask answers: citations as Unicode superscripts (¹ ⁴ ⁹) that are hard to see and impossible to act on; paragraph spacing faked with no-break spaces; sources not shown with the answer; a streaming answer stays plain text.
 14. Property values are one elided line ("We discussed how can be ingest orbit royalty for p…"); labels are a fixed 84 px.

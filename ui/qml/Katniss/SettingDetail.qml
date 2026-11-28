@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "SettingsModel.js" as SettingsModel
 
-// The Settings view's detail card (DECISIONS D26; design system: Katniss settings). The selected setting's title in
+// The Settings view's detail card (DECISIONS D26; design system: Agents and integrations). The selected setting's title in
 // `titleLg`, its description as body text, then its editor: the shortcut recorder, a toggle row, a segmented control,
 // an editable list (rows with remove, "Add folder…"), action rows (an irreversible one asks with a ConfirmSheet), and
 // read-only properties. The list hands it the keyboard with → or ↵ (`enter`); then ↑/↓ move the cursor, ↵/Space act,

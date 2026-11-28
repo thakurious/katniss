@@ -134,7 +134,7 @@ pub fn said(op: &str, p: &Map<String, Value>, r: &Value, today: &str) -> Option<
         "pending_discard" => "Thrown away.".into(),
         "settings_set" => "Saved the setting.".into(),
         "integration_sync" => "Reading it again now.".into(),
-        "integration_select" => "Saved what Katniss follows.".into(),
+        "integration_select" => "Saved what I follow.".into(),
         "integration_purge" => "Forgot everything read from it.".into(),
         "gmail_connect" => "Finish the sign-in in your browser.".into(),
         "projects_rename" => "Renamed the project.".into(),
@@ -149,7 +149,7 @@ pub fn said(op: &str, p: &Map<String, Value>, r: &Value, today: &str) -> Option<
                 "The agent didn't answer.".into()
             }
         }
-        "status" => "Katniss is running.".into(),
+        "status" => "Everything is running.".into(),
         "entity_get" => format!(
             "Here's {}.",
             text(&r["title"]).unwrap_or_else(|| "that item".into())

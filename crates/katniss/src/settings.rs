@@ -1,4 +1,4 @@
-//! `katniss settings …` (A12.1): the same settings Katniss's "Katniss settings" view shows. `set` and `reset` go
+//! `katniss settings …` (A12.1): the same settings the "Agents and integrations" view shows. `set` and `reset` go
 //! through the daemon so they apply at once; with the daemon down they write `settings.toml` directly and say it
 //! is read at the next start. `config.toml` is never rewritten.
 

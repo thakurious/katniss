@@ -188,22 +188,22 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "status",
         what: "The daemon's state and job queue. With integrations_status it explains why something is missing.",
-        tools: &["katniss_status"],
+        tools: &["status"],
         cli: true,
         examples: &[
-            ex("Is Katniss working?", &[c("katniss_status", "{}")]),
-            ex("Is anything stuck in the queue?", &[c("katniss_status", "{}")]),
+            ex("Is Katniss working?", &[c("status", "{}")]),
+            ex("Is anything stuck in the queue?", &[c("status", "{}")]),
         ],
         ..BASE
     },
     Capability {
         op: "integrations_status",
         what: "Jira, Slack and Gmail: on or off, last read, problems, what is followed, previews waiting.",
-        tools: &["katniss_status"],
+        tools: &["status"],
         cli: true,
         examples: &[
-            ex("Is Jira connected?", &[c("katniss_status", "{}")]),
-            ex("When did you last read Slack?", &[c("katniss_status", "{}")]),
+            ex("Is Jira connected?", &[c("status", "{}")]),
+            ex("When did you last read Slack?", &[c("status", "{}")]),
         ],
         ..BASE
     },
@@ -283,7 +283,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "projects_list",
-        what: "The projects Katniss knows (a project is a git repository) and how much is recorded for each.",
+        what: "The projects known (a project is a git repository) and how much is recorded for each.",
         tools: &["list_projects"],
         cli: true,
         examples: &[
@@ -329,7 +329,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "resolve",
-        what: "Turn what the person named into the things Katniss knows, ranked with why: todos (every state), Jira issues, people, Slack, projects, features, meetings; names match by sound too.",
+        what: "Turn what the person named into the things already known, ranked with why: todos (every state), Jira issues, people, Slack, projects, features, meetings; names match by sound too.",
         args: "the words as said; kinds",
         tools: &["find_by_name"],
         examples: &[
@@ -426,7 +426,7 @@ pub const CAPABILITIES: &[Capability] = &[
         tools: &["project_context"],
         examples: &[
             ex("Where does the katniss repo stand?", &[c("project_context", r#"{"cwd": "/home/alex/Projects/katniss"}"#)]),
-            ex("What's going on in Katniss?", &[c("project_context", r#"{"cwd": "/home/alex/Projects/panel"}"#)]),
+            ex("What's going on in Katniss?", &[c("project_context", r#"{"cwd": "/home/alex/Projects/katniss"}"#)]),
         ],
         ..BASE
     },
@@ -443,7 +443,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "ask_history",
-        what: "Questions asked in Katniss's Ask before, with their answers.",
+        what: "Questions asked in Ask before, with their answers.",
         args: "how many",
         examples: &[say("What did I ask Katniss yesterday?")],
         ..BASE
@@ -895,7 +895,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- Katniss: Inbox and previews ----------------------------------------------------------------------------
     Capability {
         op: "inbox_list",
-        what: "Questions and warnings Katniss has for the person; only the person resolves them.",
+        what: "Questions and warnings waiting for the person; only the person resolves them.",
         args: "open or resolved; words in the item",
         tools: &["list_inbox"],
         examples: &[
@@ -919,7 +919,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- Katniss: Slack, mail, Jira -----------------------------------------------------------------------------
     Capability {
         op: "slack_followed",
-        what: "The Slack channels and people Katniss follows, with how much is stored.",
+        what: "The Slack channels and people followed, with how much is stored.",
         tools: &["slack_followed"],
         examples: &[
             ex("Which Slack channels do you follow?", &[c("slack_followed", "{}")]),
@@ -1021,7 +1021,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "jira_issues",
-        what: "The person's Jira issues in active sprints with every field (Katniss's local copy).",
+        what: "The person's Jira issues in active sprints with every field (the local copy).",
         args: "words, status or sprint by name, label, priority, type, project key",
         tools: &["list_jira_issues"],
         examples: &[
@@ -1188,7 +1188,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "usage",
-        what: "The Claude subscription's five-hour and seven-day use, where Katniss's next calls go, and its calls of the last days.",
+        what: "The Claude subscription's five-hour and seven-day use, where the next model calls go, and the calls of the last days.",
         args: "how many days back",
         tools: &["usage_report"],
         cli: true,
@@ -1200,12 +1200,12 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "doctor",
-        what: "Katniss's health checks: config, daemon, database, Claude, vault, Katniss, speech models, audio, disk.",
-        tools: &["katniss_doctor"],
+        what: "The health checks: config, daemon, database, Claude, vault, the panel, speech models, audio, disk.",
+        tools: &["health_check"],
         cli: true,
         examples: &[
-            ex("Is anything broken in Katniss?", &[c("katniss_doctor", "{}")]),
-            ex("Check Katniss's health.", &[c("katniss_doctor", "{}")]),
+            ex("Is anything broken in Katniss?", &[c("health_check", "{}")]),
+            ex("Check Katniss's health.", &[c("health_check", "{}")]),
         ],
         ..BASE
     },
@@ -1238,7 +1238,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- D41: what was the person's alone, now the assistant's too, confirmed by the person's yes --------------------
     Capability {
         op: "ask",
-        what: "Ask Katniss a question; the answer streams with numbered sources (one model call). The assistant usually answers from search itself.",
+        what: "Ask a question of the memory; the answer streams with numbered sources (one model call). The assistant usually answers from search itself.",
         class: Class::Spend,
         args: "the question in words",
         cli: true,
@@ -1255,7 +1255,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "settings_set",
-        what: "Change a Katniss setting, or set it back to config.toml's value (null). The person confirms the change.",
+        what: "Change a setting, or set it back to config.toml's value (null). The person confirms the change.",
         class: Class::System,
         args: "the setting by its words (agent writes, primary agent, compose mail); the value in words",
         cli: true,
@@ -1264,14 +1264,14 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "voice_list",
-        what: "Katniss's voices: each one's name, how deep and how clear it is, and which one she speaks in now. To change it, settings_set assistant.voice.",
+        what: "Her voices: each one's name, how deep and how clear it is, and which one she speaks in now. To change it, settings_set assistant.voice.",
         cli: true,
         examples: &[say("Which voices do you have?"), say("What voice are you using?")],
         ..BASE
     },
     Capability {
         op: "voice_preview",
-        what: "Say a line in one of Katniss's voices so the person can hear it before choosing; plays a short sample and changes nothing. Not while a call is recorded.",
+        what: "Say a line in one of her voices so the person can hear it before choosing; plays a short sample and changes nothing. Not while a call is recorded.",
         args: "the voice by name (vera, low and even); optionally the line to say",
         cli: true,
         examples: &[say("Let me hear the Vera voice."), say("Say something in the low Supertonic voice.")],
@@ -1397,25 +1397,25 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "status",
-        what: "Katniss's index: how many files, what it is doing, problems.",
+        what: "The search index: how many files, what it is doing, problems.",
         examples: &[say("Is Katniss still indexing?")],
         ..T
     },
     Capability {
         op: "config_get",
-        what: "Katniss's settings (folders, shortcut, clipboard limits); reading only.",
+        what: "The panel's settings (folders, shortcut, clipboard limits); reading only.",
         examples: &[say("Which folders does Katniss search?")],
         ..T
     },
     Capability {
         op: "model_status",
-        what: "Whether Katniss's search model is downloaded and verified.",
+        what: "Whether the search model is downloaded and verified.",
         examples: &[say("Is the search model downloaded?")],
         ..T
     },
     Capability {
         op: "doctor",
-        what: "Katniss's health report.",
+        what: "The panel's health report.",
         examples: &[say("Is anything wrong with Katniss?")],
         ..T
     },
@@ -1650,7 +1650,7 @@ pub const CAPABILITIES: &[Capability] = &[
         op: "timer_add",
         what: "Add time to a timer (on a finished one: start it again, snooze).",
         class: Class::Local,
-        undo: Some("none: Katniss has no way to take time off (timer_cancel ends it)"),
+        undo: Some("none: there is no way to take time off (timer_cancel ends it)"),
         args: "the timer by its label; the time in words",
         examples: &[say("Five more minutes on the tea timer.")],
         ..T
@@ -1710,7 +1710,7 @@ pub const CAPABILITIES: &[Capability] = &[
         what: "Import snippets from a Raycast JSON file.",
         class: Class::Local,
         undo: Some("snippet_delete of each imported snippet"),
-        args: "the file by name (Katniss's search finds it)",
+        args: "the file by name (search finds it)",
         examples: &[say("Import my Raycast snippets.")],
         ..T
     },
@@ -1719,7 +1719,7 @@ pub const CAPABILITIES: &[Capability] = &[
         what: "Export every snippet to a Raycast JSON file.",
         class: Class::Local,
         undo: Some("none needed: it only writes the export file"),
-        args: "where to (default ~/katniss-panel-snippets.json)",
+        args: "where to (default ~/snippets.json)",
         examples: &[say("Export my snippets.")],
         ..T
     },
@@ -1727,7 +1727,7 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "ext_list",
         what: "Connected and known extensions with their state.",
-        examples: &[say("Is the Katniss extension running?")],
+        examples: &[say("Are my work views running?")],
         ..T
     },
     Capability {
@@ -1736,13 +1736,13 @@ pub const CAPABILITIES: &[Capability] = &[
         class: Class::Local,
         undo: Some("none needed: it comes back as it was"),
         args: "the extension by name",
-        examples: &[say("Restart the Katniss extension.")],
+        examples: &[say("Restart the work views.")],
         ..T
     },
     // ---- D41, Katniss ------------------------------------------------------------------------------------------------
     Capability {
         op: "pause",
-        what: "Pause Katniss's indexing.",
+        what: "Pause indexing the folders.",
         class: Class::Local,
         undo: Some("panel.resume"),
         examples: &[say("Pause indexing while I'm on battery.")],
@@ -1750,7 +1750,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "resume",
-        what: "Resume Katniss's indexing.",
+        what: "Resume indexing the folders.",
         class: Class::Local,
         undo: Some("panel.pause"),
         examples: &[say("Carry on indexing.")],
@@ -1758,7 +1758,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "sync",
-        what: "Make Katniss look at its folders again now.",
+        what: "Look at the indexed folders again now.",
         class: Class::Local,
         undo: Some("none needed: it only re-reads the folders"),
         args: "code too, in words",
@@ -1767,10 +1767,10 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "config_set",
-        what: "Change a Katniss setting (folders, clipboard limits and excluded apps, index speed, timer sound, pop to root, reduce motion, panel background, turning an extension on or off). The person confirms.",
+        what: "Change a panel setting (folders, clipboard limits and excluded apps, index speed, timer sound, pop to root, reduce motion, panel background, turning an extension on or off). The person confirms.",
         class: Class::System,
         args: "the setting by its words; the value in words",
-        examples: &[say("Add my Work folder to Katniss."), say("Turn the Katniss extension off.")],
+        examples: &[say("Add my Work folder to Katniss."), say("Turn the work views off.")],
         ..T
     },
     Capability {
@@ -1782,7 +1782,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "model_download",
-        what: "Download (or cancel downloading) Katniss's search model. The person confirms.",
+        what: "Download (or cancel downloading) the search model. The person confirms.",
         class: Class::System,
         args: "start or cancel",
         examples: &[say("Download the search model.")],
@@ -1790,7 +1790,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "set_hotkey",
-        what: "Change Katniss's shortcut (writes the Hyprland bind). The person confirms.",
+        what: "Change the panel's shortcut (writes the Hyprland bind). The person confirms.",
         class: Class::System,
         args: "the keys in words (super D)",
         examples: &[say("Make Katniss's shortcut super space.")],
@@ -1815,7 +1815,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "clip_import",
-        what: "Copy Omarchy's clipboard history into Katniss's.",
+        what: "Copy Omarchy's clipboard history into the panel's.",
         class: Class::Local,
         undo: Some("panel.clip_delete of the imported entries"),
         examples: &[say("Import my old clipboard history.")],
@@ -1833,7 +1833,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- Katniss `scriptable` ops (Katniss branch scriptable-ops) ------------------------------------------------
     Capability {
         op: "panel_show",
-        what: "Show the panel on a view (clipboard, timers, processes, snippets, settings, Omarchy menu, themes) or a Katniss view (Todos, Jira sprint, Meetings, Inbox, …), with words typed in.",
+        what: "Show the panel on a view (clipboard, timers, processes, snippets, settings, Omarchy menu, themes) or a work view (Todos, Jira sprint, Meetings, Inbox, …), with words typed in.",
         class: Class::Local,
         undo: Some("none needed: Esc closes it"),
         args: "the view by name; what to type in",
@@ -1881,13 +1881,13 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "autostart_get",
-        what: "Whether Katniss starts at login.",
+        what: "Whether the panel starts at login.",
         examples: &[say("Does Katniss start when I log in?")],
         ..T
     },
     Capability {
         op: "autostart_set",
-        what: "Turn starting Katniss at login on or off. The person confirms.",
+        what: "Turn starting the panel at login on or off. The person confirms.",
         class: Class::System,
         args: "on or off",
         examples: &[say("Start Katniss when I log in.")],
@@ -1911,7 +1911,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "act_discard", "throws away a Change with AI proposal on the person's screen"),
     x(Target::Katniss, "hello", "the connection's handshake, not an action"),
     x(Target::Katniss, "subscribe", "the event stream the bar widget and the Island draw from, not an action"),
-    x(Target::Katniss, "panel_call", "the assistant's door to Katniss: each Katniss op has its own entry, which gates it"),
+    x(Target::Katniss, "panel_call", "the assistant's door to the panel: each panel op has its own entry, which gates it"),
     x(Target::Katniss, "confirm_list", "what the assistant holds for the person: the host's and the Island's to show"),
     x(
         Target::Katniss,
@@ -1927,7 +1927,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Panel, "text_of_segment", "the panel's preview plumbing; preview covers reading a hit"),
     x(Target::Panel, "subscribe", "an event stream for the panel, not an action"),
     x(Target::Panel, "command_run", "records that a command ran (frecency), not an action"),
-    x(Target::Panel, "clip_ingest", "internal: only Katniss's own capture may send it"),
+    x(Target::Panel, "clip_ingest", "internal: only the panel's own clipboard capture may send it"),
     x(Target::Panel, "proc_unsubscribe", "ends the stream proc_subscribe opened; the host's plumbing"),
     x(Target::Panel, "ext_register", "the extension wire: what an extension sends about itself"),
     x(Target::Panel, "ext_update", "the extension wire"),
@@ -1939,7 +1939,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Panel, "ext_push", "the extension wire"),
     x(Target::Panel, "ext_view_detail", "the extension wire"),
     x(Target::Panel, "ext_view_state", "the extension wire"),
-    x(Target::Panel, "embed_texts", "Katniss's indexing plumbing, not an action"),
+    x(Target::Panel, "embed_texts", "the memory index's plumbing, not an action"),
     x(Target::Panel, "ext_query_main", "the panel's wire for drawing extension rows"),
     x(
         Target::Panel,
@@ -1952,7 +1952,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(
         Target::Panel,
         "ext_run",
-        "the panel's wire for a key pressed in an extension view; the assistant calls Katniss's ops, not Katniss's buttons",
+        "the panel's wire for a key pressed in an extension view; the assistant calls the ops behind the buttons, not the buttons",
     ),
 ];
 
@@ -2110,7 +2110,7 @@ pub fn markdown() -> String {
     let mut out = String::new();
     for (target, title) in [
         (Target::Katniss, "Katniss (`katnissd`)"),
-        (Target::Panel, "Katniss (`katniss-paneld`)"),
+        (Target::Panel, "The panel (`katniss-paneld`)"),
     ] {
         let (ready, only, excluded) = counts(target);
         out.push_str(&format!(

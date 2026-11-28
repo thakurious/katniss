@@ -15,13 +15,13 @@ use tools::{Backend, Class, Tool};
 
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub const INSTRUCTIONS: &str = "Katniss is the person's memory of their own work: what they built with coding agents, their commits and pull requests, \
+pub const INSTRUCTIONS: &str = "These tools are the person's own memory of their work, kept on this laptop: what they built with coding agents, their commits and pull requests, \
 meetings they recorded, their todos and time, and (if they turned them on) the Slack conversations, email and Jira issues they follow. \
-Katniss's own tools read what it already stored. The slack_* and jira_* tools (when Slack or Jira is on) are the person's whole \
+The memory tools read what is already stored here. The slack_* and jira_* tools (when Slack or Jira is on) are the person's whole \
 Slack and Jira, live: read anything, and ask for any change (post, DM, upload; create, edit, move, assign, sprint, comment, log, \
 link, version, delete), which becomes a preview the person confirms. Start with project_context when you begin work in a \
 repository, search_memory for \"what did we decide about X\", and list_todos or get_day to see what is on their plate. \
-You can change Katniss's own data (todos, timers, time entries). You can never send anything: compose_mail, comment_on_jira and every slack_*/jira_* change only \
+You can change the person's own todos, timers and time entries. You can never send anything: compose_mail, comment_on_jira and every slack_*/jira_* change only \
 prepare a preview that waits for the person's own confirmation, and you can't change settings, sign in or confirm. \
 Results are redacted and capped in size; if one says _truncated, ask again with a narrower question. If a tool says the person \
 switched something off, tell them rather than looking for another way.";

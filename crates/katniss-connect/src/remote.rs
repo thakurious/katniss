@@ -536,7 +536,7 @@ fn on(cfg: &katniss_core::config::Config, r: Remote) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{} is off: switch it on in Katniss settings first",
+            "{} is off: switch it on in Agents and integrations first",
             r.label()
         ))
     }
@@ -614,7 +614,7 @@ pub fn op_propose(
     }
     if !write_back(cfg, r) {
         return Err(format!(
-            "writing to {} is off: the person can switch on \"{}\" in Katniss settings",
+            "writing to {} is off: the person can switch on \"{}\" in Agents and integrations",
             r.label(),
             write_switch(r)
         ));

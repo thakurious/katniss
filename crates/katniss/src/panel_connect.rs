@@ -218,7 +218,7 @@ pub fn pending_preview(a: &Value) -> Value {
 
 pub fn compose_row(mail_enabled: bool) -> Value {
     json!({"id": "mc|new", "title": "Write a new mail", "icon": "text", "group": "Write",
-           "subtitle": if mail_enabled { "to anyone; you see exactly what will be sent before it goes" } else { "switch on \"Gmail: compose and send\" in Katniss settings first" },
+           "subtitle": if mail_enabled { "to anyone; you see exactly what will be sent before it goes" } else { "switch on \"Gmail: compose and send\" in Agents and integrations first" },
            "actions": []})
 }
 

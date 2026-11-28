@@ -318,7 +318,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | G3 | Copy Obsidian link built the URL in the view | `obsidian_url` in `entity_get`, `meeting_get`, `day_get` (`katniss_core::paths::obsidian_url`); the extension uses it |
 | G4 | Filters only in views: Work log, Meetings' chips, Inbox | `text` on `time_day` and `inbox_list`; `state` and `text` (and `counts`) on `meeting_list`; the views and MCP tools use them |
 | G5 | The meeting review's prefilled note and "What Speaker N said" were computed in `panel_meetings.rs` | `meeting_get` returns `note_suggestion` and each voice's `excerpt` (`katniss_core::meeting_text`); the forms only show them |
-| G6 | `katniss doctor` only in the CLI (M) | op `doctor` (runs the CLI's checks from outside the daemon, `{checks, failed, warnings, said}`); MCP `katniss_doctor` |
+| G6 | `katniss doctor` only in the CLI (M) | op `doctor` (runs the CLI's checks from outside the daemon, `{checks, failed, warnings, said}`); MCP `health_check` |
 | G7 | CLI `usage` read the database itself | op `usage` over `katniss_llm::report` (the CLI prints the same report); MCP `usage_report`. `katniss search` and `katniss features` keep their offline path by design (A3.5: they work while katnissd is down); their ops `search` and `features_list` give the same |
 | G8 | Processes by name: only a stream | Katniss `proc_list {text, sort, group, limit}` |
 | G9 | Lock keyboard ran the `katniss-panel keyboard lock` CLI from QML | Katniss `keyboard_lock {seconds}`, `keyboard_unlock`, `keyboard_status` (the CLI's own safety, unchanged); KeyLockView sends the op |
@@ -360,8 +360,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
-| `status` | read | — | none | `katniss_status` | "Is Katniss working?" | voice-ready |
-| `integrations_status` | read | — | none | `katniss_status` | "Is Jira connected?" | voice-ready |
+| `status` | read | — | none | `status` | "Is Katniss working?" | voice-ready |
+| `integrations_status` | read | — | none | `status` | "Is Jira connected?" | voice-ready |
 | `jobs_list` | read | — | states in words (failed, queued) | none | "Did any job fail today?" | op-only |
 | `jobs_retry` | local | jobs_cancel while it is still queued | the job, from jobs_list (described by its kind and when it failed) | none | "Try the failed summary job again." | op-only |
 | `jobs_cancel` | local | jobs_retry | the job, from jobs_list | none | "Cancel the queued backfill job." | op-only |
@@ -446,7 +446,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `social_projects` | read | — | none | none | "Which projects are public?" | op-only |
 | `settings_list` | read | — | none | none | "Are agents allowed to change my todos?" | op-only |
 | `usage` | read | — | how many days back | `usage_report` | "How much of my Claude limit have I used?" | voice-ready |
-| `doctor` | read | — | none | `katniss_doctor` | "Is anything broken in Katniss?" | voice-ready |
+| `doctor` | read | — | none | `health_check` | "Is anything broken in Katniss?" | voice-ready |
 | `agent_test` | spend | — | primary or backup | none | "Check that the backup agent works." | op-only |
 | `integration_sync` | local | none needed: reading again changes nothing the person made | jira, slack or gmail | none | "Refresh Jira." | op-only |
 | `integration_options` | read | — | slack or gmail | none | "Which Slack channels could you follow?" | op-only |
@@ -476,11 +476,11 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `act_discard` | — | — | — | none | — | excluded: throws away a Change with AI proposal on the person's screen |
 | `hello` | — | — | — | none | — | excluded: the connection's handshake, not an action |
 | `subscribe` | — | — | — | none | — | excluded: the event stream the bar widget and the Island draw from, not an action |
-| `panel_call` | — | — | — | none | — | excluded: the assistant's door to Katniss: each Katniss op has its own entry, which gates it |
+| `panel_call` | — | — | — | none | — | excluded: the assistant's door to the panel: each panel op has its own entry, which gates it |
 | `confirm_list` | — | — | — | none | — | excluded: what the assistant holds for the person: the host's and the Island's to show |
 | `confirm_answer` | — | — | — | none | — | excluded: the person's answer to a held action (D31): the host sends it on a spoken yes, never the model |
 
-### Katniss (`katniss-paneld`): 0 voice-ready, 68 op-only, 27 excluded
+### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 27 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -522,17 +522,17 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `panel.timer_list` | read | — | none | none | "How long is left on the tea timer?" | op-only |
 | `panel.timer_pause` | local | timer_resume | the timer by its label (timer_list) | none | "Pause the tea timer." | op-only |
 | `panel.timer_resume` | local | timer_pause | the timer by its label | none | "Resume the timer." | op-only |
-| `panel.timer_add` | local | none: Katniss has no way to take time off (timer_cancel ends it) | the timer by its label; the time in words | none | "Five more minutes on the tea timer." | op-only |
+| `panel.timer_add` | local | none: there is no way to take time off (timer_cancel ends it) | the timer by its label; the time in words | none | "Five more minutes on the tea timer." | op-only |
 | `panel.timer_cancel` | local | timer_start with the time that was left and the label | the timer by its label | none | "Cancel the tea timer." | op-only |
 | `panel.snippet_query` | read | — | the snippet's name or keyword as said | none | "Which snippets do I have for addresses?" | op-only |
 | `panel.snippet_get` | read | — | the snippet by name (snippet_query) | none | "What does my signature snippet say?" | op-only |
 | `panel.snippet_save` | local | snippet_delete of a new one, or snippet_save with the previous text | the name, keyword and text in words | none | "Save my new address as a snippet called home address." | op-only |
 | `panel.snippet_delete` | system | — | the snippet by name | none | "Delete the old signature snippet." | op-only |
 | `panel.snippet_paste` | local | none needed: Ctrl+Z in the app | the snippet by name; the blanks' values in words | none | "Paste my signature." | op-only |
-| `panel.snippet_import` | local | snippet_delete of each imported snippet | the file by name (Katniss's search finds it) | none | "Import my Raycast snippets." | op-only |
-| `panel.snippet_export` | local | none needed: it only writes the export file | where to (default ~/katniss-panel-snippets.json) | none | "Export my snippets." | op-only |
-| `panel.ext_list` | read | — | none | none | "Is the Katniss extension running?" | op-only |
-| `panel.ext_restart` | local | none needed: it comes back as it was | the extension by name | none | "Restart the Katniss extension." | op-only |
+| `panel.snippet_import` | local | snippet_delete of each imported snippet | the file by name (search finds it) | none | "Import my Raycast snippets." | op-only |
+| `panel.snippet_export` | local | none needed: it only writes the export file | where to (default ~/snippets.json) | none | "Export my snippets." | op-only |
+| `panel.ext_list` | read | — | none | none | "Are my work views running?" | op-only |
+| `panel.ext_restart` | local | none needed: it comes back as it was | the extension by name | none | "Restart the work views." | op-only |
 | `panel.pause` | local | panel.resume | none | none | "Pause indexing while I'm on battery." | op-only |
 | `panel.resume` | local | panel.pause | none | none | "Carry on indexing." | op-only |
 | `panel.sync` | local | none needed: it only re-reads the folders | code too, in words | none | "Re-index my files." | op-only |
@@ -560,7 +560,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `panel.text_of_segment` | — | — | — | none | — | excluded: the panel's preview plumbing; preview covers reading a hit |
 | `panel.subscribe` | — | — | — | none | — | excluded: an event stream for the panel, not an action |
 | `panel.command_run` | — | — | — | none | — | excluded: records that a command ran (frecency), not an action |
-| `panel.clip_ingest` | — | — | — | none | — | excluded: internal: only Katniss's own capture may send it |
+| `panel.clip_ingest` | — | — | — | none | — | excluded: internal: only the panel's own clipboard capture may send it |
 | `panel.proc_unsubscribe` | — | — | — | none | — | excluded: ends the stream proc_subscribe opened; the host's plumbing |
 | `panel.ext_register` | — | — | — | none | — | excluded: the extension wire: what an extension sends about itself |
 | `panel.ext_update` | — | — | — | none | — | excluded: the extension wire |
@@ -572,12 +572,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `panel.ext_push` | — | — | — | none | — | excluded: the extension wire |
 | `panel.ext_view_detail` | — | — | — | none | — | excluded: the extension wire |
 | `panel.ext_view_state` | — | — | — | none | — | excluded: the extension wire |
-| `panel.embed_texts` | — | — | — | none | — | excluded: Katniss's indexing plumbing, not an action |
+| `panel.embed_texts` | — | — | — | none | — | excluded: the memory index's plumbing, not an action |
 | `panel.ext_query_main` | — | — | — | none | — | excluded: the panel's wire for drawing extension rows |
 | `panel.ext_view_open` | — | — | — | none | — | excluded: the panel's wire: opens a view session for a panel that draws it (showing a view to the person needs a panel op: a gap) |
 | `panel.ext_view_query` | — | — | — | none | — | excluded: the panel's wire |
 | `panel.ext_view_close` | — | — | — | none | — | excluded: the panel's wire |
 | `panel.ext_select` | — | — | — | none | — | excluded: the panel's wire |
-| `panel.ext_run` | — | — | — | none | — | excluded: the panel's wire for a key pressed in an extension view; the assistant calls Katniss's ops, not Katniss's buttons |
+| `panel.ext_run` | — | — | — | none | — | excluded: the panel's wire for a key pressed in an extension view; the assistant calls the ops behind the buttons, not the buttons |
 
 <!-- registry:end -->

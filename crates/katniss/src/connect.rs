@@ -275,7 +275,7 @@ pub fn gmail(cli: &crate::Cli, paths: &Paths, cmd: &GmailCmd) -> anyhow::Result<
         cli.json,
         &json!({"signed_in": true, "scope": granted}),
         || {
-            "Signed in. Turn Gmail on and pick labels under Katniss settings → Follow.\n"
+            "Signed in. Turn Gmail on and pick labels under Agents and integrations → Follow.\n"
                 .to_string()
         },
     );

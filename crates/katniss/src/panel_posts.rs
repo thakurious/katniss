@@ -1,5 +1,5 @@
 //! The Posts view and the LinkedIn parts of Settings (A15, LinkedIn only for now), as the Katniss design system says
-//! (`06-views-katniss.md` §Posts, §Katniss settings): pure functions from the daemon's answers (`post_list`,
+//! (`06-views-katniss.md` §Posts, §Agents and integrations): pure functions from the daemon's answers (`post_list`,
 //! `post_get`, `social_status`, `social_media`, `social_projects`) to rows, previews, forms and Island activities.
 //! Nothing here posts: ↵ on a waiting post confirms its pending action, which the daemon checks byte for byte.
 

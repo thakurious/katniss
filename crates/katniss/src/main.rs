@@ -224,7 +224,7 @@ enum Cmd {
         #[command(flatten)]
         new: social::NewPost,
     },
-    /// Agents and options (the same as Katniss's "Katniss settings"); saved in settings.toml, never in config.toml.
+    /// Agents and options (the same as the "Agents and integrations"); saved in settings.toml, never in config.toml.
     Settings {
         #[command(subcommand)]
         cmd: settings::SettingsCmd,

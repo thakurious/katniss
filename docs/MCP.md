@@ -30,7 +30,7 @@ The server is the command `~/.local/bin/katniss mcp` (no arguments, no environme
 Everything Katniss stores is readable, in 52 tools: the work history (`search_memory`, `get_entity`,
 `get_session_turns`, `list_commits`, `list_prs`, `list_features`, `project_context`, `get_day`, `activity_summary`), todos
 and time, meetings with transcripts, the Inbox, and the local stores of **Slack** (`search_slack`), **Gmail**
-(`search_mail`, `get_mail_thread`) and **Jira** (`list_jira_issues`, `get_jira_issue`), plus `katniss_status` to explain what is connected, `usage_report` (the subscription's use) and `katniss_doctor` (the health checks), and `find_by_name` (what a name or description the person said refers to).
+(`search_mail`, `get_mail_thread`) and **Jira** (`list_jira_issues`, `get_jira_issue`), plus `status` to explain what is connected, `usage_report` (the subscription's use) and `health_check` (the health checks), and `find_by_name` (what a name or description the person said refers to).
 Only what the person chose to follow is ever in those stores.
 
 An agent may change Katniss's own data (`add_todo`, `update_todo`, `set_todo_status`, `snooze_todo`, `start_timer`,

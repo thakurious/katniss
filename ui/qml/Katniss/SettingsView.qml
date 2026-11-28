@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import "SettingsModel.js" as SettingsModel
 
-// Settings (DECISIONS D26; design system: Katniss settings): the list holds the settings, the detail card edits one.
+// Settings (DECISIONS D26; design system: Agents and integrations): the list holds the settings, the detail card edits one.
 // ↵ on a switch flips it from the list; ↵ or → (on an empty query) hands the keys to the editor, Esc brings them
 // back. Tab never moves into the card. An action that cannot be undone asks with the panel's ConfirmSheet.
 ViewBase {

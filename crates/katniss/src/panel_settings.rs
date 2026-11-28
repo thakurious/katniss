@@ -46,7 +46,7 @@ fn choice_label(item: &Value, choice: &str) -> String {
 fn group_of(key: &str) -> &'static str {
     match key {
         "llm.primary" | "llm.backup" | "llm.enabled" => "Agents",
-        k if k.starts_with("assistant.") => "Katniss",
+        k if k.starts_with("assistant.") => "Voice",
         k if k.starts_with("mcp.") => "What agents may do",
         k if k.starts_with("llm.fallback.") => "opencode",
         k if k.starts_with("llm.") => "Claude",
@@ -402,7 +402,7 @@ pub fn preview(list: &Value, key: &str) -> Value {
                 Value::String(s) => choice_label(item, s), other => other.to_string() })})
         }
         "config.toml" => json!({"label": "From", "value": "config.toml"}),
-        _ => json!({"label": "From", "value": "Katniss's default"}),
+        _ => json!({"label": "From", "value": "The default"}),
     });
     props.push(if restart_needed(item) {
         json!({"label": "Applies", "value": "after katnissd restarts", "tone": "warn"})
@@ -529,7 +529,7 @@ mod tests {
              "applies": "live", "value": "pocket-vera", "source": "settings.toml", "base": "supertonic-4"}],
             "agents": {"primary": {}, "backup": null}});
         let row = setting_row(&list["items"][0], &list);
-        assert_eq!(row["group"], "Katniss");
+        assert_eq!(row["group"], "Voice");
         assert_eq!(row["accessories"][0]["text"], "Pocket, Vera");
         assert!(row["actions"]
             .as_array()

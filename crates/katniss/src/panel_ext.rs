@@ -33,7 +33,7 @@ const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
     ("todos", "done", "Nothing done yet", "Todos you finish show up here."),
     ("todos", "suggested", "No suggestions", "Follow-ups from your sessions, meetings and Slack appear here."),
     ("todos", "all", "No todos yet", "Type + and a todo to add your first one."),
-    ("jira", "all", "No sprint tasks", "Your tasks in an active sprint appear here, grouped by sprint. If Jira is off, turn it on in Katniss settings."),
+    ("jira", "all", "No sprint tasks", "Your tasks in an active sprint appear here, grouped by sprint. If Jira is off, turn it on in Agents and integrations."),
     ("jira", "todo", "Nothing to start", "Sprint tasks you haven't started yet appear here."),
     ("jira", "doing", "Nothing in progress", "Sprint tasks you've started appear here."),
     ("jira", "done", "Nothing done yet", "Sprint tasks you finish appear here."),
@@ -46,7 +46,7 @@ const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
     ("settings", "follow", "Nothing to follow yet", "Turn on Slack or Gmail under Integrations, then pick what Katniss may read here."),
     ("settings", "meetings", "No settings match", "Clear the filter to see the call and time settings."),
     ("settings", "usage", "No model calls yet", "Every call Katniss makes to Claude or opencode is counted here."),
-    ("mail", "write", "Nothing to write from", "Turn on Gmail and its compose switch in Katniss settings, then write a mail here."),
+    ("mail", "write", "Nothing to write from", "Turn on Gmail and its compose switch in Agents and integrations, then write a mail here."),
     ("mail", "waiting", "Nothing waiting to send", "Mail you prepare waits here until you press ↵ on it."),
     ("memory", "all", "Nothing yet", "Your work appears here as Katniss learns about it."),
     ("memory", "day", "No Daybooks yet", "A day gets its Daybook when it is closed, by itself in the evening or with Close the day."),
@@ -156,7 +156,7 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
 
 fn registration_base() -> Value {
     json!({
-        "ext": EXT_ID, "name": "Katniss", "version": env!("CARGO_PKG_VERSION"), "icon": "timer",
+        "ext": EXT_ID, "name": "Work", "version": env!("CARGO_PKG_VERSION"), "icon": "timer",
         "commands": [
             {"id": "ask", "name": "Ask Katniss", "subtitle": "Ask about anything you've worked on",
              "keywords": ["ask", "question", "search", "find", "history", "answer", "katniss"],
@@ -176,7 +176,7 @@ fn registration_base() -> Value {
             {"id": "meetings", "name": "Meetings", "subtitle": "Recorded calls: notes, transcripts and todos",
              "keywords": ["calls", "recordings", "transcripts", "notes", "katniss"],
              "opens_view": "meetings", "icon": "audio"},
-            {"id": "settings", "name": "Katniss settings", "subtitle": "Agents, integrations, meetings and usage",
+            {"id": "settings", "name": "Agents and integrations", "subtitle": "Agents, integrations, meetings and usage",
              "keywords": ["settings", "preferences", "config", "agent", "agents", "claude", "opencode", "model", "backup",
                           "usage", "katniss"],
              "opens_view": "settings", "icon": "settings"},
@@ -210,13 +210,13 @@ fn registration_base() -> Value {
              "layout": "list-preview", "default_chip": "all",
              "chips": [{"id": "all", "label": "All"}, {"id": "todo", "label": "To do"}, {"id": "doing", "label": "In progress"},
                        {"id": "done", "label": "Done"}, {"id": "waiting", "label": "Waiting to send"}],
-             "empty": {"title": "No Jira tasks", "subtitle": "Turn Jira on in Katniss settings; tasks of yours in an active sprint appear here, grouped by sprint"}},
+             "empty": {"title": "No Jira tasks", "subtitle": "Turn Jira on in Agents and integrations; tasks of yours in an active sprint appear here, grouped by sprint"}},
             {"id": "worklog", "title": "Work log", "placeholder": "Filter by todo or note",
              "layout": "list-preview", "default_chip": "today",
              "chips": [{"id": "today", "label": "Today"}, {"id": "yesterday", "label": "Yesterday"},
                        {"id": "week", "label": "This week"}],
              "empty": {"title": "Nothing logged", "subtitle": "Start the timer on a todo (Ctrl+T in Todos) or log time by hand (Ctrl+L)"}},
-            {"id": "settings", "title": "Katniss settings", "placeholder": "Filter settings",
+            {"id": "settings", "title": "Agents and integrations", "placeholder": "Filter settings",
              "layout": "list-preview", "default_chip": "agents",
              "chips": [{"id": "agents", "label": "Agents"}, {"id": "integrations", "label": "Integrations"},
                        {"id": "follow", "label": "Follow"}, {"id": "meetings", "label": "Meetings and time"},
@@ -225,7 +225,7 @@ fn registration_base() -> Value {
             {"id": "mail", "title": "Compose mail", "placeholder": "Filter recent mail, or the actions waiting",
              "layout": "list-preview", "default_chip": "write",
              "chips": [{"id": "write", "label": "Write"}, {"id": "waiting", "label": "Waiting to send"}],
-             "empty": {"title": "Nothing here", "subtitle": "Turn on Gmail and its compose switch in Katniss settings, then write a mail here"}},
+             "empty": {"title": "Nothing here", "subtitle": "Turn on Gmail and its compose switch in Agents and integrations, then write a mail here"}},
             {"id": "memory", "title": "Memory", "placeholder": "Filter by title or project",
              "layout": "list-preview", "default_chip": "all",
              "chips": [{"id": "all", "label": "All"}, {"id": "day", "label": "Daybooks"},
@@ -850,7 +850,7 @@ pub fn inbox_detail(kind: &str, body: &str) -> (Vec<Value>, String) {
         "job_dead" => "Katniss tried this job several times and stopped. **Retry** runs it again; **Dismiss** leaves it.",
         "collector_format" => "Katniss couldn't read this source the way it used to, so nothing new was taken from it. Its tool may have changed how it stores its files.",
         "vault_conflict" => "Your sync tool made a conflict copy beside a note Katniss writes. Keep the version you want in Obsidian and delete the other.",
-        "integration" => "A connected service stopped answering the way Katniss expects. Open Katniss settings, Integrations, to see why.",
+        "integration" => "A connected service stopped answering the way Katniss expects. Open Agents and integrations, Integrations, to see why.",
         _ => "Katniss stopped here and needs you to decide.",
     };
     let body = body.trim();
@@ -3678,7 +3678,7 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     // The Phase 17 completion shapes (timeline, metrics, view state, the date accessory, suggestions) likewise.
     let ui4 = v5 && link.has_capability("ext-ui-4");
     link.call("ext_register", registration_for(v5, ui4))
-        .map_err(|e| anyhow::anyhow!("Katniss refused Katniss: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("the panel refused the work views: {e}"))?;
     let (mut reader, writer): (Reader, Writer) = link.split();
     // Buttons pressed on the Island arrive as `island_action` events once subscribed.
     let _ = writer.send("subscribe", json!({"topics": ["island"]}));

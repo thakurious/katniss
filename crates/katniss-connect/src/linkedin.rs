@@ -204,7 +204,7 @@ pub fn login(
                 let body = match &got {
                     Ok(Some((_, st))) if *st == state => "Katniss is connected to LinkedIn. You can close this tab.",
                     Ok(None) => "",
-                    _ => "Katniss could not connect to LinkedIn: see the terminal or Katniss settings.",
+                    _ => "Katniss could not connect to LinkedIn: see the terminal or Agents and integrations.",
                 };
                 let status = if body.is_empty() {
                     "404 Not Found"

@@ -1,5 +1,5 @@
 //! Settings (PLAN A12.1): an overlay `settings.toml` that wins over the hand-edited `config.toml` key by key.
-//! `config.toml` has comments and is never rewritten; Settings (Katniss's "Katniss settings" view, `katniss
+//! `config.toml` has comments and is never rewritten; Settings (the "Agents and integrations" view, `katniss
 //! settings`) only writes the overlay. Only the keys in [`KEYS`] can be set; a value is validated by building
 //! the merged config exactly as `katnissd` will, so a bad value is refused with the reason and never saved.
 

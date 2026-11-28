@@ -227,7 +227,7 @@ pub fn plan_with(
     if !llm.enabled {
         return Err((
             Code::NotReady,
-            "Change with AI needs the model: turn on Background understanding in Katniss settings"
+            "Change with AI needs the model: turn on Background understanding in Agents and integrations"
                 .into(),
         ));
     }

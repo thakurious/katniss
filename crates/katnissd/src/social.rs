@@ -167,11 +167,13 @@ pub fn status(d: &Daemon) -> OpResult {
             li["account"].as_str().unwrap_or("you"),
             li["days_left"].as_i64().unwrap_or(0)
         ),
-        "expired" => "The LinkedIn sign-in has ended. Sign in again from Katniss settings.".into(),
+        "expired" => {
+            "The LinkedIn sign-in has ended. Sign in again from Agents and integrations.".into()
+        }
         "needs_app" => {
             "LinkedIn isn't set up yet. Run katniss social setup in a terminal once.".into()
         }
-        _ => "LinkedIn isn't connected. Sign in from Katniss settings.".into(),
+        _ => "LinkedIn isn't connected. Sign in from Agents and integrations.".into(),
     };
     Ok(json!({
         "said": said,

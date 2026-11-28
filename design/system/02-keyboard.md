@@ -34,7 +34,7 @@ The detail card shows a 2 px `focus` ring while it has focus (reading mode). The
 | Ctrl Delete | Remove / delete / drop the selection. Undoable deletes happen at once with an Undo toast; irreversible ones open a ConfirmSheet |
 | Ctrl Z | Undo the last action while its toast is showing |
 | Ctrl Y | Quick Look the selected file or image (search, clipboard images, screenshots) |
-| Ctrl , | Katniss settings |
+| Ctrl , | Agents and integrations |
 | → (empty query) / Ctrl → | Focus the detail for reading |
 | Esc | Step back, in this order: close the open popover → leave the form or reading zone → clear the query → leave the scope filter for the view's default scope → pop the view → close Katniss |
 | ⌫ on an empty query | Pop the view (in a root view: nothing) |

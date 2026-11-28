@@ -23,7 +23,7 @@ CONFIG_DIR = f"{HOME}/.local/state/omarchy/agents/accounts/claude/personal"
 RUNS = f"{HOME}/.local/share/katniss/llm-runs"
 READ = ["list_todos", "get_todo", "search_memory", "get_entity", "get_day", "list_days", "activity_summary",
         "slack_followed", "search_slack", "get_slack_thread", "list_people", "list_projects", "project_context",
-        "list_jira_issues", "get_jira_issue", "katniss_status", "current_timer", "get_time", "list_meetings",
+        "list_jira_issues", "get_jira_issue", "status", "current_timer", "get_time", "list_meetings",
         "get_meeting", "list_features", "list_inbox", "list_pending_actions"]
 WRITE = ["add_todo", "update_todo", "set_todo_status", "snooze_todo", "start_timer", "stop_timer", "add_time",
          "update_time_entry", "delete_time_entry", "compose_mail", "comment_on_jira", "edit_jira_issue",

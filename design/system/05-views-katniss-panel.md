@@ -53,7 +53,7 @@ Every built-in view, specified. Columns: layout, scopes, row anatomy (title · i
 - **Actions** ↵ End… (ConfirmSheet "End ghostty?" · "2 processes. Unsaved work is lost." · End ↵ / Cancel Esc; protected processes say why and offer Force end in the sheet) · Ctrl ↵ Copy PID.
 - **Status** "CPU 25 % · GPU 30 % · 12.0 of 30.0 GB".
 
-## Katniss settings
+## Agents and integrations
 
 - **Layout** `list-detail`. **Scopes** none; **Sections** General, Folders, Code, Launcher, Clipboard, Index and storage.
 - **Rows** setting icon · name · Acc. the current value as text ("Super D", "On", "4 folders").

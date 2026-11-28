@@ -241,7 +241,7 @@ def expect(view, cfg, name, b, a):
     if name == "shift+enter":
         return a["last"] == "tertiary", "the tertiary action (when there is one)"
     if name == "ctrl+,":
-        return a["view"] == "settings" and a["opened"], "Katniss settings"
+        return a["view"] == "settings" and a["opened"], "Agents and integrations"
     if name in ("right", "ctrl+right"):
         d = cfg["detail"]
         if name == "right" and b["rowStep"] > 1 and not b["query"] and d != "grid":

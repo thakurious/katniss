@@ -1222,7 +1222,7 @@ fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|c| c["name"] == "Katniss settings" && c["opens_view"] == "settings"));
+        .any(|c| c["name"] == "Agents and integrations" && c["opens_view"] == "settings"));
 
     // The Agents chip lists the primary (Claude by default) and the backup.
     panel.push_event(
@@ -1679,7 +1679,7 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
     assert_eq!(features["features"][0]["project"], "ledger", "{features}");
     assert!(features["features"][0]["sessions"].as_i64().unwrap() >= 1);
     assert!(
-        m.tool("katniss_status", json!({})).unwrap()["integrations"]
+        m.tool("status", json!({})).unwrap()["integrations"]
             .as_array()
             .unwrap()
             .len()

@@ -216,10 +216,7 @@ fn composite_tools_combine_calls_and_a_huge_result_is_cut_to_the_cap() {
     let r = ask(
         &server,
         &mut b,
-        &[
-            call("current_timer", json!({})),
-            call("katniss_status", json!({})),
-        ],
+        &[call("current_timer", json!({})), call("status", json!({}))],
     );
     assert_eq!(r[0]["result"]["structuredContent"]["running"]["id"], 2);
     assert_eq!(
@@ -460,4 +457,29 @@ fn a_dry_run_changes_nothing_of_katniss_s_own() {
         vec!["search", "remote_propose"],
         "add_todo never reached the daemon"
     );
+}
+
+/// She speaks as herself (D47, K1): what the model reads never names the product as a third party. The tools are the
+/// person's own memory and her own abilities, so "Katniss knows", "Almanac's timers" or "Trowel's index" would be read
+/// out as if she used someone else's system. People's own words in examples ("Is Katniss working?") are fine.
+#[test]
+fn the_model_reads_no_product_names() {
+    let bad = |what: &str, text: &str| {
+        for name in ["Almanac", "almanac", "Trowel", "trowel", "Katniss"] {
+            assert!(!text.contains(name), "{what} names {name:?}: {text}");
+        }
+    };
+    bad("INSTRUCTIONS", super::INSTRUCTIONS);
+    for t in super::tools::all() {
+        bad(t.name, t.title);
+        bad(t.name, &t.description);
+        bad(t.name, t.name);
+    }
+    for c in katniss_core::capabilities::CAPABILITIES {
+        bad(&c.label(), c.what);
+        bad(&c.label(), c.args);
+        if let Some(u) = c.undo {
+            bad(&c.label(), u);
+        }
+    }
 }

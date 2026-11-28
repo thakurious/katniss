@@ -75,7 +75,7 @@ Katniss and Katniss speak plainly, in the second person, in sentence case.
 
 - **Name things by what people recognize.** "Jira sprint", "Work log", "Waiting to send", not "pending actions" or "connectors".
 - **Actions start with a verb and name the object when it is not obvious:** "Mark done", "Log time…", "Open in Jira", "Forget this meeting". An ellipsis means the action opens a form.
-- **Status is short and factual:** "29 tasks · 3 sprints", "Saved", "Sent to Jira", "Couldn't send: Jira said 403. Sign in again under Katniss settings → Integrations."
+- **Status is short and factual:** "29 tasks · 3 sprints", "Saved", "Sent to Jira", "Couldn't send: Jira said 403. Sign in again under Agents and integrations → Integrations."
 - **Errors say what went wrong and what to do**, never "Error:" or an apology.
 - **Dates:** "Today", "Yesterday", "Tomorrow", weekday names within ±6 days ("Fri"), then "27 Nov", then "27 Nov 2025" outside the current year. Never ISO dates in rows. Times are 24-hour "14:05". Durations "4 h", "1 h 22 min", "45 min", "under a minute".
 - **Counts** go in section headers and scope tabs, right-aligned or after the label, in tabular figures.

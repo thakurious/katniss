@@ -77,7 +77,7 @@ pub fn check(config: &Config, op: &str) -> Result<(), String> {
     match class_of(op) {
         Some(Class::Read) => Ok(()),
         Some(Class::Write) if config.mcp.allow_writes => Ok(()),
-        Some(Class::Write) => Err("the person has switched off agent writes (Katniss settings: \"Agents may change todos, timers and time entries\")".into()),
+        Some(Class::Write) => Err("the person has switched off agent writes (Agents and integrations: \"Agents may change todos, timers and time entries\")".into()),
         Some(Class::Record) if config.mcp.allow_recording => Ok(()),
         Some(Class::Record) => Err("recording a call is the person's to start: they haven't allowed agents to".into()),
         None => Err(format!("agents can't do {op:?}: sending, confirming, settings and sign-ins are only for the person")),

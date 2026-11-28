@@ -162,7 +162,7 @@ fn intro(info: &Value) -> Vec<Value> {
         out.push(b::callout(
             "warning",
             None,
-            "The model is off: turn on Background understanding in Katniss settings first.",
+            "The model is off: turn on Background understanding in Agents and integrations first.",
         ));
     }
     out

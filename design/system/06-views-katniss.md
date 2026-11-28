@@ -4,7 +4,7 @@ Katniss draws through the extension protocol (v5, next section). Each view below
 
 ## Commands in search
 
-Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (timer), Meetings (audio), Memory (book), Inbox (inbox), Compose mail (mail), Posts (send), Katniss settings (settings), Close the day (book-check), Copy standup (clipboard-copy). Each icon is distinct (today Todos and Jira share one, and Close the day shares "text" with Compose mail). Commands show the inline subtitle; no "Command" tag.
+Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (timer), Meetings (audio), Memory (book), Inbox (inbox), Compose mail (mail), Posts (send), Agents and integrations (settings), Close the day (book-check), Copy standup (clipboard-copy). Each icon is distinct (today Todos and Jira share one, and Close the day shares "text" with Compose mail). Commands show the inline subtitle; no "Command" tag.
 
 **Close the day** runs with a progress toast ("Writing today's Daybook…" → "Daybook written · Open it ↵"), then ↵ on the toast opens the Daybook in the Memory `detail` view. **Copy standup** toasts "Standup copied" with "Show" (opens it in a `detail` view).
 
@@ -70,7 +70,7 @@ Say in your own words what should change on one item; the model proposes the exa
 - **Actions** ↵ Mark done (prepares the move to Done) · Ctrl E Edit in Jira… (pushed `form`; loads with a skeleton, never a blank pane) · Ctrl 5 Move… · Ctrl 6 Comment… · Ctrl T Start timer · Ctrl L Log time… · Ctrl 7 Open in Jira.
 - **Edit form** Summary · Status (dropdown, current value selected, duplicates removed) · Priority (segmented: Highest … Lowest, current selected) · Story points (number) · Original estimate · Remaining (durations) · Due (date) · Labels (tags) · Description (multi-line, Markdown) · submit "Prepare the change" → toast "1 change for AD-2320 waits for you · Review ↵" which opens the Waiting to send scope.
 - **Waiting to send scope** rows: send icon · "AD-2320: status → Done, points 5 → 3" · Acc. "not sent" `warning`. Detail: `diff` block, then `actions_hint`. ↵ Send to Jira (progress toast → "Sent to Jira") · Ctrl Delete Discard (undoable).
-- **Empty** per scope; Waiting: "Nothing waiting" · "Edits, moves and comments you prepare wait here until you press ↵." Jira off: "Jira is off" · ↵ Open Katniss settings.
+- **Empty** per scope; Waiting: "Nothing waiting" · "Edits, moves and comments you prepare wait here until you press ↵." Jira off: "Jira is off" · ↵ Open Agents and integrations.
 
 ## Work log
 
@@ -121,7 +121,7 @@ Say in your own words what should change on one item; the model proposes the exa
 - **Form** To (tags over recent addresses, with completion), Cc (tags, optional), Subject, Message (multi-line), When ↵ is pressed on the preview (segmented: Send · Save as draft). The thread id is never shown. Submit "Show the preview" → the `mail` preview in the detail with `actions_hint` "↵ sends exactly this".
 - **Waiting to send** lists mail actions only (Jira actions live in Jira's scope; a combined list lives in Inbox under "Waiting to send").
 
-## Katniss settings
+## Agents and integrations
 
 - **Layout** `list-detail`. **Scopes** Agents · Integrations · Following · Meetings and time · Usage.
 - **Row** setting icon · label · Acc. (1) value tag (`accent` "On", neutral text), (2) `warning` "After restart" or `outline` "config.toml". Every row has a label (today the Claude account directory row has none).
