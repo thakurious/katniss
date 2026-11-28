@@ -454,3 +454,16 @@ as they are said, and folds back when done; optionally a thin screen-edge glow. 
 assistants but with our own look: colours from the Omarchy theme, shapes and motion from the design system, nothing copied.
 Design system and spikes first (I1 light performance, I2 edge glow, I3 sound sync); it stays still and silent in recorded calls
 and Do Not Disturb, honours Reduce motion, and older panels keep the plain activity.
+
+## D49. Live model calls in evaluation runs (human, 2026-11-28)
+The human: "feel free to use llm calls in testing, that would give more realistic results instead of fake claude."
+Recorded as: (1) **opt-in live evaluation runs** may call the real model (`claude -p` on the subscription) to judge how
+Katniss behaves and sounds: real wording, variety, timing, round trips, and an LLM judge of naturalness. They run only when
+asked for (for example `KATNISS_LIVE=1` and ignored tests or a `katniss assistant eval` command), never in plain `cargo test`
+or CI (no sign-in there, and routine runs must not spend the subscription), and each run reports its model-call count and
+the five-hour use before and after. They use the assistant's account (`assistant.claude_config_dir`), and stay under the
+usage guard (stop at 60 % five-hour use). (2) The deterministic tests with the fake `claude` stay: they are what proves
+the gates (nothing sent before the yes, sent once, the model never confirms) on every build. (3) A live run stays a
+try-out (`dry_run`) unless the human asks otherwise: nothing is changed or sent from the person's real accounts.
+Changes CLAUDE.md's "No LLM calls in tests" for these runs only.
+

@@ -82,7 +82,8 @@ are `docs/VOICE.md` (V1–V12); read them before building any feature, and check
 - **Never change a fidelity invariant** of the panel's search to make a test pass (vectors/framing, FTS tokenizer,
   normalization, search constants, prompts, fingerprints, chunking).
 - **No new dependencies** beyond those the docs name without asking the human.
-- **No LLM calls in tests.** Use the fake server and recorded responses.
+- **No LLM calls in `cargo test` or CI.** Use the fake server and recorded responses there. Live model calls are allowed in
+  the opt-in evaluation runs (D49): never run by default, on the assistant's account, with the call count reported.
 - Never weaken a gate or skip a test to get green (incl. cosine ≥ 0.999, the eval targets, `reference/`, `evals/`,
   performance budgets). If a gate can't be met, stop and report with evidence.
 
