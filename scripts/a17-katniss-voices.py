@@ -4,7 +4,7 @@
 Usage: scripts/a17-katniss-voices.py [--out DIR] [--threads 4]
 
 Uses the runtimes and folders of scripts/a17-tts-bench.py (Piper's standalone binary and its voices; sherpa-onnx 2.0.3 with
-Kokoro int8). For each voice: one WAV with the five lines in a row (`<voice>.wav`, 0.5 s between lines), first sound for
+Kokoro int8; `--set new`: Pocket TTS, Supertonic 3 and KittenTTS v0.8 from the same build's tts-models). For each voice: one WAV with the five lines in a row (`<voice>.wav`, 0.5 s between lines), first sound for
 line 1 cold (a new process) and warm (what one more line costs once the model runs: what the long-lived helper pays before
 she starts speaking), and the speed (warm time / audio length). Writes index.md with the table. Stdlib only.
 """
@@ -49,6 +49,43 @@ VOICES = {
 }
 
 
+T = os.path.expanduser("~/.cache/almanac-build/sherpa-tts")
+PK = f"{T}/sherpa-onnx-pocket-tts-int8-2026-01-26/sherpa-onnx-pocket-tts-int8-2026-01-26"
+ST = f"{T}/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+KT = f"{T}/kitten-mini-en-v0_8/kitten-mini-en-v0_8"
+
+
+def pocket(ref):
+    """Pocket TTS (Kyutai, CC-BY-4.0) in sherpa-onnx: the voice comes from a reference clip of a stock voice."""
+    return [f"--pocket-lm-flow={PK}/lm_flow.int8.onnx", f"--pocket-lm-main={PK}/lm_main.int8.onnx",
+            f"--pocket-encoder={PK}/encoder.onnx", f"--pocket-decoder={PK}/decoder.int8.onnx",
+            f"--pocket-text-conditioner={PK}/text_conditioner.onnx", f"--pocket-vocab-json={PK}/vocab.json",
+            f"--pocket-token-scores-json={PK}/token_scores.json", f"--reference-audio={T}/pocket-voices/{ref}.wav"]
+
+
+def supertonic(sid):
+    """Supertonic 3 (Supertone, MIT): ten fixed voice styles in voice.bin."""
+    return [f"--supertonic-duration-predictor={ST}/duration_predictor.int8.onnx",
+            f"--supertonic-text-encoder={ST}/text_encoder.int8.onnx",
+            f"--supertonic-vector-estimator={ST}/vector_estimator.int8.onnx",
+            f"--supertonic-vocoder={ST}/vocoder.int8.onnx", f"--supertonic-tts-json={ST}/tts.json",
+            f"--supertonic-unicode-indexer={ST}/unicode_indexer.bin", f"--supertonic-voice-style={ST}/voice.bin",
+            "--lang=en", f"--sid={sid}"]
+
+
+def kitten(sid):
+    """KittenTTS mini v0.8 (Apache-2.0)."""
+    return [f"--kitten-model={KT}/model.onnx", f"--kitten-voices={KT}/voices.bin", f"--kitten-tokens={KT}/tokens.txt",
+            f"--sid={sid}"]
+
+
+# The second round (2026-11-28): engines in the same sherpa-onnx build that read text without a lexicon.
+NEW = {**{f"pocket-{r}": pocket(r) for r in ("alba", "anna", "azelma", "bria", "caro_davy", "cosette", "eponine", "eve",
+                                             "fantine", "jane", "mary", "vera")},
+       **{f"supertonic-{i}": supertonic(i) for i in range(10)},
+       **{f"kitten-{i}": kitten(i) for i in range(8)}}
+
+
 def join(parts, out):
     """The lines in a row with 0.5 s of silence between them (all parts share a rate)."""
     frames, params = [], None
@@ -66,11 +103,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.expanduser("~/.local/share/almanac/voice-bench/katniss-voices"))
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--set", choices=["first", "new"], default="first")
     a = ap.parse_args()
+    voices = NEW if a.set == "new" else VOICES
     os.makedirs(a.out, exist_ok=True)
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
-        for name, args in VOICES.items():
+        for name, args in voices.items():
             parts, first, err = [], None, None
             for i, line in enumerate(LINES):
                 p = os.path.join(tmp, f"{name}-{i}.wav")
@@ -105,7 +144,7 @@ def main():
             w = f"{f['warm']:.2f} s" if f["warm"] is not None else "?"
             r = f"{f['rtf']:.2f}" if f["rtf"] is not None else "?"
             md.append(f"| {name} | {w} | {f['cold']:.2f} s | {r} | `{name}.wav` |")
-    open(os.path.join(a.out, "index.md"), "w").write("\n".join(md) + "\n")
+    open(os.path.join(a.out, "index.md" if a.set == "first" else "index-new.md"), "w").write("\n".join(md) + "\n")
     print("\n".join(md))
 
 

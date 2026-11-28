@@ -2437,6 +2437,21 @@ Kokoro voice silently drops words outside its lexicon (whisper heard "I'll tell 
 heard the lines back at 89–96 % (alba best, every name right; kristin "Jir", "orth zero"). Median pitch, lowest first: kristin
 147 Hz, lessac 182–188 Hz, ljspeech 195, jenny_dioco 197, alba 204, amy 204, cori 208–218, hfc_female 225. The person picks.
 
+**S6, second round 2026-11-28 (the human: the Piper voices sound robotic; `--set new`, `index-new.md`).** Research: on this laptop
+(Core Ultra 7 258V, Arc 140V iGPU, NPU, 32 GB, no CUDA) the expressive GPU models (Chatterbox, Qwen3-TTS, Orpheus, VibeVoice) are
+too slow; Qwen3-TTS 0.6B reaches ≈ real time on this exact NPU through OpenVINO (babelvox), which is Python and new dependencies.
+The sherpa-onnx 2.0.3 build already here runs three newer models that read text without a lexicon: **Supertonic 3** (Supertone,
+MIT, 129 MB int8, ten fixed styles: 0–4 female, 5–9 male by pitch), **Pocket TTS** (Kyutai, CC-BY-4.0, 98 MB int8, the voice from a
+reference clip of Kyutai's stock voices: VCTK CC-BY, Kyutai's CC0, `cosette` from Expresso CC-BY-NC) and KittenTTS v0.8 (fails here
+without a lexicon: out). Same five lines, warm, sentence at a time:
+| Engine | First sound | × real time | Whisper heard back | Names |
+|---|---|---|---|---|
+| Supertonic 3, styles 0–4 | 0.38–0.47 s | 0.12–0.16 | 93–96 % | all but "Auth0" (heard "auth") |
+| Pocket TTS, 12 stock voices | 0.8–1.6 s | 0.3–0.67 | 80–93 % (vera best) | "Jira"/"FusionAuth" slip on some; short words slip ("On it" → "Ronit") |
+| Piper medium (first round) | 0.11–0.18 s | 0.03–0.05 | 89–96 % | all |
+No new dependency for either: same library and binary, new model files. Pocket's first sound is near A17's 1 s budget for a whole
+sentence; it streams in its own runtime but not in this offline binary. The person picks by ear.
+
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
   (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
