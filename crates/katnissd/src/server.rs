@@ -460,6 +460,8 @@ pub(crate) fn handle(
         "assistant_undo" => crate::assistant::engine::undo_op(d, id, p),
         "assistant_list" => crate::assistant::engine::list(d, id, p),
         "assistant_get" => crate::assistant::engine::get(d, id, p),
+        "assistant_released" => crate::assistant::engine::released(id, p),
+        "assistant_stats" => crate::assistant::engine::stats_op(d, id, p),
         // Her own question: only on her connection (`assistant_call`).
         "assistant_ask" => proto::err(Some(id), Code::Forbidden, "only her own connection asks the person"),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {

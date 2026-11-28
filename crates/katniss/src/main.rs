@@ -2,6 +2,7 @@
 //! also work with the daemon down. Every command takes `--json`.
 
 mod assistant;
+mod assistant_eval;
 mod backfill;
 mod client;
 mod connect;
@@ -77,6 +78,49 @@ enum SetupCmd {
 }
 
 #[derive(Subcommand)]
+enum AssistantCmd {
+    /// How she has sounded, measured from what she said: repetition, acknowledgements, timings, model requests.
+    Stats {
+        /// How many days back.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        /// Only these conversations.
+        #[arg(long = "conversation")]
+        conversations: Vec<i64>,
+    },
+    /// The live evaluation (D49): a fixed set of requests against a temporary daemon of this build, on her account,
+    /// as try-outs. Calls the real model: needs --live or KATNISS_LIVE=1.
+    Eval {
+        #[arg(long)]
+        live: bool,
+        /// The request set (default: the built-in evals/assistant/requests.json).
+        #[arg(long)]
+        set: Option<std::path::PathBuf>,
+        /// Where the run goes (default ~/.cache/katniss-build/eval/<label>-<time>).
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+        /// A name for the run (before, after, …).
+        #[arg(long, default_value = "run")]
+        label: String,
+        /// Only these request ids.
+        #[arg(long)]
+        only: Vec<String>,
+        /// Her voice for the run (a voice id); default the chosen one.
+        #[arg(long)]
+        voice: Option<String>,
+        /// Play her voice instead of throwing it away at its pace.
+        #[arg(long)]
+        aloud: bool,
+        /// Don't start when the five-hour use is at or over this fraction.
+        #[arg(long, default_value_t = 0.60)]
+        max_use: f64,
+        /// The katnissd to run (default: the one beside this katniss).
+        #[arg(long)]
+        katnissd: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum McpCmd {
     /// What the server offers: every tool with what it can do.
     Tools,
@@ -125,7 +169,10 @@ enum Cmd {
     /// Run as a Katniss extension (Katniss starts this itself once `katniss setup panel` has run).
     PanelExt,
     /// Talk to Katniss by typing: `katniss assistant "what's on my plate today?"`; with no words, a conversation here.
+    #[command(args_conflicts_with_subcommands = true)]
     Assistant {
+        #[command(subcommand)]
+        cmd: Option<AssistantCmd>,
         /// What you'd say to her.
         words: Vec<String>,
         /// Carry on a conversation (its number is in every answer).
@@ -472,6 +519,45 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         }
         Cmd::Ask { question } => return ask(cli, paths, &question.join(" ")),
         Cmd::Assistant {
+            cmd:
+                Some(AssistantCmd::Stats {
+                    days,
+                    conversations,
+                }),
+            ..
+        } => return assistant::stats(cli, paths, *days, conversations),
+        Cmd::Assistant {
+            cmd:
+                Some(AssistantCmd::Eval {
+                    live,
+                    set,
+                    out,
+                    label,
+                    only,
+                    voice,
+                    aloud,
+                    max_use,
+                    katnissd,
+                }),
+            ..
+        } => {
+            return assistant_eval::run(
+                paths,
+                &assistant_eval::Opts {
+                    live: *live,
+                    set: set.clone(),
+                    out: out.clone(),
+                    label: label.clone(),
+                    only: only.clone(),
+                    voice: voice.clone(),
+                    aloud: *aloud,
+                    max_use: *max_use,
+                    katnissd: katnissd.clone(),
+                },
+            )
+        }
+        Cmd::Assistant {
+            cmd: None,
             words,
             conversation,
             speak,

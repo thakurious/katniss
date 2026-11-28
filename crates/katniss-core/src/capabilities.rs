@@ -1250,6 +1250,14 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("What did you tell me this morning about the sprint?")],
         ..BASE
     },
+    Capability {
+        op: "assistant_stats",
+        what: "How you have sounded lately, measured from what you said: how often your openings repeat, how often you acknowledged, how soon you spoke, your longest silence while working, and your model requests and seconds per turn.",
+        args: "how many days back",
+        cli: true,
+        examples: &[say("How repetitive have you been this week?"), say("How fast have you been answering me?")],
+        ..BASE
+    },
     // ---- D41: what was the person's alone, now the assistant's too, confirmed by the person's yes --------------------
     Capability {
         op: "ask",
@@ -1943,6 +1951,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_stop", "the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it"),
     x(Target::Katniss, "assistant_undo", "the person's Undo on her last turn (\u{201c}undo that\u{201d} runs it without the model)"),
     x(Target::Katniss, "assistant_ask", "her own question to the person (the ask_person tool), not an action the person takes"),
+    x(Target::Katniss, "assistant_released", "the talk key going up: when her timings start, not an action she takes"),
     // ---- Katniss ----
     x(Target::Panel, "hello", "the connection's handshake, not an action"),
     x(Target::Panel, "panel_opened", "the panel's own bookkeeping, not an action"),
@@ -2593,6 +2602,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("ask", "question:str!, history:any"),
     ("assistant_list", "days:int, limit:int"),
     ("assistant_get", "conversation:int!"),
+    ("assistant_stats", "days:int, conversations:list"),
     ("ask_cancel", "ask:int!"),
     ("settings_set", "changes:obj!"),
     ("voice_list", ""),

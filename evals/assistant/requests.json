@@ -1,0 +1,32 @@
+{
+  "about": "The live evaluation set for how Katniss talks (docs/research/making-katniss-sound-human, D49). Each request is a new conversation, said as if by voice (key down, a moment of speech, key up, then the words); `then` are the person's next turns in the same conversation. Run with `KATNISS_LIVE=1 katniss assistant eval`: a try-out (dry_run) against a temporary daemon on a copy of the live data, so nothing is changed or sent. `slow` marks requests that take her 8-10 s or more.",
+  "requests": [
+    {"id": "plate", "text": "what's on my plate today?", "then": ["anything due tomorrow?"]},
+    {"id": "yesterday", "text": "what did I do yesterday?"},
+    {"id": "prs", "text": "which pull requests are open?"},
+    {"id": "jazer-said", "text": "what did Jazer say yesterday?"},
+    {"id": "sprint", "text": "what's in my sprint?", "then": ["and which of those are in progress?"]},
+    {"id": "td74", "text": "what's TD-74 about?"},
+    {"id": "mail", "text": "any important mail today?"},
+    {"id": "logged", "text": "how much time did I log today?"},
+    {"id": "timing", "text": "what am I timing?"},
+    {"id": "timer", "text": "set a 25 minute timer for tea"},
+    {"id": "remind", "text": "remind me to send the invoice on Friday"},
+    {"id": "move", "text": "move BUGS-93 to in progress"},
+    {"id": "comment", "text": "comment on TD-74 that the fix is on staging"},
+    {"id": "decide", "text": "what did we decide about the mandate retry?"},
+    {"id": "queue", "text": "is anything stuck in the queue?"},
+    {"id": "calls", "text": "which calls did I have with Sasha?"},
+    {"id": "limit", "text": "how much of my Claude limit have I used?"},
+    {"id": "auth", "text": "mark the task for the authentication feature done", "then": ["the second one"]},
+    {"id": "daybook", "text": "send a message to Jazer on Slack with today's Daybook", "then": ["yesterday's please"]},
+    {"id": "weather", "text": "what's the weather like?"},
+    {"id": "mikrank", "text": "tell Mikrank the build is ready"},
+    {"id": "lately", "text": "what have I worked on lately?"},
+    {"id": "robin-sprint", "slow": true, "text": "check what Robin sent me on Slack today and what's left in my sprint"},
+    {"id": "waiting", "slow": true, "text": "what's waiting for me across Slack, mail and Jira?"},
+    {"id": "sasha-payments", "slow": true, "text": "find what Sasha and I discussed about payments this week and whether there's a todo for it"},
+    {"id": "katniss-today", "slow": true, "text": "summarize what I did in katniss today and which pull requests are still open"},
+    {"id": "tech-week", "slow": true, "text": "what did Robin and Jazer say in tech this week, and is any of it about my tickets?"}
+  ]
+}

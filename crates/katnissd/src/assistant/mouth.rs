@@ -32,6 +32,88 @@ pub enum Kind {
 
 type Hook = Box<dyn FnOnce() + Send>;
 
+/// What a line is for, as the journal (`assistant_lines`) and `assistant_stats` name it.
+#[allow(dead_code)] // host and partial lines come with stage 1
+pub mod slot {
+    pub const EARCON: &str = "earcon";
+    pub const ACK: &str = "ack";
+    pub const STEP: &str = "step";
+    pub const HOST: &str = "host";
+    pub const PARTIAL: &str = "partial";
+    pub const STILL: &str = "still";
+    pub const REPLY: &str = "reply";
+    pub const QUESTION: &str = "question";
+    pub const CONFIRM: &str = "confirm";
+    pub const ERROR: &str = "error";
+}
+
+/// Where a line belongs: its turn, its slot, the situation it was chosen in, and the turn's key-up (the clock its
+/// timings are measured on).
+#[derive(Debug, Clone)]
+pub struct Meta {
+    pub conv: i64,
+    pub turn: i64,
+    pub slot: &'static str,
+    pub t0: Instant,
+    pub situation: serde_json::Value,
+    pub mood: Option<String>,
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Self {
+            conv: 0,
+            turn: 0,
+            slot: slot::REPLY,
+            t0: Instant::now(),
+            situation: serde_json::json!({}),
+            mood: None,
+        }
+    }
+}
+
+/// How a line ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Said,
+    /// The queue's rules skipped it (a step with no room, a step gone stale when the reply came).
+    Dropped,
+    /// Cut by barge-in or Stop.
+    Stopped,
+    /// No voice: a recorded call, the voice not installed.
+    Silent,
+}
+
+impl Outcome {
+    pub fn word(self) -> &'static str {
+        match self {
+            Outcome::Said => "said",
+            Outcome::Dropped => "dropped",
+            Outcome::Stopped => "stopped",
+            Outcome::Silent => "silent",
+        }
+    }
+}
+
+/// One line as it went, for the journal.
+#[derive(Debug, Clone)]
+pub struct Record {
+    pub meta: Meta,
+    pub text: String,
+    pub queued: Instant,
+    pub started: Option<Instant>,
+    pub ended: Instant,
+    pub outcome: Outcome,
+    /// How much was heard (characters): all of it when said, an estimate from her pace when cut.
+    pub played_chars: usize,
+}
+
+pub type Journal = Box<dyn Fn(Record) + Send + Sync>;
+
+/// Her pace, characters a second (voice_warm's measurement; the sherpa voices are close), for estimating how much of a
+/// cut line was heard.
+pub const CHARS_PER_SEC: f64 = 14.0;
+
 pub struct Line {
     pub text: String,
     pub kind: Kind,
@@ -39,15 +121,51 @@ pub struct Line {
     pub on_start: Option<Hook>,
     /// Runs when it has been said, stopped or dropped.
     pub on_end: Option<Hook>,
+    pub meta: Meta,
+    queued: Instant,
 }
 
 impl Line {
     pub fn new(kind: Kind, text: &str) -> Self {
+        let slot = match kind {
+            Kind::Ack => slot::ACK,
+            Kind::Step => slot::STEP,
+            Kind::Reply => slot::REPLY,
+        };
         Self {
             text: text.to_string(),
             kind,
             on_start: None,
             on_end: None,
+            meta: Meta {
+                slot,
+                ..Meta::default()
+            },
+            queued: Instant::now(),
+        }
+    }
+
+    /// The same line, placed in its turn.
+    pub fn of(mut self, meta: Meta) -> Self {
+        self.meta = meta;
+        self
+    }
+
+    /// Ends a line that was never said (dropped by the rules or by `stop`).
+    fn end_unsaid(mut self, journal: Option<&Journal>, outcome: Outcome) {
+        if let Some(f) = self.on_end.take() {
+            f();
+        }
+        if let Some(j) = journal {
+            j(Record {
+                meta: self.meta,
+                text: self.text,
+                queued: self.queued,
+                started: None,
+                ended: Instant::now(),
+                outcome,
+                played_chars: 0,
+            });
         }
     }
 }
@@ -61,13 +179,20 @@ struct Inner {
     /// Bumped by `stop`, so a line started before it isn't followed by the rest of the queue.
     epoch: AtomicU64,
     speaker: Box<dyn Speaker>,
+    journal: Option<Journal>,
 }
 
 #[derive(Clone)]
 pub struct Mouth(Arc<Inner>);
 
 impl Mouth {
+    #[cfg(test)]
     pub fn new(speaker: Box<dyn Speaker>) -> Self {
+        Self::with_journal(speaker, None)
+    }
+
+    /// A mouth whose every line, said or not, is written to `journal`.
+    pub fn with_journal(speaker: Box<dyn Speaker>, journal: Option<Journal>) -> Self {
         let inner = Arc::new(Inner {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
@@ -75,6 +200,7 @@ impl Mouth {
             last_start: Mutex::new(None),
             epoch: AtomicU64::new(0),
             speaker,
+            journal,
         });
         let worker = inner.clone();
         std::thread::spawn(move || run(&worker));
@@ -91,6 +217,8 @@ impl Mouth {
             return false;
         }
         line.text = text;
+        line.queued = Instant::now();
+        let journal = self.0.journal.as_ref();
         let mut q = lock(&self.0.queue);
         match line.kind {
             Kind::Reply => {
@@ -101,10 +229,8 @@ impl Mouth {
                     *q = keep;
                     stale.into_iter().collect()
                 };
-                for mut l in stale {
-                    if let Some(f) = l.on_end.take() {
-                        f();
-                    }
+                for l in stale {
+                    l.end_unsaid(journal, Outcome::Dropped);
                 }
             }
             Kind::Step => {
@@ -112,9 +238,7 @@ impl Mouth {
                 let recent = lock(&self.0.last_start).is_some_and(|t| t.elapsed() < STEP_GAP);
                 if busy || recent {
                     drop(q);
-                    if let Some(f) = line.on_end.take() {
-                        f();
-                    }
+                    line.end_unsaid(journal, Outcome::Dropped);
                     return false;
                 }
             }
@@ -129,16 +253,13 @@ impl Mouth {
     pub fn stop(&self) {
         self.0.epoch.fetch_add(1, Ordering::SeqCst);
         let dropped: Vec<Line> = lock(&self.0.queue).drain(..).collect();
-        for mut l in dropped {
-            if let Some(f) = l.on_end.take() {
-                f();
-            }
+        for l in dropped {
+            l.end_unsaid(self.0.journal.as_ref(), Outcome::Stopped);
         }
         self.0.speaker.stop();
     }
 
     /// Whether anything is being said or waits.
-    #[cfg(test)]
     pub fn busy(&self) -> bool {
         !lock(&self.0.queue).is_empty() || lock(&self.0.speaking).is_some()
     }
@@ -172,13 +293,17 @@ fn run(inner: &Inner) {
         };
         let epoch = inner.epoch.load(Ordering::SeqCst);
         let mut on_start = line.on_start.take();
+        let mut sound: Option<Instant> = None;
         let mut started = || {
-            *lock(&inner.last_start) = Some(Instant::now());
+            let t = Instant::now();
+            sound = Some(t);
+            *lock(&inner.last_start) = Some(t);
             if let Some(f) = on_start.take() {
                 f();
             }
         };
-        if let Err(e) = inner.speaker.say(&line.text, &mut started) {
+        let said = inner.speaker.say(&line.text, &mut started);
+        if let Err(e) = &said {
             // Silent (a recorded call, the voice not installed): the screen still has every word.
             eprintln!("katnissd: not spoken ({e}): {}", line.text);
         }
@@ -186,7 +311,29 @@ fn run(inner: &Inner) {
         if let Some(f) = line.on_end.take() {
             f();
         }
-        if inner.epoch.load(Ordering::SeqCst) != epoch {
+        let ended = Instant::now();
+        let cut = inner.epoch.load(Ordering::SeqCst) != epoch;
+        if let Some(j) = &inner.journal {
+            let chars = line.text.chars().count();
+            let (outcome, played) = match (&said, cut, sound) {
+                (Err(_), _, _) | (_, _, None) => (Outcome::Silent, 0),
+                (Ok(()), true, Some(s)) => {
+                    let heard = (ended - s).as_secs_f64() * CHARS_PER_SEC;
+                    (Outcome::Stopped, (heard as usize).min(chars))
+                }
+                (Ok(()), false, Some(_)) => (Outcome::Said, chars),
+            };
+            j(Record {
+                meta: line.meta.clone(),
+                text: line.text.clone(),
+                queued: line.queued,
+                started: sound,
+                ended,
+                outcome,
+                played_chars: played,
+            });
+        }
+        if cut {
             continue; // stopped while it spoke: the queue was emptied already
         }
     }
@@ -227,6 +374,56 @@ impl Speaker for Real {
 
     fn stop(&self) {
         let _ = crate::voice_ops::stop();
+    }
+}
+
+/// A voice with no sound for the end-to-end tests (`KATNISS_FAKE_SPEAKER=<characters a second>[:<ms to first sound>]`):
+/// each line takes as long as she would take to say it, so the queue and the turn see her real pace.
+pub struct Paced {
+    cps: f64,
+    first_ms: u64,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl Paced {
+    /// From `KATNISS_FAKE_SPEAKER`, when it is set.
+    pub fn from_env() -> Option<Self> {
+        let v = std::env::var("KATNISS_FAKE_SPEAKER").ok()?;
+        let mut it = v.split(':');
+        let cps = it.next()?.trim().parse::<f64>().ok()?.max(0.5);
+        let first_ms = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
+        Some(Self {
+            cps,
+            first_ms,
+            stopped: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    fn wait(&self, d: Duration) -> bool {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            if self.stopped.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+}
+
+impl Speaker for Paced {
+    fn say(&self, text: &str, started: &mut dyn FnMut()) -> Result<(), String> {
+        self.stopped.store(false, Ordering::SeqCst);
+        if !self.wait(Duration::from_millis(self.first_ms)) {
+            return Ok(());
+        }
+        started();
+        let secs = text.chars().count() as f64 / self.cps;
+        self.wait(Duration::from_secs_f64(secs));
+        Ok(())
+    }
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
     }
 }
 

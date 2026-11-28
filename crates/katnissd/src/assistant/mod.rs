@@ -15,6 +15,7 @@ pub mod context;
 pub mod engine;
 pub mod fast;
 pub mod mouth;
+pub mod stats;
 pub mod undo;
 
 use std::sync::Mutex;
@@ -171,6 +172,7 @@ pub fn persons_only(op: &str) -> bool {
             | "assistant_answer"
             | "assistant_stop"
             | "assistant_undo"
+            | "assistant_released"
     )
 }
 

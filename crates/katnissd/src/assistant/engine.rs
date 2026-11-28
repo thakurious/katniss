@@ -22,9 +22,9 @@ use serde_json::{json, Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::brain::{self, Brain};
-use super::mouth::{self, Kind, Mouth};
+use super::mouth::{self, slot, Kind, Mouth};
 use super::undo::{self, Undo};
-use super::{ack, context, fast};
+use super::{ack, context, fast, stats};
 use crate::state::{now, Daemon};
 
 type Tx = UnboundedSender<Value>;
@@ -128,10 +128,18 @@ pub struct Turn {
     pub model_turns: i64,
     row: i64,
     started: Instant,
+    /// The key going up (or the typed request): the clock her lines' timings are measured on.
+    pub t0: Instant,
+    /// When things happened, ms from `t0`, and what the model cost (`assistant_turns.timing`).
+    pub timing: Map<String, Value>,
 }
 
 impl Turn {
     fn new(n: i64, source: &str, heard: &str, speak: bool) -> Self {
+        Self::at(n, source, heard, speak, Instant::now())
+    }
+
+    fn at(n: i64, source: &str, heard: &str, speak: bool, t0: Instant) -> Self {
         Self {
             n,
             source: source.into(),
@@ -152,6 +160,16 @@ impl Turn {
             model_turns: 0,
             row: 0,
             started: Instant::now(),
+            t0,
+            timing: Map::new(),
+        }
+    }
+
+    /// Notes that `what` happened now, ms after key-up (the first time only).
+    fn mark(&mut self, what: &str) {
+        if !self.timing.contains_key(what) {
+            let ms = self.t0.elapsed().as_millis() as i64;
+            self.timing.insert(what.into(), json!(ms));
         }
     }
 
@@ -218,6 +236,8 @@ struct Conv {
     starting: bool,
     /// What can still be undone: the turn that changed it, when, and how.
     undos: Vec<(i64, Instant, Undo)>,
+    /// When the talk key went up (`assistant_released`): the next turn's clock starts there.
+    released: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -236,7 +256,55 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn mouth(d: &Arc<Daemon>) -> &'static Mouth {
-    MOUTH.get_or_init(|| Mouth::new(Box::new(mouth::Real { d: d.clone() })))
+    MOUTH.get_or_init(|| {
+        let speaker: Box<dyn mouth::Speaker> = match mouth::Paced::from_env() {
+            Some(p) => Box::new(p),
+            None => Box::new(mouth::Real { d: d.clone() }),
+        };
+        Mouth::with_journal(speaker, Some(journal(d.clone())))
+    })
+}
+
+/// Writes every line she said or meant to say to `assistant_lines` (stage 0: the numbers come from here).
+fn journal(d: Arc<Daemon>) -> mouth::Journal {
+    Box::new(move |r: mouth::Record| {
+        if r.meta.conv == 0 {
+            return;
+        }
+        let ms = |t: Instant| -> i64 {
+            if t >= r.meta.t0 {
+                (t - r.meta.t0).as_millis() as i64
+            } else {
+                -((r.meta.t0 - t).as_millis() as i64)
+            }
+        };
+        let text = redacted(&r.text);
+        let _ = d.db().execute(
+            "INSERT INTO assistant_lines(conversation, turn, at, slot, text, opening, situation, mood, queued_ms, start_ms,
+                                         end_ms, outcome, played_chars)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            rusqlite::params![r.meta.conv, r.meta.turn, now(), r.meta.slot, text, stats::opening(&text),
+                r.meta.situation.to_string(), r.meta.mood, ms(r.queued), r.started.map(ms), ms(r.ended),
+                r.outcome.word(), r.played_chars as i64],
+        );
+    })
+}
+
+/// Where a line of conversation `conv`'s current turn belongs.
+fn meta(conv: i64, slot_name: &'static str, situation: Value) -> mouth::Meta {
+    let convs = lock(&ENGINE.convs);
+    let (turn, t0) = convs
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref())
+        .map_or((0, Instant::now()), |t| (t.n, t.t0));
+    mouth::Meta {
+        conv,
+        turn,
+        slot: slot_name,
+        t0,
+        situation,
+        mood: None,
+    }
 }
 
 fn config(d: &Daemon) -> katniss_core::config::Config {
@@ -327,20 +395,22 @@ fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
         rusqlite::params![conv, at],
     );
     let ms = t.started.elapsed().as_millis() as i64;
+    let timing = Value::Object(t.timing.clone()).to_string();
     if t.row == 0 {
         let _ = db.execute(
-            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             rusqlite::params![conv, t.n, at, t.source, redacted(&t.heard), redacted(&t.understood), redacted(&steps),
-                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms],
+                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing],
         );
         db.last_insert_rowid()
     } else {
         let _ = db.execute(
-            "UPDATE assistant_turns SET understood=?2, steps=?3, say=?4, screen=?5, state=?6, detail=?7, model_turns=?8, ms=?9
+            "UPDATE assistant_turns SET understood=?2, steps=?3, say=?4, screen=?5, state=?6, detail=?7, model_turns=?8, ms=?9,
+                    timing=?10
              WHERE id=?1",
             rusqlite::params![t.row, redacted(&t.understood), redacted(&steps), redacted(&t.say), redacted(&t.screen),
-                t.state.word(), redacted(&detail.to_string()), t.model_turns, ms],
+                t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing],
         );
         t.row
     }
@@ -389,6 +459,7 @@ fn conversation(d: &Daemon, p: &Map<String, Value>, source: &str) -> Result<i64,
             tx: None,
             starting: false,
             undos: Vec::new(),
+            released: None,
         },
     );
     Ok(id)
@@ -496,6 +567,50 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
 
+/// `assistant_released {conversation}`: the talk key went up. The turn that follows (once the words are heard) measures
+/// its timings from here, as the person feels them.
+pub fn released(id: u64, p: &Map<String, Value>) -> Value {
+    let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
+        return bad(id, "\"conversation\" is required");
+    };
+    let mut convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get_mut(&conv) else {
+        return proto::err(
+            Some(id),
+            Code::NotFound,
+            "that conversation is over; start a new one",
+        );
+    };
+    c.released = Some(Instant::now());
+    c.last_used = Instant::now();
+    proto::ok(id, json!({"conversation": conv, "said": "Got it."}))
+}
+
+/// `assistant_stats {days?, conversations?}`: how she has sounded (repetition, acknowledgements, timings, model
+/// requests), from what she said; no model.
+pub fn stats_op(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
+    let conversations: Vec<i64> = p
+        .get("conversations")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let days = p
+        .get("days")
+        .and_then(Value::as_i64)
+        .unwrap_or(7)
+        .clamp(1, 90);
+    let f = stats::Filter {
+        conversations,
+        since: now() - days * 86_400,
+    };
+    let db = d.db();
+    let mut r = stats::compute(&db, &f);
+    if p.get("turns") == Some(&json!(true)) {
+        r["per_turn"] = json!(stats::per_turn(&db, &f));
+    }
+    proto::ok(id, r)
+}
+
 /// What a turn is asked to do.
 struct Ask {
     /// What the person said or typed, shown and kept.
@@ -583,11 +698,39 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
         c.n += 1;
         c.last_used = Instant::now();
         c.tx = Some(tx.clone());
-        let mut t = Turn::new(c.n, &ask.source, &ask.heard, ask.speak);
-        t.row = save(d, conv, &t);
+        // The clock starts at key-up when the ears said so a moment ago (whisper ran in between), else now.
+        let t0 = c
+            .released
+            .take()
+            .filter(|r| r.elapsed() < Duration::from_secs(20))
+            .unwrap_or_else(Instant::now);
+        let mut t = Turn::at(c.n, &ask.source, &ask.heard, ask.speak, t0);
+        let now_ms = t0.elapsed().as_millis() as i64;
+        t.timing.insert("request_ms".into(), json!(now_ms));
+        t.timing.insert(
+            "key_up_epoch_ms".into(),
+            json!(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as i64)
+                    - now_ms
+            ),
+        );
         c.turn = Some(t);
         c.n
     };
+    // Saved with the engine's lock released: the database is never waited for while it is held.
+    let fresh = lock(&ENGINE.convs).get(&conv).and_then(|c| c.turn.clone());
+    if let Some(t) = fresh {
+        let row = save(d, conv, &t);
+        if let Some(t) = lock(&ENGINE.convs)
+            .get_mut(&conv)
+            .and_then(|c| c.turn.as_mut())
+            .filter(|t| t.n == n)
+        {
+            t.row = row;
+        }
+    }
     let _ = tx.send(proto::ok(id, json!({"conversation": conv, "turn": n})));
     let d = d.clone();
     std::thread::spawn(move || {
@@ -672,6 +815,7 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
         };
         t.say = say.clone();
         t.screen = screen.clone();
+        t.mark("outcome_ms");
         if t.stopped {
             t.state = State::Done;
             return;
@@ -680,7 +824,13 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
     };
     if speak {
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let mut line = mouth::Line::new(Kind::Reply, &say);
+        let slot_name = match state {
+            State::Asking => slot::QUESTION,
+            State::Confirm => slot::CONFIRM,
+            State::Error => slot::ERROR,
+            _ => slot::REPLY,
+        };
+        let mut line = mouth::Line::new(Kind::Reply, &say).of(meta(conv, slot_name, json!({})));
         line.on_start = Some(Box::new(move || {
             update(conv, "speaking", json!({}), |t| t.state = State::Speaking);
         }));
@@ -710,7 +860,10 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
             })
             .unwrap_or_default()
     };
-    update(conv, kind, extra, |t| t.state = state);
+    update(conv, kind, extra, |t| {
+        t.state = state;
+        t.mark("final_ms");
+    });
 }
 
 fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
@@ -744,16 +897,18 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
         );
     }
     if speak {
-        let people: Vec<String> = katniss_core::meetings::people_names(&d.db())
-            .unwrap_or_default()
-            .into_iter()
-            .chain(context_people(d))
-            .collect();
+        // Two statements: the database's lock is not reentrant, so it must be let go before `context_people` takes it.
+        let mut people: Vec<String> =
+            katniss_core::meetings::people_names(&d.db()).unwrap_or_default();
+        people.extend(context_people(d));
         let n = lock(&ENGINE.convs).get(&conv).map_or(0, |c| c.n as usize);
-        mouth(d).say(mouth::Line::new(
-            Kind::Ack,
-            &ack::ack(&understood, &people, n),
-        ));
+        mouth(d).say(
+            mouth::Line::new(Kind::Ack, &ack::ack(&understood, &people, n)).of(meta(
+                conv,
+                slot::ACK,
+                json!({"n": n}),
+            )),
+        );
     }
     update(conv, "state", json!({}), |t| t.state = State::Working);
 
@@ -885,7 +1040,11 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             Ok(None) => {
                 if speak && !still_said && last_step.elapsed() > STILL_ON_IT {
                     still_said = true;
-                    mouth(d).say(mouth::Line::new(Kind::Step, "Still on it."));
+                    mouth(d).say(mouth::Line::new(Kind::Step, "Still on it.").of(meta(
+                        conv,
+                        slot::STILL,
+                        json!({}),
+                    )));
                 }
                 if last_step.elapsed() > LINE_WAIT {
                     brain.stop();
@@ -917,7 +1076,11 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                     let lines = std::mem::take(&mut pending_text);
                     for s in &lines {
                         if speak {
-                            mouth(d).say(mouth::Line::new(Kind::Step, s));
+                            mouth(d).say(mouth::Line::new(Kind::Step, s).of(meta(
+                                conv,
+                                slot::STEP,
+                                json!({}),
+                            )));
                         }
                     }
                     let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
@@ -952,7 +1115,21 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
         }
     }
     record_usage(d, &llm.models.assistant, &end, util);
-    update(conv, "state", json!({}), |t| t.model_turns = end.num_turns);
+    update(conv, "state", json!({}), |t| {
+        t.model_turns = end.num_turns;
+        t.mark("result_ms");
+        for (k, v) in [
+            ("requests", end.num_turns),
+            ("model_ms", end.duration_ms),
+            ("input_tokens", end.input_tokens),
+            ("fresh_input_tokens", end.fresh_input_tokens),
+            ("cache_read_tokens", end.cache_read_tokens),
+            ("cache_write_tokens", end.cache_write_tokens),
+            ("output_tokens", end.output_tokens),
+        ] {
+            t.timing.insert(k.into(), json!(v));
+        }
+    });
     if !end.ok {
         let (code, words) = if end.rate_limited {
             ("not_ready", "Claude's usage limit is reached, so I can't think it through now. Timers and recording still work.".to_string())
@@ -1562,10 +1739,15 @@ pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
     let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
         return bad(id, "\"conversation\" is required");
     };
+    // The engine's lock is taken (and let go) before the database's, never while holding it.
+    let live = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref().map(Turn::snapshot));
+    let speaking = MOUTH.get().is_some_and(Mouth::busy);
     let db = d.db();
     let turns: Vec<Value> = db
         .prepare(
-            "SELECT n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms
+            "SELECT n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing
              FROM assistant_turns WHERE conversation = ?1 ORDER BY n",
         )
         .and_then(|mut st| {
@@ -1576,7 +1758,7 @@ pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
                     "steps": js(r.get::<_, String>(5)?), "say": r.get::<_, Option<String>>(6)?,
                     "screen": r.get::<_, Option<String>>(7)?, "state": r.get::<_, String>(8)?,
                     "detail": js(r.get::<_, String>(9)?), "model_turns": r.get::<_, Option<i64>>(10)?,
-                    "ms": r.get::<_, Option<i64>>(11)?}))
+                    "ms": r.get::<_, Option<i64>>(11)?, "timing": js(r.get::<_, String>(12)?)}))
             })?
             .collect()
         })
@@ -1588,12 +1770,25 @@ pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
             "I don't have that conversation (they are kept a week).",
         );
     }
-    let live = lock(&ENGINE.convs)
-        .get(&conv)
-        .and_then(|c| c.turn.as_ref().map(Turn::snapshot));
+    let lines: Vec<Value> = db
+        .prepare(
+            "SELECT turn, slot, text, mood, queued_ms, start_ms, end_ms, outcome, played_chars, situation
+             FROM assistant_lines WHERE conversation = ?1 ORDER BY id",
+        )
+        .and_then(|mut st| {
+            st.query_map([conv], |r| {
+                Ok(json!({"turn": r.get::<_, i64>(0)?, "slot": r.get::<_, String>(1)?, "text": r.get::<_, String>(2)?,
+                    "mood": r.get::<_, Option<String>>(3)?, "queued_ms": r.get::<_, Option<i64>>(4)?,
+                    "start_ms": r.get::<_, Option<i64>>(5)?, "end_ms": r.get::<_, Option<i64>>(6)?,
+                    "outcome": r.get::<_, String>(7)?, "played_chars": r.get::<_, Option<i64>>(8)?,
+                    "situation": serde_json::from_str::<Value>(&r.get::<_, String>(9)?).unwrap_or(Value::Null)}))
+            })?
+            .collect()
+        })
+        .unwrap_or_default();
     proto::ok(
         id,
-        json!({"conversation": conv, "turns": turns, "now": live}),
+        json!({"conversation": conv, "turns": turns, "lines": lines, "now": live, "speaking": speaking}),
     )
 }
 

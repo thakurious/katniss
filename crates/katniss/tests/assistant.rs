@@ -18,10 +18,11 @@ const FAKE_MCP: &str = concat!(
     "/../katniss-connect/tests/fixtures/fake_remote_mcp.py"
 );
 
-struct Root(PathBuf);
+struct Root(PathBuf, Option<String>);
 
 impl Root {
-    fn new(name: &str, extra_config: &str) -> Self {
+    /// `speaker`: her voice is on, played by the daemon's paced fake speaker (`KATNISS_FAKE_SPEAKER`).
+    fn with_voice(name: &str, extra_config: &str, speaker: Option<&str>) -> Self {
         let p = PathBuf::from(format!("/tmp/alma-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         for d in [
@@ -40,16 +41,17 @@ impl Root {
             format!(
                 "[general]\ntimezone = \"UTC\"\n\n[llm]\nenabled = true\n\n[vault]\npath = \"{vault}\"\n\n\
                  [sources]\ngit = false\ngithub = false\nclaude_code_dirs = []\nopencode = false\ncursor = false\ncodex = false\n\n\
-                 [assistant]\nspeak = false\nclaude_config_dir = \"{account}\"\n\n\
+                 [assistant]\nspeak = {speak}\nclaude_config_dir = \"{account}\"\n\n\
                  [slack]\nenabled = true\nwrite_back = true\nuv_bin = \"{mcp}\"\nserver_dir = \"{slack}\"\n\n{extra_config}",
                 vault = p.join("vault").display(),
+                speak = speaker.is_some(),
                 account = p.join("account").display(),
                 mcp = FAKE_MCP,
                 slack = p.join("slack").display(),
             ),
         )
         .unwrap();
-        Self(p)
+        Self(p, speaker.map(String::from))
     }
     fn db(&self) -> PathBuf {
         self.0.join("data/katniss/katniss.sqlite")
@@ -107,6 +109,9 @@ impl Root {
             .env("FAKE_CLAUDE_LOG", self.0.join("claude.log"))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(sp) = &self.1 {
+            c.env("KATNISS_FAKE_SPEAKER", sp);
+        }
         c
     }
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -159,7 +164,11 @@ struct Fx {
 }
 
 fn start(name: &str, extra_config: &str, seed: &str) -> Fx {
-    let root = Root::new(name, extra_config);
+    start_voiced(name, extra_config, seed, None)
+}
+
+fn start_voiced(name: &str, extra_config: &str, seed: &str, speaker: Option<&str>) -> Fx {
+    let root = Root::with_voice(name, extra_config, speaker);
     std::fs::create_dir_all(root.db().parent().unwrap()).unwrap();
     let conn = katniss_core::db::open(&root.db()).unwrap();
     conn.execute_batch(seed).unwrap();
@@ -696,4 +705,51 @@ fn the_cli_talks_to_her_and_a_todo_request_reads_no_clipboard() {
             .any(|v| v["op"] == "clip_query" || v["op"] == "clip_get"),
         "no clipboard read for a todo request"
     );
+}
+
+/// With her voice on, a model turn is said (acknowledgement, step, reply) and every line is journaled with its slot and
+/// timings; `assistant_stats` reads them back. (Before stage 0 a spoken model turn took the database's lock twice and
+/// froze the daemon: the tests ran with the voice off.)
+#[test]
+fn a_spoken_turn_is_said_and_journaled() {
+    let fx = start_voiced(
+        "voiced",
+        "",
+        "INSERT INTO todos(id, text, owner, status, created_at, updated_at) VALUES(7, 'Pacing report', 'me', 'open', 0, 0);",
+        Some("200:20"),
+    );
+    fx.root.tape(json!([
+        {"steps": [{"say": "Let me look at your todos."}, {"tool": "list_todos", "args": {}}],
+         "final": "One thing: the pacing report."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let r = p.call("assistant_begin", json!({"source": "voice"}));
+    let conv = r["conversation"].as_i64().unwrap();
+    let r = p.call("assistant_released", json!({"conversation": conv}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let (_, events) = p.turn(
+        "assistant_turn",
+        json!({"conversation": conv, "text": "what's on my plate today?", "source": "voice"}),
+    );
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    // Every line ends up in the journal once she has finished speaking.
+    let end = Instant::now() + Duration::from_secs(10);
+    let lines = loop {
+        let g = p.call("assistant_get", json!({"conversation": conv}));
+        let lines = g["lines"].as_array().cloned().unwrap_or_default();
+        if g["speaking"] == json!(false) && lines.iter().any(|l| l["slot"] == "reply") {
+            break lines;
+        }
+        assert!(Instant::now() < end, "{g}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let reply = lines.iter().find(|l| l["slot"] == "reply").unwrap();
+    assert_eq!(reply["text"], "One thing: the pacing report.");
+    assert_eq!(reply["outcome"], "said");
+    assert!(reply["start_ms"].as_i64().unwrap() >= 0, "{reply}");
+    assert!(lines.iter().any(|l| l["slot"] == "ack"), "{lines:?}");
+    let s = p.call("assistant_stats", json!({"conversations": [conv]}));
+    assert_eq!(s["turns"], 1, "{s}");
+    assert_eq!(s["model"]["requests_total"], 2.0, "{s}");
+    assert!(s["ms"]["first_word"]["p50"].as_f64().is_some(), "{s}");
 }

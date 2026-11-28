@@ -169,8 +169,17 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     }
     let out = r.out;
     let rendered_ms = started.elapsed().as_millis() as u64;
-    let child = Command::new("pw-play")
-        .arg(&out)
+    // The live evaluation hears nothing: the "player" lasts as long as the audio would (`KATNISS_VOICE_SINK=discard`).
+    let mut player = if crate::voice_warm::discard() {
+        let mut c = Command::new("sleep");
+        c.arg(format!("{:.3}", wav_secs(&out).unwrap_or(1.0)));
+        c
+    } else {
+        let mut c = Command::new("pw-play");
+        c.arg(&out);
+        c
+    };
+    let child = player
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -181,6 +190,29 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         json!({"voice": voice.id, "label": voice.label, "rendered_ms": rendered_ms,
               "said": format!("This is {}.", voice.label)}),
     )
+}
+
+/// How long a WAV file plays: its data size over its byte rate (the header's fields; sherpa writes plain PCM WAVs).
+pub fn wav_secs(path: &std::path::Path) -> Option<f64> {
+    let b = std::fs::read(path).ok()?;
+    if b.len() < 44 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut i = 12;
+    let mut byte_rate = 0u32;
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let size = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        if id == b"fmt " && i + 20 <= b.len() {
+            byte_rate = u32::from_le_bytes([b[i + 16], b[i + 17], b[i + 18], b[i + 19]]);
+        }
+        if id == b"data" {
+            let n = size.min(b.len() - (i + 8));
+            return (byte_rate > 0).then(|| n as f64 / f64::from(byte_rate));
+        }
+        i += 8 + size + (size & 1);
+    }
+    None
 }
 
 /// `voice_stop {}`: stops a preview that is playing.

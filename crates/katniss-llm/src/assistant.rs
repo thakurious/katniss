@@ -149,7 +149,11 @@ pub struct TurnEnd {
     pub text: String,
     pub rate_limited: bool,
     pub num_turns: i64,
+    /// All input tokens: fresh, read from the prompt cache, and written to it.
     pub input_tokens: i64,
+    pub fresh_input_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
     pub output_tokens: i64,
     pub duration_ms: i64,
 }
@@ -244,6 +248,9 @@ pub fn parse_line(line: &str, now: i64) -> Option<Line> {
                 input_tokens: tokens("input_tokens")
                     + tokens("cache_creation_input_tokens")
                     + tokens("cache_read_input_tokens"),
+                fresh_input_tokens: tokens("input_tokens"),
+                cache_read_tokens: tokens("cache_read_input_tokens"),
+                cache_write_tokens: tokens("cache_creation_input_tokens"),
                 output_tokens: tokens("output_tokens"),
                 duration_ms: v["duration_ms"].as_i64().unwrap_or(0),
             }))

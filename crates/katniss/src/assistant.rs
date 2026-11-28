@@ -238,3 +238,79 @@ pub fn run(cli: &Cli, paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::R
         ExitCode::SUCCESS
     })
 }
+
+/// `katniss assistant stats`: the numbers `assistant_stats` computes, as text (or JSON with --json).
+pub fn stats(
+    cli: &Cli,
+    paths: &katniss_core::paths::Paths,
+    days: u32,
+    conversations: &[i64],
+) -> anyhow::Result<ExitCode> {
+    let mut c = Client::connect(&paths.socket())?;
+    let r = c.call(
+        "assistant_stats",
+        json!({"days": days, "conversations": conversations}),
+    )?;
+    crate::print(cli.json, &r, || stats_text(&r));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn stats_text(r: &Value) -> String {
+    let f = |v: &Value| match v.as_f64() {
+        Some(x) if x.fract() == 0.0 => format!("{x:.0}"),
+        Some(x) => format!("{x:.2}"),
+        None => "—".into(),
+    };
+    let s = |v: &Value| {
+        v.as_f64()
+            .map_or("—".into(), |ms| format!("{:.2} s", ms / 1000.0))
+    };
+    let ms = &r["ms"];
+    let mut o = format!("{}\n\n", r["said"].as_str().unwrap_or(""));
+    for (k, v) in [
+        (
+            "turns (to the model)",
+            format!("{} ({})", r["turns"], r["model_turns"]),
+        ),
+        (
+            "openings distinct-1 / -2",
+            format!(
+                "{} / {}",
+                f(&r["openings"]["distinct_1"]),
+                f(&r["openings"]["distinct_2"])
+            ),
+        ),
+        (
+            "opening like one of the last ten",
+            f(&r["openings"]["repeat_share_last10"]),
+        ),
+        ("top-5 opening share", f(&r["openings"]["top5_share"])),
+        ("ack rate", f(&r["ack_rate"])),
+        (
+            "mean spoken line",
+            format!("{} characters", f(&r["lines"]["mean_chars"])),
+        ),
+        ("key-up → first sound p50", s(&ms["first_sound"]["p50"])),
+        ("key-up → first word p50", s(&ms["first_word"]["p50"])),
+        ("key-up → first content p50", s(&ms["first_content"]["p50"])),
+        (
+            "longest silence working (p50 / max)",
+            format!(
+                "{} / {}",
+                s(&ms["longest_silence"]["p50"]),
+                s(&ms["longest_silence"]["max"])
+            ),
+        ),
+        (
+            "model requests per turn (mean)",
+            f(&r["model"]["requests_per_turn"]["mean"]),
+        ),
+        (
+            "seconds per turn (mean)",
+            f(&r["model"]["turn_secs"]["mean"]),
+        ),
+    ] {
+        o.push_str(&format!("  {k:<38} {v}\n"));
+    }
+    o
+}

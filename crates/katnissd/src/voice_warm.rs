@@ -39,8 +39,68 @@ struct Helper {
 static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
 /// The pid of the helper while it speaks a line.
 static BUSY: Mutex<Option<u32>> = Mutex::new(None);
-static PLAYER: Mutex<Option<Child>> = Mutex::new(None);
+static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
 static REAPER: Once = Once::new();
+
+/// Where her audio goes: `pw-play`, or (`KATNISS_VOICE_SINK=discard`, the live evaluation) nowhere, at the pace it
+/// would play, so the timings are the real voice's without a sound in the room.
+enum Player {
+    Proc(Child),
+    Pace {
+        start: Option<Instant>,
+        secs: f64,
+        open: bool,
+    },
+}
+
+impl Player {
+    fn alive(&mut self) -> bool {
+        match self {
+            Player::Proc(p) => matches!(p.try_wait(), Ok(None)),
+            Player::Pace { start, secs, open } => {
+                *open || start.is_some_and(|t| t.elapsed().as_secs_f64() < *secs)
+            }
+        }
+    }
+    fn kill(self) {
+        if let Player::Proc(mut p) = self {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+    }
+}
+
+/// Whether audio is thrown away at playing pace instead of played (`KATNISS_VOICE_SINK=discard`).
+pub fn discard() -> bool {
+    std::env::var("KATNISS_VOICE_SINK").is_ok_and(|v| v == "discard")
+}
+
+/// Writes 24 kHz mono f32 into the paced nothing of [`Player::Pace`].
+struct PaceWriter;
+
+impl Write for PaceWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match lock(&PLAYER).as_mut() {
+            Some(Player::Pace { start, secs, .. }) => {
+                start.get_or_insert_with(Instant::now);
+                *secs += buf.len() as f64 / 4.0 / 24_000.0;
+                Ok(buf.len())
+            }
+            _ => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for PaceWriter {
+    fn drop(&mut self) {
+        if let Some(Player::Pace { open, .. }) = lock(&PLAYER).as_mut() {
+            *open = false;
+        }
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -116,9 +176,8 @@ fn reaper() {
 
 /// Stops what is playing: the player, and the rest of the line the helper is making.
 pub fn stop() {
-    if let Some(mut p) = lock(&PLAYER).take() {
-        let _ = p.kill();
-        let _ = p.wait();
+    if let Some(p) = lock(&PLAYER).take() {
+        p.kill();
     }
     if let Some(pid) = *lock(&BUSY) {
         let _ = Command::new("kill")
@@ -129,10 +188,7 @@ pub fn stop() {
 
 /// Whether a line is still being made or played.
 pub fn playing() -> bool {
-    lock(&BUSY).is_some()
-        || lock(&PLAYER)
-            .as_mut()
-            .is_some_and(|p| matches!(p.try_wait(), Ok(None)))
+    lock(&BUSY).is_some() || lock(&PLAYER).as_mut().is_some_and(Player::alive)
 }
 
 /// Whether the helper is loaded (for the doctor and tests).
@@ -175,24 +231,34 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
         let _ = helper.child.kill();
         return Err("the voice stopped; try again".into());
     }
-    let mut player = Command::new("pw-play")
-        .args([
-            "--raw",
-            "--format",
-            "f32",
-            "--rate",
-            "24000",
-            "--channels",
-            "1",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("can't play: {e}"))?;
-    let mut sink = player.stdin.take();
-    *lock(&PLAYER) = Some(player);
+    let mut sink: Option<Box<dyn Write + Send>> = if discard() {
+        *lock(&PLAYER) = Some(Player::Pace {
+            start: None,
+            secs: 0.0,
+            open: true,
+        });
+        Some(Box::new(PaceWriter))
+    } else {
+        let mut player = Command::new("pw-play")
+            .args([
+                "--raw",
+                "--format",
+                "f32",
+                "--rate",
+                "24000",
+                "--channels",
+                "1",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("can't play: {e}"))?;
+        let stdin = player.stdin.take();
+        *lock(&PLAYER) = Some(Player::Proc(player));
+        stdin.map(|s| Box::new(s) as Box<dyn Write + Send>)
+    };
     *lock(&BUSY) = Some(helper.child.id());
     let (first_tx, first_rx) = mpsc::channel();
     // Qwen makes speech at ~1.03-1.05 x real time here, so streaming straight out would starve the player between
