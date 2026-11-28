@@ -1,0 +1,184 @@
+{
+  "state": "ready",
+  "status": {
+    "phase": "idle",
+    "main": {"done": 120, "total": 900, "current": "~/Pictures/x.png"},
+    "code": {"done": 0, "total": 0},
+    "missing_roots": [],
+    "unreadable_roots": [],
+    "counts": {
+      "screenshots": 120,
+      "images": 800,
+      "documents": 44,
+      "video": 3,
+      "audio": 9,
+      "code": 0
+    },
+    "worker": "ready",
+    "vectors_loaded": true
+  },
+  "model_status": {
+    "present": true,
+    "verified": true,
+    "bytes": 864676480,
+    "total": 864676480,
+    "downloading": false
+  },
+  "searches": [
+    {
+      "match": "sla",
+      "meaning": "skipped",
+      "groups": [
+        {
+          "kind": "documents",
+          "title": "Documents",
+          "total": 5,
+          "rows": [
+            {"id": "/tmp/slack-export-1.pdf", "name": "slack-export-1.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 901, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-2.pdf", "name": "slack-export-2.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 902, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-3.pdf", "name": "slack-export-3.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 903, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-4.pdf", "name": "slack-export-4.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 904, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}},
+            {"id": "/tmp/slack-export-5.pdf", "name": "slack-export-5.pdf", "folder": "/tmp", "kind": "pdf", "segment": "page", "segment_id": 905, "loc": 1, "excerpt": "«sla» report", "matched_meaning": false, "matched_words": true, "info": {}}
+          ]
+        }
+      ],
+      "weaker": []
+    },
+    {
+      "match": "refund",
+      "meaning": "skipped",
+      "groups": [
+        {
+          "kind": "documents",
+          "title": "Documents",
+          "total": 1,
+          "rows": [
+            {
+              "id": "/home/u/Documents/tax.pdf",
+              "name": "tax.pdf",
+              "folder": "~/Documents",
+              "kind": "pdf",
+              "segment": "page",
+              "segment_id": 812,
+              "loc": 3,
+              "place": "p. 3",
+              "excerpt": "… the «refund» was …",
+              "matched_meaning": true,
+              "matched_words": false,
+              "reason": "Similar meaning",
+              "modified": 1760000000,
+              "size": 182233,
+              "info": {},
+              "thumb": "thumb://812@132"
+            }
+          ]
+        }
+      ],
+      "weaker": []
+    },
+    {
+      "match": "notes",
+      "meaning": "skipped",
+      "groups": [
+        {
+          "kind": "documents",
+          "title": "Documents",
+          "total": 1,
+          "rows": [
+            {
+              "id": {"b64": "L3RtcC9ub3Rlc/8udHh0", "display": "/tmp/notes\ufffd.txt"},
+              "name": "notes\ufffd.txt",
+              "folder": "/tmp",
+              "kind": "txt",
+              "segment": "file",
+              "segment_id": 1,
+              "excerpt": "meeting notes",
+              "matched_meaning": false,
+              "matched_words": true,
+              "info": {}
+            }
+          ]
+        }
+      ],
+      "weaker": []
+    },
+    {
+      "match": "zebra",
+      "meaning": "used",
+      "groups": [
+        {
+          "kind": "video",
+          "title": "Video",
+          "total": 1,
+          "rows": [
+            {
+              "id": "/home/u/Videos/safari.mp4",
+              "name": "safari.mp4",
+              "folder": "~/Videos",
+              "kind": "video",
+              "segment": "frame",
+              "segment_id": 401,
+              "loc": 6.0,
+              "place": "0:06",
+              "excerpt": "a «zebra» on the savannah",
+              "matched_meaning": true,
+              "matched_words": true,
+              "reason": "Similar meaning",
+              "info": {},
+              "thumb": "thumb://401@132"
+            }
+          ]
+        }
+      ],
+      "weaker": [
+        {
+          "id": "/home/u/Pictures/stripes.png",
+          "name": "stripes.png",
+          "folder": "~/Pictures",
+          "kind": "image",
+          "segment": "file",
+          "segment_id": 402,
+          "place": "",
+          "excerpt": "striped fabric",
+          "matched_meaning": true,
+          "matched_words": false,
+          "reason": "Similar meaning",
+          "info": {}
+        }
+      ]
+    },
+    {
+      "match": "retry",
+      "meaning": "used",
+      "groups": [
+        {
+          "kind": "code",
+          "title": "Code",
+          "total": 1,
+          "rows": [
+            {
+              "id": "/home/u/src/http.rs",
+              "name": "http.rs",
+              "folder": "~/src",
+              "kind": "code",
+              "segment": "lines",
+              "segment_id": 900,
+              "loc": 12.0,
+              "loc_end": 40.0,
+              "place": "L12–40",
+              "excerpt": "fn retry_with_backoff",
+              "matched_meaning": true,
+              "matched_words": true,
+              "reason": "Similar meaning",
+              "info": {}
+            }
+          ]
+        }
+      ],
+      "weaker": []
+    }
+  ],
+  "segments": {
+    "812": "the refund was processed last Tuesday"
+  }
+}

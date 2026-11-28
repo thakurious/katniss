@@ -1,0 +1,16 @@
+<!-- @dsCard group="Detail" height=520 width=520 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Prose</title></head>
+<body>
+<div class="tw-stage" style="width:520px"><div class="tw-detail" style="margin:0;width:100%"><div class="tw-detail-scroll">
+<div><h3 class="tw-dtitle">Orbit royalty ingestion scope and webhook outage</h3><div class="tw-dsub">Wed 25 Nov · 12:12 · 8 min · with Jazer</div></div>
+<div class="tw-prose">
+<h2>Summary</h2>
+<ul><li>Orbit royalty reports have started arriving, but the account holders for those songs don't exist in Madworks yet.</li><li>Jazer asked for a royalty system scoped in three steps: create accounts, register works, then design the royalty flow.</li><li>The Metrix webhook was down for about two hours yesterday evening.</li></ul>
+<h2>Decisions</h2>
+<p>Ingest the reports now and hold the statements until the accounts exist. See <a>AD-2335</a> and the <code>orbit_ingest</code> job.</p>
+<blockquote>"We can't credit anyone until the works are registered."</blockquote>
+</div></div></div></div>
+</body>
+</html>

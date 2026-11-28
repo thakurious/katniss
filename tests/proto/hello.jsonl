@@ -1,0 +1,2 @@
+{"send": {"id": 1, "op": "hello", "protocol": 2, "client": "panel", "pid": 1234}}
+{"recv": {"id": 1, "ok": true, "protocol": 2, "daemon": "0.1.0", "capabilities": ["code", "audio", "video", "ocr", "apps", "clipboard", "calc", "extensions", "ext-ui-2","ext-ui-3","ext-ui-4", "island", "procs", "system", "timers", "snippets", "scriptable"], "state": "ready"}}

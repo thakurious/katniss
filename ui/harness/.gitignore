@@ -1,0 +1,11 @@
+Panel.qml
+out/
+out-slow/
+out-ext/
+out-grp/
+out-mouse/
+out-tokens/
+out-ds/
+out-prose/
+out-p17g/
+.Panel.qml.*

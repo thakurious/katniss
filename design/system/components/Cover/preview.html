@@ -1,0 +1,52 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Cover</title>
+<style>
+  html, body { margin: 0; background: var(--window); }
+  .cv { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--window); }
+  .cv svg { position: absolute; inset: 0; }
+  .slab { fill: var(--accent); }
+  .key { fill: var(--border-strong); }
+  .wide { fill: var(--selected); }
+  .tone { fill: var(--info); }
+  .hot { fill: var(--accent-soft); }
+  .r-window { rx: var(--radius-window); }
+  .r-sm { rx: var(--radius-sm); }
+  .name { position: absolute; left: 40px; bottom: 36px; max-width: 440px; font-family: var(--font-sans); }
+  .name h1 { margin: 0; font-size: 120px; line-height: .92; font-weight: 600; letter-spacing: -0.04em; color: var(--text); }
+  .name p { margin: 12px 0 0; font-size: 14px; line-height: 20px; color: var(--text-secondary); }
+</style></head>
+<body>
+<div class="cv">
+<!--
+  blocks: accent slab 232×212 (radius-window), info block 96×44, accent-soft block 96×44 (radius-sm); ground = window
+  arrangement: one tall slab bleeding off the top-right edge, a keyboard of caps stepping out of it to the left
+  pattern: geometric, modular dense UI → keycap tiles cut by radius-sm, some merged two-wide like Enter and Space,
+           because Trowel is driven from the keyboard and its every action is a keycap
+  scales: tile 44 (space-8 + space-3) on a 52 pitch (tile + space-2), radii radius-sm 6 and radius-window 12
+-->
+<svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
+  <rect class="slab r-window" x="728" y="-12" width="244" height="212"/>
+  <g>
+    <rect class="key r-sm" x="520" y="24" width="44" height="44"/>
+    <rect class="key r-sm" x="572" y="24" width="44" height="44"/>
+    <rect class="wide r-sm" x="624" y="24" width="96" height="44"/>
+    <rect class="key r-sm" x="496" y="76" width="44" height="44"/>
+    <rect class="hot r-sm" x="548" y="76" width="96" height="44"/>
+    <rect class="key r-sm" x="652" y="76" width="44" height="44"/>
+    <rect class="key r-sm" x="544" y="128" width="44" height="44"/>
+    <rect class="key r-sm" x="596" y="128" width="44" height="44"/>
+    <rect class="key r-sm" x="648" y="128" width="44" height="44"/>
+    <rect class="tone r-sm" x="572" y="180" width="96" height="44"/>
+    <rect class="key r-sm" x="676" y="180" width="44" height="44"/>
+    <rect class="wide r-sm" x="624" y="232" width="200" height="44"/>
+    <rect class="key r-sm" x="832" y="232" width="44" height="44"/>
+    <rect class="key r-sm" x="884" y="232" width="44" height="44"/>
+    <rect class="key r-sm" x="780" y="208" width="44" height="16" style="opacity:0"/>
+  </g>
+</svg>
+<div class="name"><h1>Trowel</h1><p>One launcher, one key map, one way to read.</p></div>
+</div>
+</body>
+</html>

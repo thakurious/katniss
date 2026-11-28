@@ -1,0 +1,42 @@
+{"send": {"id": 1, "op": "hello", "protocol": 4, "client": "panel", "pid": 1}}
+{"recv": {"id": 1, "ok": true, "protocol": 4, "daemon": "0.1.0", "capabilities": "*", "state": "ready"}}
+{"send": {"id": 2, "op": "panel_show", "view": "timers"}}
+{"recv": {"id": 2, "ok": false, "error": {"code": "not_ready", "message": "the panel isn't running"}}}
+{"send": {"id": 3, "op": "ext_list"}}
+{"recv": {"id": 3, "ok": true, "extensions": "*"}}
+{"send": {"id": 4, "op": "panel_show", "view": "clipboard", "query": "github"}}
+{"recv": {"event": "panel_show", "view": "clipboard", "query": "github"}}
+{"recv": {"id": 4, "ok": true, "panels": 1}}
+{"send": {"id": 5, "op": "panel_show"}}
+{"recv": {"event": "panel_show"}}
+{"recv": {"id": 5, "ok": true, "panels": 1}}
+{"send": {"id": 6, "op": "panel_show", "view": "Rm -rf"}}
+{"recv": {"id": 6, "ok": false, "error": {"code": "bad_request", "message": "\"Rm -rf\" is not a view name"}}}
+{"send": {"id": 7, "op": "panel_show", "ext": "almanac"}}
+{"recv": {"id": 7, "ok": false, "error": {"code": "bad_request", "message": "an extension's view needs view_id"}}}
+{"send": {"id": 8, "op": "panel_show", "ext": "almanac", "view_id": "todos"}}
+{"recv": {"id": 8, "ok": false, "error": {"code": "not_found", "message": "almanac has no view todos"}}}
+{"send": {"id": 9, "op": "open_url", "url": "https://github.com/o/r/pull/42"}}
+{"recv": {"id": 9, "ok": true}}
+{"send": {"id": 10, "op": "open_url", "url": "obsidian://open?vault=V&file=Almanac%2Fx"}}
+{"recv": {"id": 10, "ok": true}}
+{"send": {"id": 11, "op": "open_url", "url": "file:///etc/passwd"}}
+{"recv": {"id": 11, "ok": false, "error": {"code": "bad_request", "message": "only http, https, mailto and obsidian links open"}}}
+{"send": {"id": 12, "op": "open_url", "url": "https://x.com/a b"}}
+{"recv": {"id": 12, "ok": false, "error": {"code": "bad_request", "message": "only http, https, mailto and obsidian links open"}}}
+{"send": {"id": 13, "op": "proc_list", "text": "obsidian"}}
+{"recv": {"id": 13, "ok": true, "rows": "*", "count": 1, "totals": "*"}}
+{"send": {"id": 14, "op": "proc_list", "text": "no such app"}}
+{"recv": {"id": 14, "ok": true, "rows": [], "count": 0, "totals": "*"}}
+{"send": {"id": 15, "op": "keyboard_status"}}
+{"recv": {"id": 15, "ok": true, "lock": {"locked": false}}}
+{"send": {"id": 16, "op": "keyboard_lock", "seconds": 0}}
+{"recv": {"id": 16, "ok": false, "error": {"code": "bad_request", "message": "lock for how long? seconds must be at least 1"}}}
+{"send": {"id": 17, "op": "keyboard_lock", "seconds": 60}}
+{"recv": {"id": 17, "ok": true, "lock": {"locked": true, "seconds": 60}}}
+{"send": {"id": 18, "op": "keyboard_unlock"}}
+{"recv": {"id": 18, "ok": true, "unlocked": []}}
+{"send": {"id": 19, "op": "autostart_get"}}
+{"recv": {"id": 19, "ok": true, "on": true, "state": "enabled"}}
+{"send": {"id": 20, "op": "autostart_set", "on": true}}
+{"recv": {"id": 20, "ok": true, "on": true, "state": "enabled"}}

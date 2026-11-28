@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.thakurious.trowel",
+  "name": "Trowel",
+  "version": "0.8.0",
+  "author": "thakurious",
+  "description": "App launcher, calculator, clipboard history and on-device file search",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Panel.qml"
+  }
+}
