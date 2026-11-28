@@ -205,6 +205,37 @@ pub fn repeats(line: &str, said: &[String]) -> bool {
     })
 }
 
+/// Whether `line` restates a refusal already said ("I can't message Mikrank, Slack write-back is off" after "I can't
+/// do that: writing to Slack is off"): a negation and a shared content word.
+pub fn restates_refusal(line: &str, refused: &[String]) -> bool {
+    if refused.is_empty() {
+        return false;
+    }
+    let low = line.to_lowercase().replace('\u{2019}', "'");
+    let negates = [
+        "can't",
+        "cannot",
+        "couldn't",
+        "won't",
+        "unable",
+        "not able",
+        "isn't possible",
+        "is off",
+        "switched off",
+    ]
+    .iter()
+    .any(|n| low.contains(n));
+    if !negates {
+        return false;
+    }
+    let w = words(line);
+    refused.iter().any(|r| {
+        words(r)
+            .iter()
+            .any(|x| x.len() > 3 && x != "that" && w.contains(x))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +296,20 @@ mod tests {
         );
         assert_eq!(untag("Sent. [warm] Anything else?"), "Sent. Anything else?");
         assert_eq!(untag("see [the list] here"), "see [the list] here");
+    }
+
+    #[test]
+    fn a_restated_refusal_is_caught() {
+        let r = vec!["I can't do that: writing to Slack is off.".to_string()];
+        assert!(restates_refusal(
+            "I can't message Mikrank, because Slack write-back is switched off.",
+            &r
+        ));
+        assert!(!restates_refusal(
+            "If you turn on \"Slack: offer to post\" in Agents and integrations, I'll prepare it.",
+            &r
+        ));
+        assert!(!restates_refusal("I can't see your calendar.", &[]));
     }
 
     #[test]

@@ -582,6 +582,19 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
         kept.push(json!({"request": rid, "slow": is_slow, "conversation": n, "kept": g}));
     }
     let after = use_of(&account);
+    // What her own process reported on each turn (the rate-limit events of her account), for when the usage endpoint
+    // doesn't answer.
+    let reported: Vec<f64> = rusqlite::Connection::open_with_flags(
+        root.join("data/katniss/katniss.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()
+    .and_then(|c| {
+        c.prepare("SELECT utilization FROM llm_usage WHERE purpose = 'assistant' AND utilization IS NOT NULL ORDER BY ts")
+            .and_then(|mut st| st.query_map([], |r| r.get::<_, f64>(0))?.collect())
+            .ok()
+    })
+    .unwrap_or_default();
     let requests_total = stats["model"]["requests_total"].as_f64().unwrap_or(0.0);
     let summary = json!({
         "label": o.label, "voice": cfg.assistant.voice, "requests": set.len(),
@@ -589,6 +602,7 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
         "use_before": before.as_ref().ok().map(|u| json!({"five_hour": u.0, "seven_day": u.1})),
         "use_after": after.as_ref().ok().map(|u| json!({"five_hour": u.0, "seven_day": u.1})),
         "failures": failures,
+        "use_reported_by_her_turns": {"first": reported.first(), "last": reported.last()},
     });
     let mut ev = String::new();
     for e in &events {
@@ -645,6 +659,13 @@ pub fn report(summary: &Value, all: &Value, slow: &Value, kept: &[Value]) -> Str
         pct(summary["use_before"]["five_hour"].as_f64()),
         pct(summary["use_after"]["five_hour"].as_f64()),
     );
+    if let Some(l) = summary["use_reported_by_her_turns"]["last"].as_f64() {
+        o.push_str(&format!(
+            "Use her turns reported (the binding window): first {}, last {}.\n\n",
+            pct(summary["use_reported_by_her_turns"]["first"].as_f64()),
+            pct(Some(l))
+        ));
+    }
     let ms = &all["ms"];
     let row = |name: &str, v: String| format!("| {name} | {v} |\n");
     o.push_str("| Measure | Value |\n|---|---|\n");

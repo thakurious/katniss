@@ -275,7 +275,10 @@ pub fn found(wk: &Work, result: &str) -> Option<String> {
     if let Some(s) = v.get("said").and_then(Value::as_str) {
         let s = s.trim();
         // A short spoken sentence from the op itself (V8); long ones are the reply's job.
-        if !s.is_empty() && s.chars().count() <= 90 && !s.contains("http") {
+        // Not an empty one ("Here's yesterday.": it says that something came, not what).
+        let empty =
+            s.starts_with("Here's") || s.starts_with("Here is") || s.split_whitespace().count() < 2;
+        if !s.is_empty() && !empty && s.chars().count() <= 90 && !s.contains("http") {
             return Some(s.to_string());
         }
         return None;

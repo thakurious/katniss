@@ -141,6 +141,10 @@ pub struct Turn {
     pub settled: bool,
     /// Her answer was spoken sentence by sentence as she wrote it.
     pub reply_spoken: bool,
+    /// Refusals already said aloud: her sentences restating one are not said again.
+    pub refused: Vec<String>,
+    /// How many sentences of her answer were queued (at most three are spoken; the screen has all of them).
+    pub reply_sentences: usize,
 }
 
 impl Turn {
@@ -174,6 +178,8 @@ impl Turn {
             said: Vec::new(),
             settled: false,
             reply_spoken: false,
+            refused: Vec::new(),
+            reply_sentences: 0,
         }
     }
 
@@ -994,6 +1000,30 @@ fn say_line(
         if kind != Kind::Ack && speech::repeats(&text, &t.said) {
             return false;
         }
+        let answer = matches!(
+            slot_name,
+            slot::REPLY | slot::CONFIRM | slot::ERROR | slot::QUESTION
+        ) || cell.is_some();
+        if answer && slot_name != slot::ERROR && speech::restates_refusal(&text, &t.refused) {
+            return false;
+        }
+        if slot_name == slot::ERROR && situation["early"] == json!(true) {
+            t.refused.push(text.clone());
+        }
+        // An answer is heard in at most three sentences; the rest is on the screen (her prompt asks for that too).
+        if matches!(slot_name, slot::REPLY | slot::CONFIRM) && cell.is_none()
+            || cell.as_ref().is_some_and(|c| {
+                matches!(
+                    *c.lock().unwrap_or_else(|e| e.into_inner()),
+                    slot::REPLY | slot::CONFIRM
+                )
+            })
+        {
+            if t.reply_sentences >= 3 {
+                return false;
+            }
+            t.reply_sentences += 1;
+        }
         t.said.push(text.clone());
     }
     let mut m = meta(conv, slot_name, situation);
@@ -1243,8 +1273,9 @@ struct Running {
 struct Narrator {
     people: Vec<String>,
     tools: Vec<Running>,
-    /// Partial results not yet said.
-    news: std::collections::VecDeque<String>,
+    /// Partial results not yet said, with how many tools had started when each came: one is said only once another
+    /// tool has started since (the work goes on), never right before an answer that will say the same.
+    news: std::collections::VecDeque<(String, usize)>,
     still: usize,
     last_work: Option<narrate::Work>,
 }
@@ -1314,15 +1345,19 @@ impl Narrator {
             if speak {
                 mouth(d).prepare(&f, None);
             }
-            self.news.push_back(f);
+            self.news.push_back((f, self.tools.len()));
         }
         None
     }
 
     /// The next host line for a silence of `gap`, with its slot.
     fn next(&mut self, gap: Duration) -> Option<(&'static str, String)> {
-        if let Some(n) = self.news.pop_front() {
-            return Some((slot::PARTIAL, n));
+        let started = self.tools.len();
+        self.news.retain(|(_, at)| *at <= started);
+        if let Some(i) = self.news.iter().position(|(_, at)| started > *at) {
+            if let Some((n, _)) = self.news.remove(i) {
+                return Some((slot::PARTIAL, n));
+            }
         }
         let now = Instant::now();
         // What is running, or ran a moment ago (she is thinking about it now).

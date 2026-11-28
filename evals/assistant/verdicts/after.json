@@ -1,0 +1,340 @@
+{
+  "score": {
+    "criteria": {
+      "acknowledgement_implies_no_result": 0.8709677419354839,
+      "fits_the_situation": 0.7741935483870968,
+      "no_stock_phrase": 0.9032258064516129,
+      "reacts_to_content": 1.0,
+      "says_each_thing_once": 0.6774193548387096,
+      "sounds_like_a_person": 0.6129032258064516,
+      "within_length": 0.8064516129032258
+    },
+    "overall": 0.8064516129032258,
+    "turns": 31
+  },
+  "slow": {
+    "criteria": {
+      "acknowledgement_implies_no_result": 1.0,
+      "fits_the_situation": 0.4,
+      "no_stock_phrase": 0.6,
+      "reacts_to_content": 1.0,
+      "says_each_thing_once": 0.8,
+      "sounds_like_a_person": 0.4,
+      "within_length": 0.4
+    },
+    "overall": 0.6571428571428571,
+    "turns": 5
+  },
+  "verdicts": [
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "plate#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "plate#2",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": false,
+      "fits_the_situation": true,
+      "id": "yesterday#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "prs#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": false
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "jazer-said#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "sprint#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "sprint#2",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "td74#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "mail#1",
+      "no_stock_phrase": false,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "logged#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "timing#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "timer#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "remind#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "move#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "comment#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "decide#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "queue#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "calls#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": false
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "limit#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "auth#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "auth#2",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": false,
+      "fits_the_situation": true,
+      "id": "daybook#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": false,
+      "fits_the_situation": true,
+      "id": "daybook#2",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "weather#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": false,
+      "fits_the_situation": true,
+      "id": "mikrank#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "lately#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": false
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "robin-sprint#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "waiting#1",
+      "no_stock_phrase": false,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": false,
+      "within_length": false
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "sasha-payments#1",
+      "no_stock_phrase": false,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": false,
+      "within_length": false
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": true,
+      "id": "katniss-today#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": true,
+      "sounds_like_a_person": true,
+      "within_length": true
+    },
+    {
+      "acknowledgement_implies_no_result": true,
+      "fits_the_situation": false,
+      "id": "tech-week#1",
+      "no_stock_phrase": true,
+      "reacts_to_content": true,
+      "says_each_thing_once": false,
+      "sounds_like_a_person": false,
+      "within_length": false
+    }
+  ]
+}
