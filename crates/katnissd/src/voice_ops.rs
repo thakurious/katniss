@@ -47,6 +47,16 @@ pub fn list(d: &Daemon) -> OpResult {
 }
 
 /// Stops the preview that is playing, if any.
+/// Whether a voice is still playing (a preview, or a line of the warm voice).
+pub fn playing() -> bool {
+    let rendered = PLAYING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+    rendered || crate::voice_warm::playing()
+}
+
 fn stop_playing() {
     if let Some(mut c) = PLAYING.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = c.kill();

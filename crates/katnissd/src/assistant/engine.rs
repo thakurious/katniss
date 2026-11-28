@@ -1,0 +1,1783 @@
+//! The conversation engine (PLAN A17.3): typed or spoken requests in, a turn's states and events out.
+//!
+//! A turn goes `heard` → `working` (her spoken steps) → `speaking` → `done`, or ends `asking` (her question with up to
+//! three choices), `confirm` (a preview waiting for the person's yes) or `error`. `listening` comes before, from
+//! `assistant_begin` (the talk key going down). Every event carries the turn's `state` block, `{state, text, steps,
+//! choices, buttons, tone}`, which is what the Island's voice activity (A17.12) and the Assistant view (A17.5) draw.
+//!
+//! What she does is seen from both sides: her model process's stream gives her words (a sentence before a tool call is
+//! a step; the last text is the reply, split into the spoken part and the screen part at `---`), and the daemon sees
+//! each op she calls on her `assistant` connection, tagged with the conversation ([`observe`], [`held`], [`ask`]):
+//! previews, held calls, questions and the undo of each local change. The person answers with [`answer`]: a choice,
+//! words, or yes / no to a preview, which the host runs itself (D31: the model never confirms).
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use katniss_core::capabilities::{Class, Target};
+use katniss_core::proto::{self, Code, Request};
+use katniss_llm::assistant::{self as model, Line, TurnEnd};
+use serde_json::{json, Map, Value};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::brain::{self, Brain};
+use super::mouth::{self, Kind, Mouth};
+use super::undo::{self, Undo};
+use super::{ack, context, fast};
+use crate::state::{now, Daemon};
+
+type Tx = UnboundedSender<Value>;
+
+/// How long one line of her process may take, and a whole turn.
+const LINE_WAIT: Duration = Duration::from_secs(90);
+const TURN_WAIT: Duration = Duration::from_secs(240);
+/// A step that takes this long gets a "Still on it" from the host (A17.11 part 3).
+const STILL_ON_IT: Duration = Duration::from_secs(4);
+/// A conversation with no turn for this long is forgotten here (the database keeps it for `keep_days`).
+const FORGET: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Listening,
+    Heard,
+    Working,
+    Speaking,
+    Asking,
+    Confirm,
+    Done,
+    Error,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Listening => "listening",
+            State::Heard => "heard",
+            State::Working => "working",
+            State::Speaking => "speaking",
+            State::Asking => "asking",
+            State::Confirm => "confirm",
+            State::Done => "done",
+            State::Error => "error",
+        }
+    }
+}
+
+/// Something waiting for the person's yes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Proposal {
+    /// A preview in the Inbox (Slack, mail, Jira): `pending_confirm` sends it.
+    Pending {
+        action: i64,
+        title: String,
+        preview: String,
+    },
+    /// A held `system`/`spend` call (`assistant::hold`): `confirm_answer` runs it.
+    Held { held: u64, question: String },
+}
+
+impl Proposal {
+    fn json(&self) -> Value {
+        match self {
+            Proposal::Pending {
+                action,
+                title,
+                preview,
+            } => json!({"pending": action, "title": title, "preview": preview}),
+            Proposal::Held { held, question } => json!({"held": held, "title": question}),
+        }
+    }
+    fn title(&self) -> &str {
+        match self {
+            Proposal::Pending { title, .. } => title,
+            Proposal::Held { question, .. } => question,
+        }
+    }
+}
+
+/// A local change she made, and what its undo would put back (the undo itself is kept on the conversation, so "undo
+/// that" in the next turn still finds it).
+#[derive(Debug, Clone)]
+pub struct Did {
+    pub said: String,
+    pub undo: Option<String>,
+    pub at: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub struct Turn {
+    pub n: i64,
+    pub source: String,
+    pub heard: String,
+    pub understood: String,
+    pub state: State,
+    /// Her spoken steps and the tools she called, in words, in order.
+    pub steps: Vec<String>,
+    pub tools: Vec<String>,
+    pub say: String,
+    pub screen: String,
+    pub question: Option<String>,
+    pub choices: Vec<String>,
+    pub proposals: Vec<Proposal>,
+    pub did: Vec<Did>,
+    pub error: Option<(String, String)>,
+    pub speak: bool,
+    /// The person said stop: the rest of this turn is quiet.
+    pub stopped: bool,
+    pub model_turns: i64,
+    row: i64,
+    started: Instant,
+}
+
+impl Turn {
+    fn new(n: i64, source: &str, heard: &str, speak: bool) -> Self {
+        Self {
+            n,
+            source: source.into(),
+            heard: heard.into(),
+            understood: heard.into(),
+            state: State::Heard,
+            steps: Vec::new(),
+            tools: Vec::new(),
+            say: String::new(),
+            screen: String::new(),
+            question: None,
+            choices: Vec::new(),
+            proposals: Vec::new(),
+            did: Vec::new(),
+            error: None,
+            speak,
+            stopped: false,
+            model_turns: 0,
+            row: 0,
+            started: Instant::now(),
+        }
+    }
+
+    fn undoable(&self) -> bool {
+        self.did
+            .iter()
+            .any(|d| d.undo.is_some() && d.at.elapsed() < Duration::from_secs(undo::WINDOW_SECS))
+    }
+
+    /// The block the Island and the Assistant view draw (A17.12's `voice` block).
+    pub fn snapshot(&self) -> Value {
+        let text = match self.state {
+            State::Listening => "Listening…".to_string(),
+            State::Heard => self.understood.clone(),
+            State::Working => self
+                .steps
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "Working on it.".into()),
+            State::Asking => {
+                if self.say.is_empty() {
+                    self.question.clone().unwrap_or_default()
+                } else {
+                    self.say.clone()
+                }
+            }
+            State::Error => self.error.as_ref().map(|e| e.1.clone()).unwrap_or_default(),
+            _ => self.say.clone(),
+        };
+        let buttons: Vec<&str> = match self.state {
+            State::Working | State::Speaking | State::Heard => vec!["stop"],
+            State::Confirm => vec!["send", "show", "cancel"],
+            State::Done if self.undoable() => vec!["undo"],
+            State::Asking | State::Done | State::Error => vec![],
+            State::Listening => vec!["stop"],
+        };
+        let tone = match self.state {
+            State::Error => "warning",
+            State::Confirm => "accent",
+            State::Done => "success",
+            _ => "calm",
+        };
+        let n = self.steps.len();
+        json!({"state": self.state.word(), "text": text, "steps": self.steps[n.saturating_sub(6)..],
+               "choices": if self.state == State::Asking { self.choices.clone() } else { vec![] },
+               "buttons": buttons, "tone": tone})
+    }
+}
+
+struct Conv {
+    id: i64,
+    dry_run: bool,
+    brain: Option<Brain>,
+    /// A turn is running (its thread holds the brain).
+    busy: bool,
+    /// The current or last turn.
+    turn: Option<Turn>,
+    n: i64,
+    last_used: Instant,
+    /// What she should hear with the next message (answers to her previews, undos).
+    notes: Vec<String>,
+    /// The connection of the current turn.
+    tx: Option<Tx>,
+    starting: bool,
+    /// What can still be undone: the turn that changed it, when, and how.
+    undos: Vec<(i64, Instant, Undo)>,
+}
+
+#[derive(Default)]
+struct Engine {
+    convs: Mutex<HashMap<i64, Conv>>,
+    subs: Mutex<Vec<Tx>>,
+}
+
+static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+static MOUTH: OnceLock<Mouth> = OnceLock::new();
+static CLIENT: OnceLock<katniss_llm::Client> = OnceLock::new();
+static REAPER: std::sync::Once = std::sync::Once::new();
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn mouth(d: &Arc<Daemon>) -> &'static Mouth {
+    MOUTH.get_or_init(|| Mouth::new(Box::new(mouth::Real { d: d.clone() })))
+}
+
+fn config(d: &Daemon) -> katniss_core::config::Config {
+    katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone())
+}
+
+// ---- events -------------------------------------------------------------------------------------------------------
+
+/// `subscribe {topics: ["assistant"]}`: every turn's events, for the Island and the Assistant view.
+pub fn subscribe(tx: &Tx) {
+    lock(&ENGINE.subs).push(tx.clone());
+}
+
+fn emit(conv: &mut Conv, kind: &str, extra: Value) {
+    let (n, state) = match &conv.turn {
+        Some(t) => (t.n, t.snapshot()),
+        None => {
+            let mut t = Turn::new(conv.n + 1, "voice", "", false);
+            t.state = State::Listening;
+            (t.n, t.snapshot())
+        }
+    };
+    let mut v = json!({"event": "assistant", "conversation": conv.id, "turn": n, "kind": kind, "state": state});
+    if let Value::Object(o) = extra {
+        for (k, x) in o {
+            v[k] = x;
+        }
+    }
+    if let Some(tx) = &conv.tx {
+        if tx.send(v.clone()).is_err() {
+            conv.tx = None;
+        }
+    }
+    lock(&ENGINE.subs).retain(|s| s.send(v.clone()).is_ok());
+}
+
+/// Runs `f` on the conversation's current turn and sends one event.
+fn update(id: i64, kind: &str, extra: Value, f: impl FnOnce(&mut Turn)) {
+    let mut convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get_mut(&id) else {
+        return;
+    };
+    let quiet = c.turn.as_ref().is_some_and(|t| t.stopped);
+    if let Some(t) = c.turn.as_mut() {
+        f(t);
+    }
+    if !quiet {
+        emit(c, kind, extra);
+    }
+}
+
+// ---- the database ---------------------------------------------------------------------------------------------------
+
+fn redacted(s: &str) -> String {
+    katniss_core::redact::redact(s).text
+}
+
+fn new_conversation(d: &Daemon, source: &str, dry_run: bool) -> Result<i64, String> {
+    let db = d.db();
+    let t = now();
+    db.execute(
+        "INSERT INTO assistant_conversations(started_at, updated_at, source, dry_run) VALUES(?1, ?1, ?2, ?3)",
+        rusqlite::params![t, source, dry_run],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(db.last_insert_rowid())
+}
+
+fn prune(d: &Daemon, keep_days: u32) {
+    let cut = now() - i64::from(keep_days) * 86_400;
+    let db = d.db();
+    let _ = db.execute(
+        "DELETE FROM assistant_conversations WHERE updated_at < ?1",
+        [cut],
+    );
+}
+
+fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
+    let detail = json!({"choices": t.choices, "question": t.question, "tools": t.tools,
+        "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
+        "did": t.did.iter().map(|x| json!({"said": x.said, "undo": x.undo})).collect::<Vec<_>>(),
+        "error": t.error.as_ref().map(|e| json!({"code": e.0, "message": e.1}))});
+    let steps = json!(t.steps).to_string();
+    let db = d.db();
+    let at = now();
+    let _ = db.execute(
+        "UPDATE assistant_conversations SET updated_at = ?2 WHERE id = ?1",
+        rusqlite::params![conv, at],
+    );
+    let ms = t.started.elapsed().as_millis() as i64;
+    if t.row == 0 {
+        let _ = db.execute(
+            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            rusqlite::params![conv, t.n, at, t.source, redacted(&t.heard), redacted(&t.understood), redacted(&steps),
+                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms],
+        );
+        db.last_insert_rowid()
+    } else {
+        let _ = db.execute(
+            "UPDATE assistant_turns SET understood=?2, steps=?3, say=?4, screen=?5, state=?6, detail=?7, model_turns=?8, ms=?9
+             WHERE id=?1",
+            rusqlite::params![t.row, redacted(&t.understood), redacted(&steps), redacted(&t.say), redacted(&t.screen),
+                t.state.word(), redacted(&detail.to_string()), t.model_turns, ms],
+        );
+        t.row
+    }
+}
+
+fn record_usage(d: &Daemon, model_name: &str, end: &TurnEnd, util: Option<f64>) {
+    let _ = d.db().execute(
+        "INSERT INTO llm_usage(ts, purpose, model, input, output, provider, duration_ms, utilization, ok)
+         VALUES(?1, 'assistant', ?2, ?3, ?4, 'claude', ?5, ?6, ?7)",
+        rusqlite::params![now(), model_name, end.input_tokens, end.output_tokens, end.duration_ms, util, end.ok],
+    );
+}
+
+// ---- ops the person calls -----------------------------------------------------------------------------------------
+
+fn bad(id: u64, why: impl Into<String>) -> Value {
+    proto::err(Some(id), Code::BadRequest, why)
+}
+
+/// The conversation `p.conversation` names, or a new one.
+fn conversation(d: &Daemon, p: &Map<String, Value>, source: &str) -> Result<i64, String> {
+    let cfg = config(d);
+    let dry_run = p.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+    let wanted = p.get("conversation").and_then(Value::as_i64);
+    let mut convs = lock(&ENGINE.convs);
+    if let Some(id) = wanted {
+        if convs.contains_key(&id) {
+            return Ok(id);
+        }
+    }
+    drop(convs);
+    prune(d, cfg.assistant.keep_days);
+    let id = new_conversation(d, source, dry_run)?;
+    convs = lock(&ENGINE.convs);
+    convs.insert(
+        id,
+        Conv {
+            id,
+            dry_run,
+            brain: None,
+            busy: false,
+            turn: None,
+            n: 0,
+            last_used: Instant::now(),
+            notes: Vec::new(),
+            tx: None,
+            starting: false,
+            undos: Vec::new(),
+        },
+    );
+    Ok(id)
+}
+
+fn spec(d: &Daemon, conv: i64, dry_run: bool) -> brain::Spec {
+    let cfg = config(d);
+    let dir = if cfg.assistant.claude_config_dir.trim().is_empty() {
+        &cfg.llm.claude_config_dir
+    } else {
+        &cfg.assistant.claude_config_dir
+    };
+    brain::Spec {
+        claude_bin: std::env::var("KATNISS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+        config_dir: d.paths.expand(dir),
+        cwd: d.paths.llm_runs_dir(),
+        model: cfg.llm.models.assistant.clone(),
+        effort: cfg.assistant.effort.clone(),
+        dir: d.paths.runtime_dir.join("assistant").join(conv.to_string()),
+        katniss_bin: brain::katniss_bin(),
+        conversation: conv,
+        dry_run,
+    }
+}
+
+/// Starts her process for `conv` in the background, so it is up by the time the words are ready (A17.3).
+fn prewarm(d: &Arc<Daemon>, conv: i64) {
+    {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(c) = convs.get_mut(&conv) else {
+            return;
+        };
+        if c.brain.is_some() || c.busy || c.starting {
+            return;
+        }
+        c.starting = true;
+    }
+    let d = d.clone();
+    std::thread::spawn(move || {
+        let dry = lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.dry_run);
+        let b = Brain::start(&spec(&d, conv, dry));
+        let mut convs = lock(&ENGINE.convs);
+        match (convs.get_mut(&conv), b) {
+            (Some(c), Ok(b)) if c.brain.is_none() => {
+                c.brain = Some(b);
+                c.starting = false;
+            }
+            (Some(c), Ok(b)) => {
+                c.starting = false;
+                b.stop();
+            }
+            (Some(c), Err(_)) => c.starting = false,
+            (None, Ok(b)) => b.stop(),
+            (None, Err(_)) => {}
+        }
+    });
+}
+
+fn reaper(d: &Arc<Daemon>) {
+    let d = d.clone();
+    REAPER.call_once(move || {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let idle = Duration::from_secs(config(&d).assistant.idle_secs);
+            let mut convs = lock(&ENGINE.convs);
+            for c in convs.values_mut() {
+                if !c.busy && c.last_used.elapsed() > idle {
+                    if let Some(b) = c.brain.take() {
+                        b.stop();
+                    }
+                }
+            }
+            convs.retain(|_, c| c.busy || c.last_used.elapsed() < FORGET);
+        });
+    });
+}
+
+/// `assistant_begin {source?, conversation?, dry_run?}`: the talk key went down. Starts her process and says
+/// "listening"; the words follow with `assistant_turn` on the same conversation.
+pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
+    reaper(d);
+    let source = p.get("source").and_then(Value::as_str).unwrap_or("voice");
+    let conv = match conversation(d, p, source) {
+        Ok(c) => c,
+        Err(e) => return proto::err(Some(id), Code::Internal, e),
+    };
+    prewarm(d, conv);
+    let mut convs = lock(&ENGINE.convs);
+    if let Some(c) = convs.get_mut(&conv) {
+        c.tx = Some(tx.clone());
+        c.last_used = Instant::now();
+        if !c.busy {
+            if let Some(t) = c.turn.as_mut() {
+                t.stopped = false;
+            }
+            let saved = c.turn.take();
+            emit(c, "listening", json!({}));
+            c.turn = saved;
+        }
+    }
+    proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
+}
+
+/// What a turn is asked to do.
+struct Ask {
+    /// What the person said or typed, shown and kept.
+    heard: String,
+    /// What she is sent instead of the plain words (an answer to her question, words about her preview).
+    framed: Option<String>,
+    source: String,
+    speak: bool,
+    screen: Option<Value>,
+    /// Run the person's own words through the cleanup and the fast path.
+    raw: bool,
+    /// Previews still waiting from the turn before (the person answered them with words): kept if she makes no new
+    /// one, discarded if she does.
+    carry: Vec<Proposal>,
+}
+
+/// `assistant_turn {text, conversation?, source?, context?, speak?, dry_run?}`: replies `{conversation, turn}`, then
+/// streams the turn's events on this connection.
+pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
+    let Some(text) = p
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return bad(id, "\"text\" (what the person said or typed) is required");
+    };
+    if text.chars().count() > 2000 {
+        return bad(id, "A request is at most 2000 characters.");
+    }
+    let source = p.get("source").and_then(Value::as_str).unwrap_or("typed");
+    if !matches!(source, "voice" | "typed" | "cli") {
+        return bad(id, "\"source\" is voice, typed or cli");
+    }
+    let conv = match conversation(d, p, source) {
+        Ok(c) => c,
+        Err(e) => return proto::err(Some(id), Code::Internal, e),
+    };
+    // A yes, a no or a pick, said or typed while she waits for one, is the person's answer (D31: the host matches it).
+    if let Some(r) = answer_in_words(d, id, conv, text, source, p, tx) {
+        return r;
+    }
+    start(
+        d,
+        id,
+        conv,
+        Ask {
+            heard: text.into(),
+            framed: None,
+            source: source.into(),
+            speak: speaks(d, source, p),
+            screen: p.get("context").cloned(),
+            raw: true,
+            carry: Vec::new(),
+        },
+        tx,
+    )
+}
+
+fn speaks(d: &Daemon, source: &str, p: &Map<String, Value>) -> bool {
+    let on = config(d).assistant.speak;
+    let asked = p.get("speak").and_then(Value::as_bool);
+    on && asked.unwrap_or(source != "cli")
+}
+
+fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
+    reaper(d);
+    let n = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(c) = convs.get_mut(&conv) else {
+            return proto::err(
+                Some(id),
+                Code::NotFound,
+                "that conversation is over; start a new one",
+            );
+        };
+        if c.busy {
+            return proto::err(
+                Some(id),
+                Code::Busy,
+                "I'm still answering; say stop first, or wait for me to finish.",
+            );
+        }
+        c.busy = true;
+        c.n += 1;
+        c.last_used = Instant::now();
+        c.tx = Some(tx.clone());
+        let mut t = Turn::new(c.n, &ask.source, &ask.heard, ask.speak);
+        t.row = save(d, conv, &t);
+        c.turn = Some(t);
+        c.n
+    };
+    let _ = tx.send(proto::ok(id, json!({"conversation": conv, "turn": n})));
+    let d = d.clone();
+    std::thread::spawn(move || {
+        run(&d, conv, ask);
+        let mut convs = lock(&ENGINE.convs);
+        if let Some(c) = convs.get_mut(&conv) {
+            c.busy = false;
+            c.last_used = Instant::now();
+            if let Some(t) = c.turn.as_mut() {
+                let t = t.clone();
+                drop(convs);
+                save(&d, conv, &t);
+            }
+        }
+    });
+    Value::Null
+}
+
+/// One op run as the person (the fast path, a confirmation, an undo): `Ok` is its reply.
+fn run_op(
+    d: &Arc<Daemon>,
+    target: Target,
+    op: &str,
+    params: Value,
+) -> Result<Value, (String, String)> {
+    let params = match params {
+        Value::Object(o) => o,
+        _ => Map::new(),
+    };
+    match target {
+        Target::Katniss => {
+            let (dummy, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let r = crate::server::handle(
+                d,
+                &Request {
+                    id: 0,
+                    op: op.into(),
+                    params: params.clone(),
+                },
+                &dummy,
+            );
+            if r["ok"] == json!(true) {
+                let mut r = r;
+                if r.get("said").is_none() {
+                    let today = d.clock.day_key(now());
+                    if let Some(s) = crate::said::said(op, &params, &r, &today) {
+                        r["said"] = json!(s);
+                    }
+                }
+                Ok(r)
+            } else {
+                Err((
+                    r["error"]["code"]
+                        .as_str()
+                        .unwrap_or("internal")
+                        .to_string(),
+                    r["error"]["message"]
+                        .as_str()
+                        .unwrap_or("it failed")
+                        .to_string(),
+                ))
+            }
+        }
+        Target::Panel => {
+            let mut call = Map::new();
+            call.insert("op".into(), json!(op));
+            call.insert("params".into(), Value::Object(params));
+            super::panel_call(&call).map_err(|e| ("not_ready".to_string(), e))
+        }
+    }
+}
+
+/// Ends the turn in `state` with `say` spoken (when the turn speaks) and the final event sent.
+fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
+    let speak = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(c) = convs.get_mut(&conv) else {
+            return;
+        };
+        let Some(t) = c.turn.as_mut() else {
+            return;
+        };
+        t.say = say.clone();
+        t.screen = screen.clone();
+        if t.stopped {
+            t.state = State::Done;
+            return;
+        }
+        t.speak && !say.is_empty()
+    };
+    if speak {
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let mut line = mouth::Line::new(Kind::Reply, &say);
+        line.on_start = Some(Box::new(move || {
+            update(conv, "speaking", json!({}), |t| t.state = State::Speaking);
+        }));
+        line.on_end = Some(Box::new(move || {
+            let _ = done_tx.send(());
+        }));
+        if mouth(d).say(line) {
+            let _ = done_rx.recv_timeout(Duration::from_secs(90));
+        }
+    }
+    let kind = match state {
+        State::Asking => "question",
+        State::Confirm => "proposal",
+        State::Error => "error",
+        _ => "done",
+    };
+    let extra = {
+        let convs = lock(&ENGINE.convs);
+        convs
+            .get(&conv)
+            .and_then(|c| c.turn.as_ref())
+            .map(|t| {
+                json!({"say": t.say, "screen": t.screen, "heard": t.heard,
+                "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
+                "did": t.did.iter().map(|x| json!({"said": x.said, "undo": x.undo})).collect::<Vec<_>>(),
+                "error": t.error.as_ref().map(|e| json!({"code": e.0, "message": e.1}))})
+            })
+            .unwrap_or_default()
+    };
+    update(conv, kind, extra, |t| t.state = state);
+}
+
+fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
+    update(conv, "state", json!({}), |t| {
+        t.error = Some((code.into(), words.into()));
+    });
+    finish(d, conv, State::Error, words.into(), String::new());
+}
+
+/// A turn, start to end (on its own thread).
+fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
+    let speak = ask.speak;
+    let mut understood = ask.heard.clone();
+    if ask.raw {
+        let vocab = katniss_core::heard::vocabulary(&d.db());
+        understood = katniss_core::heard::cleanup(&ask.heard, &vocab);
+        let (h, u) = (ask.heard.clone(), understood.clone());
+        update(conv, "heard", json!({"heard": h, "understood": u}), |t| {
+            t.understood = understood.clone();
+            t.state = State::Heard;
+        });
+        if let Some(f) = fast::parse(&understood) {
+            return fast_path(d, conv, f);
+        }
+    } else {
+        update(
+            conv,
+            "heard",
+            json!({"heard": ask.heard, "understood": ask.heard}),
+            |t| t.state = State::Heard,
+        );
+    }
+    if speak {
+        let people: Vec<String> = katniss_core::meetings::people_names(&d.db())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(context_people(d))
+            .collect();
+        let n = lock(&ENGINE.convs).get(&conv).map_or(0, |c| c.n as usize);
+        mouth(d).say(mouth::Line::new(
+            Kind::Ack,
+            &ack::ack(&understood, &people, n),
+        ));
+    }
+    update(conv, "state", json!({}), |t| t.state = State::Working);
+
+    // Her subscription: Claude until 90 % (§1.7's "Ask, voice" row); the fast path above works regardless.
+    let cfg = config(d);
+    let client = CLIENT.get_or_init(|| katniss_llm::Client::new(&d.llm(), &d.paths));
+    let mut llm = d.llm();
+    if !cfg.assistant.claude_config_dir.trim().is_empty() {
+        llm.claude_config_dir = cfg.assistant.claude_config_dir.clone();
+    }
+    let client = client.with_cfg(&llm);
+    let u = client.utilization(now());
+    let route = katniss_llm::usage::route(
+        katniss_llm::Class::Interactive,
+        u.as_ref(),
+        &llm,
+        false,
+        0,
+        false,
+        now(),
+    );
+    if route != katniss_llm::Route::Claude {
+        let level = u
+            .as_ref()
+            .and_then(katniss_llm::Utilization::max)
+            .map_or("nearly used".into(), |l| format!("at {:.0} %", l * 100.0));
+        return fail(
+            d,
+            conv,
+            "not_ready",
+            &format!("I can't think it through right now: your Claude subscription is {level}. Timers and recording still work."),
+        );
+    }
+
+    // Her process: the one already running for the conversation, or a new one.
+    let (mut brain, dry_run, notes) = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(c) = convs.get_mut(&conv) else {
+            return;
+        };
+        (c.brain.take(), c.dry_run, std::mem::take(&mut c.notes))
+    };
+    // One that is still starting (the key went down a moment ago) is waited for.
+    let wait_start = Instant::now() + Duration::from_secs(10);
+    while brain.is_none()
+        && lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.starting)
+        && Instant::now() < wait_start
+    {
+        std::thread::sleep(Duration::from_millis(20));
+        brain = lock(&ENGINE.convs)
+            .get_mut(&conv)
+            .and_then(|c| c.brain.take());
+    }
+    let checked = brain.map(|mut b| (b.alive(), b));
+    let mut brain = match checked {
+        Some((true, b)) => b,
+        other => {
+            if let Some((_, dead)) = other {
+                dead.stop();
+            }
+            match Brain::start(&spec(d, conv, dry_run)) {
+                Ok(b) => b,
+                Err(e) => {
+                    return fail(
+                        d,
+                        conv,
+                        "not_ready",
+                        &format!("I can't start thinking: {e}"),
+                    )
+                }
+            }
+        }
+    };
+    let screen = ask.screen.clone();
+    let message = {
+        let ctx = context::build(
+            &d.db(),
+            &d.clock,
+            &context::Moment {
+                now: now(),
+                recording: crate::capture::get().recording(),
+                screen: screen.as_ref(),
+                notes: &notes,
+            },
+        );
+        let said = match &ask.framed {
+            Some(f) => f.clone(),
+            None if ask.source == "voice" => {
+                let mut s =
+                    format!("The person said (speech-to-text, may be misheard): \"{understood}\"");
+                if understood != ask.heard {
+                    s.push_str(&format!(
+                        "\nSpeech-to-text first heard \"{}\"; names were matched to the people and words I know.",
+                        ask.heard
+                    ));
+                }
+                s
+            }
+            None => format!("The person typed: \"{understood}\""),
+        };
+        format!("{ctx}\n{said}")
+    };
+    if let Err(e) = brain.send(&message) {
+        return fail(
+            d,
+            conv,
+            "not_ready",
+            &format!("I lost my train of thought ({e}); ask me again."),
+        );
+    }
+
+    let started = Instant::now();
+    let mut pending_text: Vec<String> = Vec::new();
+    let mut last_step = Instant::now();
+    let mut still_said = false;
+    let mut util: Option<f64> = u.as_ref().and_then(katniss_llm::Utilization::max);
+    let end: TurnEnd = loop {
+        if started.elapsed() > TURN_WAIT {
+            brain.stop();
+            return fail(
+                d,
+                conv,
+                "internal",
+                "That took too long, so I stopped. Ask me again?",
+            );
+        }
+        let line = match brain.next(Duration::from_millis(500)) {
+            Ok(Some(l)) => l,
+            Ok(None) => {
+                if speak && !still_said && last_step.elapsed() > STILL_ON_IT {
+                    still_said = true;
+                    mouth(d).say(mouth::Line::new(Kind::Step, "Still on it."));
+                }
+                if last_step.elapsed() > LINE_WAIT {
+                    brain.stop();
+                    return fail(
+                        d,
+                        conv,
+                        "internal",
+                        "I stopped hearing back from my own tools. Ask me again?",
+                    );
+                }
+                continue;
+            }
+            Err(e) => {
+                return fail(
+                    d,
+                    conv,
+                    "internal",
+                    &format!("Something went wrong in my head ({e}). Ask me again?"),
+                );
+            }
+        };
+        match model::parse_line(&line, now()) {
+            Some(Line::Message { texts, tools }) => {
+                last_step = Instant::now();
+                still_said = false;
+                pending_text.extend(texts);
+                if !tools.is_empty() {
+                    // The sentence before a tool call is a spoken step.
+                    let lines = std::mem::take(&mut pending_text);
+                    for s in &lines {
+                        if speak {
+                            mouth(d).say(mouth::Line::new(Kind::Step, s));
+                        }
+                    }
+                    let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+                    let step_lines = lines.clone();
+                    update(
+                        conv,
+                        "step",
+                        json!({"say": lines.join(" "), "tools": names}),
+                        |t| {
+                            t.steps.extend(step_lines.iter().map(|s| model::spoken(s)));
+                            t.tools.extend(names.iter().cloned());
+                            t.state = State::Working;
+                        },
+                    );
+                }
+            }
+            Some(Line::ToolResult { .. }) => last_step = Instant::now(),
+            Some(Line::Usage { utilization, .. }) => {
+                if let Some(x) = utilization {
+                    util = x.max().or(util);
+                    client.guard.observe(x);
+                }
+            }
+            Some(Line::Result(e)) => break e,
+            Some(Line::Init { .. }) | None => {}
+        }
+    };
+    {
+        let mut convs = lock(&ENGINE.convs);
+        if let Some(c) = convs.get_mut(&conv) {
+            c.brain = Some(brain);
+        }
+    }
+    record_usage(d, &llm.models.assistant, &end, util);
+    update(conv, "state", json!({}), |t| t.model_turns = end.num_turns);
+    if !end.ok {
+        let (code, words) = if end.rate_limited {
+            ("not_ready", "Claude's usage limit is reached, so I can't think it through now. Timers and recording still work.".to_string())
+        } else {
+            (
+                "internal",
+                "I couldn't finish that. Ask me again?".to_string(),
+            )
+        };
+        return fail(d, conv, code, &words);
+    }
+    let reply = if pending_text.is_empty() {
+        end.text.clone()
+    } else {
+        pending_text.join("\n")
+    };
+    let (say, screen) = model::split_reply(&reply);
+    // The previews answered with words: replaced by her new ones, or still waiting.
+    let replaced = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+            return;
+        };
+        if t.proposals.is_empty() {
+            t.proposals = ask.carry.clone();
+            Vec::new()
+        } else {
+            ask.carry.clone()
+        }
+    };
+    for old in replaced {
+        match old {
+            Proposal::Pending { action, .. } => {
+                let _ = run_op(
+                    d,
+                    Target::Katniss,
+                    "pending_discard",
+                    json!({"action": action}),
+                );
+            }
+            Proposal::Held { held, .. } => {
+                let _ = super::take(held);
+            }
+        }
+    }
+    let (state, say) = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+            return;
+        };
+        if t.question.is_some() {
+            let q = t.question.clone().unwrap_or_default();
+            (State::Asking, if say.is_empty() { q } else { say })
+        } else if !t.proposals.is_empty() {
+            let s = if say.is_empty() {
+                format!("{} Send it?", t.proposals[0].title())
+            } else {
+                say
+            };
+            (State::Confirm, s)
+        } else {
+            let s = if say.is_empty() {
+                t.did.last().map_or("Done.".to_string(), |x| x.said.clone())
+            } else {
+                say
+            };
+            (State::Done, s)
+        }
+    };
+    finish(d, conv, state, say, screen);
+}
+
+fn context_people(d: &Daemon) -> Vec<String> {
+    let db = d.db();
+    let Ok(mut st) = db.prepare(
+        "SELECT COALESCE(label, ref) FROM selections WHERE integration = 'slack' AND kind = 'person'",
+    ) else {
+        return Vec::new();
+    };
+    st.query_map([], |r| r.get::<_, String>(0))
+        .map(|it| it.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+fn fast_path(d: &Arc<Daemon>, conv: i64, f: fast::Fast) {
+    match f {
+        fast::Fast::Stop => {
+            mouth(d).stop();
+            finish(d, conv, State::Done, "Okay.".into(), String::new());
+        }
+        fast::Fast::Undo => {
+            let said = undo_last(d, conv).unwrap_or_else(|e| e);
+            finish(d, conv, State::Done, said, String::new());
+        }
+        fast::Fast::Run {
+            target,
+            op,
+            params,
+            said,
+        } => {
+            let dry = lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.dry_run);
+            if dry {
+                return finish(
+                    d,
+                    conv,
+                    State::Done,
+                    format!("I'd do that: {said}"),
+                    String::new(),
+                );
+            }
+            update(conv, "step", json!({"tools": [op]}), |t| {
+                t.tools.push(op.into());
+                t.state = State::Working;
+            });
+            let p = params.as_object().cloned().unwrap_or_default();
+            match run_op(d, target, op, params) {
+                Ok(r) => {
+                    let said = r["said"].as_str().map_or(said, str::to_string);
+                    let u = undo::recipe(target, op, &p, &r, None);
+                    did(conv, said.clone(), u);
+                    finish(d, conv, State::Done, said, String::new());
+                }
+                Err((code, why)) => fail(d, conv, &code, &format!("I couldn't: {why}")),
+            }
+        }
+    }
+}
+
+/// Keeps a change she made on the current turn, and its undo on the conversation.
+fn did(conv: i64, said: String, u: Option<Undo>) {
+    let mut convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get_mut(&conv) else {
+        return;
+    };
+    let n = c.turn.as_ref().map_or(0, |t| t.n);
+    let label = u.as_ref().map(|u| u.label.clone());
+    if let Some(u) = u {
+        c.undos.push((n, Instant::now(), u));
+    }
+    if let Some(t) = c.turn.as_mut() {
+        t.did.push(Did {
+            said,
+            undo: label,
+            at: Instant::now(),
+        });
+    }
+}
+
+/// Undoes the changes of the newest turn that still has any (within the window), newest first; the words to say.
+fn undo_last(d: &Arc<Daemon>, conv: i64) -> Result<String, String> {
+    let undos: Vec<Undo> = {
+        let mut convs = lock(&ENGINE.convs);
+        let c = convs
+            .get_mut(&conv)
+            .ok_or("There's nothing I can undo now.")?;
+        let window = Duration::from_secs(undo::WINDOW_SECS);
+        c.undos.retain(|(_, at, _)| at.elapsed() < window);
+        let Some(last) = c.undos.iter().map(|(n, ..)| *n).max() else {
+            return Err("There's nothing I can undo now.".into());
+        };
+        let (take, keep): (Vec<_>, Vec<_>) = c.undos.drain(..).partition(|(n, ..)| *n == last);
+        c.undos = keep;
+        if let Some(t) = c.turn.as_mut().filter(|t| t.n == last) {
+            for x in &mut t.did {
+                x.undo = None;
+            }
+        }
+        take.into_iter().rev().map(|(_, _, u)| u).collect()
+    };
+    let mut done = Vec::new();
+    for u in &undos {
+        match run_op(d, u.target, &u.op, u.params.clone()) {
+            Ok(_) => done.push(u.label.clone()),
+            Err((_, why)) => return Err(format!("I couldn't undo it: {why}")),
+        }
+    }
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        c.notes.push(format!(
+            "The person undid what I changed: {}.",
+            done.join(", ")
+        ));
+    }
+    Ok(format!("Undone: {}.", done.join(", ")))
+}
+
+// ---- the person's answers -----------------------------------------------------------------------------------------
+
+fn norm(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A yes the host matches itself while a preview waits (D31). "yes, but say staging" is not one: it edits.
+pub fn is_yes(text: &str) -> bool {
+    matches!(
+        norm(text).as_str(),
+        "yes"
+            | "yeah"
+            | "yep"
+            | "yup"
+            | "sure"
+            | "ok"
+            | "okay"
+            | "yes please"
+            | "send it"
+            | "send"
+            | "do it"
+            | "go ahead"
+            | "confirm"
+            | "yes send it"
+            | "yes do it"
+            | "ok send it"
+            | "okay send it"
+            | "yes go ahead"
+            | "haan"
+            | "haan bhejo"
+            | "all of them"
+            | "yes to all"
+            | "all three"
+            | "both"
+    )
+}
+
+pub fn is_no(text: &str) -> bool {
+    matches!(
+        norm(text).as_str(),
+        "no" | "nope"
+            | "cancel"
+            | "don t"
+            | "dont"
+            | "don t send it"
+            | "don t send"
+            | "never mind"
+            | "nevermind"
+            | "stop"
+            | "no don t"
+            | "no thanks"
+            | "nahi"
+            | "forget it"
+            | "cancel it"
+    )
+}
+
+/// The choice `text` picks among `choices` (1-based): "2", "the second one", "second", or the choice's own words.
+pub fn choice_of(text: &str, choices: &[String]) -> Option<usize> {
+    let t = norm(text);
+    let t = t
+        .trim_start_matches("the ")
+        .trim_end_matches(" one")
+        .trim_end_matches(" please")
+        .to_string();
+    const ORD: &[&[&str]] = &[
+        &["1", "one", "first", "number one", "number 1"],
+        &["2", "two", "second", "number two", "number 2"],
+        &["3", "three", "third", "number three", "number 3"],
+    ];
+    for (i, words) in ORD.iter().enumerate() {
+        if i < choices.len() && words.contains(&t.as_str()) {
+            return Some(i + 1);
+        }
+    }
+    if t == "last" && !choices.is_empty() {
+        return Some(choices.len());
+    }
+    choices
+        .iter()
+        .position(|c| norm(c) == t || (t.len() >= 4 && norm(c).contains(&t)))
+        .map(|i| i + 1)
+}
+
+/// What a conversation waits for: the state, her question and its choices, the previews.
+type Waiting = (State, Option<String>, Vec<String>, Vec<Proposal>);
+
+/// What the conversation waits for, if anything.
+fn waiting(conv: i64) -> Option<Waiting> {
+    let convs = lock(&ENGINE.convs);
+    let t = convs.get(&conv)?.turn.as_ref()?;
+    matches!(t.state, State::Asking | State::Confirm).then(|| {
+        (
+            t.state,
+            t.question.clone(),
+            t.choices.clone(),
+            t.proposals.clone(),
+        )
+    })
+}
+
+/// A request that is really the person's answer to what she waits for.
+fn answer_in_words(
+    d: &Arc<Daemon>,
+    id: u64,
+    conv: i64,
+    text: &str,
+    source: &str,
+    p: &Map<String, Value>,
+    tx: &Tx,
+) -> Option<Value> {
+    let (state, question, choices, proposals) = waiting(conv)?;
+    match state {
+        State::Confirm if is_yes(text) => Some(decide(d, id, conv, true, tx)),
+        State::Confirm if is_no(text) => Some(decide(d, id, conv, false, tx)),
+        State::Confirm => {
+            // "yes, but say it's on staging": she changes the preview and asks again.
+            let titles: Vec<&str> = proposals.iter().map(Proposal::title).collect();
+            Some(start(d, id, conv, Ask {
+                heard: text.into(),
+                framed: Some(format!(
+                    "The person answered about the preview waiting for their yes ({}): \"{text}\". If they want it changed, \
+make the new preview (the old one is then discarded for you); if they want something else, do that.",
+                    titles.join("; ")
+                )),
+                source: source.into(),
+                speak: speaks(d, source, p),
+                screen: p.get("context").cloned(),
+                raw: false,
+                carry: proposals,
+            }, tx))
+        }
+        State::Asking => {
+            let q = question.unwrap_or_default();
+            let picked = choice_of(text, &choices).map(|i| choices[i - 1].clone());
+            let answer = picked.unwrap_or_else(|| text.to_string());
+            Some(start(
+                d,
+                id,
+                conv,
+                Ask {
+                    heard: text.into(),
+                    framed: Some(format!(
+                        "The person answered your question (\"{q}\"): \"{answer}\""
+                    )),
+                    source: source.into(),
+                    speak: speaks(d, source, p),
+                    screen: p.get("context").cloned(),
+                    raw: false,
+                    carry: Vec::new(),
+                },
+                tx,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The person's yes or no to everything the last turn left waiting. Yes runs each (once: a preview is claimed once,
+/// a held call is taken once); no discards each. She hears about it with the next message.
+fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
+    let proposals = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(c) = convs.get_mut(&conv) else {
+            return proto::err(Some(id), Code::NotFound, "that conversation is over");
+        };
+        let Some(t) = c.turn.as_mut().filter(|t| t.state == State::Confirm) else {
+            return proto::err(Some(id), Code::NotFound, "Nothing is waiting for your yes.");
+        };
+        c.tx = Some(tx.clone());
+        std::mem::take(&mut t.proposals)
+    };
+    if proposals.is_empty() {
+        return proto::err(Some(id), Code::NotFound, "Nothing is waiting for your yes.");
+    }
+    let mut said = Vec::new();
+    let mut failed = Vec::new();
+    let mut results = Vec::new();
+    for pr in &proposals {
+        let r = match (pr, yes) {
+            (Proposal::Pending { action, .. }, true) => run_op(
+                d,
+                Target::Katniss,
+                "pending_confirm",
+                json!({"action": action}),
+            ),
+            (Proposal::Pending { action, .. }, false) => run_op(
+                d,
+                Target::Katniss,
+                "pending_discard",
+                json!({"action": action}),
+            ),
+            (Proposal::Held { held, .. }, true) => match super::take(*held) {
+                Some(h) => run_op(d, h.target, &h.op, Value::Object(h.params)),
+                None => Err(("not_found".into(), "it had waited too long".into())),
+            },
+            (Proposal::Held { held, .. }, false) => {
+                let _ = super::take(*held);
+                Ok(json!({"said": "Dropped."}))
+            }
+        };
+        match r {
+            Ok(v) => {
+                if let Some(s) = v["said"].as_str() {
+                    said.push(s.to_string());
+                }
+                results.push(json!({"title": pr.title(), "ok": true, "result": v}));
+            }
+            Err((code, why)) => {
+                failed.push(format!("{}: {why}", pr.title()));
+                results
+                    .push(json!({"title": pr.title(), "ok": false, "code": code, "message": why}));
+            }
+        }
+    }
+    let titles: Vec<&str> = proposals.iter().map(Proposal::title).collect();
+    let words = if !yes {
+        "All right, I won't.".to_string()
+    } else if failed.is_empty() {
+        if said.is_empty() {
+            "Done.".to_string()
+        } else {
+            said.join(" ")
+        }
+    } else {
+        format!("That didn't go through: {}.", failed.join("; "))
+    };
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        c.notes.push(if yes {
+            format!(
+                "The person said yes to: {}. Result: {words}",
+                titles.join("; ")
+            )
+        } else {
+            format!(
+                "The person said no to: {}; nothing was sent.",
+                titles.join("; ")
+            )
+        });
+        c.last_used = Instant::now();
+    }
+    let state = if failed.is_empty() {
+        State::Done
+    } else {
+        State::Error
+    };
+    let d2 = d.clone();
+    let w = words.clone();
+    let reply = proto::ok(
+        id,
+        json!({"conversation": conv, "results": results, "said": words}),
+    );
+    let _ = tx.send(reply);
+    std::thread::spawn(move || {
+        if state == State::Error {
+            update(conv, "state", json!({}), |t| {
+                t.error = Some(("internal".into(), w.clone()))
+            });
+        }
+        finish(&d2, conv, state, w, String::new());
+        let t = lock(&ENGINE.convs).get(&conv).and_then(|c| c.turn.clone());
+        if let Some(t) = t {
+            save(&d2, conv, &t);
+        }
+    });
+    Value::Null
+}
+
+/// `assistant_answer {conversation, choice? | text? | confirm? | cancel?}`: the person's answer to her question or
+/// preview. Only the person's connections send it (her model's and agents' are refused).
+pub fn answer(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
+    let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
+        return bad(id, "\"conversation\" is required");
+    };
+    if !lock(&ENGINE.convs).contains_key(&conv) {
+        return proto::err(
+            Some(id),
+            Code::NotFound,
+            "that conversation is over; start a new one",
+        );
+    }
+    if p.get("confirm") == Some(&json!(true)) {
+        return decide(d, id, conv, true, tx);
+    }
+    if p.get("cancel") == Some(&json!(true)) {
+        return decide(d, id, conv, false, tx);
+    }
+    let source = p.get("source").and_then(Value::as_str).unwrap_or("typed");
+    let text = if let Some(n) = p.get("choice").and_then(Value::as_u64) {
+        let Some((State::Asking, _, choices, _)) = waiting(conv) else {
+            return proto::err(Some(id), Code::NotFound, "I'm not waiting for a choice.");
+        };
+        match choices.get((n as usize).wrapping_sub(1)) {
+            Some(c) => c.clone(),
+            None => return bad(id, format!("There are {} choices.", choices.len())),
+        }
+    } else if let Some(t) = p
+        .get("text")
+        .and_then(Value::as_str)
+        .filter(|t| !t.trim().is_empty())
+    {
+        t.trim().to_string()
+    } else {
+        return bad(id, "say what: choice, text, confirm or cancel");
+    };
+    if let Some(r) = answer_in_words(d, id, conv, &text, source, p, tx) {
+        return r;
+    }
+    start(
+        d,
+        id,
+        conv,
+        Ask {
+            heard: text,
+            framed: None,
+            source: source.into(),
+            speak: speaks(d, source, p),
+            screen: p.get("context").cloned(),
+            raw: true,
+            carry: Vec::new(),
+        },
+        tx,
+    )
+}
+
+/// `assistant_stop {conversation?}`: she stops talking at once (barge-in, the Island's Stop); a turn still thinking
+/// ends quietly.
+pub fn stop(d: &Arc<Daemon>, p: &Map<String, Value>) -> Value {
+    if let Some(m) = MOUTH.get() {
+        m.stop();
+    }
+    let _ = crate::voice_ops::stop();
+    let mut convs = lock(&ENGINE.convs);
+    let wanted = p.get("conversation").and_then(Value::as_i64);
+    for c in convs.values_mut() {
+        if wanted.is_some_and(|w| w != c.id) || !c.busy {
+            continue;
+        }
+        if let Some(t) = c.turn.as_mut() {
+            t.state = State::Done;
+            t.say = String::new();
+        }
+        emit(c, "done", json!({"stopped": true}));
+        if let Some(t) = c.turn.as_mut() {
+            t.stopped = true;
+        }
+    }
+    let _ = d;
+    json!({"said": "Okay."})
+}
+
+/// `assistant_undo {conversation}`: undoes what her last turn changed, within 30 seconds (the Island's Undo).
+pub fn undo_op(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
+    let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
+        return bad(id, "\"conversation\" is required");
+    };
+    match undo_last(d, conv) {
+        Ok(said) => {
+            if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                emit(c, "undone", json!({"said": said}));
+            }
+            proto::ok(id, json!({"said": said}))
+        }
+        Err(why) => proto::err(Some(id), Code::NotFound, why),
+    }
+}
+
+/// `assistant_list {days?, limit?}`: her recent conversations (kept `assistant.keep_days`), newest first.
+pub fn list(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_i64)
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let days = p
+        .get("days")
+        .and_then(Value::as_i64)
+        .unwrap_or(7)
+        .clamp(1, 90);
+    let db = d.db();
+    let rows: Vec<Value> = db
+        .prepare(
+            "SELECT c.id, c.started_at, c.updated_at, c.source, c.dry_run, COUNT(t.id),
+                    (SELECT heard FROM assistant_turns WHERE conversation = c.id ORDER BY n LIMIT 1)
+             FROM assistant_conversations c LEFT JOIN assistant_turns t ON t.conversation = c.id
+             WHERE c.updated_at >= ?1 GROUP BY c.id ORDER BY c.updated_at DESC LIMIT ?2",
+        )
+        .and_then(|mut st| {
+            st.query_map(rusqlite::params![now() - days * 86_400, limit], |r| {
+                Ok(
+                    json!({"conversation": r.get::<_, i64>(0)?, "started_at": r.get::<_, i64>(1)?,
+                          "updated_at": r.get::<_, i64>(2)?, "source": r.get::<_, String>(3)?,
+                          "try_out": r.get::<_, bool>(4)?, "turns": r.get::<_, i64>(5)?,
+                          "first": r.get::<_, Option<String>>(6)?}),
+                )
+            })?
+            .collect()
+        })
+        .unwrap_or_default();
+    let n = rows.len();
+    proto::ok(
+        id,
+        json!({"conversations": rows, "count": n,
+        "said": match n { 0 => "We haven't talked lately.".to_string(), 1 => "One conversation.".into(), n => format!("{n} conversations.") }}),
+    )
+}
+
+/// `assistant_get {conversation}`: one conversation's turns, as kept.
+pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
+    let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
+        return bad(id, "\"conversation\" is required");
+    };
+    let db = d.db();
+    let turns: Vec<Value> = db
+        .prepare(
+            "SELECT n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms
+             FROM assistant_turns WHERE conversation = ?1 ORDER BY n",
+        )
+        .and_then(|mut st| {
+            st.query_map([conv], |r| {
+                let js = |s: String| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null);
+                Ok(json!({"turn": r.get::<_, i64>(0)?, "at": r.get::<_, i64>(1)?, "source": r.get::<_, String>(2)?,
+                    "heard": r.get::<_, String>(3)?, "understood": r.get::<_, String>(4)?,
+                    "steps": js(r.get::<_, String>(5)?), "say": r.get::<_, Option<String>>(6)?,
+                    "screen": r.get::<_, Option<String>>(7)?, "state": r.get::<_, String>(8)?,
+                    "detail": js(r.get::<_, String>(9)?), "model_turns": r.get::<_, Option<i64>>(10)?,
+                    "ms": r.get::<_, Option<i64>>(11)?}))
+            })?
+            .collect()
+        })
+        .unwrap_or_default();
+    if turns.is_empty() {
+        return proto::err(
+            Some(id),
+            Code::NotFound,
+            "I don't have that conversation (they are kept a week).",
+        );
+    }
+    let live = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref().map(Turn::snapshot));
+    proto::ok(
+        id,
+        json!({"conversation": conv, "turns": turns, "now": live}),
+    )
+}
+
+// ---- what her connection does (called by `server.rs` on an assistant connection) ----------------------------------
+
+/// An op she called ran: a preview it made waits for the person, a local change gets its undo.
+pub fn observe(
+    d: &Arc<Daemon>,
+    conv: i64,
+    target: Target,
+    op: &str,
+    p: &Map<String, Value>,
+    reply: &Value,
+    before: Option<&Value>,
+) {
+    if conv == 0 || reply["ok"] != json!(true) {
+        return;
+    }
+    let Some(c) = super::capability_of(target, op, p) else {
+        return;
+    };
+    match c.class {
+        Class::Outside => {
+            if let Some(action) = reply["action"].as_i64() {
+                let pr = Proposal::Pending {
+                    action,
+                    title: reply["title"].as_str().unwrap_or(c.what).to_string(),
+                    preview: reply["preview"].as_str().unwrap_or("").to_string(),
+                };
+                propose(conv, pr);
+            }
+        }
+        Class::Local => {
+            let said = reply["said"].as_str().unwrap_or(c.what).to_string();
+            did(conv, said, undo::recipe(target, op, p, reply, before));
+            // A done todo whose Jira issue is still open proposes the move (what Jira's sync would do a moment later).
+            if target == Target::Katniss
+                && op == "todo_status"
+                && p.get("status").and_then(Value::as_str) == Some("done")
+            {
+                if let Some(todo) = p.get("todo").and_then(Value::as_i64) {
+                    for pr in jira_moves(d, todo) {
+                        propose(conv, pr);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn propose(conv: i64, pr: Proposal) {
+    let title = pr.title().to_string();
+    update(conv, "proposal", json!({"title": title}), |t| {
+        if !t.proposals.contains(&pr) {
+            t.proposals.push(pr);
+        }
+    });
+}
+
+fn jira_moves(d: &Daemon, todo: i64) -> Vec<Proposal> {
+    let cfg = config(d);
+    if !cfg.jira.enabled {
+        return Vec::new();
+    }
+    let db = d.db();
+    let _ = katniss_connect::jira_sync::propose_transitions(&db, now());
+    db.prepare(
+        "SELECT id, title, preview FROM pending_actions WHERE todo_id = ?1 AND state = 'pending' AND kind = 'transition'",
+    )
+    .and_then(|mut st| {
+        st.query_map([todo], |r| {
+            Ok(Proposal::Pending {
+                action: r.get(0)?,
+                title: r.get(1)?,
+                preview: r.get(2)?,
+            })
+        })?
+        .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A `system`/`spend` call she made was held for the person (`assistant::hold`).
+pub fn held(conv: i64, held: u64, question: &str) {
+    if conv == 0 {
+        return;
+    }
+    propose(
+        conv,
+        Proposal::Held {
+            held,
+            question: question.into(),
+        },
+    );
+}
+
+/// `assistant_ask {question, choices?}` from her `ask_person` tool: the turn ends asking.
+pub fn ask(conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
+    let q = p
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .ok_or("\"question\" is required")?
+        .to_string();
+    let choices: Vec<String> = p
+        .get("choices")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .take(3)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.busy) {
+        return Err("there is no turn to ask in".into());
+    }
+    let (q2, c2) = (q.clone(), choices.clone());
+    update(conv, "state", json!({}), |t| {
+        t.question = Some(q2);
+        t.choices = c2;
+    });
+    Ok(
+        json!({"asked": true, "note": "The person sees your question now. End your turn: say only the question."}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_person_s_answers_are_matched_by_the_host() {
+        for y in ["Yes.", "send it", "Go ahead!", "yes, send it", "haan"] {
+            assert!(is_yes(y), "{y}");
+        }
+        for n in [
+            "yes, but say it's on staging",
+            "send it to Robin too",
+            "what?",
+        ] {
+            assert!(!is_yes(n), "{n}");
+        }
+        assert!(is_no("No, don't."), "{}", norm("No, don't."));
+        let c = vec![
+            "Research SSO vendors".to_string(),
+            "Keycloak web login".to_string(),
+        ];
+        assert_eq!(choice_of("the second one", &c), Some(2));
+        assert_eq!(choice_of("2", &c), Some(2));
+        assert_eq!(choice_of("first", &c), Some(1));
+        assert_eq!(choice_of("keycloak", &c), Some(2));
+        assert_eq!(choice_of("the third one", &c), None, "only two");
+        assert_eq!(choice_of("neither", &c), None);
+    }
+
+    #[test]
+    fn the_state_block_is_what_the_island_draws() {
+        let mut t = Turn::new(1, "typed", "mark the auth task done", false);
+        t.state = State::Working;
+        t.steps.push("Let me find that task.".into());
+        let s = t.snapshot();
+        assert_eq!(s["state"], "working");
+        assert_eq!(s["text"], "Let me find that task.");
+        assert_eq!(s["buttons"], json!(["stop"]));
+        t.state = State::Asking;
+        t.question = Some("The suggested SSO task?".into());
+        t.choices = vec!["Yes, that one".into(), "No".into()];
+        let s = t.snapshot();
+        assert_eq!(s["text"], "The suggested SSO task?");
+        assert_eq!(s["choices"], json!(["Yes, that one", "No"]));
+        t.state = State::Confirm;
+        assert_eq!(t.snapshot()["buttons"], json!(["send", "show", "cancel"]));
+        assert!(t.snapshot()["choices"].as_array().unwrap().is_empty());
+        t.state = State::Done;
+        t.did.push(Did {
+            said: "Marked done.".into(),
+            undo: Some("the todo back to open".into()),
+            at: Instant::now(),
+        });
+        assert_eq!(t.snapshot()["buttons"], json!(["undo"]));
+        assert_eq!(t.snapshot()["tone"], "success");
+        t.state = State::Error;
+        t.error = Some(("not_ready".into(), "Claude is out.".into()));
+        assert_eq!(t.snapshot()["text"], "Claude is out.");
+        assert_eq!(t.snapshot()["tone"], "warning");
+    }
+}

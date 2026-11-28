@@ -470,7 +470,8 @@ impl Default for Assistant {
     fn default() -> Self {
         Self {
             voice: crate::voices::DEFAULT.into(),
-            claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal-team-2".into(),
+            claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal-team-2"
+                .into(),
             effort: "low".into(),
             keep_days: 7,
             idle_secs: 180,

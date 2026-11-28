@@ -616,7 +616,7 @@ fn todo_of_key(conn: &Connection, key: &str) -> Result<Option<i64>, Error> {
 }
 
 /// A todo marked done whose issue is still open in Jira proposes the move to Done.
-fn propose_transitions(conn: &Connection, now: i64) -> Result<usize, Error> {
+pub fn propose_transitions(conn: &Connection, now: i64) -> Result<usize, Error> {
     let rows: Vec<(i64, String, String, i64)> = {
         let mut s = conn
             .prepare(

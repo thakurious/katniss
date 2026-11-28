@@ -1235,6 +1235,21 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Which Slack channels could you follow?")],
         ..BASE
     },
+    // ---- the assistant's own conversations (A17.3) --------------------------------------------------------------------
+    Capability {
+        op: "assistant_list",
+        what: "Recent conversations with you (kept a week): when, how many turns, the first request.",
+        args: "how many days back",
+        examples: &[say("What did I ask you yesterday?"), say("How many times did we talk today?")],
+        ..BASE
+    },
+    Capability {
+        op: "assistant_get",
+        what: "One earlier conversation with you, turn by turn: what was heard, what you said, what you did.",
+        args: "the conversation, from assistant_list",
+        examples: &[say("What did you tell me this morning about the sprint?")],
+        ..BASE
+    },
     // ---- D41: what was the person's alone, now the assistant's too, confirmed by the person's yes --------------------
     Capability {
         op: "ask",
@@ -1918,6 +1933,16 @@ pub const EXCLUDED: &[Exclusion] = &[
         "confirm_answer",
         "the person's answer to a held action (D31): the host sends it on a spoken yes, never the model",
     ),
+    x(Target::Katniss, "assistant_begin", "the talk key going down: the person starting to talk to her, not an action she takes"),
+    x(Target::Katniss, "assistant_turn", "the person's own words to her: the conversation itself, not an action she takes"),
+    x(
+        Target::Katniss,
+        "assistant_answer",
+        "the person's answer to her question or preview (D31): only the person sends it, never the model",
+    ),
+    x(Target::Katniss, "assistant_stop", "the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it"),
+    x(Target::Katniss, "assistant_undo", "the person's Undo on her last turn (\u{201c}undo that\u{201d} runs it without the model)"),
+    x(Target::Katniss, "assistant_ask", "her own question to the person (the ask_person tool), not an action the person takes"),
     // ---- Katniss ----
     x(Target::Panel, "hello", "the connection's handshake, not an action"),
     x(Target::Panel, "panel_opened", "the panel's own bookkeeping, not an action"),
@@ -2566,6 +2591,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("integration_sync", "integration:enum(jira|slack|gmail|all)"),
     ("integration_options", "integration:enum(slack|gmail)!"),
     ("ask", "question:str!, history:any"),
+    ("assistant_list", "days:int, limit:int"),
+    ("assistant_get", "conversation:int!"),
     ("ask_cancel", "ask:int!"),
     ("settings_set", "changes:obj!"),
     ("voice_list", ""),

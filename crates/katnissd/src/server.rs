@@ -49,8 +49,9 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
     let mut greeted = false;
     // Set by a `hello` with `scope: "agent"`: this connection then gets only what `agent::gate` allows (A8).
     let mut agent: Option<String> = None;
-    // `scope: "assistant"` (A17.2, D41): every capability, with `system`/`spend` calls held for the person.
-    let mut assistant = false;
+    // `scope: "assistant"` (A17.2, D41): every capability, with `system`/`spend` calls held for the person; the number
+    // is her conversation (A17.3), 0 when the connection names none.
+    let mut assistant: Option<i64> = None;
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -84,7 +85,9 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                         }
                         Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
                     },
-                    _ if assistant && req.op != "hello" => assistant_call(&d, &req, &tx),
+                    _ if assistant.is_some() && req.op != "hello" => {
+                        assistant_call(&d, &req, &tx, assistant.unwrap_or(0))
+                    }
                     _ => handle(&d, &req, &tx),
                 };
                 // V8: every successful reply says what happened in a sentence (an op that knows better sets its own).
@@ -114,7 +117,12 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                 if said_hello
                     && req.params.get("scope").and_then(Value::as_str) == Some("assistant")
                 {
-                    assistant = true;
+                    assistant = Some(
+                        req.params
+                            .get("conversation")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
+                    );
                 }
                 if said_hello
                     && agent.is_none()
@@ -151,7 +159,11 @@ async fn write(wr: &mut tokio::net::unix::OwnedWriteHalf, v: &Value) -> std::io:
     wr.write_all(&line).await
 }
 
-fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSender<Value>) -> Value {
+pub(crate) fn handle(
+    d: &Arc<Daemon>,
+    req: &Request,
+    tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+) -> Value {
     let id = req.id;
     let p = &req.params;
     match req.op.as_str() {
@@ -440,6 +452,16 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
         // What the assistant holds for the person (D31, D41), and the person's answer (never an assistant's or agent's).
         "confirm_list" => proto::ok(id, crate::assistant::list()),
         "confirm_answer" => confirm_answer(d, id, p, tx),
+        // Talking to Katniss (A17.3): the person's side of the conversation, streamed like an Ask.
+        "assistant_begin" => crate::assistant::engine::begin(d, id, p, tx),
+        "assistant_turn" => crate::assistant::engine::turn(d, id, p, tx),
+        "assistant_answer" => crate::assistant::engine::answer(d, id, p, tx),
+        "assistant_stop" => proto::ok(id, crate::assistant::engine::stop(d, p)),
+        "assistant_undo" => crate::assistant::engine::undo_op(d, id, p),
+        "assistant_list" => crate::assistant::engine::list(d, id, p),
+        "assistant_get" => crate::assistant::engine::get(d, id, p),
+        // Her own question: only on her connection (`assistant_call`).
+        "assistant_ask" => proto::err(Some(id), Code::Forbidden, "only her own connection asks the person"),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
             Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),
             None => proto::err(Some(id), Code::BadRequest, "\"ask\" (the number from the reply) is required"),
@@ -448,20 +470,28 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &tokio::sync::mpsc::UnboundedSende
     }
 }
 
-/// One call on an assistant connection: run, held for the person, or refused (`assistant.rs`).
+/// One call on an assistant connection: run, held for the person, or refused (`assistant/mod.rs`). What ran, was
+/// held or was asked is told to her conversation (`assistant::engine`).
 fn assistant_call(
     d: &Arc<Daemon>,
     req: &Request,
     tx: &tokio::sync::mpsc::UnboundedSender<Value>,
+    conv: i64,
 ) -> Value {
-    use crate::assistant::{gate, hold, persons_only, Gate};
+    use crate::assistant::{engine, gate, hold, persons_only, undo, Gate};
     use katniss_core::capabilities::Target;
     if persons_only(&req.op) {
         return proto::err(
             Some(req.id),
             Code::Forbidden,
-            "only the person answers a held action (D31)",
+            "only the person answers her, confirms or talks to her (D31)",
         );
+    }
+    if req.op == "assistant_ask" {
+        return match engine::ask(conv, &req.params) {
+            Ok(v) => proto::ok(req.id, v),
+            Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
+        };
     }
     let (target, op, params) = if req.op == "panel_call" {
         let op = req
@@ -481,8 +511,26 @@ fn assistant_call(
         (Target::Katniss, req.op.clone(), req.params.clone())
     };
     match gate(target, &op, &params) {
-        Gate::Run => handle(d, req, tx),
-        Gate::Confirm(_, question) => proto::ok(req.id, hold(target, &op, params, question)),
+        Gate::Run => {
+            let before = undo::before(d, target, &op, &params);
+            let mut reply = handle(d, req, tx);
+            // The said of a reply is needed for what she did; the connection loop would add it later.
+            if reply["ok"] == json!(true) && reply.get("said").is_none() {
+                let today = d.clock.day_key(now());
+                if let Some(s) = crate::said::said(&op, &params, &reply, &today) {
+                    reply["said"] = json!(s);
+                }
+            }
+            engine::observe(d, conv, target, &op, &params, &reply, before.as_ref());
+            reply
+        }
+        Gate::Confirm(_, question) => {
+            let r = hold(conv, target, &op, params, question.clone());
+            if let Some(n) = r["held"].as_u64() {
+                engine::held(conv, n, &question);
+            }
+            proto::ok(req.id, r)
+        }
         Gate::Refuse(why) => proto::err(Some(req.id), Code::Forbidden, why),
     }
 }
@@ -627,11 +675,18 @@ fn subscribe(
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    if topics.contains(&"assistant") {
+        // Every turn's events, for the Island and the Assistant view (A17.3, A17.12).
+        crate::assistant::engine::subscribe(tx);
+        if !topics.contains(&"meeting") {
+            return proto::ok(id, json!({"subscribed": ["assistant"]}));
+        }
+    }
     if !topics.contains(&"meeting") {
         return proto::err(
             Some(id),
             Code::BadRequest,
-            "topics: [\"meeting\"] is the one topic there is",
+            "topics: \"meeting\" and \"assistant\" are the topics there are",
         );
     }
     let (d, tx) = (d.clone(), tx.clone());
@@ -702,7 +757,7 @@ mod capability_coverage {
     }
 
     fn dispatcher_ops() -> Vec<String> {
-        let mut ops = arms(include_str!("server.rs"), "\nfn handle(");
+        let mut ops = arms(include_str!("server.rs"), "\npub(crate) fn handle(");
         ops.sort();
         ops.dedup();
         ops

@@ -127,6 +127,14 @@ pub fn stop() {
     }
 }
 
+/// Whether a line is still being made or played.
+pub fn playing() -> bool {
+    lock(&BUSY).is_some()
+        || lock(&PLAYER)
+            .as_mut()
+            .is_some_and(|p| matches!(p.try_wait(), Ok(None)))
+}
+
 /// Whether the helper is loaded (for the doctor and tests).
 pub fn loaded() -> Option<&'static str> {
     lock(&HELPER).as_ref().map(|h| h.voice)

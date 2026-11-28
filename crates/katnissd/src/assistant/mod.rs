@@ -4,6 +4,18 @@
 //! kept as a confirmation the person answers ("yes" matched by the host, ↵, a click) with `confirm_answer`, which no
 //! assistant or agent connection may send. Reads, local changes (they have an undo) and `outside` previews (they wait for
 //! the person in the Inbox already) run. Anything without a capability entry is refused.
+//!
+//! The conversation itself (A17.3) is [`engine`]: a turn's states and events, her model process ([`brain`]), what she
+//! knows up front ([`context`]), her voice queue ([`mouth`]), the undo of what she changed ([`undo`]) and the requests
+//! that need no model ([`fast`]).
+
+pub mod ack;
+pub mod brain;
+pub mod context;
+pub mod engine;
+pub mod fast;
+pub mod mouth;
+pub mod undo;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -95,6 +107,8 @@ fn question(c: &Capability, extra: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct Held {
     pub id: u64,
+    /// The conversation that asked for it (0: none).
+    pub conversation: i64,
     pub target: Target,
     pub op: String,
     pub params: Map<String, Value>,
@@ -105,27 +119,35 @@ pub struct Held {
 static HELD: Mutex<(u64, Vec<Held>)> = Mutex::new((0, Vec::new()));
 
 /// Keeps a call for the person's answer; returns the reply the assistant gets (`{held, question, said}`).
-pub fn hold(target: Target, op: &str, params: Map<String, Value>, question: String) -> Value {
+pub fn hold(
+    conversation: i64,
+    target: Target,
+    op: &str,
+    params: Map<String, Value>,
+    question: String,
+) -> Value {
     let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
     h.1.retain(|x| x.at.elapsed() < HOLD);
     h.0 += 1;
     let id = h.0;
     h.1.push(Held {
         id,
+        conversation,
         target,
         op: op.into(),
         params,
         question: question.clone(),
         at: Instant::now(),
     });
-    json!({"held": id, "question": question, "said": question})
+    json!({"held": id, "question": question, "said": question,
+           "note": "Waiting for the person's yes. Say what it will do in one sentence and stop."})
 }
 
 /// What waits for the person, oldest first (for the Island and Katniss to show).
 pub fn list() -> Value {
     let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
     h.1.retain(|x| x.at.elapsed() < HOLD);
-    json!({"held": h.1.iter().map(|x| json!({"held": x.id, "question": x.question,
+    json!({"held": h.1.iter().map(|x| json!({"held": x.id, "question": x.question, "conversation": x.conversation,
         "target": match x.target { Target::Katniss => "katniss", Target::Panel => "katniss-panel" }, "op": x.op}))
         .collect::<Vec<_>>(), "count": h.1.len()})
 }
@@ -138,9 +160,18 @@ pub fn take(id: u64) -> Option<Held> {
     Some(h.1.remove(i))
 }
 
-/// Ops the assistant's connection never sends, whatever it is: the person's answers.
+/// Ops the assistant's connection never sends, whatever it is: the person's answers and the person's side of the
+/// conversation (talking to her, answering her, her Stop and Undo buttons). Her own question is `assistant_ask`.
 pub fn persons_only(op: &str) -> bool {
-    matches!(op, "confirm_answer")
+    matches!(
+        op,
+        "confirm_answer"
+            | "assistant_begin"
+            | "assistant_turn"
+            | "assistant_answer"
+            | "assistant_stop"
+            | "assistant_undo"
+    )
 }
 
 /// `panel_call {op, params}`: one Katniss op over Katniss's socket, as any same-user client (D35).
@@ -251,11 +282,21 @@ mod tests {
             Gate::Refuse(_)
         ));
         assert!(persons_only("confirm_answer"));
+        for op in [
+            "assistant_answer",
+            "assistant_turn",
+            "assistant_undo",
+            "assistant_begin",
+        ] {
+            assert!(persons_only(op), "{op}");
+        }
+        assert!(!persons_only("assistant_ask"), "her own question");
     }
 
     #[test]
     fn a_held_call_is_answered_once() {
         let r = hold(
+            0,
             Target::Katniss,
             "pending_confirm",
             m(json!({"action": 7})),

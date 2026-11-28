@@ -356,7 +356,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 49 op-only, 16 excluded
+### Katniss (`katnissd`): 54 voice-ready, 51 op-only, 22 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -450,6 +450,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `agent_test` | spend | — | primary or backup | none | "Check that the backup agent works." | op-only |
 | `integration_sync` | local | none needed: reading again changes nothing the person made | jira, slack or gmail | none | "Refresh Jira." | op-only |
 | `integration_options` | read | — | slack or gmail | none | "Which Slack channels could you follow?" | op-only |
+| `assistant_list` | read | — | how many days back | none | "What did I ask you yesterday?" | op-only |
+| `assistant_get` | read | — | the conversation, from assistant_list | none | "What did you tell me this morning about the sprint?" | op-only |
 | `ask` | spend | — | the question in words | none | "Ask Katniss what we decided about retries." | op-only |
 | `ask_cancel` | local | ask again | none | none | "Stop that answer." | op-only |
 | `settings_set` | system | — | the setting by its words (agent writes, primary agent, compose mail); the value in words | none | "Turn off agent writes." | op-only |
@@ -479,6 +481,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `panel_call` | — | — | — | none | — | excluded: the assistant's door to the panel: each panel op has its own entry, which gates it |
 | `confirm_list` | — | — | — | none | — | excluded: what the assistant holds for the person: the host's and the Island's to show |
 | `confirm_answer` | — | — | — | none | — | excluded: the person's answer to a held action (D31): the host sends it on a spoken yes, never the model |
+| `assistant_begin` | — | — | — | none | — | excluded: the talk key going down: the person starting to talk to her, not an action she takes |
+| `assistant_turn` | — | — | — | none | — | excluded: the person's own words to her: the conversation itself, not an action she takes |
+| `assistant_answer` | — | — | — | none | — | excluded: the person's answer to her question or preview (D31): only the person sends it, never the model |
+| `assistant_stop` | — | — | — | none | — | excluded: the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it |
+| `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
+| `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
 
 ### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 27 excluded
 
