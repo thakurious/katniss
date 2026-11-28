@@ -2460,6 +2460,10 @@ slower than real time** (KV caches on); on the Arc GPU (OpenVINO `GPU`) the int8
 non-speech for five lines); the NPU path needs Intel's NPU driver (`intel-npu-driver`, a system package, not installed), and
 babelvox reports only ≈ 1.0 × real time on this exact CPU's NPU, so a line would still take about as long as it lasts. **Not
 usable for live replies on this laptop**; kept for listening.
+**On the NPU (2026-11-28, the human: "try with npu once"):** after installing `intel-npu-driver` + `intel-npu-compiler` and adding
+the person to `render`, every part compiled for the NPU ("Intel(R) AI Boost", 138 s the first time, then cached) and the speech is
+as clear as on the CPU, but it is still **1.8–2.2 × slower than real time and 6–8 s to line 1**. babelvox's "real time" was not
+reached here. Qwen3-TTS stays out of live replies.
 
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
