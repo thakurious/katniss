@@ -366,6 +366,21 @@ pub const LABELS: &[&str] = &[
 
 pub const DEFAULT: &str = "supertonic-4";
 
+/// The closed set of moods she may put on a spoken part (stage 2 of `docs/research/making-katniss-sound-human`):
+/// the daemon checks and strips them, and a Qwen persona's emotion bank has a take for each it was rendered with.
+pub const MOODS: &[&str] = &[
+    "calm",
+    "pleased",
+    "concerned",
+    "apologetic",
+    "brisk",
+    "warm",
+];
+
+pub fn is_mood(m: &str) -> bool {
+    MOODS.contains(&m)
+}
+
 /// What a preview says when no text is given: one line of each kind Katniss speaks.
 pub const SAMPLE: &str =
     "On it. Robin flagged three things today, and I've drafted the ticket. Send it?";

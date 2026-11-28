@@ -222,6 +222,11 @@ fn prepare(root: &Path, voice: Option<&str>) -> anyhow::Result<katniss_core::con
     )?;
     src.execute("VACUUM INTO ?1", [db.display().to_string()])?;
     drop(src);
+    // Her pre-rendered lines persist across runs (rendered once per voice, as in daily use).
+    let clips = live.cache_dir.join("voice-clips");
+    std::fs::create_dir_all(&clips)?;
+    std::fs::create_dir_all(root.join("cache/katniss"))?;
+    let _ = std::os::unix::fs::symlink(&clips, root.join("cache/katniss/voice-clips"));
     for d in ["tts", "models"] {
         let p = live.data_dir.join(d);
         if p.exists() {
@@ -454,6 +459,25 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
     );
     let mut c = Conn::open(&socket)?;
     let mut control = Conn::open(&socket)?;
+    // Her acknowledgements are rendered ahead when a conversation starts (once per voice): let that finish first, as
+    // it has in daily use, so the run measures her, not the first-ever render.
+    let r = c.call("assistant_begin", json!({"source": "voice", "dry_run": true}))?;
+    if let Some(n) = r["conversation"].as_i64() {
+        let _ = c.call("assistant_stop", json!({"conversation": n}));
+    }
+    let dir = paths.cache_dir.join("voice-clips").join(&cfg.assistant.voice);
+    let count = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
+    let (mut last, mut still) = (count(), Instant::now());
+    let end = Instant::now() + Duration::from_secs(600);
+    while still.elapsed() < Duration::from_secs(12) && Instant::now() < end {
+        std::thread::sleep(Duration::from_secs(1));
+        let n = count();
+        if n != last {
+            last = n;
+            still = Instant::now();
+        }
+    }
+    eprintln!("{last} lines rendered ahead for {}.", cfg.assistant.voice);
     let mut events: Vec<Value> = Vec::new();
     let mut convs: Vec<(String, i64, bool)> = Vec::new();
     let mut failures = Vec::new();

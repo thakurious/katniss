@@ -8,6 +8,7 @@ mod agent_ops;
 mod ask;
 mod assistant;
 mod capture;
+mod clips;
 mod connectors;
 mod dayclose;
 mod detect;

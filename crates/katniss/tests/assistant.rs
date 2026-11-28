@@ -513,7 +513,20 @@ fn a_jira_linked_todo_done_proposes_the_jira_move() {
         json!({"conversation": conv, "cancel": true}),
     );
     assert_eq!(r["ok"], json!(true), "{r}");
-    assert_eq!(last(&events)["say"], "All right, I won't.");
+    // Varied (stage 1), never a cheerful "Sure" or "Got it" after a no.
+    let no = last(&events)["say"].as_str().unwrap().to_string();
+    assert!(
+        [
+            "All right, I won't.",
+            "Okay, not sending it.",
+            "Fine, left as it is.",
+            "Okay, it stays here.",
+            "Alright, dropped.",
+            "No problem, I won't."
+        ]
+        .contains(&no.as_str()),
+        "{no}"
+    );
     let left: i64 = fx
         .root
         .one("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'");
@@ -752,4 +765,331 @@ fn a_spoken_turn_is_said_and_journaled() {
     assert_eq!(s["turns"], 1, "{s}");
     assert_eq!(s["model"]["requests_total"], 2.0, "{s}");
     assert!(s["ms"]["first_word"]["p50"].as_f64().is_some(), "{s}");
+}
+
+/// Her lines once she has finished speaking.
+fn lines_when_quiet(p: &mut Conn, conv: i64) -> Vec<Value> {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let g = p.call("assistant_get", json!({"conversation": conv}));
+        if g["speaking"] == json!(false) {
+            std::thread::sleep(Duration::from_millis(100));
+            let g = p.call("assistant_get", json!({"conversation": conv}));
+            if g["speaking"] == json!(false) {
+                return g["lines"].as_array().cloned().unwrap_or_default();
+            }
+        }
+        assert!(Instant::now() < end, "she never went quiet: {g}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A turn that takes about nine seconds: a preamble, a slow Slack read, a pause, a slow todo read, a 2 MB burst of
+/// stream the reader must drain, and a streamed reply.
+fn nine_second_turn() -> Value {
+    json!([{
+        "steps": [
+            {"stream": "[calm] Checking Robin's messages and your sprint.", "chunk": 10, "every": 0.03},
+            {"tool": "search_slack", "args": {"person": "Robin", "since": "today"}, "slow": 2.5},
+            {"sleep": 1.5},
+            {"tool": "list_todos", "args": {}, "slow": 1.0},
+            {"burst": 2000000},
+            {"sleep": 2.5}],
+        "final": "[calm] Robin sent nothing today. Your list has one thing open: the pacing report.",
+        "final_stream": true, "chunk": 8, "every": 0.04
+    }])
+}
+
+const ONE_TODO: &str = "INSERT INTO todos(id, text, owner, status, created_at, updated_at) VALUES(7, 'Pacing report', 'me', 'open', 0, 0);
+     INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U1', 'Robin Stone', 0);";
+
+/// Sends a voiced turn (key down, key up, the words) and times it to its outcome.
+fn voiced_turn(p: &mut Conn, conv: Option<i64>, text: &str) -> (i64, Vec<Value>, Duration) {
+    let mut b = json!({"source": "voice"});
+    if let Some(c) = conv {
+        b["conversation"] = json!(c);
+    }
+    let conv = p.call("assistant_begin", b)["conversation"]
+        .as_i64()
+        .unwrap();
+    p.call("assistant_released", json!({"conversation": conv}));
+    let t = Instant::now();
+    let (_, events) = p.turn(
+        "assistant_turn",
+        json!({"conversation": conv, "text": text, "source": "voice"}),
+    );
+    (conv, events, t.elapsed())
+}
+
+/// Nothing waits for her voice: with a slow speaker the turn ends when it ends with the voice off, and the stream is
+/// drained as it comes (a 2 MB burst is written in well under a second, every line without blocking).
+#[test]
+fn speech_never_blocks_her_thinking_or_the_stream() {
+    let mut took = Vec::new();
+    for speaker in [None, Some("6:500")] {
+        let fx = start_voiced("noblock", "", ONE_TODO, speaker);
+        fx.root.tape(nine_second_turn());
+        let mut p = Conn::person(&fx);
+        let (_, events, t) = voiced_turn(
+            &mut p,
+            None,
+            "check what Robin sent me today and what's on my list",
+        );
+        assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+        took.push(t);
+        let log = fx.root.log();
+        let burst = log
+            .iter()
+            .find(|l| l.get("burst").is_some())
+            .expect("the burst ran");
+        assert!(
+            burst["write_s"].as_f64().unwrap() < 1.0,
+            "the stream backed up: {burst}"
+        );
+        for l in log.iter().filter(|l| l.get("wrote").is_some()) {
+            assert!(l["write_s"].as_f64().unwrap() < 0.2, "a write blocked: {l}");
+        }
+        if speaker.is_some() {
+            // She is still talking when the outcome is sent; the turn didn't wait for her.
+            let g = p.call(
+                "assistant_get",
+                json!({"conversation": last(&events)["conversation"]}),
+            );
+            assert_eq!(
+                g["speaking"],
+                json!(true),
+                "the slow voice had more to say: {g}"
+            );
+        }
+    }
+    assert!(took[0] >= Duration::from_secs(8), "{took:?}");
+    assert!(
+        took[1] <= took[0] + Duration::from_millis(700),
+        "speech made the turn slower: {took:?}"
+    );
+}
+
+/// While she works she keeps the person informed: something new at least every ~3.5 s, never two lines starting
+/// within 2.5 s, naming what is running; the screen still gets every step.
+#[test]
+fn during_long_work_she_says_something_new_every_few_seconds() {
+    let fx = start_voiced("narrate", "", ONE_TODO, Some("15:120"));
+    fx.root.tape(nine_second_turn());
+    let mut p = Conn::person(&fx);
+    let (conv, events, _) = voiced_turn(
+        &mut p,
+        None,
+        "check what Robin sent me today and what's on my list",
+    );
+    assert!(
+        events.iter().any(|e| e["kind"] == "step"),
+        "the screen got the steps"
+    );
+    let lines = lines_when_quiet(&mut p, conv);
+    let said: Vec<&Value> = lines
+        .iter()
+        .filter(|l| l["outcome"] == "said" && l["slot"] != "earcon")
+        .collect();
+    let texts: Vec<String> = said
+        .iter()
+        .map(|l| {
+            format!(
+                "{}: {}",
+                l["slot"].as_str().unwrap(),
+                l["text"].as_str().unwrap()
+            )
+        })
+        .collect();
+    let reply_at = said
+        .iter()
+        .find(|l| l["slot"] == "reply")
+        .unwrap_or_else(|| panic!("no reply said: {texts:?}"))["start_ms"]
+        .as_i64()
+        .unwrap();
+    let mut prev_end = 0i64;
+    let mut prev_start = -10_000i64;
+    for l in &said {
+        let (s, e) = (
+            l["start_ms"].as_i64().unwrap(),
+            l["end_ms"].as_i64().unwrap(),
+        );
+        if s > reply_at {
+            break;
+        }
+        assert!(
+            s - prev_end <= 3_600,
+            "a silence of {} ms before {l}: {texts:?}",
+            s - prev_end
+        );
+        if matches!(l["slot"].as_str(), Some("host" | "partial" | "still")) {
+            assert!(
+                s - prev_start >= 2_400,
+                "two lines within 2.5 s at {l}: {texts:?}"
+            );
+        }
+        prev_end = prev_end.max(e);
+        prev_start = s;
+    }
+    assert!(
+        texts.iter().any(|t| t.contains("Robin")),
+        "a line names what is running: {texts:?}"
+    );
+    assert!(reply_at > 8_000, "{texts:?}");
+    // Her preamble was said once, with its mood tag stripped; the reply's tag too.
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "step: Checking Robin's messages and your sprint."),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains('[')), "{texts:?}");
+    let reply = said.iter().find(|l| l["slot"] == "reply").unwrap();
+    assert_eq!(reply["mood"], "calm");
+}
+
+/// Her question is asked the moment she asks it, not after her closing round trip; the person's quick answer waits
+/// for that round trip instead of being refused.
+#[test]
+fn her_question_is_asked_at_once_and_a_quick_answer_waits_its_turn() {
+    let fx = start_voiced("early", "", SUGGESTED, Some("40:50"));
+    fx.root.tape(json!([
+        {"steps": [
+            {"tool": "find_by_name", "args": {"text": "authentication", "kinds": ["todo"]}, "save": "r1"},
+            {"tool": "ask_person", "args": {"question": "[calm] No open task about that. Did you mean a suggested one?",
+                "choices": ["{{r1.candidates.0.label}}", "{{r1.candidates.1.label}}"]}},
+            {"sleep": 3.0}],
+         "final": "No open task about authentication. Did you mean a suggested one?"},
+        {"expect": ["The person answered your question"],
+         "steps": [{"tool": "set_todo_status", "args": {"todo": "{{int:r1.candidates.1.id}}", "status": "done"}}],
+         "final": "[pleased] Done."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (conv, events, t) = voiced_turn(
+        &mut p,
+        None,
+        "mark the task for the authentication feature done",
+    );
+    let q = last(&events);
+    assert_eq!(q["state"]["state"], "asking", "{q}");
+    assert_eq!(
+        q["say"],
+        "No open task about that. Did you mean a suggested one?"
+    );
+    assert!(
+        t < Duration::from_millis(2500),
+        "asked before the closing round trip: {t:?}"
+    );
+    // Answered at once, while her process still finishes the first turn.
+    let (r, events) = p.turn(
+        "assistant_turn",
+        json!({"conversation": conv, "text": "the second one", "source": "voice"}),
+    );
+    assert_ne!(r["error"]["code"], "busy", "{r}");
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    let lines = lines_when_quiet(&mut p, conv);
+    let questions: Vec<&Value> = lines.iter().filter(|l| l["slot"] == "question").collect();
+    assert_eq!(questions.len(), 1, "asked once: {lines:?}");
+    assert!(
+        !lines.iter().any(|l| l["turn"] == 1 && l["slot"] == "reply"),
+        "her closing words repeat the question: not said again: {lines:?}"
+    );
+    // A follow-up answer gets no acknowledgement.
+    assert!(
+        !lines.iter().any(|l| l["turn"] == 2 && l["slot"] == "ack"),
+        "{lines:?}"
+    );
+}
+
+/// A change that fails is said as soon as the daemon knows, not after another round trip; her closing words aren't
+/// said again when they only repeat it.
+#[test]
+fn a_failed_change_is_said_at_once() {
+    let fx = start_voiced("refused", "", ONE_TODO, Some("40:50"));
+    fx.root.tape(json!([
+        {"steps": [
+            {"tool": "set_todo_status", "args": {"todo": 999, "status": "done"}},
+            {"sleep": 2.0}],
+         "final": "[apologetic] I can't do that: there's no todo 999."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (conv, _, _) = voiced_turn(&mut p, None, "mark todo 999 done");
+    let lines = lines_when_quiet(&mut p, conv);
+    let early = lines
+        .iter()
+        .find(|l| l["slot"] == "error")
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert!(
+        early["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("I can't do that"),
+        "{early}"
+    );
+    let reply = lines.iter().find(|l| l["slot"] == "reply");
+    assert!(
+        reply.is_none() || reply.unwrap()["start_ms"].as_i64() > early["start_ms"].as_i64(),
+        "{lines:?}"
+    );
+}
+
+/// Barge-in: what she was saying is cut, and her next message says what the person actually heard.
+#[test]
+fn a_cut_off_reply_is_remembered_as_only_the_words_heard() {
+    let fx = start_voiced("bargein", "", ONE_TODO, Some("10:20"));
+    fx.root.tape(json!([
+        {"steps": [], "final": "Robin sent three things today: the release notes, an invoice question and a staging link."},
+        {"expect": ["cut me off"], "steps": [], "final": "The invoice question, then."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (conv, _, _) = voiced_turn(&mut p, None, "what did Robin send me today?");
+    std::thread::sleep(Duration::from_millis(1500));
+    let (_, events, _) = voiced_turn(&mut p, Some(conv), "the invoice one");
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    let lines = lines_when_quiet(&mut p, conv);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["turn"] == 1 && l["outcome"] == "stopped"),
+        "{lines:?}"
+    );
+}
+
+/// The acknowledgement names the thing heard, varies, and is skipped on the fast path and in a quick follow-up.
+#[test]
+fn she_acknowledges_by_the_situation() {
+    let fx = start_voiced("acks", "", ONE_TODO, Some("60:10"));
+    fx.root.tape(json!([
+        {"steps": [{"sleep": 0.3}], "final": "[brisk] Two in the sprint."},
+        {"steps": [{"sleep": 0.3}], "final": "[brisk] One of them."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (conv, _, _) = voiced_turn(&mut p, None, "what's in my sprint?");
+    let (_, _, _) = voiced_turn(&mut p, Some(conv), "and which of those are in progress?");
+    let lines = lines_when_quiet(&mut p, conv);
+    let acks: Vec<&Value> = lines.iter().filter(|l| l["slot"] == "ack").collect();
+    assert_eq!(acks.len(), 1, "the follow-up gets none: {lines:?}");
+    assert_eq!(acks[0]["situation"]["cell"], "topical", "{:?}", acks[0]);
+    assert_eq!(acks[0]["turn"], 1);
+    // The fast path: no acknowledgement, the answer is it.
+    let (c2, _, _) = voiced_turn(&mut p, None, "set a 25 minute timer for tea");
+    let lines = lines_when_quiet(&mut p, c2);
+    assert!(!lines.iter().any(|l| l["slot"] == "ack"), "{lines:?}");
+    // What she was told: what she already said aloud and how her last lines began.
+    let users: Vec<String> = fx
+        .root
+        .log()
+        .iter()
+        .filter_map(|l| l["user"].as_str().map(String::from))
+        .collect();
+    assert!(
+        users[0].contains("Already said aloud this turn"),
+        "{}",
+        users[0]
+    );
+    assert!(
+        users[1].contains("My last spoken lines began"),
+        "{}",
+        users[1]
+    );
+    assert!(users[1].contains("Situation: a follow-up"), "{}", users[1]);
 }

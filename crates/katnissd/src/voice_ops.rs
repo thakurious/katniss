@@ -18,7 +18,7 @@ use crate::state::Daemon;
 
 static PLAYING: Mutex<Option<Child>> = Mutex::new(None);
 
-fn chosen(d: &Daemon) -> &'static Voice {
+pub fn chosen(d: &Daemon) -> &'static Voice {
     settings::load(&d.paths)
         .ok()
         .and_then(|c| voices::find(&c.assistant.voice))
@@ -120,18 +120,34 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     if let voices::Engine::Qwen(_) = voice.engine {
         // The warm persona voice: streams, so it answers once the first audio plays.
         stop_playing();
-        let first_ms = crate::voice_warm::speak(voice, &tts, text)
+        let mood = p.get("mood").and_then(Value::as_str);
+        let first_ms = crate::voice_warm::speak(voice, &tts, text, mood)
             .map_err(|e| (Code::Internal, format!("The voice couldn't speak: {e}")))?;
         return Ok(
             json!({"voice": voice.id, "label": voice.label, "first_audio_ms": first_ms,
                          "said": format!("This is {}.", voice.label)}),
         );
     }
-    let dir = d.paths.runtime_dir.join("voice");
-    katniss_core::paths::ensure_private_dir(&dir).map_err(|e| (Code::Internal, e.to_string()))?;
     stop_playing();
     crate::voice_warm::stop();
-    let r = voices::render(voice, &tts, text, &dir);
+    let (out, rendered_ms) = render_file(d, voice, text, &d.paths.runtime_dir.join("voice"))?;
+    play_file(&out)?;
+    Ok(
+        json!({"voice": voice.id, "label": voice.label, "rendered_ms": rendered_ms,
+              "said": format!("This is {}.", voice.label)}),
+    )
+}
+
+/// Renders `text` in a sherpa voice into a WAV in `dir` (written fresh); the file and the ms it took.
+pub fn render_file(
+    _d: &Daemon,
+    voice: &Voice,
+    text: &str,
+    dir: &std::path::Path,
+) -> Result<(std::path::PathBuf, u64), (Code, String)> {
+    katniss_core::paths::ensure_private_dir(dir).map_err(|e| (Code::Internal, e.to_string()))?;
+    let tts = voices::tts_dir(&_d.paths.data_dir);
+    let r = voices::render(voice, &tts, text, dir);
     let _ = std::fs::remove_file(&r.out);
     let started = std::time::Instant::now();
     let mut cmd = Command::new(&r.bin);
@@ -167,16 +183,21 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             ),
         ));
     }
-    let out = r.out;
-    let rendered_ms = started.elapsed().as_millis() as u64;
-    // The live evaluation hears nothing: the "player" lasts as long as the audio would (`KATNISS_VOICE_SINK=discard`).
+    Ok((r.out, started.elapsed().as_millis() as u64))
+}
+
+/// Plays a WAV as her voice (one at a time: it replaces what was playing). In the live evaluation the "player" only
+/// lasts as long as the audio would (`KATNISS_VOICE_SINK=discard`).
+pub fn play_file(path: &std::path::Path) -> Result<(), (Code, String)> {
+    stop_playing();
+    crate::voice_warm::stop();
     let mut player = if crate::voice_warm::discard() {
         let mut c = Command::new("sleep");
-        c.arg(format!("{:.3}", wav_secs(&out).unwrap_or(1.0)));
+        c.arg(format!("{:.3}", wav_secs(path).unwrap_or(1.0)));
         c
     } else {
         let mut c = Command::new("pw-play");
-        c.arg(&out);
+        c.arg(path);
         c
     };
     let child = player
@@ -184,12 +205,29 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| (Code::Internal, format!("can't play the preview: {e}")))?;
+        .map_err(|e| (Code::Internal, format!("can't play: {e}")))?;
     *PLAYING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-    Ok(
-        json!({"voice": voice.id, "label": voice.label, "rendered_ms": rendered_ms,
-              "said": format!("This is {}.", voice.label)}),
-    )
+    Ok(())
+}
+
+/// Plays a short sound beside her voice (an earcon): it doesn't stop or wait for what is playing. Nothing in the live
+/// evaluation's discard mode.
+pub fn chime(path: &std::path::Path) -> Result<(), String> {
+    if crate::voice_warm::discard() {
+        return Ok(());
+    }
+    Command::new("pw-play")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut c| {
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+        })
+        .map_err(|e| format!("can't play: {e}"))
 }
 
 /// How long a WAV file plays: its data size over its byte rate (the header's fields; sherpa writes plain PCM WAVs).

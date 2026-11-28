@@ -66,6 +66,7 @@ impl Brain {
         let system_file = s.dir.join("system.md");
         let mcp_file = s.dir.join("mcp.json");
         let mut system = model::SYSTEM.to_string();
+        system.push_str(&model::samples(super::ack::roll()));
         if s.dry_run {
             system.push_str(model::TRY_OUT);
         }

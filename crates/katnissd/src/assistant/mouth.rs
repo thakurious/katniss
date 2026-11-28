@@ -1,39 +1,42 @@
-//! Her voice queue (A17.5, A17.11 part 3). `voice_warm::speak` stops whatever is playing, so the lines of a turn (the
-//! acknowledgement, a step, the reply) go through this queue and play one after another:
-//! - the acknowledgement is always said;
-//! - a step line is said only when nothing else waits and the last line started ≥ 3 s ago ("no more than one spoken
-//!   line every ~3 s"; the screen shows every step), and a waiting step is dropped once the reply is ready;
-//! - the reply is always said;
-//! - [`Mouth::stop`] (barge-in, Stop) empties the queue and cuts the line playing.
+//! Her voice queue (A17.5, A17.11 part 3; stage 1 of `docs/research/making-katniss-sound-human`). One line plays at
+//! a time, in order, on its own thread; nothing else ever waits for it: the model's stream, her tools and the turn go
+//! on while she speaks (the turn's outcome is sent when it is known, not when it has been said).
+//! - **Ack** and **Speech** (her own words, sentence by sentence as the model writes them) are always said;
+//! - **Host** lines (what the daemon says while she works: what is running, a partial result, "still on…") are said
+//!   only when nothing else plays or waits: the engine's narrator picks the moment;
+//! - **Reply** lines (the answer, her question, a preview, an error) are always said, and drop host lines and an
+//!   acknowledgement still waiting (out of date once the answer is here);
+//! - [`Mouth::stop`] (barge-in, Stop) empties the queue and cuts the line playing, and says how much of it was heard.
 //!
-//! The speaker is the real voice (`voice_ops::preview`: the warm Qwen persona or the sherpa voices; silent during a
-//! recorded call) or, in tests, a fake.
+//! Every line, said or not, goes to the journal (`assistant_lines`) with its slot, its situation and its timings.
+//! The speaker is the real voice ([`Real`]: a pre-rendered clip when one is ready, else `voice_ops::preview`, the warm
+//! Qwen persona or the sherpa voices; silent during a recorded call), a paced fake for the end-to-end tests
+//! ([`Paced`]), or a recording fake in unit tests.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// At most one spoken step every this long.
-pub const STEP_GAP: Duration = Duration::from_secs(3);
-
 pub trait Speaker: Send + Sync {
     /// Says `text`, calling `started` when its sound starts; returns when it has been said or was stopped.
-    fn say(&self, text: &str, started: &mut dyn FnMut()) -> Result<(), String>;
+    fn say(&self, text: &str, mood: Option<&str>, started: &mut dyn FnMut()) -> Result<(), String>;
     fn stop(&self);
+    /// Starts making `text` ready ahead (rendering it), so it starts at once when said. Default: nothing.
+    fn prepare(&self, _text: &str, _mood: Option<&str>) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Ack,
-    Step,
+    Speech,
+    Host,
     Reply,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
 
 /// What a line is for, as the journal (`assistant_lines`) and `assistant_stats` name it.
-#[allow(dead_code)] // host and partial lines come with stage 1
 pub mod slot {
     pub const EARCON: &str = "earcon";
     pub const ACK: &str = "ack";
@@ -47,6 +50,10 @@ pub mod slot {
     pub const ERROR: &str = "error";
 }
 
+/// A slot decided later: her sentences are spoken as she writes them, before it is known whether they lead into a
+/// tool call (a step) or are the answer (the reply).
+pub type SlotCell = Arc<Mutex<&'static str>>;
+
 /// Where a line belongs: its turn, its slot, the situation it was chosen in, and the turn's key-up (the clock its
 /// timings are measured on).
 #[derive(Debug, Clone)]
@@ -54,9 +61,19 @@ pub struct Meta {
     pub conv: i64,
     pub turn: i64,
     pub slot: &'static str,
+    /// When set, the slot as finally decided (it wins over `slot`).
+    pub cell: Option<SlotCell>,
     pub t0: Instant,
     pub situation: serde_json::Value,
     pub mood: Option<String>,
+}
+
+impl Meta {
+    pub fn slot_now(&self) -> &'static str {
+        self.cell
+            .as_ref()
+            .map_or(self.slot, |c| *c.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 impl Default for Meta {
@@ -65,6 +82,7 @@ impl Default for Meta {
             conv: 0,
             turn: 0,
             slot: slot::REPLY,
+            cell: None,
             t0: Instant::now(),
             situation: serde_json::json!({}),
             mood: None,
@@ -76,7 +94,7 @@ impl Default for Meta {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Said,
-    /// The queue's rules skipped it (a step with no room, a step gone stale when the reply came).
+    /// The queue's rules skipped it (a host line with no room, one gone stale when the reply came).
     Dropped,
     /// Cut by barge-in or Stop.
     Stopped,
@@ -117,7 +135,7 @@ pub const CHARS_PER_SEC: f64 = 14.0;
 pub struct Line {
     pub text: String,
     pub kind: Kind,
-    /// Runs when its sound starts (the turn shows "speaking" then).
+    /// Runs when its sound starts.
     pub on_start: Option<Hook>,
     /// Runs when it has been said, stopped or dropped.
     pub on_end: Option<Hook>,
@@ -129,7 +147,8 @@ impl Line {
     pub fn new(kind: Kind, text: &str) -> Self {
         let slot = match kind {
             Kind::Ack => slot::ACK,
-            Kind::Step => slot::STEP,
+            Kind::Speech => slot::STEP,
+            Kind::Host => slot::HOST,
             Kind::Reply => slot::REPLY,
         };
         Self {
@@ -170,12 +189,27 @@ impl Line {
     }
 }
 
+/// What a barge-in cut short: the line, and how much of it was heard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cut {
+    pub conv: i64,
+    pub text: String,
+    pub heard: String,
+}
+
+/// The line playing now.
+struct Playing {
+    text: String,
+    conv: i64,
+    sound: Option<Instant>,
+}
+
 struct Inner {
     queue: Mutex<VecDeque<Line>>,
     cv: Condvar,
-    /// When the line being said started, if one is.
-    speaking: Mutex<Option<Instant>>,
+    playing: Mutex<Option<Playing>>,
     last_start: Mutex<Option<Instant>>,
+    last_end: Mutex<Option<Instant>>,
     /// Bumped by `stop`, so a line started before it isn't followed by the rest of the queue.
     epoch: AtomicU64,
     speaker: Box<dyn Speaker>,
@@ -184,6 +218,22 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Mouth(Arc<Inner>);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The words of `text` heard in its first `chars` characters, rounded down to a whole word.
+pub fn heard_part(text: &str, chars: usize) -> String {
+    let head: String = text.chars().take(chars).collect();
+    if head.len() == text.len() {
+        return head;
+    }
+    match head.rfind(char::is_whitespace) {
+        Some(i) => head[..i].trim_end().to_string(),
+        None => String::new(),
+    }
+}
 
 impl Mouth {
     #[cfg(test)]
@@ -196,8 +246,9 @@ impl Mouth {
         let inner = Arc::new(Inner {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
-            speaking: Mutex::new(None),
+            playing: Mutex::new(None),
             last_start: Mutex::new(None),
+            last_end: Mutex::new(None),
             epoch: AtomicU64::new(0),
             speaker,
             journal,
@@ -222,46 +273,67 @@ impl Mouth {
         let mut q = lock(&self.0.queue);
         match line.kind {
             Kind::Reply => {
-                // Steps still waiting are out of date once the answer is here.
-                let stale: Vec<Line> = {
-                    let (keep, stale): (VecDeque<Line>, VecDeque<Line>) =
-                        q.drain(..).partition(|l| l.kind != Kind::Step);
-                    *q = keep;
-                    stale.into_iter().collect()
-                };
+                // Host lines and an acknowledgement still waiting are out of date once the answer is here.
+                let (keep, stale): (VecDeque<Line>, VecDeque<Line>) = q
+                    .drain(..)
+                    .partition(|l| !matches!(l.kind, Kind::Host | Kind::Ack));
+                *q = keep;
                 for l in stale {
                     l.end_unsaid(journal, Outcome::Dropped);
                 }
             }
-            Kind::Step => {
-                let busy = !q.is_empty() || lock(&self.0.speaking).is_some();
-                let recent = lock(&self.0.last_start).is_some_and(|t| t.elapsed() < STEP_GAP);
-                if busy || recent {
+            Kind::Host => {
+                if !q.is_empty() || lock(&self.0.playing).is_some() {
                     drop(q);
                     line.end_unsaid(journal, Outcome::Dropped);
                     return false;
                 }
             }
-            Kind::Ack => {}
+            Kind::Ack | Kind::Speech => {}
         }
         q.push_back(line);
         self.0.cv.notify_all();
         true
     }
 
-    /// Stops what is being said and drops what waits.
-    pub fn stop(&self) {
+    /// Renders `text` ahead, when the voice can.
+    pub fn prepare(&self, text: &str, mood: Option<&str>) {
+        let t = katniss_llm::assistant::spoken(text);
+        if !t.is_empty() {
+            self.0.speaker.prepare(&t, mood);
+        }
+    }
+
+    /// Stops what is being said and drops what waits; what was cut, and how much of it was heard.
+    pub fn stop(&self) -> Option<Cut> {
         self.0.epoch.fetch_add(1, Ordering::SeqCst);
+        let cut = lock(&self.0.playing).as_ref().map(|p| {
+            let chars = p
+                .sound
+                .map_or(0.0, |s| s.elapsed().as_secs_f64() * CHARS_PER_SEC)
+                as usize;
+            Cut {
+                conv: p.conv,
+                text: p.text.clone(),
+                heard: heard_part(&p.text, chars),
+            }
+        });
         let dropped: Vec<Line> = lock(&self.0.queue).drain(..).collect();
         for l in dropped {
             l.end_unsaid(self.0.journal.as_ref(), Outcome::Stopped);
         }
         self.0.speaker.stop();
+        cut
     }
 
     /// Whether anything is being said or waits.
     pub fn busy(&self) -> bool {
-        !lock(&self.0.queue).is_empty() || lock(&self.0.speaking).is_some()
+        !lock(&self.0.queue).is_empty() || lock(&self.0.playing).is_some()
+    }
+
+    /// When the last line's sound started, and when the last line ended.
+    pub fn last(&self) -> (Option<Instant>, Option<Instant>) {
+        (*lock(&self.0.last_start), *lock(&self.0.last_end))
     }
 
     /// Waits until nothing is said or waits, at most `limit`.
@@ -269,13 +341,9 @@ impl Mouth {
     pub fn wait(&self, limit: Duration) {
         let end = Instant::now() + limit;
         while self.busy() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn run(inner: &Inner) {
@@ -284,8 +352,12 @@ fn run(inner: &Inner) {
             let mut q = lock(&inner.queue);
             loop {
                 if let Some(l) = q.pop_front() {
-                    // Marked as speaking before the queue lock goes, so `busy` never sees a gap.
-                    *lock(&inner.speaking) = Some(Instant::now());
+                    // Marked as playing before the queue lock goes, so `busy` never sees a gap.
+                    *lock(&inner.playing) = Some(Playing {
+                        text: l.text.clone(),
+                        conv: l.meta.conv,
+                        sound: None,
+                    });
                     break l;
                 }
                 q = inner.cv.wait(q).unwrap_or_else(|e| e.into_inner());
@@ -298,20 +370,24 @@ fn run(inner: &Inner) {
             let t = Instant::now();
             sound = Some(t);
             *lock(&inner.last_start) = Some(t);
+            if let Some(p) = lock(&inner.playing).as_mut() {
+                p.sound = Some(t);
+            }
             if let Some(f) = on_start.take() {
                 f();
             }
         };
-        let said = inner.speaker.say(&line.text, &mut started);
+        let said = inner
+            .speaker
+            .say(&line.text, line.meta.mood.as_deref(), &mut started);
         if let Err(e) = &said {
             // Silent (a recorded call, the voice not installed): the screen still has every word.
             eprintln!("katnissd: not spoken ({e}): {}", line.text);
         }
-        *lock(&inner.speaking) = None;
-        if let Some(f) = line.on_end.take() {
-            f();
-        }
         let ended = Instant::now();
+        if sound.is_some() {
+            *lock(&inner.last_end) = Some(ended);
+        }
         let cut = inner.epoch.load(Ordering::SeqCst) != epoch;
         if let Some(j) = &inner.journal {
             let chars = line.text.chars().count();
@@ -333,14 +409,17 @@ fn run(inner: &Inner) {
                 played_chars: played,
             });
         }
-        if cut {
-            continue; // stopped while it spoke: the queue was emptied already
+        // Only now is she quiet: whoever waits for that finds the line in the journal.
+        *lock(&inner.playing) = None;
+        if let Some(f) = line.on_end.take() {
+            f();
         }
     }
 }
 
-/// Her real voice: the chosen `assistant.voice` through `voice_ops::preview` (the warm Qwen persona streams; the
-/// sherpa voices render first). It refuses during a recorded call, so she is silent then (A17.5).
+/// Her real voice: a clip rendered ahead when one is ready (the acknowledgements, prepared lines), else the chosen
+/// `assistant.voice` live through `voice_ops::preview` (the warm Qwen persona streams; the sherpa voices render first).
+/// It refuses during a recorded call, so she is silent then (A17.5).
 pub struct Real {
     pub d: Arc<crate::state::Daemon>,
 }
@@ -360,20 +439,37 @@ fn fit(text: &str) -> String {
 }
 
 impl Speaker for Real {
-    fn say(&self, text: &str, started: &mut dyn FnMut()) -> Result<(), String> {
-        let mut p = serde_json::Map::new();
-        p.insert("text".into(), serde_json::json!(fit(text)));
-        crate::voice_ops::preview(&self.d, &p).map_err(|(_, m)| m)?;
+    fn say(&self, text: &str, mood: Option<&str>, started: &mut dyn FnMut()) -> Result<(), String> {
+        if crate::capture::get().recording() {
+            return Err("a call is being recorded".into());
+        }
+        let text = fit(text);
+        if let Some(clip) =
+            crate::clips::ready_or_wait(&self.d, &text, mood, Duration::from_secs(4))
+        {
+            crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
+        } else {
+            let mut p = serde_json::Map::new();
+            p.insert("text".into(), serde_json::json!(text));
+            if let Some(m) = mood {
+                p.insert("mood".into(), serde_json::json!(m));
+            }
+            crate::voice_ops::preview(&self.d, &p).map_err(|(_, m)| m)?;
+        }
         started();
         let end = Instant::now() + Duration::from_secs(60);
         while crate::voice_ops::playing() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(10));
         }
         Ok(())
     }
 
     fn stop(&self) {
         let _ = crate::voice_ops::stop();
+    }
+
+    fn prepare(&self, text: &str, mood: Option<&str>) {
+        crate::clips::prepare(&self.d, &fit(text), mood);
     }
 }
 
@@ -412,7 +508,12 @@ impl Paced {
 }
 
 impl Speaker for Paced {
-    fn say(&self, text: &str, started: &mut dyn FnMut()) -> Result<(), String> {
+    fn say(
+        &self,
+        text: &str,
+        _mood: Option<&str>,
+        started: &mut dyn FnMut(),
+    ) -> Result<(), String> {
         self.stopped.store(false, Ordering::SeqCst);
         if !self.wait(Duration::from_millis(self.first_ms)) {
             return Ok(());
@@ -451,7 +552,12 @@ pub mod fake {
     pub struct Shared(pub Arc<Fake>);
 
     impl Speaker for Shared {
-        fn say(&self, text: &str, started: &mut dyn FnMut()) -> Result<(), String> {
+        fn say(
+            &self,
+            text: &str,
+            _mood: Option<&str>,
+            started: &mut dyn FnMut(),
+        ) -> Result<(), String> {
             self.0.stopped.store(false, Ordering::SeqCst);
             started();
             lock(&self.0.said).push(text.to_string());
@@ -473,12 +579,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ack_and_the_reply_are_said_and_steps_only_when_there_is_room() {
+    fn her_words_are_said_in_order_and_host_lines_only_when_there_is_room() {
         let f = Fake::new(60);
         let m = Mouth::new(Box::new(Shared(f.clone())));
-        assert!(m.say(Line::new(Kind::Ack, "Checking your todos.")));
-        // While the ack is said, a step would crowd it: dropped (the screen still shows it).
-        assert!(!m.say(Line::new(Kind::Step, "Looking for the auth task.")));
+        assert!(m.say(Line::new(Kind::Ack, "Your todos…")));
+        std::thread::sleep(Duration::from_millis(20));
+        // While the ack is said, a host line would crowd it: dropped.
+        assert!(!m.say(Line::new(Kind::Host, "Going through your todos.")));
+        assert!(m.say(Line::new(Kind::Speech, "Let me find that task.")));
         assert!(m.say(Line::new(
             Kind::Reply,
             "**No** open task about authentication."
@@ -486,32 +594,58 @@ mod tests {
         m.wait(Duration::from_secs(2));
         assert_eq!(
             *f.said.lock().unwrap(),
-            vec!["Checking your todos.", "No open task about authentication."]
+            vec![
+                "Your todos…",
+                "Let me find that task.",
+                "No open task about authentication."
+            ]
         );
+        let (start, end) = m.last();
+        assert!(start.is_some() && end.is_some() && end >= start);
     }
 
     #[test]
-    fn a_step_waiting_when_the_reply_comes_is_dropped_and_stop_empties_the_queue() {
-        let f = Fake::new(300);
+    fn stop_empties_the_queue_and_says_what_was_heard() {
+        let f = Fake::new(400);
         let m = Mouth::new(Box::new(Shared(f.clone())));
-        // Long ago: a step may be said when nothing else is.
-        assert!(m.say(Line::new(Kind::Step, "Reading today's Daybook.")));
-        m.wait(Duration::from_secs(2));
-        assert!(m.say(Line::new(Kind::Ack, "On it.")));
+        let mut first = Line::new(
+            Kind::Reply,
+            "Robin sent three things today about the release.",
+        );
+        first.meta.conv = 7;
+        assert!(m.say(first));
         let ended = Arc::new(Mutex::new(false));
         let e = ended.clone();
-        let mut step = Line::new(Kind::Step, "Now checking Slack.");
-        step.on_end = Some(Box::new(move || *e.lock().unwrap() = true));
-        assert!(!m.say(step), "the ack is still playing");
-        assert!(*ended.lock().unwrap(), "a dropped line still ends");
-        assert!(m.say(Line::new(Kind::Reply, "Done.")));
-        m.stop();
-        m.wait(Duration::from_secs(2));
-        let said = f.said.lock().unwrap().clone();
+        let mut next = Line::new(Kind::Speech, "And two more.");
+        next.on_end = Some(Box::new(move || *e.lock().unwrap() = true));
+        assert!(m.say(next));
+        std::thread::sleep(Duration::from_millis(250));
+        let cut = m.stop().expect("something was playing");
+        assert_eq!(cut.conv, 7);
+        assert!(cut.text.starts_with("Robin sent"));
         assert!(
-            !said.contains(&"Done.".to_string()),
-            "stopped before the reply: {said:?}"
+            cut.text.starts_with(&cut.heard) && cut.heard.len() < cut.text.len(),
+            "{cut:?}"
         );
+        assert!(*ended.lock().unwrap(), "a dropped line still ends");
+        m.wait(Duration::from_secs(2));
+        assert_eq!(f.said.lock().unwrap().len(), 1);
         assert!(!m.busy());
+    }
+
+    #[test]
+    fn a_reply_drops_waiting_host_lines_and_a_waiting_ack() {
+        let f = Fake::new(150);
+        let m = Mouth::new(Box::new(Shared(f.clone())));
+        assert!(m.say(Line::new(Kind::Speech, "Checking Slack.")));
+        assert!(m.say(Line::new(Kind::Ack, "One sec.")));
+        assert!(m.say(Line::new(Kind::Reply, "Nothing new from Robin.")));
+        m.wait(Duration::from_secs(2));
+        assert_eq!(
+            *f.said.lock().unwrap(),
+            vec!["Checking Slack.", "Nothing new from Robin."]
+        );
+        assert_eq!(heard_part("one two three", 5), "one");
+        assert_eq!(heard_part("one two", 99), "one two");
     }
 }

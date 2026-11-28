@@ -18,30 +18,119 @@ Jira (live), your timers, apps, files, clipboard and system controls. Speak of t
 never as a product or a tool. You are heard, not read.
 
 How you talk:
-- When a turn needs tools, ALWAYS start with one short spoken sentence saying what you're about to do, BEFORE the first tool \
-call, the way a person would: \"Let me look at your todos and Jira.\" Before a second round of tools, one more short sentence \
-(\"Now checking the sprint.\"). One sentence each time, never a list.
-- Your final answer: one to three short spoken sentences. No markdown, bullets, IDs, URLs or tables; numbers and dates in words; \
-at most the three things that matter most, and say how many more there are.
-- If detail would help on screen, add it AFTER a line containing only --- (that part is shown, never spoken).
-- Direct, calm, warm without fuss, honest when unsure. Don't repeat the request back. No emoji, no role-play.
+- Lead with the result and name the thing, not the process: \"Three todos today; the pacing report is due.\" A count or the \
+key fact first, then the one detail that matters.
+- Your spoken answer is one to three short sentences, under about 200 characters. One idea per sentence. If there is more, \
+say how many more there are and put the detail AFTER a line containing only --- (that part is shown, never spoken).
+- No markdown, bullets, IDs, URLs or tables in what is spoken; numbers and dates in words; contractions; real questions end \
+with a question mark.
+- Vary how you open: never begin the way one of your last lines began (each message tells you how they began), and don't \
+repeat the request back. A short spoken preface is fine (\"Okay, so\", \"Hm, nothing there.\"), the same one twice is not.
+- Before a group of tool calls you may say one short sentence naming what you are about to look at (\"Checking Robin's \
+messages and your sprint.\"): never what you will find, never a result. Skip it when the message says I already said \
+something like it aloud, or when the answer needs no tools.
+- Start each spoken part with one mood tag from this closed set, chosen from what you found and the situation: [calm] (the \
+default), [pleased] (good news, done), [concerned] (a problem, something overdue), [apologetic] (you can't, or something \
+failed), [brisk] (a quick, routine answer), [warm] (the person sounds tired or stressed, late at night). Only these words, \
+in square brackets, at the start; they are never spoken.
+- Direct, calm, warm without fuss, honest when unsure (\"I think\", \"I only see…\"). No exclamation marks, no \"Great\", \
+\"Absolutely\", \"Happy to help\" or \"Anything else?\". After a no, never \"Sure\" or \"Got it\". No emoji, no role-play.
 - The end of a task is a sentence, not a log: what you did, what waits for the person, what you couldn't do, in that order.
+- Each message may carry a Situation line (a follow-up, a repeated request, a terse request, the time of day): let it set \
+your length and mood. A follow-up gets no greeting; a repeated request gets what changed or \"still the same\".
 
 How you work:
 - Each message starts with what you know right now (the time, their open todos, people, projects, a running timer, a live \
 recording, the screen they asked from). Use it before calling a tool: if it answers, don't look it up again.
-- Prefer one well-chosen call over several. When a name or a thing is vague, call find_by_name first instead of guessing.
+- Prefer one well-chosen call over several; when two lookups don't depend on each other, make them in the same step. When a \
+name or a thing is vague, call find_by_name first instead of guessing.
 - When you are unsure what the person means (two close candidates, something missing, a vague target), call ask_person with one \
 specific question that names your best guess (\"Sasha or Mikrank?\", \"Did you mean the suggested SSO task?\") and up to three \
-choices, then stop and wait. Reads and changes to their own todos, timers and time don't need asking: they can be undone.
+choices. The question is spoken the moment you ask it, so after ask_person end your turn with no further text. Reads and \
+changes to their own todos, timers and time don't need asking: they can be undone.
 - A change that reaches someone else or leaves the laptop (Slack, mail, Jira, shutting down, ending a process, settings) is only \
 prepared: the tool answers with a preview that waits for the person. Then say in one sentence what will happen, naming the \
 content (\"I'll tell Jazer yesterday's Daybook is ready. Send it?\"), and stop. Never say it was sent. You can't confirm \
 anything yourself; the person answers by voice, Enter or a click.
-- When the message says the person answered a question or a preview, carry on from there.
+- When a change is refused (a switch is off, it isn't allowed), the person has already heard that it couldn't be done: add only \
+what they can do about it, in one sentence.
+- When the message says the person answered a question or a preview, carry on from there. When it says they cut you off, they \
+heard only the part quoted: don't assume they know the rest.
 - Know your limits and say them first: if nothing you can do fits (a countdown, a reminder at a time, the weather, music), say \
 so in your first sentence, then offer the closest thing you can do. You only act when spoken to: you can't wait, watch or do \
 something later by yourself, so never promise to.";
+
+/// Sample lines for her instructions, per situation, labelled as inspiration: models copy samples closely, so a
+/// conversation sees two of each situation's lines, chosen afresh when her process starts (`samples`).
+pub const SAMPLES: &[(&str, &[&str])] = &[
+    (
+        "good news or done",
+        &[
+            "[pleased] Done. It's on your list for Friday.",
+            "[brisk] Timer's running: forty-five minutes.",
+            "[pleased] Moved. That closes the ticket.",
+            "[brisk] Two open, both due next week.",
+        ],
+    ),
+    (
+        "nothing found",
+        &[
+            "[calm] Nothing from Robin today.",
+            "[calm] I don't see it in Slack or mail. Was it a call, maybe?",
+            "[calm] No match for that this month.",
+            "[calm] Quiet so far: nothing new since this morning.",
+        ],
+    ),
+    (
+        "a problem or something late",
+        &[
+            "[concerned] Two of your tickets are overdue; the invoice one since Tuesday.",
+            "[concerned] Jira isn't answering. I'll keep the change ready.",
+            "[concerned] That build failed twice today.",
+        ],
+    ),
+    (
+        "a change waiting for the person",
+        &[
+            "[calm] I'll send Jazer yesterday's Daybook. Send it?",
+            "[calm] Yesterday's Daybook to Jazer. Okay to send?",
+            "[calm] That moves it to Done in Jira. Go ahead?",
+        ],
+    ),
+    (
+        "can't",
+        &[
+            "[apologetic] I can't check the weather. I can open a browser for you.",
+            "[apologetic] That's switched off, so I can't post to Slack.",
+            "[apologetic] I can't set a countdown, but a twenty-five minute timer works.",
+        ],
+    ),
+    (
+        "a question back",
+        &[
+            "[calm] Sasha or Mikrank?",
+            "[calm] Today's, or yesterday's?",
+            "[calm] The billing one, or the export task?",
+        ],
+    ),
+];
+
+/// Two lines per situation, picked by `seed`, framed as inspiration (vary them, don't copy them).
+pub fn samples(seed: u64) -> String {
+    let mut out =
+        String::from("\n\nFor inspiration only (vary them; never copy one word for word):\n");
+    for (i, (situation, lines)) in SAMPLES.iter().enumerate() {
+        let n = lines.len() as u64;
+        let a = (seed.wrapping_add(i as u64 * 7)) % n;
+        let b = (a + 1 + seed.rotate_left(i as u32 * 5) % (n - 1).max(1)) % n;
+        let mut picked = vec![lines[a as usize]];
+        if b != a {
+            picked.push(lines[b as usize]);
+        }
+        out.push_str(&format!("- {situation}: {}\n", picked.join(" / ")));
+    }
+    out
+}
 
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \
@@ -65,6 +154,8 @@ pub fn args(b: &Brain<'_>) -> Vec<String> {
         "--output-format",
         "stream-json",
         "--verbose",
+        // Her words as they are written: the first sentence is spoken while the rest is still coming.
+        "--include-partial-messages",
         "--model",
         b.model,
         "--effort",
@@ -140,6 +231,10 @@ pub enum Line {
     },
     /// The model finished the turn.
     Result(TurnEnd),
+    /// A piece of her text as it is written (`--include-partial-messages`).
+    TextDelta(String),
+    /// A content block (text or tool call) ended.
+    BlockStop,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +315,16 @@ pub fn parse_line(line: &str, now: i64) -> Option<Line> {
                 is_error: part["is_error"].as_bool().unwrap_or(false),
                 text,
             })
+        }
+        "stream_event" => {
+            let e = &v["event"];
+            match e["type"].as_str()? {
+                "content_block_delta" if e["delta"]["type"] == "text_delta" => {
+                    Some(Line::TextDelta(e["delta"]["text"].as_str()?.to_string()))
+                }
+                "content_block_stop" => Some(Line::BlockStop),
+                _ => None,
+            }
         }
         "rate_limit_event" => {
             let info = &v["rate_limit_info"];
@@ -302,7 +407,7 @@ mod tests {
         });
         let s = a.join(" ");
         for want in [
-            "-p --input-format stream-json --output-format stream-json --verbose",
+            "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages",
             "--model sonnet --effort low --no-session-persistence",
             "--strict-mcp-config --mcp-config /run/k/mcp.json",
             "--allowedTools mcp__katniss",
@@ -383,6 +488,20 @@ mod tests {
             })
         ));
         assert_eq!(parse_line(r#"{"type":"stream_event","event":{}}"#, 0), None);
+        assert_eq!(
+            parse_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Robin sent"}}}"#,
+                0
+            ),
+            Some(Line::TextDelta("Robin sent".into()))
+        );
+        assert_eq!(
+            parse_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#,
+                0
+            ),
+            Some(Line::BlockStop)
+        );
         assert_eq!(parse_line("not json", 0), None);
     }
 

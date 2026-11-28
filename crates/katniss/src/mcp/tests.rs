@@ -485,6 +485,15 @@ fn the_model_reads_no_product_names() {
     assert!(system.starts_with("You are Katniss, "));
     bad("SYSTEM", &system["You are Katniss, ".len()..]);
     bad("TRY_OUT", katniss_llm::assistant::TRY_OUT);
+    for (situation, lines) in katniss_llm::assistant::SAMPLES {
+        bad(situation, situation);
+        for l in *lines {
+            bad(situation, l);
+        }
+    }
+    for seed in 0..20 {
+        bad("samples", &katniss_llm::assistant::samples(seed));
+    }
     for c in katniss_core::capabilities::CAPABILITIES {
         bad(&c.label(), c.what);
         bad(&c.label(), c.args);
@@ -492,4 +501,24 @@ fn the_model_reads_no_product_names() {
             bad(&c.label(), u);
         }
     }
+}
+
+/// What the model reads of a schema is only what helps it choose arguments; the meaning stays.
+#[test]
+fn published_schemas_drop_what_the_model_doesnt_need() {
+    let remote = json!({"properties": {"channel": {"title": "Channel", "type": "string"},
+        "cursor": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "title": "Cursor"},
+        "limit": {"default": 100, "title": "Limit", "type": "integer"}},
+        "required": ["channel"], "title": "slack_messagesArguments", "type": "object"});
+    assert_eq!(
+        super::published(&remote),
+        json!({"properties": {"channel": {"type": "string"}, "cursor": {"type": "string"},
+            "limit": {"default": 100, "type": "integer"}}, "required": ["channel"], "type": "object"})
+    );
+    let own = json!({"type": "object", "properties": {"when": {"type": "string", "description": "A day."}},
+        "required": [], "additionalProperties": false});
+    assert_eq!(
+        super::published(&own),
+        json!({"type": "object", "properties": {"when": {"type": "string", "description": "A day."}}})
+    );
 }

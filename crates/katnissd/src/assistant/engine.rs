@@ -24,16 +24,15 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::brain::{self, Brain};
 use super::mouth::{self, slot, Kind, Mouth};
 use super::undo::{self, Undo};
-use super::{ack, context, fast, stats};
+use super::{ack, context, fast, narrate, speech, stats};
 use crate::state::{now, Daemon};
+use chrono::{TimeZone, Timelike};
 
 type Tx = UnboundedSender<Value>;
 
 /// How long one line of her process may take, and a whole turn.
 const LINE_WAIT: Duration = Duration::from_secs(90);
 const TURN_WAIT: Duration = Duration::from_secs(240);
-/// A step that takes this long gets a "Still on it" from the host (A17.11 part 3).
-const STILL_ON_IT: Duration = Duration::from_secs(4);
 /// A conversation with no turn for this long is forgotten here (the database keeps it for `keep_days`).
 const FORGET: Duration = Duration::from_secs(30 * 60);
 
@@ -42,6 +41,9 @@ pub enum State {
     Listening,
     Heard,
     Working,
+    /// Kept in the closed set the Island draws; since stage 1 the outcome is sent as soon as it is known and her
+    /// voice plays on in that state, so the engine no longer enters it.
+    #[allow(dead_code)]
     Speaking,
     Asking,
     Confirm,
@@ -132,6 +134,13 @@ pub struct Turn {
     pub t0: Instant,
     /// When things happened, ms from `t0`, and what the model cost (`assistant_turns.timing`).
     pub timing: Map<String, Value>,
+    /// What was said (or queued) aloud in this turn: a line that mostly repeats one of these isn't said again.
+    pub said: Vec<String>,
+    /// The person has the outcome already (her question was asked the moment she asked it): nothing more is sent
+    /// or said for this turn, even while her process finishes it.
+    pub settled: bool,
+    /// Her answer was spoken sentence by sentence as she wrote it.
+    pub reply_spoken: bool,
 }
 
 impl Turn {
@@ -162,6 +171,9 @@ impl Turn {
             started: Instant::now(),
             t0,
             timing: Map::new(),
+            said: Vec::new(),
+            settled: false,
+            reply_spoken: false,
         }
     }
 
@@ -238,6 +250,11 @@ struct Conv {
     undos: Vec<(i64, Instant, Undo)>,
     /// When the talk key went up (`assistant_released`): the next turn's clock starts there.
     released: Option<Instant>,
+    /// When the last turn ended, and how.
+    ended: Option<Instant>,
+    prev_state: Option<State>,
+    /// When the person last said no to one of her previews.
+    last_no: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -283,7 +300,7 @@ fn journal(d: Arc<Daemon>) -> mouth::Journal {
             "INSERT INTO assistant_lines(conversation, turn, at, slot, text, opening, situation, mood, queued_ms, start_ms,
                                          end_ms, outcome, played_chars)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            rusqlite::params![r.meta.conv, r.meta.turn, now(), r.meta.slot, text, stats::opening(&text),
+            rusqlite::params![r.meta.conv, r.meta.turn, now(), r.meta.slot_now(), text, stats::opening(&text),
                 r.meta.situation.to_string(), r.meta.mood, ms(r.queued), r.started.map(ms), ms(r.ended),
                 r.outcome.word(), r.played_chars as i64],
         );
@@ -301,6 +318,7 @@ fn meta(conv: i64, slot_name: &'static str, situation: Value) -> mouth::Meta {
         conv,
         turn,
         slot: slot_name,
+        cell: None,
         t0,
         situation,
         mood: None,
@@ -347,9 +365,14 @@ fn update(id: i64, kind: &str, extra: Value, f: impl FnOnce(&mut Turn)) {
     let Some(c) = convs.get_mut(&id) else {
         return;
     };
-    let quiet = c.turn.as_ref().is_some_and(|t| t.stopped);
+    // A stopped turn is quiet; a settled one (the person has its outcome) keeps its state and sends nothing more.
+    let quiet = c.turn.as_ref().is_some_and(|t| t.stopped || t.settled);
     if let Some(t) = c.turn.as_mut() {
+        let keep = t.settled.then_some(t.state);
         f(t);
+        if let Some(s) = keep {
+            t.state = s;
+        }
     }
     if !quiet {
         emit(c, kind, extra);
@@ -460,6 +483,9 @@ fn conversation(d: &Daemon, p: &Map<String, Value>, source: &str) -> Result<i64,
             starting: false,
             undos: Vec::new(),
             released: None,
+            ended: None,
+            prev_state: None,
+            last_no: None,
         },
     );
     Ok(id)
@@ -541,16 +567,31 @@ fn reaper(d: &Arc<Daemon>) {
 /// "listening"; the words follow with `assistant_turn` on the same conversation.
 pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
     reaper(d);
-    // Holding the key while she speaks stops her at once (barge-in, A17.5).
-    if let Some(m) = MOUTH.get() {
-        m.stop();
-    }
+    let t = Instant::now();
+    // A short rising sound at once: she heard the key (stage 1: ≤ 150 ms).
+    let chimed = config(d).assistant.speak && chime(d, false);
+    // Holding the key while she speaks stops her at once (barge-in, A17.5); she keeps only what was heard.
+    let cut = MOUTH.get().and_then(Mouth::stop);
     let source = p.get("source").and_then(Value::as_str).unwrap_or("voice");
     let conv = match conversation(d, p, source) {
         Ok(c) => c,
         Err(e) => return proto::err(Some(id), Code::Internal, e),
     };
+    if let Some(cut) = cut.filter(|c| c.conv == conv) {
+        if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+            c.notes.push(if cut.heard.is_empty() {
+                format!("The person cut me off before hearing any of \"{}\".", cut.text)
+            } else {
+                format!(
+                    "The person cut me off: they heard only \"{}…\" of \"{}\" (the rest was not heard).",
+                    cut.heard, cut.text
+                )
+            });
+        }
+    }
+    let _ = (chimed, t);
     prewarm(d, conv);
+    warm_clips(d);
     let mut convs = lock(&ENGINE.convs);
     if let Some(c) = convs.get_mut(&conv) {
         c.tx = Some(tx.clone());
@@ -569,7 +610,7 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
 
 /// `assistant_released {conversation}`: the talk key went up. The turn that follows (once the words are heard) measures
 /// its timings from here, as the person feels them.
-pub fn released(id: u64, p: &Map<String, Value>) -> Value {
+pub fn released(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
         return bad(id, "\"conversation\" is required");
     };
@@ -581,9 +622,71 @@ pub fn released(id: u64, p: &Map<String, Value>) -> Value {
             "that conversation is over; start a new one",
         );
     };
-    c.released = Some(Instant::now());
-    c.last_used = Instant::now();
+    let t = Instant::now();
+    c.released = Some(t);
+    c.last_used = t;
+    drop(convs);
+    // A short falling sound at once: she has it and is thinking.
+    if config(d).assistant.speak && chime(d, true) {
+        journal_earcon(d, conv, t, true);
+    }
     proto::ok(id, json!({"conversation": conv, "said": "Got it."}))
+}
+
+/// Plays the key-down (rising) or key-up (falling) sound; whether it played.
+fn chime(d: &Daemon, up: bool) -> bool {
+    if crate::capture::get().recording() || mouth::Paced::from_env().is_some() {
+        return mouth::Paced::from_env().is_some();
+    }
+    crate::clips::earcon(d, up).is_some_and(|p| crate::voice_ops::chime(&p).is_ok())
+}
+
+/// The key-up earcon in the journal: it is the turn's first sound (`t` is when it started; it lasts 160 ms).
+fn journal_earcon(d: &Arc<Daemon>, conv: i64, t: Instant, up: bool) {
+    let turn = lock(&ENGINE.convs).get(&conv).map_or(1, |c| c.n + 1);
+    let meta = mouth::Meta {
+        conv,
+        turn,
+        slot: slot::EARCON,
+        cell: None,
+        t0: t,
+        situation: json!({"key": if up { "up" } else { "down" }}),
+        mood: None,
+    };
+    if up {
+        (journal(d.clone()))(mouth::Record {
+            meta,
+            text: String::new(),
+            queued: t,
+            started: Some(t),
+            ended: t + Duration::from_millis(160),
+            outcome: mouth::Outcome::Said,
+            played_chars: 0,
+        });
+    }
+}
+
+/// Renders her acknowledgements ahead in the chosen voice (once per voice; kept on disk), with the lines naming the
+/// people she hears about most.
+fn warm_clips(d: &Arc<Daemon>) {
+    if !config(d).assistant.speak || mouth::Paced::from_env().is_some() {
+        return;
+    }
+    let mut lines = ack::fixed_lines();
+    for n in narrate::still(0, None) {
+        lines.push(n);
+    }
+    let people = context_people(d);
+    for p in people.iter().take(8) {
+        if let Some(first) = p.split_whitespace().next() {
+            let mut f = first.to_string();
+            if let Some(c) = f.get(..1) {
+                f = c.to_uppercase() + &f[1..];
+            }
+            lines.extend(ack::person_lines(&f));
+        }
+    }
+    crate::clips::warm(d, lines);
 }
 
 /// `assistant_stats {days?, conversations?}`: how she has sounded (repetition, acknowledgements, timings, model
@@ -688,11 +791,30 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
             );
         };
         if c.busy {
-            return proto::err(
-                Some(id),
-                Code::Busy,
-                "I'm still answering; say stop first, or wait for me to finish.",
-            );
+            // Her question was already asked (the person has it); her process is only finishing the turn. The answer
+            // waits for it instead of being refused.
+            let settled = c.turn.as_ref().is_some_and(|t| t.settled);
+            if !settled {
+                return proto::err(
+                    Some(id),
+                    Code::Busy,
+                    "I'm still answering; say stop first, or wait for me to finish.",
+                );
+            }
+            drop(convs);
+            let (d, tx) = (d.clone(), tx.clone());
+            std::thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(60);
+                while lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.busy) && Instant::now() < end
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let r = start(&d, id, conv, ask, &tx);
+                if !r.is_null() {
+                    let _ = tx.send(r);
+                }
+            });
+            return Value::Null;
         }
         c.busy = true;
         c.n += 1;
@@ -739,6 +861,8 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
         if let Some(c) = convs.get_mut(&conv) {
             c.busy = false;
             c.last_used = Instant::now();
+            c.ended = Some(Instant::now());
+            c.prev_state = c.turn.as_ref().map(|t| t.state);
             if let Some(t) = c.turn.as_mut() {
                 let t = t.clone();
                 drop(convs);
@@ -803,9 +927,58 @@ fn run_op(
     }
 }
 
-/// Ends the turn in `state` with `say` spoken (when the turn speaks) and the final event sent.
+/// Says one line of conversation `conv`'s current turn: not when the turn doesn't speak or was stopped, and not when
+/// it mostly repeats a line already said in this turn (each thing once; it is still on the screen). Whether it was
+/// queued.
+#[allow(clippy::too_many_arguments)]
+fn say_line(
+    d: &Arc<Daemon>,
+    conv: i64,
+    kind: Kind,
+    slot_name: &'static str,
+    text: &str,
+    mood: Option<&str>,
+    cell: Option<mouth::SlotCell>,
+    situation: Value,
+) -> bool {
+    let text = katniss_llm::assistant::spoken(&speech::untag(text));
+    if text.is_empty() {
+        return false;
+    }
+    {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+            return false;
+        };
+        if !t.speak || t.stopped {
+            return false;
+        }
+        if kind != Kind::Ack && speech::repeats(&text, &t.said) {
+            return false;
+        }
+        t.said.push(text.clone());
+    }
+    let mut m = meta(conv, slot_name, situation);
+    m.mood = mood.map(str::to_string);
+    m.cell = cell;
+    mouth(d).say(mouth::Line::new(kind, &text).of(m))
+}
+
+fn slot_of(state: State) -> &'static str {
+    match state {
+        State::Asking => slot::QUESTION,
+        State::Confirm => slot::CONFIRM,
+        State::Error => slot::ERROR,
+        _ => slot::REPLY,
+    }
+}
+
+/// Ends the turn in `state`: the outcome is sent at once (nothing waits for her voice), and `say` is spoken unless
+/// it already was, sentence by sentence as she wrote it. A turn the person already has the outcome of (her question,
+/// asked as soon as she asked it) sends nothing more.
 fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
-    let speak = {
+    let say = speech::untag(&say);
+    let (speak, settled) = {
         let mut convs = lock(&ENGINE.convs);
         let Some(c) = convs.get_mut(&conv) else {
             return;
@@ -813,33 +986,37 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
         let Some(t) = c.turn.as_mut() else {
             return;
         };
-        t.say = say.clone();
-        t.screen = screen.clone();
+        if !t.settled || t.say.is_empty() {
+            t.say = say.clone();
+        }
+        t.screen = speech::untag(&screen);
         t.mark("outcome_ms");
         if t.stopped {
             t.state = State::Done;
             return;
         }
-        t.speak && !say.is_empty()
+        (t.speak && !say.is_empty() && !t.reply_spoken, t.settled)
     };
     if speak {
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let slot_name = match state {
-            State::Asking => slot::QUESTION,
-            State::Confirm => slot::CONFIRM,
-            State::Error => slot::ERROR,
-            _ => slot::REPLY,
-        };
-        let mut line = mouth::Line::new(Kind::Reply, &say).of(meta(conv, slot_name, json!({})));
-        line.on_start = Some(Box::new(move || {
-            update(conv, "speaking", json!({}), |t| t.state = State::Speaking);
-        }));
-        line.on_end = Some(Box::new(move || {
-            let _ = done_tx.send(());
-        }));
-        if mouth(d).say(line) {
-            let _ = done_rx.recv_timeout(Duration::from_secs(90));
+        let (mood, text) = speech::strip_mood(&say);
+        say_line(
+            d,
+            conv,
+            Kind::Reply,
+            slot_of(state),
+            &text,
+            mood,
+            None,
+            json!({}),
+        );
+    }
+    if settled {
+        let mut convs = lock(&ENGINE.convs);
+        if let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) {
+            t.state = state;
+            t.mark("final_ms");
         }
+        return;
     }
     let kind = match state {
         State::Asking => "question",
@@ -873,6 +1050,336 @@ fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
     finish(d, conv, State::Error, words.into(), String::new());
 }
 
+/// The people she knows by name: from calls, and the ones followed on Slack.
+fn people_of(d: &Daemon) -> Vec<String> {
+    // Two statements: the database's lock is not reentrant, so it must be let go before `context_people` takes it.
+    let mut people: Vec<String> = katniss_core::meetings::people_names(&d.db()).unwrap_or_default();
+    people.extend(context_people(d));
+    people
+}
+
+/// Requests made lately (any conversation), to notice the person asking the same thing again.
+static RECENT: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// What the daemon knows about this turn that a person would notice (stage 2: the one-line situation).
+struct Situation {
+    ack: ack::Situation,
+    words: Vec<String>,
+}
+
+fn situation(d: &Daemon, conv: i64, text: &str, ask: &Ask) -> Situation {
+    let (n, ended, last_no, prev_failed) = lock(&ENGINE.convs)
+        .get(&conv)
+        .map_or((1, None, None, false), |c| {
+            (c.n, c.ended, c.last_no, c.prev_state == Some(State::Error))
+        });
+    let answer = ask.framed.is_some();
+    let follow_up =
+        !answer && n > 1 && ended.is_some_and(|e| e.elapsed() < Duration::from_secs(60));
+    let key = norm(text);
+    let retry = {
+        let mut r = lock(&RECENT);
+        r.retain(|(_, at)| at.elapsed() < Duration::from_secs(5 * 60));
+        let again =
+            !answer && key.split_whitespace().count() >= 3 && r.iter().any(|(k, _)| *k == key);
+        r.push((key.clone(), Instant::now()));
+        again
+    };
+    let after_no = last_no.is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+    let terse = !answer
+        && (key.split_whitespace().count() <= 4
+            || key.contains("quick")
+            || key.contains("quickly"));
+    let mut words = Vec::new();
+    if answer {
+        words.push("the person is answering what I asked".to_string());
+    } else if follow_up {
+        words.push("a follow-up moments after my last answer: no greeting, open with a joining word or the answer".into());
+    }
+    if retry {
+        words.push(
+            "they asked this same thing a few minutes ago: say what changed, or that nothing did"
+                .into(),
+        );
+    }
+    if after_no {
+        words.push("they just said no to something".into());
+    }
+    if prev_failed {
+        words.push("my last answer in this conversation was a failure".into());
+    }
+    if terse {
+        words.push("a short, clipped request: keep the answer very short".into());
+    }
+    let hour = d
+        .clock
+        .tz
+        .timestamp_opt(now(), 0)
+        .single()
+        .map(|t| (t.hour(), t.format("%H:%M").to_string()));
+    if let Some((h, hm)) = hour {
+        let part = match h {
+            5..=11 => "morning",
+            12..=16 => "afternoon",
+            17..=21 => "evening",
+            _ => "late night",
+        };
+        words.push(format!("{part}, {hm}"));
+    }
+    Situation {
+        ack: ack::Situation {
+            follow_up,
+            answer,
+            retry,
+            after_no,
+            terse,
+        },
+        words,
+    }
+}
+
+/// The openings of her last few spoken lines (any conversation), from the journal.
+fn recent_openings(d: &Daemon, n: usize) -> Vec<String> {
+    let db = d.db();
+    let Ok(mut st) = db.prepare(
+        "SELECT text FROM assistant_lines WHERE outcome IN ('said','stopped') AND slot != 'earcon'
+         ORDER BY id DESC LIMIT ?1",
+    ) else {
+        return Vec::new();
+    };
+    st.query_map([n as i64], |r| r.get::<_, String>(0))
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .map(|t| stats::opening(&t))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Fills the acknowledgement history from the journal once, so a restart doesn't bring the same lines back.
+fn seed_history(d: &Daemon) {
+    static SEEDED: std::sync::Once = std::sync::Once::new();
+    SEEDED.call_once(|| {
+        let db = d.db();
+        let rows: Vec<(String, String)> = db
+            .prepare(
+                "SELECT COALESCE(json_extract(situation, '$.cell'), slot), text FROM assistant_lines
+                 WHERE outcome = 'said' AND slot IN ('ack', 'host', 'partial', 'still') ORDER BY id DESC LIMIT 60",
+            )
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        drop(db);
+        let mut h = lock(&ack::HISTORY);
+        for (cell, text) in rows.into_iter().rev() {
+            let cell: &'static str = match cell.as_str() {
+                "neutral" => "neutral",
+                "topical" => "topical",
+                "commitment" => "commitment",
+                "after_no" => "after_no",
+                "retry" => "retry",
+                _ => "seeded",
+            };
+            h.note(cell, &text);
+        }
+    });
+}
+
+/// A tool she called in this turn.
+struct Running {
+    id: String,
+    name: String,
+    work: narrate::Work,
+    at: Instant,
+    /// Its doing line and its slow line were used; it has answered.
+    told: bool,
+    slow_told: bool,
+    answered: bool,
+}
+
+/// What the host says while she works (`narrate`): which tools run, what they found, when one is slow.
+struct Narrator {
+    people: Vec<String>,
+    tools: Vec<Running>,
+    /// Partial results not yet said.
+    news: std::collections::VecDeque<String>,
+    still: usize,
+    last_work: Option<narrate::Work>,
+}
+
+/// Silence (end of her last line to now) before the host fills it, and the least time between two lines' starts.
+const HOST_GAP: Duration = Duration::from_millis(2000);
+const LINE_SPACING: Duration = Duration::from_millis(2500);
+/// A tool running this long without an answer gets a "slow" line.
+const SLOW_TOOL: Duration = Duration::from_secs(3);
+
+impl Narrator {
+    fn new(people: Vec<String>) -> Self {
+        Self {
+            people,
+            tools: Vec::new(),
+            news: std::collections::VecDeque::new(),
+            still: 0,
+            last_work: None,
+        }
+    }
+
+    fn pick(family: &'static str, pool: &[String]) -> Option<String> {
+        narrate::pick(&mut lock(&ack::HISTORY), family, pool, ack::roll())
+    }
+
+    /// A tool call started: its line is rendered ahead, so it can start at once.
+    fn started(&mut self, d: &Arc<Daemon>, speak: bool, id: &str, name: &str, args: &Value) {
+        let wk = narrate::work(name, args, &self.people);
+        if speak {
+            for l in narrate::doing(&wk).iter().chain(narrate::slow(&wk).iter()) {
+                mouth(d).prepare(l, None);
+            }
+        }
+        self.last_work = Some(wk.clone());
+        self.tools.push(Running {
+            id: id.to_string(),
+            name: name.to_string(),
+            work: wk,
+            at: Instant::now(),
+            told: false,
+            slow_told: false,
+            answered: false,
+        });
+    }
+
+    /// A tool answered: a partial result worth saying, or (for a change that was refused) the refusal, said at once.
+    fn answered(
+        &mut self,
+        d: &Arc<Daemon>,
+        speak: bool,
+        id: &str,
+        is_error: bool,
+        text: &str,
+    ) -> Option<String> {
+        let i = self.tools.iter().position(|t| t.id == id)?;
+        self.tools[i].answered = true;
+        let wk = self.tools[i].work.clone();
+        if is_error {
+            return changes(&self.tools[i].name)
+                .then(|| refusal(text))
+                .flatten();
+        }
+        if let Some(f) = narrate::found(&wk, text) {
+            if speak {
+                mouth(d).prepare(&f, None);
+            }
+            self.news.push_back(f);
+        }
+        None
+    }
+
+    /// The next host line for a silence of `gap`, with its slot.
+    fn next(&mut self, gap: Duration) -> Option<(&'static str, String)> {
+        if let Some(n) = self.news.pop_front() {
+            return Some((slot::PARTIAL, n));
+        }
+        let now = Instant::now();
+        // What is running, or ran a moment ago (she is thinking about it now).
+        if let Some(t) = self
+            .tools
+            .iter_mut()
+            .find(|t| !t.told && (!t.answered || now.duration_since(t.at) < Duration::from_secs(4)))
+        {
+            t.told = true;
+            let pool = narrate::doing(&t.work);
+            if let Some(l) = Self::pick("doing", &pool) {
+                return Some((slot::HOST, l));
+            }
+        }
+        if let Some(t) = self
+            .tools
+            .iter_mut()
+            .find(|t| !t.answered && !t.slow_told && now.duration_since(t.at) > SLOW_TOOL)
+        {
+            t.slow_told = true;
+            let pool = narrate::slow(&t.work);
+            if let Some(l) = Self::pick("slow", &pool) {
+                return Some((slot::HOST, l));
+            }
+        }
+        if gap >= HOST_GAP + Duration::from_millis(600) {
+            let pool = narrate::still(self.still, self.last_work.as_ref());
+            self.still += 1;
+            return Self::pick("still", &pool).map(|l| (slot::STILL, l));
+        }
+        None
+    }
+}
+
+/// Whether a tool changes something (its refusal is final enough to say at once).
+fn changes(tool: &str) -> bool {
+    use katniss_core::capabilities::{Class as C, CAPABILITIES};
+    if CAPABILITIES
+        .iter()
+        .any(|c| c.class != C::Read && (c.tools.contains(&tool) || c.op == tool))
+    {
+        return true;
+    }
+    (tool.starts_with("slack_") || tool.starts_with("jira_"))
+        && [
+            "post",
+            "send",
+            "dm",
+            "upload",
+            "create",
+            "update",
+            "delete",
+            "add",
+            "assign",
+            "transition",
+            "link",
+            "set",
+            "release",
+            "move",
+            "comment",
+            "edit",
+        ]
+        .iter()
+        .any(|v| tool.contains(v))
+}
+
+/// The refusal of a change, in her words, from the tool's error.
+fn refusal(text: &str) -> Option<String> {
+    let msg = serde_json::from_str::<Value>(text.trim())
+        .ok()
+        .and_then(|v| {
+            v["message"]
+                .as_str()
+                .or_else(|| v["error"]["message"].as_str())
+                .or_else(|| v["error"].as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| text.trim().to_string());
+    let msg = msg
+        .trim_start_matches("Error:")
+        .trim_start_matches("error:")
+        .trim();
+    let first: String = msg
+        .split_inclusive(['.', '!', '?'])
+        .next()
+        .unwrap_or(msg)
+        .chars()
+        .take(160)
+        .collect();
+    let first = first.trim().trim_end_matches(['.', ':', ';']).to_string();
+    if first.is_empty() {
+        return None;
+    }
+    let mut lower = first.clone();
+    if let Some(c) = lower.get(..1) {
+        lower = c.to_lowercase() + &lower[1..];
+    }
+    Some(format!("I can't do that: {lower}."))
+}
+
 /// A turn, start to end (on its own thread).
 fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     let speak = ask.speak;
@@ -896,19 +1403,23 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             |t| t.state = State::Heard,
         );
     }
+    let people = people_of(d);
+    let sit = situation(d, conv, &understood, &ask);
+    // The acknowledgement: chosen by the situation, often nothing (stage 1).
+    let mut said_aloud: Option<String> = None;
     if speak {
-        // Two statements: the database's lock is not reentrant, so it must be let go before `context_people` takes it.
-        let mut people: Vec<String> =
-            katniss_core::meetings::people_names(&d.db()).unwrap_or_default();
-        people.extend(context_people(d));
-        let n = lock(&ENGINE.convs).get(&conv).map_or(0, |c| c.n as usize);
-        mouth(d).say(
-            mouth::Line::new(Kind::Ack, &ack::ack(&understood, &people, n)).of(meta(
-                conv,
-                slot::ACK,
-                json!({"n": n}),
-            )),
-        );
+        seed_history(d);
+        let (cell, line) = {
+            let mut h = lock(&ack::HISTORY);
+            ack::choose(&understood, &people, &sit.ack, &mut h, ack::roll())
+        };
+        if let Some(l) = line {
+            let s = json!({"cell": cell.name(), "follow_up": sit.ack.follow_up, "answer": sit.ack.answer,
+                           "retry": sit.ack.retry, "after_no": sit.ack.after_no, "terse": sit.ack.terse});
+            if say_line(d, conv, Kind::Ack, slot::ACK, &l, None, None, s) {
+                said_aloud = Some(l);
+            }
+        }
     }
     update(conv, "state", json!({}), |t| t.state = State::Working);
 
@@ -994,6 +1505,28 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                 notes: &notes,
             },
         );
+        let mut extra = String::new();
+        if !sit.words.is_empty() {
+            extra.push_str(&format!("Situation: {}.\n", sit.words.join("; ")));
+        }
+        if speak {
+            let recent = recent_openings(d, 6);
+            if !recent.is_empty() {
+                extra.push_str(&format!(
+                    "My last spoken lines began: {}. Open differently this time.\n",
+                    recent
+                        .iter()
+                        .map(|o| format!("\"{o}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if let Some(a) = &said_aloud {
+                extra.push_str(&format!(
+                    "Already said aloud this turn: \"{a}\". Don't repeat it; your first sentence adds something new, or go straight to the work.\n"
+                ));
+            }
+        }
         let said = match &ask.framed {
             Some(f) => f.clone(),
             None if ask.source == "voice" => {
@@ -1009,7 +1542,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             }
             None => format!("The person typed: \"{understood}\""),
         };
-        format!("{ctx}\n{said}")
+        format!("{ctx}{extra}\n{said}")
     };
     if let Err(e) = brain.send(&message) {
         return fail(
@@ -1021,10 +1554,33 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     }
 
     let started = Instant::now();
+    let t0 = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref().map(|t| t.t0))
+        .unwrap_or(started);
     let mut pending_text: Vec<String> = Vec::new();
-    let mut last_step = Instant::now();
-    let mut still_said = false;
+    let mut last_line = Instant::now();
     let mut util: Option<f64> = u.as_ref().and_then(katniss_llm::Utilization::max);
+    let mut nar = Narrator::new(people.clone());
+    // Her sentences as they stream: spoken when there is room, their slot decided when it is known whether a tool
+    // call follows (a step) or the turn ends (the reply).
+    let mut splitter = speech::Splitter::default();
+    let mut streamed = String::new();
+    let mut held: std::collections::VecDeque<(speech::Sentence, mouth::SlotCell)> =
+        Default::default();
+    let mut open_cells: Vec<mouth::SlotCell> = Vec::new();
+    let hold = |sentences: Vec<speech::Sentence>,
+                held: &mut std::collections::VecDeque<(speech::Sentence, mouth::SlotCell)>,
+                open_cells: &mut Vec<mouth::SlotCell>| {
+        for s in sentences {
+            let cell: mouth::SlotCell = Arc::new(Mutex::new(slot::STEP));
+            open_cells.push(cell.clone());
+            if speak {
+                mouth(d).prepare(&s.text, s.mood);
+                held.push_back((s, cell));
+            }
+        }
+    };
     let end: TurnEnd = loop {
         if started.elapsed() > TURN_WAIT {
             brain.stop();
@@ -1035,18 +1591,10 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                 "That took too long, so I stopped. Ask me again?",
             );
         }
-        let line = match brain.next(Duration::from_millis(500)) {
-            Ok(Some(l)) => l,
+        let line = match brain.next(Duration::from_millis(100)) {
+            Ok(Some(l)) => Some(l),
             Ok(None) => {
-                if speak && !still_said && last_step.elapsed() > STILL_ON_IT {
-                    still_said = true;
-                    mouth(d).say(mouth::Line::new(Kind::Step, "Still on it.").of(meta(
-                        conv,
-                        slot::STILL,
-                        json!({}),
-                    )));
-                }
-                if last_step.elapsed() > LINE_WAIT {
+                if last_line.elapsed() > LINE_WAIT {
                     brain.stop();
                     return fail(
                         d,
@@ -1055,7 +1603,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                         "I stopped hearing back from my own tools. Ask me again?",
                     );
                 }
-                continue;
+                None
             }
             Err(e) => {
                 return fail(
@@ -1066,46 +1614,119 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                 );
             }
         };
-        match model::parse_line(&line, now()) {
-            Some(Line::Message { texts, tools }) => {
-                last_step = Instant::now();
-                still_said = false;
-                pending_text.extend(texts);
-                if !tools.is_empty() {
-                    // The sentence before a tool call is a spoken step.
-                    let lines = std::mem::take(&mut pending_text);
-                    for s in &lines {
-                        if speak {
-                            mouth(d).say(mouth::Line::new(Kind::Step, s).of(meta(
-                                conv,
-                                slot::STEP,
-                                json!({}),
-                            )));
+        let mut result = None;
+        if let Some(line) = line {
+            last_line = Instant::now();
+            match model::parse_line(&line, now()) {
+                Some(Line::TextDelta(t)) => {
+                    streamed.push_str(&t);
+                    let s = splitter.feed(&t);
+                    hold(s, &mut held, &mut open_cells);
+                }
+                Some(Line::BlockStop) => {
+                    let s = splitter.flush();
+                    hold(s, &mut held, &mut open_cells);
+                    splitter = speech::Splitter::default();
+                }
+                Some(Line::Message { texts, tools }) => {
+                    if streamed.trim().is_empty() {
+                        // Not streamed (an older process or the test's fake): her text arrives whole.
+                        for t in &texts {
+                            let mut sp = speech::Splitter::default();
+                            let mut s = sp.feed(t);
+                            s.extend(sp.flush());
+                            hold(s, &mut held, &mut open_cells);
                         }
                     }
-                    let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
-                    let step_lines = lines.clone();
-                    update(
+                    streamed.clear();
+                    pending_text.extend(texts);
+                    if !tools.is_empty() {
+                        // The sentences so far led into a tool call: they were steps.
+                        open_cells.clear();
+                        let lines: Vec<String> = std::mem::take(&mut pending_text)
+                            .iter()
+                            .map(|s| model::spoken(&speech::untag(s)))
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        for t in &tools {
+                            nar.started(d, speak, &t.id, &t.name, &t.input);
+                        }
+                        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+                        let step_lines = lines.clone();
+                        update(
+                            conv,
+                            "step",
+                            json!({"say": lines.join(" "), "tools": names}),
+                            |t| {
+                                t.steps.extend(step_lines.iter().cloned());
+                                t.tools.extend(names.iter().cloned());
+                                t.state = State::Working;
+                            },
+                        );
+                    }
+                }
+                Some(Line::ToolResult { id, is_error, text }) => {
+                    if let Some(no) = nar.answered(d, speak, &id, is_error, &text) {
+                        // A change she can't make: said now, not after another round trip.
+                        say_line(
+                            d,
+                            conv,
+                            Kind::Speech,
+                            slot::ERROR,
+                            &no,
+                            Some("apologetic"),
+                            None,
+                            json!({"early": true}),
+                        );
+                    }
+                }
+                Some(Line::Usage { utilization, .. }) => {
+                    if let Some(x) = utilization {
+                        util = x.max().or(util);
+                        client.guard.observe(x);
+                    }
+                }
+                Some(Line::Result(e)) => result = Some(e),
+                Some(Line::Init { .. }) | None => {}
+            }
+        }
+        if let Some(e) = result {
+            break e;
+        }
+        // Room to speak? Her own sentences first (spaced from the line before), then the host's lines.
+        let settled = lock(&ENGINE.convs)
+            .get(&conv)
+            .and_then(|c| c.turn.as_ref())
+            .is_some_and(|t| t.settled || t.stopped);
+        if speak && !settled && !mouth(d).busy() {
+            let (ls, le) = mouth(d).last();
+            let since_start = ls
+                .filter(|t| *t >= t0)
+                .map_or(t0.elapsed(), |t| t.elapsed());
+            let gap = le
+                .filter(|t| *t >= t0)
+                .map_or(t0.elapsed(), |t| t.elapsed());
+            if let Some((s, cell)) = held.pop_front() {
+                if since_start >= LINE_SPACING && gap >= Duration::from_millis(350) {
+                    let slot_now = *cell.lock().unwrap_or_else(|e| e.into_inner());
+                    say_line(
+                        d,
                         conv,
-                        "step",
-                        json!({"say": lines.join(" "), "tools": names}),
-                        |t| {
-                            t.steps.extend(step_lines.iter().map(|s| model::spoken(s)));
-                            t.tools.extend(names.iter().cloned());
-                            t.state = State::Working;
-                        },
+                        Kind::Speech,
+                        slot_now,
+                        &s.text,
+                        s.mood,
+                        Some(cell),
+                        json!({}),
                     );
+                } else {
+                    held.push_front((s, cell));
+                }
+            } else if gap >= HOST_GAP && since_start >= LINE_SPACING {
+                if let Some((slot_name, l)) = nar.next(gap) {
+                    say_line(d, conv, Kind::Host, slot_name, &l, None, None, json!({}));
                 }
             }
-            Some(Line::ToolResult { .. }) => last_step = Instant::now(),
-            Some(Line::Usage { utilization, .. }) => {
-                if let Some(x) = utilization {
-                    util = x.max().or(util);
-                    client.guard.observe(x);
-                }
-            }
-            Some(Line::Result(e)) => break e,
-            Some(Line::Init { .. }) | None => {}
         }
     };
     {
@@ -1146,7 +1767,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     } else {
         pending_text.join("\n")
     };
-    let (say, screen) = model::split_reply(&reply);
+    let (say, screen) = model::split_reply(&speech::untag(&reply));
     // The previews answered with words: replaced by her new ones, or still waiting.
     let replaced = {
         let mut convs = lock(&ENGINE.convs);
@@ -1199,6 +1820,42 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             (State::Done, s)
         }
     };
+    // Her last words were the answer: said now, without waiting for room (they are what the person waits for).
+    let reply_slot = slot_of(state);
+    for c in &open_cells {
+        *c.lock().unwrap_or_else(|e| e.into_inner()) = reply_slot;
+    }
+    let settled = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref())
+        .is_some_and(|t| t.settled);
+    let streamed_reply = speak && !open_cells.is_empty();
+    if !settled {
+        for (s, cell) in held.drain(..) {
+            let slot_now = *cell.lock().unwrap_or_else(|e| e.into_inner());
+            let kind = if slot_now == slot::STEP {
+                Kind::Speech
+            } else {
+                Kind::Reply
+            };
+            say_line(
+                d,
+                conv,
+                kind,
+                slot_now,
+                &s.text,
+                s.mood,
+                Some(cell),
+                json!({}),
+            );
+        }
+    }
+    if streamed_reply {
+        let mut convs = lock(&ENGINE.convs);
+        if let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) {
+            t.reply_spoken = true;
+        }
+    }
     finish(d, conv, state, say, screen);
 }
 
@@ -1217,7 +1874,7 @@ fn context_people(d: &Daemon) -> Vec<String> {
 fn fast_path(d: &Arc<Daemon>, conv: i64, f: fast::Fast) {
     match f {
         fast::Fast::Stop => {
-            mouth(d).stop();
+            let _ = mouth(d).stop();
             finish(d, conv, State::Done, "Okay.".into(), String::new());
         }
         fast::Fast::Undo => {
@@ -1544,7 +2201,14 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
     }
     let titles: Vec<&str> = proposals.iter().map(Proposal::title).collect();
     let words = if !yes {
-        "All right, I won't.".to_string()
+        let pool: Vec<String> = ack::NO_REPLY.iter().map(|s| s.to_string()).collect();
+        narrate::pick(
+            &mut lock(&ack::HISTORY),
+            "after_no_reply",
+            &pool,
+            ack::roll(),
+        )
+        .unwrap_or_else(|| "All right, I won't.".into())
     } else if failed.is_empty() {
         if said.is_empty() {
             "Done.".to_string()
@@ -1555,6 +2219,9 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
         format!("That didn't go through: {}.", failed.join("; "))
     };
     if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if !yes {
+            c.last_no = Some(Instant::now());
+        }
         c.notes.push(if yes {
             format!(
                 "The person said yes to: {}. Result: {words}",
@@ -1916,7 +2583,7 @@ pub fn held(d: &Daemon, conv: i64, held: u64, question: &str, op: &str, p: &Map<
 }
 
 /// `assistant_ask {question, choices?}` from her `ask_person` tool: the turn ends asking.
-pub fn ask(conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
+pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
     let q = p
         .get("question")
         .and_then(Value::as_str)
@@ -1942,6 +2609,33 @@ pub fn ask(conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
     update(conv, "state", json!({}), |t| {
         t.question = Some(q2);
         t.choices = c2;
+    });
+    // The question is the turn's outcome: asked now, not after her process's closing round trip.
+    let (mood, text) = speech::strip_mood(&q);
+    say_line(
+        d,
+        conv,
+        Kind::Reply,
+        slot::QUESTION,
+        &text,
+        mood.or(Some("calm")),
+        None,
+        json!({"early": true}),
+    );
+    let extra = {
+        let mut convs = lock(&ENGINE.convs);
+        let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+            return Err("there is no turn to ask in".into());
+        };
+        t.say = speech::untag(&text);
+        t.reply_spoken = true;
+        t.mark("outcome_ms");
+        json!({"say": t.say, "screen": "", "heard": t.heard, "proposals": [], "did": [], "error": null})
+    };
+    update(conv, "question", extra, |t| {
+        t.state = State::Asking;
+        t.mark("final_ms");
+        t.settled = true;
     });
     Ok(
         json!({"asked": true, "note": "The person sees your question now. End your turn: say only the question."}),

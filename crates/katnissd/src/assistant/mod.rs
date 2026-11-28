@@ -15,6 +15,8 @@ pub mod context;
 pub mod engine;
 pub mod fast;
 pub mod mouth;
+pub mod narrate;
+pub mod speech;
 pub mod stats;
 pub mod undo;
 

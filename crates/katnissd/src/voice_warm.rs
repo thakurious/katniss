@@ -197,7 +197,12 @@ pub fn loaded() -> Option<&'static str> {
 }
 
 /// Says `text` in the Qwen persona `voice`; returns once the first audio is playing, with the ms it took.
-pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, String> {
+pub fn speak(
+    voice: &'static Voice,
+    tts: &Path,
+    text: &str,
+    mood: Option<&str>,
+) -> Result<u64, String> {
     reaper();
     stop();
     // Wait for a line still finishing (it was told to stop) to hand the helper back.
@@ -223,7 +228,7 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
         }
     };
     while helper.events.try_recv().is_ok() {}
-    let line = text.replace(['\n', '\r'], " ");
+    let line = line_for(voice, tts, text, mood);
     if writeln!(helper.stdin, "{line}")
         .and_then(|_| helper.stdin.flush())
         .is_err()
@@ -263,7 +268,7 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
     let (first_tx, first_rx) = mpsc::channel();
     // Qwen makes speech at ~1.03-1.05 x real time here, so streaming straight out would starve the player between
     // chunks (cuts every second). The shortfall is paid once, before the line plays (PLAN A17.11, live use).
-    let est_secs = line.chars().count() as f64 / CHARS_PER_SEC;
+    let est_secs = text.chars().count() as f64 / CHARS_PER_SEC;
     std::thread::spawn(move || {
         let mut len = [0u8; 4];
         let mut first = true;
@@ -325,4 +330,119 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
     first_rx
         .recv_timeout(Duration::from_secs(30))
         .map_err(|_| "the voice made no sound".to_string())
+}
+
+/// A WAV header for 24 kHz mono 32-bit float audio of `bytes` bytes.
+pub fn wav_f32_header(bytes: u32) -> Vec<u8> {
+    let mut h = Vec::with_capacity(44);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&(36 + bytes).to_le_bytes());
+    h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes());
+    h.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    h.extend_from_slice(&1u16.to_le_bytes());
+    h.extend_from_slice(&24_000u32.to_le_bytes());
+    h.extend_from_slice(&(24_000u32 * 4).to_le_bytes());
+    h.extend_from_slice(&4u16.to_le_bytes());
+    h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&bytes.to_le_bytes());
+    h
+}
+
+/// Renders `text` in the Qwen persona `voice` into a WAV at `out` without playing it (lines said ahead: the
+/// acknowledgements, a host line prepared while she is quiet). Only while nothing is being said: it gives up rather
+/// than wait for a line, since a live line matters more than a line for later.
+pub fn render_wav(
+    voice: &'static Voice,
+    tts: &Path,
+    text: &str,
+    mood: Option<&str>,
+    out: &Path,
+) -> Result<(), String> {
+    reaper();
+    if playing() {
+        return Err("busy speaking".into());
+    }
+    let mut helper = {
+        let mut slot = lock(&HELPER);
+        match slot.take() {
+            Some(h) if h.voice == voice.id => h,
+            other => {
+                if let Some(mut old) = other {
+                    let _ = old.child.kill();
+                    let _ = old.child.wait();
+                }
+                spawn(voice, tts)?
+            }
+        }
+    };
+    *lock(&BUSY) = Some(helper.child.id());
+    let result = (|| {
+        while helper.events.try_recv().is_ok() {}
+        let line = line_for(voice, tts, text, mood);
+        writeln!(helper.stdin, "{line}")
+            .and_then(|_| helper.stdin.flush())
+            .map_err(|_| "the voice stopped".to_string())?;
+        let mut pcm = Vec::new();
+        let mut len = [0u8; 4];
+        let mut buf = Vec::new();
+        loop {
+            helper
+                .stdout
+                .read_exact(&mut len)
+                .map_err(|e| e.to_string())?;
+            let n = u32::from_le_bytes(len) as usize;
+            if n == 0 {
+                break;
+            }
+            buf.resize(n, 0);
+            helper
+                .stdout
+                .read_exact(&mut buf)
+                .map_err(|e| e.to_string())?;
+            pcm.extend_from_slice(&buf);
+        }
+        if pcm.is_empty() {
+            return Err("no audio".to_string());
+        }
+        let tmp = out.with_extension("part");
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(&wav_f32_header(pcm.len() as u32))
+            .and_then(|_| f.write_all(&pcm))
+            .map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, out).map_err(|e| e.to_string())
+    })();
+    helper.last = Instant::now();
+    if matches!(helper.child.try_wait(), Ok(None)) {
+        *lock(&HELPER) = Some(helper);
+    }
+    *lock(&BUSY) = None;
+    result
+}
+
+/// The take of a persona's emotion bank a mood picks (`<tts>/qwen/voices/<persona>/<mood>.wav`), or `base` (the
+/// persona's own reference) when the mood is none or the bank has no such take.
+pub fn take_for(voice: &Voice, tts: &Path, mood: Option<&str>) -> String {
+    match (voice.engine, mood) {
+        (voices::Engine::Qwen(id), Some(m)) if voices::is_mood(m) => {
+            let p = tts.join("qwen/voices").join(id).join(format!("{m}.wav"));
+            if p.exists() {
+                m.to_string()
+            } else {
+                "base".into()
+            }
+        }
+        _ => "base".into(),
+    }
+}
+
+/// The line as the helper reads it: `@<take>\t<text>` picks a take of the emotion bank for that line (stage 2's
+/// native change), plain text speaks in the base voice.
+pub fn line_for(voice: &Voice, tts: &Path, text: &str, mood: Option<&str>) -> String {
+    let text = text.replace(['\n', '\r', '\t'], " ");
+    match take_for(voice, tts, mood).as_str() {
+        "base" => text,
+        take => format!("@{take}\t{text}"),
+    }
 }

@@ -10,6 +10,11 @@ FAKE_CLAUDE_TAPE: JSON {"turns": [{"expect": ["text the message must contain", .
                                    "final": "the reply"}]}
   Arguments may use "{{r1.a.0.b}}" (a saved result's field; "{{int:r1.x}}" as a number).
   Text before a tool is sent as its own assistant line, as Claude Code streams it.
+  Timing (stage 1 of making her sound like a person): {"sleep": s} waits; a tool step's "slow": s waits before its
+  result goes back (a slow tool); {"stream": "text", "chunk": n, "every": s} sends the text as partial-message deltas
+  (--include-partial-messages), n characters at a time, then the whole assistant line; {"burst": n} writes n bytes of
+  deltas for an unknown block type at once (a stream the reader must keep draining). "final_stream": true streams the
+  final reply the same way. Every line written is logged with its time and how long the write took.
 FAKE_CLAUDE_LOG: JSON lines of what happened (argv, each user message, each tool call and its result, mismatches).
 Stdlib only."""
 import json
@@ -17,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 LOG = os.environ.get("FAKE_CLAUDE_LOG")
 
@@ -28,8 +34,21 @@ def log(**kv):
 
 
 def out(v):
+    t = time.time()
     sys.stdout.write(json.dumps(v) + "\n")
     sys.stdout.flush()
+    took = time.time() - t
+    if v.get("type") != "stream_event" or took > 0.05:
+        log(wrote=v.get("type"), t=t, write_s=took)
+
+
+def stream_text(text, chunk=12, every=0.05):
+    for i in range(0, len(text), chunk):
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                "delta": {"type": "text_delta", "text": text[i:i + chunk]}}})
+        time.sleep(every)
+    out({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+    out({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
 
 
 argv = sys.argv[1:]
@@ -109,6 +128,21 @@ for line in sys.stdin:
     calls = 1
     if not problems:
         for i, step in enumerate(turn["steps"]):
+            if "sleep" in step:
+                time.sleep(step["sleep"])
+                continue
+            if "stream" in step:
+                stream_text(step["stream"], step.get("chunk", 12), step.get("every", 0.05))
+                continue
+            if "burst" in step:
+                blob = "x" * 1000
+                t = time.time()
+                for _ in range(step["burst"] // 1000):
+                    sys.stdout.write(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+                                     "index": 9, "delta": {"type": "input_json_delta", "partial_json": blob}}}) + "\n")
+                sys.stdout.flush()
+                log(burst=step["burst"], write_s=time.time() - t)
+                continue
             if "say" in step:
                 out({"type": "assistant", "message": {"content": [{"type": "text", "text": step["say"]}]}})
                 continue
@@ -118,6 +152,8 @@ for line in sys.stdin:
             out({"type": "assistant", "message": {"content": [
                 {"type": "tool_use", "id": tid, "name": "mcp__katniss__" + step["tool"], "input": args}]}})
             r = rpc("tools/call", {"name": step["tool"], "arguments": args})
+            if step.get("slow"):
+                time.sleep(step["slow"])
             res = r.get("result", {})
             text = "".join(c.get("text", "") for c in res.get("content", [])) or json.dumps(r.get("error"))
             is_error = bool(res.get("isError")) or "error" in r
@@ -134,7 +170,10 @@ for line in sys.stdin:
         log(mismatch=problems)
         out({"type": "result", "subtype": "success", "is_error": True, "result": "TAPE MISMATCH: " + "; ".join(problems)})
         continue
-    out({"type": "assistant", "message": {"content": [{"type": "text", "text": turn["final"]}]}})
+    if turn.get("final_stream"):
+        stream_text(turn["final"], turn.get("chunk", 12), turn.get("every", 0.05))
+    else:
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": turn["final"]}]}})
     out({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
         "five_hour": {"utilization": 0.2, "resetsAt": 4102444800}, "seven_day": {"utilization": 0.1, "resetsAt": 4102444900}}}})
     out({"type": "result", "subtype": "success", "is_error": False, "result": turn["final"], "num_turns": calls,

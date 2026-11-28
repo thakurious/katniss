@@ -148,6 +148,8 @@ pub struct Server {
     instructions: &'static str,
     max_bytes: usize,
     dry_run: bool,
+    /// Her list (the assistant scope) publishes compact schemas (`published`); the agents' list stays as it is.
+    compact: bool,
     /// Stand-in ids a dry run hands out (-1, -2, …), so a chain (add a todo, then time it) can still be walked through.
     dry_ids: std::cell::Cell<i64>,
 }
@@ -159,6 +161,7 @@ impl Server {
             instructions: INSTRUCTIONS,
             max_bytes,
             dry_run: false,
+            compact: false,
             dry_ids: std::cell::Cell::new(0),
         }
     }
@@ -167,6 +170,7 @@ impl Server {
     pub fn assistant(mut self) -> Self {
         self.tools = assistant::all();
         self.instructions = assistant::INSTRUCTIONS;
+        self.compact = true;
         self
     }
 
@@ -185,7 +189,7 @@ impl Server {
 
     fn tool_list(&self) -> Value {
         json!({"tools": self.tools.iter().map(|t| json!({
-            "name": t.name, "title": t.title, "description": t.description, "inputSchema": t.schema,
+            "name": t.name, "title": t.title, "description": t.description, "inputSchema": if self.compact { published(&t.schema) } else { t.schema.clone() },
             "annotations": {
                 "title": t.title,
                 "readOnlyHint": t.class == Class::Read,
@@ -313,6 +317,51 @@ pub fn serve(
         };
         writeln!(out, "{reply}")?;
         out.flush()?;
+    }
+}
+
+/// A tool's schema as the model reads it: what doesn't help it choose arguments is left out (titles, an empty
+/// `required`, `additionalProperties: false`, a `null` alternative and a `null` default, which the remote servers add
+/// to every optional argument). Every tool is re-read on each model request, so this is paid many times a turn; the
+/// server still checks calls against the full schema.
+pub fn published(schema: &Value) -> Value {
+    match schema {
+        Value::Object(o) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in o {
+                match (k.as_str(), v) {
+                    ("title", Value::String(_)) => continue,
+                    ("additionalProperties", Value::Bool(false)) => continue,
+                    ("default", Value::Null) => continue,
+                    ("required", Value::Array(a)) if a.is_empty() => continue,
+                    ("properties", Value::Object(props)) => {
+                        let p: serde_json::Map<String, Value> = props
+                            .iter()
+                            .map(|(n, s)| (n.clone(), published(s)))
+                            .collect();
+                        out.insert(k.clone(), Value::Object(p));
+                        continue;
+                    }
+                    ("anyOf", Value::Array(alts)) => {
+                        let real: Vec<&Value> =
+                            alts.iter().filter(|a| a["type"] != "null").collect();
+                        if real.len() == 1 && alts.len() == 2 {
+                            if let Value::Object(inner) = published(real[0]) {
+                                for (ik, iv) in inner {
+                                    out.entry(ik).or_insert(iv);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+                out.insert(k.clone(), published(v));
+            }
+            Value::Object(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(published).collect()),
+        v => v.clone(),
     }
 }
 
