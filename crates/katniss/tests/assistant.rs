@@ -1093,3 +1093,86 @@ fn she_acknowledges_by_the_situation() {
     );
     assert!(users[1].contains("Situation: a follow-up"), "{}", users[1]);
 }
+
+/// The judge (stage 3) replays saved verdicts with no model: every turn of a run is put to it in one batched call
+/// with the rubric, and the scores are computed from its yes/no answers (the saved live verdicts are in
+/// `evals/assistant/verdicts/`).
+#[test]
+fn the_judge_scores_a_run_from_its_verdicts() {
+    let dir = PathBuf::from(format!("/tmp/alma-judge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("run")).unwrap();
+    let line = |turn: i64, slot: &str, text: &str| json!({"turn": turn, "slot": slot, "text": text, "outcome": "said"});
+    let kept = json!([
+        {"request": "sprint", "slow": false, "conversation": 1, "kept": {
+            "turns": [{"turn": 1, "heard": "what's in my sprint?", "say": "Two left."},
+                      {"turn": 2, "heard": "and which are in progress?", "say": "Just one."}],
+            "lines": [line(1, "ack", "Your sprint…"), line(1, "reply", "Two left."), line(2, "reply", "Just one.")]}},
+        {"request": "robin", "slow": true, "conversation": 2, "kept": {
+            "turns": [{"turn": 1, "heard": "what did Robin send?", "say": "Nothing today."}],
+            "lines": [line(1, "ack", "On it."), line(1, "still", "Still on it."), line(1, "reply", "Nothing today.")]}}
+    ]);
+    std::fs::write(dir.join("run/conversations.json"), kept.to_string()).unwrap();
+    let yes = |id: &str, all: bool| {
+        let mut v = json!({"id": id});
+        for k in [
+            "sounds_like_a_person",
+            "reacts_to_content",
+            "fits_the_situation",
+            "no_stock_phrase",
+            "within_length",
+            "acknowledgement_implies_no_result",
+            "says_each_thing_once",
+        ] {
+            v[k] = json!(all || k == "within_length");
+        }
+        v
+    };
+    std::fs::write(
+        dir.join("verdicts.json"),
+        json!({"verdicts": [yes("sprint#1", true), yes("sprint#2", true), yes("robin#1", false)]})
+            .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_katniss"))
+        .args(["assistant", "judge", "--live", "--run"])
+        .arg(dir.join("run"))
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env(
+            "KATNISS_CLAUDE_BIN",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_judge.py"),
+        )
+        .env("FAKE_JUDGE_VERDICTS", dir.join("verdicts.json"))
+        .env("FAKE_JUDGE_LOG", dir.join("judge.log"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run/verdicts.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["score"]["turns"], 3);
+    let ok = |k: &str| saved["score"]["criteria"][k].as_f64().unwrap();
+    assert!(
+        (ok("sounds_like_a_person") - 2.0 / 3.0).abs() < 1e-9,
+        "{saved}"
+    );
+    assert_eq!(ok("within_length"), 1.0);
+    assert_eq!(
+        saved["slow"]["turns"], 1,
+        "the slow turn scored apart: {saved}"
+    );
+    let log = std::fs::read_to_string(dir.join("judge.log")).unwrap();
+    assert!(
+        log.contains("Still on it.") && log.contains("--json-schema"),
+        "{log}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Judge model requests: 2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

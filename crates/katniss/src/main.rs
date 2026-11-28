@@ -117,6 +117,23 @@ enum AssistantCmd {
         /// The katnissd to run (default: the one beside this katniss).
         #[arg(long)]
         katnissd: Option<std::path::PathBuf>,
+        /// A katniss-tts build to speak with (default: the installed one).
+        #[arg(long)]
+        tts_bin: Option<std::path::PathBuf>,
+        /// A Qwen voices directory with staged emotion banks (default: the installed one).
+        #[arg(long)]
+        qwen_voices: Option<std::path::PathBuf>,
+        /// A katniss-say build (the warm Supertonic/Pocket helper) to speak with.
+        #[arg(long)]
+        say_bin: Option<std::path::PathBuf>,
+    },
+    /// The live judge (D49): one batched model call per evaluation run scores how she talked (yes/no rubric).
+    Judge {
+        #[arg(long)]
+        live: bool,
+        /// Evaluation run directories.
+        #[arg(long = "run", required = true)]
+        runs: Vec<std::path::PathBuf>,
     },
 }
 
@@ -538,6 +555,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     aloud,
                     max_use,
                     katnissd,
+                    tts_bin,
+                    qwen_voices,
+                    say_bin,
                 }),
             ..
         } => {
@@ -553,9 +573,16 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     aloud: *aloud,
                     max_use: *max_use,
                     katnissd: katnissd.clone(),
+                    tts_bin: tts_bin.clone(),
+                    qwen_voices: qwen_voices.clone(),
+                    say_bin: say_bin.clone(),
                 },
             )
         }
+        Cmd::Assistant {
+            cmd: Some(AssistantCmd::Judge { live, runs }),
+            ..
+        } => return assistant_eval::judge(paths, runs, *live),
         Cmd::Assistant {
             cmd: None,
             words,

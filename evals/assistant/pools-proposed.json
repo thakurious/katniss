@@ -1,0 +1,544 @@
+{
+ "situations": [
+  {
+   "id": "1",
+   "candidates": [
+    {
+     "text": "On it.",
+     "probability": 0.3
+    },
+    {
+     "text": "Okay, one moment.",
+     "probability": 0.2
+    },
+    {
+     "text": "Let me take a look.",
+     "probability": 0.15
+    },
+    {
+     "text": "Right, give me a second.",
+     "probability": 0.1
+    },
+    {
+     "text": "Looking now.",
+     "probability": 0.08
+    },
+    {
+     "text": "Understood. Checking.",
+     "probability": 0.05
+    },
+    {
+     "text": "Sure, working on it.",
+     "probability": 0.04
+    },
+    {
+     "text": "Leave it with me.",
+     "probability": 0.04
+    },
+    {
+     "text": "Alright, let me see.",
+     "probability": 0.03
+    },
+    {
+     "text": "Give me a moment.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "2",
+   "candidates": [
+    {
+     "text": "Pulling up {name}'s messages.",
+     "probability": 0.25
+    },
+    {
+     "text": "Let me read {name}'s messages.",
+     "probability": 0.2
+    },
+    {
+     "text": "Checking what {name} wrote.",
+     "probability": 0.15
+    },
+    {
+     "text": "Opening {name}'s messages now.",
+     "probability": 0.1
+    },
+    {
+     "text": "Looking at {name}'s Slack messages.",
+     "probability": 0.1
+    },
+    {
+     "text": "Let's see what {name} said.",
+     "probability": 0.08
+    },
+    {
+     "text": "Reading through {name}'s messages.",
+     "probability": 0.05
+    },
+    {
+     "text": "One moment, reading {name}'s messages.",
+     "probability": 0.04
+    },
+    {
+     "text": "Seeing what {name} has been saying.",
+     "probability": 0.02
+    },
+    {
+     "text": "Going through {name}'s thread.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "3",
+   "candidates": [
+    {
+     "text": "Drafting something for {name}.",
+     "probability": 0.25
+    },
+    {
+     "text": "Let me draft that for {name}.",
+     "probability": 0.2
+    },
+    {
+     "text": "Putting a message together for {name}.",
+     "probability": 0.18
+    },
+    {
+     "text": "Writing something up for {name}.",
+     "probability": 0.12
+    },
+    {
+     "text": "I'll prepare a message for {name}.",
+     "probability": 0.1
+    },
+    {
+     "text": "Working out wording for {name}.",
+     "probability": 0.05
+    },
+    {
+     "text": "Drafting it for {name}, nothing goes out.",
+     "probability": 0.03
+    },
+    {
+     "text": "Let me word this for {name}.",
+     "probability": 0.03
+    },
+    {
+     "text": "Getting a draft ready for {name}.",
+     "probability": 0.03
+    },
+    {
+     "text": "Shaping a note for {name}.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "4",
+   "candidates": [
+    {
+     "text": "Checking your sprint.",
+     "probability": 0.25
+    },
+    {
+     "text": "Let me look at your sprint.",
+     "probability": 0.2
+    },
+    {
+     "text": "Pulling up your sprint.",
+     "probability": 0.18
+    },
+    {
+     "text": "Looking at the sprint board.",
+     "probability": 0.12
+    },
+    {
+     "text": "Opening your sprint now.",
+     "probability": 0.08
+    },
+    {
+     "text": "Let's see where the sprint stands.",
+     "probability": 0.06
+    },
+    {
+     "text": "One moment, checking the sprint.",
+     "probability": 0.04
+    },
+    {
+     "text": "Going through your sprint tickets.",
+     "probability": 0.03
+    },
+    {
+     "text": "Seeing what's on your plate.",
+     "probability": 0.03
+    },
+    {
+     "text": "Taking a look at this sprint.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "5",
+   "candidates": [
+    {
+     "text": "Checking your mail.",
+     "probability": 0.3
+    },
+    {
+     "text": "Let me check your mail.",
+     "probability": 0.2
+    },
+    {
+     "text": "Looking at your inbox.",
+     "probability": 0.15
+    },
+    {
+     "text": "Opening your mail now.",
+     "probability": 0.1
+    },
+    {
+     "text": "One moment, checking your inbox.",
+     "probability": 0.08
+    },
+    {
+     "text": "Let's see what's in your mail.",
+     "probability": 0.05
+    },
+    {
+     "text": "Going through your inbox.",
+     "probability": 0.04
+    },
+    {
+     "text": "Taking a look at your mail.",
+     "probability": 0.03
+    },
+    {
+     "text": "Seeing what's landed in your inbox.",
+     "probability": 0.03
+    },
+    {
+     "text": "Skimming your mail now.",
+     "probability": 0.02
+    }
+   ]
+  },
+  {
+   "id": "6",
+   "candidates": [
+    {
+     "text": "Checking your todo list.",
+     "probability": 0.3
+    },
+    {
+     "text": "Let me look at your todos.",
+     "probability": 0.2
+    },
+    {
+     "text": "Pulling up your todos.",
+     "probability": 0.15
+    },
+    {
+     "text": "Looking at your to-do list.",
+     "probability": 0.12
+    },
+    {
+     "text": "One moment, checking your todos.",
+     "probability": 0.08
+    },
+    {
+     "text": "Seeing what's on your list.",
+     "probability": 0.05
+    },
+    {
+     "text": "Going through your todos.",
+     "probability": 0.04
+    },
+    {
+     "text": "Let's see what's on your list.",
+     "probability": 0.03
+    },
+    {
+     "text": "Reading down your todo list.",
+     "probability": 0.02
+    },
+    {
+     "text": "Taking a look at your list.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "7",
+   "candidates": [
+    {
+     "text": "Searching my notes.",
+     "probability": 0.25
+    },
+    {
+     "text": "Let me check my notes.",
+     "probability": 0.2
+    },
+    {
+     "text": "Looking through past notes.",
+     "probability": 0.15
+    },
+    {
+     "text": "Checking my notes on that.",
+     "probability": 0.12
+    },
+    {
+     "text": "Let me see what we decided.",
+     "probability": 0.08
+    },
+    {
+     "text": "Digging through my notes.",
+     "probability": 0.06
+    },
+    {
+     "text": "Looking for what we decided before.",
+     "probability": 0.05
+    },
+    {
+     "text": "Checking whether I wrote that down.",
+     "probability": 0.04
+    },
+    {
+     "text": "Going back through earlier work.",
+     "probability": 0.03
+    },
+    {
+     "text": "Seeing if past notes cover it.",
+     "probability": 0.02
+    }
+   ]
+  },
+  {
+   "id": "8",
+   "candidates": [
+    {
+     "text": "Okay, leaving it.",
+     "probability": 0.25
+    },
+    {
+     "text": "Understood.",
+     "probability": 0.2
+    },
+    {
+     "text": "Fine, I'll leave that alone.",
+     "probability": 0.15
+    },
+    {
+     "text": "Alright. Moving on.",
+     "probability": 0.12
+    },
+    {
+     "text": "Noted.",
+     "probability": 0.1
+    },
+    {
+     "text": "Okay. Just say if that changes.",
+     "probability": 0.07
+    },
+    {
+     "text": "Leaving it as it is.",
+     "probability": 0.04
+    },
+    {
+     "text": "Alright, no change then.",
+     "probability": 0.03
+    },
+    {
+     "text": "Okay. It's your call.",
+     "probability": 0.03
+    },
+    {
+     "text": "Fair enough. I'll drop it.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "9",
+   "candidates": [
+    {
+     "text": "Checking again.",
+     "probability": 0.25
+    },
+    {
+     "text": "Let me look again.",
+     "probability": 0.2
+    },
+    {
+     "text": "Looking once more.",
+     "probability": 0.15
+    },
+    {
+     "text": "Second look, one moment.",
+     "probability": 0.1
+    },
+    {
+     "text": "I'll check again for you.",
+     "probability": 0.08
+    },
+    {
+     "text": "Asking again, in case it's changed.",
+     "probability": 0.06
+    },
+    {
+     "text": "Let me take another look.",
+     "probability": 0.06
+    },
+    {
+     "text": "Running that again.",
+     "probability": 0.04
+    },
+    {
+     "text": "Fresh look, give me a moment.",
+     "probability": 0.04
+    },
+    {
+     "text": "Same question, so I'll recheck.",
+     "probability": 0.02
+    }
+   ]
+  },
+  {
+   "id": "10",
+   "candidates": [
+    {
+     "text": "Still working on it.",
+     "probability": 0.3
+    },
+    {
+     "text": "Still on it.",
+     "probability": 0.25
+    },
+    {
+     "text": "Not finished yet, still going.",
+     "probability": 0.12
+    },
+    {
+     "text": "Bear with me, still working.",
+     "probability": 0.1
+    },
+    {
+     "text": "Still at it.",
+     "probability": 0.08
+    },
+    {
+     "text": "Still looking. Won't be long.",
+     "probability": 0.05
+    },
+    {
+     "text": "Nothing to add yet, still going.",
+     "probability": 0.03
+    },
+    {
+     "text": "Hang on, still working.",
+     "probability": 0.03
+    },
+    {
+     "text": "Still busy with it.",
+     "probability": 0.02
+    },
+    {
+     "text": "I'm here, still working.",
+     "probability": 0.02
+    }
+   ]
+  },
+  {
+   "id": "11",
+   "candidates": [
+    {
+     "text": "Still working on {work}.",
+     "probability": 0.35
+    },
+    {
+     "text": "Still on {work}.",
+     "probability": 0.25
+    },
+    {
+     "text": "Still going through {work}.",
+     "probability": 0.12
+    },
+    {
+     "text": "Still looking at {work}.",
+     "probability": 0.1
+    },
+    {
+     "text": "{work} is still in progress.",
+     "probability": 0.05
+    },
+    {
+     "text": "Not finished with {work} yet.",
+     "probability": 0.05
+    },
+    {
+     "text": "Bear with me, still on {work}.",
+     "probability": 0.03
+    },
+    {
+     "text": "Still reading through {work}.",
+     "probability": 0.02
+    },
+    {
+     "text": "Still busy with {work}.",
+     "probability": 0.02
+    },
+    {
+     "text": "Hang on, {work} is taking a while.",
+     "probability": 0.01
+    }
+   ]
+  },
+  {
+   "id": "12",
+   "candidates": [
+    {
+     "text": "{place} is being slow.",
+     "probability": 0.3
+    },
+    {
+     "text": "{place} is slow to answer.",
+     "probability": 0.2
+    },
+    {
+     "text": "Waiting on {place}, it's slow.",
+     "probability": 0.15
+    },
+    {
+     "text": "{place} is taking its time.",
+     "probability": 0.1
+    },
+    {
+     "text": "Still waiting on {place}.",
+     "probability": 0.08
+    },
+    {
+     "text": "{place} is dragging a bit.",
+     "probability": 0.05
+    },
+    {
+     "text": "Slow response from {place}. Bear with me.",
+     "probability": 0.04
+    },
+    {
+     "text": "{place} isn't answering quickly.",
+     "probability": 0.03
+    },
+    {
+     "text": "{place} is sluggish today.",
+     "probability": 0.03
+    },
+    {
+     "text": "Still waiting for {place} to reply.",
+     "probability": 0.02
+    }
+   ]
+  }
+ ]
+}

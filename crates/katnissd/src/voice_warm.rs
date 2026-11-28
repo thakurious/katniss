@@ -28,6 +28,8 @@ pub const IDLE: Duration = Duration::from_secs(300);
 
 struct Helper {
     voice: &'static str,
+    /// Its audio's sample rate (from its READY line: Qwen 24 kHz, Supertonic 44.1 kHz).
+    rate: u32,
     child: Child,
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -37,6 +39,12 @@ struct Helper {
 
 /// The idle helper (`None` while a line is playing: the copying thread holds it).
 static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
+/// A second helper that only renders lines ahead, for the sherpa voices (small and on the CPU: a second copy costs
+/// little, and rendering ahead then never waits for her to finish a line). Qwen keeps one helper: its GPU memory is
+/// too large to double.
+static RENDERER: Mutex<Option<Helper>> = Mutex::new(None);
+/// Renders on the render helper go one at a time.
+static RENDERING: Mutex<()> = Mutex::new(());
 /// The pid of the helper while it speaks a line.
 static BUSY: Mutex<Option<u32>> = Mutex::new(None);
 static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
@@ -50,6 +58,7 @@ enum Player {
         start: Option<Instant>,
         secs: f64,
         open: bool,
+        rate: f64,
     },
 }
 
@@ -57,9 +66,9 @@ impl Player {
     fn alive(&mut self) -> bool {
         match self {
             Player::Proc(p) => matches!(p.try_wait(), Ok(None)),
-            Player::Pace { start, secs, open } => {
-                *open || start.is_some_and(|t| t.elapsed().as_secs_f64() < *secs)
-            }
+            Player::Pace {
+                start, secs, open, ..
+            } => *open || start.is_some_and(|t| t.elapsed().as_secs_f64() < *secs),
         }
     }
     fn kill(self) {
@@ -81,9 +90,11 @@ struct PaceWriter;
 impl Write for PaceWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match lock(&PLAYER).as_mut() {
-            Some(Player::Pace { start, secs, .. }) => {
+            Some(Player::Pace {
+                start, secs, rate, ..
+            }) => {
                 start.get_or_insert_with(Instant::now);
-                *secs += buf.len() as f64 / 4.0 / 24_000.0;
+                *secs += buf.len() as f64 / 4.0 / *rate;
                 Ok(buf.len())
             }
             _ => Err(std::io::ErrorKind::BrokenPipe.into()),
@@ -107,9 +118,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
-    let r = voices::render(voice, tts, "", Path::new("/"));
-    let mut args = r.args.clone();
-    args[2] = "-".into(); // audio to stdout
+    let r = voices::warm(voice, tts).ok_or("this voice has no warm helper installed")?;
+    let args = r.args.clone();
     let mut child = Command::new(&r.bin)
         .args(&args)
         .envs(r.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
@@ -134,9 +144,15 @@ fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
         }
     });
     let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
+    let rate: u32 = loop {
         match events.recv_timeout(Duration::from_millis(200)) {
-            Ok(l) if l.starts_with("READY") => break,
+            Ok(l) if l.starts_with("READY") => {
+                break l
+                    .split_whitespace()
+                    .nth(2)
+                    .and_then(|x| x.parse().ok())
+                    .unwrap_or(24_000);
+            }
             Ok(l) if l.starts_with("ERROR") => {
                 let _ = child.kill();
                 return Err(l.trim_start_matches("ERROR ").to_string());
@@ -148,9 +164,10 @@ fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
                 return Err("the voice didn't load".into());
             }
         }
-    }
+    };
     Ok(Helper {
         voice: voice.id,
+        rate,
         child,
         stdin,
         stdout,
@@ -163,15 +180,31 @@ fn reaper() {
     REAPER.call_once(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(30));
-            let mut h = lock(&HELPER);
-            if h.as_ref().is_some_and(|x| x.last.elapsed() > IDLE) {
-                if let Some(mut x) = h.take() {
-                    let _ = x.child.kill();
-                    let _ = x.child.wait();
+            for slot in [&HELPER, &RENDERER] {
+                let mut h = lock(slot);
+                if h.as_ref().is_some_and(|x| x.last.elapsed() > IDLE) {
+                    if let Some(mut x) = h.take() {
+                        let _ = x.child.kill();
+                        let _ = x.child.wait();
+                    }
                 }
             }
         });
     });
+}
+
+/// Puts a helper back in its slot; if another took the slot meanwhile (two lines raced to load one), this one stops.
+fn give_back(slot: &Mutex<Option<Helper>>, mut helper: Helper) {
+    if !matches!(helper.child.try_wait(), Ok(None)) {
+        return;
+    }
+    let mut s = lock(slot);
+    if s.is_some() {
+        let _ = helper.child.kill();
+        let _ = helper.child.wait();
+    } else {
+        *s = Some(helper);
+    }
 }
 
 /// Stops what is playing: the player, and the rest of the line the helper is making.
@@ -196,7 +229,8 @@ pub fn loaded() -> Option<&'static str> {
     lock(&HELPER).as_ref().map(|h| h.voice)
 }
 
-/// Says `text` in the Qwen persona `voice`; returns once the first audio is playing, with the ms it took.
+/// Says `text` in `voice` through its warm helper (a Qwen persona, or a sherpa voice with `katniss-say`); returns once
+/// the first audio is playing, with the ms it took.
 pub fn speak(
     voice: &'static Voice,
     tts: &Path,
@@ -236,11 +270,14 @@ pub fn speak(
         let _ = helper.child.kill();
         return Err("the voice stopped; try again".into());
     }
+    let rate_arg = helper.rate.to_string();
+    let rate = f64::from(helper.rate);
     let mut sink: Option<Box<dyn Write + Send>> = if discard() {
         *lock(&PLAYER) = Some(Player::Pace {
             start: None,
             secs: 0.0,
             open: true,
+            rate: f64::from(helper.rate),
         });
         Some(Box::new(PaceWriter))
     } else {
@@ -250,7 +287,7 @@ pub fn speak(
                 "--format",
                 "f32",
                 "--rate",
-                "24000",
+                &rate_arg,
                 "--channels",
                 "1",
                 "-",
@@ -287,7 +324,7 @@ pub fn speak(
             if helper.stdout.read_exact(&mut buf).is_err() {
                 break;
             }
-            made += n as f64 / 4.0 / 24_000.0;
+            made += n as f64 / 4.0 / rate;
             if !streaming {
                 held.extend_from_slice(&buf);
                 let need = (RATE - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
@@ -296,7 +333,7 @@ pub fn speak(
                 }
                 streaming = true;
                 // a lead-in of silence makes up the rest, so her first word needn't wait for another chunk
-                let lead = ((need - made).max(0.0) * 24_000.0) as usize * 4;
+                let lead = ((need - made).max(0.0) * rate) as usize * 4;
                 buf = vec![0u8; lead];
                 buf.append(&mut held);
             }
@@ -321,10 +358,7 @@ pub fn speak(
         }
         drop(sink);
         helper.last = Instant::now();
-        let alive = matches!(helper.child.try_wait(), Ok(None));
-        if alive {
-            *lock(&HELPER) = Some(helper);
-        }
+        give_back(&HELPER, helper);
         *lock(&BUSY) = None;
     });
     first_rx
@@ -334,6 +368,11 @@ pub fn speak(
 
 /// A WAV header for 24 kHz mono 32-bit float audio of `bytes` bytes.
 pub fn wav_f32_header(bytes: u32) -> Vec<u8> {
+    wav_f32_header_at(bytes, 24_000)
+}
+
+/// A WAV header for mono 32-bit float audio at `rate` Hz.
+pub fn wav_f32_header_at(bytes: u32, rate: u32) -> Vec<u8> {
     let mut h = Vec::with_capacity(44);
     h.extend_from_slice(b"RIFF");
     h.extend_from_slice(&(36 + bytes).to_le_bytes());
@@ -341,8 +380,8 @@ pub fn wav_f32_header(bytes: u32) -> Vec<u8> {
     h.extend_from_slice(&16u32.to_le_bytes());
     h.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
     h.extend_from_slice(&1u16.to_le_bytes());
-    h.extend_from_slice(&24_000u32.to_le_bytes());
-    h.extend_from_slice(&(24_000u32 * 4).to_le_bytes());
+    h.extend_from_slice(&rate.to_le_bytes());
+    h.extend_from_slice(&(rate * 4).to_le_bytes());
     h.extend_from_slice(&4u16.to_le_bytes());
     h.extend_from_slice(&32u16.to_le_bytes());
     h.extend_from_slice(b"data");
@@ -350,7 +389,7 @@ pub fn wav_f32_header(bytes: u32) -> Vec<u8> {
     h
 }
 
-/// Renders `text` in the Qwen persona `voice` into a WAV at `out` without playing it (lines said ahead: the
+/// Renders `text` in `voice` (a Qwen persona, or a sherpa voice with its warm helper) into a WAV at `out` without playing it (lines said ahead: the
 /// acknowledgements, a host line prepared while she is quiet). Only while nothing is being said: it gives up rather
 /// than wait for a line, since a live line matters more than a line for later.
 pub fn render_wav(
@@ -361,11 +400,14 @@ pub fn render_wav(
     out: &Path,
 ) -> Result<(), String> {
     reaper();
-    if playing() {
+    let qwen = matches!(voice.engine, voices::Engine::Qwen(_));
+    if qwen && playing() {
         return Err("busy speaking".into());
     }
+    let slot_ref = if qwen { &HELPER } else { &RENDERER };
+    let _one_at_a_time = (!qwen).then(|| lock(&RENDERING));
     let mut helper = {
-        let mut slot = lock(&HELPER);
+        let mut slot = lock(slot_ref);
         match slot.take() {
             Some(h) if h.voice == voice.id => h,
             other => {
@@ -377,7 +419,9 @@ pub fn render_wav(
             }
         }
     };
-    *lock(&BUSY) = Some(helper.child.id());
+    if qwen {
+        *lock(&BUSY) = Some(helper.child.id());
+    }
     let result = (|| {
         while helper.events.try_recv().is_ok() {}
         let line = line_for(voice, tts, text, mood);
@@ -408,16 +452,16 @@ pub fn render_wav(
         }
         let tmp = out.with_extension("part");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(&wav_f32_header(pcm.len() as u32))
+        f.write_all(&wav_f32_header_at(pcm.len() as u32, helper.rate))
             .and_then(|_| f.write_all(&pcm))
             .map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, out).map_err(|e| e.to_string())
     })();
     helper.last = Instant::now();
-    if matches!(helper.child.try_wait(), Ok(None)) {
-        *lock(&HELPER) = Some(helper);
+    give_back(slot_ref, helper);
+    if qwen {
+        *lock(&BUSY) = None;
     }
-    *lock(&BUSY) = None;
     result
 }
 

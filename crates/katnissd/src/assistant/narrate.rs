@@ -226,6 +226,9 @@ pub fn slow(wk: &Work) -> Vec<String> {
         format!("{place} is taking its time."),
         format!("Still waiting on {place}."),
         format!("{place} is being slow."),
+        format!("Waiting on {place}; it's slow."),
+        format!("{place} is dragging a bit."),
+        format!("{place} is sluggish today."),
     ]
 }
 
@@ -239,6 +242,9 @@ pub fn still(n: usize, wk: Option<&Work>) -> Vec<String> {
             "Hang on.".into(),
             "Almost.".into(),
             "Still working.".into(),
+            "Still at it.".into(),
+            "Bear with me, still working.".into(),
+            "Still busy with it.".into(),
         ],
         (_, Some(w)) => {
             let o = &w.object;
@@ -247,6 +253,9 @@ pub fn still(n: usize, wk: Option<&Work>) -> Vec<String> {
                 format!("Still going through {o}."),
                 format!("Still at {o}."),
                 format!("Working through {o}."),
+                format!("Still reading through {o}."),
+                format!("Not finished with {o} yet."),
+                format!("Bear with me, still on {o}."),
             ]
         }
     }

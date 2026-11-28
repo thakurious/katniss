@@ -85,8 +85,11 @@ fn render(
     if !voices::missing(voice, &tts).is_empty() {
         return Err("the voice isn't installed".into());
     }
+    if matches!(voice.engine, Engine::Qwen(_)) || voices::warm(voice, &tts).is_some() {
+        return crate::voice_warm::render_wav(voice, &tts, text, mood, out);
+    }
     match voice.engine {
-        Engine::Qwen(_) => crate::voice_warm::render_wav(voice, &tts, text, mood, out),
+        Engine::Qwen(_) => unreachable!("rendered warm above"),
         _ => {
             let dir = d.paths.runtime_dir.join("voice-render").join(format!(
                 "{:016x}",

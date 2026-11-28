@@ -429,6 +429,55 @@ pub struct Render {
 /// Qwen's sampling temperature: lower keeps a persona's character steady from line to line (S6).
 pub const QWEN_TEMPERATURE: &str = "0.6";
 
+/// The warm helper for `voice`, when it is installed: the models load once and lines stream out (stdin lines in,
+/// length-prefixed f32 PCM out, a zero length after each line). Qwen personas: `qwen/bin/katniss-tts`; Supertonic and
+/// Pocket: `bin/katniss-say` (native/katniss-say.c), else `None` (they render line by line, cold).
+pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
+    if let Engine::Qwen(id) = voice.engine {
+        let mut r = render(voice, tts, "", Path::new("/"));
+        r.args[2] = "-".into();
+        // The persona's emotion bank, when it has one (stage 2): `@<mood>\t<text>` picks a take per line.
+        let bank = tts.join("qwen/voices").join(id);
+        if bank.is_dir() {
+            r.args.push(bank.display().to_string());
+        }
+        return Some(r);
+    }
+    let bin = tts.join("bin/katniss-say");
+    if !bin.exists() {
+        return None;
+    }
+    let (engine, dir, v) = match voice.engine {
+        Engine::Supertonic(sid) => ("supertonic", tts.join(SUPERTONIC), sid.to_string()),
+        Engine::Pocket(name) => (
+            "pocket",
+            tts.join(POCKET),
+            tts.join("pocket-voices")
+                .join(format!("{name}.wav"))
+                .display()
+                .to_string(),
+        ),
+        Engine::Qwen(_) => unreachable!("handled above"),
+    };
+    Some(Render {
+        bin: bin.clone(),
+        args: vec![
+            engine.into(),
+            dir.display().to_string(),
+            v,
+            "-".into(),
+            "4".into(),
+        ],
+        env: vec![(
+            "LD_LIBRARY_PATH".into(),
+            tts.join("lib").display().to_string(),
+        )],
+        stdin: None,
+        out: PathBuf::new(),
+        needs: vec![bin],
+    })
+}
+
 /// How to say `text` in `voice`, writing into `dir`.
 pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
     if let Engine::Qwen(id) = voice.engine {

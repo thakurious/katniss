@@ -22,7 +22,9 @@ git apply --check "$HERE/qwen3-tts.patch" 2>/dev/null && git apply "$HERE/qwen3-
 cp -u "$HERE/katniss-tts.cpp" src/katniss_tts.cpp
 [ -f ggml/build/src/libggml.so ] || { cmake -S ggml -B ggml/build -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release >/dev/null &&
   cmake --build ggml/build -j"$(nproc)" >/dev/null; }
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
+# libggml.so needs its Vulkan and CPU backends found at link time (a fresh build dir failed without this).
+G="$PWD/ggml/build/src"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,$G/ggml-vulkan:$G/ggml-cpu:$G" >/dev/null
 cmake --build build -j"$(nproc)" --target katniss-tts >/dev/null
 install -m 755 build/katniss-tts "$DEST/bin/katniss-tts"  # replaces a running copy safely
 cp -au ggml/build/src/libggml*.so* ggml/build/src/ggml-vulkan/libggml-vulkan.so* "$DEST/lib/" 2>/dev/null || true

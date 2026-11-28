@@ -5,6 +5,7 @@
 # ~/.cache/katniss-build/sherpa-tts when it is there; otherwise downloads from the k2-fsa/sherpa-onnx releases and
 # Kyutai's tts-voices. About 270 MB. Idempotent: a second run changes nothing.
 set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${1:-$HOME/.cache/katniss-build/sherpa-tts}
 DEST=$HOME/.local/share/katniss/tts
 REL=https://github.com/k2-fsa/sherpa-onnx/releases/download
@@ -36,5 +37,9 @@ for pair in vera:vctk/p229_023_enhanced.wav anna:vctk/p228_023_enhanced.wav eve:
   [ -s "pocket-voices/$name.wav" ] || curl -fsSL --retry 3 -o "pocket-voices/$name.wav" "$HF/$src"
   cp -u "pocket-voices/$name.wav" "$DEST/pocket-voices/"
 done
+# katniss-say: the warm Supertonic/Pocket helper (native/katniss-say.c, stage 1 of making her sound like a person): the
+# models load once instead of for every line (first audio ≈ 0.4 s instead of ≈ 2.4 s).
+gcc -O2 -I "$S/include" "$HERE/katniss-say.c" -o "$DEST/bin/katniss-say" -L "$DEST/lib" -lsherpa-onnx-c-api \
+  -Wl,-rpath,'$ORIGIN/../lib'
 du -sh "$DEST"
 echo "installed in $DEST"

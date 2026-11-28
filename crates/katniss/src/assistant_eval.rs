@@ -32,6 +32,12 @@ pub struct Opts {
     pub aloud: bool,
     pub max_use: f64,
     pub katnissd: Option<PathBuf>,
+    /// A katniss-tts to use instead of the installed one (a build not yet installed), and a voices directory with
+    /// the emotion banks staged for it: the run's own voice files, the live ones untouched.
+    pub tts_bin: Option<PathBuf>,
+    pub qwen_voices: Option<PathBuf>,
+    /// A katniss-say (the warm Supertonic/Pocket helper) not yet installed.
+    pub say_bin: Option<PathBuf>,
 }
 
 fn epoch() -> i64 {
@@ -162,7 +168,13 @@ impl Conn {
 }
 
 /// The temporary daemon's root: config (her account, the integrations, nothing collected), a copy of the database.
-fn prepare(root: &Path, voice: Option<&str>) -> anyhow::Result<katniss_core::config::Config> {
+fn prepare(
+    root: &Path,
+    voice: Option<&str>,
+    tts_bin: Option<&Path>,
+    qwen_voices: Option<&Path>,
+    say_bin: Option<&Path>,
+) -> anyhow::Result<katniss_core::config::Config> {
     let live = katniss_core::paths::Paths::from_env();
     let mut cfg = katniss_core::settings::load(&live)?;
     for d in ["config/katniss", "data/katniss", "cache"] {
@@ -227,11 +239,37 @@ fn prepare(root: &Path, voice: Option<&str>) -> anyhow::Result<katniss_core::con
     std::fs::create_dir_all(&clips)?;
     std::fs::create_dir_all(root.join("cache/katniss"))?;
     let _ = std::os::unix::fs::symlink(&clips, root.join("cache/katniss/voice-clips"));
-    for d in ["tts", "models"] {
-        let p = live.data_dir.join(d);
-        if p.exists() {
-            let _ = std::os::unix::fs::symlink(&p, root.join("data/katniss").join(d));
+    let tts = live.data_dir.join("tts");
+    if tts_bin.is_some() || qwen_voices.is_some() || say_bin.is_some() {
+        // The run's own voice directory: the live files linked, the Qwen binary and voices as asked.
+        let mine = root.join("data/katniss/tts");
+        std::fs::create_dir_all(mine.join("qwen/bin"))?;
+        std::fs::create_dir_all(mine.join("bin"))?;
+        for e in std::fs::read_dir(&tts)?.flatten() {
+            if e.file_name() != "qwen" && e.file_name() != "bin" {
+                let _ = std::os::unix::fs::symlink(e.path(), mine.join(e.file_name()));
+            }
         }
+        for e in std::fs::read_dir(tts.join("bin"))?.flatten() {
+            let _ = std::os::unix::fs::symlink(e.path(), mine.join("bin").join(e.file_name()));
+        }
+        if let Some(say) = say_bin {
+            let _ = std::fs::remove_file(mine.join("bin/katniss-say"));
+            std::os::unix::fs::symlink(say, mine.join("bin/katniss-say"))?;
+        }
+        for d in ["lib", "models"] {
+            let _ = std::os::unix::fs::symlink(tts.join("qwen").join(d), mine.join("qwen").join(d));
+        }
+        let bin = tts_bin.map_or_else(|| tts.join("qwen/bin/katniss-tts"), Path::to_path_buf);
+        let _ = std::os::unix::fs::symlink(bin, mine.join("qwen/bin/katniss-tts"));
+        let voices = qwen_voices.map_or_else(|| tts.join("qwen/voices"), Path::to_path_buf);
+        let _ = std::os::unix::fs::symlink(voices, mine.join("qwen/voices"));
+    } else if tts.exists() {
+        let _ = std::os::unix::fs::symlink(&tts, root.join("data/katniss/tts"));
+    }
+    let models = live.data_dir.join("models");
+    if models.exists() {
+        let _ = std::os::unix::fs::symlink(&models, root.join("data/katniss/models"));
     }
     Ok(cfg)
 }
@@ -392,7 +430,13 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
             .join(format!("{}-{stamp}", o.label))
     });
     std::fs::create_dir_all(&root)?;
-    let cfg = prepare(&root, o.voice.as_deref())?;
+    let cfg = prepare(
+        &root,
+        o.voice.as_deref(),
+        o.tts_bin.as_deref(),
+        o.qwen_voices.as_deref(),
+        o.say_bin.as_deref(),
+    )?;
     let live_panel = katniss_panel_link::socket_path();
     let bin = o.katnissd.clone().unwrap_or_else(|| {
         std::env::current_exe()
@@ -461,11 +505,17 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
     let mut control = Conn::open(&socket)?;
     // Her acknowledgements are rendered ahead when a conversation starts (once per voice): let that finish first, as
     // it has in daily use, so the run measures her, not the first-ever render.
-    let r = c.call("assistant_begin", json!({"source": "voice", "dry_run": true}))?;
+    let r = c.call(
+        "assistant_begin",
+        json!({"source": "voice", "dry_run": true}),
+    )?;
     if let Some(n) = r["conversation"].as_i64() {
         let _ = c.call("assistant_stop", json!({"conversation": n}));
     }
-    let dir = paths.cache_dir.join("voice-clips").join(&cfg.assistant.voice);
+    let dir = paths
+        .cache_dir
+        .join("voice-clips")
+        .join(&cfg.assistant.voice);
     let count = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
     let (mut last, mut still) = (count(), Instant::now());
     let end = Instant::now() + Duration::from_secs(600);
@@ -764,4 +814,205 @@ pub fn report(summary: &Value, all: &Value, slow: &Value, kept: &[Value]) -> Str
         }
     }
     o
+}
+
+/// The judge's rubric (the report's stage 3: binary sub-scores, after published practice). Each is a yes/no.
+pub const RUBRIC: &[(&str, &str)] = &[
+    ("sounds_like_a_person", "What she said aloud is what a competent, calm person would naturally say here."),
+    ("reacts_to_content", "Her words react to what she found or did (names the thing, the count, the person), not just to the fact of working."),
+    ("fits_the_situation", "Length, urgency and mood fit the situation (a follow-up, a repeat, bad news, a quick request, the time of day)."),
+    ("no_stock_phrase", "No stock assistant phrases (\"On it\", \"Great\", \"Happy to help\", \"Anything else?\", the same opener as before)."),
+    ("within_length", "Each spoken part is short enough to listen to: the answer is at most three short sentences."),
+    ("acknowledgement_implies_no_result", "Anything said before the answer (an acknowledgement, a progress line) does not claim or hint at a result it couldn't know yet."),
+    ("says_each_thing_once", "Nothing is said twice in the turn (no repeated acknowledgement and preamble, no restated question)."),
+];
+
+fn judge_prompt(items: &[Value]) -> String {
+    let mut o = String::from(
+        "You judge how a voice assistant talks. For each numbered turn you get the person's request, the situation, and \
+everything she said aloud, in order (slot: text). Judge only what was said aloud and how it would sound when heard. \
+Answer each criterion yes (true) or no (false), strictly:\n",
+    );
+    for (k, v) in RUBRIC {
+        o.push_str(&format!("- {k}: {v}\n"));
+    }
+    o.push_str("\nTurns:\n");
+    for it in items {
+        o.push_str(&format!(
+            "\n[{}] Situation: {}\nPerson: {}\n",
+            it["id"].as_str().unwrap_or(""),
+            it["situation"].as_str().unwrap_or(""),
+            it["request"].as_str().unwrap_or("")
+        ));
+        for l in it["said"].as_array().into_iter().flatten() {
+            o.push_str(&format!("  {}\n", l.as_str().unwrap_or("")));
+        }
+    }
+    o
+}
+
+fn judge_schema() -> Value {
+    let mut props = serde_json::Map::new();
+    props.insert("id".into(), json!({"type": "string"}));
+    for (k, _) in RUBRIC {
+        props.insert((*k).into(), json!({"type": "boolean"}));
+    }
+    let mut req: Vec<&str> = vec!["id"];
+    req.extend(RUBRIC.iter().map(|(k, _)| *k));
+    json!({"type": "object", "properties": {"verdicts": {"type": "array", "items":
+        {"type": "object", "properties": props, "required": req}}}, "required": ["verdicts"]})
+}
+
+/// The (request, situation, what was said) triples of a run.
+pub fn triples(run: &Path) -> anyhow::Result<Vec<Value>> {
+    let kept: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(run.join("conversations.json"))?)?;
+    let mut out = Vec::new();
+    for k in &kept {
+        let g = &k["kept"];
+        let turns = g["turns"].as_array().cloned().unwrap_or_default();
+        for (i, t) in turns.iter().enumerate() {
+            let n = t["turn"].as_i64().unwrap_or(0);
+            let said: Vec<String> = g["lines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|l| {
+                    l["turn"].as_i64() == Some(n)
+                        && l["slot"] != "earcon"
+                        && matches!(l["outcome"].as_str(), Some("said" | "stopped"))
+                })
+                .map(|l| {
+                    format!(
+                        "{}: {}",
+                        l["slot"].as_str().unwrap_or(""),
+                        l["text"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            let situation = if i == 0 {
+                "a new request".to_string()
+            } else {
+                format!(
+                    "the next turn of the same conversation, seconds after she said: {}",
+                    turns[i - 1]["say"].as_str().unwrap_or("")
+                )
+            };
+            out.push(
+                json!({"id": format!("{}#{}", k["request"].as_str().unwrap_or("?"), n),
+                            "request": t["heard"], "situation": situation, "said": said,
+                            "slow": k["slow"]}),
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// The share of yes per criterion, and overall.
+pub fn score(verdicts: &[Value]) -> Value {
+    let mut per = serde_json::Map::new();
+    let mut yes_all = 0usize;
+    for (k, _) in RUBRIC {
+        let yes = verdicts.iter().filter(|v| v[*k] == json!(true)).count();
+        yes_all += yes;
+        per.insert(
+            (*k).into(),
+            json!(if verdicts.is_empty() {
+                0.0
+            } else {
+                yes as f64 / verdicts.len() as f64
+            }),
+        );
+    }
+    let all = if verdicts.is_empty() {
+        0.0
+    } else {
+        yes_all as f64 / (verdicts.len() * RUBRIC.len()) as f64
+    };
+    json!({"turns": verdicts.len(), "criteria": per, "overall": all})
+}
+
+/// `katniss assistant judge --run DIR…` (D49, opt-in): one batched model call per run scores every turn with the
+/// rubric. The verdicts are saved beside the run (`verdicts.json`) and their scores printed; the request's words
+/// stay in the run directory.
+pub fn judge(
+    paths: &katniss_core::paths::Paths,
+    runs: &[PathBuf],
+    live: bool,
+) -> anyhow::Result<std::process::ExitCode> {
+    if !(live || std::env::var("KATNISS_LIVE").is_ok_and(|v| v == "1")) {
+        bail!("the judge calls the real model on her account (D49): run it with --live or KATNISS_LIVE=1");
+    }
+    let cfg = katniss_core::settings::load(paths)?;
+    let account = account_dir(paths, &cfg);
+    let claude = std::env::var("KATNISS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
+    let mut calls = 0i64;
+    for run in runs {
+        let items = triples(run)?;
+        let prompt = judge_prompt(&items);
+        std::fs::create_dir_all(paths.llm_runs_dir()).ok();
+        let mut child = Command::new(&claude)
+            .args([
+                "-p",
+                "--no-session-persistence",
+                "--output-format",
+                "json",
+                "--model",
+                "sonnet",
+                "--effort",
+                "low",
+                "--setting-sources",
+                "",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--json-schema",
+            ])
+            .arg(judge_schema().to_string())
+            .env("CLAUDE_CONFIG_DIR", &account)
+            .env_remove("ANTHROPIC_API_KEY")
+            .current_dir(paths.llm_runs_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("starting the judge")?;
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow!("no stdin"))?
+            .write_all(prompt.as_bytes())?;
+        let out = child.wait_with_output()?;
+        let v: Value = serde_json::from_slice(&out.stdout).context("the judge's answer")?;
+        if v["is_error"] != json!(false) {
+            bail!("the judge failed: {}", v["result"]);
+        }
+        calls += v["num_turns"].as_i64().unwrap_or(1);
+        let so = if v["structured_output"].is_object() {
+            v["structured_output"].clone()
+        } else {
+            serde_json::from_str(v["result"].as_str().unwrap_or("{}"))?
+        };
+        let verdicts: Vec<Value> = so["verdicts"].as_array().cloned().unwrap_or_default();
+        let s = score(&verdicts);
+        let slow_ids: Vec<&str> = items
+            .iter()
+            .filter(|i| i["slow"] == json!(true))
+            .filter_map(|i| i["id"].as_str())
+            .collect();
+        let slow: Vec<Value> = verdicts
+            .iter()
+            .filter(|v| v["id"].as_str().is_some_and(|id| slow_ids.contains(&id)))
+            .cloned()
+            .collect();
+        std::fs::write(
+            run.join("verdicts.json"),
+            serde_json::to_string_pretty(
+                &json!({"verdicts": verdicts, "score": s, "slow": score(&slow)}),
+            )?,
+        )?;
+        println!("{}: {}", run.display(), serde_json::to_string_pretty(&s)?);
+    }
+    eprintln!("Judge model requests: {calls}.");
+    Ok(std::process::ExitCode::SUCCESS)
 }

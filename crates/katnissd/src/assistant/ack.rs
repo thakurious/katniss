@@ -10,7 +10,8 @@
 //!   says so ("Looking again.");
 //! - **neutral** otherwise.
 //!
-//! Each cell has 6–12 variants and a no-repeat history per cell (the last five used), plus the openings of the last two
+//! Each cell has 6–12 variants (written by hand, then widened once with lines the real model proposed by verbalized
+//! sampling, stage 2; kept only when they follow the rules below) and a no-repeat history per cell (the last five used), plus the openings of the last two
 //! acknowledgements across cells. An acknowledgement never implies a result: it names what she will look at, not what
 //! she found. Every line here is also read by `the_model_reads_no_product_names`.
 
@@ -109,6 +110,8 @@ const NEUTRAL: &[&str] = &[
     "Let's see.",
     "On it.",
     "Right, looking.",
+    "Leave it with me.",
+    "Looking now.",
 ];
 
 const AFTER_NO: &[&str] = &[
@@ -118,6 +121,9 @@ const AFTER_NO: &[&str] = &[
     "Right.",
     "Okay.",
     "No problem.",
+    "Okay, leaving it.",
+    "Fine, I'll leave that alone.",
+    "Fair enough.",
 ];
 
 /// What she says when the person says no to a preview (the host's own words, D31: varied like the rest).
@@ -137,6 +143,9 @@ const RETRY: &[&str] = &[
     "Once more.",
     "Rechecking.",
     "Another look.",
+    "Taking another look.",
+    "Fresh look, one moment.",
+    "Same question, so I'll recheck.",
 ];
 
 /// Topical lines for a thing; `{}` is its name.
@@ -150,6 +159,8 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Looking at {}'s messages.",
                 "{} on Slack…",
                 "Checking what {} said.",
+                "Pulling up {}'s messages.",
+                "Reading through {}'s messages.",
             ],
             Some(p.clone()),
         ),
@@ -161,6 +172,9 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Writing to {}.",
                 "For {}. One moment.",
                 "{}, okay.",
+                "Drafting something for {}.",
+                "Putting a message together for {}.",
+                "Getting a draft ready for {}.",
             ],
             Some(p.clone()),
         ),
@@ -183,6 +197,8 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Checking the board.",
                 "Your Jira tickets…",
                 "Let me pull up the sprint.",
+                "Let's see where the sprint stands.",
+                "Pulling up your sprint.",
             ],
             None,
         ),
@@ -205,6 +221,8 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Looking through your inbox.",
                 "Mail, one moment.",
                 "Let me look at your mail.",
+                "Skimming your mail now.",
+                "Seeing what's landed in your inbox.",
             ],
             None,
         ),
@@ -249,6 +267,7 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Checking your list.",
                 "Looking at your todos.",
                 "Today's list…",
+                "Reading down your list.",
             ],
             None,
         ),
@@ -260,6 +279,9 @@ fn topical(t: &Thing) -> (&'static [&'static str], Option<String>) {
                 "Let me find that.",
                 "Going through my notes.",
                 "Searching my memory.",
+                "Let me see what we decided.",
+                "Checking whether I wrote that down.",
+                "Digging through my notes.",
             ],
             None,
         ),

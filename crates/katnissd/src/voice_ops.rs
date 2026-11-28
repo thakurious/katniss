@@ -117,8 +117,8 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             ),
         ));
     }
-    if let voices::Engine::Qwen(_) = voice.engine {
-        // The warm persona voice: streams, so it answers once the first audio plays.
+    if matches!(voice.engine, voices::Engine::Qwen(_)) || voices::warm(voice, &tts).is_some() {
+        // A warm voice (a Qwen persona, or a sherpa voice with katniss-say): it answers once the first audio plays.
         stop_playing();
         let mood = p.get("mood").and_then(Value::as_str);
         let first_ms = crate::voice_warm::speak(voice, &tts, text, mood)
