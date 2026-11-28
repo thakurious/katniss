@@ -1,6 +1,7 @@
 //! `katniss`: the CLI (PLAN A1.5). Talks to `katnissd` over its socket; `doctor` and `config check`
 //! also work with the daemon down. Every command takes `--json`.
 
+mod assistant;
 mod backfill;
 mod client;
 mod connect;
@@ -123,6 +124,20 @@ enum Cmd {
     },
     /// Run as a Katniss extension (Katniss starts this itself once `katniss setup panel` has run).
     PanelExt,
+    /// Talk to Katniss by typing: `katniss assistant "what's on my plate today?"`; with no words, a conversation here.
+    Assistant {
+        /// What you'd say to her.
+        words: Vec<String>,
+        /// Carry on a conversation (its number is in every answer).
+        #[arg(long)]
+        conversation: Option<i64>,
+        /// She says her answer aloud too.
+        #[arg(long)]
+        speak: bool,
+        /// A try-out: reads are real, nothing is changed or sent.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Ask a question about your work; the answer streams with numbered sources.
     Ask {
         /// The question.
@@ -456,6 +471,23 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             panel_ext::run(paths)?;
         }
         Cmd::Ask { question } => return ask(cli, paths, &question.join(" ")),
+        Cmd::Assistant {
+            words,
+            conversation,
+            speak,
+            dry_run,
+        } => {
+            return assistant::run(
+                cli,
+                paths,
+                &assistant::Opts {
+                    words: words.clone(),
+                    conversation: *conversation,
+                    speak: *speak,
+                    dry_run: *dry_run,
+                },
+            )
+        }
         Cmd::Search {
             query,
             project,

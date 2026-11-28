@@ -1644,7 +1644,11 @@ pub fn observe(
 fn propose(conv: i64, pr: Proposal) {
     let title = pr.title().to_string();
     update(conv, "proposal", json!({"title": title}), |t| {
-        if !t.proposals.contains(&pr) {
+        let same = |x: &Proposal| match (x, &pr) {
+            (Proposal::Pending { action: a, .. }, Proposal::Pending { action: b, .. }) => a == b,
+            (a, b) => a == b,
+        };
+        if !t.proposals.iter().any(same) {
             t.proposals.push(pr);
         }
     });
@@ -1673,10 +1677,35 @@ fn jira_moves(d: &Daemon, todo: i64) -> Vec<Proposal> {
     .unwrap_or_default()
 }
 
-/// A `system`/`spend` call she made was held for the person (`assistant::hold`).
-pub fn held(conv: i64, held: u64, question: &str) {
+/// A `system`/`spend` call she made was held for the person (`assistant::hold`). Her asking to confirm a preview
+/// (`pending_confirm`) is that preview waiting for the person, so it joins it instead of being a second one.
+pub fn held(d: &Daemon, conv: i64, held: u64, question: &str, op: &str, p: &Map<String, Value>) {
     if conv == 0 {
         return;
+    }
+    if op == "pending_confirm" {
+        if let Some(action) = p.get("action").and_then(Value::as_i64) {
+            let _ = super::take(held);
+            let row: Option<(String, String)> = d
+                .db()
+                .query_row(
+                    "SELECT title, preview FROM pending_actions WHERE id = ?1 AND state = 'pending'",
+                    [action],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            if let Some((title, preview)) = row {
+                propose(
+                    conv,
+                    Proposal::Pending {
+                        action,
+                        title,
+                        preview,
+                    },
+                );
+            }
+            return;
+        }
     }
     propose(
         conv,

@@ -525,9 +525,9 @@ fn assistant_call(
             reply
         }
         Gate::Confirm(_, question) => {
-            let r = hold(conv, target, &op, params, question.clone());
+            let r = hold(conv, target, &op, params.clone(), question.clone());
             if let Some(n) = r["held"].as_u64() {
-                engine::held(conv, n, &question);
+                engine::held(d, conv, n, &question, &op, &params);
             }
             proto::ok(req.id, r)
         }
