@@ -2290,6 +2290,73 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
   - The voice process is the same long-lived helper as speech-to-text (A17.4), so the model is loaded once and exits with it.
 - **Answering a question:** hold the key again; the mic never opens by itself (until A17.9).
 
+### A17.12 The living Island: an animated face while she listens and talks (D48; planned 2026-11-28, nothing built)
+The human asked for a proper phase: while the person talks to Katniss, the Island at the top of the screen becomes her face.
+It grows out of its resting pill, moves with the person's voice while she listens, breathes while she works, glows with her
+own voice while she speaks, shows the words as they are said, and folds back when she is done. The feel is that of the newest
+phone assistants (a calm, living light rather than a spinner), but **the look is our own**: colours come from the Omarchy theme
+through `Tokens`, shapes and motion from our design system. No other product's artwork, colours or animation are copied.
+A17.5's Island text (titles, buttons, the 120-character limit) is the content; this phase is how it looks and moves.
+
+**What the person sees, state by state** (one Island activity `katniss.voice` that changes shape, never a stack of toasts):
+| State | Shape | Motion | Content |
+|---|---|---|---|
+| Rest | the normal Island pill (or nothing) | still | — |
+| Summoned (key down, later the wake word) | the pill widens into a rounded bar in ≤ 180 ms (spring, the Island's own) | a soft light enters from both ends | her name, quietly |
+| Listening | wide bar | a flowing ribbon of light whose height and brightness follow the mic level, 30 Hz | "Listening…", then the words heard (A17.4) |
+| Heard | bar, one line taller | the ribbon settles | the transcript as heard, so a mishearing is visible (A17.5) |
+| Working | bar | a slow breathing shimmer travels along the edge (no spinner); each step appears as a short line that fades up | "Checking your todos and Jira." (her spoken step) |
+| Speaking | grows to fit 1–3 lines (max 3, then "Show") | the light pulses with her own voice: the envelope of the audio she is playing, aligned to playback time, not to generation | the spoken part, revealed word by word in step with her voice |
+| Asking | bar with up to 3 choices | ribbon calm, the choices glow once | "Sasha or Mikrank?" · ↵ / 1–3 / click / say it |
+| Confirm | bar with Send · Show · Cancel | still, accent edge | "Send this to Jazer?" (preview in the Assistant view) |
+| Done | shrinks to a pill with a check, 2 s | the light drains to the check | "Timer 25:00 tea" · Undo for 30 s |
+| Error / can't | bar, warning tone | one gentle shake, never repeated | the reason in words |
+
+- **Interruptions:** holding the key while she speaks stops her within 100 ms (A17 acceptance) and the Island snaps back to
+  Listening; Esc or the Island's Stop ends the turn; a click on the bar opens the Assistant view.
+- **Optional edge glow** (setting `assistant.edge_glow`, off by default until spike I2 says it is cheap): a thin light around the
+  screen edge while she listens and speaks, from a click-through layer-shell surface. Never over a fullscreen window, never during
+  a screen share or a recorded call.
+- **Quiet cases:** Do Not Disturb and a recorded call keep the Island text-only and still (no light show, no sound: A17.5).
+  "Reduce motion" (the design system's existing switch) replaces flowing light with a still glow whose brightness steps.
+
+**Where it is built** (one project, D47): the drawing is the panel's (`ui/qml/Katniss/Island*.qml`, a `VoiceIsland` component made
+of `ShaderEffect`s, so the GPU does the work), the state is `katnissd`'s (A17.3), the levels come from the voice helper (A17.4's mic,
+`voice_warm`'s playback). The Island learns one new activity kind instead of growing a second Island:
+- `island_post` gains an additive `voice` block (behind a new `hello` capability `island-voice`; older panels show the plain
+  activity as today): `{state, text, steps[], choices[], buttons[], tone}`.
+- A new event topic `voice_level` on the panel's `subscribe`: `{source: "mic"|"speech", level: 0…1, t}`, coalesced to ≤ 30/s, sent
+  only while a turn is open. Speech levels are computed from the PCM frames `voice_warm` hands to `pw-play`, stamped with when they
+  will be heard, so the light matches the sound.
+- Word-by-word text: the TTS gives no word times, so the reveal follows her measured characters per second (the running estimate
+  `voice_warm` already keeps) and is corrected at each chunk; the full text is always in the Assistant view.
+- Every button is an op (D40): `assistant_stop`, `assistant_answer {choice}`, `assistant_confirm`, `assistant_undo` in the registry,
+  so the Island, the keys, the CLI and her voice all do the same thing.
+
+**Design system first** (as `ds-change-with-ai` did): `design/system/01-anatomy.md` (the Island's voice shapes and sizes),
+`03-motion.md` (the voice springs and the light's speeds, as `Motion` tokens), `components/` (a `VoiceIsland` spec with every state
+in light and dark), and the colours as theme-derived `Tokens` (the accent and its glow), checked by `ds-lint`. The human signs off
+the look from offscreen screenshots before it is built into the live Island.
+
+**Spikes (before building):**
+- **I1, the light:** a `VoiceIsland` prototype in the offscreen harness driven by recorded mic and speech levels; measure frame
+  time and CPU at 1920×1200 ×1.25 on the Arc. Gate: 60 fps (p95 frame ≤ 16.7 ms), ≤ 3 % of one core while animating, 0 % and no
+  running animations at rest; and it reads as calm, not flashy, to the human (screenshots and a short screen recording).
+- **I2, the edge glow:** a full-screen click-through layer-shell surface in omarchy-shell (Quickshell `PanelWindow`, empty input
+  mask): does it cost GPU time when idle, and does it stay out of fullscreen windows and screen shares? Decides whether the setting
+  ships.
+- **I3, sync:** speech light and word reveal against the actual sound (record the speaker loopback in a short test): drift
+  ≤ 80 ms over a 15 s reply.
+
+**Acceptance:**
+- Every state above appears in the offscreen harness in 4 themes (light and dark), and in `ui/harness/check.py`; keys pass the keymap
+  check; ds-lint clean.
+- Live, run by the human: summon to the first moving light ≤ 180 ms after the key; the ribbon visibly follows the voice; she starts
+  speaking and the light moves within 50 ms of the sound; barge-in stops sound and light ≤ 100 ms; Done folds away by itself.
+- I1's budgets hold on the live Island; at rest the panel's CPU is what it is today.
+- Recorded call and Do Not Disturb: no animation and no sound (a test drives both).
+- Older panel without `island-voice`: the plain A17.5 activity, unchanged.
+
 ### A17.6 Keys and setup
 Hold **Super+Alt+Space** to talk (A10's key, free today: Omarchy's dictation has Alt+Space and Right Alt, Katniss has Super+Alt+R/M).
 `katniss voice start|stop|cancel` serves other bindings. `katniss setup keys` writes the bind into `~/.config/hypr/katniss.lua` after
@@ -2315,6 +2382,7 @@ asking, with a backup (CLAUDE.md).
 2. A17.3: the engine with typed input and `katniss assistant` (fake `claude`; both examples as end-to-end tests).
 3. A17.5: the Katniss Assistant view (design system first).
 4. A17.4 and A17.5: voice in, the Island, the key (after S1), and spoken replies (after S1b).
+4b. A17.12: the living Island (design system and spikes I1–I3 first; builds on A17.3's states and A17.4's levels).
 5. Slack's full access and `slack_message` sending (D32), and `day_draft`.
 6. A17.9: the wake word.
 7. Later: the LiteLLM tool loop as a backup, a generic `katniss-panel mcp` (D35), and handing a coding task to Claude Code in a terminal

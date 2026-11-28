@@ -445,3 +445,12 @@ memory and search without the model. What the model reads names no product (a te
 what they are ("Work", "Agents and integrations", "Voice"). The vault's region markers become `katniss:`; the old
 `almanac:` markers are still read and are rewritten when a region is next written. Trowel's own decisions stay in
 `docs/panel/DECISIONS.md` as "panel D<n>". The two GitHub repos stay as they are (not archived) until the human says.
+
+## D48. The Island is Katniss's animated face while she listens and talks (human, 2026-11-28)
+
+**Decision.** A17 gains a phase, A17.12: during a conversation the Island grows from its pill into a living, animated bar that
+follows the person's voice while listening, breathes while she works, glows with her own voice while she speaks, shows her words
+as they are said, and folds back when done; optionally a thin screen-edge glow. It is in the spirit of the newest phone
+assistants but with our own look: colours from the Omarchy theme, shapes and motion from the design system, nothing copied.
+Design system and spikes first (I1 light performance, I2 edge glow, I3 sound sync); it stays still and silent in recorded calls
+and Do Not Disturb, honours Reduce motion, and older panels keep the plain activity.
