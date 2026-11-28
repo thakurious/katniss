@@ -3,6 +3,7 @@
 pub mod capabilities;
 pub mod config;
 pub mod dates;
+pub mod heard;
 pub mod day;
 pub mod db;
 pub mod integrations;
