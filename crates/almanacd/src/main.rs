@@ -26,6 +26,7 @@ mod todos_watch;
 mod understand;
 mod vault;
 mod voice_ops;
+mod voice_warm;
 mod worklog;
 
 use std::os::unix::fs::PermissionsExt;

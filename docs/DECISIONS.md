@@ -395,3 +395,15 @@ D37's engine, and Kokoro's for comparison). It is not a copy of the actress's vo
 of the person's time; no lines from the films and no role-play. Supersedes D37's choice of `en_US-lessac-medium` once S6 picks a voice;
 D37's engine (Piper's standalone binary), English only and the measured speeds stand unless S6 shows Piper has no fitting voice, in which
 case the human decides between a slower voice and a different engine.
+
+## D46. Qwen3-TTS is a native dependency for Katniss's voices; twenty personalities (human, 2026-11-28)
+The human: "if qwen can be used for real time voice with reasonable resource consumption we can make it a native dependency.
+I want to build a catalog for about 20 voices, each with distinct personality." Measured first (PLAN A17.11, S7): warm, the
+0.6B model speaks 45 s of audio in 41 s at half of one CPU core, ~187 MB of process memory plus ~2.3 GB of shared GPU memory
+while loaded, 0 % CPU idle; it loads on demand and exits after five minutes without a line (D4's rule), so that was judged
+reasonable and the dependency taken: predict-woo/qwen3-tts.cpp (MIT) at a pinned commit with `native/qwen3-tts.patch`
+(streaming for a cached speaker), the warm driver `native/katniss-tts.cpp`, GGML with Vulkan, built and installed by
+`native/qwen-tts.sh` like `almanac-diarize` (no Cargo dependency); model Qwen3-TTS-12Hz-0.6B-Base Q8_0 (Apache-2.0). The
+twenty voices are designed from descriptions in words with the 1.7B VoiceDesign model (offline, converted once with a
+PyTorch venv in the build cache) and never cloned from a real person; they join `assistant.voice` beside Supertonic and
+Pocket, which stay as the light, GPU-free choices. The default stays Supertonic (works without the GPU install).

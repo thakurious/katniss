@@ -314,7 +314,7 @@ pub const KEYS: &[Key] = &[
             "assistant.voice",
             "agents",
             "Katniss's voice",
-            "The voice Katniss answers in. All are local and female; Supertonic starts speaking fastest, Pocket has more character. Ctrl T plays the chosen one; `almanac voice preview <voice>` plays any, and so does asking Katniss.",
+            "The voice Katniss answers in. All are local and female: twenty Qwen personalities (the most natural, on the GPU), then Supertonic (starts fastest) and Pocket. Ctrl T plays the chosen one; `almanac voice preview <voice>` plays any, and so does asking Katniss.",
             Ty::Choice,
             Applies::Live,
         )

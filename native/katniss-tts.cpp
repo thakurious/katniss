@@ -8,9 +8,14 @@
 //   READY <ms>            after loading
 //   FIRST <ms>            when the first audio chunk of a line is ready (from reading the line)
 //   DONE <ms> <audio_s>   when the line is finished; the line's audio is written to <out_prefix><n>.wav
-// Usage: katniss-tts <model_dir> <reference.wav> <out_prefix> [threads] [temperature]
+// With <out_prefix> "-", the audio goes to stdout instead, as it is made: chunks of 24 kHz mono f32le, each after its
+// length in bytes (u32 LE), and a zero length at the end of every line (almanacd pipes them into pw-play). SIGUSR1 stops
+// the line being spoken (the next chunk is its last), so "stop" doesn't wait for the whole line to be generated.
+// Usage: katniss-tts <model_dir> <reference.wav> <out_prefix|-> [threads] [temperature]
 #include "qwen3_tts.h"
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -21,7 +26,13 @@ static long ms_since(clk::time_point t) {
     return (long)std::chrono::duration_cast<std::chrono::milliseconds>(clk::now() - t).count();
 }
 
+static std::atomic<bool> g_stop{false};
+static void on_usr1(int) { g_stop = true; }
+
+static void put_u32(uint32_t v) { fwrite(&v, 4, 1, stdout); }
+
 int main(int argc, char ** argv) {
+    std::signal(SIGUSR1, on_usr1);
     if (argc < 4) {
         fprintf(stderr, "usage: %s <model_dir> <reference.wav> <out_prefix> [threads] [temperature]\n", argv[0]);
         return 2;
@@ -49,16 +60,26 @@ int main(int argc, char ** argv) {
     while (std::getline(std::cin, line)) {
         if (line.empty()) continue;
         if (line == "exit") break;
+        const bool pcm = std::string(argv[3]) == "-";
         auto t = clk::now();
         bool first = true;
-        auto cb = [&](const float *, size_t) {
+        g_stop = false;
+        auto cb = [&](const float * samples, size_t n) {
             if (first) { fprintf(stderr, "FIRST %ld\n", ms_since(t)); first = false; }
-            return true;
+            if (pcm && n > 0) {
+                put_u32((uint32_t)(n * sizeof(float)));
+                fwrite(samples, sizeof(float), n, stdout);
+                fflush(stdout);
+            }
+            return !g_stop.load();
         };
         auto r = tts.synthesize_with_embedding(line, emb.data(), (int32_t)emb.size(), params, cb);
-        if (!r.success) { fprintf(stderr, "ERROR %s\n", r.error_msg.c_str()); continue; }
-        std::string out = std::string(argv[3]) + std::to_string(n++) + ".wav";
-        qwen3_tts::save_audio_file(out, r.audio, r.sample_rate);
+        if (pcm) { put_u32(0); fflush(stdout); }
+        if (!r.success && !g_stop) { fprintf(stderr, "ERROR %s\n", r.error_msg.c_str()); continue; }
+        if (!pcm) {
+            std::string out = std::string(argv[3]) + std::to_string(n++) + ".wav";
+            qwen3_tts::save_audio_file(out, r.audio, r.sample_rate);
+        }
         fprintf(stderr, "DONE %ld %.2f\n", ms_since(t), (double)r.audio.size() / r.sample_rate);
     }
     return 0;

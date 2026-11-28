@@ -1,8 +1,10 @@
 //! Katniss's voices (PLAN A17.11, D45): the catalog the `assistant.voice` setting chooses from, and how each one is
-//! rendered. Only the clearest of spike S6 are here (whisper heard the five test lines back at ≥ 89 %), all female,
-//! all local, all through one sherpa-onnx binary (D21's library, the TTS build) with no new dependency:
-//! Supertonic 3 (Supertone, MIT; fixed styles) and Pocket TTS (Kyutai, CC-BY-4.0; the voice comes from a stock
-//! reference clip: VCTK CC-BY-4.0, LibriVox public domain). The model files live in `<data>/tts/` (`native/tts.sh`).
+//! rendered. All local, all female, all clear (whisper heard the five test lines back at ≥ 89 %):
+//! - twenty Qwen3-TTS personalities (spike S7): each designed from a description in words with the 1.7B VoiceDesign
+//!   model (never cloned from a real person), spoken live by the 0.6B model in qwen3-tts.cpp on the Arc GPU
+//!   (Apache-2.0 model, MIT runtime; `native/qwen-tts.sh` installs `<data>/tts/qwen`);
+//! - Supertonic 3 (Supertone, MIT; fixed styles) and Pocket TTS (Kyutai, CC-BY-4.0; stock reference clips: VCTK
+//!   CC-BY-4.0, a LibriVox reading) through one sherpa-onnx binary, D21's library (`native/tts.sh`, `<data>/tts`).
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,9 @@ pub enum Engine {
     Supertonic(u32),
     /// A Pocket TTS stock voice: the reference clip `<tts>/pocket-voices/<name>.wav`.
     Pocket(&'static str),
+    /// A Qwen3-TTS persona: the reference clip `<tts>/qwen/voices/<id>.wav`, spoken by the warm 0.6B model
+    /// (`native/qwen-tts.sh`: qwen3-tts.cpp on the Arc GPU, D45).
+    Qwen(&'static str),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +51,169 @@ const fn v(
     }
 }
 
-/// The catalog, deepest first within each engine.
+/// The catalog: Qwen's twenty personas first (spike S7: designed in words with Qwen3-TTS VoiceDesign, spoken live by
+/// the 0.6B model; first sound ≈ 0.75–1.0 s warm), then Supertonic and Pocket, deepest first within each.
 pub const VOICES: &[Voice] = &[
+    v(
+        "qwen-stoic",
+        "Katniss (stoic, steady)",
+        Engine::Qwen("stoic"),
+        211,
+        93,
+        968,
+    ),
+    v(
+        "qwen-serious",
+        "Mara (serious)",
+        Engine::Qwen("serious"),
+        155,
+        93,
+        766,
+    ),
+    v(
+        "qwen-determined",
+        "Freya (determined, fierce)",
+        Engine::Qwen("determined"),
+        252,
+        93,
+        956,
+    ),
+    v(
+        "qwen-confident",
+        "Rhea (confident, commanding)",
+        Engine::Qwen("confident"),
+        205,
+        93,
+        971,
+    ),
+    v(
+        "qwen-calm",
+        "Iris (calm, soothing)",
+        Engine::Qwen("calm"),
+        168,
+        93,
+        976,
+    ),
+    v(
+        "qwen-warm",
+        "Clara (warm, caring)",
+        Engine::Qwen("warm"),
+        190,
+        93,
+        968,
+    ),
+    v(
+        "qwen-gentle",
+        "Mei (gentle, soft-spoken)",
+        Engine::Qwen("gentle"),
+        281,
+        93,
+        948,
+    ),
+    v(
+        "qwen-nurturing",
+        "Asha (nurturing, Indian English)",
+        Engine::Qwen("nurturing"),
+        195,
+        93,
+        943,
+    ),
+    v(
+        "qwen-emotional",
+        "Lena (emotional, heartfelt)",
+        Engine::Qwen("emotional"),
+        235,
+        93,
+        771,
+    ),
+    v(
+        "qwen-wistful",
+        "Nora (wistful, melancholic)",
+        Engine::Qwen("wistful"),
+        203,
+        93,
+        970,
+    ),
+    v(
+        "qwen-wise",
+        "Eleanor (wise, older)",
+        Engine::Qwen("wise"),
+        122,
+        93,
+        958,
+    ),
+    v(
+        "qwen-newsreader",
+        "Grace (professional, crisp)",
+        Engine::Qwen("newsreader"),
+        246,
+        96,
+        949,
+    ),
+    v(
+        "qwen-brisk",
+        "Pia (brisk, efficient, Indian English)",
+        Engine::Qwen("brisk"),
+        281,
+        96,
+        958,
+    ),
+    v(
+        "qwen-dry",
+        "Tess (dry, sarcastic)",
+        Engine::Qwen("dry"),
+        246,
+        91,
+        971,
+    ),
+    v(
+        "qwen-mysterious",
+        "Raven (mysterious, husky)",
+        Engine::Qwen("mysterious"),
+        114,
+        92,
+        954,
+    ),
+    v(
+        "qwen-cheerful",
+        "Sunny (cheerful)",
+        Engine::Qwen("cheerful"),
+        291,
+        93,
+        752,
+    ),
+    v(
+        "qwen-enthusiastic",
+        "Zoe (enthusiastic)",
+        Engine::Qwen("enthusiastic"),
+        276,
+        93,
+        960,
+    ),
+    v(
+        "qwen-bubbly",
+        "Bella (bubbly)",
+        Engine::Qwen("bubbly"),
+        262,
+        93,
+        963,
+    ),
+    v(
+        "qwen-playful",
+        "Kiki (playful, teasing)",
+        Engine::Qwen("playful"),
+        242,
+        93,
+        956,
+    ),
+    v(
+        "qwen-quirky",
+        "Pip (quirky)",
+        Engine::Qwen("quirky"),
+        296,
+        93,
+        981,
+    ),
     v(
         "supertonic-4",
         "Supertonic, low and even",
@@ -132,6 +298,26 @@ pub const VOICES: &[Voice] = &[
 
 /// The ids, in catalog order: the setting's choices (kept equal to [`VOICES`] by a test).
 pub const IDS: &[&str] = &[
+    "qwen-stoic",
+    "qwen-serious",
+    "qwen-determined",
+    "qwen-confident",
+    "qwen-calm",
+    "qwen-warm",
+    "qwen-gentle",
+    "qwen-nurturing",
+    "qwen-emotional",
+    "qwen-wistful",
+    "qwen-wise",
+    "qwen-newsreader",
+    "qwen-brisk",
+    "qwen-dry",
+    "qwen-mysterious",
+    "qwen-cheerful",
+    "qwen-enthusiastic",
+    "qwen-bubbly",
+    "qwen-playful",
+    "qwen-quirky",
     "supertonic-4",
     "supertonic-2",
     "supertonic-0",
@@ -146,6 +332,26 @@ pub const IDS: &[&str] = &[
 
 /// The labels, in the same order (the setting's choice labels).
 pub const LABELS: &[&str] = &[
+    "Katniss (stoic, steady)",
+    "Mara (serious)",
+    "Freya (determined, fierce)",
+    "Rhea (confident, commanding)",
+    "Iris (calm, soothing)",
+    "Clara (warm, caring)",
+    "Mei (gentle, soft-spoken)",
+    "Asha (nurturing, Indian English)",
+    "Lena (emotional, heartfelt)",
+    "Nora (wistful, melancholic)",
+    "Eleanor (wise, older)",
+    "Grace (professional, crisp)",
+    "Pia (brisk, efficient, Indian English)",
+    "Tess (dry, sarcastic)",
+    "Raven (mysterious, husky)",
+    "Sunny (cheerful)",
+    "Zoe (enthusiastic)",
+    "Bella (bubbly)",
+    "Kiki (playful, teasing)",
+    "Pip (quirky)",
     "Supertonic, low and even",
     "Supertonic, low",
     "Supertonic, mid",
@@ -193,73 +399,134 @@ pub fn tts_dir(data_dir: &Path) -> PathBuf {
 pub const SUPERTONIC: &str = "supertonic-3-int8";
 pub const POCKET: &str = "pocket-int8";
 
-/// The sherpa-onnx binary and its arguments to render `text` in `voice` into `out` (a WAV).
-pub fn command(voice: &Voice, tts: &Path, text: &str, out: &Path) -> (PathBuf, Vec<String>) {
-    let bin = tts.join("bin/sherpa-onnx-offline-tts");
-    let p = |sub: &str, f: &str| tts.join(sub).join(f).display().to_string();
-    let mut args: Vec<String> = match voice.engine {
-        Engine::Supertonic(sid) => vec![
-            format!(
-                "--supertonic-duration-predictor={}",
-                p(SUPERTONIC, "duration_predictor.int8.onnx")
-            ),
-            format!(
-                "--supertonic-text-encoder={}",
-                p(SUPERTONIC, "text_encoder.int8.onnx")
-            ),
-            format!(
-                "--supertonic-vector-estimator={}",
-                p(SUPERTONIC, "vector_estimator.int8.onnx")
-            ),
-            format!(
-                "--supertonic-vocoder={}",
-                p(SUPERTONIC, "vocoder.int8.onnx")
-            ),
-            format!("--supertonic-tts-json={}", p(SUPERTONIC, "tts.json")),
-            format!(
-                "--supertonic-unicode-indexer={}",
-                p(SUPERTONIC, "unicode_indexer.bin")
-            ),
-            format!("--supertonic-voice-style={}", p(SUPERTONIC, "voice.bin")),
-            "--lang=en".into(),
-            format!("--sid={sid}"),
-        ],
-        Engine::Pocket(name) => vec![
-            format!("--pocket-lm-flow={}", p(POCKET, "lm_flow.int8.onnx")),
-            format!("--pocket-lm-main={}", p(POCKET, "lm_main.int8.onnx")),
-            format!("--pocket-encoder={}", p(POCKET, "encoder.onnx")),
-            format!("--pocket-decoder={}", p(POCKET, "decoder.int8.onnx")),
-            format!(
-                "--pocket-text-conditioner={}",
-                p(POCKET, "text_conditioner.onnx")
-            ),
-            format!("--pocket-vocab-json={}", p(POCKET, "vocab.json")),
-            format!(
-                "--pocket-token-scores-json={}",
-                p(POCKET, "token_scores.json")
-            ),
-            format!(
-                "--reference-audio={}",
-                p("pocket-voices", &format!("{name}.wav"))
-            ),
-        ],
-    };
-    args.push("--num-threads=4".into());
-    args.push(format!("--output-filename={}", out.display()));
-    args.push(text.to_string());
-    (bin, args)
+/// How to render one line: the program, its arguments and environment, what goes to its stdin, the WAV it
+/// writes, and the files it needs (so a preview can say what to install instead of failing).
+#[derive(Debug, Clone)]
+pub struct Render {
+    pub bin: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub stdin: Option<String>,
+    pub out: PathBuf,
+    pub needs: Vec<PathBuf>,
 }
 
-/// The files a voice needs that are missing, so a preview can say what to install instead of failing.
+/// Qwen's sampling temperature: lower keeps a persona's character steady from line to line (S6).
+pub const QWEN_TEMPERATURE: &str = "0.6";
+
+/// How to say `text` in `voice`, writing into `dir`.
+pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
+    if let Engine::Qwen(id) = voice.engine {
+        let q = tts.join("qwen");
+        let models = q.join("models");
+        let reference = q.join("voices").join(format!("{id}.wav"));
+        let line = text.replace(['\n', '\r'], " ");
+        return Render {
+            bin: q.join("bin/katniss-tts"),
+            args: vec![
+                models.display().to_string(),
+                reference.display().to_string(),
+                dir.join("preview-").display().to_string(),
+                "8".into(),
+                QWEN_TEMPERATURE.into(),
+            ],
+            env: vec![
+                (
+                    "LD_LIBRARY_PATH".into(),
+                    q.join("lib").display().to_string(),
+                ),
+                // A 1 s first chunk: first audio ≈ 0.75 s warm and never behind real time (S6).
+                ("QWEN3_TTS_STREAM_CHUNK_FRAMES".into(), "12".into()),
+            ],
+            stdin: Some(format!("{line}\nexit\n")),
+            out: dir.join("preview-0.wav"),
+            needs: vec![
+                q.join("bin/katniss-tts"),
+                models.join("qwen3-tts-0.6b-q8_0.gguf"),
+                models.join("qwen3-tts-tokenizer-f16.gguf"),
+                reference,
+            ],
+        };
+    }
+    let bin = tts.join("bin/sherpa-onnx-offline-tts");
+    let file = |sub: &str, f: &str| tts.join(sub).join(f);
+    let (files, mut args): (Vec<(&str, PathBuf)>, Vec<String>) = match voice.engine {
+        Engine::Supertonic(sid) => (
+            vec![
+                (
+                    "supertonic-duration-predictor",
+                    file(SUPERTONIC, "duration_predictor.int8.onnx"),
+                ),
+                (
+                    "supertonic-text-encoder",
+                    file(SUPERTONIC, "text_encoder.int8.onnx"),
+                ),
+                (
+                    "supertonic-vector-estimator",
+                    file(SUPERTONIC, "vector_estimator.int8.onnx"),
+                ),
+                ("supertonic-vocoder", file(SUPERTONIC, "vocoder.int8.onnx")),
+                ("supertonic-tts-json", file(SUPERTONIC, "tts.json")),
+                (
+                    "supertonic-unicode-indexer",
+                    file(SUPERTONIC, "unicode_indexer.bin"),
+                ),
+                ("supertonic-voice-style", file(SUPERTONIC, "voice.bin")),
+            ],
+            vec!["--lang=en".into(), format!("--sid={sid}")],
+        ),
+        Engine::Pocket(name) => (
+            vec![
+                ("pocket-lm-flow", file(POCKET, "lm_flow.int8.onnx")),
+                ("pocket-lm-main", file(POCKET, "lm_main.int8.onnx")),
+                ("pocket-encoder", file(POCKET, "encoder.onnx")),
+                ("pocket-decoder", file(POCKET, "decoder.int8.onnx")),
+                (
+                    "pocket-text-conditioner",
+                    file(POCKET, "text_conditioner.onnx"),
+                ),
+                ("pocket-vocab-json", file(POCKET, "vocab.json")),
+                (
+                    "pocket-token-scores-json",
+                    file(POCKET, "token_scores.json"),
+                ),
+                (
+                    "reference-audio",
+                    file("pocket-voices", &format!("{name}.wav")),
+                ),
+            ],
+            vec![],
+        ),
+        Engine::Qwen(_) => unreachable!("handled above"),
+    };
+    let out = dir.join("preview.wav");
+    let mut all: Vec<String> = files
+        .iter()
+        .map(|(k, f)| format!("--{k}={}", f.display()))
+        .collect();
+    all.append(&mut args);
+    all.push("--num-threads=4".into());
+    all.push(format!("--output-filename={}", out.display()));
+    all.push(text.to_string());
+    let needs = std::iter::once(bin.clone())
+        .chain(files.into_iter().map(|(_, f)| f))
+        .collect();
+    Render {
+        bin,
+        args: all,
+        env: vec![],
+        stdin: None,
+        out,
+        needs,
+    }
+}
+
+/// The files a voice needs that are missing.
 pub fn missing(voice: &Voice, tts: &Path) -> Vec<PathBuf> {
-    let (bin, args) = command(voice, tts, "x", Path::new("/dev/null"));
-    std::iter::once(bin)
-        .chain(
-            args.iter()
-                .filter_map(|a| a.split_once('=').map(|(_, v)| PathBuf::from(v)))
-                .filter(|p| p.is_absolute() && p.extension().is_some()),
-        )
-        .filter(|p| p != Path::new("/dev/null") && !p.exists())
+    render(voice, tts, "x", Path::new("/tmp"))
+        .needs
+        .into_iter()
+        .filter(|p| !p.exists())
         .collect()
 }
 
@@ -285,6 +552,18 @@ mod tests {
     #[test]
     fn a_voice_is_found_by_how_it_is_said() {
         assert_eq!(by_name("vera").map(|v| v.id), Some("pocket-vera"));
+        assert_eq!(by_name("katniss").map(|v| v.id), Some("qwen-stoic"));
+        assert_eq!(
+            by_name("Tess (dry, sarcastic)").map(|v| v.id),
+            Some("qwen-dry")
+        );
+        assert_eq!(
+            VOICES
+                .iter()
+                .filter(|v| matches!(v.engine, Engine::Qwen(_)))
+                .count(),
+            20
+        );
         assert_eq!(by_name("Low and even").map(|v| v.id), Some("supertonic-4"));
         assert_eq!(by_name("supertonic-1").map(|v| v.id), Some("supertonic-1"));
         assert_eq!(
@@ -298,28 +577,41 @@ mod tests {
     #[test]
     fn each_engine_gets_its_own_arguments() {
         let tts = Path::new("/t");
-        let (bin, a) = command(
-            find("supertonic-2").unwrap(),
-            tts,
-            "Hi.",
-            Path::new("/o.wav"),
-        );
-        assert_eq!(bin, Path::new("/t/bin/sherpa-onnx-offline-tts"));
-        assert!(a.contains(&"--sid=2".to_string()));
-        assert!(a
+        let r = render(find("supertonic-2").unwrap(), tts, "Hi.", Path::new("/o"));
+        assert_eq!(r.bin, Path::new("/t/bin/sherpa-onnx-offline-tts"));
+        assert!(r.args.contains(&"--sid=2".to_string()));
+        assert!(r
+            .args
             .iter()
             .any(|x| x == "--supertonic-voice-style=/t/supertonic-3-int8/voice.bin"));
-        assert_eq!(a.last().unwrap(), "Hi.");
-        let (_, a) = command(
-            find("pocket-vera").unwrap(),
-            tts,
-            "Hi.",
-            Path::new("/o.wav"),
-        );
-        assert!(a
+        assert_eq!(r.args.last().unwrap(), "Hi.");
+        assert_eq!(r.out, Path::new("/o/preview.wav"));
+        assert!(r.stdin.is_none());
+        let r = render(find("pocket-vera").unwrap(), tts, "Hi.", Path::new("/o"));
+        assert!(r
+            .args
             .iter()
             .any(|x| x == "--reference-audio=/t/pocket-voices/vera.wav"));
-        assert!(a.iter().any(|x| x == "--output-filename=/o.wav"));
+        assert!(r
+            .needs
+            .contains(&PathBuf::from("/t/pocket-voices/vera.wav")));
         assert!(!missing(find("pocket-vera").unwrap(), tts).is_empty());
+        let q = Voice {
+            engine: Engine::Qwen("stoic"),
+            ..*find("pocket-vera").unwrap()
+        };
+        let r = render(&q, tts, "Hi.\nThere.", Path::new("/o"));
+        assert_eq!(r.bin, Path::new("/t/qwen/bin/katniss-tts"));
+        assert_eq!(r.args[1], "/t/qwen/voices/stoic.wav");
+        assert_eq!(
+            r.stdin.as_deref(),
+            Some("Hi. There.\nexit\n"),
+            "one line, then exit"
+        );
+        assert_eq!(r.out, Path::new("/o/preview-0.wav"));
+        assert!(r
+            .env
+            .iter()
+            .any(|(k, v)| k == "LD_LIBRARY_PATH" && v == "/t/qwen/lib"));
     }
 }

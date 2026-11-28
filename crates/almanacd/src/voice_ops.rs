@@ -1,7 +1,8 @@
 //! Katniss's voice (PLAN A17.11, D45): `voice_list`, the catalog with the chosen one marked, and `voice_preview`, which
 //! says a line in any voice so the person can hear it before choosing (the setting itself is `assistant.voice`, changed
 //! through `settings_set`). The voice is read from the saved settings on every call, so a change applies at once.
-//! A preview is rendered by the sherpa-onnx TTS binary in `<data>/tts` and played with `pw-play`; one plays at a time,
+//! A preview is rendered by the sherpa-onnx TTS binary in `<data>/tts` and played with `pw-play`, or, for a Qwen persona,
+//! streamed by the warm helper (`voice_warm`); one plays at a time,
 //! and none while a call is being recorded (the sound would be in the recording and in the room, A17.5).
 
 use std::process::{Child, Command, Stdio};
@@ -29,17 +30,18 @@ fn row(v: &Voice, current: &str) -> Value {
     let engine = match v.engine {
         voices::Engine::Supertonic(_) => "supertonic",
         voices::Engine::Pocket(_) => "pocket",
+        voices::Engine::Qwen(_) => "qwen",
     };
     json!({"id": v.id, "label": v.label, "engine": engine, "pitch_hz": v.pitch_hz, "clarity": v.clarity,
            "first_sound_ms": v.first_sound_ms, "current": v.id == current})
 }
 
-/// `voice_list {}`: `{voices, current, count, said}`.
+/// `voice_list {}`: `{voices, current, count, warm (the Qwen persona loaded now, if any), said}`.
 pub fn list(d: &Daemon) -> OpResult {
     let current = chosen(d);
     let rows: Vec<Value> = voices::VOICES.iter().map(|v| row(v, current.id)).collect();
     Ok(
-        json!({"voices": rows, "current": current.id, "count": rows.len(),
+        json!({"voices": rows, "current": current.id, "count": rows.len(), "warm": crate::voice_warm::loaded(),
               "said": format!("{} voices. Katniss speaks as {} now.", rows.len(), current.label)}),
     )
 }
@@ -95,25 +97,58 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         return Err((
             Code::NotReady,
             format!(
-                "The voice files aren't installed ({} missing, e.g. {}). Run native/tts.sh.",
+                "The voice files aren't installed ({} missing, e.g. {}). Run {}.",
                 missing.len(),
-                missing[0].display()
+                missing[0].display(),
+                match voice.engine {
+                    voices::Engine::Qwen(_) => "native/qwen-tts.sh",
+                    _ => "native/tts.sh",
+                }
             ),
         ));
     }
+    if let voices::Engine::Qwen(_) = voice.engine {
+        // The warm persona voice: streams, so it answers once the first audio plays.
+        stop_playing();
+        let first_ms = crate::voice_warm::speak(voice, &tts, text)
+            .map_err(|e| (Code::Internal, format!("The voice couldn't speak: {e}")))?;
+        return Ok(
+            json!({"voice": voice.id, "label": voice.label, "first_audio_ms": first_ms,
+                         "said": format!("This is {}.", voice.label)}),
+        );
+    }
     let dir = d.paths.runtime_dir.join("voice");
     almanac_core::paths::ensure_private_dir(&dir).map_err(|e| (Code::Internal, e.to_string()))?;
-    let out = dir.join("preview.wav");
     stop_playing();
-    let (bin, args) = voices::command(voice, &tts, text, &out);
+    crate::voice_warm::stop();
+    let r = voices::render(voice, &tts, text, &dir);
+    let _ = std::fs::remove_file(&r.out);
     let started = std::time::Instant::now();
-    let r = Command::new(&bin)
-        .args(&args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| (Code::Internal, format!("can't run {}: {e}", bin.display())))?;
-    if !r.status.success() || !out.exists() {
-        let err = String::from_utf8_lossy(&r.stderr);
+    let mut cmd = Command::new(&r.bin);
+    cmd.args(&r.args)
+        .envs(r.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(if r.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| {
+        (
+            Code::Internal,
+            format!("can't run {}: {e}", r.bin.display()),
+        )
+    })?;
+    if let (Some(input), Some(mut pipe)) = (r.stdin.as_deref(), child.stdin.take()) {
+        use std::io::Write;
+        let _ = pipe.write_all(input.as_bytes());
+    }
+    let done = child
+        .wait_with_output()
+        .map_err(|e| (Code::Internal, e.to_string()))?;
+    if !done.status.success() || !r.out.exists() {
+        let err = String::from_utf8_lossy(&done.stderr);
         return Err((
             Code::Internal,
             format!(
@@ -122,6 +157,7 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             ),
         ));
     }
+    let out = r.out;
     let rendered_ms = started.elapsed().as_millis() as u64;
     let child = Command::new("pw-play")
         .arg(&out)
@@ -140,6 +176,7 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// `voice_stop {}`: stops a preview that is playing.
 pub fn stop() -> OpResult {
     stop_playing();
+    crate::voice_warm::stop();
     Ok(json!({"said": "Stopped."}))
 }
 

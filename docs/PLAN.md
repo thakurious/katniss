@@ -2480,6 +2480,43 @@ line). Pocket TTS with a Qwen-made reference (Qwen's sound at Pocket's speed) wa
 speakers, CC-BY-4.0), Kyutai's donated voices (CC0), LibriTTS-R (CC-BY-4.0), or voices described in words with the 1.7B
 VoiceDesign model (offline only, to make reference clips). Building it into Almanac is a new native dependency (asks first).
 
+**S7, twenty personalities (2026-11-28, D46; `scripts/a17-katniss-personas.py`; samples in
+`~/.local/share/almanac/voice-bench/katniss-personas/`).** Each persona is a description in words (age, accent, manner) and
+a reference script written in that manner; Qwen3-TTS 1.7B VoiceDesign (Q8_0, 2.4 GB, on the Arc GPU) spoke each reference
+in 7–15 s, near real time even cold; the warm 0.6B model then speaks the five test lines in each voice with first audio
+0.75–1.0 s (it rose from ~0.76 to ~0.96 s over the run, the GPU warming up). Cloning keeps a persona's manner: the clones'
+pitch range follows the references' (lively voices 150–200 Hz, calm ones 50–75 Hz) and pace follows the persona (brisk
+18.8 s for the five lines, dry 30.8 s). Three bright young American voices first came out as one person (CAM++ cosine
+0.90–0.95); redesigned with other ages and accents, the closest pair is 0.88 (Qwen's voices share a family timbre: real
+different people score < 0.6 in S3), so distinctness is judged by ear.
+| Voice | Personality | Pitch | Clarity | Nearest (cosine) |
+|---|---|---|---|---|
+| Mara | Serious | 155 Hz, range 72 | 93 % | calm 0.79 |
+| Sunny | Cheerful | 291 Hz, range 181 | 93 % | quirky 0.85 |
+| Lena | Emotional, heartfelt | 235 Hz, range 107 | 93 % | gentle 0.82 |
+| Katniss | Stoic, steady | 211 Hz, range 76 | 93 % | dry 0.84 |
+| Zoe | Enthusiastic | 276 Hz, range 159 | 93 % | bubbly 0.88 |
+| Pip | Quirky | 296 Hz, range 199 | 93 % | cheerful 0.85 |
+| Clara | Warm, caring | 190 Hz, range 124 | 93 % | dry 0.81 |
+| Iris | Calm, soothing | 168 Hz, range 55 | 93 % | warm 0.8 |
+| Tess | Dry, sarcastic | 246 Hz, range 166 | 91 % | playful 0.86 |
+| Rhea | Confident, commanding | 205 Hz, range 145 | 93 % | serious 0.66 |
+| Mei | Gentle, soft-spoken | 281 Hz, range 112 | 93 % | emotional 0.82 |
+| Kiki | Playful, teasing | 242 Hz, range 181 | 93 % | dry 0.86 |
+| Eleanor | Wise, older | 122 Hz, range 85 | 93 % | mysterious 0.52 |
+| Grace | Professional, crisp | 246 Hz, range 172 | 96 % | playful 0.79 |
+| Bella | Bubbly | 262 Hz, range 190 | 93 % | enthusiastic 0.88 |
+| Nora | Wistful, melancholic | 203 Hz, range 77 | 93 % | stoic 0.83 |
+| Freya | Determined, fierce | 252 Hz, range 156 | 93 % | playful 0.8 |
+| Asha | Nurturing, Indian English | 195 Hz, range 73 | 93 % | calm 0.8 |
+| Pia | Brisk, efficient, Indian English | 281 Hz, range 177 | 96 % | enthusiastic 0.87 |
+| Raven | Mysterious, husky | 114 Hz, range 49 | 92 % | wise 0.52 |
+**Resources, warm (S7):** 45 s of audio in 41 s; half of one core while speaking, 0 % idle; 187 MB process memory and
+~2.3 GB of shared GPU memory while loaded. **In Almanac:** `Engine::Qwen` in the catalog, `native/qwen-tts.sh`, and the warm
+helper in almanacd (`voice_warm.rs`): one `katniss-tts` for the chosen persona, its audio streamed into `pw-play`, stopped
+mid-line by SIGUSR1, exiting after five idle minutes. A preview through the daemon: 6.2 s the first time in a session
+(load + speaker), 1.3 s after.
+
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
   (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
