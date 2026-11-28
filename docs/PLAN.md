@@ -2201,7 +2201,7 @@ search results go to the AI, spoken replies, Trowel reached through Almanac, pus
     | Piper `en_US-ryan-high` | Piper | 0.58–1.67 s | 0.94–1.79 s | 0.26–0.30 | (higher quality, 4–6× slower) |
     | **Piper `hi_IN-pratham-medium`, `hi_IN-priyamvada-medium`** | Piper | **0.21–0.39 s** | 0.63–0.79 s | 0.05–0.07 | Hindi in Devanagari right; Latin-script Hinglish garbled |
     Piper/Kitten voices inside sherpa-onnx 2.0.3 don't run at all without an external phonemizer. So: **Piper's standalone binary**
-    (D37) with **one English voice, `en_US-lessac-medium`**, kept loaded in the voice helper (`--output-raw` to `pw-play`); Kokoro
+    (D37) with **one English voice, `en_US-lessac-medium`** (until A17.11's S6 picks Katniss's female voice, D45), kept loaded in the voice helper (`--output-raw` to `pw-play`); Kokoro
     dropped.
   - **The speaker is English only (the human, D37),** like the listening (D39). No Hindi voice is installed. `en_US-ryan-high` (fuller, 4–6× slower) can be chosen in Settings (`assistant.voice`).
   - It speaks sentence by sentence as the reply streams, so the first sentence plays before the rest is written.
@@ -2241,6 +2241,7 @@ asking, with a backup (CLAUDE.md).
 7. Later: the LiteLLM tool loop as a backup, a generic `trowel mcp` (D35), and handing a coding task to Claude Code in a terminal
    (A10's `run_claude`, always confirmed).
 8. Later (D43): A17.10, T3 Code by voice, after 1–4 work; its spikes T0–T3 first.
+9. Katniss (D44, D45): A17.11's spikes S3 and S6 first (they need no A17 code); its parts build with A17.3, A17.4 and A17.5.
 
 ### A17 acceptance
 - The coverage test passes: every daemon op and Trowel op is a capability or excluded with a reason.
@@ -2260,7 +2261,7 @@ asking, with a backup (CLAUDE.md).
 - A spoken reply starts ≤ 1 s after its text starts, stops within 100 ms when the key is held, and is never played during a recording.
 
 ### A17.9 Wake word (later; the human asked for it, D36)
-- **What:** saying a keyword ("hey almanac", the human picks the words) starts listening, as holding the key does; the rest of A17 is
+- **What:** saying a keyword ("Katniss" or "hey Katniss", D45) starts listening, as holding the key does; the rest of A17 is
   unchanged.
 - **How:** sherpa-onnx's keyword spotter, an open-vocabulary streaming model (a few MB) that takes the keyword as text, so a new phrase
   needs no training. It runs in the long-lived voice helper on the CPU. openWakeWord (Python, needs a trained model per phrase) and
@@ -2345,6 +2346,87 @@ asking, with a backup (CLAUDE.md).
   nothing to T3.
 
 ---
+
+### A17.11 Katniss: understanding from context, only the person's voice, talking like a person (D44, D45; planned 2026-11-28)
+The assistant is **Katniss** (D45). A17.2–A17.5 are the parts; this is what makes them feel like one person who knows the work.
+Nothing here is built; each part has a spike on the person's own data first.
+
+**1. Understanding from context (A17.3's model path, widened).**
+- **The doubt goes to the model, not just one transcript:** what whisper heard, what the cleanup changed (with the original), and the
+  words whisper was least sure of (its token probabilities, from `almanac-voice`). "Locked Quowers on BUGS-93" with BUGS-93 in the
+  sprint and a worklog habit becomes "Log two hours on BUGS-93?" instead of a blank question.
+- **"Right now", gathered while the person is still speaking** (the key goes down → `almanacd` builds it in parallel with capture, ≤ 150 ms,
+  no model): the last 15 minutes of activity (coding sessions and their repo, commits, PRs opened, Slack threads read or answered, the
+  meeting that just ended, the timer), the Trowel view and row, and the last things Katniss did. It joins A17.3's up-front context, so
+  "tell him it's done" knows who "him" is and "the SKU thing" finds Robin's issue without a search. Older things go through
+  `search_memory` (EmbeddingGemma, D10).
+- **The conversation remembers:** "send it to Jazer too", "undo that", "the second one" resolve against the turns so far (the process
+  already lives 3 minutes, A17.3); after it exits, the last conversation's summary is kept for 30 minutes.
+- **Corrections teach it:** when the person corrects a name or word ("no, Sasha, not Mikrank"), the pair (what was heard → what was
+  meant) is stored in a `voice_aliases` table (the person's own, local, with a count and last use). The cleanup (A17.4) and `resolve`
+  read it first, so a mishearing is fixed once, for good. Shown and editable in the Trowel view; "forget that" removes one.
+- **The ears follow the moment, locally:** the cleanup's word list (and whisper's prompt, if S5 shows it helps without loops) takes the
+  names and words of the last 15 minutes and of what is on screen first. Window titles may feed this list **on this machine only**;
+  they never reach the model, a file or the index (§1.10, D44).
+
+**2. Only the person's voice (A17.4's capture, before whisper).**
+- **Enrolment from what exists:** the person's voice is on the `me` track of every recorded call (14 on disk on 2026-11-28). A
+  voiceprint is averaged from CAM++ embeddings (D21's `embedding.onnx`) of clean `me` segments, kept in `speakers` as the person's row;
+  a 30-second read-aloud in setup tops it up if S3 finds it needed. Refreshed as new calls come in.
+- **Each request:** VAD splits the recording into speech stretches; each gets an embedding (CPU, milliseconds) and its cosine to the
+  voiceprint; stretches below the threshold are dropped before whisper; if nothing is left, the Island says "That didn't sound like
+  you" and nothing runs. The threshold comes from S3.
+- **Same check for:** a spoken "yes" to a preview, and the wake word (A17.9), so someone else's "yes" or "hey Katniss" does nothing.
+  A voice match is not a password (a recording would pass), so `outside` and `system` actions keep their previews (D31).
+- **Overlapping speech** (someone talking over the person) makes the embedding unreliable. If S3 shows that, the answer is first a
+  headset or earbuds mic (open: which mic the person uses in a crowd), and only then a target-speaker extraction model, which is a new
+  dependency and a new approval.
+- Nothing about other voices is kept: their stretches are dropped in memory, like the ring buffer of A17.9.
+
+**3. Talking like a person (A17.3's events, A17.5's voice).**
+- **Acknowledge at once:** within 1 s of the key going up, Katniss says a short acknowledgement built locally from what was heard,
+  no model: "On it." / "Checking Slack." / "Looking for Robin's messages." (the verb and the first name or app found by the cleanup).
+  The fast path (A17.3) skips it and just does the thing.
+- **Updates while working:** the model is told to write one short spoken line before each batch of tool calls ("Reading Robin's
+  messages from today", "Robin flagged three things; drafting the ticket"); those lines are `step` events, spoken and shown on the
+  Island. A step that takes over 4 s gets a "Still on it, Jira is slow" from the host. No more than one spoken line every ~3 s; the
+  screen shows every step.
+- **Confirmations that name the content:** "I'll tell Robin the build is ready. Send it?"; for several actions one sentence each and
+  "All three?" (D42's combined preview). The answer may edit as well as approve or refuse: "yes, but say it's on staging" changes the
+  preview and asks again; "just the ticket" sends one. Only the person's own voice counts (part 2).
+- **Questions with a best guess:** "Sasha or Mikrank?", "Did you mean log two hours?", never "Confirm outside action?". Reads and local
+  changes don't ask (Undo instead); it asks when unsure or when something leaves the machine.
+- **The end of a task is a sentence, not a log:** what was done, what is waiting for the person, what it couldn't do, in that order.
+- **Barge-in:** speaking over Katniss stops her (today: holding the key, A17.5). Talking over her without the key needs echo
+  cancellation (PipeWire's `echo-cancel` module): the person's live audio config, asked first (CLAUDE.md), measured in S6.
+- **Her manner** (D45), in the system prompt and checked in S4: direct and brief, calm when something fails, honest when unsure
+  ("I'm not sure which Robin thread you mean"), warm without fuss, protective of the person's time (doesn't read out what is on the
+  screen anyway). No lines from the films, no role-play, no emoji in `say`.
+
+**4. Her voice (D45, replaces D37's voice choice once S6 picks).** Female, calm, low, steady. Chosen by the person's ear from stock
+voices; no voice cloned from a real person. First sound stays ≤ 1 s (A17 acceptance), which favours Piper; Kokoro only if S6 finds a
+voice worth its speed (it measured ≈ real time, A17.5).
+
+**Spikes (on the person's data, before building; none needs a new dependency).**
+- **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
+  (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
+  another voice mixed in at −6 dB and 0 dB (made from the same tracks) to see where overlap breaks it. No model call, no recording.
+- **S4, context and manner:** rerun the names set's meaning test (`scripts/a17-voice-resolve.py --meaning`) with the doubt, the
+  "right now" context, the aliases and the manner rules. Gate: right ≥ 14/15, no wrong actions, every question names its best guess;
+  replies judged by the person for tone. One `claude -p` call per run.
+- **S5, the ears following the moment:** the names set again with the word list ordered by the last 15 minutes; does it beat today's
+  list without loops?
+- **S6, her voice:** ten female English voices (Piper's `en_US`/`en_GB` medium and high, Kokoro's `af_*`/`bf_*`) saying the same five
+  Katniss lines; first sound and speed measured; the person picks by ear. About 60 MB per Piper voice, downloaded after asking.
+
+**Order:** S3 and S6 can run now (no A17 code needed). Parts 1 and 3 build with A17.3; part 2 with A17.4; the voice with A17.5.
+
+**Acceptance (adds to A17's):**
+- Spoken requests with another person talking nearby (a recorded call's `them` track played from the speakers): only the person's are
+  acted on; a "yes" in another voice confirms nothing (test with recorded clips).
+- The first spoken sound after the key goes up is ≤ 1 s for every request; a request that takes over 4 s has said at least one update.
+- A corrected name is right the next time it is misheard the same way (test with the aliases table).
+- The names set, run through the whole chain, has ≥ 14/15 right and no wrong action.
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

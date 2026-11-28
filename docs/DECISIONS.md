@@ -367,3 +367,31 @@ A17's core (A17.8 item 8), with spikes T0–T3 first; stopping a run and answeri
 way from outside T3.
 
 (Numbered D41 on its branch; renumbered at the merge because D41 "nothing is off limits" landed first.)
+
+## D44. The assistant understands from context, hears only the person, and talks like a person (human, 2026-11-28)
+The human: "make assistant more intelligent than just transcribing my voice and doing tool calls, it should be able to understand what
+I am saying based on context of this system … recognize my voice so that I am in middle of a crowd and say something it acts on my
+voice only … its reply and its confirmation of asking me things should be intelligent and human like", then: "when i give a command,
+it should behave like a human, that means acknowledgement, constant updates on what it is doing and proper human like conversation."
+Recorded as PLAN A17.11: (1) **context**: the model gets the doubt (what was heard, what the cleanup changed, the weak words), a picture
+of the last 15 minutes of the person's work gathered while they speak, memory search for older things, and the conversation so far;
+corrections ("no, Sasha") are kept as the person's own aliases for the cleanup and `resolve`; the speech engine's word list follows
+what is on screen and recent, **on this machine only** (window titles may bias recognition locally and are never sent: §1.10 holds);
+(2) **only the person's voice**: a speaker check with the D21 models (sherpa-onnx, CAM++; no new dependency) against a voiceprint
+enrolled from the person's own `me` tracks of recorded calls; other voices are dropped before transcription; a spoken "yes" and the
+wake word pass the same check. A voice match is not a password, so D31's previews stay. Overlapping speech (someone talking over the
+person) is a separate model and a separate approval, only if the check falls short; (3) **like a person**: an acknowledgement within
+a second, spoken updates while it works, short confirmations that name the content and accept edits ("yes, but say staging"),
+specific questions with its best guess. Measured first, on the person's data (spikes S3–S6), like the rest of A17. Proposed by the
+agent; the human asked for it to be planned.
+
+## D45. The assistant is Katniss, with a female voice (human, 2026-11-28)
+The human: "I need a female voice, the voice assistant will be named 'katniss' inspired from JLaw's character in hunger games, so i am
+aiming for that." Recorded as: (1) the assistant's name is **Katniss**: the Island, the Trowel view's title, its replies and the default
+wake word (A17.9: "Katniss" or "hey Katniss", measured as A17.9 says before it is turned on); (2) **a female voice with that character**
+(calm, low, steady, a little dry), chosen by the human's ear from stock voices in spike S6 (Piper's female English voices first, as
+D37's engine, and Kokoro's for comparison). It is not a copy of the actress's voice: no voice is cloned from a real person; (3) the
+**manner** is the character's, written as rules for replies (A17.11): direct, few words, honest when unsure, warm without fuss, protective
+of the person's time; no lines from the films and no role-play. Supersedes D37's choice of `en_US-lessac-medium` once S6 picks a voice;
+D37's engine (Piper's standalone binary), English only and the measured speeds stand unless S6 shows Piper has no fitting voice, in which
+case the human decides between a slower voice and a different engine.
