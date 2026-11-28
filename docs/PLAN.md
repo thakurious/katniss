@@ -2429,6 +2429,14 @@ which a headphone mic avoids in practice (the far voice is much quieter than the
 is still to be run on the headphone mic. Limits: the "others" are voices through a call, not people in the room, and the calls'
 mic is unknown.
 
+**S6 rendered 2026-11-28 (`scripts/a17-katniss-voices.py`; samples and `index.md` in
+`~/.local/share/almanac/voice-bench/katniss-voices/`).** 17 female voices, the same five Katniss lines. Piper medium voices start in
+0.11–0.18 s warm (0.03–0.05 × real time), Piper high 0.66–0.93 s, Kokoro 1.7–2.2 s (≈ 0.9 × real time). **Kokoro is out:** every
+Kokoro voice silently drops words outside its lexicon (whisper heard "I'll tell the build is ready", no "Robin", "Jira",
+"FusionAuth", "Auth0"), as D37 found; fixing it needs an external phonemizer (a new dependency). Piper says every name; whisper
+heard the lines back at 89–96 % (alba best, every name right; kristin "Jir", "orth zero"). Median pitch, lowest first: kristin
+147 Hz, lessac 182–188 Hz, ljspeech 195, jenny_dioco 197, alba 204, amy 204, cori 208–218, hfc_female 225. The person picks.
+
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
   (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
