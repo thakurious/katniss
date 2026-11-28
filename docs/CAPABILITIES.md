@@ -233,6 +233,10 @@ Op names: plain for `katnissd` (`todo_status`), `katniss-panel.` for Katniss (`p
 | CLI | katniss config check (the doctor's first check) | `doctor` | read | — | none | "Is my Katniss config valid?" | voice-ready |
 | CLI | katniss config path; katniss setup katniss-panel / mcp / keys | none | system | — | — | — | excluded: one-time setup at a terminal that edits live config after asking (CLAUDE.md) |
 | CLI | katniss mcp, katniss mcp tools, katniss panel-ext | none | — | — | — | — | excluded: processes other programs start, not actions |
+| CLI | katniss assistant "…" (A17.3) | `assistant_turn` | — | — | the request in words | "What's on my plate today?" | excluded: the person talking to her is the conversation itself |
+| CLI | katniss assistant: pick a choice, yes / no to a preview | `assistant_answer` | — | — | a number, the choice's words, yes or no | "The second one", "Yes, send it" | excluded: only the person answers her (D31) |
+| CLI | katniss assistant: undo what she just did | `assistant_undo` | local | — | none | "Undo that" (fast path, no model) | excluded: the person's Undo on her turn |
+| CLI | (her conversations, kept a week) | `assistant_list`, `assistant_get` | read | — | how many days | "What did I ask you yesterday?" | op-only |
 
 ## 2. Katniss
 
@@ -332,6 +336,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | O1 | `meeting_resume` had no tool | MCP `resume_recording` |
 | O2 | `current_timer` read `time_day` | `current_timer` → `time_running {peek: true}` (leaves the idle-stop notice for the screen) |
 | O3–O8 | Meeting actions, deletes, spend ops, reads, project/job/sync ops, A16's ops | Registry entries with class and undo (and D41's former person-only ops as `system`/`spend`); they become tools on the assistant's connection (A17.3), which the registry generates. A16's entries come with its merge (the coverage test asks for them) |
+| O9 | Everything op-only had no way in for her (A17.3, 2026-11-28) | `katniss mcp --scope assistant`: the agents' tools plus one generated tool per capability no agent tool reaches (170 tools, ≈ 14 k tokens, before Slack and Jira's), so for her every row here is reachable; "op-only" in §4 still means "no agent tool" |
 
 ### 3.3 Across the board
 

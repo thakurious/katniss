@@ -2100,6 +2100,7 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
   `katniss_panel_proto::Op`'s names (`PANEL_OPS`, Katniss `758d802`, 85 ops); a second test compares the copy with the Katniss checkout when
   it is on the machine (not in CI). The dispatcher's ops and `meeting_do`'s actions are read from `katnissd`'s own source. Not built
   yet: generating the MCP tool list and `katniss tools` from the registry (today a test checks that they agree), and `resolve`.
+  (Since built: `resolve`; and the assistant's own tool list is generated from the registry, A17.3 "As built".)
 
 | Class | Examples | What the assistant does |
 |---|---|---|
@@ -2198,6 +2199,45 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
   90 %); `llm_usage.purpose = assistant`. A request takes 1 to 4 model turns inside one process.
 - **Backup:** when Claude is out (rate-limited, ≥ 90 %, logged out) the fast path still works and the Island says the rest waits for
   Claude. A LiteLLM tool loop over the same registry (OpenAI-style function calling) comes later (A17.8).
+
+- **As built (2026-11-28, branch `a17-engine`; typed input, no voice yet).** `katnissd/src/assistant/`: `engine.rs` (turns,
+  states, events), `brain.rs` (the process), `context.rs`, `ack.rs`, `mouth.rs` (voice queue), `undo.rs`, `fast.rs`; the stream
+  reading and her system prompt are `katniss-llm/src/assistant.rs`; the cleanup is `katniss-core/src/heard.rs`.
+  - **Ops:** `assistant_begin {source?, conversation?}` (the key going down: starts her process, stops a reply playing, sends
+    `listening`), `assistant_turn {text, conversation?, source, context?, speak?, dry_run?}`, `assistant_answer {conversation,
+    choice | text | confirm | cancel}`, `assistant_stop`, `assistant_undo {conversation}` (30 s), `assistant_list`, `assistant_get`
+    (the last two are reads she may call too). Her `ask_person` tool is `assistant_ask`, accepted only on her connection.
+  - **Events:** `{event: "assistant", conversation, turn, kind, state: {state, text, steps, choices, buttons, tone}, …}` with
+    `kind` heard, step, proposal, speaking, question, done, error, undone, state; `state.state` is one of the eight states. The
+    `state` block is what A17.12 plans as `island_post`'s `voice` block. They go to the turn's connection and to `subscribe
+    {topics: ["assistant"]}`.
+  - **Her tools:** `katniss mcp --scope assistant --conversation N [--dry-run]`: the agents' tools, `ask_person`, and one generated
+    tool per capability no agent tool reaches (descriptions are the registry's words plus how far it reaches; the panel's
+    `system_run` is one tool). 170 tools, 56 kB (≈ 14 k tokens) before Slack's and Jira's (the human: "all of them, but optimized"; a test keeps
+    it under 70 kB). Her connection says `conversation`, so what she runs is seen by the engine: previews (an `outside` op's
+    `action`), held `system`/`spend` calls (a held `pending_confirm` joins the preview it would confirm), local changes and
+    their undo (`todo_status` restores the status read just before; `todo_add` drops a new todo; `time_start`/`time_add` delete
+    the entry; the panel's `timer_start` cancels), and a done Jira-linked todo's move to Done as a preview at once.
+  - **The person's answers (D31):** a yes, a no, or a pick ("the second one", "2", the choice's words), typed or said, is matched
+    by the host while she waits for one, and runs `pending_confirm` / the held call itself, once; words about a preview ("yes,
+    but say staging") go to her, and the old preview is discarded only if she makes a new one. She hears what happened with the
+    next message. Her connection gets `forbidden` for `assistant_answer`, `assistant_turn`, `confirm_answer`.
+  - **Model:** `llm.models.assistant` (sonnet), `assistant.effort` (low), account `assistant.claude_config_dir` (default the
+    omarchy `personal-team-2` dir: the human, 2026-11-28; empty uses `llm.claude_config_dir`), `assistant.idle_secs` (180),
+    usage guard's interactive row, `llm_usage.purpose = assistant`. Text before a tool call (streamed as its own line) is a
+    spoken step; the last text is the reply, split at `---`. Conversations are kept redacted in `assistant_conversations` /
+    `assistant_turns` (migration 018) for `assistant.keep_days` (7).
+  - **Voice:** `assistant.speak` (on) for voice and typed turns, the CLI only with `--speak`; through `voice_ops::preview` (the
+    warm Qwen persona with voice_warm's cushion, or the sherpa voices), silent during a recorded call. The ack is local; a step is
+    spoken only when nothing else waits and ≥ 3 s after the last line; a waiting step is dropped when the reply comes.
+  - **Fast path:** a timer with a certain length ("set a 25 minute timer for tea" → the panel's `timer_start`), start/stop
+    recording, "stop", "undo that". Opening views and Night Light are not in it yet (no certain op for them).
+  - **Tests:** `crates/katniss/tests/assistant.rs` (both acceptance examples, the Jira-linked todo, the fast path, the CLI) with
+    `tests/fixtures/fake_claude.py`, which replays recorded turns and makes their tool calls through her real MCP server.
+  - **Not yet:** the S2 re-measurement on the real model (≤ 2 model requests, ≤ 3 s per turn; needs model calls, asked first);
+    a new turn while her model is still thinking answers `busy` (the key stops her voice, not her thinking); "only the ticket"
+    for a combined preview (yes and no apply to all); A17.11's last-15-minutes context, `voice_aliases` and the 30-minute summary
+    after the process exits; the LiteLLM backup.
 
 ### A17.4 Ears: capture and speech-to-text
 - Holding the key runs `pw-record --rate 16000 --channels 1 --format s16` on the default source (A6's capture code) into
