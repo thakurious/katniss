@@ -14,10 +14,14 @@ use std::time::{Duration, Instant};
 
 use almanac_core::voices::{self, Voice};
 
-/// Generation time per second of speech (S7: ≈ 1.0-1.1 on the Arc GPU), her speaking rate, and the cushion.
-const RATE: f64 = 1.1;
-const CHARS_PER_SEC: f64 = 12.0;
-const MARGIN_SECS: f64 = 0.6;
+/// Measured on the Arc GPU (8 threads, chunk 12, context 12): ~1 s to the first 1 s chunk, then 1.03-1.05 s of work per
+/// second of speech with ~0.25 s of jitter; she speaks 13-15 characters a second. What is ahead of the player when a
+/// line starts (held audio plus a lead-in of silence) covers (RATE - 1) x the rest of the line plus MARGIN_SECS; at most
+/// LEAD_MAX_SECS of silence goes before her first word, past that it waits for another chunk.
+const RATE: f64 = 1.05;
+const CHARS_PER_SEC: f64 = 14.0;
+const MARGIN_SECS: f64 = 1.2;
+const LEAD_MAX_SECS: f64 = 0.6;
 
 /// How long the helper stays loaded without a line.
 pub const IDLE: Duration = Duration::from_secs(300);
@@ -183,9 +187,8 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
     *lock(&PLAYER) = Some(player);
     *lock(&BUSY) = Some(helper.child.id());
     let (first_tx, first_rx) = mpsc::channel();
-    // Qwen makes speech at ~1.0-1.1 x real time here, so streaming straight out would starve the player between
-    // chunks (cuts every second). The shortfall is paid once, before the line plays: hold its audio until what is held
-    // covers (rate - 1) x the rest of the line plus a margin (S7, the demo's finding).
+    // Qwen makes speech at ~1.03-1.05 x real time here, so streaming straight out would starve the player between
+    // chunks (cuts every second). The shortfall is paid once, before the line plays (PLAN A17.11, live use).
     let est_secs = line.chars().count() as f64 / CHARS_PER_SEC;
     std::thread::spawn(move || {
         let mut len = [0u8; 4];
@@ -208,13 +211,15 @@ pub fn speak(voice: &'static Voice, tts: &Path, text: &str) -> Result<u64, Strin
             made += n as f64 / 4.0 / 24_000.0;
             if !streaming {
                 held.extend_from_slice(&buf);
-                let rate = RATE.max(started.elapsed().as_secs_f64() / made);
-                let shortfall = (rate - 1.0).max(0.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
-                if (held.len() as f64 / 4.0 / 24_000.0) < shortfall {
+                let need = (RATE - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
+                if made + LEAD_MAX_SECS < need {
                     continue;
                 }
                 streaming = true;
-                buf = std::mem::take(&mut held);
+                // a lead-in of silence makes up the rest, so her first word needn't wait for another chunk
+                let lead = ((need - made).max(0.0) * 24_000.0) as usize * 4;
+                buf = vec![0u8; lead];
+                buf.append(&mut held);
             }
             if first {
                 let _ = first_tx.send(started.elapsed().as_millis() as u64);

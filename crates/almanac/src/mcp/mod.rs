@@ -131,6 +131,8 @@ pub struct Server {
     tools: Vec<Tool>,
     max_bytes: usize,
     dry_run: bool,
+    /// Stand-in ids a dry run hands out (-1, -2, …), so a chain (add a todo, then time it) can still be walked through.
+    dry_ids: std::cell::Cell<i64>,
 }
 
 impl Server {
@@ -139,6 +141,7 @@ impl Server {
             tools: tools::all(),
             max_bytes,
             dry_run: false,
+            dry_ids: std::cell::Cell::new(0),
         }
     }
 
@@ -186,7 +189,10 @@ impl Server {
         }
         let remote = tool.name.starts_with("slack_") || tool.name.starts_with("jira_");
         if self.dry_run && tool.class != Class::Read && !remote {
-            let v = json!({"dry_run": true, "would_call": name, "arguments": args, "status": "dry run: nothing was done"});
+            let id = self.dry_ids.get() - 1;
+            self.dry_ids.set(id);
+            let v = json!({"dry_run": true, "would_call": name, "arguments": args, "status": "dry run: nothing was done",
+                           "id": id, "note": "a stand-in id: pass it to the next calls so the rest can be walked through too"});
             let text = serde_json::to_string(&v).unwrap_or_default();
             return Ok(
                 json!({"content": [{"type": "text", "text": text}], "structuredContent": v, "isError": false}),

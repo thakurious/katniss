@@ -2528,6 +2528,15 @@ character replies: no gaps, first sound 2.9–4.5 s (short lines ≈ 1 s). Also:
 short line ran on for 11.5 s; `katniss-tts` now caps each line's audio by its text. A17.5 uses the same rules
 (`voice_warm.rs`). Names: the demo now applies A17.4's cleanup with the person's followed people ("Sawyer" → Sasha) and
 gives the model the people up front (A17.3); the old live almanacd has no `resolve`, so `find_by_name` failed there.
+Second round (same day): long replies started 3–4 s after their text. The rule above was too cautious: a bench (8
+threads, chunk 12, context 12) measured ≈ 1 s to the first 1 s chunk, then 1.03–1.05 × real time with ≈ 0.25 s of
+jitter, and she speaks 13–15 characters a second (the rule assumed 1.1 × and 12). Now: what is ahead of the player at
+the start (held audio plus up to 0.6 s of lead-in silence) covers (rate − 1) × the rest + 1.2 s; the rate is learned
+from the middle of each line only (the first chunk carries start-up, the last the flush, which made short lines look
+slow). Measured over 7 lines of 15–211 characters: first word 1.0–2.1 s, no cuts. The reply's text now appears as she
+starts saying it. Replies: a "10-second timer" is a countdown, which no tool does; she now says so first, never
+promises to act later by herself, and in a try-out writes return a stand-in id so a chain (add a todo, then time it)
+is walked through. A countdown or reminder is not a capability yet (open question for the human).
 
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track

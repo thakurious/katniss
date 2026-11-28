@@ -49,7 +49,11 @@ How you talk (you are heard, not read):
 - When something is ambiguous, ask one specific question with your best guess: "Sasha or Mikrank?"
 - Changes to Slack, Jira or mail are previews: say what you prepared and ask "Send it?". Never claim you sent \
 something.
-- Prefer one well-chosen tool call over several. Resolve names first (find_by_name / list tools) instead of guessing."""
+- Prefer one well-chosen tool call over several. Resolve names first (find_by_name / list tools) instead of guessing.
+- Know your limits and say them first: if no tool does what was asked (a countdown or alarm, a reminder at a time, the \
+weather, music), say so in your first sentence ("I can't run a countdown."), then offer the closest thing you can do. \
+You only act when spoken to: you can't wait, watch or do something later by yourself, so never promise to.
+- Never more than three sentences before the ---, even when explaining."""
 
 ACKS = {
     "slack": ["Checking Slack.", "On it, looking at Slack."],
@@ -80,7 +84,11 @@ class Voice:
     A reply is one line (every line costs ~1 s before its first audio, so sentence by sentence was slower). The rate
     and her speaking speed are measured from her own output and kept as running estimates."""
 
-    MARGIN = 0.6  # seconds of extra cushion
+    # Measured (bench, 8 threads, chunk 12, context 12): ~0.95 s to the first 1 s chunk, then 1.03 x real time with
+    # ~0.25 s of chunk jitter; she speaks ~13-17 characters a second. What is ahead of the player when a reply starts
+    # (held audio plus a lead-in of silence) must cover (rate - 1) x the rest of the reply plus the jitter.
+    MARGIN = 1.2  # seconds ahead of the player at the start, besides the rate part
+    LEAD_MAX = 0.6  # at most this much silence before her first word; past that, wait for another chunk
 
     def __init__(self, persona):
         ref = f"{TTS}/voices/{persona}.wav"
@@ -99,20 +107,22 @@ class Voice:
         threading.Thread(target=lambda: [None for _ in iter(self.p.stderr.readline, b"")], daemon=True).start()
         self.player = subprocess.Popen(["pw-play", "--raw", "--format", "f32", "--rate", "24000", "--channels", "1",
                                         "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.gaps = []
         self.play_end = 0.0  # when what was handed to the player finishes playing (monotonic seconds)
         self.q = queue.Queue()
         self.busy = 0
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
 
-    def say(self, text):
+    def say(self, text, on_start=None):
+        """Queues `text`; `on_start` runs when its audio starts (the demo prints the reply then, not before)."""
         text = re.sub(r"[*_`#>|]", "", text).strip()
         # One line per reply: each line costs ~1 s before its first audio, so splitting into sentences is slower here.
         sentences = [text] if text else []
         if sentences:
             with self.lock:
                 self.busy += 1
-            self.q.put(sentences)
+            self.q.put((sentences, on_start))
 
     def wait(self, limit=90):
         end = time.monotonic() + limit
@@ -139,8 +149,10 @@ class Voice:
             buf += chunk
         return buf
 
-    def _play(self, data):
+    def _play(self, data, streaming=True):
         now = time.monotonic()
+        if streaming and self.play_end and now > self.play_end + 0.02:
+            self.gaps.append(now - self.play_end)  # the player ran dry mid-reply: a cut
         self.play_end = max(self.play_end, now) + len(data) / 4 / 24000
         try:
             self.player.stdin.write(data)
@@ -149,51 +161,62 @@ class Voice:
             pass
 
     def _run(self):
-        rate, cps = 1.1, 12.0  # running estimates: generation time per audio second; characters per audio second
-        breath = bytes(4 * int(24000 * 0.12))
+        rate, cps = 1.05, 15.0  # running estimates: generation time per audio second after the first chunk; chars/s
         while True:
-            sentences = self.q.get()
+            sentences, on_start = self.q.get()
             try:
-                total_est = sum(len(x) for x in sentences) / cps
-                made, gen_start = 0.0, time.monotonic()
-                held, held_s, streaming = [], 0.0, False
-                for k, text in enumerate(sentences):
-                    self.p.stdin.write((text.replace("\n", " ") + "\n").encode())
-                    self.p.stdin.flush()
-                    line_audio = 0.0
-                    while True:
-                        (n,) = struct.unpack("<I", self._read(4))
-                        if n == 0:
-                            break
-                        data = self._read(n)
-                        secs = n / 4 / 24000
-                        made += secs
-                        line_audio += secs
-                        if streaming:
-                            self._play(data)
-                            continue
-                        held.append(data)
-                        held_s += secs
-                        r = max(rate, (time.monotonic() - gen_start) / made)
-                        shortfall = max(0.0, r - 1.0) * max(0.0, total_est - made) + self.MARGIN
-                        if max(0.0, self.play_end - time.monotonic()) + held_s >= shortfall:
-                            for d in held:
-                                self._play(d)
-                            held, streaming = [], True
-                    cps = 0.7 * cps + 0.3 * (len(text) / max(line_audio, 0.3))
-                    pause = breath if k < len(sentences) - 1 else b""
+                text = " ".join(sentences)
+                est = len(text) / cps
+                self.gaps.clear()
+                self.p.stdin.write((text.replace("\n", " ") + "\n").encode())
+                self.p.stdin.flush()
+                t0 = time.monotonic()
+                made, first_at, first_len = 0.0, None, 0.0
+                arrivals = []  # (seconds since the line was sent, audio seconds made by then)
+                held, streaming = [], False
+                while True:
+                    (n,) = struct.unpack("<I", self._read(4))
+                    if n == 0:
+                        break
+                    data = self._read(n)
+                    secs = n / 4 / 24000
+                    made += secs
+                    arrivals.append((time.monotonic() - t0, made))
+                    if first_at is None:
+                        first_at, first_len = time.monotonic() - t0, secs
                     if streaming:
-                        if pause:
-                            self._play(pause)
-                    else:
-                        held.append(pause)
-                        held_s += len(pause) / 4 / 24000
-                for d in held:  # the whole reply was made before the cushion was reached
-                    self._play(d)
-                if made > 0:
-                    rate = 0.6 * rate + 0.4 * ((time.monotonic() - gen_start) / made)
+                        self._play(data)
+                        continue
+                    held.append(data)
+                    ahead = max(0.0, self.play_end - time.monotonic()) + made
+                    need = max(0.0, rate - 1.0) * max(0.0, est - made) + self.MARGIN
+                    if ahead + self.LEAD_MAX >= need:
+                        lead = need - ahead
+                        if lead > 0.02 and self.play_end <= time.monotonic():
+                            self._play(bytes(4 * int(24000 * lead)), streaming=False)
+                        if on_start:
+                            on_start()
+                            on_start = None
+                        for i, d in enumerate(held):
+                            self._play(d, streaming=i > 0)
+                        held, streaming = [], True
+                if held or on_start:  # the reply was made before the cushion was reached
+                    if on_start:
+                        on_start()
+                    for i, d in enumerate(held):
+                        self._play(d, streaming=i > 0)
+                # The steady rate, from the middle of the line: the first chunk carries the start-up and the last
+                # one the flush, which would make short lines look slow and long replies wait.
+                if len(arrivals) >= 4:
+                    (ta, ma), (tb, mb) = arrivals[0], arrivals[-2]
+                    if mb - ma > 1.5:
+                        rate = min(1.2, max(1.0, 0.6 * rate + 0.4 * ((tb - ta) / (mb - ma))))
+                if made > 0.3:
+                    cps = 0.7 * cps + 0.3 * (len(text) / made)
                 if os.environ.get("KATNISS_DEBUG"):
-                    print(f"      (spoke {made:.1f}s: {' '.join(sentences)[:60]}…)", flush=True)
+                    cuts = f", {len(self.gaps)} cuts (longest {max(self.gaps):.2f}s)" if self.gaps else ", no cuts"
+                    print(f"      (spoke {made:.1f}s, first chunk {first_at or 0:.2f}s, rate now {rate:.2f}, "
+                          f"{cps:.0f} chars/s{cuts})", flush=True)
             except (EOFError, OSError):
                 return
             finally:
@@ -257,7 +280,9 @@ def main():
         sys.exit("build first: cargo build -p almanac")
     mode = ("Changes to Almanac's own data (todos, timers, time) really happen." if a.real else
             "This is a TRY-OUT: every tool that changes something only returns what it would do; nothing is stored "
-            "or sent. Say plainly that it would happen, e.g. \"I'd add that todo for you.\"")
+            "or sent. Say plainly that it would happen, e.g. \"I'd add that todo for you.\" A change answers with a "
+            "stand-in id: use it to carry on with the next step (add a todo, then time it), so the whole request is "
+            "walked through, then say in one sentence what would have happened.")
     os.makedirs(RUNS, exist_ok=True)
     cfg = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
     json.dump({"mcpServers": {"almanac": {"command": almanac, "args": ["mcp"] + ([] if a.real else ["--dry-run"])}}}, cfg)
@@ -315,10 +340,12 @@ def main():
                     for part in ev["message"].get("content", []):
                         if part.get("type") == "text" and part["text"].strip():
                             spoken, _, screen = part["text"].partition("\n---")
-                            print(f"  Katniss: {spoken.strip()}")
-                            if screen.strip():
-                                print("  " + screen.strip().replace("\n", "\n  "))
-                            voice.say(spoken)
+
+                            def show(spoken=spoken, screen=screen):  # printed as she starts saying it
+                                print(f"  Katniss: {spoken.strip()}", flush=True)
+                                if screen.strip():
+                                    print("  " + screen.strip().replace("\n", "\n  "), flush=True)
+                            voice.say(spoken, on_start=show)
                         elif part.get("type") == "tool_use":
                             args = json.dumps(part.get("input"), ensure_ascii=False)
                             print(f"    → {part['name'].removeprefix('mcp__almanac__')} {args[:140]}")
@@ -326,6 +353,7 @@ def main():
                     if ev.get("is_error") or ev.get("subtype") != "success":
                         print(f"  (the model said: {str(ev.get('result'))[:200]})")
                         voice.say("Sorry, I couldn't finish that.")
+                    voice.wait()  # her last line is printed as she says it; the timing comes after
                     print(f"  [{time.monotonic() - t0:.1f}s, {ev.get('num_turns', '?')} model turns]")
                     break
     except (KeyboardInterrupt, EOFError):

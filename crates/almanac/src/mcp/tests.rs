@@ -452,6 +452,8 @@ fn a_dry_run_changes_nothing_of_almanac_s_own() {
         r[0]["result"]["structuredContent"]["would_call"],
         "add_todo"
     );
+    // A stand-in id, so the next step (start_timer on it) can be walked through as well.
+    assert_eq!(r[0]["result"]["structuredContent"]["id"], -1);
     let ops: Vec<&str> = b.calls.iter().map(|(o, _)| o.as_str()).collect();
     assert_eq!(
         ops,
