@@ -11,13 +11,18 @@ members = [
     "crates/almanac-trowel",
     "crates/almanacd",
     "crates/almanac",
+    "crates/trowel-core",
+    "crates/trowel-proto",
+    "crates/troweld",
+    "crates/trowel-cli",
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
+repository = "https://github.com/thakurious/katniss"
 
 [workspace.dependencies]
 almanac-core = { path = "crates/almanac-core" }
@@ -49,6 +54,15 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 wayland-client = "0.31"
 # `staging` carries ext-idle-notify-v1 (D15).
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# The panel half (was Trowel).
+unicode-normalization = "0.1"
+memmap2 = "0.9"
+exif = { version = "0.5", package = "kamadak-exif" }
+walkdir = "2"
+notify = "6"
+libc = "0.2"
+# D24: calculator, offline, no transitive deps (L0.7).
+fend-core = "=1.5.8"
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: almanacd takes its systemd socket with one audited `from_raw_fd` (systemd.rs).
@@ -56,3 +70,8 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The 20 ms calc deadline and the < 1 ms budget are about optimized fend; debug fend is ~10x
+# slower and would make tests time out on inputs that are instant in the shipped build.
+[profile.dev.package.fend-core]
+opt-level = 3
