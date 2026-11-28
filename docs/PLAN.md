@@ -2452,6 +2452,15 @@ without a lexicon: out). Same five lines, warm, sentence at a time:
 No new dependency for either: same library and binary, new model files. Pocket's first sound is near A17's 1 s budget for a whole
 sentence; it streams in its own runtime but not in this offline binary. The person picks by ear.
 
+**S6, third round 2026-11-28 (the human asked for Qwen3-TTS; `scripts/a17-qwen-tts.py` in its own venv,
+`~/.cache/almanac-build/qwen-tts-venv`: babelvox 1.7.1 + OpenVINO 2026.4.1, Apache-2.0, int8 models ≈ 2.5 GB; nothing in Almanac).**
+Qwen3-TTS 0.6B is the clearest so far: whisper heard all five lines word for word in every voice (babelvox's `lou` and `cindy`,
+and Kyutai's stock voices cloned: vera, eponine, caro_davy). But on this CPU it makes line 1 in **11–12 s** and runs at **3–3.8 ×
+slower than real time** (KV caches on); on the Arc GPU (OpenVINO `GPU`) the int8 models produce noise that never stops (94 s of
+non-speech for five lines); the NPU path needs Intel's NPU driver (`intel-npu-driver`, a system package, not installed), and
+babelvox reports only ≈ 1.0 × real time on this exact CPU's NPU, so a line would still take about as long as it lasts. **Not
+usable for live replies on this laptop**; kept for listening.
+
 **Spikes (on the person's data, before building; none needs a new dependency).**
 - **S3, the voice check:** enrol from half the calls' `me` tracks, test on the other half's `me` (must pass) and every `them` track
   (other people, must fail). Gate: ≥ 98 % of the person's ≥ 1 s stretches pass, ≤ 1 % of others' pass. Also: the person's voice with
