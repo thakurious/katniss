@@ -358,6 +358,14 @@ fn emit(conv: &mut Conv, kind: &str, extra: Value) {
             (t.n, t.snapshot())
         }
     };
+    if crate::trace::current() != (conv.id, n) {
+        crate::trace::turn(conv.id, n);
+    }
+    crate::trace::ev(
+        "engine",
+        kind,
+        json!({"state": state["state"], "text": state["text"].as_str().map(|t| t.chars().take(80).collect::<String>())}),
+    );
     let mut v = json!({"event": "assistant", "conversation": conv.id, "turn": n, "kind": kind, "state": state});
     if let Value::Object(o) = extra {
         for (k, x) in o {
@@ -618,12 +626,18 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         }
     }
     let _ = (chimed, t);
+    // A line being rendered ahead gives the GPU voice back now: her reply mustn't wait for it.
+    crate::voice_warm::preempt_render();
     prewarm(d, conv);
     warm_clips(d);
     if config(d).assistant.speak && mouth::Paced::from_env().is_none() {
         let voice = crate::voice_ops::chosen(d);
         crate::voice_warm::warm_up(voice, &katniss_core::voices::tts_dir(&d.paths.data_dir));
-        crate::clips::warm_styles(d);
+        // The style voice is a second model on the same GPU: loading it while whisper and her voice run made a line
+        // take 25 x its length on battery (measured 2026-11-29). Only on AC power.
+        if crate::trace::on_ac() {
+            crate::clips::warm_styles(d);
+        }
     }
     let mut convs = lock(&ENGINE.convs);
     if let Some(c) = convs.get_mut(&conv) {

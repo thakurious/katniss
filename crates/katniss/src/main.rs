@@ -25,6 +25,7 @@ mod setup;
 mod social;
 mod time;
 mod todo;
+mod trace;
 mod usage;
 mod voice;
 

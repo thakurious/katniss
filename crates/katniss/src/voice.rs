@@ -25,12 +25,33 @@ pub enum VoiceCmd {
     Use { voice: String },
     /// Stop a preview that is playing.
     Stop,
+    /// What happened in a conversation, moment by moment: the key, her ears, her thinking, each line of her voice (how
+    /// fast it was made, where the player ran dry, what else was busy), and the Island. `--turns 3` shows more.
+    Trace {
+        /// The conversation (default: the last one).
+        #[arg(long)]
+        conversation: Option<i64>,
+        /// How many of its last turns.
+        #[arg(long, default_value_t = 1)]
+        turns: usize,
+        /// Every voice chunk, not only the gaps.
+        #[arg(long)]
+        all: bool,
+    },
     /// Teach her your voice, from recordings of you (16 kHz mono WAVs; default: the requests you recorded for the
     /// speech benchmark). Turn on "Katniss acts only on your voice" afterwards.
     Enroll { paths: Vec<String> },
 }
 
 pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &VoiceCmd) -> anyhow::Result<ExitCode> {
+    if let VoiceCmd::Trace {
+        conversation,
+        turns,
+        all,
+    } = cmd
+    {
+        return crate::trace::show(cli, paths, *conversation, *turns, *all);
+    }
     if let VoiceCmd::Enroll { paths: wavs } = cmd {
         let mut p = json!({});
         if !wavs.is_empty() {
@@ -94,7 +115,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &VoiceCmd) -> anyhow::Result<Ex
             };
             crate::settings::change(cli, paths, "assistant.voice", Some(&v.id.to_string()))?;
         }
-        VoiceCmd::Enroll { .. } => {}
+        VoiceCmd::Enroll { .. } | VoiceCmd::Trace { .. } => {}
         VoiceCmd::Stop => {
             let r: Value = Client::connect(&paths.socket())?.call("voice_stop", json!({}))?;
             crate::print(cli.json, &r, || "Stopped.\n".into());

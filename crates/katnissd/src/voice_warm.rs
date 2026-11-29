@@ -49,6 +49,25 @@ static RENDERER: Mutex<Option<Helper>> = Mutex::new(None);
 static RENDERING: Mutex<()> = Mutex::new(());
 /// The pid of the helper while it speaks a line.
 static BUSY: Mutex<Option<u32>> = Mutex::new(None);
+/// A background render (a line said ahead) holds the GPU helper; a live line pre-empts it (`preempt_render`).
+static RENDER_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RENDER_ABORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A live line or the talk key wins over a line being rendered ahead: the render is cut short and thrown away (it
+/// is rendered again later), so her reply never waits for it. Measured before: replies 3.5 s late, 2026-11-29.
+pub fn preempt_render() {
+    use std::sync::atomic::Ordering;
+    if !RENDER_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    RENDER_ABORTED.store(true, Ordering::SeqCst);
+    if let Some(pid) = *lock(&BUSY) {
+        let _ = Command::new("kill")
+            .args(["-USR1", &pid.to_string()])
+            .status();
+    }
+    crate::trace::ev("voice", "render_preempted", serde_json::json!({}));
+}
 static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
 static REAPER: Once = Once::new();
 
@@ -253,6 +272,8 @@ pub fn speak(
 ) -> Result<u64, String> {
     reaper();
     stop();
+    preempt_render();
+    let asked = Instant::now();
     // Wait for a line still finishing (it was told to stop) to hand the helper back.
     let deadline = Instant::now() + Duration::from_secs(15);
     while lock(&BUSY).is_some() {
@@ -262,6 +283,8 @@ pub fn speak(
         std::thread::sleep(Duration::from_millis(20));
     }
     let started = Instant::now();
+    let waited_ms = (started - asked).as_millis() as u64;
+    let mut loaded = true;
     let mut helper = {
         let mut slot = lock(&HELPER);
         match slot.take() {
@@ -271,10 +294,20 @@ pub fn speak(
                     let _ = old.child.kill();
                     let _ = old.child.wait();
                 }
+                loaded = false;
                 spawn(voice, tts)?
             }
         }
     };
+    crate::trace::ev(
+        "voice",
+        "line",
+        serde_json::json!({"voice": voice.id, "chars": text.chars().count(), "text": text.chars().take(80).collect::<String>(),
+                           "waited_for_helper_ms": waited_ms, "helper_was_loaded": loaded,
+                           "load_ms": if loaded { 0 } else { started.elapsed().as_millis() as u64 }}),
+    );
+    // What else is busy while she speaks (read off the voice's thread: it takes 200 ms).
+    std::thread::spawn(|| crate::trace::ev("gpu", "machine", crate::trace::machine()));
     while helper.events.try_recv().is_ok() {}
     let line = line_for(voice, tts, text, mood);
     if writeln!(helper.stdin, "{line}")
@@ -327,6 +360,11 @@ pub fn speak(
         let mut buf = Vec::new();
         let mut held: Vec<u8> = Vec::new();
         let (mut made, mut streaming) = (0.0f64, false);
+        // The trace: when the player started, how much audio it has been given, and how often it ran dry.
+        let mut play_from: Option<Instant> = None;
+        let (mut given, mut starved_ms, mut gaps, mut chunk) = (0.0f64, 0.0f64, 0u32, 0u32);
+        // Its real speed, from the first chunk to the last (the first carries start-up): the next line's cushion.
+        let mut first_chunk: Option<(Instant, f64)> = None;
         loop {
             if helper.stdout.read_exact(&mut len).is_err() {
                 break;
@@ -340,6 +378,9 @@ pub fn speak(
                 break;
             }
             made += n as f64 / 4.0 / rate;
+            if first_chunk.is_none() {
+                first_chunk = Some((Instant::now(), made));
+            }
             if !streaming {
                 held.extend_from_slice(&buf);
                 let need = (pace - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
@@ -357,6 +398,27 @@ pub fn speak(
                 first = false;
                 crate::levels::speech_start();
             }
+            let audio = buf.len() as f64 / 4.0 / rate;
+            let at = play_from
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                .as_secs_f64();
+            // Audio still queued ahead of the player when this block came; below zero it had run dry that long.
+            let lead = given - at;
+            if lead < -0.02 {
+                starved_ms += -lead * 1000.0;
+                gaps += 1;
+                given = at;
+            }
+            given += audio;
+            chunk += 1;
+            crate::trace::ev(
+                "voice",
+                "chunk",
+                serde_json::json!({"i": chunk, "audio_s": (audio * 1000.0).round() / 1000.0, "made_s": (made * 100.0).round() / 100.0,
+                                   "since_line_s": (started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+                                   "lead_ms": (lead * 1000.0).round()}),
+            );
             if let Some(s) = sink.as_mut() {
                 if s.write_all(&buf).is_err() {
                     sink = None; // stopped: keep reading to the end of the line
@@ -378,6 +440,29 @@ pub fn speak(
             }
         }
         drop(sink);
+        let took = started.elapsed().as_secs_f64();
+        if let Some((t1, m1)) = first_chunk {
+            let span = made - m1;
+            if span > 1.5 {
+                let measured = (t1.elapsed().as_secs_f64() / span).clamp(0.8, 4.0);
+                // Learn quickly when slower (a pause is worse than a moment's wait), slowly when faster.
+                let w = if measured > helper.pace { 0.6 } else { 0.25 };
+                helper.pace = (helper.pace * (1.0 - w) + measured * w).clamp(RATE, 4.0);
+                crate::trace::ev(
+                    "voice",
+                    "pace",
+                    serde_json::json!({"measured": (measured * 100.0).round() / 100.0,
+                                                                      "next_cushion_pace": (helper.pace * 100.0).round() / 100.0}),
+                );
+            }
+        }
+        crate::trace::ev(
+            "voice",
+            "line_done",
+            serde_json::json!({"audio_s": (made * 100.0).round() / 100.0, "took_s": (took * 100.0).round() / 100.0,
+                               "made_x_real_time": if made > 0.0 { ((took / made) * 100.0).round() / 100.0 } else { 0.0 },
+                               "starved_ms": starved_ms.round(), "gaps": gaps, "chunks": chunk}),
+        );
         helper.last = Instant::now();
         give_back(&HELPER, helper);
         *lock(&BUSY) = None;
@@ -451,7 +536,10 @@ pub fn render_wav(
     };
     if qwen {
         *lock(&BUSY) = Some(helper.child.id());
+        RENDER_ABORTED.store(false, std::sync::atomic::Ordering::SeqCst);
+        RENDER_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    let render_start = Instant::now();
     let result = (|| {
         while helper.events.try_recv().is_ok() {}
         let line = line_for(voice, tts, text, mood);
@@ -480,6 +568,9 @@ pub fn render_wav(
         if pcm.is_empty() {
             return Err("no audio".to_string());
         }
+        if RENDER_ABORTED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err("pre-empted by a live line".to_string());
+        }
         let tmp = out.with_extension("part");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         f.write_all(&wav_f32_header_at(pcm.len() as u32, helper.rate))
@@ -491,7 +582,14 @@ pub fn render_wav(
     give_back(slot_ref, helper);
     if qwen {
         *lock(&BUSY) = None;
+        RENDER_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+    crate::trace::ev(
+        "clips",
+        "render",
+        serde_json::json!({"ms": render_start.elapsed().as_millis() as u64, "ok": result.is_ok(),
+                           "text": text.chars().take(60).collect::<String>(), "error": result.as_ref().err()}),
+    );
     result
 }
 

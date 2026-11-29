@@ -29,6 +29,7 @@ mod state;
 mod system;
 mod systemd;
 mod todos_watch;
+mod trace;
 mod understand;
 mod vault;
 mod voice_ops;
@@ -115,6 +116,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
         Err(e) => return fail(1, format!("socket: {e}")),
     };
 
+    trace::init(&paths.cache_dir);
     let d = Arc::new(Daemon::new(paths.clone(), config, clock, conn));
     tokio::spawn(server::serve(d.clone(), listener));
     tokio::spawn(system::run(d.clone()));

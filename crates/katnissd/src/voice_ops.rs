@@ -238,6 +238,11 @@ pub fn play_file(path: &std::path::Path) -> Result<(), (Code, String)> {
         .spawn()
         .map_err(|e| (Code::Internal, format!("can't play: {e}")))?;
     *PLAYING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    crate::trace::ev(
+        "voice",
+        "clip",
+        serde_json::json!({"file": path.file_name().map(|f| f.to_string_lossy().to_string()), "secs": wav_secs(path)}),
+    );
     // Her light follows the clip as it is heard (A17.12).
     if let Some((samples, rate)) = std::fs::read(path)
         .ok()

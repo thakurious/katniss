@@ -517,6 +517,18 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             if !p.voice {
                 send.as_object_mut().map(|o| o.remove("voice"));
             }
+            if posted
+                .as_ref()
+                .map(|x| (&x["voice"]["state"], &x["voice"]["folded"]))
+                != Some((&a["voice"]["state"], &a["voice"]["folded"]))
+            {
+                crate::trace::ev(
+                    "face",
+                    "island",
+                    json!({"state": a["voice"]["state"], "folded": a["voice"]["folded"],
+                           "quiet": a["voice"]["quiet"], "panel_draws_face": p.voice}),
+                );
+            }
             if p.writer
                 .send("island_post", json!({"activity": send}))
                 .is_err()

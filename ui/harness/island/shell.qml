@@ -29,6 +29,10 @@ ShellRoot {
     {"name": "voice-heard", "acts": [shell.voice({"state": "heard", "text": "Send Jazer a message on Slack with today's Daybook", "heard": "send Jazair a message on Slack with today's Daybook", "fixes": [{"heard": "Jazair", "meant": "Jazer"}], "buttons": ["stop"]})]},
     {"name": "voice-working", "acts": [shell.voice({"state": "working", "text": "Reading today's Daybook.", "steps": ["Reading today's Daybook."], "tools": [{"name": "Daybook", "icon": "calendar", "done": true}, {"name": "Names", "icon": "user", "done": true}, {"name": "Slack", "icon": "message-square", "done": false}], "buttons": ["stop"]})], "wait": 1100},
     {"name": "voice-speaking", "acts": [shell.voice({"state": "done", "text": "You have two meetings left today, and Robin is waiting on your review of the pricing page.", "buttons": []})], "wait": 1500, "speech": true},
+    // A pause in her voice holds the reveal where it was (it used to start over), and the shape stays "speaking".
+    {"name": "voice-reveal-a", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1500, "speech": true},
+    {"name": "voice-reveal-gap", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1200},
+    {"name": "voice-reveal-b", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1200, "speech": true},
     {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
     {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
     {"name": "voice-done", "acts": [shell.voice({"state": "done", "text": "Timer 25:00 tea", "buttons": ["undo"], "folded": true, "tone": "success"}, [{"id": "undo", "label": "Undo"}], "Timer 25:00 tea")], "wait": 1300},
@@ -98,11 +102,14 @@ ShellRoot {
 
   // The face's shape as drawn (its child of the pill).
   function faceShape() {
+    return shell.faceProp("shape", "")
+  }
+  function faceProp(name, none) {
     var p = view.pillItem
     for (var i = 0; i < p.children.length; i++)
       if (p.children[i].shape !== undefined)
-        return p.children[i].shape
-    return ""
+        return p.children[i][name]
+    return none
   }
 
   FloatingWindow {
@@ -153,7 +160,8 @@ ShellRoot {
           "alert": view.alertId,
           "counting": view.counting,
           "voice": view.voiced ? view.voice.state : "",
-          "face": view.voiced ? faceShape() : ""
+          "face": view.voiced ? faceShape() : "",
+          "lit": view.voiced ? Math.round(shell.faceProp("litChars", 0)) : 0
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

@@ -178,6 +178,7 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
     let read = sent.and_then(|()| h.stdout.read_line(&mut line));
     if read.is_err() || line.is_empty() {
         let _ = h.child.kill();
+        let _ = h.child.wait();
         *slot = None;
         return Err("my ears stopped; try again".into());
     }
@@ -201,6 +202,48 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
             .filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?)))
             .collect(),
     })
+}
+
+/// whisper, its window cut to the clip, sometimes loops: "Can you open Chrome? Can you open Chrome? Can you open".
+/// A sentence said again right after itself is kept once, and a trailing fragment that only restarts an earlier
+/// sentence is dropped (the A17.4 cleanup's step 1, done here before anything else reads the words).
+pub fn collapse_repeats(text: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        cur.push(c);
+        if matches!(c, '.' | '?' | '!') {
+            parts.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur);
+    }
+    let key = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let mut kept: Vec<String> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let k = key(p);
+        if k.is_empty() {
+            continue;
+        }
+        if kept.last().is_some_and(|l| key(l) == k) {
+            continue;
+        }
+        let last = i == parts.len() - 1 && !p.trim_end().ends_with(['.', '?', '!']);
+        if last && kept.iter().any(|s| key(s).starts_with(&k)) {
+            continue;
+        }
+        kept.push(p.trim().to_string());
+    }
+    kept.join(" ")
 }
 
 /// Whether the transcript is one of whisper's known hallucinations on near-silence.
@@ -236,6 +279,11 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     let Some(conv) = r["conversation"].as_i64() else {
         return r;
     };
+    crate::trace::ev(
+        "ears",
+        "key_down",
+        json!({"auto": p.get("auto") == Some(&json!(true))}),
+    );
     warm(d);
     // Tests stand a file in for the mic (`KATNISS_MIC_FILE`): no real device is opened.
     let mut mic = match std::env::var_os("KATNISS_MIC_FILE") {
@@ -405,6 +453,11 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         return proto::err(Some(id), Code::NotFound, "I wasn't listening.");
     };
     let tail = h.started.elapsed() < MAX_HOLD;
+    crate::trace::ev(
+        "ears",
+        "key_up",
+        json!({"held_ms": h.started.elapsed().as_millis() as u64}),
+    );
     let samples = end_hold(&mut h, tail);
     let conv = h.conv;
     if let Some(dir) = &h.call_dir {
@@ -414,8 +467,20 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     rp.insert("conversation".into(), json!(conv));
     let _ = crate::assistant::engine::released(d, id, &rp);
     crate::face::level("mic", 0.0, None);
+    let hear_t = Instant::now();
     let heard = match transcribe(d, &samples) {
-        Ok(h) => h,
+        Ok(mut h) => {
+            let raw = h.text.clone();
+            h.text = collapse_repeats(&h.text);
+            crate::trace::ev(
+                "ears",
+                "heard",
+                json!({"ms": hear_t.elapsed().as_millis() as u64, "whisper_ms": h.ms, "speech_ms": h.speech_ms,
+                       "audio_ms": samples.len() as u64 / 16, "text": h.text, "raw": if raw != h.text { json!(raw) } else { Value::Null },
+                       "doubt": h.doubt.len()}),
+            );
+            h
+        }
         Err(e) => {
             crate::assistant::engine::not_heard(conv, "", &e);
             return proto::err(Some(id), Code::Internal, e);
@@ -537,6 +602,23 @@ mod tests {
         }
         let ends: Vec<Option<bool>> = (0..27).map(|_| e.step(0.1)).collect();
         assert_eq!(ends.last(), Some(&Some(true)));
+    }
+
+    #[test]
+    fn whispers_loops_are_kept_once() {
+        assert_eq!(
+            collapse_repeats("Can you open Google Chrome? Can you open Google Chrome? Can you open Google Chrome?"),
+            "Can you open Google Chrome?"
+        );
+        assert_eq!(
+            collapse_repeats("What are my open Jira tickets for today? What are my open Jira tickets for today? What are my open Jira"),
+            "What are my open Jira tickets for today?"
+        );
+        assert_eq!(
+            collapse_repeats("Send it. Then check Slack."),
+            "Send it. Then check Slack."
+        );
+        assert_eq!(collapse_repeats("very very good"), "very very good");
     }
 
     #[test]

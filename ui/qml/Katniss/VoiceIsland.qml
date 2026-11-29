@@ -41,8 +41,16 @@ Item {
   property real mic: 0
   property real speech: 0
   property real enteredAt: Date.now()
-  property real speakFrom: 0
-  readonly property bool speaking: root.now - root.speechAt < 350 && !root.quiet
+  // Her voice is being heard right now (levels arrive 30 a second while it plays).
+  readonly property bool audible: root.now - root.speechAt < 300 && !root.quiet
+  // She has spoken this text: the speaking shape holds through the gaps between her sentences (it used to drop to
+  // the plain text at every gap and start the reveal again, 2026-11-29).
+  property bool spoke: false
+  // How many characters of `text` have been heard: it advances only while she is audible, so a pause pauses it.
+  property real litChars: 0
+  property real textAt: Date.now()
+  // A new answer waits dimmed for her voice (up to 4 s) instead of showing whole and then starting over.
+  readonly property bool speaking: !root.quiet && (root.spoke || root.now - root.textAt < 4000 || root.now - root.speechAt < 1500)
   // The first moments after the key went down: the pill widens and two motes meet.
   readonly property bool summoned: root.state0 === "listening" && root.now - root.enteredAt < 360
   readonly property string shape: {
@@ -50,7 +58,9 @@ Item {
       return root.state0 === "done" ? "folded" : "error"
     if (root.summoned)
       return "summoned"
-    if (root.speaking && (root.state0 === "done" || root.state0 === "working" || root.state0 === "heard"))
+    if (root.speaking && !root.folded && root.state0 === "done")
+      return "speaking"
+    if (root.now - root.speechAt < 1500 && !root.quiet && (root.state0 === "working" || root.state0 === "heard"))
       return "speaking"
     return root.state0
   }
@@ -68,8 +78,32 @@ Item {
     if (root.state0 === "error" && !root.quiet && !root.reduceMotion)
       shake.restart()
   }
-  onSpeakingChanged: if (root.speaking)
-    root.speakFrom = Date.now()
+  onTextChanged: {
+    root.litChars = 0
+    root.textAt = Date.now()
+    root.spoke = false
+    root.trace("text", {"chars": root.text.length})
+  }
+  onSpeechAtChanged: if (!root.spoke && root.text.length > 0 && root.visible) {
+    root.spoke = true
+    root.trace("voice_heard", {})
+  }
+  onAudibleChanged: root.trace(root.audible ? "audible" : "gap", {"lit": Math.round(root.litChars), "chars": root.text.length})
+  onShapeChanged: root.trace("shape", {"shape": root.shape, "state": root.state0})
+
+  // The face's own trace: `katniss voice trace` merges these journal lines with the daemon's timeline.
+  function trace(kind, extra) {
+    if (!root.visible)
+      return
+    var v = {"wall": Date.now(), "kind": kind, "shape": root.shape}
+    for (var k in extra)
+      v[k] = extra[k]
+    console.log("katniss-face " + JSON.stringify(v))
+  }
+  function advance(dt) {
+    if (root.audible)
+      root.litChars += dt / 1000 * Motion.voiceCharsPerSec
+  }
   onFoldedChanged: if (root.folded && root.state0 === "done" && !root.reduceMotion)
     drain.restart()
 
@@ -100,6 +134,7 @@ Item {
     onTriggered: {
       var dt = frameTime * 1000
       root.now = Date.now()
+      root.advance(dt)
       root.time += frameTime
       var mt = root.now - root.micAt < 250 ? root.micLevel : 0
       var st = root.now - root.speechAt < 250 ? root.speechLevel : 0
@@ -112,7 +147,10 @@ Item {
     interval: 100
     repeat: true
     running: root.visible && !root.animating && (root.speaking || root.summoned || root.now - root.speechAt < 1000)
-    onTriggered: root.now = Date.now()
+    onTriggered: {
+      root.advance(Date.now() - root.now)
+      root.now = Date.now()
+    }
   }
 
   // ---- the edge: the comet while working, a still accent (confirm) or warning (can't) edge ----
@@ -392,7 +430,7 @@ Item {
         width: parent.width
         spacing: 0
         readonly property var list: root.text.length > 220 ? (root.text.slice(0, 219) + "…").split(" ") : root.text.split(" ")
-        readonly property real lit: root.reduceMotion || root.quiet ? 1e9 : (root.now - root.speakFrom) / 1000 * Motion.voiceCharsPerSec
+        readonly property real lit: root.reduceMotion || root.quiet ? 1e9 : root.litChars
         Repeater {
           model: words.list
           delegate: Text {
