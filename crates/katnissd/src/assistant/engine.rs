@@ -5058,6 +5058,14 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
             )
         });
         c.last_used = Instant::now();
+        // The person's yes or no is a new exchange: its outcome is said, though the preview itself was (real use by
+        // voice, 2026-11-29: "no" to closing Chrome was answered only on screen, the turn's reply counted as spoken).
+        if let Some(t) = c.turn.as_mut() {
+            t.reply_spoken = false;
+            t.reply_sentences = 0;
+            t.stopped = false;
+            t.said.clear();
+        }
     }
     let state = if failed.is_empty() {
         State::Done

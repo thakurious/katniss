@@ -3477,6 +3477,19 @@ fn a_spoken_no_answers_the_tab_in_front_and_the_host_speaks() {
         "SELECT count(*) FROM pending_actions WHERE state = 'pending' AND preview LIKE '%on it%'",
     );
     assert_eq!(pending, 1, "Jazer's preview still waits");
+    // Her answer to the no is said, though the preview itself already was.
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let n: i64 = fx.root.one(&format!(
+            "SELECT count(*) FROM assistant_lines WHERE conversation = {} AND slot = 'reply' AND outcome = 'said'",
+            robin
+        ));
+        if n >= 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "the answer to the no was never said");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     speak(&mut p, &fx, 3, "close the console");
     let end = Instant::now() + Duration::from_secs(10);
     loop {

@@ -129,7 +129,7 @@ const AFTER_NO: &[&str] = &[
 /// What she says when the person says no to a preview (the host's own words, D31: varied like the rest).
 pub const NO_REPLY: &[&str] = &[
     "All right, I won't.",
-    "Okay, not sending it.",
+    "Okay, I'll leave it.",
     "Fine, left as it is.",
     "Okay, it stays here.",
     "Alright, dropped.",

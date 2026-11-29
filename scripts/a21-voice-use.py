@@ -41,6 +41,25 @@ STEPS = [
 ]
 
 
+# Round two: new words, a fuller day; switching back to a tab, the console closed and reopened where it was, a yes.
+STEPS_2 = [
+    "any mail I need to reply to",
+    "what's the first one about",
+    "show me my jira tickets",
+    "only the ones in progress",
+    "go back to the mail tab",
+    "close the console",
+    "open the console",
+    "which app is using the most memory",
+    "how much battery do I have",
+    "remind me to call the bank at five",
+    "yes",
+    "next tab",
+    "close the other tabs",
+    "open spotify",
+]
+
+
 class Conn:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
@@ -111,7 +130,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     c = Conn()
     report = []
-    for i, text in enumerate(STEPS, 1):
+    steps = STEPS_2 if os.environ.get("ROUND") == "2" else STEPS
+    for i, text in enumerate(steps, 1):
         secs = speak_to_mic(text, mic)
         t0 = time.time()
         samples, stop = [], threading.Event()
