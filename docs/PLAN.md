@@ -3589,7 +3589,7 @@ time to first word unchanged from A17's baseline; the card drawn ≤ 150 ms afte
 
 ---
 
-## A22. Katniss as the middle-man: the model directs (D56; planned 2026-11-29, spike S1 done, nothing else built)
+## A22. Katniss as the middle-man: the model directs (D56; planned 2026-11-29; steps 1–5 built 2026-11-30, A22.17; the old routing stays behind `assistant.mode = "streams"` until the human's acceptance by voice)
 
 The human (2026-11-29, after a night of real use by voice): "do you think we can solve the 'dumbness' of katniss more if we
 relied more and gave more power to claude itself … I am okay with more model calls as long as it becomes as intelligent as
@@ -3765,10 +3765,17 @@ which; measured against the S1 baseline (first word median ≈ 3 s, 0.8 s withou
 - **S1 (done 2026-11-29)**: the model in charge with the host relaying: the result above; 36 requests.
 - **S2, tools**: the same S1 script with the tool diet and with deferred loading: accuracy, requests per turn, first word.
   ≈ 80 requests.
-- **S3, interrupting a turn**: whether `claude -p` with stream-json input can interrupt a running turn and keep the session; the
-  fallback otherwise. No model calls beyond a few.
+- **S3, interrupting a turn** (done 2026-11-29, `spikes/s3-interrupt/`, 4 Haiku requests): a stdin `control_request`
+  `{"subtype": "interrupt"}` stops the running turn at once (a `control_response`, then a `result` with `is_error`,
+  `subtype: error_during_execution`, `terminal_reason: aborted_streaming`, no `result` text); the session keeps everything
+  (the next message knew the first one's code word and what had been cut). Messages sent while a turn runs queue and run in
+  order. No fallback needed.
 - **S4, a day-long session**: context growth over a scripted day (60 turns), compaction quality (questions about the morning
-  after compaction), resume after killing the daemon. ≈ 150 requests.
+  after compaction), resume after killing the daemon. ≈ 150 requests. **Part done 2026-11-30** (`spikes/s4-session/resume.py`,
+  3 Haiku requests: a session started with `--session-id` and killed comes back with `--resume` knowing what was said; the
+  resumed process keeps the session's original system prompt, so a new knowledge file applies from the next session;
+  sessions are saved under the account's `projects/` folder for `llm-runs/`). Compaction checked live with a forced threshold
+  (A22.17). The 60-turn day is not run yet.
 - **S5, the console by voice in any words**: 40 phrasings of console moves against the director (S1 setup + console tools): the
   right tool and target. ≈ 60 requests.
 
@@ -3821,6 +3828,51 @@ first word median ≤ 4 s (to be improved by A22.11); no word-list routing left 
   are replaced by her words, except the A22.11 instant lines while the model works, which should be few and varied. Added to
   A22.2: **10. She speaks up well**: in a working hour with a task reporting, a Slack mention and a failed CI run, she says the
   ones worth it at pauses, in her own words, never over the person, and stays quiet during a call.
+
+### A22.17 What was built (2026-11-30, branch `a22-director`)
+
+- **The session** (`katnissd/src/assistant/director.rs`): one `claude -p` a day (Sonnet, `assistant.effort` now defaults
+  to high), saved under a session id; `assistant_sessions` keeps it, a restart resumes it (`--resume`), a failed resume
+  starts a fresh session told what the day held (`day_so_far`: the last carry-over and each topic's last exchanges), never
+  silently empty. Past `assistant.compact_tokens` (120 000) and idle, she writes a carry-over and a fresh session starts
+  from it with the last exchanges verbatim. Her process is warmed at key-down.
+- **Messages** (A22.4): `Heard (by voice; …)` with whisper's doubt, `Screen:` (console shape, topics with number, state,
+  front and what waits, closed ones, the table in front with numbered rows), `Now:` (time, battery and power, network,
+  lock, Do Not Disturb, a recorded call, time tracking, what is watched), `Notes:` (gate outcomes, cut-offs, interruptions,
+  "the person said stop", the preview in front), and a one-line reminder of the topic line. Redacted.
+- **Topics** are engine conversations (`Conv.topic`, `assistant_topics`): the console, cards, floor and journal work on
+  them unchanged. A turn waits in the session's own conversation (`Conv.session`, never a tab) until her `topic:` line
+  (in any text block: live, she often writes it after her tools) or `topic_open` names it; then the turn, its row, its
+  floor items, undos and journal lines move there and it comes to the front (unless the person chose a tab in the last 8
+  s). A turn that names none takes the topic in front; a placeholder the host had to make takes her next title.
+- **The gate** (A22.6): a bare yes/no while a preview of the topic in front waits is run by the host
+  (`engine::confirm_all`) and handed to her as a note; she says the outcome. Words about a waiting preview go to her with
+  a note; her new preview replaces the old one. Her question's answer goes to her. A yes with nothing waiting is hers.
+- **Interruptions** (A22.8): a new request while she works sends the interrupt; the turn ends quietly (a preview it made
+  still waits); she hears what she had done ("tools that ran …; you had said …") with the new words. Typed requests stop
+  her voice too.
+- **Her tools** (A22.5): `topic_open`, `topic_rename`, `topic_list`, `system_now`, `machine_set` (volume, mute,
+  brightness; undone by setting back), `remember`, `forget`, `memories` (capability entries, undo recipes) and her own
+  `say` (`assistant_say`, her connection only). The director's list (`katniss mcp --director`) drops `stream_split` and
+  `stream_note`: 230 tools, 69.2 kB, under the 70 kB gate (unchanged). The diet (S2) is not done: the list with Slack and
+  Jira on is ≈ 140 kB of JSON; cached, it cost nothing visible live (first words median 2.1 s).
+- **Speaking up** (D56 (9)): the announcer keeps its manners (pause, no call, no Do Not Disturb, never over the person,
+  not while she works) and hands the items to her; she says them in her words or replies `(quiet)` (no tab, no sound).
+  After a call every held item is hers to judge (the host's own line kept to needs-you items). The host's re-offers of
+  waiting previews are off in director mode.
+- **Her memory and knowledge** (A22.7): `assistant_memory`, given whole in her prompt and folded into the knowledge
+  build; a "She remembers" chip in Settings lists them, Ctrl+Delete forgets (undoable). The knowledge reference is
+  rebuilt once a day at idle (AC power, 9–21, director on, model jobs on), one counted request.
+- **Not done**: the old routing's removal (A22.9, step 6) waits for the human's acceptance by voice; the talk-key voice
+  rounds with the real voice (the live runs below were typed as heard, voice off); S2 (the diet, deferred loading), S4's
+  60-turn day, S5's 40 phrasings (8 console phrasings were run); whisper's vocabulary prompt from the knowledge; the A22.11
+  speed work (cold first request 7–13 s while her prompt is cached; then 1–3 s).
+- **Live evidence** (`spikes/a22-director/run.py`, an isolated dev daemon on a copy of the database, real model and
+  integrations; `spikes/a22-director/results-20261130.json`): voice set 20/22 steps right as scored, both misses the
+  harness's (answered from what she had read; a read before the final save), then **22/22** after the fixes (first words
+  median 2.2 s, 42 requests); console 8/8; scenarios 5–7 and 10: cutting in, a reminder, the machine, news (said in
+  her words, quiet about a backup, quiet during a call and said after it); a forced compaction answered about the evening
+  from the carry-over. KAN-301 (a "Katniss test" ticket in the KAN backlog) was created, commented, moved and closed.
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
