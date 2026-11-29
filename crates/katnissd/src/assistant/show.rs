@@ -300,6 +300,23 @@ fn priority_rank(s: &str) -> Option<i64> {
     })
 }
 
+/// Where a status stands in the work: in progress first, then to do, done last (real use, 2026-11-29: `sort: status`
+/// put "Done" first, alphabetically, and ten finished issues hid the three she spoke of).
+fn status_rank(row: &Value) -> i64 {
+    let cat = ["status_category", "statusCategory", "status_cat"]
+        .iter()
+        .map(|k| cell(row, k).to_lowercase())
+        .find(|x| !x.is_empty())
+        .unwrap_or_else(|| cell(row, "status").to_lowercase());
+    match cat.as_str() {
+        "indeterminate" | "in progress" | "in review" | "review" | "qa" | "doing" | "active" => 0,
+        "new" | "to do" | "todo" | "open" | "backlog" | "pending" | "snoozed" => 1,
+        "done" | "closed" | "resolved" | "finished" | "cancelled" | "canceled" => 2,
+        s if s.starts_with("done") || s.starts_with("closed") => 2,
+        _ => 0,
+    }
+}
+
 /// Rows filtered by `conds` and sorted by `sort` (empty values last), the grammar of a `results` block.
 pub fn apply(rows: &[Value], conds: &[Cond], sort: Option<&(String, bool)>) -> Vec<Value> {
     let mut out: Vec<Value> = rows
@@ -309,6 +326,12 @@ pub fn apply(rows: &[Value], conds: &[Cond], sort: Option<&(String, bool)>) -> V
         .collect();
     if let Some((f, desc)) = sort {
         out.sort_by(|x, y| {
+            if f == "status" {
+                let o = status_rank(x).cmp(&status_rank(y));
+                if o != std::cmp::Ordering::Equal {
+                    return if *desc { o.reverse() } else { o };
+                }
+            }
             let (a, b) = (cell(x, f), cell(y, f));
             let ord = match (a.is_empty(), b.is_empty()) {
                 (true, false) => return std::cmp::Ordering::Greater,
@@ -655,5 +678,20 @@ mod tests {
         );
         let wip = apply(&rows, &parse_where("status = in progress"), None);
         assert_eq!(wip.len(), 2, "QA is in progress too, by its category");
+    }
+
+    #[test]
+    fn sort_by_status_puts_the_work_first_and_done_last() {
+        let rows = vec![
+            json!({"key": "B-1", "status": "Done", "status_category": "done"}),
+            json!({"key": "B-2", "status": "To Do", "status_category": "new"}),
+            json!({"key": "B-3", "status": "In Progress", "status_category": "indeterminate"}),
+            json!({"key": "B-4", "status": "Done in Prod", "status_category": "done"}),
+        ];
+        let s = apply(&rows, &[], parse_sort("status").as_ref());
+        assert_eq!(
+            s.iter().map(|r| cell(r, "key")).collect::<Vec<_>>(),
+            vec!["B-3", "B-2", "B-1", "B-4"]
+        );
     }
 }

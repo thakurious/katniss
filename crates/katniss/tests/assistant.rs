@@ -2968,6 +2968,26 @@ fn a21_tabs_switch_by_meaning_and_a_yes_confirms_only_what_is_shown() {
     let (_, ev) = say(&mut p, "yes");
     assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+
+    // Real use, round three: the run-up doesn't send a command to the model, a tab is found by its kind, and "close all
+    // tabs except …" keeps that one in front. No model is asked (the tape has no more answers).
+    let r = call(&mut p, "ok go back to the jira tab");
+    assert_eq!(r["stream"], json!(jira), "{r}");
+    let r = call(&mut p, "show me the slack one");
+    assert_eq!(r["stream"], json!(slack), "{r}");
+    let r = call(&mut p, "close all tabs except the tickets");
+    assert_eq!(r["said"], "Closed one.", "{r}");
+    fx.panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post"
+                && v["activity"]["console"]["visible"] == json!(jira)
+                && v["activity"]["console"]["tabs"]
+                    .as_array()
+                    .is_some_and(|t| t.len() == 1)
+        })
+        .expect("only the Jira tab, in front");
+    let r = call(&mut p, "close the console please");
+    assert_eq!(r["said"], "Okay.", "{r}");
 }
 
 /// V12 for A21's ops: her own tools for the console and the card (what she calls when the host rules don't match a

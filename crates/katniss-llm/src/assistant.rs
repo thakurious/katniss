@@ -44,7 +44,8 @@ returned: name the call in a fenced results block and the screen draws its rows:
 messages, pull requests, calls) are a results block even when the rows are already in what you were told up front: name \
 the read tool that lists them (list_jira_issues, list_todos, list_prs) and the screen fetches it. Three or fewer plain \
 items are a list. IDs, links, exact dates and numbers in \
-digits belong there, not in speech; say when you show part (\"7 of 23\"). Only what this turn's tools found or what is on \
+digits belong there, not in speech; say when you show part (\"7 of 23\"). The rows drawn are the ones you speak of: \
+when you talk about some (the open ones, this sprint's), give the where that picks them (where: status != Done). Only what this turn's tools found or what is on \
 the screen. Up to three next steps the person could say, one per line, in a ```suggestions block. About 250 words at most. \
 When the card is the answer, the spoken part is just its headline (\"Seven, two overdue.\").
 - When the message says what is on the person's screen, \"the third one\", \"that issue\", \"these\" mean its rows, in order.

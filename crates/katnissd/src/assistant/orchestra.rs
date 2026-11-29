@@ -219,6 +219,57 @@ fn flat(text: &str) -> String {
     norm(text).replace('\'', "")
 }
 
+/// A command's words without the run-up and the tail a person adds ("ok go back to the jira tab", "close the console
+/// please"): real use, 2026-11-29, "ok …" went to the model and opened a tab of its own.
+pub fn bare(text: &str) -> String {
+    const LEAD: &[&str] = &[
+        "ok ",
+        "okay ",
+        "alright ",
+        "all right ",
+        "so ",
+        "and ",
+        "now ",
+        "um ",
+        "uh ",
+        "hey ",
+        "katniss ",
+        "please ",
+        "can you ",
+        "could you ",
+        "would you ",
+        "right ",
+        "fine ",
+        "cool ",
+        "then ",
+    ];
+    const TAIL: &[&str] = &[
+        " please",
+        " for me",
+        " now",
+        " then",
+        " thanks",
+        " thank you",
+    ];
+    let mut t = flat(text);
+    loop {
+        let before = t.len();
+        for p in LEAD {
+            if let Some(r) = t.strip_prefix(p) {
+                t = r.to_string();
+            }
+        }
+        for p in TAIL {
+            if let Some(r) = t.strip_suffix(p) {
+                t = r.to_string();
+            }
+        }
+        if t.len() == before {
+            return t;
+        }
+    }
+}
+
 const YES: &[&str] = &[
     "yes",
     "yeah",
@@ -1217,7 +1268,7 @@ pub fn route(text: &str, s: &Scene) -> Route {
 /// "the third one".
 pub fn card_cmd(text: &str) -> Option<Route> {
     use serde_json::json;
-    let t = flat(text);
+    let t = bare(text);
     for p in [
         "only the ",
         "just the ",
@@ -1305,7 +1356,7 @@ pub fn card_cmd(text: &str) -> Option<Route> {
 /// A command for her console (A21.5): which tab is shown, the overview, hide, pin, size. Its op and parameters.
 pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
     use serde_json::json;
-    let t = flat(text);
+    let t = bare(text);
     match t.as_str() {
         "next tab" | "the next tab" | "next one over" => {
             return Some(("console_show", json!({"step": 1})))
@@ -1316,9 +1367,10 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "show me everything" | "show everything" | "show me all the tabs" | "overview" => {
             return Some(("console_show", json!({"overview": true})))
         }
-        "hide" | "hide it" | "hide the console" | "fold it" | "go away" => {
-            return Some(("console_close", json!({})))
-        }
+        "hide" | "hide it" | "hide the console" | "fold it" | "go away" | "close the console"
+        | "close console" | "close the panel" | "close the window" | "close it" | "close her"
+        | "dismiss" | "dismiss it" | "minimise it" | "minimize it" | "minimise" | "minimize"
+        | "hide this" | "put it away" => return Some(("console_close", json!({}))),
         "bring it back" | "open the console" | "show the console" | "show it again"
         | "open it again" => return Some(("console_open", json!({"focus": false}))),
         "let me type" | "i want to type" => return Some(("console_open", json!({}))),
@@ -1345,11 +1397,46 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "go to the bottom" | "scroll to the bottom" | "bottom" | "the end" => {
             return Some(("console_scroll", json!({"to": "bottom"})))
         }
+        "close the other tabs"
+        | "close the others"
+        | "close all the other tabs"
+        | "close every other tab"
+        | "close all other tabs"
+        | "close the rest" => return Some(("console_close_tab", json!({"others": true}))),
         "close the finished ones"
         | "close everything that s done"
         | "close everything thats done"
         | "close the done ones" => return Some(("console_close_tab", json!({"done": true}))),
         _ => {}
+    }
+    // "close all tabs except jira", "close everything but the slack one": the one that stays.
+    for p in [
+        "close all tabs except ",
+        "close all the tabs except ",
+        "close all tabs but ",
+        "close everything except ",
+        "close everything but ",
+        "close all except ",
+        "close all but ",
+        "close the tabs except ",
+        "close every tab except ",
+    ] {
+        if let Some(rest) = t.strip_prefix(p) {
+            let subj = tab_words(rest);
+            if !subj.is_empty() {
+                return Some(("console_close_tab", json!({"except": subj})));
+            }
+        }
+    }
+    // "close the slack tab", "close the jira one": that one.
+    if let Some(rest) = t.strip_prefix("close the ") {
+        if rest.ends_with(" tab") || rest.ends_with(" one") {
+            let subj = tab_words(rest);
+            if !subj.is_empty() && !matches!(subj.as_str(), "finished" | "done" | "other" | "last")
+            {
+                return Some(("console_close_tab", json!({"subject": subj})));
+            }
+        }
     }
     // The engine takes these over only when a tab matches ("show me my sprint" with no such tab stays a request).
     for p in [
@@ -1368,18 +1455,36 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "switch to ",
     ] {
         if let Some(rest) = t.strip_prefix(p) {
-            let subj = rest
-                .trim_end_matches(" one")
-                .trim_end_matches(" tab")
-                .trim_end_matches(" task")
-                .trim_end_matches(" thing")
-                .trim();
+            let subj = tab_words(rest);
             if !subj.is_empty() && subj.split_whitespace().count() <= 4 {
                 return Some(("console_show", json!({"subject": subj})));
             }
         }
     }
     None
+}
+
+/// The words that name a tab, without "the", "one", "tab", "task", "thing".
+fn tab_words(rest: &str) -> String {
+    rest.trim_start_matches("the ")
+        .trim_end_matches(" one")
+        .trim_end_matches(" tab")
+        .trim_end_matches(" task")
+        .trim_end_matches(" thing")
+        .trim()
+        .to_string()
+}
+
+/// A stream's words widened by their kind: a tab about "tickets" is the Jira one, a tab about "dms" the Slack one
+/// (real use, 2026-11-29: "go back to the jira tab" didn't find the tab titled "Assigned to you").
+pub fn kind_words(words: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in DOMAINS {
+        if words.iter().any(|w| d.contains(&w.as_str())) {
+            out.extend(d.iter().map(|w| w.to_string()));
+        }
+    }
+    out
 }
 
 /// The tab named by `words` among `tabs` (id, the words that name it, its title): the best match, or the candidates'
@@ -1403,6 +1508,7 @@ pub fn pick_tab(words: &str, tabs: &[(i64, Vec<String>, String)]) -> Result<i64,
         .iter()
         .map(|(id, names, title)| {
             let mut names = names.clone();
+            names.extend(kind_words(&names.clone()));
             names.extend(content_words(title));
             names.extend(flat(title).split_whitespace().map(str::to_string));
             // One word may be the start of the other: "auth" and "authentication", "Robin" and "Robin's".
@@ -1462,29 +1568,31 @@ pub fn mentions_rows(text: &str) -> bool {
     .any(|w| t.contains(w))
 }
 
+/// The kinds of thing a request is about, by the words that name them.
+const DOMAINS: &[&[&str]] = &[
+    &["mail", "mails", "email", "emails", "inbox", "gmail"],
+    &["slack", "message", "messages", "dm", "dms", "channel"],
+    &["jira", "ticket", "tickets", "issue", "issues", "sprint"],
+    &["pr", "prs", "pull", "review", "reviews", "ci"],
+    &["call", "calls", "meeting", "meetings"],
+    &["todo", "todos", "task", "tasks", "reminder"],
+    &["commit", "commits", "branch"],
+    &["thread", "threads", "agent"],
+    &["timer", "timers", "time", "logged"],
+    &[
+        "battery",
+        "memory",
+        "cpu",
+        "process",
+        "processes",
+        "app",
+        "apps",
+    ],
+];
+
 /// Whether the words bring in a kind of thing the stream never touched ("any important mail today?" after a question
 /// about the sprint is a new request, "anything due tomorrow?" after the day's plate is not; real use, 2026-11-29).
 pub fn new_domain(text: &str, stream_words: &[String]) -> bool {
-    const DOMAINS: &[&[&str]] = &[
-        &["mail", "email", "emails", "inbox", "gmail"],
-        &["slack", "message", "messages", "dm", "dms", "channel"],
-        &["jira", "ticket", "tickets", "issue", "issues", "sprint"],
-        &["pr", "prs", "pull", "review", "reviews", "ci"],
-        &["call", "calls", "meeting", "meetings"],
-        &["todo", "todos", "task", "tasks", "reminder"],
-        &["commit", "commits", "branch"],
-        &["thread", "threads", "agent"],
-        &["timer", "timers", "time", "logged"],
-        &[
-            "battery",
-            "memory",
-            "cpu",
-            "process",
-            "processes",
-            "app",
-            "apps",
-        ],
-    ];
     let words: Vec<String> = flat(text).split_whitespace().map(str::to_string).collect();
     DOMAINS.iter().any(|d| {
         words.iter().any(|w| d.contains(&w.as_str()))
@@ -2009,5 +2117,79 @@ mod tests {
         }
         assert!(wrong.is_empty(), "never a wrong tab silently: {wrong:#?}");
         assert!(right * 100 >= cases.len() * 95, "{right}/{}", cases.len());
+    }
+
+    #[test]
+    fn real_use_round_three_console_words() {
+        use serde_json::json;
+        // The run-up and the tail don't hide a command.
+        assert_eq!(
+            console_cmd("ok go back to the jira tab"),
+            Some(("console_show", json!({"subject": "jira"})))
+        );
+        assert_eq!(
+            console_cmd("Okay, next tab please"),
+            Some(("console_show", json!({"step": 1})))
+        );
+        for w in [
+            "close the console",
+            "Close it.",
+            "ok close the console",
+            "minimise it",
+            "dismiss",
+        ] {
+            assert_eq!(console_cmd(w).map(|x| x.0), Some("console_close"), "{w}");
+        }
+        assert_eq!(
+            console_cmd("close all tabs except jira"),
+            Some(("console_close_tab", json!({"except": "jira"})))
+        );
+        assert_eq!(
+            console_cmd("close everything but the slack one"),
+            Some(("console_close_tab", json!({"except": "slack"})))
+        );
+        assert_eq!(
+            console_cmd("close the other tabs"),
+            Some(("console_close_tab", json!({"others": true})))
+        );
+        assert_eq!(
+            console_cmd("close the mail tab"),
+            Some(("console_close_tab", json!({"subject": "mail"})))
+        );
+        assert_eq!(
+            console_cmd("close the finished ones").map(|x| x.1),
+            Some(json!({"done": true}))
+        );
+        // A filter keeps working after "ok".
+        assert!(matches!(
+            card_cmd("ok just the ones in progress"),
+            Some(Route::OnScreen(..))
+        ));
+    }
+
+    #[test]
+    fn a_tab_is_found_by_its_kind() {
+        // "Assigned to you" was asked about "jira stuff"; "Anything from slack" by its words; the mail one by "mails".
+        let tabs = vec![
+            (
+                1,
+                vec!["jira".to_string(), "assigned".to_string()],
+                "Assigned to you".to_string(),
+            ),
+            (
+                2,
+                vec!["slack".to_string(), "missed".to_string()],
+                "Anything from slack".to_string(),
+            ),
+            (
+                3,
+                vec!["mail".to_string(), "reply".to_string()],
+                "Mail to answer".to_string(),
+            ),
+        ];
+        assert_eq!(pick_tab("jira", &tabs), Ok(1));
+        assert_eq!(pick_tab("tickets", &tabs), Ok(1));
+        assert_eq!(pick_tab("dms", &tabs), Ok(2));
+        assert_eq!(pick_tab("email", &tabs), Ok(3));
     }
 }

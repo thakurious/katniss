@@ -2945,11 +2945,80 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
         if c.title.is_none() {
             // The request's own words without the asking ("what do I have on today?" is "Today").
             const ASKING: &[&str] = &[
-                "what", "whats", "which", "who", "how", "when", "where", "is", "are", "do", "does",
-                "did", "i", "me", "my", "the", "a", "an", "on", "of", "to", "for", "in", "any",
-                "many", "much", "some", "those", "these", "have", "has", "should", "can", "could",
-                "you", "please", "show", "tell", "check", "get", "give", "find", "list", "really",
-                "pending", "it", "that", "this", "at", "right", "now", "and",
+                "what",
+                "whats",
+                "which",
+                "who",
+                "how",
+                "when",
+                "where",
+                "is",
+                "are",
+                "do",
+                "does",
+                "did",
+                "i",
+                "me",
+                "my",
+                "the",
+                "a",
+                "an",
+                "on",
+                "of",
+                "to",
+                "for",
+                "in",
+                "any",
+                "many",
+                "much",
+                "some",
+                "those",
+                "these",
+                "have",
+                "has",
+                "should",
+                "can",
+                "could",
+                "you",
+                "please",
+                "show",
+                "tell",
+                "check",
+                "get",
+                "give",
+                "find",
+                "list",
+                "really",
+                "pending",
+                "it",
+                "that",
+                "this",
+                "at",
+                "right",
+                "now",
+                "and",
+                "morning",
+                "evening",
+                "afternoon",
+                "good",
+                "hi",
+                "hey",
+                "hello",
+                "ok",
+                "okay",
+                "so",
+                "um",
+                "katniss",
+                "anything",
+                "stuff",
+                "from",
+                "doing",
+                "going",
+                "up",
+                "there",
+                "was",
+                "were",
+                "all",
             ];
             let w: Vec<String> = orchestra::norm(text)
                 .replace('\'', "")
@@ -3029,6 +3098,7 @@ fn route_turn(
         // "show me the X one" only when a tab is about X: otherwise it is a request ("show me the sprint").
         let names_a_tab = params["subject"]
             .as_str()
+            .or(params["except"].as_str())
             .is_none_or(|subj| !matches!(tab_by_subject(subj), Err(ref t) if t.is_empty()));
         if names_a_tab
             && matches!(
@@ -4502,8 +4572,47 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                         super::tasks::number_word(n).to_lowercase()
                     }
                 )
+            } else if p.get("others") == Some(&json!(true)) || p.get("except").is_some() {
+                // "close the other tabs", "close all tabs except jira": one stays, and is shown.
+                let keep = match p.get("except").and_then(Value::as_str) {
+                    Some(w) => match tab_by_subject(w) {
+                        Ok(s) => s,
+                        Err(c) if c.is_empty() => {
+                            return Err((Code::NotFound, format!("No tab is about {w}.")))
+                        }
+                        Err(c) => {
+                            return Ok(
+                                json!({"said": format!("{}?", super::tasks::capital(&c.join(" or ")))}),
+                            )
+                        }
+                    },
+                    None => vis,
+                };
+                let others: Vec<i64> = tab_streams().into_iter().filter(|s| *s != keep).collect();
+                let n = others.len();
+                lock(&CONSOLE).closed.extend(others);
+                *lock(&VISIBLE) = keep;
+                lock(&CONSOLE).overview = false;
+                match n {
+                    0 => "There's only that one.".into(),
+                    1 => "Closed one.".into(),
+                    n => format!("Closed {}.", super::tasks::number_word(n).to_lowercase()),
+                }
             } else {
-                let s = p.get("stream").and_then(Value::as_i64).unwrap_or(vis);
+                let s = match p.get("subject").and_then(Value::as_str) {
+                    Some(w) => match tab_by_subject(w) {
+                        Ok(s) => s,
+                        Err(c) if c.is_empty() => {
+                            return Err((Code::NotFound, format!("No tab is about {w}.")))
+                        }
+                        Err(c) => {
+                            return Ok(
+                                json!({"said": format!("{}?", super::tasks::capital(&c.join(" or ")))}),
+                            )
+                        }
+                    },
+                    None => p.get("stream").and_then(Value::as_i64).unwrap_or(vis),
+                };
                 lock(&CONSOLE).closed.push(s);
                 if s == vis {
                     if let Some(next) = tab_streams().into_iter().next_back() {

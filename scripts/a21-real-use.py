@@ -65,6 +65,32 @@ STEPS_2 = [
 ]
 
 
+# Round three: what round two got wrong, said differently, and a messier day (corrections, vague words, switching tabs
+# in the middle of something, coming back to it).
+STEPS_3 = [
+    "morning, what's pending for me?",
+    "what jira stuff is assigned to me",
+    "only show the in progress ones",
+    "the top one, what's it about?",
+    "add 30 minutes of work to it",
+    "anything from slack i missed?",
+    "what was the last thing he said",
+    "ok go back to the jira tab",
+    "which of those are high priority?",
+    "do i have any mail that needs a reply?",
+    "open the first mail",
+    "add a todo to reply to that by tonight",
+    "what's my cpu doing",
+    "kill the biggest one",
+    "nah don't",
+    "close the console",
+    "open it again",
+    "switch to slack",
+    "close all tabs except jira",
+    "what time is it",
+]
+
+
 class Conn:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
@@ -139,7 +165,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     c = Conn()
     rows = []
-    steps = STEPS_2 if os.environ.get("ROUND") == "2" else STEPS
+    steps = {"2": STEPS_2, "3": STEPS_3}.get(os.environ.get("ROUND", ""), STEPS)
+    t_start = time.time()
     for i, text in enumerate(steps, 1):
         r = turn(c, text)
         time.sleep(1.2)  # the Island catches up
@@ -150,7 +177,9 @@ def main():
         print(json.dumps(rows[-1])[:400], flush=True)
         time.sleep(1.0)
     json.dump(rows, open(out / "steps.json", "w"), indent=1)
-    print(f"\nRun: {out}")
+    model = sum(1 for r in rows if not r.get("host") and not r.get("error"))
+    print(f"\nRun: {out}; {len(rows)} steps, {model} answered by her model, "
+          f"{len(rows) - model} by the host; {time.time() - t_start:.0f} s")
 
 
 if __name__ == "__main__":
