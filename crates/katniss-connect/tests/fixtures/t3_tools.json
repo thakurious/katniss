@@ -1,0 +1,722 @@
+{
+ "_note": "T3 Code's tools for an outside client, trimmed to property names and required fields. Names: T3 source d1a1ede5 (not hiddenFromOutsideClients); schemas: live server 0.1.14-nightly.20261127.5332, 2026-11-29. Tools Katniss does not call keep an empty schema. Re-record from the live server after sign-in (spike T1).",
+ "tools": [
+  {
+   "name": "t3_thread_list",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "allProjects": {},
+     "cursor": {},
+     "environmentId": {},
+     "includeSubagents": {},
+     "limit": {},
+     "projectId": {},
+     "settled": {},
+     "snoozed": {},
+     "statuses": {},
+     "titleContains": {}
+    }
+   }
+  },
+  {
+   "name": "t3_thread_search",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "limit": {},
+     "projectId": {},
+     "query": {}
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "afterPosition": {},
+     "beforePosition": {},
+     "environmentId": {},
+     "itemId": {},
+     "limit": {},
+     "maxCharsPerItem": {},
+     "runLimit": {},
+     "textOffset": {},
+     "threadId": {},
+     "view": {}
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_launch",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "attachments": {},
+     "clientRequestId": {},
+     "delegatedFrom": {},
+     "environmentId": {},
+     "generateTitle": {},
+     "interactionMode": {},
+     "message": {},
+     "modelSelection": {},
+     "outputSchema": {},
+     "projectId": {},
+     "runtimeMode": {},
+     "scratch": {},
+     "title": {},
+     "workflowRun": {},
+     "workspaceStrategy": {}
+    },
+    "required": [
+     "title"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_send",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "clientRequestId": {},
+     "environmentId": {},
+     "freshContext": {},
+     "message": {},
+     "mode": {},
+     "outputSchema": {},
+     "threadId": {}
+    },
+    "required": [
+     "threadId",
+     "message"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_wait",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "runId": {},
+     "threadId": {},
+     "timeoutMs": {},
+     "untilDelegatedWorkSettled": {},
+     "untilOutput": {}
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_interrupt",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "clientRequestId": {},
+     "environmentId": {},
+     "reason": {},
+     "runId": {},
+     "stop": {},
+     "threadId": {}
+    },
+    "required": [
+     "threadId"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_update",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {},
+     "clientRequestId": {},
+     "environmentId": {},
+     "threadId": {},
+     "title": {}
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_organize",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {},
+     "environmentId": {},
+     "snoozedUntil": {},
+     "threadId": {}
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "t3_thread_configure",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "modelSelection": {},
+     "threadId": {}
+    }
+   }
+  },
+  {
+   "name": "t3_thread_transfer",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_thread_send_attachments",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "attachments": {},
+     "message": {},
+     "threadId": {}
+    },
+    "required": [
+     "attachments"
+    ]
+   }
+  },
+  {
+   "name": "t3_queue",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {},
+     "beforeRunId": {},
+     "cursor": {},
+     "environmentId": {},
+     "limit": {},
+     "queuedRunId": {},
+     "targetRunId": {},
+     "text": {},
+     "threadId": {}
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "t3_pending_request",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {},
+     "answers": {},
+     "environmentId": {},
+     "requestId": {},
+     "threadId": {}
+    },
+    "required": [
+     "action"
+    ]
+   }
+  },
+  {
+   "name": "t3_attachment_prepare_upload",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "upload": {}
+    },
+    "required": [
+     "upload"
+    ]
+   }
+  },
+  {
+   "name": "t3_attachment_discard",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_project_list",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cursor": {},
+     "environmentId": {},
+     "limit": {}
+    }
+   }
+  },
+  {
+   "name": "t3_project_read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "projectId": {}
+    },
+    "required": [
+     "projectId"
+    ]
+   }
+  },
+  {
+   "name": "t3_project_create",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "createWorkspaceRootIfMissing": {},
+     "defaultModelSelection": {},
+     "environmentId": {},
+     "scripts": {},
+     "title": {},
+     "trackedFolders": {},
+     "workspaceRoot": {}
+    },
+    "required": [
+     "title"
+    ]
+   }
+  },
+  {
+   "name": "t3_project_update",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "archived": {},
+     "autoPull": {},
+     "defaultModelSelection": {},
+     "defaultThreadEnvMode": {},
+     "environmentId": {},
+     "faviconPath": {},
+     "pinned": {},
+     "projectIcon": {},
+     "projectId": {},
+     "scripts": {},
+     "title": {},
+     "trackedFolders": {},
+     "workspaceRoot": {}
+    },
+    "required": [
+     "projectId"
+    ]
+   }
+  },
+  {
+   "name": "t3_project_delete",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "force": {},
+     "projectId": {}
+    },
+    "required": [
+     "projectId"
+    ]
+   }
+  },
+  {
+   "name": "t3_project_clone",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "destinationPath": {},
+     "environmentId": {},
+     "protocol": {},
+     "provider": {},
+     "remoteUrl": {},
+     "repository": {}
+    },
+    "required": [
+     "destinationPath"
+    ]
+   }
+  },
+  {
+   "name": "t3_worktree_list",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cursor": {},
+     "environmentId": {},
+     "includeMatchingRemoteRefs": {},
+     "limit": {},
+     "query": {},
+     "refKind": {},
+     "threadId": {}
+    }
+   }
+  },
+  {
+   "name": "orchestrator_capabilities",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "search": {}
+    }
+   }
+  },
+  {
+   "name": "list_thread_pull_requests",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cursor": {},
+     "environmentId": {},
+     "states": {},
+     "threadId": {}
+    }
+   }
+  },
+  {
+   "name": "pull_request_read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cursor": {},
+     "environmentId": {},
+     "include": {},
+     "includeResolved": {},
+     "number": {},
+     "repository": {}
+    }
+   }
+  },
+  {
+   "name": "pull_request_list",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cursor": {},
+     "environmentId": {},
+     "involvement": {},
+     "limit": {},
+     "query": {},
+     "state": {}
+    }
+   }
+  },
+  {
+   "name": "pull_request_create",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "base": {},
+     "body": {},
+     "draft": {},
+     "environmentId": {},
+     "private": {},
+     "title": {}
+    },
+    "required": [
+     "title",
+     "body"
+    ]
+   }
+  },
+  {
+   "name": "pull_request_update",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "pull_request_merge",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "auto": {},
+     "environmentId": {},
+     "expectedHeadSha": {},
+     "method": {},
+     "number": {},
+     "repository": {},
+     "stack": {}
+    },
+    "required": [
+     "expectedHeadSha"
+    ]
+   }
+  },
+  {
+   "name": "pull_request_review",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "pull_request_respond",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "body": {},
+     "environmentId": {},
+     "number": {},
+     "repository": {},
+     "resolved": {},
+     "reviewThreadId": {}
+    }
+   }
+  },
+  {
+   "name": "ci_logs",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "check": {},
+     "environmentId": {},
+     "number": {},
+     "repository": {},
+     "tailLines": {}
+    }
+   }
+  },
+  {
+   "name": "ci_rerun",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "check": {},
+     "environmentId": {},
+     "number": {},
+     "repository": {}
+    }
+   }
+  },
+  {
+   "name": "watch_pull_request",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {},
+     "host": {},
+     "number": {},
+     "repository": {},
+     "threadId": {},
+     "until": {},
+     "url": {}
+    }
+   }
+  },
+  {
+   "name": "unwatch_pull_request",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "link_pull_request",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "link_pull_requests",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "unlink_pull_request",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "unlink_pull_requests",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "read_pull_request_guide",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "write_pull_request_guides",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "link_issue",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "key": {},
+     "projectId": {},
+     "threadId": {},
+     "url": {}
+    }
+   }
+  },
+  {
+   "name": "unlink_issue",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_thread_issues",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_issues",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "read_issue",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "create_issue",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "comment_on_issue",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "set_issue_state",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "schedule_task",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "list_scheduled_tasks",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "delete_scheduled_task",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "run_scheduled_task_now",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_workflow",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_workflow_stop",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_environment_read",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_environment_links",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_environment_link",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_environment_unlink",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_environment_preferences_update",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_mcp_servers_read",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_mcp_server_update",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_theme_read",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_theme_set",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_feedback",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_preview_list",
+   "inputSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "name": "t3_preview_close",
+   "inputSchema": {
+    "type": "object"
+   }
+  }
+ ]
+}
