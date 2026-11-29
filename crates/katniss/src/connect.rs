@@ -317,7 +317,6 @@ pub fn t3(cli: &crate::Cli, paths: &Paths, cmd: &T3Cmd) -> anyhow::Result<ExitCo
                     .spawn();
             };
             let t = signin::login(&url, secrets.as_ref(), &open, Duration::from_secs(600), now)?;
-            katniss_core::settings::set(paths, "t3.enabled", "true")?;
             let days = (t.expires_at - now) / 86_400;
             crate::print(
                 cli.json,
@@ -334,7 +333,7 @@ pub fn t3(cli: &crate::Cli, paths: &Paths, cmd: &T3Cmd) -> anyhow::Result<ExitCo
             };
             crate::print(
                 cli.json,
-                &json!({"state": state, "days_left": days, "server": url, "enabled": config.t3.enabled}),
+                &json!({"state": state, "days_left": days, "server": url}),
                 || {
                     format!(
                         "{state}{} · {url}\n",
@@ -366,7 +365,6 @@ pub fn t3(cli: &crate::Cli, paths: &Paths, cmd: &T3Cmd) -> anyhow::Result<ExitCo
         }
         T3Cmd::Disconnect => {
             signin::sign_out(&url, secrets.as_ref());
-            katniss_core::settings::set(paths, "t3.enabled", "false")?;
             crate::print(cli.json, &json!({"signed_in": false}), || {
                 "Signed out of T3.\n".to_string()
             });

@@ -2181,7 +2181,6 @@ pub fn connect(d: &Arc<Daemon>, _p: &Map<String, Value>) -> OpResult {
             let db = d2.db();
             match r {
                 Ok(_) => {
-                    let _ = katniss_core::settings::set(&d2.paths, "t3.enabled", "true");
                     let _ = db.execute("UPDATE inbox SET state='done', resolved_at=?1 WHERE key IN ('t3:signin','t3:expiring') AND state='open'", [now()]);
                     drop(db);
                     review_tools(&d2);
@@ -2224,7 +2223,8 @@ pub fn spawn(d: Arc<Daemon>) {
             let mut last_review = 0;
             loop {
                 let t = now();
-                if config(&d).t3.enabled {
+                // Signed in is on: the sign-in writes no setting, so a daemon built before A19 keeps loading its config.
+                {
                     if let SignIn::Valid { .. } = check_signin(&d, t) {
                         if t - last_review >= 86_400 {
                             review_tools(&d);
