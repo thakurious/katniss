@@ -658,7 +658,7 @@ fn best<T: Copy>(words: &[String], cands: impl Iterator<Item = (T, Vec<String>)>
         .map(|(id, names)| (overlap(words, &names), id))
         .filter(|(s, _)| *s > 0)
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     match scored.as_slice() {
         [] => None,
         [one] => Some(one.1),
@@ -982,16 +982,15 @@ pub fn route(text: &str, s: &Scene) -> Route {
         }
     }
     // 2. The floor.
-    if t == "next"
+    if (t == "next"
         || t == "next one"
         || t == "whats next"
         || t == "skip"
         || t == "skip it"
-        || t == "later"
+        || t == "later")
+        && s.floor.is_some()
     {
-        if s.floor.is_some() {
-            return Route::Next;
-        }
+        return Route::Next;
     }
     if let Some(f) = &s.floor {
         let yes = is_yes(text);
