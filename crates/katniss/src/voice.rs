@@ -25,9 +25,27 @@ pub enum VoiceCmd {
     Use { voice: String },
     /// Stop a preview that is playing.
     Stop,
+    /// Teach her your voice, from recordings of you (16 kHz mono WAVs; default: the requests you recorded for the
+    /// speech benchmark). Turn on "Katniss acts only on your voice" afterwards.
+    Enroll { paths: Vec<String> },
 }
 
 pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &VoiceCmd) -> anyhow::Result<ExitCode> {
+    if let VoiceCmd::Enroll { paths: wavs } = cmd {
+        let mut p = json!({});
+        if !wavs.is_empty() {
+            p["paths"] = json!(wavs);
+        }
+        let r = Client::connect(&paths.socket())?.call_slow(
+            "voiceprint_enroll",
+            p,
+            std::time::Duration::from_secs(120),
+        )?;
+        crate::print(cli.json, &r, || {
+            format!("{}\n", r["said"].as_str().unwrap_or("Done."))
+        });
+        return Ok(ExitCode::SUCCESS);
+    }
     match cmd {
         VoiceCmd::List => {
             let r = Client::connect(&paths.socket())?.call("voice_list", json!({}))?;
@@ -76,6 +94,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &VoiceCmd) -> anyhow::Result<Ex
             };
             crate::settings::change(cli, paths, "assistant.voice", Some(&v.id.to_string()))?;
         }
+        VoiceCmd::Enroll { .. } => {}
         VoiceCmd::Stop => {
             let r: Value = Client::connect(&paths.socket())?.call("voice_stop", json!({}))?;
             crate::print(cli.json, &r, || "Stopped.\n".into());

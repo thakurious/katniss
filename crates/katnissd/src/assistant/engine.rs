@@ -2337,6 +2337,11 @@ fn waiting(conv: i64) -> Option<Waiting> {
     })
 }
 
+/// Whether conversation `conv` waits for the person's yes to a preview (the voice check judges a spoken yes harder).
+pub fn waits_for_yes(conv: i64) -> bool {
+    waiting(conv).is_some_and(|w| w.0 == State::Confirm)
+}
+
 /// A request that is really the person's answer to what she waits for.
 fn answer_in_words(
     d: &Arc<Daemon>,

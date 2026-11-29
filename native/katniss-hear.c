@@ -112,6 +112,8 @@ int main(int argc, char **argv) {
     vp.speech_pad_ms = 200;
     vp.min_silence_duration_ms = 300;
     size_t kept = 0;
+    static char seglist[4096];
+    seglist[0] = 0;
     struct whisper_vad_segments *segs = whisper_vad_segments_from_samples(vad, vp, f, (int)n);
     int nseg = segs ? whisper_vad_segments_n_segments(segs) : 0;
     for (int i = 0; i < nseg; i++) {
@@ -124,14 +126,19 @@ int main(int argc, char **argv) {
       if (b > a) {
         memcpy(speech + kept, f + a, (size_t)(b - a) * sizeof *f);
         kept += (size_t)(b - a);
+        char one[64];
+        snprintf(one, sizeof one, "%s[%.2f,%.2f]", seglist[0] ? "," : "", a / (double)WHISPER_SAMPLE_RATE,
+                 b / (double)WHISPER_SAMPLE_RATE);
+        if (strlen(seglist) + strlen(one) + 1 < sizeof seglist)
+          strcat(seglist, one);
       }
     }
     if (segs)
       whisper_vad_free_segments(segs);
     double speech_ms = kept * 1000.0 / WHISPER_SAMPLE_RATE;
     if (kept < WHISPER_SAMPLE_RATE / 5) {  // under 0.2 s of speech: nothing was said
-      printf("{\"text\":\"\",\"ms\":%.0f,\"speech_ms\":%.0f,\"audio_ms\":%.0f,\"doubt\":[]}\n", now_ms() - t1, speech_ms,
-             n * 1000.0 / WHISPER_SAMPLE_RATE);
+      printf("{\"text\":\"\",\"ms\":%.0f,\"speech_ms\":%.0f,\"audio_ms\":%.0f,\"segments\":[%s],\"doubt\":[]}\n",
+             now_ms() - t1, speech_ms, n * 1000.0 / WHISPER_SAMPLE_RATE, seglist);
       fflush(stdout);
       continue;
     }
@@ -176,8 +183,8 @@ int main(int argc, char **argv) {
       trim++;
     printf("{\"text\":");
     json_str(stdout, trim);
-    printf(",\"ms\":%.0f,\"speech_ms\":%.0f,\"audio_ms\":%.0f,\"doubt\":[", now_ms() - t1, speech_ms,
-           n * 1000.0 / WHISPER_SAMPLE_RATE);
+    printf(",\"ms\":%.0f,\"speech_ms\":%.0f,\"audio_ms\":%.0f,\"segments\":[%s],\"doubt\":[", now_ms() - t1,
+           speech_ms, n * 1000.0 / WHISPER_SAMPLE_RATE, seglist);
     int first = 1;
     static char word[256];
     float wp = 1.0f;

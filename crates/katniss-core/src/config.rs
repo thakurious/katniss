@@ -464,6 +464,15 @@ pub struct Assistant {
     pub idle_secs: u64,
     /// She speaks her replies (voice and the panel); the CLI asks for it with `--speak`. Off: text only.
     pub speak: bool,
+    /// Only the person's own voice is acted on (A17.11 part 2): a request whose voice isn't theirs is dropped, one
+    /// that is close is asked again, and a spoken yes in another voice confirms nothing. Needs a voiceprint
+    /// (`katniss voice enroll`); off until the person turns it on.
+    pub voice_check: bool,
+    /// Her name starts listening, as the talk key does (A17.9): an always-open mic, so the person's switch, never a
+    /// default. Off while a call is recorded, the screen is locked or the laptop sleeps.
+    pub wake_word: bool,
+    /// The wake word listens only on AC power.
+    pub wake_ac_only: bool,
 }
 
 impl Default for Assistant {
@@ -476,6 +485,9 @@ impl Default for Assistant {
             keep_days: 7,
             idle_secs: 180,
             speak: true,
+            voice_check: false,
+            wake_word: false,
+            wake_ac_only: false,
         }
     }
 }

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 23 excluded
+### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 26 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -497,8 +497,11 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
 | `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
 | `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |
+| `listen_start` | — | — | — | none | — | excluded: the talk key going down: opens the mic for the person; she never opens it herself |
+| `listen_stop` | — | — | — | none | — | excluded: the talk key going up: the person's words, heard and handed to her as a turn |
+| `listen_cancel` | — | — | — | none | — | excluded: the person letting go without speaking: the recording is dropped, nothing runs |
 
-### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 27 excluded
+### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 28 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -577,6 +580,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `panel.thumbnail` | — | — | — | none | — | excluded: draws a row's picture; nothing for a model to read |
 | `panel.text_of_segment` | — | — | — | none | — | excluded: the panel's preview plumbing; preview covers reading a hit |
 | `panel.subscribe` | — | — | — | none | — | excluded: an event stream for the panel, not an action |
+| `panel.voice_level` | — | — | — | none | — | excluded: the mic's and her voice's loudness for the Island's light, not an action |
 | `panel.command_run` | — | — | — | none | — | excluded: records that a command ran (frecency), not an action |
 | `panel.clip_ingest` | — | — | — | none | — | excluded: internal: only the panel's own clipboard capture may send it |
 | `panel.proc_unsubscribe` | — | — | — | none | — | excluded: ends the stream proc_subscribe opened; the host's plumbing |

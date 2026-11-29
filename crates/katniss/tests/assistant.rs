@@ -117,7 +117,8 @@ impl Root {
         }
         // Her ears never open a real mic in a test: a file of audio, and a stand-in that "hears" fixed words.
         c.env("KATNISS_HEAR_BIN", self.0.join("fake-hear"))
-            .env("KATNISS_MIC_FILE", self.0.join("mic.raw"));
+            .env("KATNISS_MIC_FILE", self.0.join("mic.raw"))
+            .env("KATNISS_VOICEPRINT_BIN", self.0.join("fake-vp"));
         c
     }
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -1547,4 +1548,133 @@ fn whispers_doubt_reaches_her_with_the_words() {
         asked.contains("least sure of: \"bugs\" (41 %), \"93\" (38 %)"),
         "{asked}"
     );
+}
+
+/// Writes an executable stand-in script into the test's root.
+fn script(root: &Root, name: &str, body: &str) {
+    let p = root.0.join(name);
+    std::fs::write(&p, body).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A17.11 part 2 acceptance: with the voice check on, a request in another voice does nothing, and a "yes" to a
+/// preview in another voice sends nothing; the person's own yes sends it once. Stand-ins for the ears (they "hear" the
+/// words in hear-next.txt) and for the voice embedder (it answers the embedding in vp-next.json); the voiceprint is
+/// [1, 0, 0]. No mic, no model.
+#[test]
+fn only_the_persons_voice_acts_and_only_their_yes_sends() {
+    let fx = start_full(
+        "voicecheck",
+        "",
+        "INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07JAZER', 'Jazer Ross', 0);",
+        None,
+        "[assistant]\nvoice_check = true\n",
+    );
+    let root = &fx.root;
+    std::fs::write(
+        root.0.join("data/katniss/voiceprint.json"),
+        r#"{"embedding": [1.0, 0.0, 0.0], "weight": 10}"#,
+    )
+    .unwrap();
+    std::fs::write(root.0.join("mic.raw"), vec![0u8; 32_000]).unwrap();
+    script(
+        root,
+        "fake-hear",
+        &format!(
+            r#"#!/usr/bin/env python3
+import sys, struct, json
+print("ready\t1", flush=True)
+while True:
+    c = sys.stdin.buffer.read(4)
+    if len(c) < 4: break
+    k = struct.unpack("<I", c)[0]
+    if k == 0: break
+    sys.stdin.buffer.read(k * 2)
+    t = open("{root}/hear-next.txt").read().strip()
+    print(json.dumps({{"text": t, "ms": 5, "speech_ms": 900, "audio_ms": k / 16, "segments": [[0.1, 0.9]], "doubt": []}}), flush=True)
+"#,
+            root = root.0.display()
+        ),
+    );
+    script(
+        root,
+        "fake-vp",
+        &format!(
+            r#"#!/usr/bin/env python3
+import sys, json
+for line in sys.stdin:
+    e = json.load(open("{root}/vp-next.json"))
+    print(json.dumps({{"wav": line.split()[0], "start": 0, "end": 1, "embedding": e}}), flush=True)
+"#,
+            root = root.0.display()
+        ),
+    );
+    fx.root.tape(json!([
+        {"steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The build is ready."}, "expect": "preview"}],
+         "final": "I'll tell Jazer the build is ready. Send it?"}
+    ]));
+    let say = |text: &str, emb: Value| {
+        std::fs::write(root.0.join("hear-next.txt"), text).unwrap();
+        std::fs::write(root.0.join("vp-next.json"), emb.to_string()).unwrap();
+    };
+    let sent = || {
+        root.slack_calls()
+            .iter()
+            .filter(|c| c.starts_with("slack_dm "))
+            .count()
+    };
+    let mut p = Conn::person(&fx);
+
+    // Someone else asks for a timer: nothing runs.
+    say("set a 25 minute timer for tea", json!([0.0, 1.0, 0.0]));
+    let conv = p.call("listen_start", json!({}))["conversation"]
+        .as_i64()
+        .unwrap();
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["said"], "That didn't sound like you.", "{r}");
+    assert!(fx.panel.received().iter().all(|v| v["op"] != "timer_start"));
+
+    // The person asks: the preview waits for a yes.
+    say("tell Jazer the build is ready", json!([0.98, 0.2, 0.0]));
+    p.call("listen_start", json!({"conversation": conv}));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !matches!(
+        p.call("assistant_get", json!({"conversation": conv}))["now"]["state"].as_str(),
+        Some("confirm")
+    ) {
+        assert!(Instant::now() < end, "no preview: {:?}", root.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(sent(), 0);
+
+    // Someone else says yes: nothing is sent.
+    say("yes", json!([0.3, 0.95, 0.0]));
+    p.call("listen_start", json!({"conversation": conv}));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(
+        r["said"], "That didn't sound like you, so nothing was sent.",
+        "{r}"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(sent(), 0, "another voice's yes sent nothing");
+
+    // The person's own short yes (judged at the middle zone) sends it, once.
+    say("yes", json!([0.55, 0.835, 0.0]));
+    p.call("listen_start", json!({"conversation": conv}));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(10);
+    while sent() == 0 {
+        assert!(
+            Instant::now() < end,
+            "the person's yes didn't send: {:?}",
+            root.slack_calls()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(sent(), 1);
 }

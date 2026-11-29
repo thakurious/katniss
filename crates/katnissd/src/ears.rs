@@ -159,6 +159,8 @@ pub struct Heard {
     pub ms: f64,
     /// Words whisper was least sure of, with its probability.
     pub doubt: Vec<(String, f64)>,
+    /// The speech VAD kept, in seconds of the recording (for the voice check).
+    pub segments: Vec<(f64, f64)>,
 }
 
 /// Runs the ears on 16 kHz mono samples.
@@ -191,6 +193,12 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
             .into_iter()
             .flatten()
             .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
+            .collect(),
+        segments: v["segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?)))
             .collect(),
     })
 }
@@ -362,6 +370,14 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
             json!({"conversation": conv, "heard": heard.text, "said": why}),
         );
     }
+    // Only the person's voice (A17.11 part 2), when they turned it on and she knows their voice.
+    if let Some(why) = voice_check(d, conv, &samples, &heard) {
+        crate::assistant::engine::not_heard(conv, &heard.text, why);
+        return proto::ok(
+            id,
+            json!({"conversation": conv, "heard": heard.text, "said": why, "voice_check": false}),
+        );
+    }
     let mut tp = Map::new();
     tp.insert("text".into(), json!(heard.text));
     tp.insert("conversation".into(), json!(conv));
@@ -386,6 +402,41 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         return r;
     }
     proto::ok(id, out)
+}
+
+/// The voice check's verdict: `None` runs the request; `Some(words)` says why it doesn't.
+fn voice_check(d: &Arc<Daemon>, conv: i64, samples: &[i16], heard: &Heard) -> Option<&'static str> {
+    let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+    if !cfg.assistant.voice_check {
+        return None;
+    }
+    let yes = crate::assistant::engine::waits_for_yes(conv)
+        && crate::assistant::engine::is_yes(&heard.text);
+    match crate::voiceprint::score(d, samples, &heard.segments) {
+        // No voiceprint yet: nothing to compare with (Settings says to enrol).
+        None => None,
+        Some(Err(e)) => {
+            eprintln!("katnissd: voice check: {e}");
+            // A yes that would send something never goes through unchecked.
+            yes.then_some("I couldn't check that it was you, so nothing was sent.")
+        }
+        Some(Ok((score, emb))) => {
+            if yes {
+                return (!crate::voiceprint::yes_counts(score))
+                    .then_some("That didn't sound like you, so nothing was sent.");
+            }
+            match crate::voiceprint::zone(score) {
+                crate::voiceprint::Zone::Act => {
+                    crate::voiceprint::learn(d, score, &emb);
+                    None
+                }
+                crate::voiceprint::Zone::Ask => {
+                    Some("That didn't sound quite like you. Say it again?")
+                }
+                crate::voiceprint::Zone::Drop => Some("That didn't sound like you."),
+            }
+        }
+    }
 }
 
 /// `listen_cancel`: the person let go without wanting a turn; the recording is dropped and nothing runs.
