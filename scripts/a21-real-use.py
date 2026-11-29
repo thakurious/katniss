@@ -91,6 +91,31 @@ STEPS_3 = [
 ]
 
 
+# Round four: a different afternoon, new words everywhere (todos, time, pull requests, calls), the same kinds of moves.
+STEPS_4 = [
+    "hey, catch me up",
+    "what's still open in my sprint?",
+    "the ones not started yet",
+    "tell me more about the second one",
+    "any PRs waiting on me?",
+    "ok switch back to the sprint",
+    "how much time have I logged today?",
+    "start a timer for the invoice bug",
+    "show me my todos",
+    "mark the first one done",
+    "any slack DMs that need an answer?",
+    "draft a reply saying I'll check tomorrow",
+    "actually never mind",
+    "how's my memory looking?",
+    "go to the todos tab",
+    "close the other tabs",
+    "minimise it",
+    "bring it back",
+    "what did I do yesterday?",
+    "close this tab",
+]
+
+
 class Conn:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
@@ -165,7 +190,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     c = Conn()
     rows = []
-    steps = {"2": STEPS_2, "3": STEPS_3}.get(os.environ.get("ROUND", ""), STEPS)
+    steps = {"2": STEPS_2, "3": STEPS_3, "4": STEPS_4}.get(os.environ.get("ROUND", ""), STEPS)
     t_start = time.time()
     for i, text in enumerate(steps, 1):
         r = turn(c, text)

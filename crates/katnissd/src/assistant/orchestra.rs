@@ -868,6 +868,57 @@ pub fn points_back(text: &str, people: &[String]) -> bool {
     {
         return false;
     }
+    // "What time is it?", "how cold is it?": an "it" that points at nothing (real use, 2026-11-29).
+    if t.ends_with(" is it")
+        && [
+            "time", "day", "date", "hot", "cold", "late", "early", "weather",
+        ]
+        .iter()
+        .any(|w| t.split_whitespace().any(|x| x == *w))
+    {
+        return false;
+    }
+    // "Any mail that needs a reply?", "tickets that are overdue": a "that" after a thing names it, it doesn't point.
+    let things = [
+        "mail",
+        "mails",
+        "email",
+        "emails",
+        "message",
+        "messages",
+        "ticket",
+        "tickets",
+        "issue",
+        "issues",
+        "pr",
+        "prs",
+        "todo",
+        "todos",
+        "task",
+        "tasks",
+        "thread",
+        "threads",
+        "meeting",
+        "meetings",
+        "app",
+        "apps",
+        "anything",
+        "something",
+        "everything",
+        "one",
+        "ones",
+        "stuff",
+    ];
+    let w0: Vec<&str> = t.split_whitespace().collect();
+    if w0
+        .windows(2)
+        .any(|p| p[1] == "that" && things.contains(&p[0]))
+        && !w0
+            .iter()
+            .any(|w| matches!(*w, "it" | "this" | "him" | "them" | "he" | "she" | "they"))
+    {
+        return false;
+    }
     let words: Vec<&str> = t.split_whitespace().collect();
     // "What did he say?" after a request about Jazer (real use, 2026-11-29).
     let back = [
@@ -2191,5 +2242,15 @@ mod tests {
         assert_eq!(pick_tab("tickets", &tabs), Ok(1));
         assert_eq!(pick_tab("dms", &tabs), Ok(2));
         assert_eq!(pick_tab("email", &tabs), Ok(3));
+    }
+
+    #[test]
+    fn a_that_or_an_it_that_points_at_nothing() {
+        assert!(!points_back("do i have any mail that needs a reply?", &[]));
+        assert!(!points_back("what time is it", &[]));
+        assert!(!points_back("any tickets that are overdue", &[]));
+        assert!(points_back("reply to that", &[]));
+        assert!(points_back("what did he say", &[]));
+        assert!(points_back("add a todo to reply to that by tonight", &[]));
     }
 }

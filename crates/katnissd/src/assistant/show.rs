@@ -442,11 +442,19 @@ fn resolve(body: &str, outs: &[ToolOut], fetch: &dyn Fn(&str) -> Option<Value>) 
     {
         return None;
     }
-    let conds = f
-        .get("where")
-        .and_then(Value::as_str)
-        .map(parse_where)
-        .unwrap_or_default();
+    // No `where` over work that is partly finished: the open part, the finished hidden and counted ("4 of 35 ·
+    // filtered"). Real use, 2026-11-29: "what's assigned to me" drew 31 finished issues while she said "four".
+    let mut where_ = f.get("where").and_then(Value::as_str).map(str::to_string);
+    if where_.is_none() {
+        let done = all
+            .iter()
+            .filter(|r| status_rank(r) == 2 && !cell(r, "status").is_empty())
+            .count();
+        if done > 0 && done < all.len() {
+            where_ = Some("status != Done".into());
+        }
+    }
+    let conds = where_.as_deref().map(parse_where).unwrap_or_default();
     let sort = f.get("sort").and_then(Value::as_str).and_then(parse_sort);
     let mut shown = apply(&all, &conds, sort.as_ref());
     if let Some(n) = f
@@ -467,7 +475,7 @@ fn resolve(body: &str, outs: &[ToolOut], fetch: &dyn Fn(&str) -> Option<Value>) 
         &columns,
         &all,
         &shown,
-        json!({"where": f.get("where"), "sort": f.get("sort"), "base": all}),
+        json!({"where": where_, "sort": f.get("sort"), "base": all}),
     ))
 }
 
@@ -693,5 +701,48 @@ mod tests {
             s.iter().map(|r| cell(r, "key")).collect::<Vec<_>>(),
             vec!["B-3", "B-2", "B-1", "B-4"]
         );
+    }
+
+    #[test]
+    fn with_no_where_the_finished_work_is_hidden_and_counted() {
+        let out = ToolOut {
+            name: "list_jira_issues".into(),
+            value: json!({"issues": [
+                {"key": "AD-1", "summary": "a", "status": "Done/Prod", "status_category": "done"},
+                {"key": "AD-2", "summary": "b", "status": "In Progress", "status_category": "indeterminate"},
+                {"key": "AD-3", "summary": "c", "status": "Done", "status_category": "done"},
+            ]}),
+        };
+        let b = resolve(
+            "from: list_jira_issues\ncolumns: key, status",
+            std::slice::from_ref(&out),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(
+            (b["matched"].as_u64(), b["total"].as_u64()),
+            (Some(1), Some(3))
+        );
+        assert_eq!(b["where"], "status != Done");
+        // Asked about the finished ones, she says so, and they are drawn.
+        let b = resolve(
+            "from: list_jira_issues\ncolumns: key\nwhere: status = Done",
+            std::slice::from_ref(&out),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(b["matched"], 2);
+        // All finished: nothing to hide.
+        let only_done = ToolOut {
+            name: "list_jira_issues".into(),
+            value: json!({"issues": [{"key": "AD-1", "status": "Done", "status_category": "done"}]}),
+        };
+        let b = resolve(
+            "from: list_jira_issues\ncolumns: key",
+            &[only_done],
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(b["matched"], 1);
     }
 }
