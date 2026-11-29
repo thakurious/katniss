@@ -2738,10 +2738,18 @@ fn a21_a_results_card_is_drawn_from_the_tool_and_filtered_with_no_model() {
         .unwrap()
         .iter()
         .any(|b| b["type"] == "suggestions"));
-    let stored: String = fx
-        .root
-        .one("SELECT show FROM assistant_turns ORDER BY id DESC LIMIT 1");
-    assert!(stored.contains("AD-2364"), "kept for history");
+    // Saved just after the turn's last event.
+    let mut stored = String::new();
+    for _ in 0..30 {
+        stored = fx
+            .root
+            .one("SELECT show FROM assistant_turns ORDER BY id DESC LIMIT 1");
+        if stored.contains("AD-2364") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(stored.contains("AD-2364"), "kept for history: {stored}");
 
     // "Only the overdue ones": the host filters what is shown, no model request.
     let claimed = |root: &Root| {
@@ -2802,4 +2810,129 @@ fn a21_a_results_card_is_drawn_from_the_tool_and_filtered_with_no_model() {
         "changed in place: {rows}"
     );
     assert_eq!(rows.as_array().unwrap().len(), 2, "the filter kept");
+}
+
+/// A21.5 and the acceptance's tab part: the Jira card in one tab, the Slack preview in a second; the panel draws her
+/// console (`island-console`); "show me the Jira one" brings the filtered table back as left; a bare yes with the Jira
+/// tab visible confirms nothing on the Slack tab; "show me the Jazer one" brings it back, and then the yes sends it once.
+#[test]
+fn a21_tabs_switch_by_meaning_and_a_yes_confirms_only_what_is_shown() {
+    let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
+    let issues = json!([
+        {"key": "AD-2320", "summary": "Fix login redirect after SSO", "status": "In review", "due": day(-2)},
+        {"key": "AD-2331", "summary": "Rate-limit the OTP endpoint", "status": "To do", "due": day(-1)},
+        {"key": "AD-2342", "summary": "Mandate retry backoff", "status": "In progress", "due": day(3)}
+    ]);
+    let fx = start(
+        "tabs",
+        &format!(
+            "[jira]\nenabled = true\nwrite_back = true\nuv_bin = \"{FAKE_MCP}\"\nmcp_dir = \"{}\"\n",
+            PathBuf::from(format!("/tmp/alma-tabs-{}", std::process::id())).join("jira").display()
+        ),
+        STREAMS_SEED,
+    );
+    fx.panel
+        .set_capabilities(&["island", "island-voice", "island-console"]);
+    std::fs::write(
+        fx.root.0.join("jira/answers.json"),
+        json!({"jira_search": {"issues": issues}}).to_string(),
+    )
+    .unwrap();
+    fx.root.tape_match(json!([
+        {"expect": ["how many of my Jira tasks are pending"],
+         "steps": [{"tool": "jira_search", "args": {"jql": "assignee = currentUser()"}, "expect": "AD-2320"}],
+         "final": "[calm] Three, two overdue.\n---\n```results\nfrom: jira_search\ntitle: 3 open in this sprint\ncolumns: key, summary, status, due\nsort: due\n```"},
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "[calm] I'll tell Jazer you're on it. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let say = |p: &mut Conn, text: &str| {
+        p.turn(
+            "assistant_turn",
+            json!({"text": text, "source": "typed", "speak": false}),
+        )
+    };
+    let call = |p: &mut Conn, text: &str| {
+        p.call(
+            "assistant_turn",
+            json!({"text": text, "source": "typed", "speak": false}),
+        )
+    };
+    let (r, _) = say(&mut p, "how many of my Jira tasks are pending?");
+    let jira = r["conversation"].as_i64().unwrap();
+    assert_eq!(call(&mut p, "only the overdue ones")["matched"], 2);
+    let (r, ev) = say(&mut p, "tell Jazer on Slack I'm on it");
+    let slack = r["conversation"].as_i64().unwrap();
+    assert_ne!(jira, slack);
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    // The panel draws her console: two tabs, the new request's in front.
+    let posted = fx
+        .panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post"
+                && v["activity"]["console"]["tabs"]
+                    .as_array()
+                    .is_some_and(|t| {
+                        t.len() == 2
+                            && t.iter()
+                                .any(|x| x["stream"] == json!(slack) && x["glyph"] == "needs")
+                    })
+                && v["activity"]["console"]["visible"] == json!(slack)
+        })
+        .expect("her console with two tabs");
+    let tabs = posted["activity"]["console"]["tabs"].clone();
+    assert!(
+        tabs.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["stream"] == json!(slack) && t["glyph"] == "needs"),
+        "{tabs}"
+    );
+
+    // "Show me the Jira one": the table as it was left (filtered), and the floor leaves the Slack preview.
+    let r = call(&mut p, "show me the Jira one");
+    assert_eq!(r["stream"], json!(jira), "{r}");
+    let back = fx
+        .panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post"
+                && v["activity"]["console"]["visible"] == json!(jira)
+                && v["activity"]["console"]["tabs"]
+                    .as_array()
+                    .is_some_and(|t| t.len() == 2)
+        })
+        .expect("the Jira tab in front");
+    let card = back["activity"]["console"]["turns"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "results")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        card["rows"].as_array().unwrap().len(),
+        2,
+        "as left: filtered"
+    );
+    let r = call(&mut p, "yes");
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Nothing is waiting"),
+        "{r}"
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        0,
+        "nothing on the Slack tab was confirmed"
+    );
+
+    // Back to it by name: its preview holds the floor again; the yes sends it once.
+    let r = call(&mut p, "show me the Jazer one");
+    assert_eq!(r["stream"], json!(slack), "{r}");
+    let (_, ev) = say(&mut p, "yes");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
 }

@@ -3537,6 +3537,20 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - The console never takes focus on its own; Esc returns focus.
 - Island harness (offscreen): every shape and state of `components/Console`, in light and dark; the keymap check.
 
+**As built (2026-11-29, branch `a18-streams`):** step 1 designed and signed off in Claude Design ("Katniss — Console").
+Steps 2, 4 and 5 built, step 3 in part: her screen part kept as written; `results` / `suggestions` fences resolved by the
+host against the turn's tool results (`assistant/show.rs`, migration 021 `assistant_turns.show`); the card belongs to the
+stream and stays until a later turn shows another; `card_filter/sort/reset/more/read/select` matched by host rules when a
+table is in view, no model; a request about rows on screen goes to the stream that shows them, with the rows as context;
+a confirmed move on a row changes it in place; tabs from A18's streams, `console_show/open/close/pin/size/close_tab`,
+`console_state`; switching by meaning ("show me the Jira one", "next tab", "show me everything"); the visible tab holds the
+floor (a tab with nothing waiting leaves the floor empty, and a bare yes then confirms nothing); `ConsoleView.qml` in the
+Island (card, console with input and on-demand focus, overview, tabs on her thread). The panel's `island-console`
+capability and the `console` block (≤ 256 KiB, Markdown turned into blocks by the panel). Not yet: the talk key's tap to
+type, Ctrl 1–9 / Ctrl Tab / ↑↓ keys, an entity's detail inside its card, history above the current turn, the per-glyph
+lede reveal, spikes C1 (≈ 40 model requests, asked first), C2 (surface growth and CPU, live), C3, C4, and the retirement of
+the panel's Assistant view (waits for the console to be installed).
+
 ### A21 acceptance
 With fake `claude`, fake Jira and fake `slack-mcp`: "how many of my Jira tasks are pending?" → spoken "Seven, two overdue",
 the card shows the seven issues of the fake store (key, summary, status, due), overdue first; "only the overdue ones" → two

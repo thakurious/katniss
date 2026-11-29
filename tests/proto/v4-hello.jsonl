@@ -1,2 +1,2 @@
 {"send": {"id": 1, "op": "hello", "protocol": 4, "client": "extension", "pid": 1}}
-{"recv": {"id": 1, "ok": true, "protocol": 4, "daemon": "0.1.0", "capabilities": ["code", "audio", "video", "ocr", "apps", "clipboard", "calc", "extensions", "ext-ui-2","ext-ui-3","ext-ui-4", "island", "island-voice", "procs", "system", "timers", "snippets", "scriptable"], "state": "ready"}}
+{"recv": {"id": 1, "ok": true, "protocol": 4, "daemon": "0.1.0", "capabilities": ["code", "audio", "video", "ocr", "apps", "clipboard", "calc", "extensions", "ext-ui-2","ext-ui-3","ext-ui-4", "island", "island-voice", "island-console", "procs", "system", "timers", "snippets", "scriptable"], "state": "ready"}}

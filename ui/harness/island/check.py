@@ -48,6 +48,12 @@ checks = [
     ("her words stream exactly as heard", lambda s: s["voice-stream-a"]["words"] == "Three are in progress:" and s["voice-stream-a"]["face"] == "speaking"),
     ("many lines of her words: the newest stay in view, the oldest scroll up", lambda s: s["voice-stream-long"]["newest"] is True and s["voice-stream-long"]["scrolled"] is True and s["voice-stream-long"]["face"] == "speaking"),
     ("a pause keeps what was said and the speaking shape", lambda s: s["voice-stream-b"]["words"].endswith("the pacing") and s["voice-stream-b"]["face"] == "speaking"),
+    # Her console (A21): it replaces the face when there is something to show.
+    ("console: a card 720 wide with its table, taller than her face, centered", lambda s: s["console-card"]["console"] == "card" and s["console-card"]["w"] == 720 and s["console-card"]["h"] > 300 and centered(s["console-card"])),
+    ("console: a preview on the visible tab", lambda s: s["console-preview"]["console"] == "card" and s["console-preview"]["h"] > 150),
+    ("console: a table wider than 720 asks for 880", lambda s: s["console-wide"]["w"] == 880),
+    ("console: the overview", lambda s: s["console-overview"]["console"] == "overview"),
+    ("console: focus and the input line only when asked", lambda s: s["console-focus"]["consoleFocus"] is True and s["console-card"]["consoleFocus"] is False),
     ("reduce motion: her shape at once", lambda s: s["voice-reduced"]["w"] == 560 and s["voice-reduced"]["face"] == "working"),
 ]
 failed = 0

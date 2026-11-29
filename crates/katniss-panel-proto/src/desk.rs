@@ -56,6 +56,11 @@ pub struct IslandActivity {
     /// without the capability ignores it and shows the title, subtitle and buttons as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<serde_json::Value>,
+    /// Her console (`island-console`, PLAN A21, D55): tabs (one per stream), the visible tab's turns with their cards
+    /// (blocks: the renderer's, plus `results`, `suggestions`), the overview, the shape and width. A panel without the
+    /// capability ignores it and draws `voice` (or the plain activity) as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console: Option<serde_json::Value>,
 }
 
 fn default_priority() -> i32 {

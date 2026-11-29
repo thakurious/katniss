@@ -37,11 +37,16 @@ Item {
   // The first activity carries her face (`island-voice`): the pill becomes the VoiceIsland.
   readonly property var voice: root.primary && root.primary.voice ? root.primary.voice : null
   readonly property bool voiced: root.voice !== null
+  // Her console (`island-console`, A21): a card, the console with focus, or the overview; the face otherwise.
+  readonly property var consoleBlock: root.primary && root.primary.console ? root.primary.console : null
+  readonly property bool consoled: root.consoleBlock !== null && ["card", "console", "overview"].indexOf(String(root.consoleBlock.shape)) >= 0
+                                   && !(root.voice && root.voice.folded)
+  readonly property bool consoleFocus: root.consoled && root.consoleBlock.shape === "console"
   readonly property int more: Math.max(0, activities.length - 2)
   readonly property bool expanded: root.primary !== null && !root.voiced && (root.expandedByUser || root.hoverExpanded || root.alertId.length > 0)
   readonly property string mode: !root.primary ? "hidden" : (root.voiced ? "voice" : (root.expanded ? "expanded" : (root.second ? "split" : "compact")))
   readonly property bool counting: {
-    for (var i = 0; i < root.activities.length; i++)
+    for (let i = 0; i < root.activities.length; i++)
       if (root.activities[i].ends_at)
         return true
     return false
@@ -65,8 +70,10 @@ Item {
   readonly property int compactWidth: Math.max(168, Math.min(340, compactRow.implicitWidth + 28))
 
   // Wide and tall enough for her largest shape (confirm, 600 × ≤ 200) and a bubble beside it.
-  implicitWidth: Math.max(root.expandedWidth + 40, Tokens.px(600) + 80)
-  implicitHeight: 240
+  implicitWidth: Math.max(root.expandedWidth + 40, Tokens.px(root.consoled ? 880 : 600) + 80)
+  // The surface is the largest state's size (a resize each spring frame would cost a configure each time); the console
+  // grows it once, to the screen's 70 %.
+  implicitHeight: root.consoled ? Tokens.px(700) : 240
 
   function valueOf(a) {
     if (!a)
@@ -144,11 +151,11 @@ Item {
       return
     }
     // A new alert (a timer finished) expands the island once and bounces.
-    for (var i = 0; i < root.activities.length; i++) {
-      var a = root.activities[i]
-      var key = a.id + "@" + (a.ends_at || "") + (a.subtitle || "")
+    for (let i = 0; i < root.activities.length; i++) {
+      const a = root.activities[i]
+      const key = a.id + "@" + (a.ends_at || "") + (a.subtitle || "")
       if (a.alert && !root.alerted[key]) {
-        var seen = root.alerted
+        const seen = root.alerted
         seen[key] = true
         root.alerted = seen
         root.alertId = a.id
@@ -200,8 +207,8 @@ Item {
 
   Rectangle {
     id: pill
-    readonly property real targetWidth: root.mode === "hidden" ? 96 : (root.voiced ? face.targetWidth : (root.expanded ? root.expandedWidth : root.compactWidth))
-    readonly property real targetHeight: root.mode === "hidden" ? 0 : (root.voiced ? face.targetHeight : (root.expanded ? root.expandedHeight : root.compactHeight))
+    readonly property real targetWidth: root.mode === "hidden" ? 96 : (root.consoled ? consoleView.targetWidth : (root.voiced ? face.targetWidth : (root.expanded ? root.expandedWidth : root.compactWidth)))
+    readonly property real targetHeight: root.mode === "hidden" ? 0 : (root.consoled ? consoleView.targetHeight : (root.voiced ? face.targetHeight : (root.expanded ? root.expandedHeight : root.compactHeight)))
     anchors.top: parent.top
     x: (root.width - width - (bubble.shown ? bubble.width + 6 : 0)) / 2
     width: targetWidth
@@ -262,6 +269,12 @@ Item {
     MouseArea {
       anchors.fill: parent
       onClicked: {
+        if (root.consoled) {
+          // A click on the console gives it focus (the input line), never steals it on its own (A21.7).
+          if (!root.consoleFocus)
+            root.action(root.primary.id, "focus:1")
+          return
+        }
         if (root.voiced) {
           // A click on her face opens the Assistant view (the whole conversation).
           root.action(root.primary.id, "open")
@@ -333,10 +346,22 @@ Item {
     }
 
     // ---- her face: the conversation as one living shape
+    ConsoleView {
+      id: consoleView
+      anchors.fill: parent
+      visible: root.consoled
+      block: root.consoleBlock || ({})
+      voice: root.voice || ({})
+      reduceMotion: root.reduceMotion
+      onAction: function (id) {
+        root.action(root.primary.id, id)
+      }
+    }
+
     VoiceIsland {
       id: face
       anchors.fill: parent
-      visible: root.voiced
+      visible: root.voiced && !root.consoled
       voice: root.voice || ({})
       title: root.primary ? root.primary.title : ""
       actions: root.primary && root.primary.actions ? root.primary.actions : []

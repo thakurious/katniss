@@ -37,11 +37,33 @@ ShellRoot {
     {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "spoken": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
     {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "spoken": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
     {"name": "voice-done", "acts": [shell.voice({"state": "done", "text": "Timer 25:00 tea", "buttons": ["undo"], "folded": true, "tone": "success"}, [{"id": "undo", "label": "Undo"}], "Timer 25:00 tea")], "wait": 1300},
+    // Her console (A21): a card with a table and three tabs, a preview on the visible tab, the overview, the console.
+    {"name": "console-card", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 7,
+        "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "watch", "visible": true}, {"stream": 8, "title": "Jazer", "glyph": "done"}, {"stream": 9, "title": "Auth thread", "glyph": "done", "fresh": true}],
+        "turns": [{"heard": "how many of my Jira tasks are pending?", "lede": "Seven, and two are overdue.", "step": {"text": "Checked Jira · 1.2 s", "live": false},
+                   "blocks": [{"type": "heading", "level": 1, "text": "7 open in this sprint, 2 overdue"}, {"type": "results", "title": "7 open in this sprint", "columns": ["key", "summary", "status", "due"], "rows": [{"cells": ["AD-2320", "Fix login redirect after SSO", "In review", "2 days late"], "entity": {"kind": "jira", "id": "AD-2320"}}, {"cells": ["AD-2331", "Rate-limit the OTP endpoint", "To do", "due yesterday"], "entity": {"kind": "jira", "id": "AD-2331"}}, {"cells": ["AD-2342", "Mandate retry backoff", "In progress", "today"]}, {"cells": ["AD-2350", "Payout report CSV export", "To do", "Friday"]}, {"cells": ["AD-2357", "Pacing chart tooltips", "To do", "next Monday"]}], "total": 7, "matched": 7, "sort": "due"}, {"type": "suggestions", "items": ["Only the overdue ones", "Sort them by priority"]}]}]})], "wait": 900},
+    {"name": "console-preview", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 8,
+        "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "watch"}, {"stream": 8, "title": "Jazer", "glyph": "needs", "visible": true}],
+        "turns": [{"heard": "tell Jazer on Slack I'm on it", "lede": "I'll tell Jazer you're on it.", "step": {"text": "Checked Slack · 0.3 s", "live": false},
+                   "blocks": [{"type": "preview", "title": "Message Jazer", "text": "I'm on it."}]}]})], "wait": 900},
+    {"name": "console-wide", "acts": [shell.consoleAct({"shape": "card", "width": 880, "visible": 7, "tabs": [],
+        "turns": [{"heard": "which pull requests are open?", "lede": "Five, one with failing checks.", "blocks": [{"type": "results", "title": "5 open", "columns": ["number", "title", "state", "author", "updated"], "rows": [{"cells": ["412", "MFA behind a flag", "open", "you", "today"]}], "total": 5, "matched": 5}]}]})], "wait": 900},
+    {"name": "console-overview", "acts": [shell.consoleAct({"shape": "overview", "width": 720, "visible": 7,
+        "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "watch"}, {"stream": 8, "title": "Jazer", "glyph": "needs"}],
+        "overview": [{"conversation": 8, "subject": "Jazer", "state": "confirm", "text": "Message ready. Send it?"}, {"conversation": 7, "subject": "Jira sprint", "state": "done", "thinking": true, "text": "Watching AD-2320"}], "turns": []})], "wait": 900},
+    {"name": "console-focus", "acts": [shell.consoleAct({"shape": "console", "width": 720, "visible": 7, "focus": true, "tabs": [],
+        "turns": [{"heard": "what's on my plate today?", "lede": "Three todos; the pacing report is due.", "blocks": [{"type": "list", "ordered": false, "items": ["Pacing report for the label", "Invoice for November", "Review PR 412"]}]}]})], "wait": 900},
     {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
     {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
     {"name": "voice-reduced", "acts": [shell.voice({"state": "working", "text": "Checking your todos and Jira.", "tools": [{"name": "Todos", "icon": "list-checks", "done": true}, {"name": "Jira", "icon": "ticket", "done": false}], "buttons": ["stop"]})], "reduce": true, "wait": 300}
   ]
+
+  function consoleAct(c) {
+    var a = shell.voice({"state": "done", "text": "", "spoken": "", "buttons": [], "tone": "calm"}, [], "Katniss")
+    a.console = c
+    return a
+  }
 
   function voice(block, actions, title) {
     var b = block
@@ -107,8 +129,9 @@ ShellRoot {
   }
   function faceProp(name, none) {
     var p = view.pillItem
-    for (var i = 0; i < p.children.length; i++)
-      if (p.children[i].shape !== undefined)
+    // Her face (VoiceIsland: it has `spoken`), not the console beside it.
+    for (let i = 0; i < p.children.length; i++)
+      if (p.children[i].shape !== undefined && p.children[i].spoken !== undefined)
         return p.children[i][name]
     return none
   }
@@ -117,8 +140,9 @@ ShellRoot {
     id: win
     visible: true
     color: "#c9ccd1"
-    implicitWidth: 760
-    implicitHeight: 280
+    // Room for her console (A21) at its largest; offscreen windows don't resize after they map.
+    implicitWidth: 1000
+    implicitHeight: 760
     Item {
       id: stage
       anchors.fill: parent
@@ -165,7 +189,9 @@ ShellRoot {
           "shown": view.voiced ? String(shell.faceProp("shownText", "")).length : 0,
           "words": view.voiced ? String(shell.faceProp("shownText", "")) : "",
           "newest": view.voiced ? shell.faceProp("newestInView", false) : false,
-          "scrolled": view.voiced ? shell.faceProp("olderScrolled", false) : false
+          "scrolled": view.voiced ? shell.faceProp("olderScrolled", false) : false,
+          "console": view.consoled ? String(view.consoleBlock.shape) : "",
+          "consoleFocus": view.consoleFocus
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

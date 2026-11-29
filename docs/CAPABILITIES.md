@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 73 op-only, 32 excluded
+### Katniss (`katnissd`): 54 voice-ready, 79 op-only, 33 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -473,6 +473,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `draft_start` | local | task_cancel drops the draft | target: the thread by its title, the person by name, or the Jira key; kind (t3, slack, jira) when unclear; text to start with | none | "New prompt for the auth thread." | op-only |
 | `draft_change` | local | draft_change set puts the old text back | the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last) | none | "Change the last part to use Redis." | op-only |
 | `draft_send` | outside | — | the draft (task_list kind draft) | none | "Send it." | op-only |
+| `console_show` | local | console_show the tab that was in front | subject in words (the Slack one, the auth thread); step 1 or -1; index; overview true | none | "Show me what happened with the Slack task." | op-only |
+| `console_open` | local | console_close | the stream's tab, from console_show | none | "Let me type." | op-only |
+| `console_close` | local | console_open | none | none | "Hide it." | op-only |
+| `console_pin` | local | console_pin the other way | on true or false | none | "Pin it." | op-only |
+| `console_size` | local | console_size the other way | step 1 (bigger) or -1 (smaller) | none | "Bigger." | op-only |
+| `console_close_tab` | local | console_show brings a closed tab back | stream, from console_show; done true for every finished tab | none | "Close this." | op-only |
 | `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
 | `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |
 | `card_reset` | local | card_filter or card_sort again | none | none | "Show all of them again." | op-only |
@@ -521,6 +527,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_drop` | — | — | — | none | — | excluded: the person ending one of her streams (the Assistant view's End); “drop the Slack one” runs it without the model |
 | `assistant_split` | — | — | — | none | — | excluded: her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes |
 | `assistant_note` | — | — | — | none | — | excluded: her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes |
+| `console_state` | — | — | — | none | — | excluded: the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action |
 | `news_inject` | — | — | — | none | — | excluded: test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1 |
 | `listen_start` | — | — | — | none | — | excluded: the talk key going down: opens the mic for the person; she never opens it herself |
 | `listen_stop` | — | — | — | none | — | excluded: the talk key going up: the person's words, heard and handed to her as a turn |

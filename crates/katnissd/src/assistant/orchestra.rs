@@ -1044,11 +1044,8 @@ pub fn route(text: &str, s: &Scene) -> Route {
             }
         }
     }
-    if s.floor.is_none()
-        && s.waiting.is_empty()
-        && (is_yes(text) || is_no(text))
-        && !is_correction(text)
-    {
+    // Nothing holds the floor: a bare yes or no confirms nothing, even with items waiting on other tabs (D55 (5)).
+    if s.floor.is_none() && (is_yes(text) || is_no(text)) && !is_correction(text) {
         return Route::Nothing;
     }
     // What is on screen (A21.6): filter, sort, read, pick a row, with no model.
@@ -1269,6 +1266,67 @@ pub fn card_cmd(text: &str) -> Option<Route> {
         let w = rest.trim_end_matches(" one").trim_end_matches(" row");
         if let Some(n) = ordinal(w).filter(|n| *n > 0) {
             return Some(Route::OnScreen("card_select", json!({"row": n})));
+        }
+    }
+    None
+}
+
+/// A command for her console (A21.5): which tab is shown, the overview, hide, pin, size. Its op and parameters.
+pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let t = flat(text);
+    match t.as_str() {
+        "next tab" | "the next tab" | "next one over" => {
+            return Some(("console_show", json!({"step": 1})))
+        }
+        "previous tab" | "the previous tab" | "last tab" | "back a tab" => {
+            return Some(("console_show", json!({"step": -1})))
+        }
+        "show me everything" | "show everything" | "show me all the tabs" | "overview" => {
+            return Some(("console_show", json!({"overview": true})))
+        }
+        "hide" | "hide it" | "hide the console" | "fold it" | "go away" => {
+            return Some(("console_close", json!({})))
+        }
+        "bring it back" | "open the console" | "show the console" | "let me type" => {
+            return Some(("console_open", json!({})))
+        }
+        "pin it" | "pin the console" | "keep it open" => {
+            return Some(("console_pin", json!({"on": true})))
+        }
+        "unpin it" | "unpin" => return Some(("console_pin", json!({"on": false}))),
+        "bigger" | "make it bigger" | "wider" => return Some(("console_size", json!({"step": 1}))),
+        "smaller" | "make it smaller" | "narrower" => {
+            return Some(("console_size", json!({"step": -1})))
+        }
+        "close this" | "close this tab" | "close the tab" => {
+            return Some(("console_close_tab", json!({})))
+        }
+        "close the finished ones"
+        | "close everything that s done"
+        | "close everything thats done"
+        | "close the done ones" => return Some(("console_close_tab", json!({"done": true}))),
+        _ => {}
+    }
+    for p in [
+        "show me what happened with the ",
+        "show me what happened with ",
+        "show me the ",
+        "back to the ",
+        "go back to the ",
+        "go to the ",
+        "switch to the ",
+    ] {
+        if let Some(rest) = t.strip_prefix(p) {
+            let subj = rest
+                .trim_end_matches(" one")
+                .trim_end_matches(" tab")
+                .trim_end_matches(" task")
+                .trim_end_matches(" thing")
+                .trim();
+            if !subj.is_empty() && subj.split_whitespace().count() <= 4 {
+                return Some(("console_show", json!({"subject": subj})));
+            }
         }
     }
     None

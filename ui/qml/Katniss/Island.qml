@@ -55,7 +55,8 @@ Item {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "katniss-panel-popup"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Focus only when asked (A21.7): the console with its input line takes it on demand; Esc gives it back.
+    WlrLayershell.keyboardFocus: view.consoleFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     anchors.top: true
     margins.top: root.barHeight + 6
     // A fixed surface the size of the largest state: resizing a layer surface every spring frame
@@ -82,7 +83,7 @@ Item {
         root.client.islandAction(activityId, actionId)
         if (b && b.opens && b.opens.ext && b.opens.view_id)
           root.openView(b.opens)
-        else if (actionId === "open" && view.voice)
+        else if (actionId === "open" && view.voice && !view.consoled)
           // A click on her face: the whole conversation in the Assistant view (A17.5).
           root.openView({"ext": "katniss", "view_id": "assistant", "params": {"conversation": view.voice.conversation}})
       }

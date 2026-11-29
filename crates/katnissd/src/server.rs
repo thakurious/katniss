@@ -476,6 +476,14 @@ pub(crate) fn handle(
         "draft_start" => done(id, crate::assistant::tasks::draft_start(d, p)),
         "draft_change" => done(id, crate::assistant::tasks::draft_change(d, p)),
         "draft_send" => done(id, tokio::task::block_in_place(|| crate::assistant::tasks::draft_send(d, p))),
+        // Her console (A21.5, A21.7): tabs, the overview, focus, pin, size; `console_state` is the panel's report.
+        "console_open" => done(id, crate::assistant::engine::console_op(d, "console_open", p)),
+        "console_close" => done(id, crate::assistant::engine::console_op(d, "console_close", p)),
+        "console_pin" => done(id, crate::assistant::engine::console_op(d, "console_pin", p)),
+        "console_size" => done(id, crate::assistant::engine::console_op(d, "console_size", p)),
+        "console_show" => done(id, crate::assistant::engine::console_op(d, "console_show", p)),
+        "console_close_tab" => done(id, crate::assistant::engine::console_op(d, "console_close_tab", p)),
+        "console_state" => done(id, crate::assistant::engine::console_op(d, "console_state", p)),
         // Her console (A21.6): operations on the card in view, no model.
         "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
             done(id, crate::assistant::engine::card_op(d, &req.op, p))

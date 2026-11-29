@@ -101,4 +101,5 @@ SourceList 1.0 SourceList.qml
 SuggestionChips 1.0 SuggestionChips.qml
 SearchAccessory 1.0 SearchAccessory.qml
 VoiceIsland 1.0 VoiceIsland.qml
+ConsoleView 1.0 ConsoleView.qml
 VoiceFilament 1.0 VoiceFilament.qml

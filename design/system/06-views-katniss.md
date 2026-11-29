@@ -25,6 +25,9 @@ Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
 
 ## Assistant (her screen, A17.5)
 
+> **Superseded by her console (A21, D55):** `components/Console`. This view retires when the console is installed; its
+> "Talk to Katniss" command will open the console (`console_open`).
+
 - **Command** "Talk to Katniss" (audio-lines). **Views** `assistant` (`list-preview`) and `conversation` (`detail`), both
   with `presence: "voice"`: the search bar's hairline is her filament (the Island's light: your voice as a ribbon in
   `textSecondary`, a comet of `accent` while she works, her `accent` ribbon while she speaks, a still `accent` line while

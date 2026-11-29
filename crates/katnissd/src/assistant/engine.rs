@@ -2902,6 +2902,9 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
         super::working::note(&s, Some(conv), None, "asked about");
     }
     *lock(&FOCUS) = conv;
+    // The request just made comes to the front (A21.5); nothing else moves the view by itself.
+    *lock(&VISIBLE) = conv;
+    lock(&CONSOLE).overview = false;
 }
 
 /// A routed request: where the orchestrator sends it.
@@ -2917,6 +2920,25 @@ fn route_turn(
     let understood = katniss_core::heard::cleanup(text, &vocab);
     let sc = scene(d);
     let mut r = orchestra::route(&understood, &sc);
+    // Her console (A21.5): "show me the Slack one", "next tab", "show me everything", "hide", "pin it", "bigger".
+    if let Some((op, params)) = orchestra::console_cmd(&understood) {
+        // "show me the X one" only when a tab is about X: otherwise it is a request ("show me the sprint").
+        let names_a_tab = params["subject"]
+            .as_str()
+            .is_none_or(|subj| !matches!(tab_by_subject(subj), Err(ref t) if t.is_empty()));
+        if names_a_tab
+            && matches!(
+                r,
+                orchestra::Route::New | orchestra::Route::To { .. } | orchestra::Route::Card { .. }
+            )
+        {
+            let q = params.as_object().cloned().unwrap_or_default();
+            return match console_op(d, op, &q) {
+                Ok(v) => proto::ok(id, v),
+                Err((code, m)) => proto::err(Some(id), code, m),
+            };
+        }
+    }
     // A request about the rows on screen ("move the first one", "assign those to Robin") belongs to the stream that shows
     // them (A21.6): it has the rows as context and its own tools' results.
     if r == orchestra::Route::New && sc.card && orchestra::mentions_rows(&understood) {
@@ -3064,10 +3086,16 @@ fn route_turn(
                 Err(e) => proto::err(Some(id), Code::Internal, e),
             }
         }
-        Route::Nothing => proto::ok(
-            id,
-            json!({"said": "Nothing is waiting for a yes right now."}),
-        ),
+        Route::Nothing => {
+            let said = match super::floor::waiting().first() {
+                Some(w) => format!(
+                    "Nothing is waiting for a yes on this tab. {} waits on its own.",
+                    super::tasks::capital(&w.title)
+                ),
+                None => "Nothing is waiting for a yes right now.".into(),
+            };
+            proto::ok(id, json!({"said": said}))
+        }
         Route::OnScreen(op, params) => {
             let q = params.as_object().cloned().unwrap_or_default();
             match card_op(d, op, &q) {
@@ -3912,6 +3940,419 @@ fn emit_card(conv: i64) {
     };
     let show = super::show::public(&c.card);
     emit(c, "card", json!({"show": show}));
+}
+
+// ---- her console (A21): tabs, the visible tab, the shape ----------------------------------------------------------
+
+#[derive(Default)]
+struct ConsoleState {
+    overview: bool,
+    pinned: bool,
+    focus: bool,
+    /// Width steps chosen by "bigger" / "smaller", per stream (0: by content).
+    size: HashMap<i64, i8>,
+    /// The newest turn of each stream the person has seen (a tab counts "new" past it).
+    seen: HashMap<i64, i64>,
+    closed: Vec<i64>,
+}
+
+static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
+
+fn tab_title(c: &Conv) -> String {
+    if let Some(s) = &c.subject {
+        let mut t = s.trim_start_matches("the ").to_string();
+        if let Some(f) = t.get(..1) {
+            t = f.to_uppercase() + &t[1..];
+        }
+        return t;
+    }
+    // No subject: the card's own title ("3 open in this sprint"), else the request's words.
+    if let Some(t) = c
+        .card
+        .iter()
+        .rev()
+        .find(|b| b["type"] == "results")
+        .and_then(|b| b["title"].as_str())
+    {
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    let words: Vec<String> = c
+        .turn
+        .as_ref()
+        .map(|t| orchestra::content_words(&t.understood))
+        .unwrap_or_default()
+        .into_iter()
+        .take(3)
+        .collect();
+    let t = words.join(" ");
+    let mut t = if t.is_empty() {
+        "Request".to_string()
+    } else {
+        t
+    };
+    if let Some(f) = t.get(..1) {
+        t = f.to_uppercase() + &t[1..];
+    }
+    t
+}
+
+/// What the console shows now (`island-console`): drawn by the panel, every gesture an op (D40).
+pub fn console_block() -> Value {
+    let vis = visible_stream();
+    let waiting: Vec<(Option<i64>, String)> = {
+        let mut v: Vec<(Option<i64>, String)> = super::floor::waiting()
+            .into_iter()
+            .map(|i| (i.stream, i.title))
+            .collect();
+        if let Some(h) = super::floor::holder() {
+            v.push((h.stream, h.title));
+        }
+        v
+    };
+    let watched: Vec<i64> = DAEMON
+        .get()
+        .map(|d| {
+            super::tasks::list(&d.db(), super::tasks::LIVE)
+                .iter()
+                .filter_map(|t| t.stream)
+                .collect()
+        })
+        .unwrap_or_default();
+    let st = lock(&CONSOLE);
+    let convs = lock(&ENGINE.convs);
+    let mut list: Vec<&Conv> = convs
+        .values()
+        .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id))
+        .filter(|c| {
+            c.busy
+                || c.id == vis
+                || c.last_used.elapsed() < Duration::from_secs(10 * 60)
+                || watched.contains(&c.id)
+        })
+        .collect();
+    list.sort_by_key(|c| c.id);
+    let tabs: Vec<Value> = list
+        .iter()
+        .map(|c| {
+            let t = c.turn.as_ref();
+            let glyph = if c.busy && !t.is_some_and(|t| t.settled) {
+                "thinking"
+            } else if waiting.iter().any(|w| w.0 == Some(c.id)) {
+                "needs"
+            } else if t.is_some_and(|t| t.state == State::Error) {
+                "failed"
+            } else if watched.contains(&c.id) {
+                "watch"
+            } else {
+                "done"
+            };
+            let n = t.map_or(0, |t| t.n);
+            let fresh = c.id != vis && st.seen.get(&c.id).is_some_and(|s| n > *s);
+            json!({"stream": c.id, "title": cut_words(&tab_title(c), 28), "glyph": glyph, "fresh": fresh,
+                   "visible": c.id == vis})
+        })
+        .collect();
+    let mut turns = Vec::new();
+    let mut wide = false;
+    if let Some(c) = convs.get(&vis) {
+        if let Some(t) = c.turn.as_ref() {
+            // The stream's card is the live one (filtered, sorted, rows changed); a later turn's own words come first.
+            let has_table = t.show.iter().any(|b| b["type"] == "results");
+            let mut blocks: Vec<Value> = if t.show.is_empty() || has_table {
+                super::show::public(&c.card)
+            } else {
+                super::show::public(&t.show)
+            };
+            for b in &blocks {
+                if b["type"] == "results" && b["columns"].as_array().is_some_and(|c| c.len() >= 5) {
+                    wide = true;
+                }
+            }
+            for pr in &t.proposals {
+                if let Proposal::Pending { title, preview, .. } = pr {
+                    blocks.push(json!({"type": "preview", "title": title, "text": preview}));
+                } else {
+                    blocks.push(json!({"type": "preview", "title": pr.title(), "text": ""}));
+                }
+            }
+            let step = if c.busy && !t.settled {
+                json!({"text": t.steps.last().cloned().unwrap_or_else(|| "Working on it.".into()), "live": true})
+            } else if !t.tools.is_empty() {
+                let secs = t
+                    .timing
+                    .get("result_ms")
+                    .and_then(Value::as_i64)
+                    .map(|m| format!(" · {:.1} s", m as f64 / 1000.0));
+                json!({"text": format!("Checked {}{}", tools_words(&t.tools), secs.unwrap_or_default()), "live": false})
+            } else {
+                Value::Null
+            };
+            turns.push(json!({"turn": t.n, "heard": t.understood, "lede": t.say, "state": t.state.word(),
+                              "step": step, "blocks": blocks, "question": t.question, "choices": t.choices,
+                              "buttons": t.snapshot()["buttons"]}));
+        }
+    }
+    let has_card = turns
+        .iter()
+        .any(|t| t["blocks"].as_array().is_some_and(|b| !b.is_empty()));
+    let shape = if st.overview {
+        "overview"
+    } else if st.focus || st.pinned {
+        "console"
+    } else if has_card || tabs.len() > 1 {
+        "card"
+    } else {
+        "face"
+    };
+    let step = st.size.get(&vis).copied().unwrap_or(0);
+    let base = if wide {
+        2
+    } else if has_card {
+        1
+    } else {
+        0
+    };
+    let width = [560, 720, 880][(base + step as i32).clamp(0, 2) as usize];
+    let overview: Vec<Value> = if st.overview {
+        attention()["streams"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": st.pinned,
+           "focus": st.focus, "overview": overview})
+}
+
+fn cut_words(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(n).collect();
+    match head.rfind(' ') {
+        Some(i) => format!("{}…", &head[..i]),
+        None => format!("{head}…"),
+    }
+}
+
+fn tools_words(tools: &[String]) -> String {
+    let mut names: Vec<String> = tools.iter().map(|t| crate::face::tool_chip(t).0).collect();
+    names.dedup();
+    names.truncate(3);
+    super::tasks::join_and(&names)
+}
+
+/// The person looked at a stream's tab: what it shows counts as seen.
+fn mark_seen(conv: i64) {
+    let n = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref())
+        .map(|t| t.n);
+    if let Some(n) = n {
+        lock(&CONSOLE).seen.insert(conv, n);
+    }
+}
+
+/// Shows a tab: it becomes the visible one, and its waiting item takes the floor (the visible tab holds it, D55 (5)).
+fn show_tab(conv: i64) {
+    *lock(&VISIBLE) = conv;
+    *lock(&FOCUS) = conv;
+    {
+        let mut st = lock(&CONSOLE);
+        st.overview = false;
+        st.closed.retain(|c| *c != conv);
+    }
+    mark_seen(conv);
+    // What you see is what a yes confirms (D55 (5)): the shown tab's item takes the floor; a tab with nothing waiting
+    // leaves the floor empty, so another tab's preview can't be confirmed by a bare yes.
+    match super::floor::of_stream(conv) {
+        Some(i) => super::floor::said(i.id),
+        None => super::floor::release(),
+    }
+    attention_changed();
+}
+
+/// The streams with tabs, oldest first (for "next tab", Ctrl 1–9).
+fn tab_streams() -> Vec<i64> {
+    console_block()["tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["stream"].as_i64())
+        .collect()
+}
+
+/// `console_open {stream?}`, `console_close`, `console_pin {on}`, `console_size {step}`, `console_show {stream? |
+/// subject? | overview? | step?}`, `console_close_tab {stream? | done?}`, `console_state` (the panel's report).
+pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops::OpResult {
+    let _ = d;
+    let said = match op {
+        "console_open" => {
+            if let Some(s) = p.get("stream").and_then(Value::as_i64) {
+                show_tab(s);
+            }
+            lock(&CONSOLE).focus = true;
+            "Here.".to_string()
+        }
+        "console_close" => {
+            let mut st = lock(&CONSOLE);
+            st.focus = false;
+            st.overview = false;
+            st.pinned = false;
+            "Okay.".into()
+        }
+        "console_pin" => {
+            let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
+            lock(&CONSOLE).pinned = on;
+            if on {
+                "Pinned.".into()
+            } else {
+                "Unpinned.".into()
+            }
+        }
+        "console_size" => {
+            let step = p
+                .get("step")
+                .and_then(Value::as_i64)
+                .unwrap_or(1)
+                .clamp(-2, 2) as i8;
+            let vis = visible_stream();
+            let mut st = lock(&CONSOLE);
+            let v = st.size.entry(vis).or_insert(0);
+            *v = (*v + step).clamp(-2, 2);
+            if step > 0 {
+                "Bigger.".into()
+            } else {
+                "Smaller.".into()
+            }
+        }
+        "console_show" => {
+            if p.get("overview") == Some(&json!(true)) {
+                lock(&CONSOLE).overview = true;
+                attention_changed();
+                return attention_list(d).map(|mut r| {
+                    r["shape"] = json!("overview");
+                    r
+                });
+            }
+            let tabs = tab_streams();
+            let target = if let Some(s) = p.get("stream").and_then(Value::as_i64) {
+                Some(s)
+            } else if let Some(step) = p.get("step").and_then(Value::as_i64) {
+                let vis = visible_stream();
+                let i = tabs.iter().position(|t| *t == vis).unwrap_or(0) as i64;
+                let n = tabs.len() as i64;
+                (n > 0).then(|| tabs[((i + step).rem_euclid(n)) as usize])
+            } else if let Some(k) = p.get("index").and_then(Value::as_u64) {
+                tabs.get((k as usize).saturating_sub(1)).copied()
+            } else if let Some(subj) = p.get("subject").and_then(Value::as_str) {
+                match tab_by_subject(subj) {
+                    Ok(s) => Some(s),
+                    Err(titles) if titles.len() > 1 => {
+                        return Ok(
+                            json!({"said": format!("{}?", super::tasks::capital(&titles.join(" or ")))}),
+                        )
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let Some(t) = target else {
+                return Err((Code::NotFound, "I don't have a tab like that.".into()));
+            };
+            show_tab(t);
+            let title = lock(&ENGINE.convs)
+                .get(&t)
+                .map(tab_title)
+                .unwrap_or_default();
+            return Ok(json!({"stream": t, "said": format!("{title}.")}));
+        }
+        "console_close_tab" => {
+            let vis = visible_stream();
+            if p.get("done") == Some(&json!(true)) {
+                let done: Vec<i64> = console_block()["tabs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t["glyph"] == "done" && t["visible"] != json!(true))
+                    .filter_map(|t| t["stream"].as_i64())
+                    .collect();
+                let n = done.len();
+                lock(&CONSOLE).closed.extend(done);
+                format!(
+                    "Closed {}.",
+                    if n == 1 {
+                        "one".to_string()
+                    } else {
+                        super::tasks::number_word(n).to_lowercase()
+                    }
+                )
+            } else {
+                let s = p.get("stream").and_then(Value::as_i64).unwrap_or(vis);
+                lock(&CONSOLE).closed.push(s);
+                if s == vis {
+                    if let Some(next) = tab_streams().into_iter().next_back() {
+                        *lock(&VISIBLE) = next;
+                    }
+                }
+                "Closed.".into()
+            }
+        }
+        "console_state" => {
+            // The view's own report (A21.6): what it has in front, whether it has focus.
+            if let Some(s) = p.get("visible").and_then(Value::as_i64) {
+                if s != *lock(&VISIBLE) {
+                    *lock(&VISIBLE) = s;
+                    mark_seen(s);
+                }
+            }
+            if let Some(f) = p.get("focus").and_then(Value::as_bool) {
+                lock(&CONSOLE).focus = f;
+            }
+            return Ok(json!({}));
+        }
+        other => return Err((Code::UnknownOp, format!("unknown console op {other:?}"))),
+    };
+    attention_changed();
+    Ok(json!({"said": said}))
+}
+
+/// The tab whose subject or title matches the words; the candidates' titles when several (or none) do.
+fn tab_by_subject(words: &str) -> Result<i64, Vec<String>> {
+    let want = orchestra::content_words(words);
+    let convs = lock(&ENGINE.convs);
+    let mut scored: Vec<(usize, i64, String)> = convs
+        .values()
+        .filter(|c| c.turn.is_some())
+        .map(|c| {
+            let mut names = c.words.clone();
+            names.extend(orchestra::content_words(&tab_title(c)));
+            let n = want
+                .iter()
+                .filter(|w| {
+                    names
+                        .iter()
+                        .any(|x| x == *w || (w.len() >= 4 && x.starts_with(w.as_str())))
+                })
+                .count();
+            (n, c.id, tab_title(c))
+        })
+        .filter(|x| x.0 > 0)
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    match scored.as_slice() {
+        [one] => Ok(one.1),
+        [a, b, ..] if a.0 > b.0 => Ok(a.1),
+        many => Err(many
+            .iter()
+            .take(3)
+            .map(|x| format!("the {} one", x.2))
+            .collect()),
+    }
 }
 
 // ---- the person's answers -----------------------------------------------------------------------------------------

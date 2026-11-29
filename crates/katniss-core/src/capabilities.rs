@@ -1363,6 +1363,60 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Send it."), say("That's the prompt, done.")],
         ..BASE
     },
+    // ---- her console (A21.5, A21.7): tabs, overview, focus ------------------------------------------------------------
+    Capability {
+        op: "console_show",
+        what: "Show one of your tabs on the person's screen (each stream is a tab): by its subject in words, its place, next or previous, or the overview of everything. The tab shown holds the floor: a bare yes answers only it.",
+        class: Class::Local,
+        undo: Some("console_show the tab that was in front"),
+        args: "subject in words (the Slack one, the auth thread); step 1 or -1; index; overview true",
+        examples: &[say("Show me what happened with the Slack task."), say("Next tab."), say("Show me everything.")],
+        ..BASE
+    },
+    Capability {
+        op: "console_open",
+        what: "Open the console with keyboard focus and an input line, optionally on one tab.",
+        class: Class::Local,
+        undo: Some("console_close"),
+        args: "the stream's tab, from console_show",
+        examples: &[say("Let me type."), say("Bring it back.")],
+        ..BASE
+    },
+    Capability {
+        op: "console_close",
+        what: "Fold the console to the pill and give keyboard focus back.",
+        class: Class::Local,
+        undo: Some("console_open"),
+        examples: &[say("Hide it."), say("Fold it.")],
+        ..BASE
+    },
+    Capability {
+        op: "console_pin",
+        what: "Keep the console open (pinned) or let it fold by itself again.",
+        class: Class::Local,
+        undo: Some("console_pin the other way"),
+        args: "on true or false",
+        examples: &[say("Pin it."), say("Unpin it.")],
+        ..BASE
+    },
+    Capability {
+        op: "console_size",
+        what: "Make the console wider or narrower (560, 720, 880), kept for the tab.",
+        class: Class::Local,
+        undo: Some("console_size the other way"),
+        args: "step 1 (bigger) or -1 (smaller)",
+        examples: &[say("Bigger."), say("Make it smaller.")],
+        ..BASE
+    },
+    Capability {
+        op: "console_close_tab",
+        what: "Close the tab in front (or another), or every finished one; closed tabs stay in history.",
+        class: Class::Local,
+        undo: Some("console_show brings a closed tab back"),
+        args: "stream, from console_show; done true for every finished tab",
+        examples: &[say("Close this."), say("Close the finished ones.")],
+        ..BASE
+    },
     // ---- her console (A21.6): operations on what the person sees, no model ----------------------------------------------
     Capability {
         op: "card_filter",
@@ -2133,6 +2187,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_drop", "the person ending one of her streams (the Assistant view's End); \u{201c}drop the Slack one\u{201d} runs it without the model"),
     x(Target::Katniss, "assistant_split", "her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes"),
     x(Target::Katniss, "assistant_note", "her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes"),
+    x(Target::Katniss, "console_state", "the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action"),
     x(Target::Katniss, "news_inject", "test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1"),
     x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),
     x(Target::Katniss, "listen_stop", "the talk key going up: the person's words, heard and handed to her as a turn"),
@@ -2804,6 +2859,12 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("draft_start", "target:str!, kind:enum(t3|slack|jira), text:str, conversation:int"),
     ("draft_change", "task:int!, op:enum(append|replace_last|drop|set)!, text:str, index:int"),
     ("draft_send", "task:int!"),
+    ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
+    ("console_open", "stream:int"),
+    ("console_close", ""),
+    ("console_pin", "on:bool"),
+    ("console_size", "step:int"),
+    ("console_close_tab", "stream:int, done:bool"),
     ("card_filter", "text:str, where:str, stream:int"),
     ("card_sort", "column:str!, order:enum(asc|desc), stream:int"),
     ("card_reset", "stream:int"),

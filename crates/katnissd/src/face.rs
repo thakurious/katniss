@@ -21,6 +21,8 @@ use crate::state::Daemon;
 pub const ACTIVITY: &str = "katniss.voice";
 /// Done folds to a pill this long after her voice ends; with an Undo it stays for the undo's 30 s.
 const FOLD_AFTER: Duration = Duration::from_millis(1200);
+/// A card stays while it is used, then folds (A21.7, D55 (9)).
+const CARD_FOLD: Duration = Duration::from_secs(45);
 const DONE_TTL: f64 = 2.5;
 const UNDO_TTL: f64 = 30.0;
 
@@ -453,12 +455,15 @@ fn quiet(cache: &mut Option<(Instant, bool)>) -> bool {
 struct Panel {
     writer: Writer,
     voice: bool,
+    /// The panel draws her console (`island-console`, A21).
+    console: bool,
 }
 
 fn connect(d: &Arc<Daemon>) -> Option<Panel> {
     let mut link =
         Link::connect(&katniss_panel_link::socket_path(), Duration::from_secs(5)).ok()?;
     let voice = link.has_capability("island-voice");
+    let console = link.has_capability("island-console");
     link.call("subscribe", json!({"topics": ["island"]})).ok()?;
     let writer = link.writer();
     let (mut reader, _) = link.split();
@@ -477,7 +482,11 @@ fn connect(d: &Arc<Daemon>) -> Option<Panel> {
             }
         })
         .ok()?;
-    Some(Panel { writer, voice })
+    Some(Panel {
+        writer,
+        voice,
+        console,
+    })
 }
 
 /// The conversation the Island shows (for its buttons).
@@ -509,6 +518,42 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
         }
         "undo" => {
             engine::undo_op(d, 0, &p);
+        }
+        // Her console (A21): every click is an op (D40).
+        a if a.starts_with("tab:") => {
+            if let Ok(n) = a["tab:".len()..].parse::<i64>() {
+                let mut q = Map::new();
+                q.insert("stream".into(), json!(n));
+                let _ = engine::console_op(d, "console_show", &q);
+            }
+        }
+        a if a.starts_with("row:") => {
+            if let Ok(n) = a["row:".len()..].parse::<u64>() {
+                let mut q = Map::new();
+                q.insert("row".into(), json!(n));
+                let _ = engine::card_op(d, "card_select", &q);
+            }
+        }
+        a if a.starts_with("say:") || a.starts_with("suggest:") => {
+            let text = a.split_once(':').map_or("", |x| x.1).trim();
+            if !text.is_empty() {
+                let mut q = Map::new();
+                q.insert(
+                    "text".into(),
+                    json!(text.chars().take(2000).collect::<String>()),
+                );
+                q.insert("source".into(), json!("typed"));
+                engine::turn(d, 0, &q, &tx);
+            }
+        }
+        a if a.starts_with("focus:") => {
+            let mut q = Map::new();
+            q.insert("focus".into(), json!(a.ends_with('1')));
+            let _ = engine::console_op(d, "console_state", &q);
+            crate::assistant::engine::attention_changed();
+        }
+        "close" => {
+            let _ = engine::console_op(d, "console_close", &Map::new());
         }
         a if a.starts_with("choice:") => {
             if let Ok(n) = a["choice:".len()..].parse::<u64>() {
@@ -617,8 +662,18 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
         }
         // Done or can't: fold once her voice has ended.
         if let Some(f) = face.as_mut() {
-            if !f.folded
-                && f.settled.is_some_and(|t| t.elapsed() >= FOLD_AFTER)
+            let cb = panel
+                .as_ref()
+                .filter(|p| p.console)
+                .map(|_| crate::assistant::engine::console_block());
+            let card = cb.as_ref().is_some_and(|c| c["shape"] != "face");
+            let pinned = cb
+                .as_ref()
+                .is_some_and(|c| c["pinned"] == json!(true) || c["focus"] == json!(true));
+            let wait = if card { CARD_FOLD } else { FOLD_AFTER };
+            if !pinned
+                && !f.folded
+                && f.settled.is_some_and(|t| t.elapsed() >= wait)
                 && !crate::levels::speaking()
                 && !crate::voice_ops::playing()
                 && !crate::assistant::engine::voice_busy()
@@ -638,6 +693,13 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             let mut send = a.clone();
             if !p.voice {
                 send.as_object_mut().map(|o| o.remove("voice"));
+            }
+            if p.console {
+                // Her console (A21): tabs, the visible tab's turn and card; the panel draws it at card size.
+                let c = crate::assistant::engine::console_block();
+                if c["shape"] != "face" {
+                    send["console"] = c;
+                }
             }
             if posted
                 .as_ref()

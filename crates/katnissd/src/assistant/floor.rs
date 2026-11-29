@@ -113,6 +113,11 @@ pub fn heard(stream: i64) {
     }
 }
 
+/// Nothing holds the floor (the visible tab has nothing waiting, A21.5): every item waits, none answers a bare yes.
+pub fn release() {
+    lock().holder = None;
+}
+
 pub fn get(id: u64) -> Option<Item> {
     lock().items.iter().find(|i| i.id == id).cloned()
 }

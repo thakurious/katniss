@@ -28,6 +28,14 @@ A detail is `{title?, subtitle?, accessories?, properties?, blocks[], actions_hi
 | `metrics` | `items[]`: `{label, value, tone?, sparkline?}` | 2–4 tiles in a row, value in `numeric` 15 px, optional sparkline (Process Monitor, Usage) |
 | `actions_hint` | `text` | one `caption` line at the end in `text-secondary`, e.g. "↵ sends exactly this. Ctrl Delete throws it away." |
 
+### Her console's blocks (A21)
+
+| Block | Fields | Drawn as |
+| --- | --- | --- |
+| `results` | `title`, `columns[]`, `rows[{cells[], entity?, said}]`, `total`, `matched`, `where?`, `sort?`, `selected?`, `live?` | a table drawn from the turn's own tool results (never retyped); entity rows; filter and sort by voice; see `components/Console` |
+| `suggestions` | `items[]` (≤ 3) | chips, each something to say; a click says it |
+| `preview` | `title`, `text` | what a yes would send, framed in her light, with Send and Don't send: the floor's item |
+
 ### Inline text
 
 Inline text is a small, safe markup: `**strong**`, `*emphasis*`, `` `code` ``, `[label](url)`, `[n]` citations, `{day:2026-11-25}` dates (rendered with the date rules: "Today", "Fri", "27 Nov"), `{key:Ctrl K}` keycaps. Katniss renders it to Qt `StyledText` with token colors; nothing else is interpreted. Links are `accent-text` with a 40 % underline. `[[Obsidian links]]` become links labelled with their last path segment.

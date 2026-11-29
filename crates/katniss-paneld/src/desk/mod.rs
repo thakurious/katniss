@@ -297,6 +297,8 @@ impl Desk {
             "island",
             // Her face on the Island (A17.12): the `voice` block and the `voice_level` topic.
             "island-voice",
+            // Her console (A21): the `console` block on her activity.
+            "island-console",
             "procs",
             "system",
             "timers",
@@ -435,8 +437,11 @@ impl Desk {
         let host = &*self.host;
         let now = clock::now();
         match op {
-            Op::IslandPost { activity } => {
+            Op::IslandPost { mut activity } => {
                 validate_activity(&activity)?;
+                if let Some(c) = activity.console.as_mut() {
+                    normalize_console(c);
+                }
                 let ttl = activity.ttl.is_some();
                 self.island.post(activity);
                 if ttl {
@@ -1029,6 +1034,56 @@ fn validate_activity(a: &IslandActivity) -> Result<(), (ErrorCode, String)> {
     if let Some(v) = &a.voice {
         validate_voice(v)?;
     }
+    if let Some(c) = &a.console {
+        validate_console(c)?;
+    }
+    Ok(())
+}
+
+/// Her console's Markdown becomes the renderer's blocks here (one renderer, `blocks.rs`), so the QML draws blocks only.
+fn normalize_console(c: &mut serde_json::Value) {
+    let Some(turns) = c.get_mut("turns").and_then(serde_json::Value::as_array_mut) else {
+        return;
+    };
+    for t in turns {
+        let Some(blocks) = t
+            .get_mut("blocks")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let mut out = Vec::new();
+        for b in blocks.drain(..) {
+            if b["type"] == "markdown" {
+                if let serde_json::Value::Array(a) =
+                    crate::blocks::markdown_to_blocks(b["text"].as_str().unwrap_or(""))
+                {
+                    out.extend(a);
+                }
+            } else {
+                out.push(b);
+            }
+        }
+        *blocks = out;
+    }
+}
+
+fn validate_console(c: &serde_json::Value) -> Result<(), (ErrorCode, String)> {
+    if !c.is_object() {
+        return Err(bad("console is an object"));
+    }
+    if c.to_string().len() > 256 * 1024 {
+        return Err(bad("the console block is at most 256 KiB"));
+    }
+    let shape = c
+        .get("shape")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("card");
+    if !["pill", "face", "card", "console", "overview"].contains(&shape) {
+        return Err(bad(
+            "console.shape is pill, face, card, console or overview",
+        ));
+    }
     Ok(())
 }
 
@@ -1043,6 +1098,8 @@ pub const VOICE_STATES: &[&str] = &[
     "confirm",
     "done",
     "error",
+    // An announcement (A18.5): her face while she says news, then it folds.
+    "news",
 ];
 
 fn validate_voice(v: &serde_json::Value) -> Result<(), (ErrorCode, String)> {
