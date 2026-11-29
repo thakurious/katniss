@@ -430,6 +430,46 @@ pub fn things(text: &str, people: &[String]) -> Vec<Thing> {
     out
 }
 
+impl Thing {
+    /// The narrator's family for the same work (`narrate::work`), and the person it names, if any: a host line about
+    /// work the acknowledgement already named would say it twice.
+    pub fn family(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Thing::Messages(p) | Thing::Person(p) => ("slack", Some(p)),
+            Thing::MessageTo(p) => ("slack_write", Some(p)),
+            Thing::Slack => ("slack", None),
+            Thing::Sprint | Thing::Jira(_) => ("jira", None),
+            Thing::Mail => ("mail", None),
+            Thing::Meetings(_) => ("meetings", None),
+            Thing::Day => ("day", None),
+            Thing::Todos => ("todos", None),
+            Thing::Memory => ("memory", None),
+            Thing::PullRequests => ("code", None),
+            Thing::Time => ("time", None),
+        }
+    }
+}
+
+impl Cell {
+    /// What the acknowledgement named aloud (nothing for a plain commitment: it names no place).
+    pub fn named(&self) -> Vec<Thing> {
+        match self {
+            Cell::Topical(t) => vec![t.clone()],
+            Cell::Commitment(ts) => {
+                if variants(self)
+                    .iter()
+                    .any(|l| COMMIT_PLAIN.contains(&l.as_str()))
+                {
+                    Vec::new()
+                } else {
+                    ts.clone()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// The cell for a request in a situation.
 pub fn cell(text: &str, people: &[String], s: &Situation) -> Cell {
     if s.answer || s.follow_up {

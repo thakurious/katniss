@@ -2751,6 +2751,42 @@ is walked through. A countdown or reminder is not a capability yet (open questio
 - A corrected name is right the next time it is misheard the same way (test with the aliases table).
 - The names set, run through the whole chain, has ≥ 14/15 right and no wrong action.
 
+### A17.13 Sounding like a person (the research's stages 0–4; built 2026-11-29, branch `a17-human`)
+The human asked for the five stages of `docs/research/making-katniss-sound-human/report.md`, plus continuous feedback during
+long work that never slows the model. What was built, and what it measured (live, D49, `katniss assistant eval`):
+
+**Stage 0, measuring.** Every line she says or meant to say is journaled (`assistant_lines`, migration 019: slot, situation,
+mood, timings from key-up, outcome, how much was heard); a turn keeps its timings and model cost (`assistant_turns.timing`).
+`assistant_released` marks the key going up; `assistant_stats` / `katniss assistant stats` compute the report's numbers.
+`katniss assistant eval` (opt-in: `--live` or `KATNISS_LIVE=1`) runs `evals/assistant/requests.json` (27 requests, 31
+turns, five of them 8–10 s) as voice turns against a temporary daemon of the build on a copy of the live data, every turn a
+try-out, her real voice discarded at its real pace (`KATNISS_VOICE_SINK=discard`), and reports model requests and use.
+
+**Stage 1, choice and timing.** `ack.rs` chooses by situation (nothing on the fast path, for an answer, for a quick
+follow-up; topical; a commitment for several places; after a no; a retry; 6–12 lines a cell, no-repeat history, never a
+result); her acknowledgements are rendered ahead per voice (`clips.rs`, `~/.cache/katniss/voice-clips/`) and a line not
+ready gives way to one that is; earcons from sine tones on key-down and key-up. Her prompt: lead with the result, one to
+three sentences, her last six openings each turn, what was already said aloud, rotating samples labelled as inspiration.
+Nothing waits for her voice: the outcome is sent when known; her sentences are spoken as they stream
+(`--include-partial-messages`); while she works the narrator fills silences over 2 s with what is new (her preamble, the
+running tool, a partial result while more work follows, a slow tool, then a "still" line naming the work), never two lines
+starting within 2.5 s; her question is asked the moment she asks it and a quick answer waits for her closing round trip;
+a refused change is said at once in her words; each thing is said once; at most three sentences of an answer are spoken;
+barge-in keeps in her context only what was heard. `native/katniss-say.c` keeps Supertonic/Pocket loaded (first audio
+0.4 s instead of 2.4 s a line). Her published tool schemas are compacted (81.8 → 67.9 kB read on every model request).
+
+**Stage 2, situation and mood.** A one-line situation per turn; a closed set of mood tags (`voices::MOODS`) she puts on each
+spoken part, checked and stripped; emotion banks rendered offline with VoiceDesign (`scripts/a17-voice-moods.py`, best of
+four takes per mood, each checked with `katniss-voiceprint` against its persona and every other); `katniss-tts` switches
+take per line (`@<mood>\t<text>`). The ack and update pools were widened once with lines the real model proposed.
+
+**Stage 3, judge and listen.** `katniss assistant judge` (one batched call per run, the report's yes/no rubric; saved
+verdicts in `evals/assistant/verdicts/`, replayed by a fake-claude test); blind before/after clips
+(`scripts/a17-listening-clips.py`).
+
+**Stage 4** is measured and asked (nothing downloaded): see PROGRESS.
+
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

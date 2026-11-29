@@ -237,6 +237,9 @@ Op names: plain for `katnissd` (`todo_status`), `katniss-panel.` for Katniss (`p
 | CLI | katniss assistant: pick a choice, yes / no to a preview | `assistant_answer` | — | — | a number, the choice's words, yes or no | "The second one", "Yes, send it" | excluded: only the person answers her (D31) |
 | CLI | katniss assistant: undo what she just did | `assistant_undo` | local | — | none | "Undo that" (fast path, no model) | excluded: the person's Undo on her turn |
 | CLI | (her conversations, kept a week) | `assistant_list`, `assistant_get` | read | — | how many days | "What did I ask you yesterday?" | op-only |
+| CLI | katniss assistant stats: how she has sounded (repetition, acknowledgements, timings, model requests) | `assistant_stats` | read | — | how many days back | "How repetitive have you been this week?" | op-only |
+| Ears | the talk key going up (her timings start there; the key-up sound) | `assistant_released` | — | — | none | — | excluded: the talk key going up, not an action she takes |
+| CLI | katniss assistant eval / judge (D49: the live evaluation and its judge) | — (CLI only: a temporary daemon and `claude -p`) | spend | — | — | — | excluded: a developer's measurement run, opt-in, never by voice |
 
 ## 2. Katniss
 
@@ -361,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 51 op-only, 22 excluded
+### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 23 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -457,6 +460,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `integration_options` | read | — | slack or gmail | none | "Which Slack channels could you follow?" | op-only |
 | `assistant_list` | read | — | how many days back | none | "What did I ask you yesterday?" | op-only |
 | `assistant_get` | read | — | the conversation, from assistant_list | none | "What did you tell me this morning about the sprint?" | op-only |
+| `assistant_stats` | read | — | how many days back | none | "How repetitive have you been this week?" | op-only |
 | `ask` | spend | — | the question in words | none | "Ask Katniss what we decided about retries." | op-only |
 | `ask_cancel` | local | ask again | none | none | "Stop that answer." | op-only |
 | `settings_set` | system | — | the setting by its words (agent writes, primary agent, compose mail); the value in words | none | "Turn off agent writes." | op-only |
@@ -492,6 +496,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_stop` | — | — | — | none | — | excluded: the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it |
 | `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
 | `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
+| `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |
 
 ### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 27 excluded
 

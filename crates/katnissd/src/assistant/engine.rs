@@ -1292,6 +1292,8 @@ struct Narrator {
     news: std::collections::VecDeque<(String, usize)>,
     still: usize,
     last_work: Option<narrate::Work>,
+    /// What her acknowledgement already named (family, person): a host line about the same work isn't said.
+    named: Vec<(&'static str, Option<String>)>,
 }
 
 /// Silence (end of her last line to now) before the host fills it, and the least time between two lines' starts.
@@ -1308,6 +1310,7 @@ impl Narrator {
             news: std::collections::VecDeque::new(),
             still: 0,
             last_work: None,
+            named: Vec::new(),
         }
     }
 
@@ -1319,7 +1322,14 @@ impl Narrator {
     fn started(&mut self, d: &Arc<Daemon>, speak: bool, id: &str, name: &str, args: &Value) {
         let wk = narrate::work(name, args, &self.people);
         // One line, chosen now and rendered ahead: rendering every variant clogged the voice for the lines that count.
-        let doing = Self::pick("doing", &narrate::doing(&wk));
+        let already = self.named.iter().any(|(f, p)| {
+            *f == wk.family && p.as_ref().is_none_or(|p| wk.object.contains(p.as_str()))
+        });
+        let doing = if already {
+            None
+        } else {
+            Self::pick("doing", &narrate::doing(&wk))
+        };
         if speak {
             if let Some(l) = &doing {
                 mouth(d).prepare(l, None);
@@ -1503,6 +1513,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     let sit = situation(d, conv, &understood, &ask);
     // The acknowledgement: chosen by the situation, often nothing (stage 1).
     let mut said_aloud: Option<String> = None;
+    let mut ack_named: Vec<(&'static str, Option<String>)> = Vec::new();
     if speak {
         seed_history(d);
         let (cell, line) = {
@@ -1527,6 +1538,19 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             }
             other => other,
         };
+        if line
+            .as_ref()
+            .is_some_and(|l| ack::variants(&cell).contains(l))
+        {
+            ack_named = cell
+                .named()
+                .iter()
+                .map(|t| {
+                    let (f, p) = t.family();
+                    (f, p.map(str::to_string))
+                })
+                .collect();
+        }
         if let Some(l) = line {
             let s = json!({"cell": cell.name(), "follow_up": sit.ack.follow_up, "answer": sit.ack.answer,
                            "retry": sit.ack.retry, "after_no": sit.ack.after_no, "terse": sit.ack.terse});
@@ -1676,6 +1700,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     let mut last_line = Instant::now();
     let mut util: Option<f64> = u.as_ref().and_then(katniss_llm::Utilization::max);
     let mut nar = Narrator::new(people.clone());
+    nar.named = ack_named;
     // Her sentences as they stream: spoken when there is room, their slot decided when it is known whether a tool
     // call follows (a step) or the turn ends (the reply).
     let mut splitter = speech::Splitter::default();

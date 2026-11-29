@@ -1248,3 +1248,38 @@ fn the_saved_live_verdicts_replay_to_their_scores() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// What her acknowledgement named isn't named again by the host while the same work runs ("Your todos…" then
+/// "Going through your todos." says it twice); a silence is still filled, with something else.
+#[test]
+fn the_host_doesnt_repeat_what_the_acknowledgement_named() {
+    let fx = start_voiced("acknamed", "", ONE_TODO, Some("40:20"));
+    fx.root.tape(json!([
+        {"steps": [{"tool": "list_todos", "args": {}, "slow": 3.5}, {"sleep": 0.5}],
+         "final": "[brisk] One thing: the pacing report."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (conv, _, _) = voiced_turn(&mut p, None, "what's on my plate today?");
+    let lines = lines_when_quiet(&mut p, conv);
+    let ack = lines
+        .iter()
+        .find(|l| l["slot"] == "ack")
+        .expect("an acknowledgement");
+    assert_eq!(ack["situation"]["cell"], "topical", "{ack}");
+    let host: Vec<&str> = lines
+        .iter()
+        .filter(|l| l["slot"] == "host" && l["outcome"] == "said")
+        .map(|l| l["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        host.iter()
+            .all(|h| !h.contains("todos") && !h.contains("list")),
+        "{host:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| matches!(l["slot"].as_str(), Some("still" | "slow" | "host"))),
+        "the silence was still filled: {lines:?}"
+    );
+}
