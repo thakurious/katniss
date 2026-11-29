@@ -174,6 +174,14 @@ impl Server {
         self
     }
 
+    /// The director's tools (A22.5): hers, with her topics and `say`, without the streams' tools.
+    pub fn director(mut self) -> Self {
+        self.tools = assistant::director();
+        self.instructions = assistant::INSTRUCTIONS;
+        self.compact = true;
+        self
+    }
+
     /// Adds the live Slack and Jira tools (D42) the daemon lists.
     pub fn with_remote(mut self, backend: &mut dyn Backend) -> Self {
         let taken: Vec<&'static str> = self.tools.iter().map(|t| t.name).collect();
@@ -379,11 +387,16 @@ pub fn run(
     paths: &katniss_core::paths::Paths,
     dry_run: bool,
     assistant: Option<i64>,
+    director: bool,
 ) -> anyhow::Result<std::process::ExitCode> {
     let config = katniss_core::settings::load(paths)?;
     let mut server = Server::new(config.mcp.max_result_bytes as usize);
     if assistant.is_some() {
-        server = server.assistant();
+        server = if director {
+            server.director()
+        } else {
+            server.assistant()
+        };
     }
     let daemon = match assistant {
         Some(n) => Daemon::assistant(paths.socket(), n),

@@ -180,6 +180,35 @@ work; it reads it with its next message."
     }
 }
 
+/// `say` (A22.5): a short line of hers spoken now, while she works on a long chain.
+fn say() -> Tool {
+    Tool {
+        name: "say",
+        title: "Say a line now",
+        description: "Say one short line aloud right now, while you keep working (\"Checking Slack and the ticket.\"): what \
+you are doing, never a result you don't have yet. At most one every few seconds; your answer still comes at the end."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "text": {"type": "string", "description": "The line, one short sentence."}},
+            "required": ["text"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("assistant_say", Value::Object(args.clone()))),
+    }
+}
+
+/// The ops only the director has (A22.5): the streams' list leaves them out, and the director's leaves out the
+/// streams' own tools.
+const DIRECTOR_OPS: &[&str] = &[
+    "topic_open",
+    "topic_rename",
+    "topic_list",
+    "system_now",
+    "machine_set",
+    "remember",
+    "forget",
+    "memories",
+];
+
 /// Every tool she has: the agents' tools, `ask_person`, `stream_split`, `stream_note`, and one for each capability no
 /// agent tool reaches.
 pub fn all() -> Vec<Tool> {
@@ -187,8 +216,34 @@ pub fn all() -> Vec<Tool> {
     out.push(ask_person());
     out.push(stream_split());
     out.push(stream_note());
+    out.extend(generated_all(false));
+    out
+}
+
+/// The director's tools (A22.5): the agents' tools, `ask_person`, `say`, and one for each capability no agent tool
+/// reaches, her topics, the machine and her memory among them. One session holds every topic, so the streams' tools
+/// (`stream_split`, `stream_note`) aren't hers.
+pub fn director() -> Vec<Tool> {
+    let mut out = tools::all();
+    out.push(ask_person());
+    out.push(say());
+    out.extend(generated_all(true));
+    out
+}
+
+fn generated_all(director: bool) -> Vec<Tool> {
+    let mut out: Vec<Tool> = Vec::new();
+    let taken: Vec<&'static str> = tools::all()
+        .iter()
+        .map(|t| t.name)
+        .chain(["ask_person", "say", "stream_split", "stream_note"])
+        .collect();
     let mut seen: Vec<(Target, &str, Option<&str>)> = Vec::new();
-    for c in caps::CAPABILITIES.iter().filter(|c| c.tools.is_empty()) {
+    for c in caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.tools.is_empty())
+        .filter(|c| director || !(c.target == Target::Katniss && DIRECTOR_OPS.contains(&c.op)))
+    {
         // The panel's system_run is one tool for its kinds; Katniss's variants are each their own.
         let key = match c.target {
             Target::Panel => (c.target, c.op, None),
@@ -207,7 +262,7 @@ pub fn all() -> Vec<Tool> {
             vec![c]
         };
         let mut t = generated(c, &siblings);
-        if out.iter().any(|o| o.name == t.name) {
+        if taken.contains(&t.name) || out.iter().any(|o| o.name == t.name) {
             // A panel op named like one of hers (`search`, `status`): say whose it is.
             t.name = Box::leak(format!("panel_{}", t.name).into_boxed_str());
             t.title = t.name;
@@ -233,7 +288,11 @@ mod tests {
 
     #[test]
     fn every_capability_is_one_of_her_tools_and_names_are_unique() {
-        let tools = all();
+        every_capability_is_one_of(all(), false);
+        every_capability_is_one_of(director(), true);
+    }
+
+    fn every_capability_is_one_of(tools: Vec<Tool>, director: bool) {
         let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
         names.sort_unstable();
         let n = names.len();
@@ -251,8 +310,12 @@ mod tests {
             );
             assert_eq!(t.schema["type"], "object", "{}", t.name);
         }
-        // Each capability is reached: by an agent tool it lists, or by the generated tool calling its op.
-        for c in caps::CAPABILITIES {
+        // Each capability is reached: by an agent tool it lists, or by the generated tool calling its op. The
+        // director's own ops are only in the director's list.
+        for c in caps::CAPABILITIES
+            .iter()
+            .filter(|c| director || !(c.target == Target::Katniss && DIRECTOR_OPS.contains(&c.op)))
+        {
             if !c.tools.is_empty() {
                 for name in c.tools {
                     assert!(
@@ -324,9 +387,42 @@ mod tests {
 
     /// "All of them, but optimized" (the human, 2026-11-28): what she reads stays bounded. Each model round trip
     /// re-reads it from the prompt cache, so the size is the cost of a cold start, measured here.
+    /// The director's list (A22.5) has her topics, the machine, her memory and `say`, and none of the streams' tools;
+    /// the streams' list has none of the director's.
+    #[test]
+    fn the_director_s_tools_are_hers_and_the_streams_tools_are_not() {
+        let names = |v: Vec<Tool>| v.iter().map(|t| t.name).collect::<Vec<_>>();
+        let d = names(director());
+        for want in [
+            "say",
+            "ask_person",
+            "topic_open",
+            "topic_list",
+            "system_now",
+            "machine_set",
+            "remember",
+            "memories",
+            "console_show",
+            "card_filter",
+        ] {
+            assert!(d.contains(&want), "{want} missing");
+        }
+        assert!(!d.contains(&"stream_split") && !d.contains(&"stream_note"));
+        let s = names(all());
+        assert!(!s.contains(&"topic_open") && !s.contains(&"say") && s.contains(&"stream_split"));
+        let mut u = d.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), d.len(), "names are unique");
+    }
+
     #[test]
     fn her_tool_list_stays_small() {
-        let tools = all();
+        her_list_stays_small(all());
+        her_list_stays_small(director());
+    }
+
+    fn her_list_stays_small(tools: Vec<Tool>) {
         // What her server sends (`tools/list` in the assistant scope): name, title, description and the compact schema
         // (`published`). Measured on the raw schema before 2026-11-29, which she never reads and which left the title out.
         let text: String = tools

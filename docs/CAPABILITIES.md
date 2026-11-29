@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 102 op-only, 33 excluded
+### Katniss (`katnissd`): 54 voice-ready, 110 op-only, 34 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -480,6 +480,14 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `console_size` | local | console_size the other way | step 1 (bigger) or -1 (smaller) | none | "Bigger." | op-only |
 | `console_scroll` | local | console_scroll the other way | step 1 (down) or -1 (up); to top or bottom | none | "Scroll down." | op-only |
 | `console_close_tab` | local | console_show brings a closed tab back | stream, from console_show; done true for every finished tab | none | "Close this." | op-only |
+| `topic_open` | local | console_show the tab that was in front | title, two to four words | none | "Let's go back to the refund topic." | op-only |
+| `topic_rename` | local | topic_rename back to the old title | topic (its number from topic_list or the screen); title | none | "Call that tab Refunds." | op-only |
+| `topic_list` | read | — | closed true to include the closed ones | none | "What have we talked about today?" | op-only |
+| `system_now` | read | — | none | none | "How much battery do I have?" | op-only |
+| `machine_set` | local | machine_set the values it reports as before | volume or brightness as a number or a step in words (up, down, a bit louder); mute true or false | none | "Turn the volume down a bit." | op-only |
+| `remember` | local | forget the memory it made | kind (alias, preference or fact); text, one short sentence | none | "No, I meant Sasha." | op-only |
+| `forget` | local | remember the same text again | memory (its number) or text (its words) | none | "Forget that my tickets go in AD." | op-only |
+| `memories` | read | — | none | none | "What do you remember about me?" | op-only |
 | `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
 | `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |
 | `card_reset` | local | card_filter or card_sort again | none | none | "Show all of them again." | op-only |
@@ -550,6 +558,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_drop` | — | — | — | none | — | excluded: the person ending one of her streams (the Assistant view's End); “drop the Slack one” runs it without the model |
 | `assistant_split` | — | — | — | none | — | excluded: her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes |
 | `assistant_note` | — | — | — | none | — | excluded: her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes |
+| `assistant_say` | — | — | — | none | — | excluded: her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes |
 | `console_state` | — | — | — | none | — | excluded: the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action |
 | `news_inject` | — | — | — | none | — | excluded: test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1 |
 | `listen_start` | — | — | — | none | — | excluded: the talk key going down: opens the mic for the person; she never opens it herself |

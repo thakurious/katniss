@@ -161,7 +161,7 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
         st.after_call = true;
     }
     st.was_recording = rec;
-    if crate::ears::holding() || super::engine::voice_busy() {
+    if crate::ears::holding() || super::engine::voice_busy() || super::director::busy() {
         return;
     }
     if super::engine::quiet_secs() < PAUSE.as_secs_f64() {
@@ -198,6 +198,10 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
         (keep, None)
     };
     if items.is_empty() {
+        // The director (A22): what waits is on its tab, and hers to bring up; the host doesn't re-offer it.
+        if super::director::on(d) {
+            return;
+        }
         return offer_waiting(d, st);
     }
     // A floor item answered by the person a moment ago is never talked over by its own news: the floor must be free.
@@ -209,6 +213,34 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
     }
     items.sort_by_key(|n| rank(&n.priority));
     let now_items: Vec<News> = items.into_iter().take(MAX_ITEMS).collect();
+    // The director (A22, D56 (9)): the manners stay here (the pause, no call, no Do Not Disturb, never over the person);
+    // whether to say it, and in what words, is hers.
+    if super::director::on(d) {
+        let lines: Vec<String> = now_items
+            .iter()
+            .map(|n| {
+                let mut l = format!("[{}] {}", n.priority.replace('_', " "), n.said);
+                if let Some(o) = &n.offer {
+                    l.push_str(&format!(" (you could offer: {o})"));
+                }
+                if let Some(t) = n.task {
+                    l.push_str(&format!(" (task {t})"));
+                }
+                if let Some(lead) = lead {
+                    l = format!("{lead} {l}");
+                }
+                l
+            })
+            .collect();
+        mark(
+            d,
+            &now_items.iter().map(|n| n.id).collect::<Vec<_>>(),
+            "said",
+        );
+        super::engine::attention_changed();
+        super::director::news(d, &lines);
+        return;
+    }
     let lines: Vec<(String, Option<String>)> = now_items
         .iter()
         .map(|n| (n.said.clone(), n.offer.clone()))

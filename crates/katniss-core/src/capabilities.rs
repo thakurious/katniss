@@ -1426,6 +1426,71 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Close this."), say("Close the finished ones.")],
         ..BASE
     },
+    // ---- the director (A22.5): her topics, the machine now, her memory ---------------------------------------------------
+    Capability {
+        op: "topic_open",
+        what: "Open a topic (a tab of the day's conversation) by its title, or go back to one already open with that title; it comes to the front and the reply you are writing belongs to it. Your reply's first line `topic: <title>` does the same.",
+        class: Class::Local,
+        undo: Some("console_show the tab that was in front"),
+        args: "title, two to four words",
+        examples: &[say("Let's go back to the refund topic."), say("New topic: the offsite.")],
+        ..BASE
+    },
+    Capability {
+        op: "topic_rename",
+        what: "Rename a topic's tab.",
+        class: Class::Local,
+        undo: Some("topic_rename back to the old title"),
+        args: "topic (its number from topic_list or the screen); title",
+        examples: &[say("Call that tab Refunds.")],
+        ..BASE
+    },
+    Capability {
+        op: "topic_list",
+        what: "Today's topics: number, title, whether open, working, waiting for a yes or done, and which is in front.",
+        args: "closed true to include the closed ones",
+        examples: &[say("What have we talked about today?"), say("Which tabs are open?")],
+        ..BASE
+    },
+    Capability {
+        op: "system_now",
+        what: "The machine right now: battery and power, network and Wi-Fi, volume and mute, screen brightness, locked or idle, Do Not Disturb, a recorded call, load and memory.",
+        examples: &[say("How much battery do I have?"), say("Am I on Wi-Fi?"), say("What's the volume?")],
+        ..BASE
+    },
+    Capability {
+        op: "machine_set",
+        what: "Set the speaker volume (0 to 100, or up or down by a step), mute or unmute it, or set the screen brightness (0 to 100, or a step).",
+        class: Class::Local,
+        undo: Some("machine_set the values it reports as before"),
+        args: "volume or brightness as a number or a step in words (up, down, a bit louder); mute true or false",
+        examples: &[say("Turn the volume down a bit."), say("Brightness to fifty."), say("Mute the sound.")],
+        ..BASE
+    },
+    Capability {
+        op: "remember",
+        what: "Keep something the person told you for every later day: an alias (a name misheard or said differently: \"Sagar is Sasha\"), a preference (\"my tickets go in AD\") or a fact. Kept until forgotten; the person sees the list in Settings.",
+        class: Class::Local,
+        undo: Some("forget the memory it made"),
+        args: "kind (alias, preference or fact); text, one short sentence",
+        examples: &[say("No, I meant Sasha."), say("Always put my tickets in AD.")],
+        ..BASE
+    },
+    Capability {
+        op: "forget",
+        what: "Drop one thing you were told to remember, by its number from memories or its words.",
+        class: Class::Local,
+        undo: Some("remember the same text again"),
+        args: "memory (its number) or text (its words)",
+        examples: &[say("Forget that my tickets go in AD.")],
+        ..BASE
+    },
+    Capability {
+        op: "memories",
+        what: "What you were told to remember: aliases, preferences and facts, with their numbers.",
+        examples: &[say("What do you remember about me?")],
+        ..BASE
+    },
     // ---- her console (A21.6): operations on what the person sees, no model ----------------------------------------------
     Capability {
         op: "card_filter",
@@ -2379,6 +2444,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_drop", "the person ending one of her streams (the Assistant view's End); \u{201c}drop the Slack one\u{201d} runs it without the model"),
     x(Target::Katniss, "assistant_split", "her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes"),
     x(Target::Katniss, "assistant_note", "her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes"),
+    x(Target::Katniss, "assistant_say", "her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes"),
     x(Target::Katniss, "console_state", "the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action"),
     x(Target::Katniss, "news_inject", "test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1"),
     x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),
@@ -3061,6 +3127,14 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("draft_start", "target:str!, kind:enum(t3|slack|jira), text:str, conversation:int"),
     ("draft_change", "task:int!, op:enum(append|replace_last|drop|set)!, text:str, index:int"),
     ("draft_send", "task:int!"),
+    ("topic_open", "title:str!"),
+    ("topic_rename", "topic:int!, title:str!"),
+    ("topic_list", "closed:bool"),
+    ("system_now", ""),
+    ("machine_set", "volume:any, brightness:any, mute:bool"),
+    ("remember", "kind:enum(alias|preference|fact)!, text:str!"),
+    ("forget", "memory:int, text:str"),
+    ("memories", ""),
     ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
     ("console_open", "stream:int"),
     ("console_close", ""),

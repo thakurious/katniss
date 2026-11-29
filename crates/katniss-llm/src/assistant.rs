@@ -279,6 +279,11 @@ pub struct TurnEnd {
     pub cache_write_tokens: i64,
     pub output_tokens: i64,
     pub duration_ms: i64,
+    /// How big her conversation is now: the last request's whole input (fresh, cached and written), from the
+    /// result's per-request `iterations` (A22.3: the session is compacted past a threshold). 0 when not reported.
+    pub context_tokens: i64,
+    /// The turn was cut short by an interrupt (A22.8): `stop_reason` null and no result text.
+    pub interrupted: bool,
 }
 
 fn strip(name: &str) -> String {
@@ -386,6 +391,27 @@ pub fn parse_line(line: &str, now: i64) -> Option<Line> {
                 cache_write_tokens: tokens("cache_creation_input_tokens"),
                 output_tokens: tokens("output_tokens"),
                 duration_ms: v["duration_ms"].as_i64().unwrap_or(0),
+                context_tokens: usage["iterations"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .map_or(0, |it| {
+                        [
+                            "input_tokens",
+                            "cache_creation_input_tokens",
+                            "cache_read_input_tokens",
+                        ]
+                        .iter()
+                        .map(|k| it[*k].as_i64().unwrap_or(0))
+                        .sum()
+                    }),
+                // As the CLI ends an interrupted turn (2026-11-29): `is_error`, `error_during_execution`,
+                // `terminal_reason: aborted_streaming`, no `result`.
+                interrupted: v["terminal_reason"]
+                    .as_str()
+                    .is_some_and(|r| r.starts_with("aborted"))
+                    || v["subtype"] == "error_during_execution"
+                        && v["stop_reason"].is_null()
+                        && v["result"].is_null(),
             }))
         }
         _ => None,
@@ -531,6 +557,17 @@ mod tests {
             Some(Line::BlockStop)
         );
         assert_eq!(parse_line("not json", 0), None);
+        // An interrupted turn (spike S3, the CLI's own line trimmed).
+        let cut = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"stop_reason":null,"terminal_reason":"aborted_streaming","num_turns":2,"usage":{"input_tokens":1,"iterations":[{"input_tokens":5,"cache_read_input_tokens":900,"cache_creation_input_tokens":100}]}}"#;
+        let Some(Line::Result(e)) = parse_line(cut, 0) else {
+            panic!()
+        };
+        assert!(e.interrupted && !e.ok && !e.rate_limited);
+        assert_eq!(e.context_tokens, 1005);
+        let Some(Line::Result(e)) = parse_line(end, 0) else {
+            panic!()
+        };
+        assert!(!e.interrupted);
     }
 
     #[test]

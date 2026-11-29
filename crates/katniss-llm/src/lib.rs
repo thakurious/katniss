@@ -6,6 +6,7 @@ pub mod ask;
 pub mod assistant;
 pub mod claude;
 pub mod client;
+pub mod director;
 pub mod features;
 pub mod group;
 pub mod litellm;

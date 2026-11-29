@@ -48,7 +48,7 @@ pub fn katniss_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("katniss"))
 }
 
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
+pub(super) fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -86,17 +86,28 @@ impl Brain {
             system_file: &system_file,
             mcp_config: &mcp_file,
         });
-        let mut child = Command::new(&s.claude_bin)
-            .args(&args)
-            .current_dir(&s.cwd)
-            .env("CLAUDE_CONFIG_DIR", &s.config_dir)
+        Self::spawn(&s.claude_bin, &s.config_dir, &s.cwd, &args)
+    }
+
+    /// Starts `claude` with these arguments in the assistant's account, without an API key, in `cwd`.
+    pub fn spawn(
+        claude_bin: &str,
+        config_dir: &Path,
+        cwd: &Path,
+        args: &[String],
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(cwd).map_err(|e| e.to_string())?;
+        let mut child = Command::new(claude_bin)
+            .args(args)
+            .current_dir(cwd)
+            .env("CLAUDE_CONFIG_DIR", config_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("can't start `{}`: {e}", s.claude_bin))?;
+            .map_err(|e| format!("can't start `{claude_bin}`: {e}"))?;
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr_pipe = child.stderr.take().ok_or("no stderr")?;
@@ -135,6 +146,13 @@ impl Brain {
             .map_err(|_| self.why_gone())
     }
 
+    /// Sends one raw line (a control request: the interrupt, A22.8).
+    pub fn send_line(&mut self, line: &str) -> Result<(), String> {
+        writeln!(self.stdin, "{line}")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|_| self.why_gone())
+    }
+
     /// The next line within `timeout`: `Ok(None)` on a timeout, `Err` when the process ended.
     pub fn next(&self, timeout: Duration) -> Result<Option<String>, String> {
         match self.lines.recv_timeout(timeout) {
@@ -165,6 +183,12 @@ impl Brain {
         } else {
             format!("my thinking process stopped: {}", tail.trim())
         }
+    }
+
+    /// Kills the process now (it stopped answering); the next turn starts a new one.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 
     /// Ends the process: stdin closes (it exits by itself, A17.0: 0.62 s), then it is killed if it lingers.

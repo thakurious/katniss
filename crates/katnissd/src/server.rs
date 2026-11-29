@@ -509,6 +509,15 @@ pub(crate) fn handle(
         "console_state" => done(id, crate::assistant::engine::console_op(d, "console_state", p)),
         "console_scroll" => done(id, crate::assistant::engine::console_op(d, "console_scroll", p)),
         // Her console (A21.6): operations on the card in view, no model.
+        // The director's (A22.5): her topics, the machine, her memory.
+        "topic_open" | "topic_rename" | "topic_list" => {
+            done(id, crate::assistant::director::topic_op(d, &req.op, p))
+        }
+        "system_now" => done(id, crate::machine::system_now(d)),
+        "machine_set" => done(id, crate::machine::machine_set(d, p)),
+        "remember" | "forget" | "memories" => {
+            done(id, crate::assistant::memory::op(&d.db(), &req.op, p))
+        }
         "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
             done(id, crate::assistant::engine::card_op(d, &req.op, p))
         }
@@ -525,7 +534,7 @@ pub(crate) fn handle(
         "wake_status" => proto::ok(id, crate::wake::status()),
         "voiceprint_enroll" => done(id, tokio::task::block_in_place(|| crate::voiceprint::enroll(d, p))),
         // Her own question: only on her connection (`assistant_call`).
-        "assistant_ask" | "assistant_split" | "assistant_note" => {
+        "assistant_ask" | "assistant_split" | "assistant_note" | "assistant_say" => {
             proto::err(Some(id), Code::Forbidden, "only her own connection works with her streams")
         }
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
@@ -546,12 +555,20 @@ fn assistant_call(
 ) -> Value {
     use crate::assistant::{engine, gate, hold, persons_only, undo, Gate};
     use katniss_core::capabilities::Target;
+    // The director's session stands for the turn she is running (A22: one session, its turns in topics).
+    let conv = crate::assistant::director::tag(conv);
     if persons_only(&req.op) {
         return proto::err(
             Some(req.id),
             Code::Forbidden,
             "only the person answers her, confirms or talks to her (D31)",
         );
+    }
+    if req.op == "assistant_say" {
+        return match crate::assistant::director::say(d, conv, &req.params) {
+            Ok(v) => proto::ok(req.id, v),
+            Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
+        };
     }
     if req.op == "assistant_ask" {
         return match engine::ask(d, conv, &req.params) {

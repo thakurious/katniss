@@ -31,8 +31,8 @@ use chrono::{TimeZone, Timelike};
 type Tx = UnboundedSender<Value>;
 
 /// How long one line of her process may take, and a whole turn.
-const LINE_WAIT: Duration = Duration::from_secs(90);
-const TURN_WAIT: Duration = Duration::from_secs(240);
+pub(super) const LINE_WAIT: Duration = Duration::from_secs(90);
+pub(super) const TURN_WAIT: Duration = Duration::from_secs(240);
 /// A conversation with no turn for this long is forgotten here (the database keeps it for `keep_days`).
 const FORGET: Duration = Duration::from_secs(30 * 60);
 
@@ -93,7 +93,7 @@ impl Proposal {
             Proposal::Arm { task, title } => json!({"arm": task, "title": title}),
         }
     }
-    fn title(&self) -> &str {
+    pub(super) fn title(&self) -> &str {
         match self {
             Proposal::Pending { title, .. } => title,
             Proposal::Held { question, .. } => question,
@@ -134,7 +134,7 @@ pub struct Turn {
     /// The person said stop: the rest of this turn is quiet.
     pub stopped: bool,
     pub model_turns: i64,
-    row: i64,
+    pub(super) row: i64,
     started: Instant,
     /// The key going up (or the typed request): the clock her lines' timings are measured on.
     pub t0: Instant,
@@ -166,7 +166,7 @@ impl Turn {
         Self::at(n, source, heard, speak, Instant::now())
     }
 
-    fn at(n: i64, source: &str, heard: &str, speak: bool, t0: Instant) -> Self {
+    pub(super) fn at(n: i64, source: &str, heard: &str, speak: bool, t0: Instant) -> Self {
         Self {
             n,
             source: source.into(),
@@ -203,7 +203,7 @@ impl Turn {
     }
 
     /// Notes that `what` happened now, ms after key-up (the first time only).
-    fn mark(&mut self, what: &str) {
+    pub(super) fn mark(&mut self, what: &str) {
         if !self.timing.contains_key(what) {
             let ms = self.t0.elapsed().as_millis() as i64;
             self.timing.insert(what.into(), json!(ms));
@@ -256,48 +256,53 @@ impl Turn {
     }
 }
 
-struct Conv {
-    id: i64,
-    dry_run: bool,
-    brain: Option<Brain>,
+pub(super) struct Conv {
+    pub(super) id: i64,
+    pub(super) dry_run: bool,
+    pub(super) brain: Option<Brain>,
     /// A turn is running (its thread holds the brain).
-    busy: bool,
+    pub(super) busy: bool,
     /// The current or last turn.
-    turn: Option<Turn>,
-    n: i64,
-    last_used: Instant,
+    pub(super) turn: Option<Turn>,
+    pub(super) n: i64,
+    pub(super) last_used: Instant,
     /// What she should hear with the next message (answers to her previews, undos).
-    notes: Vec<String>,
+    pub(super) notes: Vec<String>,
     /// The connection of the current turn.
-    tx: Option<Tx>,
-    starting: bool,
+    pub(super) tx: Option<Tx>,
+    pub(super) starting: bool,
     /// What can still be undone: the turn that changed it, when, and how.
-    undos: Vec<(i64, Instant, Undo)>,
+    pub(super) undos: Vec<(i64, Instant, Undo)>,
     /// When the talk key went up (`assistant_released`): the next turn's clock starts there.
-    released: Option<Instant>,
+    pub(super) released: Option<Instant>,
     /// When the last turn ended, and how.
-    ended: Option<Instant>,
-    prev_state: Option<State>,
+    pub(super) ended: Option<Instant>,
+    pub(super) prev_state: Option<State>,
     /// When the person last said no to one of her previews.
-    last_no: Option<Instant>,
+    pub(super) last_no: Option<Instant>,
     /// What it is about (A18.3), for routing and the reply's opener: "Jazer", "the auth thread".
-    subject: Option<String>,
+    pub(super) subject: Option<String>,
     /// The words that name it (its requests' content words, people, keys).
-    words: Vec<String>,
+    pub(super) words: Vec<String>,
     /// When the person last asked it something, and when its last answer ended.
-    asked: Option<Instant>,
+    pub(super) asked: Option<Instant>,
     /// The task it was started for (a card, A18.7), if any.
-    task: Option<i64>,
+    pub(super) task: Option<i64>,
     /// What its tab shows (A21.3): the newest turn's card that had a table; later turns without one keep it.
-    card: Vec<Value>,
+    pub(super) card: Vec<Value>,
     /// Its tab's title, from the request that opened it (a follow-up never renames it: "Those progress", 2026-11-29).
-    title: Option<String>,
+    pub(super) title: Option<String>,
     /// Only the host answered it (a timer, "what are you doing?"): no tab of its own unless it shows something.
-    host_only: bool,
+    pub(super) host_only: bool,
+    /// The director's session conversation (A22): the tag of her calls and where a turn waits for its topic; never a
+    /// tab.
+    pub(super) session: bool,
+    /// A topic of the director's session (A22.6): a tab titled by her.
+    pub(super) topic: bool,
 }
 
 impl Conv {
-    fn new(id: i64, dry_run: bool) -> Self {
+    pub(super) fn new(id: i64, dry_run: bool) -> Self {
         Self {
             id,
             dry_run,
@@ -321,23 +326,25 @@ impl Conv {
             card: Vec::new(),
             title: None,
             host_only: false,
+            session: false,
+            topic: false,
         }
     }
 }
 
 #[derive(Default)]
-struct Engine {
-    convs: Mutex<HashMap<i64, Conv>>,
+pub(super) struct Engine {
+    pub(super) convs: Mutex<HashMap<i64, Conv>>,
     subs: Mutex<Vec<Tx>>,
 }
 
-static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+pub(super) static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
 /// The daemon, for the announcer, the watchers and the face's attention events (set by [`init`]).
 static DAEMON: OnceLock<Arc<Daemon>> = OnceLock::new();
 /// When a tab was last switched to (a correction moments later switches again).
-static LAST_SWITCH: Mutex<Option<Instant>> = Mutex::new(None);
+pub(super) static LAST_SWITCH: Mutex<Option<Instant>> = Mutex::new(None);
 /// The stream the person spoke to last (A18.4): its steps and host lines are said; the others' are shown.
-static FOCUS: Mutex<i64> = Mutex::new(0);
+pub(super) static FOCUS: Mutex<i64> = Mutex::new(0);
 /// When the person last said something (a request routed, the key going up).
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -426,7 +433,9 @@ pub fn attention() -> Value {
         let mut v: Vec<&Conv> = convs
             .values()
             .filter(|c| {
-                c.turn.is_some() && (c.busy || c.last_used.elapsed() < Duration::from_secs(10 * 60))
+                !c.session
+                    && c.turn.is_some()
+                    && (c.busy || c.last_used.elapsed() < Duration::from_secs(10 * 60))
             })
             .collect();
         v.sort_by_key(|c| std::cmp::Reverse(c.id));
@@ -491,14 +500,14 @@ pub fn attention_changed() {
     lock(&ENGINE.subs).retain(|s| s.send(v.clone()).is_ok());
 }
 static MOUTH: OnceLock<Mouth> = OnceLock::new();
-static CLIENT: OnceLock<katniss_llm::Client> = OnceLock::new();
+pub(super) static CLIENT: OnceLock<katniss_llm::Client> = OnceLock::new();
 static REAPER: std::sync::Once = std::sync::Once::new();
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn mouth(d: &Arc<Daemon>) -> &'static Mouth {
+pub(super) fn mouth(d: &Arc<Daemon>) -> &'static Mouth {
     MOUTH.get_or_init(|| {
         let speaker: Box<dyn mouth::Speaker> = match mouth::Paced::from_env() {
             Some(p) => Box::new(p),
@@ -557,11 +566,16 @@ fn meta(conv: i64, slot_name: &'static str, situation: Value) -> mouth::Meta {
     }
 }
 
-fn config(d: &Daemon) -> katniss_core::config::Config {
+pub(super) fn config(d: &Daemon) -> katniss_core::config::Config {
     katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone())
 }
 
 // ---- events -------------------------------------------------------------------------------------------------------
+
+/// Her voice stops now (barge-in): what was cut, if anything was playing.
+pub(super) fn stop_voice() -> Option<mouth::Cut> {
+    MOUTH.get().and_then(Mouth::stop)
+}
 
 /// Whether she has lines being said or waiting to be said (the Island stays open until they are all heard).
 pub fn voice_busy() -> bool {
@@ -573,7 +587,7 @@ pub fn subscribe(tx: &Tx) {
     lock(&ENGINE.subs).push(tx.clone());
 }
 
-fn emit(conv: &mut Conv, kind: &str, extra: Value) {
+pub(super) fn emit(conv: &mut Conv, kind: &str, extra: Value) {
     let (n, state) = match &conv.turn {
         Some(t) => (t.n, t.snapshot()),
         None => {
@@ -605,7 +619,7 @@ fn emit(conv: &mut Conv, kind: &str, extra: Value) {
 }
 
 /// Runs `f` on the conversation's current turn and sends one event.
-fn update(id: i64, kind: &str, extra: Value, f: impl FnOnce(&mut Turn)) {
+pub(super) fn update(id: i64, kind: &str, extra: Value, f: impl FnOnce(&mut Turn)) {
     let mut convs = lock(&ENGINE.convs);
     let Some(c) = convs.get_mut(&id) else {
         return;
@@ -626,11 +640,11 @@ fn update(id: i64, kind: &str, extra: Value, f: impl FnOnce(&mut Turn)) {
 
 // ---- the database ---------------------------------------------------------------------------------------------------
 
-fn redacted(s: &str) -> String {
+pub(super) fn redacted(s: &str) -> String {
     katniss_core::redact::redact(s).text
 }
 
-fn new_conversation(d: &Daemon, source: &str, dry_run: bool) -> Result<i64, String> {
+pub(super) fn new_conversation(d: &Daemon, source: &str, dry_run: bool) -> Result<i64, String> {
     let db = d.db();
     let t = now();
     db.execute(
@@ -651,7 +665,7 @@ fn prune(d: &Daemon, keep_days: u32) {
 }
 
 /// A read tool's answer, fetched by the host for a card (her block named a read she didn't call this turn). Reads only.
-fn fetch_read(d: &Arc<Daemon>, tool: &str) -> Option<Value> {
+pub(super) fn fetch_read(d: &Arc<Daemon>, tool: &str) -> Option<Value> {
     use katniss_core::capabilities::{of_tool, Class as C};
     let c = of_tool(tool).find(|c| c.class == C::Read)?;
     run_op(d, Target::Katniss, c.op, json!({})).ok()
@@ -667,7 +681,7 @@ fn show_json(show: &[Value]) -> String {
     }
 }
 
-fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
+pub(super) fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     let detail = json!({"choices": t.choices, "question": t.question, "tools": t.tools,
         "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
         "did": t.did.iter().map(|x| json!({"said": x.said, "undo": x.undo})).collect::<Vec<_>>(),
@@ -702,7 +716,7 @@ fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     }
 }
 
-fn record_usage(d: &Daemon, model_name: &str, end: &TurnEnd, util: Option<f64>) {
+pub(super) fn record_usage(d: &Daemon, model_name: &str, end: &TurnEnd, util: Option<f64>) {
     let _ = d.db().execute(
         "INSERT INTO llm_usage(ts, purpose, model, input, output, provider, duration_ms, utilization, ok)
          VALUES(?1, 'assistant', ?2, ?3, ?4, 'claude', ?5, ?6, ?7)",
@@ -818,12 +832,13 @@ fn reaper(d: &Arc<Daemon>) {
                     }
                 }
             }
+            // The director's session conversation lives as long as its session (A22.3).
             let gone: Vec<i64> = convs
                 .values()
-                .filter(|c| !c.busy && c.last_used.elapsed() >= FORGET)
+                .filter(|c| !c.busy && !c.session && c.last_used.elapsed() >= FORGET)
                 .map(|c| c.id)
                 .collect();
-            convs.retain(|_, c| c.busy || c.last_used.elapsed() < FORGET);
+            convs.retain(|_, c| c.busy || c.session || c.last_used.elapsed() < FORGET);
             drop(convs);
             for g in gone {
                 super::floor::remove_stream(g);
@@ -837,6 +852,9 @@ fn reaper(d: &Arc<Daemon>) {
 /// "listening"; the words follow with `assistant_turn` on the same conversation.
 pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
     reaper(d);
+    if super::director::on(d) {
+        return super::director::begin(d, id, p, tx);
+    }
     let t = Instant::now();
     // A short rising sound at once: she heard the key (stage 1: ≤ 150 ms).
     let chimed = config(d).assistant.speak && chime(d, false);
@@ -938,7 +956,7 @@ pub fn released(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
 }
 
 /// Plays the key-down (rising) or key-up (falling) sound; whether it played.
-fn chime(d: &Daemon, up: bool) -> bool {
+pub(super) fn chime(d: &Daemon, up: bool) -> bool {
     if crate::capture::get().recording() || mouth::Paced::from_env().is_some() {
         return mouth::Paced::from_env().is_some();
     }
@@ -946,7 +964,7 @@ fn chime(d: &Daemon, up: bool) -> bool {
 }
 
 /// The key-up earcon in the journal: it is the turn's first sound (`t` is when it started; it lasts 160 ms).
-fn journal_earcon(d: &Arc<Daemon>, conv: i64, t: Instant, up: bool) {
+pub(super) fn journal_earcon(d: &Arc<Daemon>, conv: i64, t: Instant, up: bool) {
     let turn = lock(&ENGINE.convs).get(&conv).map_or(1, |c| c.n + 1);
     let meta = mouth::Meta {
         conv,
@@ -1099,6 +1117,10 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
         return bad(id, "\"source\" is voice, typed or cli");
     }
     spoke_now();
+    // The director (A22): every request goes to her, as heard; the host keeps only the yes/no gate.
+    if super::director::on(d) {
+        return super::director::turn(d, id, text, source, p, tx);
+    }
     // Without a conversation (the talk key, the Island's box, the CLI) the orchestrator decides where the words go
     // (A18.3); the ears name only the warm spare stream they opened at key-down (`route`).
     let named = p.get("conversation").and_then(Value::as_i64);
@@ -1340,7 +1362,7 @@ fn spare(d: &Arc<Daemon>) {
 }
 
 /// One op run as the person (the fast path, a confirmation, an undo): `Ok` is its reply.
-fn run_op(
+pub(super) fn run_op(
     d: &Arc<Daemon>,
     target: Target,
     op: &str,
@@ -1401,7 +1423,7 @@ static LAST_STYLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::
 const STYLE_EVERY: i64 = 4;
 
 /// Whether anything of hers (her own words, not the acknowledgement) was said or queued in this turn already.
-fn spoke_before(conv: i64) -> bool {
+pub(super) fn spoke_before(conv: i64) -> bool {
     lock(&ENGINE.convs)
         .get(&conv)
         .and_then(|c| c.turn.as_ref())
@@ -1410,7 +1432,7 @@ fn spoke_before(conv: i64) -> bool {
 
 /// Whether a sentence of this turn may keep the style she gave it: the style voice is there, no sentence of this
 /// turn has one, and none of the last few turns did. Claims it when so.
-fn claim_style(d: &Daemon, conv: i64) -> bool {
+pub(super) fn claim_style(d: &Daemon, conv: i64) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     if !crate::clips::styles_available(d) {
         return false;
@@ -1431,7 +1453,7 @@ fn claim_style(d: &Daemon, conv: i64) -> bool {
 /// it mostly repeats a line already said in this turn (each thing once; it is still on the screen). Whether it was
 /// queued.
 #[allow(clippy::too_many_arguments)]
-fn say_line(
+pub(super) fn say_line(
     d: &Arc<Daemon>,
     conv: i64,
     kind: Kind,
@@ -1576,7 +1598,7 @@ fn unsaid(conv: i64, slot_name: &str, text: &str, why: &str) -> bool {
 fn front_for_answer(conv: i64) {
     let has_tab = lock(&ENGINE.convs)
         .get(&conv)
-        .is_some_and(|c| c.turn.is_some() && !c.host_only);
+        .is_some_and(|c| c.turn.is_some() && !c.host_only && !c.session);
     let chose_lately = lock(&LAST_SWITCH).is_some_and(|t| t.elapsed() < Duration::from_secs(8));
     if has_tab && *lock(&VISIBLE) == conv {
         // Already in front: what she asks now holds the floor.
@@ -1603,7 +1625,7 @@ fn front_for_answer(conv: i64) {
     }
 }
 
-fn slot_of(state: State) -> &'static str {
+pub(super) fn slot_of(state: State) -> &'static str {
     match state {
         State::Asking => slot::QUESTION,
         State::Confirm => slot::CONFIRM,
@@ -1615,7 +1637,7 @@ fn slot_of(state: State) -> &'static str {
 /// Ends the turn in `state`: the outcome is sent at once (nothing waits for her voice), and `say` is spoken unless
 /// it already was, sentence by sentence as she wrote it. A turn the person already has the outcome of (her question,
 /// asked as soon as she asked it) sends nothing more.
-fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
+pub(super) fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
     let say = speech::untag(&say);
     // Two streams in flight: each reply opens with what it is about ("About Jazer: …", A18.4), built by the host.
     let say = with_opener(d, conv, say);
@@ -1691,7 +1713,7 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
 }
 
 /// A turn ended waiting for the person (a preview): it takes the floor; ended otherwise, what it waited for is gone.
-fn take_floor(conv: i64, state: State) {
+pub(super) fn take_floor(conv: i64, state: State) {
     let item = {
         let convs = lock(&ENGINE.convs);
         convs.get(&conv).and_then(|c| c.turn.as_ref()).map(|t| {
@@ -1775,7 +1797,7 @@ fn with_opener(d: &Arc<Daemon>, conv: i64, say: String) -> String {
     }
 }
 
-fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
+pub(super) fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
     update(conv, "state", json!({}), |t| {
         t.error = Some((code.into(), words.into()));
     });
@@ -1947,8 +1969,8 @@ struct Narrator {
 }
 
 /// Silence (end of her last line to now) before the host fills it, and the least time between two lines' starts.
-const HOST_GAP: Duration = Duration::from_millis(2000);
-const LINE_SPACING: Duration = Duration::from_millis(2500);
+pub(super) const HOST_GAP: Duration = Duration::from_millis(2000);
+pub(super) const LINE_SPACING: Duration = Duration::from_millis(2500);
 /// A tool running this long without an answer gets a "slow" line.
 const SLOW_TOOL: Duration = Duration::from_secs(3);
 
@@ -2890,7 +2912,7 @@ fn fast_path(d: &Arc<Daemon>, conv: i64, f: fast::Fast) {
 }
 
 /// Keeps a change she made on the current turn, and its undo on the conversation.
-fn did(conv: i64, said: String, u: Option<Undo>) {
+pub(super) fn did(conv: i64, said: String, u: Option<Undo>) {
     let mut convs = lock(&ENGINE.convs);
     let Some(c) = convs.get_mut(&conv) else {
         return;
@@ -3969,7 +3991,7 @@ pub fn attention_next(d: &Arc<Daemon>) -> crate::ops::OpResult {
 // ---- cards: host operations on what is shown (A21.6) --------------------------------------------------------------
 
 /// The stream whose card is in view: the console's visible tab (`console_show`), else the one spoken to last.
-static VISIBLE: Mutex<i64> = Mutex::new(0);
+pub(super) static VISIBLE: Mutex<i64> = Mutex::new(0);
 
 pub fn visible_stream() -> i64 {
     let v = *lock(&VISIBLE);
@@ -3994,7 +4016,7 @@ fn card_in_view() -> bool {
 }
 
 /// The card's rows, as her context (V4: "the third one", "that issue" resolve without a search).
-fn card_text(conv: i64) -> String {
+pub(super) fn card_text(conv: i64) -> String {
     let convs = lock(&ENGINE.convs);
     let Some(c) = convs.get(&conv) else {
         return String::new();
@@ -4341,23 +4363,23 @@ fn emit_card(conv: i64) {
 // ---- her console (A21): tabs, the visible tab, the shape ----------------------------------------------------------
 
 #[derive(Default)]
-struct ConsoleState {
-    overview: bool,
-    pinned: bool,
-    focus: bool,
+pub(super) struct ConsoleState {
+    pub(super) overview: bool,
+    pub(super) pinned: bool,
+    pub(super) focus: bool,
     /// Width steps chosen by "bigger" / "smaller", per stream (0: by content).
-    size: HashMap<i64, i8>,
+    pub(super) size: HashMap<i64, i8>,
     /// The newest turn of each stream the person has seen (a tab counts "new" past it).
-    seen: HashMap<i64, i64>,
-    closed: Vec<i64>,
+    pub(super) seen: HashMap<i64, i64>,
+    pub(super) closed: Vec<i64>,
     /// Where the visible tab is scrolled, in pages up from the newest (0): "scroll up", "go to the top".
-    scroll: i64,
+    pub(super) scroll: i64,
     /// Bumped on every scroll request, so the same position asked again still moves the view.
-    scroll_n: u64,
+    pub(super) scroll_n: u64,
     /// Folded away ("hide", Esc, the close button, 45 s unused): everything above is kept, so it reopens where it was.
-    hidden: bool,
+    pub(super) hidden: bool,
     /// When each tab was last in front (a finished tab closes by itself once it is neither used nor looked at).
-    shown_at: HashMap<i64, Instant>,
+    pub(super) shown_at: HashMap<i64, Instant>,
 }
 
 /// A finished tab closes by itself after this long unused and not looked at (the human, 2026-11-29: "finished tabs
@@ -4379,9 +4401,14 @@ fn tab_stays(
     busy || front || waits || watched || quiet < if unseen { TAB_IDLE_UNSEEN } else { TAB_IDLE }
 }
 
-static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
+pub(super) static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
 
-fn tab_title(c: &Conv) -> String {
+pub(super) fn tab_title(c: &Conv) -> String {
+    if c.topic {
+        if let Some(t) = &c.title {
+            return t.clone();
+        }
+    }
     if let Some(s) = &c.subject {
         let mut t = s.trim_start_matches("the ").to_string();
         if let Some(f) = t.get(..1) {
@@ -4454,7 +4481,7 @@ pub fn console_block() -> Value {
     let convs = lock(&ENGINE.convs);
     let mut list: Vec<&Conv> = convs
         .values()
-        .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id))
+        .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id) && !c.session)
         .filter(|c| !c.host_only || c.id == vis || !c.card.is_empty())
         .filter(|c| {
             let quiet = st.shown_at.get(&c.id).map_or(c.last_used.elapsed(), |t| {
@@ -4606,7 +4633,7 @@ pub fn console_hide() {
 }
 
 /// The person looked at a stream's tab: what it shows counts as seen.
-fn mark_seen(conv: i64) {
+pub(super) fn mark_seen(conv: i64) {
     let n = lock(&ENGINE.convs)
         .get(&conv)
         .and_then(|c| c.turn.as_ref())
@@ -4617,7 +4644,7 @@ fn mark_seen(conv: i64) {
 }
 
 /// Shows a tab: it becomes the visible one, and its waiting item takes the floor (the visible tab holds it, D55 (5)).
-fn show_tab(conv: i64) {
+pub(super) fn show_tab(conv: i64) {
     *lock(&LAST_SWITCH) = Some(Instant::now());
     // Not FOCUS: that is the stream the person spoke to last, whose steps are said; showing a tab (even by her own
     // console_show in the middle of a turn) mustn't silence the turn that did it (real use by voice, 2026-11-29: "next
@@ -4990,19 +5017,107 @@ make the new preview (the old one is then discarded for you); if they want somet
 /// The person's yes or no to everything the last turn left waiting. Yes runs each (once: a preview is claimed once,
 /// a held call is taken once); no discards each. She hears about it with the next message.
 fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
+    if super::director::on(d) {
+        return super::director::decide(
+            d,
+            id,
+            conv,
+            yes,
+            if yes { "yes" } else { "no" },
+            "click",
+            tx,
+        );
+    }
+    let done = match confirm_all(d, conv, yes, tx) {
+        Ok(c) => c,
+        Err(e) => return proto::err(Some(id), Code::NotFound, e),
+    };
+    let Confirmed {
+        titles,
+        results,
+        words,
+        failed,
+    } = done;
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if !yes {
+            c.last_no = Some(Instant::now());
+        }
+        c.notes.push(if yes {
+            format!(
+                "The person said yes to: {}. Result: {words}",
+                titles.join("; ")
+            )
+        } else {
+            format!(
+                "The person said no to: {}; nothing was sent.",
+                titles.join("; ")
+            )
+        });
+        c.last_used = Instant::now();
+        // The person's yes or no is a new exchange: its outcome is said, though the preview itself was (real use by
+        // voice, 2026-11-29: "no" to closing Chrome was answered only on screen, the turn's reply counted as spoken).
+        if let Some(t) = c.turn.as_mut() {
+            t.reply_spoken = false;
+            t.reply_sentences = 0;
+            t.stopped = false;
+            t.said.clear();
+        }
+    }
+    let state = if failed { State::Error } else { State::Done };
+    let d2 = d.clone();
+    let w = words.clone();
+    let reply = proto::ok(
+        id,
+        json!({"conversation": conv, "results": results, "said": words}),
+    );
+    let _ = tx.send(reply);
+    attention_changed();
+    std::thread::spawn(move || {
+        if state == State::Error {
+            update(conv, "state", json!({}), |t| {
+                t.error = Some(("internal".into(), w.clone()))
+            });
+        }
+        finish(&d2, conv, state, w, String::new());
+        let t = lock(&ENGINE.convs).get(&conv).and_then(|c| c.turn.clone());
+        if let Some(t) = t {
+            save(&d2, conv, &t);
+        }
+    });
+    Value::Null
+}
+
+/// What the person's yes or no did to what a conversation's turn left waiting.
+pub(super) struct Confirmed {
+    pub(super) titles: Vec<String>,
+    /// Per preview: `{title, ok, result | code, message}`.
+    pub(super) results: Vec<Value>,
+    /// In words, as the host would say it ("Sent.", "That didn't go through: …", a "no" line).
+    pub(super) words: String,
+    pub(super) failed: bool,
+}
+
+/// The person's yes or no to everything the conversation's turn left waiting (D31: run by the host, never by her). Yes
+/// runs each (once: a preview is claimed once, a held call is taken once); no discards each.
+pub(super) fn confirm_all(
+    d: &Arc<Daemon>,
+    conv: i64,
+    yes: bool,
+    tx: &Tx,
+) -> Result<Confirmed, String> {
     let proposals = {
         let mut convs = lock(&ENGINE.convs);
         let Some(c) = convs.get_mut(&conv) else {
-            return proto::err(Some(id), Code::NotFound, "that conversation is over");
+            return Err("that conversation is over".into());
         };
         let Some(t) = c.turn.as_mut().filter(|t| t.state == State::Confirm) else {
-            return proto::err(Some(id), Code::NotFound, "Nothing is waiting for your yes.");
+            return Err("Nothing is waiting for your yes.".into());
         };
         c.tx = Some(tx.clone());
         std::mem::take(&mut t.proposals)
     };
     if proposals.is_empty() {
-        return proto::err(Some(id), Code::NotFound, "Nothing is waiting for your yes.");
+        return Err("Nothing is waiting for your yes.".into());
     }
     // Answered: it no longer holds the floor (the next waiting item is offered at a pause).
     super::floor::remove_stream(conv);
@@ -5059,7 +5174,7 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
             }
         }
     }
-    let titles: Vec<&str> = proposals.iter().map(Proposal::title).collect();
+    let titles: Vec<String> = proposals.iter().map(|p| p.title().to_string()).collect();
     let words = if !yes {
         let pool: Vec<String> = ack::NO_REPLY.iter().map(|s| s.to_string()).collect();
         narrate::pick(
@@ -5078,57 +5193,12 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
     } else {
         format!("That didn't go through: {}.", failed.join("; "))
     };
-    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
-        if !yes {
-            c.last_no = Some(Instant::now());
-        }
-        c.notes.push(if yes {
-            format!(
-                "The person said yes to: {}. Result: {words}",
-                titles.join("; ")
-            )
-        } else {
-            format!(
-                "The person said no to: {}; nothing was sent.",
-                titles.join("; ")
-            )
-        });
-        c.last_used = Instant::now();
-        // The person's yes or no is a new exchange: its outcome is said, though the preview itself was (real use by
-        // voice, 2026-11-29: "no" to closing Chrome was answered only on screen, the turn's reply counted as spoken).
-        if let Some(t) = c.turn.as_mut() {
-            t.reply_spoken = false;
-            t.reply_sentences = 0;
-            t.stopped = false;
-            t.said.clear();
-        }
-    }
-    let state = if failed.is_empty() {
-        State::Done
-    } else {
-        State::Error
-    };
-    let d2 = d.clone();
-    let w = words.clone();
-    let reply = proto::ok(
-        id,
-        json!({"conversation": conv, "results": results, "said": words}),
-    );
-    let _ = tx.send(reply);
-    attention_changed();
-    std::thread::spawn(move || {
-        if state == State::Error {
-            update(conv, "state", json!({}), |t| {
-                t.error = Some(("internal".into(), w.clone()))
-            });
-        }
-        finish(&d2, conv, state, w, String::new());
-        let t = lock(&ENGINE.convs).get(&conv).and_then(|c| c.turn.clone());
-        if let Some(t) = t {
-            save(&d2, conv, &t);
-        }
-    });
-    Value::Null
+    Ok(Confirmed {
+        titles,
+        results,
+        words,
+        failed: !failed.is_empty(),
+    })
 }
 
 /// `assistant_answer {conversation, choice? | text? | confirm? | cancel?}`: the person's answer to her question or
@@ -5168,6 +5238,14 @@ pub fn answer(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Valu
     } else {
         return bad(id, "say what: choice, text, confirm or cancel");
     };
+    if super::director::on(d) {
+        let source = if p.get("choice").is_some() {
+            "click"
+        } else {
+            source
+        };
+        return super::director::turn(d, id, &text, source, p, tx);
+    }
     if let Some(r) = answer_in_words(d, id, conv, &text, source, p, tx) {
         return r;
     }
@@ -5213,7 +5291,9 @@ pub fn stop(d: &Arc<Daemon>, p: &Map<String, Value>) -> Value {
             t.stopped = true;
         }
     }
-    let _ = d;
+    drop(convs);
+    // Her running turn is cut short too (A22.8).
+    super::director::stopped(d);
     json!({"said": "Okay."})
 }
 
@@ -5399,7 +5479,7 @@ pub fn observe(
     }
 }
 
-fn propose(conv: i64, pr: Proposal) {
+pub(super) fn propose(conv: i64, pr: Proposal) {
     let title = pr.title().to_string();
     update(conv, "proposal", json!({"title": title}), |t| {
         let same = |x: &Proposal| match (x, &pr) {

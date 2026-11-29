@@ -375,6 +375,28 @@ pub const KEYS: &[Key] = &[
         Ty::Bool,
         Applies::Live,
     ),
+    Key {
+        choices: &["director", "streams"],
+        ..key(
+            "assistant.mode",
+            "agents",
+            "How Katniss understands you",
+            "director: one conversation a day in which she decides what you meant, which tab it belongs to, which tools to use and what the console shows. streams: the older way, where the laptop routes each request by its words first.",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["low", "medium", "high"],
+        ..key(
+            "assistant.effort",
+            "agents",
+            "How hard Katniss thinks",
+            "high understands best; low answers a little sooner.",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
     key(
         "assistant.streams_max",
         "agents",

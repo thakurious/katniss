@@ -42,7 +42,7 @@ impl Root {
             format!(
                 "[general]\ntimezone = \"UTC\"\n\n[llm]\nenabled = true\n\n[vault]\npath = \"{vault}\"\n\n\
                  [sources]\ngit = false\ngithub = false\nclaude_code_dirs = []\nopencode = false\ncursor = false\ncodex = false\n\n\
-                 [assistant]\nspeak = {speak}\nclaude_config_dir = \"{account}\"\n\n\
+                 [assistant]\nspeak = {speak}\nclaude_config_dir = \"{account}\"\nmode = \"streams\"\n\n\
                  [slack]\nenabled = true\nwrite_back = true\nuv_bin = \"{mcp}\"\nserver_dir = \"{slack}\"\n\n{extra_config}",
                 vault = p.join("vault").display(),
                 speak = speaker.is_some(),

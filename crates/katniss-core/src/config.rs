@@ -479,6 +479,13 @@ pub struct Assistant {
     pub streams_max: usize,
     /// A watch ends after this many hours if its subject hasn't settled (A18.6).
     pub watch_hours: u64,
+    /// `director` (A22, D56: one session a day in which the model decides what was meant, the topic, the tools and
+    /// the console; the host relays and keeps the rails) or `streams` (A18's routing by the host, until A22's
+    /// acceptance removes it).
+    pub mode: String,
+    /// The director's session is compacted (a carry-over she writes, a fresh session) once a request's context passes
+    /// this many tokens (A22.3).
+    pub compact_tokens: u64,
 }
 
 impl Default for Assistant {
@@ -487,7 +494,8 @@ impl Default for Assistant {
             voice: crate::voices::DEFAULT.into(),
             claude_config_dir: "~/.local/state/omarchy/agents/accounts/claude/personal-team-2"
                 .into(),
-            effort: "low".into(),
+            // D56 (8): Sonnet at high effort for good.
+            effort: "high".into(),
             keep_days: 7,
             idle_secs: 180,
             speak: true,
@@ -496,6 +504,8 @@ impl Default for Assistant {
             wake_ac_only: false,
             streams_max: 4,
             watch_hours: 24,
+            mode: "director".into(),
+            compact_tokens: 120_000,
         }
     }
 }

@@ -19,6 +19,7 @@ mod gpu;
 mod idle;
 mod indexing;
 mod levels;
+mod machine;
 mod meetings;
 mod ops;
 mod runner;

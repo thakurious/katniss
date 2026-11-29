@@ -168,6 +168,16 @@ pub fn remove_stream(stream: i64) {
     }
 }
 
+/// A turn moved into its topic (the director, A22.6): what it waits for moves with it.
+pub fn move_stream(from: i64, to: i64) {
+    let mut s = lock();
+    for i in s.items.iter_mut() {
+        if i.stream == Some(from) {
+            i.stream = Some(to);
+        }
+    }
+}
+
 /// What a stream waits for, if anything.
 pub fn of_stream(stream: i64) -> Option<Item> {
     lock()
