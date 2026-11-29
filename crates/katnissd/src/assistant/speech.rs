@@ -11,12 +11,21 @@ use katniss_core::voices;
 pub struct Sentence {
     pub text: String,
     pub mood: Option<&'static str>,
+    /// The speech style she gave this sentence (`voices::STYLES`), if any: only this sentence.
+    pub style: Option<&'static str>,
 }
 
 /// Strips leading `[mood]` tags: the last known one wins, unknown ones are dropped (and noted as `None`).
 pub fn strip_mood(text: &str) -> (Option<&'static str>, String) {
+    let (mood, _, rest) = strip_tags(text);
+    (mood, rest)
+}
+
+/// Strips leading tags: a mood (the last known one wins) and a speech style (`voices::STYLES`); unknown ones go.
+pub fn strip_tags(text: &str) -> (Option<&'static str>, Option<&'static str>, String) {
     let mut rest = text.trim_start();
     let mut mood = None;
+    let mut style = None;
     while let Some(r) = rest.strip_prefix('[') {
         let Some(end) = r.find(']') else { break };
         let tag = r[..end].trim().to_lowercase();
@@ -27,13 +36,15 @@ pub fn strip_mood(text: &str) -> (Option<&'static str>, String) {
         if let Some(m) = voices::MOODS.iter().find(|m| **m == tag) {
             mood = Some(*m);
         }
+        if let Some(st) = voices::STYLES.iter().find(|x| **x == tag) {
+            style = Some(*st);
+        }
         rest = r[end + 1..].trim_start();
     }
-    (mood, rest.to_string())
+    (mood, style, rest.to_string())
 }
 
-/// Removes every `[mood]`-like tag anywhere in a text, except her sounds (`voices::SOUNDS`), which [`sounds`] decides
-/// on later.
+/// Removes every `[mood]`-like tag anywhere in a text, except sound tags (`voices::SOUNDS`; [`plain`] removes those).
 pub fn untag(text: &str) -> String {
     tags_out(text, true)
 }
@@ -183,14 +194,16 @@ impl Splitter {
     }
 
     fn sentence(&mut self, raw: &str) -> Option<Sentence> {
-        let (mood, text) = strip_mood(raw);
+        let (mood, style, text) = strip_tags(raw);
         if mood.is_some() {
             self.mood = mood;
         }
-        let text = katniss_llm::assistant::spoken(&untag(&text));
+        // Sound effects are never spoken (the human: not worth the speed); styles are per sentence.
+        let text = katniss_llm::assistant::spoken(&plain(&text));
         (!text.is_empty()).then_some(Sentence {
             text,
             mood: self.mood,
+            style,
         })
     }
 }
@@ -258,33 +271,6 @@ pub fn restates_refusal(line: &str, refused: &[String]) -> bool {
     })
 }
 
-/// Her sounds in a line as the voice will say them: none for a voice that can't make them; for one that can, at most
-/// one, and only when `allowed` (the rate limit); whether one is kept.
-pub fn sounds(text: &str, expressive: bool, allowed: bool) -> (String, bool) {
-    let mut kept = false;
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(i) = rest.find('[') {
-        let (before, after) = rest.split_at(i);
-        out.push_str(before);
-        match after[1..].find(']') {
-            Some(j) if voices::is_sound(&after[1..1 + j].trim().to_lowercase()) => {
-                if expressive && allowed && !kept {
-                    out.push_str(&format!("[{}]", after[1..1 + j].trim().to_lowercase()));
-                    kept = true;
-                }
-                rest = &after[2 + j..];
-            }
-            _ => {
-                out.push('[');
-                rest = &after[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    (out.split_whitespace().collect::<Vec<_>>().join(" "), kept)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,7 +284,8 @@ mod tests {
             out,
             vec![Sentence {
                 text: "Robin sent three things today.".into(),
-                mood: Some("brisk")
+                mood: Some("brisk"),
+                style: None
             }]
         );
         let out = s.feed("ease, version 3.5 is out? [concerned] Your sprint has two left.\n---\n- AD-12\n- AD-13");
@@ -323,8 +310,32 @@ mod tests {
             s.flush(),
             vec![Sentence {
                 text: "Done".into(),
-                mood: None
+                mood: None,
+                style: None
             }]
+        );
+    }
+
+    #[test]
+    fn a_style_belongs_to_its_sentence_only() {
+        let mut sp = Splitter::default();
+        let mut out =
+            sp.feed("[calm] Jira took a while. [sarcastic] Oh good, it's slow again. And done.");
+        out.extend(sp.flush());
+        let styles: Vec<Option<&str>> = out.iter().map(|x| x.style).collect();
+        assert_eq!(styles, vec![None, Some("sarcastic"), None]);
+        assert_eq!(out[1].text, "Oh good, it's slow again.");
+        assert_eq!(strip_tags("[happy] [pleased] Done.").0, Some("pleased"));
+        assert_eq!(
+            strip_tags("[shouting] Done.").1,
+            None,
+            "only the closed set"
+        );
+        let mut sp = Splitter::default();
+        assert_eq!(
+            sp.feed("[sigh] Not today. ")[0].text,
+            "Not today.",
+            "no sound effects"
         );
     }
 
@@ -348,34 +359,13 @@ mod tests {
     }
 
     #[test]
-    fn her_sounds_are_kept_for_a_voice_that_makes_them_once_and_only_when_allowed() {
-        let line = "[sigh] I can't post to Slack. [chuckle] Odd, I know.";
+    fn tags_never_reach_the_voice_or_the_screen() {
         assert_eq!(strip_mood("[apologetic] [sigh] Sorry.").1, "[sigh] Sorry.");
-        assert_eq!(untag("[calm] [sigh] Sorry."), "[sigh] Sorry.");
         assert_eq!(
-            plain("[calm] [sigh] Sorry. [clear throat] Okay."),
-            "Sorry. Okay."
+            plain("[calm] [sigh] Sorry. [clear throat] Okay. [sarcastic] Sure."),
+            "Sorry. Okay. Sure."
         );
-        assert_eq!(
-            sounds(line, true, true),
-            (
-                "[sigh] I can't post to Slack. Odd, I know.".to_string(),
-                true
-            )
-        );
-        assert_eq!(
-            sounds(line, true, false),
-            ("I can't post to Slack. Odd, I know.".to_string(), false)
-        );
-        assert_eq!(
-            sounds(line, false, true),
-            ("I can't post to Slack. Odd, I know.".to_string(), false)
-        );
-        assert_eq!(
-            sounds("[Clear throat] Okay.", true, true).0,
-            "[clear throat] Okay."
-        );
-        assert_eq!(sounds("see [the list]", true, true).0, "see [the list]");
+        assert_eq!(plain("see [the list]"), "see [the list]");
     }
 
     #[test]

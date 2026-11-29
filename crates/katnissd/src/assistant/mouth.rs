@@ -20,10 +20,16 @@ use std::time::{Duration, Instant};
 
 pub trait Speaker: Send + Sync {
     /// Says `text`, calling `started` when its sound starts; returns when it has been said or was stopped.
-    fn say(&self, text: &str, mood: Option<&str>, started: &mut dyn FnMut()) -> Result<(), String>;
+    fn say(
+        &self,
+        text: &str,
+        mood: Option<&str>,
+        style: Option<&str>,
+        started: &mut dyn FnMut(),
+    ) -> Result<(), String>;
     fn stop(&self);
     /// Starts making `text` ready ahead (rendering it), so it starts at once when said. Default: nothing.
-    fn prepare(&self, _text: &str, _mood: Option<&str>) {}
+    fn prepare(&self, _text: &str, _mood: Option<&str>, _style: Option<&str>) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +72,8 @@ pub struct Meta {
     pub t0: Instant,
     pub situation: serde_json::Value,
     pub mood: Option<String>,
+    /// Its speech style (`voices::STYLES`), spoken by the style voice when its render is ready in time.
+    pub style: Option<String>,
 }
 
 impl Meta {
@@ -86,6 +94,7 @@ impl Default for Meta {
             t0: Instant::now(),
             situation: serde_json::json!({}),
             mood: None,
+            style: None,
         }
     }
 }
@@ -297,10 +306,10 @@ impl Mouth {
     }
 
     /// Renders `text` ahead, when the voice can.
-    pub fn prepare(&self, text: &str, mood: Option<&str>) {
+    pub fn prepare(&self, text: &str, mood: Option<&str>, style: Option<&str>) {
         let t = katniss_llm::assistant::spoken(text);
         if !t.is_empty() {
-            self.0.speaker.prepare(&t, mood);
+            self.0.speaker.prepare(&t, mood, style);
         }
     }
 
@@ -377,9 +386,12 @@ fn run(inner: &Inner) {
                 f();
             }
         };
-        let said = inner
-            .speaker
-            .say(&line.text, line.meta.mood.as_deref(), &mut started);
+        let said = inner.speaker.say(
+            &line.text,
+            line.meta.mood.as_deref(),
+            line.meta.style.as_deref(),
+            &mut started,
+        );
         if let Err(e) = &said {
             // Silent (a recorded call, the voice not installed): the screen still has every word.
             eprintln!("katnissd: not spoken ({e}): {}", line.text);
@@ -439,12 +451,35 @@ fn fit(text: &str) -> String {
 }
 
 impl Speaker for Real {
-    fn say(&self, text: &str, mood: Option<&str>, started: &mut dyn FnMut()) -> Result<(), String> {
+    fn say(
+        &self,
+        text: &str,
+        mood: Option<&str>,
+        style: Option<&str>,
+        started: &mut dyn FnMut(),
+    ) -> Result<(), String> {
         if crate::capture::get().recording() {
             return Err("a call is being recorded".into());
         }
         let text = fit(text);
-        if let Some(clip) =
+        // A styled sentence: its render by the style voice if it is ready in time, else said plainly (never slower).
+        let styled = style.and_then(|st| {
+            crate::clips::styled_ready_or_wait(&self.d, &text, st, Duration::from_millis(800))
+        });
+        if let Some(st) = style {
+            // Whether a style made it in time (the live evaluation counts these).
+            eprintln!(
+                "katnissd: styled line ({st}) {}",
+                if styled.is_some() {
+                    "played styled"
+                } else {
+                    "said plainly: its render wasn't ready"
+                }
+            );
+        }
+        if let Some(clip) = styled {
+            crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
+        } else if let Some(clip) =
             crate::clips::ready_or_wait(&self.d, &text, mood, Duration::from_secs(4))
         {
             crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
@@ -468,8 +503,11 @@ impl Speaker for Real {
         let _ = crate::voice_ops::stop();
     }
 
-    fn prepare(&self, text: &str, mood: Option<&str>) {
-        crate::clips::prepare(&self.d, &fit(text), mood);
+    fn prepare(&self, text: &str, mood: Option<&str>, style: Option<&str>) {
+        match style {
+            Some(st) => crate::clips::prepare_styled(&self.d, &fit(text), st),
+            None => crate::clips::prepare(&self.d, &fit(text), mood),
+        }
     }
 }
 
@@ -512,6 +550,7 @@ impl Speaker for Paced {
         &self,
         text: &str,
         _mood: Option<&str>,
+        _style: Option<&str>,
         started: &mut dyn FnMut(),
     ) -> Result<(), String> {
         self.stopped.store(false, Ordering::SeqCst);
@@ -556,6 +595,7 @@ pub mod fake {
             &self,
             text: &str,
             _mood: Option<&str>,
+            _style: Option<&str>,
             started: &mut dyn FnMut(),
         ) -> Result<(), String> {
             self.0.stopped.store(false, Ordering::SeqCst);

@@ -25,8 +25,8 @@ pub struct Spec {
     pub katniss_bin: PathBuf,
     pub conversation: i64,
     pub dry_run: bool,
-    /// Her voice can make sounds ([sigh], [chuckle], …): her prompt says so.
-    pub sounds: bool,
+    /// Her styled sentences can be spoken ([sarcastic], [happy], …): her prompt says so.
+    pub styles: bool,
 }
 
 pub struct Brain {
@@ -72,8 +72,8 @@ impl Brain {
         if s.dry_run {
             system.push_str(model::TRY_OUT);
         }
-        if s.sounds {
-            system.push_str(model::SOUNDS);
+        if s.styles {
+            system.push_str(model::STYLES);
         }
         write_private(&system_file, &system)?;
         write_private(

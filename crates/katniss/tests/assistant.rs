@@ -112,6 +112,9 @@ impl Root {
         if let Some(sp) = &self.1 {
             c.env("KATNISS_FAKE_SPEAKER", sp);
         }
+        if self.0.join("fake-styles").exists() {
+            c.env("KATNISS_FAKE_STYLES", "1");
+        }
         c
     }
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -182,6 +185,10 @@ fn start_full(
     let root = Root::with_voice(name, extra_config, speaker);
     if !settings.is_empty() {
         std::fs::write(root.0.join("config/katniss/settings.toml"), settings).unwrap();
+    }
+    if settings.contains("#styles") {
+        // The style voice's stand-in (KATNISS_FAKE_STYLES): styles are available, the paced speaker says them.
+        std::fs::write(root.0.join("fake-styles"), "").unwrap();
     }
     std::fs::create_dir_all(root.db().parent().unwrap()).unwrap();
     let conn = katniss_core::db::open(&root.db()).unwrap();
@@ -1298,56 +1305,63 @@ fn the_host_doesnt_repeat_what_the_acknowledgement_named() {
     );
 }
 
-/// An expressive voice (Chatterbox) may make one of her sounds: kept in what she says (not on the screen), at most one
-/// every few turns, and her prompt tells her about them; with a voice that can't make them they are stripped.
+/// Her speech styles: with the style voice there, a sentence she tags ([sarcastic], …) keeps its style (spoken by the
+/// style voice when its render is ready in time), at most one sentence in a turn and one every four turns; her prompt
+/// offers them. Without it the tag is dropped and not offered. Tags never reach the screen.
 #[test]
-fn her_sounds_are_spoken_by_an_expressive_voice_only_and_rarely() {
+fn her_speech_styles_are_kept_rarely_and_only_when_the_style_voice_is_there() {
     let tape = json!([
-        {"steps": [], "final": "[pleased] [chuckle] Done. That went better than expected."},
-        {"steps": [], "final": "[sigh] I can't post that: Slack is switched off."}
+        {"steps": [], "final": "[calm] Two left in the sprint. [sarcastic] Oh good, Jira is slow again. [happy] And done."},
+        {"steps": [], "final": "[sarcastic] Slow again, I know."}
     ]);
-    for (voice, expressive) in [("chatterbox-stoic", true), ("supertonic-4", false)] {
+    for styles in [true, false] {
+        let root_name = format!("styles{styles}");
         let fx = start_full(
-            &format!("sounds{expressive}"),
+            &root_name,
             "",
             ONE_TODO,
             Some("80:10"),
-            &format!("[assistant]\nvoice = \"{voice}\"\n"),
+            if styles { "#styles\n" } else { "" },
         );
         fx.root.tape(tape.clone());
         let mut p = Conn::person(&fx);
-        let (conv, events, _) = voiced_turn(&mut p, None, "mark the pacing report done");
+        let (conv, events, _) = voiced_turn(&mut p, None, "what's in my sprint?");
         assert_eq!(
             last(&events)["say"],
-            "Done. That went better than expected.",
+            "Two left in the sprint. Oh good, Jira is slow again. And done.",
             "the screen has no tag"
         );
-        let (_, _, _) = voiced_turn(&mut p, Some(conv), "and post it to Slack");
+        let (_, _, _) = voiced_turn(&mut p, Some(conv), "is it still slow?");
         let lines = lines_when_quiet(&mut p, conv);
-        let said: Vec<&str> = lines
+        let styled: Vec<(i64, &str, &str)> = lines
             .iter()
-            .filter(|l| l["slot"] == "reply")
-            .map(|l| l["text"].as_str().unwrap())
+            .filter_map(|l| {
+                l["situation"]["style"]
+                    .as_str()
+                    .map(|st| (l["turn"].as_i64().unwrap(), st, l["text"].as_str().unwrap()))
+            })
             .collect();
-        if expressive {
-            assert!(said.contains(&"[chuckle] Done."), "{said:?}");
-            assert!(
-                said.iter().all(|l| !l.contains("[sigh]")),
-                "the rate limit: one in four turns: {said:?}"
+        if styles {
+            assert_eq!(
+                styled,
+                vec![(1, "sarcastic", "Oh good, Jira is slow again.")],
+                "one, and not next turn"
             );
         } else {
-            assert!(said.iter().all(|l| !l.contains('[')), "{said:?}");
+            assert!(styled.is_empty(), "{styled:?}");
         }
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l["text"].as_str().unwrap_or("").contains('[')),
+            "{lines:?}"
+        );
         let system = std::fs::read_to_string(
             fx.root
                 .0
                 .join(format!("run/katniss/assistant/{conv}/system.md")),
         )
         .expect("her system prompt");
-        assert_eq!(
-            system.contains("Your voice can make a few sounds"),
-            expressive,
-            "{voice}"
-        );
+        assert_eq!(system.contains("in a tone of voice"), styles);
     }
 }

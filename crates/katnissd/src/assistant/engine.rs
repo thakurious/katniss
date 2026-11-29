@@ -145,8 +145,10 @@ pub struct Turn {
     pub refused: Vec<String>,
     /// How many sentences of her answer were queued (at most three are spoken; the screen has all of them).
     pub reply_sentences: usize,
-    /// This turn's number among all turns since the daemon started (for the sound rate limit).
+    /// This turn's number among all turns since the daemon started (for the style rate limit).
     pub n_global: i64,
+    /// A sentence of this turn has a speech style already.
+    pub style_used: bool,
 }
 
 impl Turn {
@@ -183,6 +185,7 @@ impl Turn {
             refused: Vec::new(),
             reply_sentences: 0,
             n_global: TURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+            style_used: false,
         }
     }
 
@@ -331,6 +334,7 @@ fn meta(conv: i64, slot_name: &'static str, situation: Value) -> mouth::Meta {
         t0,
         situation,
         mood: None,
+        style: None,
     }
 }
 
@@ -517,8 +521,7 @@ fn spec(d: &Daemon, conv: i64, dry_run: bool) -> brain::Spec {
         katniss_bin: brain::katniss_bin(),
         conversation: conv,
         dry_run,
-        sounds: katniss_core::voices::find(&cfg.assistant.voice)
-            .is_some_and(|v| v.engine.expressive()),
+        styles: crate::clips::styles_available(d),
     }
 }
 
@@ -620,6 +623,7 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
     if config(d).assistant.speak && mouth::Paced::from_env().is_none() {
         let voice = crate::voice_ops::chosen(d);
         crate::voice_warm::warm_up(voice, &katniss_core::voices::tts_dir(&d.paths.data_dir));
+        crate::clips::warm_styles(d);
     }
     let mut convs = lock(&ENGINE.convs);
     if let Some(c) = convs.get_mut(&conv) {
@@ -681,6 +685,7 @@ fn journal_earcon(d: &Arc<Daemon>, conv: i64, t: Instant, up: bool) {
         t0: t,
         situation: json!({"key": if up { "up" } else { "down" }}),
         mood: None,
+        style: None,
     };
     if up {
         (journal(d.clone()))(mouth::Record {
@@ -968,14 +973,31 @@ fn run_op(
     }
 }
 
-/// Turns started, any conversation (the clock of the sound rate limit).
+/// Turns started, any conversation (the clock of the style rate limit).
 static TURNS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-/// The turn her last sound was in, and how many turns apart two sounds are at least ("a laugh at most one turn in four
-/// or five", the research's rate limit for expressive moves).
-static LAST_SOUND: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-100);
-const SOUND_EVERY: i64 = 4;
-/// Sounds may be kept at all (tests switch the rate limit off to check one).
-static SOUND_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// The turn her last styled sentence was in, and how many turns apart two are at least ("at most one turn in four or
+/// five", the research's rate limit for expressive moves; the human: "only tastefully, not always").
+static LAST_STYLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-100);
+const STYLE_EVERY: i64 = 4;
+
+/// Whether a sentence of this turn may keep the style she gave it: the style voice is there, no sentence of this
+/// turn has one, and none of the last few turns did. Claims it when so.
+fn claim_style(d: &Daemon, conv: i64) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !crate::clips::styles_available(d) {
+        return false;
+    }
+    let mut convs = lock(&ENGINE.convs);
+    let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+        return false;
+    };
+    if t.style_used || t.n_global < LAST_STYLE.load(SeqCst) + STYLE_EVERY {
+        return false;
+    }
+    t.style_used = true;
+    LAST_STYLE.store(t.n_global, SeqCst);
+    true
+}
 
 /// Says one line of conversation `conv`'s current turn: not when the turn doesn't speak or was stopped, and not when
 /// it mostly repeats a line already said in this turn (each thing once; it is still on the screen). Whether it was
@@ -991,7 +1013,9 @@ fn say_line(
     cell: Option<mouth::SlotCell>,
     situation: Value,
 ) -> bool {
-    let text = katniss_llm::assistant::spoken(&speech::untag(text));
+    // No tag is ever spoken: a style travels in `situation`, sound effects are not used (the human: not worth the
+    // speed).
+    let text = katniss_llm::assistant::spoken(&speech::plain(text));
     if text.is_empty() {
         return false;
     }
@@ -1003,7 +1027,7 @@ fn say_line(
         parts.extend(sp.flush());
         if parts.len() > 1 {
             for p in parts.iter().skip(1) {
-                mouth(d).prepare(&p.text, mood);
+                mouth(d).prepare(&p.text, mood, None);
             }
             let mut any = false;
             for p in parts {
@@ -1059,25 +1083,13 @@ fn say_line(
         }
         t.said.push(words);
     }
-    // Her sounds: kept only for a voice that can make them, one at a time, one every few turns.
-    let expressive = crate::voice_ops::chosen(d).engine.expressive();
-    let allowed = SOUND_ALLOWED.load(std::sync::atomic::Ordering::SeqCst)
-        && lock(&ENGINE.convs)
-            .get(&conv)
-            .and_then(|c| c.turn.as_ref())
-            .is_some_and(|t| {
-                t.n_global >= LAST_SOUND.load(std::sync::atomic::Ordering::SeqCst) + SOUND_EVERY
-            });
-    let (text, kept) = speech::sounds(&text, expressive, allowed);
-    if kept {
-        let n = lock(&ENGINE.convs)
-            .get(&conv)
-            .and_then(|c| c.turn.as_ref())
-            .map_or(0, |t| t.n_global);
-        LAST_SOUND.store(n, std::sync::atomic::Ordering::SeqCst);
-    }
+    let style = situation["style"]
+        .as_str()
+        .filter(|st| katniss_core::voices::is_style(st))
+        .map(str::to_string);
     let mut m = meta(conv, slot_name, situation);
     m.mood = mood.map(str::to_string);
+    m.style = style;
     m.cell = cell;
     mouth(d).say(mouth::Line::new(kind, &text).of(m))
 }
@@ -1369,7 +1381,7 @@ impl Narrator {
         };
         if speak {
             if let Some(l) = &doing {
-                mouth(d).prepare(l, None);
+                mouth(d).prepare(l, None, None);
             }
         }
         self.last_work = Some(wk.clone());
@@ -1404,7 +1416,7 @@ impl Narrator {
         }
         if let Some(f) = narrate::found(&wk, text) {
             if speak {
-                mouth(d).prepare(&f, None);
+                mouth(d).prepare(&f, None, None);
             }
             self.news.push_back((f, self.tools.len()));
         }
@@ -1564,7 +1576,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                 if mouth::Paced::from_env().is_none()
                     && crate::clips::ready_or_wait(d, &l, None, Duration::ZERO).is_none() =>
             {
-                mouth(d).prepare(&l, None);
+                mouth(d).prepare(&l, None, None);
                 let ready: Vec<String> = ack::variants(&cell)
                     .into_iter()
                     .chain(ack::variants(&ack::Cell::Neutral))
@@ -1755,11 +1767,15 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
     let hold = |sentences: Vec<speech::Sentence>,
                 held: &mut std::collections::VecDeque<(speech::Sentence, mouth::SlotCell)>,
                 open_cells: &mut Vec<mouth::SlotCell>| {
-        for s in sentences {
+        for mut s in sentences {
             let cell: mouth::SlotCell = Arc::new(Mutex::new(slot::STEP));
             open_cells.push(cell.clone());
             if speak {
-                mouth(d).prepare(&s.text, s.mood);
+                // A style is kept only when it may be (rarely), and its render starts now, while earlier lines play.
+                if s.style.is_some() && !claim_style(d, conv) {
+                    s.style = None;
+                }
+                mouth(d).prepare(&s.text, s.mood, s.style);
                 held.push_back((s, cell));
             }
         }
@@ -1900,7 +1916,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                         &s.text,
                         s.mood,
                         Some(cell),
-                        json!({}),
+                        json!({"style": s.style}),
                     );
                 } else {
                     held.push_front((s, cell));
@@ -2029,7 +2045,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                 &s.text,
                 s.mood,
                 Some(cell),
-                json!({}),
+                json!({"style": s.style}),
             );
         }
     }

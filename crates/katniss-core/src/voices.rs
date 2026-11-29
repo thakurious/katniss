@@ -34,6 +34,56 @@ impl Engine {
     }
 }
 
+/// The speech styles she may give a sentence when it truly fits (Chatterbox Turbo's own style tags, the ones that suit a
+/// calm work assistant; the human, 2026-11-29: "speech styles … when needed, only tastefully"). A styled sentence is
+/// spoken by a Chatterbox clone of her own voice, rendered while the sentences before it play; her chosen voice
+/// speaks everything else, so a style never makes her slower.
+pub const STYLES: &[&str] = &["sarcastic", "happy", "whispering", "surprised"];
+
+pub fn is_style(tag: &str) -> bool {
+    STYLES.contains(&tag)
+}
+
+/// Chatterbox is installed (`native/chatterbox-tts.sh`): her styled sentences can be spoken.
+pub fn styles_installed(tts: &Path) -> bool {
+    let c = tts.join("chatterbox");
+    c.join("bin/katniss-chatter").exists()
+        && c.join("models/chatterbox-t3-turbo-q4_0.gguf").exists()
+        && c.join("models/chatterbox-s3gen.gguf").exists()
+}
+
+/// The warm Chatterbox helper that speaks her styled sentences in the voice of `reference` (a clip of her own voice).
+pub fn styler(tts: &Path, reference: &Path) -> Render {
+    let c = tts.join("chatterbox");
+    Render {
+        bin: c.join("bin/katniss-chatter"),
+        args: vec![
+            c.join("models").display().to_string(),
+            reference.display().to_string(),
+            "-".into(),
+            "4".into(),
+        ],
+        env: vec![(
+            "LD_LIBRARY_PATH".into(),
+            c.join("lib").display().to_string(),
+        )],
+        stdin: None,
+        out: PathBuf::new(),
+        needs: vec![c.join("bin/katniss-chatter"), reference.to_path_buf()],
+    }
+}
+
+/// The clip a voice's styled sentences are cloned from: a Qwen persona's own reference, else `fallback` (a clip the
+/// daemon renders once in the voice itself).
+pub fn style_reference(voice: &Voice, tts: &Path, fallback: &Path) -> PathBuf {
+    match voice.engine {
+        Engine::Qwen(id) | Engine::Chatterbox(id) => {
+            tts.join("qwen/voices").join(format!("{id}.wav"))
+        }
+        _ => fallback.to_path_buf(),
+    }
+}
+
 /// The non-verbal sounds an expressive voice makes from a tag in the text (Chatterbox Turbo's own tags; a closed set
 /// she may use sparingly, checked by the daemon, stripped for the other voices).
 pub const SOUNDS: &[&str] = &["sigh", "chuckle", "laugh", "gasp", "clear throat"];
@@ -73,13 +123,6 @@ const fn v(
         first_sound_ms,
     }
 }
-
-const CLARITY_STOIC: u8 = 94;
-const FIRST_STOIC: u16 = 1300;
-const CLARITY_NEWSREADER: u8 = 91;
-const FIRST_NEWSREADER: u16 = 2040;
-const CLARITY_CHEERFUL: u8 = 91;
-const FIRST_CHEERFUL: u16 = 1190;
 
 /// The catalog: Qwen's twenty personas first (spike S7: designed in words with Qwen3-TTS VoiceDesign, spoken live by
 /// the 0.6B model; first sound ≈ 0.75–1.0 s warm), then Supertonic and Pocket, deepest first within each.
@@ -324,33 +367,6 @@ pub const VOICES: &[Voice] = &[
         91,
         1230,
     ),
-    // Chatterbox Turbo clones of three personas (their Qwen-designed references), measured 2026-11-29 on battery
-    // (scripts/a17-chatterbox.py voices): slower than the 0.6B Qwen here (first audio 1.2-2 s, 1.1-1.4 x real time),
-    // but they can sigh and chuckle. Of six measured, warm and brisk were too unclear (85 %, 81 %), calm too slow.
-    v(
-        "chatterbox-stoic",
-        "Katniss (stoic, steady), expressive",
-        Engine::Chatterbox("stoic"),
-        211,
-        CLARITY_STOIC,
-        FIRST_STOIC,
-    ),
-    v(
-        "chatterbox-newsreader",
-        "Grace (professional, crisp), expressive",
-        Engine::Chatterbox("newsreader"),
-        246,
-        CLARITY_NEWSREADER,
-        FIRST_NEWSREADER,
-    ),
-    v(
-        "chatterbox-cheerful",
-        "Sunny (cheerful), expressive",
-        Engine::Chatterbox("cheerful"),
-        291,
-        CLARITY_CHEERFUL,
-        FIRST_CHEERFUL,
-    ),
 ];
 
 /// The ids, in catalog order: the setting's choices (kept equal to [`VOICES`] by a test).
@@ -385,9 +401,6 @@ pub const IDS: &[&str] = &[
     "pocket-anna",
     "pocket-eve",
     "pocket-azelma",
-    "chatterbox-stoic",
-    "chatterbox-newsreader",
-    "chatterbox-cheerful",
 ];
 
 /// The labels, in the same order (the setting's choice labels).
@@ -422,9 +435,6 @@ pub const LABELS: &[&str] = &[
     "Pocket, Anna",
     "Pocket, Eve",
     "Pocket, Azelma",
-    "Katniss (stoic, steady), expressive",
-    "Grace (professional, crisp), expressive",
-    "Sunny (cheerful), expressive",
 ];
 
 pub const DEFAULT: &str = "supertonic-4";
@@ -745,11 +755,6 @@ mod tests {
             "five match: ambiguous"
         );
         assert!(by_name("nobody").is_none());
-        assert_eq!(
-            by_name("Katniss (stoic, steady), expressive").map(|v| v.id),
-            Some("chatterbox-stoic")
-        );
-        assert!(VOICES.iter().filter(|v| v.engine.expressive()).count() == 3);
     }
 
     #[test]

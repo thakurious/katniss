@@ -188,6 +188,7 @@ fn reaper() {
     REAPER.call_once(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(30));
+            reap_styler();
             // Either helper in use keeps both: she is in a conversation.
             let busy_render = lock(&RENDERER)
                 .as_ref()
@@ -531,4 +532,137 @@ pub fn warm_up(voice: &'static Voice, tts: &Path) {
             *slot = Some(h);
         }
     });
+}
+
+/// The style voice: a Chatterbox helper cloned from a clip of her own voice, which renders her styled sentences ahead
+/// (stage 4, the human: speech styles "when needed, only tastefully", without giving up speed). Its own slot: her
+/// chosen voice keeps speaking while it works. Keyed by the reference clip.
+static STYLER: Mutex<Option<(std::path::PathBuf, Helper)>> = Mutex::new(None);
+static STYLING: Mutex<()> = Mutex::new(());
+
+fn styler_helper(tts: &Path, reference: &Path) -> Result<Helper, String> {
+    let r = voices::styler(tts, reference);
+    let mut child = Command::new(&r.bin)
+        .args(&r.args)
+        .envs(r.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("can't start {}: {e}", r.bin.display()))?;
+    let stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stderr = child.stderr.take().ok_or("no stderr")?;
+    let (tx, events) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if ["READY", "FIRST", "DONE", "ERROR"]
+                .iter()
+                .any(|k| line.starts_with(k))
+                && tx.send(line).is_err()
+            {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match events.recv_timeout(Duration::from_millis(200)) {
+            Ok(l) if l.starts_with("READY") => break,
+            Ok(l) if l.starts_with("ERROR") => {
+                let _ = child.kill();
+                return Err(l.trim_start_matches("ERROR ").to_string());
+            }
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            Err(_) => {
+                let _ = child.kill();
+                return Err("the style voice didn't load".into());
+            }
+        }
+    }
+    Ok(Helper {
+        voice: "style",
+        rate: 24_000,
+        pace: 1.3,
+        child,
+        stdin,
+        stdout,
+        events,
+        last: Instant::now(),
+    })
+}
+
+/// Loads the style voice for `reference` in the background if it isn't loaded.
+pub fn warm_up_styler(tts: &Path, reference: &Path) {
+    let mut slot = lock(&STYLER);
+    if slot.as_ref().is_some_and(|(r, _)| r == reference) {
+        return;
+    }
+    if let Some((_, mut old)) = slot.take() {
+        let _ = old.child.kill();
+        let _ = old.child.wait();
+    }
+    if let Ok(h) = styler_helper(tts, reference) {
+        *slot = Some((reference.to_path_buf(), h));
+    }
+}
+
+/// Renders a styled line (`[style] text`) with the style voice into a WAV at `out`, one at a time.
+pub fn render_styled(tts: &Path, reference: &Path, line: &str, out: &Path) -> Result<(), String> {
+    reaper();
+    let _one = lock(&STYLING);
+    let mut slot = lock(&STYLER);
+    if !slot.as_ref().is_some_and(|(r, _)| r == reference) {
+        if let Some((_, mut old)) = slot.take() {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
+        *slot = Some((reference.to_path_buf(), styler_helper(tts, reference)?));
+    }
+    let (_, helper) = slot.as_mut().ok_or("no style voice")?;
+    while helper.events.try_recv().is_ok() {}
+    writeln!(helper.stdin, "{}", line.replace(['\n', '\r'], " "))
+        .and_then(|_| helper.stdin.flush())
+        .map_err(|_| "the style voice stopped".to_string())?;
+    let mut pcm = Vec::new();
+    let mut len = [0u8; 4];
+    let mut buf = Vec::new();
+    loop {
+        helper
+            .stdout
+            .read_exact(&mut len)
+            .map_err(|e| e.to_string())?;
+        let n = u32::from_le_bytes(len) as usize;
+        if n == 0 {
+            break;
+        }
+        buf.resize(n, 0);
+        helper
+            .stdout
+            .read_exact(&mut buf)
+            .map_err(|e| e.to_string())?;
+        pcm.extend_from_slice(&buf);
+    }
+    helper.last = Instant::now();
+    if pcm.is_empty() {
+        return Err("no audio".into());
+    }
+    let tmp = out.with_extension("part");
+    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    f.write_all(&wav_f32_header_at(pcm.len() as u32, 24_000))
+        .and_then(|_| f.write_all(&pcm))
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, out).map_err(|e| e.to_string())
+}
+
+/// Stops the style voice after five idle minutes (its GPU memory goes back).
+fn reap_styler() {
+    let mut slot = lock(&STYLER);
+    if slot.as_ref().is_some_and(|(_, h)| h.last.elapsed() > IDLE) {
+        if let Some((_, mut h)) = slot.take() {
+            let _ = h.child.kill();
+            let _ = h.child.wait();
+        }
+    }
 }

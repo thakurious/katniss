@@ -132,11 +132,13 @@ pub fn samples(seed: u64) -> String {
     out
 }
 
-/// Added to [`SYSTEM`] when her voice can make a few sounds (an expressive voice).
-pub const SOUNDS: &str = "\n\nYour voice can make a few sounds when you write them in what you say: [sigh], [chuckle], [laugh], \
-[gasp], [clear throat]. Use one only where a person naturally would (a small chuckle at good news that surprised you, a quiet \
-sigh when something can't be done, clearing your throat before a long answer), at most one in an answer and rarely: most \
-answers have none. Never mock the person. They are spoken, never shown.";
+/// Added to [`SYSTEM`] when her styled sentences can be spoken (the human, 2026-11-29: speech styles "when needed …
+/// only tastefully where it fits, not always").
+pub const STYLES: &str = "\n\nYou can say one sentence in a tone of voice when it truly fits, by starting that sentence \
+with one of these tags: [sarcastic] for a dry aside about something annoying that isn't the person's fault (\"[sarcastic] \
+Oh good, Jira's slow again.\"), [happy] for genuinely good news or a light joke, [whispering] for a quiet late-night \
+aside, [surprised] for something truly unexpected. Most answers have none; at most one sentence in an answer, never on \
+bad news about the person's own work, never mocking them. The tag is heard as the tone, never shown.";
 
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \

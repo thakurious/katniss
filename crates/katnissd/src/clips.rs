@@ -235,6 +235,115 @@ pub fn earcon(d: &Daemon, up: bool) -> Option<PathBuf> {
     Some(p)
 }
 
+/// What a voice's style clone is cloned from when the voice has no reference clip of its own (Supertonic, Pocket): a
+/// few calm sentences in the voice itself, rendered once.
+const STYLE_REFERENCE_TEXT: &str =
+    "I've gone through everything on your list today. Two things are still open, and one \
+of them is due on Friday. The rest can wait until next week, so there's no need to rush tonight.";
+
+/// The clip her styled sentences are cloned from, rendering it in her own voice once if it is needed.
+pub fn style_reference(d: &Daemon) -> Option<PathBuf> {
+    let voice = crate::voice_ops::chosen(d);
+    let tts = voices::tts_dir(&d.paths.data_dir);
+    let own = d
+        .paths
+        .cache_dir
+        .join("voice-clips")
+        .join(voice.id)
+        .join("style-reference.wav");
+    let r = voices::style_reference(voice, &tts, &own);
+    if usable(&r) {
+        return Some(r);
+    }
+    render(d, voice, STYLE_REFERENCE_TEXT, None, &own).ok()?;
+    usable(&own).then_some(own)
+}
+
+/// Whether her styled sentences can be spoken now (Chatterbox installed, or the tests' stand-in).
+pub fn styles_available(d: &Daemon) -> bool {
+    std::env::var("KATNISS_FAKE_STYLES").is_ok_and(|v| v == "1")
+        || voices::styles_installed(&voices::tts_dir(&d.paths.data_dir))
+}
+
+fn styled_path(d: &Daemon, text: &str, style: &str) -> PathBuf {
+    d.paths
+        .cache_dir
+        .join("voice-clips")
+        .join(crate::voice_ops::chosen(d).id)
+        .join(format!("{:016x}-style-{style}.wav", fnv(text.trim())))
+}
+
+/// The styled render of `text`, waiting up to `wait` for one on its way; `None`: say it plainly.
+pub fn styled_ready_or_wait(
+    d: &Daemon,
+    text: &str,
+    style: &str,
+    wait: Duration,
+) -> Option<PathBuf> {
+    let p = styled_path(d, text, style);
+    let end = Instant::now() + wait;
+    loop {
+        if usable(&p) {
+            return Some(p);
+        }
+        let rendering = lock(&INFLIGHT).as_ref().is_some_and(|s| s.contains(&p));
+        if !rendering || Instant::now() > end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Starts rendering `text` in `style` with the style voice (its own helper on the GPU: her chosen voice keeps
+/// speaking meanwhile), unless it is ready or on its way.
+pub fn prepare_styled(d: &Arc<Daemon>, text: &str, style: &str) {
+    if !voices::is_style(style) || !styles_available(d) {
+        return;
+    }
+    let p = styled_path(d, text, style);
+    if usable(&p) {
+        return;
+    }
+    {
+        let mut g = lock(&INFLIGHT);
+        let set = g.get_or_insert_with(HashSet::new);
+        if !set.insert(p.clone()) {
+            return;
+        }
+    }
+    let (d, line) = (d.clone(), format!("[{style}] {text}"));
+    std::thread::spawn(move || {
+        let tts = voices::tts_dir(&d.paths.data_dir);
+        let r = style_reference(&d)
+            .ok_or_else(|| "no reference clip".to_string())
+            .and_then(|reference| {
+                if let Some(dir) = p.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                }
+                crate::voice_warm::render_styled(&tts, &reference, &line, &p)
+            });
+        if let Err(e) = r {
+            eprintln!("katnissd: couldn't render a styled line ({e}): {line}");
+        }
+        if let Some(s) = lock(&INFLIGHT).as_mut() {
+            s.remove(&p);
+        }
+    });
+}
+
+/// Loads the style voice now (the talk key went down), so a styled sentence later in the turn is ready in time.
+pub fn warm_styles(d: &Arc<Daemon>) {
+    if !styles_available(d) || std::env::var("KATNISS_FAKE_STYLES").is_ok() {
+        return;
+    }
+    let d = d.clone();
+    std::thread::spawn(move || {
+        if let Some(reference) = style_reference(&d) {
+            crate::voice_warm::warm_up_styler(&voices::tts_dir(&d.paths.data_dir), &reference);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
