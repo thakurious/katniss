@@ -611,6 +611,7 @@ fn move_turn(d: &Arc<Daemon>, from: i64, to: i64) {
             }
         }
         c.n += 1;
+        let old_n = t.n;
         t.n = c.n;
         let (row, n) = (t.row, t.n);
         c.turn = Some(t);
@@ -621,13 +622,21 @@ fn move_turn(d: &Arc<Daemon>, from: i64, to: i64) {
         c.undos.extend(undos);
         c.last_used = Instant::now();
         c.asked = Some(Instant::now());
-        (row, n, waiting)
+        (row, n, waiting, old_n)
     };
-    let (row, n, waiting) = moved;
-    let _ = d.db().execute(
-        "UPDATE assistant_turns SET conversation = ?2, n = ?3 WHERE id = ?1",
-        params![row, to, n],
-    );
+    let (row, n, waiting, old_n) = moved;
+    {
+        let db = d.db();
+        let _ = db.execute(
+            "UPDATE assistant_turns SET conversation = ?2, n = ?3 WHERE id = ?1",
+            params![row, to, n],
+        );
+        // What she said while the turn waited for its topic is the topic's too.
+        let _ = db.execute(
+            "UPDATE assistant_lines SET conversation = ?2, turn = ?3 WHERE conversation = ?1 AND turn = ?4",
+            params![from, to, n, old_n],
+        );
+    }
     floor::move_stream(from, to);
     {
         let mut g = lock(&DIR);
@@ -1289,14 +1298,6 @@ pub fn say(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
 
 // ---- a turn --------------------------------------------------------------------------------------------------------
 
-/// Where the turn's topic stands while her reply streams.
-enum Topic {
-    /// Waiting for her first words.
-    Unknown,
-    /// Resolved (or she gave none and the default was taken).
-    Known,
-}
-
 fn run_one(d: &Arc<Daemon>, req: Req) {
     let staging = match ensure_session(d) {
         Ok(c) => c,
@@ -1552,9 +1553,11 @@ fn stream(
     let mut tool_names: std::collections::HashMap<String, String> = Default::default();
     let mut splitter = speech::Splitter::default();
     let mut streamed = String::new();
-    // What came before the topic line was read.
+    // The start of the text block being written, until it is known whether it is a topic line.
     let mut head = String::new();
-    let mut topic = Topic::Unknown;
+    let mut head_open = true;
+    // Her topic is known (her line, or her topic_open moved the turn); until then the turn waits in the session.
+    let mut chosen = false;
     let mut held: VecDeque<(speech::Sentence, mouth::SlotCell)> = VecDeque::new();
     let mut open_cells: Vec<mouth::SlotCell> = Vec::new();
     let mut sent_interrupt = false;
@@ -1577,30 +1580,25 @@ fn stream(
             }
         }
     };
-    // The topic line read: the turn moves into it (news waits for the end: a quiet one makes no tab).
-    let settle_topic = |d: &Arc<Daemon>, title: Option<String>, topic: &mut Topic| {
-        if matches!(topic, Topic::Known) {
+    // Her topic line read (in whichever text block it comes: before her tools or after them): the turn moves into it.
+    // News waits for the end (a quiet one makes no tab).
+    let choose = |d: &Arc<Daemon>, title: String, chosen: &mut bool| {
+        if *chosen {
             return;
         }
-        *topic = Topic::Known;
+        *chosen = true;
         if news {
-            if let Some(t) = title {
-                NEWS_TOPIC
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .replace(t);
-            }
+            NEWS_TOPIC
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(title);
             return;
         }
-        let now_in = running();
-        if now_in != staging {
+        if running() != staging {
             // Her topic_open moved it already.
             return;
         }
-        let to = match title {
-            Some(t) => open_topic(d, &t).unwrap_or_else(|_| default_topic(d)),
-            None => default_topic(d),
-        };
+        let to = open_topic(d, &title).unwrap_or_else(|_| default_topic(d));
         move_turn(d, staging, to);
     };
     loop {
@@ -1665,22 +1663,31 @@ fn stream(
                 Some(Line::TextDelta(t)) => {
                     got_any = true;
                     let mut piece = t;
-                    if matches!(topic, Topic::Unknown) {
+                    if head_open {
                         head.push_str(&piece);
                         match dm::topic_line(&head, false) {
                             TopicLine::Pending => continue,
                             TopicLine::Found(title, took) => {
                                 piece = head[took..].to_string();
-                                settle_topic(d, Some(title), &mut topic);
+                                head_open = false;
+                                choose(d, title, &mut chosen);
                             }
                             TopicLine::Absent => {
-                                piece = std::mem::take(&mut head);
-                                settle_topic(d, None, &mut topic);
+                                piece = head.clone();
+                                head_open = false;
                             }
                         }
                     }
                     streamed.push_str(&piece);
                     let conv = running();
+                    if !piece.trim().is_empty() {
+                        if let Some(t) = lock(&ENGINE.convs)
+                            .get_mut(&conv)
+                            .and_then(|c| c.turn.as_mut())
+                        {
+                            t.mark("first_words_ms");
+                        }
+                    }
                     let s = splitter.feed(&piece);
                     hold(s, &mut held, &mut open_cells, conv);
                     let spoken_part = streamed.split("\n---").next().unwrap_or("");
@@ -1693,11 +1700,12 @@ fn stream(
                     }
                 }
                 Some(Line::BlockStop) => {
-                    if matches!(topic, Topic::Unknown) && !head.is_empty() {
+                    if head_open && !head.is_empty() {
                         // A text block that is only the topic line.
                         if let TopicLine::Found(title, _) = dm::topic_line(&head, true) {
-                            settle_topic(d, Some(title), &mut topic);
+                            choose(d, title, &mut chosen);
                         }
+                        head_open = false;
                     }
                     let s = splitter.flush();
                     hold(s, &mut held, &mut open_cells, running());
@@ -1714,7 +1722,7 @@ fn stream(
                         if i == 0 {
                             if let TopicLine::Found(title, took) = dm::topic_line(&t, true) {
                                 t = t[took..].trim_start().to_string();
-                                settle_topic(d, Some(title), &mut topic);
+                                choose(d, title, &mut chosen);
                             }
                         }
                         let t = dm::without_topic(&t);
@@ -1722,15 +1730,15 @@ fn stream(
                             cleaned.push(t);
                         }
                     }
-                    if matches!(topic, Topic::Unknown) && (!cleaned.is_empty() || !tools.is_empty())
-                    {
-                        // Her first message named no topic; tools calls before any text: the one in front, unless
-                        // one of them opens a topic (it moves the turn itself).
-                        if !tools.iter().any(|t| t.name == "topic_open") {
-                            settle_topic(d, None, &mut topic);
+                    let conv = running();
+                    if !cleaned.is_empty() {
+                        if let Some(t) = lock(&ENGINE.convs)
+                            .get_mut(&conv)
+                            .and_then(|c| c.turn.as_mut())
+                        {
+                            t.mark("first_words_ms");
                         }
                     }
-                    let conv = running();
                     if streamed.trim().is_empty() {
                         // Not streamed (the tests' fake): her text arrives whole.
                         for t in &cleaned {
@@ -1742,6 +1750,7 @@ fn stream(
                     }
                     streamed.clear();
                     head.clear();
+                    head_open = true;
                     texts.extend(cleaned.iter().cloned());
                     if !tools.is_empty() {
                         open_cells.clear();
@@ -1817,12 +1826,15 @@ fn stream(
             }
         }
         if let Some(end) = result {
-            if matches!(topic, Topic::Unknown) && !news {
+            if head_open && !head.is_empty() {
                 if let TopicLine::Found(title, _) = dm::topic_line(&head, true) {
-                    settle_topic(d, Some(title), &mut topic);
-                } else {
-                    settle_topic(d, None, &mut topic);
+                    choose(d, title, &mut chosen);
                 }
+            }
+            // She named no topic: the one in front (or the last one used).
+            if !news && running() == staging {
+                let to = default_topic(d);
+                move_turn(d, staging, to);
             }
             if !head.is_empty() && texts.is_empty() {
                 texts.push(dm::without_topic(&head));
@@ -1842,7 +1854,7 @@ fn stream(
             .get(&conv)
             .and_then(|c| c.turn.as_ref())
             .is_some_and(|t| t.settled || t.stopped);
-        if speak && !news && !quiet && matches!(topic, Topic::Known) && !eng::mouth(d).busy() {
+        if speak && !news && !quiet && !eng::mouth(d).busy() {
             let (ls, le) = eng::mouth(d).last();
             let since_start = ls
                 .filter(|t| *t >= t0)

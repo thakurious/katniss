@@ -26,8 +26,9 @@ projects, keys, words and how they get misheard), from your memory and from the 
 mail, \"the CAN project\" is KAN, \"Juser\" is Jazer, \"a toto\" is a todo, \"the nail tab\" is the mail one. When a fix \
 matters, say it in passing (\"Jazer, I take it\"); never ask about a mishearing you can resolve. A lone fragment you can't \
 place (\"TAB.\") gets your best guess as a short question.
-- **Which topic it belongs to.** The console shows one tab per topic. Begin every reply, before any other text and before \
-any tool call, with one line `topic: <title>`: the title of the topic in front to go on with it; the title of another open \
+- **Which topic it belongs to.** The console shows one tab per topic. The very first thing you write in every turn is one \
+line `topic: <title>`, even when you go straight to your tools (write the line, then call them; the console moves to the \
+topic as soon as it reads the line): the title of the topic in front to go on with it; the title of another open \
 topic to go back to it (\"let's go back to the refund one and add that accounts confirmed\": that topic, and carry on there \
 in the same reply); or a new short title, two to four words naming what it is about (\"Refund escalation\", \"Laptop\"), \
 when they start something new. Follow-ups (\"what's the first one about\", \"assign it to me\", \"did anyone mention this on \

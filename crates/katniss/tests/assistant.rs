@@ -3601,8 +3601,9 @@ fn no_mismatch(root: &Root) {
 fn a22_her_topic_line_makes_the_tab_and_going_back_continues_there() {
     let fx = start_director("dtopics", "", STREAMS_SEED, None);
     fx.root.tape(json!([
+        // As Sonnet did live (2026-11-29): her tools first, her topic line after them.
         {"expect": ["Heard (typed): \"any mail I need to reply to?\"", "Screen:", "no topics yet today", "Now:"],
-         "steps": [], "final": "topic: Mail to answer\n[calm] Nothing needs you in mail."},
+         "steps": [{"tool": "memories", "args": {}}], "final": "topic: Mail to answer\n[calm] Nothing needs you in mail."},
         {"expect": ["Heard (typed): \"how much battery do I have?\"", "\"Mail to answer\" (done, in front)"],
          "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
         {"expect": ["Heard (typed): \"let's go back to the mail one\"", "\"Laptop\" (done, in front)"],
