@@ -33,6 +33,18 @@ checks = [
     ("a real click on Unlock reaches the action", lambda s: {"activity": "keylock", "action": "unlock"} in actions and chips["unlock"]["found"]),
     ("a real click on Pause, +1 min and Cancel reach it too", lambda s: [{"activity": "timer:7", "action": a} for a in ("pause", "add60", "cancel")] == [a for a in actions if a["activity"] == "timer:7"]),
     ("reduce motion: the final size at once", lambda s: s["reduced"]["h"] == 30 and s["reduced"]["mode"] == "compact"),
+    # Her face (A17.12): one activity that changes shape, centered, each state its own size.
+    ("her face: key down widens into the summoned bar", lambda s: s["voice-summoned"]["face"] == "summoned" and s["voice-summoned"]["mode"] == "voice"),
+    ("listening: a 540 × 58 bar with the ribbon", lambda s: s["voice-listening"]["face"] == "listening" and s["voice-listening"]["w"] == 540 and s["voice-listening"]["h"] == 58 and centered(s["voice-listening"])),
+    ("heard: one line taller, the cleanup's change shown", lambda s: s["voice-heard"]["face"] == "heard" and s["voice-heard"]["h"] > s["voice-listening"]["h"]),
+    ("working: 560 wide with her step and the tool chips", lambda s: s["voice-working"]["face"] == "working" and s["voice-working"]["w"] == 560 and s["voice-working"]["h"] >= 72),
+    ("speaking: her voice turns a finished turn into the speaking shape", lambda s: s["voice-speaking"]["voice"] == "done" and s["voice-speaking"]["face"] == "speaking"),
+    ("asking: 580 wide with the choices", lambda s: s["voice-asking"]["face"] == "asking" and s["voice-asking"]["w"] == 580 and s["voice-asking"]["h"] >= 96),
+    ("confirm: 600 wide with Send, Show, Cancel", lambda s: s["voice-confirm"]["face"] == "confirm" and s["voice-confirm"]["w"] == 600),
+    ("done: folds to a 34 px pill with the tick", lambda s: s["voice-done"]["face"] == "folded" and s["voice-done"]["h"] == 34 and s["voice-done"]["w"] < 400 and centered(s["voice-done"])),
+    ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
+    ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
+    ("reduce motion: her shape at once", lambda s: s["voice-reduced"]["w"] == 560 and s["voice-reduced"]["face"] == "working"),
 ]
 failed = 0
 for name, check in checks:

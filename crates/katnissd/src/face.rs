@@ -179,14 +179,14 @@ pub fn tool_chip(name: &str) -> (String, &'static str) {
         ("time", "Time", "clock"),
         ("find_by_name", "Names", "user"),
         ("people", "People", "users"),
-        ("search_memory", "Memory", "brain"),
+        ("search_memory", "Memory", "history"),
         ("search", "Search", "search"),
         ("project", "Projects", "folder"),
-        ("commit", "Commits", "git-commit"),
+        ("commit", "Commits", "git-commit-horizontal"),
         ("pr", "Pull requests", "git-pull-request"),
         ("clip", "Clipboard", "clipboard"),
         ("panel", "Desktop", "monitor"),
-        ("ask_person", "Asking you", "message-circle-question"),
+        ("ask_person", "Asking you", "circle-help"),
     ];
     for (key, words, icon) in table {
         if n.contains(key) {
@@ -302,7 +302,7 @@ fn activity(f: &Face, quiet: bool) -> Value {
     let mut a = json!({
         "id": ACTIVITY,
         "icon": match state { "done" => "circle-check", "error" => "triangle-alert", "confirm" => "send",
-                              "asking" => "message-circle-question", _ => "audio-lines" },
+                              "asking" => "circle-help", _ => "audio-lines" },
         "title": cut(if title.is_empty() { "Katniss" } else { &title }, 120),
         "priority": 95,
         "actions": buttons.into_iter().take(3).collect::<Vec<_>>(),

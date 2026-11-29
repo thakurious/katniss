@@ -295,6 +295,8 @@ impl Desk {
     pub fn capabilities(&self) -> &'static [&'static str] {
         &[
             "island",
+            // Her face on the Island (A17.12): the `voice` block and the `voice_level` topic.
+            "island-voice",
             "procs",
             "system",
             "timers",

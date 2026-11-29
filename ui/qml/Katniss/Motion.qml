@@ -44,6 +44,26 @@ QtObject {
   readonly property int loopRecording: 1400
   readonly property int loopSpinner: 800
 
+  // ---- her face on the Island (A17.12, design system 03-motion → VoiceIsland) ----
+  readonly property int voiceSummonMs: ms(620)
+  readonly property int voiceStepMs: ms(260)
+  readonly property int voiceWordMs: ms(140)
+  readonly property int voiceChoiceMs: ms(1100)
+  readonly property int voiceChoiceStaggerMs: ms(140)
+  readonly property int voiceDrainMs: ms(700)
+  readonly property int voiceTickDelayMs: ms(380)
+  readonly property int voiceShakeMs: ms(380)
+  // Loops: the comet around the edge, the iris while she works. They stop under Reduce Motion.
+  readonly property int loopEdgeSweep: 3200
+  readonly property int loopIris: 2400
+  // The ribbon's drift (shader time units a second) and the level's envelope.
+  readonly property real ribbonYouSpeed: 2.4
+  readonly property real ribbonHerSpeed: 3.6
+  readonly property real levelAttackMs: 40
+  readonly property real levelReleaseMs: 160
+  // Her words light at about the pace she speaks (the voice's measured 13-15 characters a second).
+  readonly property real voiceCharsPerSec: 14
+
   function ms(n) {
     return root.reduceMotion ? 0 : n
   }

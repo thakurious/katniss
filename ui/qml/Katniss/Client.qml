@@ -126,6 +126,11 @@ QtObject {
   property var routes: ({})
   // Phase 9 (protocol v3). The island's activities, highest priority first (P-D29).
   property var island: []
+  // Her face's light (A17.12, `island-voice`): the mic's and her voice's levels, 0…1, and when each arrived (ms).
+  property real micLevel: 0
+  property real speechLevel: 0
+  property real micAt: 0
+  property real speechAt: 0
   property var systemList: []
   property var omarchyScripts: []
   // Omarchy's menu rows (D35), and whether their guards have been evaluated yet.
@@ -161,6 +166,7 @@ QtObject {
   readonly property bool hasClipboard: (root.capabilities || []).indexOf("clipboard") >= 0
   readonly property bool hasCalc: (root.capabilities || []).indexOf("calc") >= 0
   readonly property bool hasIsland: (root.capabilities || []).indexOf("island") >= 0
+  readonly property bool hasIslandVoice: (root.capabilities || []).indexOf("island-voice") >= 0
   readonly property bool hasDesk: (root.capabilities || []).indexOf("timers") >= 0
   readonly property bool hasExt: (root.capabilities || []).indexOf("extensions") >= 0
   // Everything the main list matches as a command: the panel's own, the ones that follow state,
@@ -729,7 +735,7 @@ QtObject {
   function subscribe() {
     send({
       op: "subscribe",
-      topics: root.hasIsland ? ["status", "clipboard", "island"] : ["status", "clipboard"]
+      topics: root.hasIsland ? (root.hasIslandVoice ? ["status", "clipboard", "island", "voice_level"] : ["status", "clipboard", "island"]) : ["status", "clipboard"]
     })
   }
 
@@ -1204,6 +1210,15 @@ QtObject {
         root.clipboardChanged(msg)
       else if (msg.event === "island")
         root.island = msg.activities || []
+      else if (msg.event === "voice_level") {
+        if (msg.source === "mic") {
+          root.micLevel = msg.level
+          root.micAt = Date.now()
+        } else {
+          root.speechLevel = msg.level
+          root.speechAt = Date.now()
+        }
+      }
       else if (msg.event === "ext_changed")
         root.extList()
       else if (msg.event === "ext_rows")

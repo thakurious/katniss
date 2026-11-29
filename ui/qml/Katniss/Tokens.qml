@@ -48,6 +48,24 @@ QtObject {
   readonly property color shadowRaised: rgba(model.shadowRaised)
   readonly property color shadowWindow: rgba(model.shadowWindow)
   // Transcript speakers cycle through these (design system: speaker-1…4).
+  // ---- the Island (design system README: its own fixed near-black palette) and her face on it (A17.12) ----
+  readonly property color islandFill: "#0b0b0d"
+  readonly property color islandInk: "#f4f4f5"
+  readonly property color islandDim: "#a1a1aa"
+  // The person's voice: a fixed cold white, so it never reads as hers.
+  readonly property color islandYou: "#e6edff"
+  // Her light: the theme accent's hue, saturation at least 78 %, lightness 72 % (over 8:1 on the fill in every
+  // theme). A grey accent has no hue: an ember (hue 0.04) stands in.
+  readonly property real islandHue: accent.hslHue < 0 ? 0.04 : accent.hslHue
+  readonly property real islandSat: Math.max(accent.hslSaturation, 0.78)
+  readonly property color islandGlow: Qt.hsla(islandHue, islandSat, 0.72, 1)
+  readonly property color islandGlowSoft: Qt.hsla(islandHue, islandSat, 0.72, 0.22)
+  readonly property color islandGlowText: Qt.hsla(islandHue, islandSat, 0.80, 1)
+  readonly property color islandSuccess: "#9ee6b4"
+  readonly property color islandWarning: "#f2c48d"
+  readonly property color islandTrack: Qt.rgba(islandInk.r, islandInk.g, islandInk.b, 0.1)
+  readonly property color islandTrackHover: Qt.rgba(islandInk.r, islandInk.g, islandInk.b, 0.18)
+
   readonly property var speakers: [info, success, warning, accentText]
 
   // A tone by name, as the protocol and rows name them: text colour and soft fill.

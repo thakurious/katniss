@@ -24,14 +24,22 @@ Item {
   property string alertId: ""
   property var alerted: ({})
   signal action(string activityId, string actionId)
+  // Her face (A17.12): the mic's and her voice's levels (0…1) and when each last arrived (ms).
+  property real micLevel: 0
+  property real speechLevel: 0
+  property real micAt: 0
+  property real speechAt: 0
   // The expanded card's buttons (the click harness presses them).
   readonly property alias actionChips: actionRepeater
 
   readonly property var primary: activities.length ? activities[0] : null
   readonly property var second: activities.length > 1 ? activities[1] : null
+  // The first activity carries her face (`island-voice`): the pill becomes the VoiceIsland.
+  readonly property var voice: root.primary && root.primary.voice ? root.primary.voice : null
+  readonly property bool voiced: root.voice !== null
   readonly property int more: Math.max(0, activities.length - 2)
-  readonly property bool expanded: root.primary !== null && (root.expandedByUser || root.hoverExpanded || root.alertId.length > 0)
-  readonly property string mode: !root.primary ? "hidden" : (root.expanded ? "expanded" : (root.second ? "split" : "compact"))
+  readonly property bool expanded: root.primary !== null && !root.voiced && (root.expandedByUser || root.hoverExpanded || root.alertId.length > 0)
+  readonly property string mode: !root.primary ? "hidden" : (root.voiced ? "voice" : (root.expanded ? "expanded" : (root.second ? "split" : "compact")))
   readonly property bool counting: {
     for (var i = 0; i < root.activities.length; i++)
       if (root.activities[i].ends_at)
@@ -56,7 +64,8 @@ Item {
   readonly property int expandedHeight: Math.max(60, Math.round(expandedCol.implicitHeight) + 26)
   readonly property int compactWidth: Math.max(168, Math.min(340, compactRow.implicitWidth + 28))
 
-  implicitWidth: root.expandedWidth + 40
+  // Wide and tall enough for her largest shape (confirm, 600 × ≤ 200) and a bubble beside it.
+  implicitWidth: Math.max(root.expandedWidth + 40, Tokens.px(600) + 80)
   implicitHeight: 240
 
   function valueOf(a) {
@@ -191,13 +200,13 @@ Item {
 
   Rectangle {
     id: pill
-    readonly property real targetWidth: root.mode === "hidden" ? 96 : (root.expanded ? root.expandedWidth : root.compactWidth)
-    readonly property real targetHeight: root.mode === "hidden" ? 0 : (root.expanded ? root.expandedHeight : root.compactHeight)
+    readonly property real targetWidth: root.mode === "hidden" ? 96 : (root.voiced ? face.targetWidth : (root.expanded ? root.expandedWidth : root.compactWidth))
+    readonly property real targetHeight: root.mode === "hidden" ? 0 : (root.voiced ? face.targetHeight : (root.expanded ? root.expandedHeight : root.compactHeight))
     anchors.top: parent.top
     x: (root.width - width - (bubble.shown ? bubble.width + 6 : 0)) / 2
     width: targetWidth
     height: targetHeight
-    radius: Math.min(height / 2, root.expanded ? 22 : 15)
+    radius: Math.min(height / 2, root.expanded || root.voiced ? 22 : 15)
     color: root.fill
     clip: true
     opacity: root.mode === "hidden" ? 0 : 1
@@ -253,6 +262,11 @@ Item {
     MouseArea {
       anchors.fill: parent
       onClicked: {
+        if (root.voiced) {
+          // A click on her face opens the Assistant view (the whole conversation).
+          root.action(root.primary.id, "open")
+          return
+        }
         if (root.alertId.length) {
           root.alertId = ""
           root.expandedByUser = false
@@ -265,7 +279,7 @@ Item {
     // ---- compact: icon · title · value
     Row {
       id: compactRow
-      visible: !root.expanded && root.primary !== null
+      visible: !root.expanded && !root.voiced && root.primary !== null
       anchors.verticalCenter: parent.verticalCenter
       anchors.horizontalCenter: parent.horizontalCenter
       spacing: 8
@@ -315,6 +329,24 @@ Item {
         color: root.dim
         font.family: Type.sans
         font.pixelSize: 11
+      }
+    }
+
+    // ---- her face: the conversation as one living shape
+    VoiceIsland {
+      id: face
+      anchors.fill: parent
+      visible: root.voiced
+      voice: root.voice || ({})
+      title: root.primary ? root.primary.title : ""
+      actions: root.primary && root.primary.actions ? root.primary.actions : []
+      micLevel: root.micLevel
+      speechLevel: root.speechLevel
+      micAt: root.micAt
+      speechAt: root.speechAt
+      reduceMotion: root.reduceMotion
+      onAction: function (id) {
+        root.action(root.primary.id, id)
       }
     }
 
@@ -486,7 +518,7 @@ Item {
   // ---- split: the second activity's bubble
   Rectangle {
     id: bubble
-    readonly property bool shown: root.mode === "split"
+    readonly property bool shown: root.mode === "split" || (root.mode === "voice" && root.second !== null)
     anchors.top: parent.top
     x: pill.x + pill.width + 6
     width: shown ? root.compactHeight : 0

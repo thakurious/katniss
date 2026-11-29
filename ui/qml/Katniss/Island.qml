@@ -73,11 +73,18 @@ Item {
       id: view
       anchors.fill: parent
       activities: root.client.island || []
+      micLevel: root.client.micLevel
+      speechLevel: root.client.speechLevel
+      micAt: root.client.micAt
+      speechAt: root.client.speechAt
       onAction: function (activityId, actionId) {
         var b = root.buttonOf(activityId, actionId)
         root.client.islandAction(activityId, actionId)
         if (b && b.opens && b.opens.ext && b.opens.view_id)
           root.openView(b.opens)
+        else if (actionId === "open" && view.voice)
+          // A click on her face: the whole conversation in the Assistant view (A17.5).
+          root.openView({"ext": "katniss", "view_id": "assistant", "params": {"conversation": view.voice.conversation}})
       }
     }
   }

@@ -22,8 +22,47 @@ ShellRoot {
     {"name": "progress", "acts": [{"id": "backup", "icon": "progress", "title": "Backing up", "progress": 0.4, "value": "40%", "priority": 10, "actions": []}]},
     {"name": "more", "acts": [shell.keylock(), shell.timer(false), {"id": "a", "title": "A", "priority": 5, "actions": []}, {"id": "b", "title": "B", "priority": 4, "actions": []}]},
     {"name": "gone", "acts": []},
-    {"name": "reduced", "acts": [shell.keylock()], "reduce": true, "wait": 60}
+    {"name": "reduced", "acts": [shell.keylock()], "reduce": true, "wait": 60},
+    // Her face (A17.12): one activity, katniss.voice, through every state.
+    {"name": "voice-summoned", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]})], "wait": 140, "mic": true},
+    {"name": "voice-listening", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]})], "wait": 900, "mic": true},
+    {"name": "voice-heard", "acts": [shell.voice({"state": "heard", "text": "Send Jazer a message on Slack with today's Daybook", "heard": "send Jazair a message on Slack with today's Daybook", "fixes": [{"heard": "Jazair", "meant": "Jazer"}], "buttons": ["stop"]})]},
+    {"name": "voice-working", "acts": [shell.voice({"state": "working", "text": "Reading today's Daybook.", "steps": ["Reading today's Daybook."], "tools": [{"name": "Daybook", "icon": "calendar", "done": true}, {"name": "Names", "icon": "user", "done": true}, {"name": "Slack", "icon": "message-square", "done": false}], "buttons": ["stop"]})], "wait": 1100},
+    {"name": "voice-speaking", "acts": [shell.voice({"state": "done", "text": "You have two meetings left today, and Robin is waiting on your review of the pricing page.", "buttons": []})], "wait": 1500, "speech": true},
+    {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
+    {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
+    {"name": "voice-done", "acts": [shell.voice({"state": "done", "text": "Timer 25:00 tea", "buttons": ["undo"], "folded": true, "tone": "success"}, [{"id": "undo", "label": "Undo"}], "Timer 25:00 tea")], "wait": 1300},
+    {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
+    {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
+    {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
+    {"name": "voice-reduced", "acts": [shell.voice({"state": "working", "text": "Checking your todos and Jira.", "tools": [{"name": "Todos", "icon": "list-checks", "done": true}, {"name": "Jira", "icon": "ticket", "done": false}], "buttons": ["stop"]})], "reduce": true, "wait": 300}
   ]
+
+  function voice(block, actions, title) {
+    var b = block
+    b.conversation = 7
+    return {"id": "katniss.voice", "icon": "audio-lines", "title": title || block.text, "priority": 95, "actions": actions || [{"id": "stop", "label": "Stop"}], "voice": b}
+  }
+
+  // Fake levels: a voice-like envelope at 30 Hz for the mic or her speech while a step asks for it.
+  property string levels: ""
+  Timer {
+    interval: 33
+    repeat: true
+    running: shell.levels.length > 0
+    property real t: 0
+    onTriggered: {
+      t += 0.033
+      var l = Math.max(0, Math.min(1, 0.45 + 0.35 * Math.sin(t * 7.3) * Math.sin(t * 2.1) + 0.15 * Math.sin(t * 17)))
+      if (shell.levels === "mic") {
+        view.micLevel = l
+        view.micAt = Date.now()
+      } else {
+        view.speechLevel = l
+        view.speechAt = Date.now()
+      }
+    }
+  }
 
   function keylock() {
     return {"id": "keylock", "icon": "lock", "title": "Keyboard locked", "subtitle": "The mouse still works", "ends_at": shell.t0 + 42, "total": 60, "priority": 100, "actions": [{"id": "unlock", "label": "Unlock"}]}
@@ -57,12 +96,21 @@ ShellRoot {
     }
   }
 
+  // The face's shape as drawn (its child of the pill).
+  function faceShape() {
+    var p = view.pillItem
+    for (var i = 0; i < p.children.length; i++)
+      if (p.children[i].shape !== undefined)
+        return p.children[i].shape
+    return ""
+  }
+
   FloatingWindow {
     id: win
     visible: true
     color: "#c9ccd1"
-    implicitWidth: 460
-    implicitHeight: 300
+    implicitWidth: 760
+    implicitHeight: 280
     Item {
       id: stage
       anchors.fill: parent
@@ -103,7 +151,9 @@ ShellRoot {
           "bubble": bubble.shown ? Math.round(bubble.width) : 0,
           "viewWidth": Math.round(view.width),
           "alert": view.alertId,
-          "counting": view.counting
+          "counting": view.counting,
+          "voice": view.voiced ? view.voice.state : "",
+          "face": view.voiced ? faceShape() : ""
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")
@@ -118,6 +168,7 @@ ShellRoot {
         return
       }
       var st = shell.steps[shell.step++]
+      shell.levels = st.mic ? "mic" : (st.speech ? "speech" : "")
       view.reduceMotion = st.reduce === true
       view.expandedByUser = false
       view.hoverExpanded = false
