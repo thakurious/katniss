@@ -787,7 +787,7 @@ Item {
                   readonly property bool mono: cellText.col === "key" || cellText.col === "number" || cellText.col === "id"
                   // The key in mono, the text column widest, the rest share what is left.
                   readonly property real avail: rc.width - Tokens.px(32) - Tokens.px(12) * Math.max(0, rc.cols.length - 1)
-                  readonly property real keyW: String(rc.cols[0] || "") === "key" || String(rc.cols[0] || "") === "number" ? Tokens.px(76) : 0
+                  readonly property real keyW: ["key", "number", "id"].indexOf(String(rc.cols[0] || "")) >= 0 ? Tokens.px(76) : 0
                   readonly property real textW: (cellText.avail - cellText.keyW) * (rc.cols.length > 2 ? 0.5 : 1)
                   width: cellText.mono ? Tokens.px(76) : (cellText.index === (cellText.keyW > 0 ? 1 : 0) ? cellText.textW : (cellText.avail - cellText.keyW - cellText.textW) / Math.max(1, rc.cols.length - (cellText.keyW > 0 ? 2 : 1)))
                   elide: Text.ElideRight
