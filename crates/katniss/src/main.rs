@@ -8,6 +8,7 @@ mod client;
 mod connect;
 mod doctor;
 mod features;
+mod knowledge;
 mod mcp;
 mod meeting;
 mod panel_blocks;
@@ -146,6 +147,15 @@ enum AssistantCmd {
         /// Evaluation run directories.
         #[arg(long = "run", required = true)]
         runs: Vec<std::path::PathBuf>,
+    },
+    /// What she knows about your people and work, written by the model from what is indexed here (one model request;
+    /// needs --live): ~/.local/share/katniss/knowledge.md, read into her prompt.
+    Knowledge {
+        #[arg(long)]
+        live: bool,
+        /// Print the facts the model would read, and stop (no model request).
+        #[arg(long)]
+        facts: bool,
     },
 }
 
@@ -557,6 +567,23 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             panel_ext::run(paths)?;
         }
         Cmd::Ask { question } => return ask(cli, paths, &question.join(" ")),
+        Cmd::Assistant {
+            cmd: Some(AssistantCmd::Knowledge { live, facts }),
+            ..
+        } => {
+            if *facts {
+                let db = katniss_core::db::open(&paths.db_file())?;
+                println!(
+                    "{}",
+                    katniss_core::redact::redact(&knowledge::facts(&db)).text
+                );
+                return Ok(std::process::ExitCode::SUCCESS);
+            }
+            if !*live && std::env::var("KATNISS_LIVE").as_deref() != Ok("1") {
+                anyhow::bail!("this asks the model once on your account: run with --live");
+            }
+            return knowledge::build(paths);
+        }
         Cmd::Assistant {
             cmd:
                 Some(AssistantCmd::Stats {
