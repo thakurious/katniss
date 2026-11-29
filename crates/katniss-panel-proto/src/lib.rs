@@ -185,6 +185,7 @@ mod tests {
             r#"{"id":1,"op":"keyboard_status"}"#,
             r#"{"id":1,"op":"autostart_get"}"#,
             r#"{"id":1,"op":"autostart_set","on":false}"#,
+            r#"{"id":1,"op":"voice_level","source":"mic","level":0.4,"t":1.5}"#,
         ];
         let mut seen = std::collections::HashSet::new();
         for raw in samples {

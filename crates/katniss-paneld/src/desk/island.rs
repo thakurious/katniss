@@ -23,7 +23,13 @@ pub struct Island {
     entries: Mutex<HashMap<String, Entry>>,
     subscribers: Mutex<Vec<Sink>>,
     seq: Mutex<u64>,
+    /// `voice_level` subscribers (the panel plugin while it draws her face) and when each source last went out.
+    level_subscribers: Mutex<Vec<Sink>>,
+    level_sent: Mutex<HashMap<String, Instant>>,
 }
+
+/// At most 30 levels a second per source reach the panel (PLAN A17.12).
+const LEVEL_EVERY: Duration = Duration::from_millis(30);
 
 impl Island {
     /// Adds or replaces `activity` (same id) and tells subscribers.
@@ -100,6 +106,44 @@ impl Island {
             .lock()
             .expect("subs")
             .retain(|s| s.id != sink.id);
+        self.level_subscribers
+            .lock()
+            .expect("level subs")
+            .retain(|s| s.id != sink.id);
+    }
+
+    pub fn subscribe_levels(&self, sink: Sink) {
+        let mut subs = self.level_subscribers.lock().expect("level subs");
+        subs.retain(|s| s.alive() && s.id != sink.id);
+        subs.push(sink);
+    }
+
+    /// One mic or speech level (`voice_level`): to the level subscribers, coalesced per source to 30 a second.
+    /// Whether it was sent.
+    pub fn level(&self, source: &str, level: f64, t: Option<f64>) -> bool {
+        let now = Instant::now();
+        {
+            let mut sent = self.level_sent.lock().expect("level sent");
+            if sent
+                .get(source)
+                .is_some_and(|at| now.duration_since(*at) < LEVEL_EVERY)
+            {
+                return false;
+            }
+            sent.insert(source.to_string(), now);
+        }
+        let mut v =
+            json!({"event": "voice_level", "source": source, "level": level.clamp(0.0, 1.0)});
+        if let Some(t) = t {
+            v["t"] = json!(t);
+        }
+        let line = v.to_string();
+        let mut subs = self.level_subscribers.lock().expect("level subs");
+        subs.retain(|s| s.alive());
+        for s in subs.iter() {
+            s.send(line.clone());
+        }
+        true
     }
 
     /// Drops expired activities; tells subscribers when that changed anything.

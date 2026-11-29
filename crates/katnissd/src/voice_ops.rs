@@ -57,6 +57,7 @@ pub fn playing() -> bool {
 }
 
 fn stop_playing() {
+    crate::levels::speech_stop();
     if let Some(mut c) = PLAYING.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = c.kill();
         let _ = c.wait();
@@ -237,6 +238,13 @@ pub fn play_file(path: &std::path::Path) -> Result<(), (Code, String)> {
         .spawn()
         .map_err(|e| (Code::Internal, format!("can't play: {e}")))?;
     *PLAYING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    // Her light follows the clip as it is heard (A17.12).
+    if let Some((samples, rate)) = std::fs::read(path)
+        .ok()
+        .and_then(|b| crate::levels::wav_samples(&b))
+    {
+        crate::levels::speech_clip(&samples, rate);
+    }
     Ok(())
 }
 

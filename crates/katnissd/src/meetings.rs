@@ -342,6 +342,7 @@ pub fn transcribe_with(
     let _ = std::fs::remove_dir_all(&work);
 
     filter_segments(conn, id)?;
+    drop_spoken_requests(conn, id, &dir, start_ms)?;
 
     if store::segments(conn, id)
         .map_err(|e| e.to_string())?
@@ -400,6 +401,55 @@ pub fn filter_segments(conn: &Connection, id: &str) -> Result<usize, String> {
     );
     store::delete_segments(conn, &drop).map_err(|e| e.to_string())?;
     Ok(drop.len())
+}
+
+/// The file in a recording's folder where the talk key leaves its spans (A17.4): `[[start_ms, end_ms], …]` in Unix ms.
+pub const SPOKEN_REQUESTS: &str = "assistant-spans.json";
+
+/// Removes from the `me` track what the person said to Katniss while the call was recorded (the talk key's spans,
+/// with half a second around them): a command is not part of the meeting (A17.4). Only ever deletes.
+pub fn drop_spoken_requests(
+    conn: &Connection,
+    id: &str,
+    dir: &std::path::Path,
+    start_ms: i64,
+) -> Result<usize, String> {
+    let Ok(raw) = std::fs::read_to_string(dir.join(SPOKEN_REQUESTS)) else {
+        return Ok(0);
+    };
+    let spans: Vec<(i64, i64)> = serde_json::from_str::<Vec<[i64; 2]>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|[a, b]| (a - start_ms - 500, b - start_ms + 500))
+        .collect();
+    let drop: Vec<i64> = store::segments(conn, id)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|s| s.track == "me" && spans.iter().any(|(a, b)| s.start_ms < *b && s.end_ms > *a))
+        .map(|s| s.id)
+        .collect();
+    store::delete_segments(conn, &drop).map_err(|e| e.to_string())?;
+    Ok(drop.len())
+}
+
+/// Adds one span to a recording's file of spoken requests (idempotent: the same span twice is kept once).
+pub fn add_spoken_request(
+    dir: &std::path::Path,
+    start_ms: i64,
+    end_ms: i64,
+) -> std::io::Result<()> {
+    let path = dir.join(SPOKEN_REQUESTS);
+    let mut spans: Vec<[i64; 2]> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default();
+    if !spans.contains(&[start_ms, end_ms]) {
+        spans.push([start_ms, end_ms]);
+    }
+    std::fs::write(
+        &path,
+        serde_json::to_string(&spans).unwrap_or_else(|_| "[]".into()),
+    )
 }
 
 // ---- who spoke
@@ -1513,6 +1563,53 @@ esac
             2
         );
         assert_eq!(filter_segments(&conn, &id).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_request_to_katniss_during_a_call_is_left_out_of_its_transcript_once() {
+        let (conn, id) = seeded("en");
+        let started_ms = store::get(&conn, &id).unwrap().unwrap().started_at * 1000;
+        store::add_segments(
+            &conn,
+            &id,
+            "me",
+            "Me",
+            &[
+                (10_000, 12_000, "Let's ship it on Friday.".into()),
+                (
+                    30_000,
+                    32_000,
+                    "Katniss, set a timer for ten minutes.".into(),
+                ),
+                (50_000, 52_000, "Okay, talk soon.".into()),
+            ],
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("katniss-spans-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The talk key was held from 29.8 s to 32.4 s; twice the same span is kept once.
+        add_spoken_request(&dir, started_ms + 29_800, started_ms + 32_400).unwrap();
+        add_spoken_request(&dir, started_ms + 29_800, started_ms + 32_400).unwrap();
+        assert_eq!(
+            drop_spoken_requests(&conn, &id, &dir, started_ms).unwrap(),
+            1
+        );
+        let texts: Vec<String> = store::segments(&conn, &id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.raw)
+            .collect();
+        assert!(!texts.iter().any(|t| t.contains("timer")), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("Friday"))
+                && texts.iter().any(|t| t.contains("talk soon"))
+        );
+        assert_eq!(
+            drop_spoken_requests(&conn, &id, &dir, started_ms).unwrap(),
+            0,
+            "only once"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

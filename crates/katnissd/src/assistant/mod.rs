@@ -175,6 +175,9 @@ pub fn persons_only(op: &str) -> bool {
             | "assistant_stop"
             | "assistant_undo"
             | "assistant_released"
+            | "listen_start"
+            | "listen_stop"
+            | "listen_cancel"
     )
 }
 

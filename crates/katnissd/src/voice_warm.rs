@@ -222,6 +222,7 @@ fn give_back(slot: &Mutex<Option<Helper>>, mut helper: Helper) {
 
 /// Stops what is playing: the player, and the rest of the line the helper is making.
 pub fn stop() {
+    crate::levels::speech_stop();
     if let Some(p) = lock(&PLAYER).take() {
         p.kill();
     }
@@ -354,10 +355,14 @@ pub fn speak(
             if first {
                 let _ = first_tx.send(started.elapsed().as_millis() as u64);
                 first = false;
+                crate::levels::speech_start();
             }
             if let Some(s) = sink.as_mut() {
                 if s.write_all(&buf).is_err() {
                     sink = None; // stopped: keep reading to the end of the line
+                } else {
+                    // Her light follows this block when it is heard (A17.12).
+                    crate::levels::speech_block(&f32s(&buf), rate as u32);
                 }
             }
         }
@@ -367,7 +372,9 @@ pub fn speak(
                 let _ = first_tx.send(started.elapsed().as_millis() as u64);
             }
             if let Some(s) = sink.as_mut() {
-                let _ = s.write_all(&held);
+                if s.write_all(&held).is_ok() {
+                    crate::levels::speech_clip(&f32s(&held), rate as u32);
+                }
             }
         }
         drop(sink);
@@ -378,6 +385,15 @@ pub fn speak(
     first_rx
         .recv_timeout(Duration::from_secs(30))
         .map_err(|_| "the voice made no sound".to_string())
+}
+
+/// Little-endian f32 samples from the helper's bytes.
+fn f32s(b: &[u8]) -> Vec<f32> {
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
 }
 
 /// A WAV header for 24 kHz mono 32-bit float audio of `bytes` bytes.

@@ -233,6 +233,14 @@ pub enum Op {
         action: String,
     },
     IslandList,
+    /// One level of the mic (the person) or of her voice as it is heard (`island-voice`): `voice_level` events to
+    /// subscribers of that topic, so the Island's light follows the sound. `level` 0…1, `t` Unix seconds it is heard.
+    VoiceLevel {
+        source: String,
+        level: f64,
+        #[serde(default)]
+        t: Option<f64>,
+    },
     /// `proc` events every `interval_ms` on this connection until `proc_unsubscribe` or close.
     ProcSubscribe {
         #[serde(default = "default_proc_interval")]
@@ -691,6 +699,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "keyboard_status",
     "autostart_get",
     "autostart_set",
+    "voice_level",
 ];
 
 impl Op {
@@ -754,6 +763,7 @@ impl Op {
                 | Self::SnippetPaste { .. }
                 | Self::SnippetImport { .. }
                 | Self::SnippetExport { .. }
+                | Self::VoiceLevel { .. }
         )
     }
 
@@ -832,6 +842,7 @@ impl Op {
             Self::IslandDismiss { .. } => "island_dismiss",
             Self::IslandAction { .. } => "island_action",
             Self::IslandList => "island_list",
+            Self::VoiceLevel { .. } => "voice_level",
             Self::ProcSubscribe { .. } => "proc_subscribe",
             Self::ProcUnsubscribe => "proc_unsubscribe",
             Self::ProcDetail { .. } => "proc_detail",

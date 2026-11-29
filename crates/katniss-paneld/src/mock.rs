@@ -37,6 +37,7 @@ const CAPABILITIES: &[&str] = &[
     "ext-ui-2",
     "ext-ui-3",
     "ext-ui-4",
+    "island-voice",
 ];
 
 pub struct MockOpts {
@@ -676,6 +677,7 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
                         );
                     }
                     "island" => state.desk.island.subscribe(conn.sink.clone()),
+                    "voice_level" => state.desk.island.subscribe_levels(conn.sink.clone()),
                     _ => {}
                 }
             }

@@ -51,6 +51,11 @@ pub struct IslandActivity {
     /// Seconds after which the daemon drops it; none = until dismissed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl: Option<f64>,
+    /// Her face (`island-voice`, PLAN A17.12): the conversation's state block, drawn as the living Island instead of
+    /// the plain activity: `{state, text, steps[], tools[], choices[], buttons[], tone, heard?, quiet?}`. A panel
+    /// without the capability ignores it and shows the title, subtitle and buttons as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<serde_json::Value>,
 }
 
 fn default_priority() -> i32 {

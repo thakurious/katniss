@@ -456,6 +456,14 @@ impl Desk {
                 Ok(json!({"dismissed": self.island.dismiss(&activity_id)}))
             }
             Op::IslandList => Ok(to_value(self.island.list())),
+            Op::VoiceLevel { source, level, t } => {
+                if !matches!(source.as_str(), "mic" | "speech") || !level.is_finite() {
+                    return Err(bad(
+                        "source is mic or speech, and level a number from 0 to 1",
+                    ));
+                }
+                Ok(json!({"sent": self.island.level(&source, level, t)}))
+            }
             Op::IslandAction {
                 activity_id,
                 action,
@@ -1016,6 +1024,49 @@ fn validate_activity(a: &IslandActivity) -> Result<(), (ErrorCode, String)> {
     if a.progress.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
         return Err(bad("progress is 0 to 1"));
     }
+    if let Some(v) = &a.voice {
+        validate_voice(v)?;
+    }
+    Ok(())
+}
+
+/// Her face's states, a closed set the panel draws (`island-voice`, PLAN A17.12).
+pub const VOICE_STATES: &[&str] = &[
+    "summoned",
+    "listening",
+    "heard",
+    "working",
+    "speaking",
+    "asking",
+    "confirm",
+    "done",
+    "error",
+];
+
+fn validate_voice(v: &serde_json::Value) -> Result<(), (ErrorCode, String)> {
+    let state = v
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if !VOICE_STATES.contains(&state) {
+        return Err(bad(format!(
+            "voice.state is one of {}",
+            VOICE_STATES.join(", ")
+        )));
+    }
+    if v.to_string().len() > 16 * 1024 {
+        return Err(bad("the voice block is at most 16 KiB"));
+    }
+    let short = |k: &str, n: usize| {
+        v.get(k)
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|a| a.len() <= n)
+    };
+    if !short("choices", 3) || !short("buttons", 3) || !short("steps", 6) || !short("tools", 6) {
+        return Err(bad(
+            "voice: at most 3 choices, 3 buttons, 6 steps and 6 tools",
+        ));
+    }
     Ok(())
 }
 
@@ -1150,6 +1201,59 @@ mod tests {
 
     fn op(v: Value) -> Op {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn her_face_is_validated_and_her_levels_reach_only_their_subscribers() {
+        let host = TestHost::new(None);
+        let desk = Desk::new(host.clone());
+        let (island_sub, island_got) = sink();
+        desk.island.subscribe(island_sub);
+        let (s, _) = sink();
+        let post = |voice: Value| {
+            desk.handle(
+                op(json!({"op": "island_post", "activity": {"id": "katniss.voice", "title": "Listening",
+                    "priority": 80, "voice": voice}})),
+                s.clone(),
+            )
+        };
+        assert!(post(json!({"state": "listening", "text": "", "buttons": ["stop"]})).is_ok());
+        assert!(
+            post(json!({"state": "dancing"})).is_err(),
+            "a state outside the closed set"
+        );
+        assert!(post(json!({"state": "asking", "choices": ["a", "b", "c", "d"]})).is_err());
+        let shown = desk.island.list().activities;
+        assert_eq!(shown[0].voice.as_ref().unwrap()["state"], "listening");
+        // Levels go only to the level topic, 30 a second at most per source.
+        let (lv, lv_got) = sink();
+        desk.island.subscribe_levels(lv);
+        let level = |src: &str, l: f64| {
+            desk.handle(
+                op(json!({"op": "voice_level", "source": src, "level": l, "t": 1.0})),
+                s.clone(),
+            )
+            .unwrap()["sent"]
+                .clone()
+        };
+        assert_eq!(level("mic", 0.5), json!(true));
+        assert_eq!(level("mic", 0.6), json!(false), "coalesced");
+        assert_eq!(level("speech", 2.0), json!(true), "another source; clamped");
+        assert!(desk
+            .handle(
+                op(json!({"op": "voice_level", "source": "tv", "level": 0.1})),
+                s.clone()
+            )
+            .is_err());
+        let got = lv_got.lock().unwrap().clone();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0]["event"], "voice_level");
+        assert_eq!(got[1]["level"], 1.0);
+        assert!(island_got
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|v| v["event"] != "voice_level"));
     }
 
     #[test]

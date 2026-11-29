@@ -103,6 +103,7 @@ const CAPABILITIES: &[&str] = &[
     "ext-ui-2",
     "ext-ui-3",
     "ext-ui-4",
+    "island-voice",
 ];
 const SEARCHER_REFRESH: Duration = Duration::from_secs(2);
 
@@ -903,6 +904,9 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
             }
             if topics.iter().any(|t| t == "island") {
                 engine.desk().island.subscribe(conn.sink.clone());
+            }
+            if topics.iter().any(|t| t == "voice_level") {
+                engine.desk().island.subscribe_levels(conn.sink.clone());
             }
             if topics.iter().any(|t| t == "status") {
                 engine

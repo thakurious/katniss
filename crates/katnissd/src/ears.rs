@@ -1,0 +1,421 @@
+//! Her ears (PLAN A17.4, D39): the talk key's recording in the daemon, replacing the demo script's.
+//!
+//! `listen_start` (the key down) tells the conversation the person is talking (`assistant_begin`: her process starts
+//! while they speak, a reply still playing stops), opens the default mic with `pw-record` (16 kHz mono, raw to a pipe:
+//! the audio never touches the disk) and loads the warm ears, `katniss-hear` (whisper large-v3-turbo, `-l en`, the
+//! window cut to the clip, Silero VAD first). The mic's level goes to the Island 30 times a second.
+//! `listen_stop` (the key up) keeps the last quarter second, hands the audio to the ears and the words to her as a
+//! turn (`assistant_turn`, source `voice`), with what whisper was least sure of. No speech → "I didn't catch that"
+//! and nothing runs. A hold stops by itself at 60 s. `listen_cancel` drops it. While a call is recorded, the span
+//! is noted in the recording's folder so the meeting's transcript leaves the request out.
+//! The ears exit after five minutes without a request (the memory is returned).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use katniss_core::proto::{self, Code};
+use serde_json::{json, Map, Value};
+
+use crate::state::Daemon;
+
+pub const RATE: u32 = 16_000;
+/// A hold stops by itself here (A17.4).
+const MAX_HOLD: Duration = Duration::from_secs(60);
+/// The last word isn't cut: the recording runs this much past the key.
+const TAIL: Duration = Duration::from_millis(250);
+/// The ears go after this long without a request.
+const IDLE: Duration = Duration::from_secs(300);
+
+struct Hold {
+    conv: i64,
+    recorder: Child,
+    samples: Arc<Mutex<Vec<i16>>>,
+    reader: Option<std::thread::JoinHandle<()>>,
+    started: Instant,
+    started_unix_ms: i64,
+    /// The call being recorded when the key went down, for its spans.
+    call_dir: Option<std::path::PathBuf>,
+}
+
+struct Hear {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    last: Instant,
+}
+
+static HOLD: LazyLock<Mutex<Option<Hold>>> = LazyLock::new(|| Mutex::new(None));
+static HEAR: LazyLock<Mutex<Option<Hear>>> = LazyLock::new(|| Mutex::new(None));
+static REAPER: std::sync::Once = std::sync::Once::new();
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Where the ears and their models are: beside the meetings' whisper (D13), or `KATNISS_HEAR_BIN` (tests: a fake).
+fn hear_cmd(d: &Daemon) -> (std::path::PathBuf, Vec<String>) {
+    let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+    let m = &cfg.meetings;
+    let bin = std::env::var_os("KATNISS_HEAR_BIN").map_or_else(
+        || {
+            d.paths
+                .expand(&m.whisper_bin)
+                .with_file_name("katniss-hear")
+        },
+        std::path::PathBuf::from,
+    );
+    let args = vec![
+        d.paths.expand(&m.model).display().to_string(),
+        d.paths.expand(&m.vad_model).display().to_string(),
+        "4".into(),
+    ];
+    (bin, args)
+}
+
+/// Loads the ears if they aren't loaded (in the background: called when the key goes down).
+pub fn warm(d: &Arc<Daemon>) {
+    reaper();
+    if lock(&HEAR).is_some() {
+        return;
+    }
+    let d = d.clone();
+    std::thread::spawn(move || {
+        let _ = ensure(&d);
+    });
+}
+
+fn ensure(d: &Daemon) -> Result<(), String> {
+    let mut slot = lock(&HEAR);
+    if let Some(h) = slot.as_mut() {
+        if h.child.try_wait().ok().flatten().is_none() {
+            return Ok(());
+        }
+        *slot = None;
+    }
+    let (bin, args) = hear_cmd(d);
+    if !bin.exists() {
+        return Err(format!(
+            "My ears aren't installed ({}): run native/hear.sh.",
+            bin.display()
+        ));
+    }
+    let mut child = Command::new(&bin)
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("can't start my ears: {e}"))?;
+    let stdin = child.stdin.take().ok_or("no stdin")?;
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("no stdout")?);
+    let mut line = String::new();
+    stdout
+        .read_line(&mut line)
+        .map_err(|e| format!("my ears didn't start: {e}"))?;
+    if !line.starts_with("ready") {
+        let _ = child.kill();
+        return Err("my ears didn't load the speech model".into());
+    }
+    *slot = Some(Hear {
+        child,
+        stdin,
+        stdout,
+        last: Instant::now(),
+    });
+    Ok(())
+}
+
+fn reaper() {
+    REAPER.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let mut slot = lock(&HEAR);
+            if slot.as_ref().is_some_and(|h| h.last.elapsed() > IDLE) {
+                if let Some(mut h) = slot.take() {
+                    let _ = h.stdin.write_all(&0u32.to_le_bytes());
+                    let _ = h.stdin.flush();
+                    std::thread::sleep(Duration::from_millis(200));
+                    let _ = h.child.kill();
+                    let _ = h.child.wait();
+                }
+            }
+        });
+    });
+}
+
+/// What the ears made of a recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    pub speech_ms: f64,
+    pub ms: f64,
+    /// Words whisper was least sure of, with its probability.
+    pub doubt: Vec<(String, f64)>,
+}
+
+/// Runs the ears on 16 kHz mono samples.
+pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
+    ensure(d)?;
+    let mut slot = lock(&HEAR);
+    let h = slot.as_mut().ok_or("my ears aren't loaded")?;
+    let mut buf = Vec::with_capacity(4 + samples.len() * 2);
+    buf.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    for s in samples {
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    let sent = h.stdin.write_all(&buf).and_then(|()| h.stdin.flush());
+    let mut line = String::new();
+    let read = sent.and_then(|()| h.stdout.read_line(&mut line));
+    if read.is_err() || line.is_empty() {
+        let _ = h.child.kill();
+        *slot = None;
+        return Err("my ears stopped; try again".into());
+    }
+    h.last = Instant::now();
+    let v: Value =
+        serde_json::from_str(&line).map_err(|e| format!("my ears said something odd: {e}"))?;
+    Ok(Heard {
+        text: v["text"].as_str().unwrap_or("").trim().to_string(),
+        speech_ms: v["speech_ms"].as_f64().unwrap_or(0.0),
+        ms: v["ms"].as_f64().unwrap_or(0.0),
+        doubt: v["doubt"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
+            .collect(),
+    })
+}
+
+/// Whether the transcript is one of whisper's known hallucinations on near-silence.
+pub fn is_noise(text: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    t.is_empty()
+        || matches!(
+            t.as_str(),
+            "thank you"
+                | "thanks for watching"
+                | "you"
+                | "bye"
+                | "thank you for watching"
+                | "blank_audio"
+        )
+}
+
+/// `listen_start {conversation?}`: the talk key went down.
+pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
+    if let Some(h) = lock(&HOLD).as_ref() {
+        return proto::ok(
+            id,
+            json!({"conversation": h.conv, "said": "Listening.", "already": true}),
+        );
+    }
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut bp = p.clone();
+    bp.insert("source".into(), json!("voice"));
+    let r = crate::assistant::engine::begin(d, id, &bp, &tx);
+    let Some(conv) = r["conversation"].as_i64() else {
+        return r;
+    };
+    warm(d);
+    // Tests stand a file in for the mic (`KATNISS_MIC_FILE`): no real device is opened.
+    let mut mic = match std::env::var_os("KATNISS_MIC_FILE") {
+        Some(f) => {
+            let mut c = Command::new("sh");
+            c.args(["-c", "cat \"$0\"; exec sleep 120"]).arg(f);
+            c
+        }
+        None => {
+            let mut c = Command::new("pw-record");
+            c.args([
+                "--raw",
+                "--rate",
+                "16000",
+                "--channels",
+                "1",
+                "--format",
+                "s16",
+                "--latency",
+                "30ms",
+                "-",
+            ]);
+            c
+        }
+    };
+    let mut recorder = match mic
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return proto::err(
+                Some(id),
+                Code::Internal,
+                format!("I can't open the mic: {e}"),
+            )
+        }
+    };
+    let Some(mut out) = recorder.stdout.take() else {
+        let _ = recorder.kill();
+        return proto::err(Some(id), Code::Internal, "I can't read the mic");
+    };
+    let samples = Arc::new(Mutex::new(Vec::<i16>::with_capacity(RATE as usize * 10)));
+    let got = samples.clone();
+    let started = Instant::now();
+    let d2 = d.clone();
+    let reader = std::thread::Builder::new()
+        .name("ears".into())
+        .spawn(move || {
+            // 33 ms blocks: one level each.
+            let mut block = vec![0u8; (RATE as usize / 30) * 2];
+            loop {
+                if out.read_exact(&mut block).is_err() {
+                    return;
+                }
+                let s: Vec<i16> = block
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| i16::from_le_bytes(*c))
+                    .collect();
+                let f: Vec<f32> = s.iter().map(|x| f32::from(*x) / 32768.0).collect();
+                crate::face::level("mic", crate::levels::level_of(&f), None);
+                let full = {
+                    let mut g = lock(&got);
+                    g.extend_from_slice(&s);
+                    g.len() >= RATE as usize * MAX_HOLD.as_secs() as usize
+                };
+                if full {
+                    let d = d2.clone();
+                    std::thread::spawn(move || {
+                        let _ = stop(&d, 0, &Map::new());
+                    });
+                    return;
+                }
+            }
+        })
+        .ok();
+    *lock(&HOLD) = Some(Hold {
+        conv,
+        recorder,
+        samples,
+        reader,
+        started,
+        started_unix_ms: unix_ms(),
+        call_dir: crate::capture::get().active_dir(),
+    });
+    proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
+}
+
+fn end_hold(h: &mut Hold, tail: bool) -> Vec<i16> {
+    if tail {
+        std::thread::sleep(TAIL);
+    }
+    let _ = h.recorder.kill();
+    let _ = h.recorder.wait();
+    if let Some(r) = h.reader.take() {
+        let _ = r.join();
+    }
+    std::mem::take(&mut *lock(&h.samples))
+}
+
+/// `listen_stop`: the talk key went up. The words go to her as a turn; replies `{conversation, heard, turn?}`.
+pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
+    let Some(mut h) = lock(&HOLD).take() else {
+        return proto::err(Some(id), Code::NotFound, "I wasn't listening.");
+    };
+    let tail = h.started.elapsed() < MAX_HOLD;
+    let samples = end_hold(&mut h, tail);
+    let conv = h.conv;
+    if let Some(dir) = &h.call_dir {
+        let _ = crate::meetings::add_spoken_request(dir, h.started_unix_ms, unix_ms());
+    }
+    let mut rp = Map::new();
+    rp.insert("conversation".into(), json!(conv));
+    let _ = crate::assistant::engine::released(d, id, &rp);
+    crate::face::level("mic", 0.0, None);
+    let heard = match transcribe(d, &samples) {
+        Ok(h) => h,
+        Err(e) => {
+            crate::assistant::engine::not_heard(conv, "", &e);
+            return proto::err(Some(id), Code::Internal, e);
+        }
+    };
+    if heard.speech_ms <= 0.0 || is_noise(&heard.text) {
+        let why = "I didn't catch that.";
+        crate::assistant::engine::not_heard(conv, &heard.text, why);
+        return proto::ok(
+            id,
+            json!({"conversation": conv, "heard": heard.text, "said": why}),
+        );
+    }
+    let mut tp = Map::new();
+    tp.insert("text".into(), json!(heard.text));
+    tp.insert("conversation".into(), json!(conv));
+    tp.insert("source".into(), json!("voice"));
+    if !heard.doubt.is_empty() {
+        tp.insert(
+            "doubt".into(),
+            json!(heard
+                .doubt
+                .iter()
+                .map(|(w, p)| json!({"w": w, "p": p}))
+                .collect::<Vec<_>>()),
+        );
+    }
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let r = crate::assistant::engine::turn(d, id, &tp, &tx);
+    let mut out = json!({"conversation": conv, "heard": heard.text, "hear_ms": heard.ms});
+    if let Some(t) = r.get("turn") {
+        out["turn"] = t.clone();
+    }
+    if r["ok"] == json!(false) {
+        return r;
+    }
+    proto::ok(id, out)
+}
+
+/// `listen_cancel`: the person let go without wanting a turn; the recording is dropped and nothing runs.
+pub fn cancel(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
+    let Some(mut h) = lock(&HOLD).take() else {
+        return proto::ok(id, json!({"said": "Okay."}));
+    };
+    drop(end_hold(&mut h, false));
+    let mut sp = Map::new();
+    sp.insert("conversation".into(), json!(h.conv));
+    crate::assistant::engine::stop(d, &sp);
+    crate::face::level("mic", 0.0, None);
+    proto::ok(id, json!({"said": "Okay."}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whispers_silence_words_are_not_a_request() {
+        for t in [
+            "",
+            " Thank you. ",
+            "you",
+            "[BLANK_AUDIO]",
+            "Thanks for watching!",
+        ] {
+            assert!(is_noise(t), "{t:?}");
+        }
+        assert!(!is_noise("start a timer for tea"));
+    }
+}

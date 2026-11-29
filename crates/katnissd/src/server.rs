@@ -462,6 +462,10 @@ pub(crate) fn handle(
         "assistant_get" => crate::assistant::engine::get(d, id, p),
         "assistant_released" => crate::assistant::engine::released(d, id, p),
         "assistant_stats" => crate::assistant::engine::stats_op(d, id, p),
+        // Her ears (A17.4): the talk key down, up, or let go without a turn. The key-up runs whisper (≈ 1 s).
+        "listen_start" => tokio::task::block_in_place(|| crate::ears::start(d, id, p)),
+        "listen_stop" => tokio::task::block_in_place(|| crate::ears::stop(d, id, p)),
+        "listen_cancel" => tokio::task::block_in_place(|| crate::ears::cancel(d, id, p)),
         // Her own question: only on her connection (`assistant_call`).
         "assistant_ask" => proto::err(Some(id), Code::Forbidden, "only her own connection asks the person"),
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {

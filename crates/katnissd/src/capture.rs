@@ -93,6 +93,11 @@ impl Capture {
         self.st().active.is_some()
     }
 
+    /// The folder of the call being recorded, for the talk key's spans (A17.4).
+    pub fn active_dir(&self) -> Option<PathBuf> {
+        self.st().active.as_ref().map(|a| a.dir.clone())
+    }
+
     fn set_notice(&self, text: impl Into<String>) {
         self.st().notice = Some((now(), text.into()));
     }

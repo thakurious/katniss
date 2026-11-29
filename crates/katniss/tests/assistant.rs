@@ -115,6 +115,9 @@ impl Root {
         if self.0.join("fake-styles").exists() {
             c.env("KATNISS_FAKE_STYLES", "1");
         }
+        // Her ears never open a real mic in a test: a file of audio, and a stand-in that "hears" fixed words.
+        c.env("KATNISS_HEAR_BIN", self.0.join("fake-hear"))
+            .env("KATNISS_MIC_FILE", self.0.join("mic.raw"));
         c
     }
     fn one<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -1364,4 +1367,159 @@ fn her_speech_styles_are_kept_rarely_and_only_when_the_style_voice_is_there() {
         .expect("her system prompt");
         assert_eq!(system.contains("in a tone of voice"), styles);
     }
+}
+
+/// A17.4 and A17.12: the talk key in the daemon. Key down opens the (fake) mic and the Island listens, with the mic's
+/// level beside it; key up hands the audio to the (fake) ears and the words to her; the certain timer runs without
+/// the model; the Island shows each state as one activity and folds by itself; its Undo button is `assistant_undo`.
+/// Silence is "I didn't catch that" and nothing runs.
+#[test]
+fn the_talk_key_hears_the_words_and_her_face_follows_the_turn() {
+    let fx = start("ears", "", "");
+    fx.panel
+        .set_capabilities(&["extensions", "ext-ui-3", "ext-ui-4", "island-voice"]);
+    fx.root.tape(json!([]));
+    // A second of a quiet tone, then the fake ears say what was "heard" (empty for the second request).
+    let tone: Vec<u8> = (0..16_000)
+        .flat_map(|i| (((i as f32 / 8.0).sin() * 6000.0) as i16).to_le_bytes())
+        .collect();
+    std::fs::write(fx.root.0.join("mic.raw"), tone).unwrap();
+    let hear = fx.root.0.join("fake-hear");
+    std::fs::write(
+        &hear,
+        r#"#!/usr/bin/env python3
+import sys, struct, json
+print("ready\t1", flush=True)
+n = 0
+while True:
+    c = sys.stdin.buffer.read(4)
+    if len(c) < 4:
+        break
+    k = struct.unpack("<I", c)[0]
+    if k == 0:
+        break
+    sys.stdin.buffer.read(k * 2)
+    n += 1
+    t = "Set a 25 minute timer for tea." if n == 1 else ""
+    print(json.dumps({"text": t, "ms": 5, "speech_ms": 900 if t else 0, "audio_ms": k / 16, "doubt": []}), flush=True)
+"#,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hear, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut p = Conn::person(&fx);
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let conv = r["conversation"].as_i64().unwrap();
+    let again = p.call("listen_start", json!({}));
+    assert_eq!(
+        (again["already"].clone(), again["conversation"].as_i64()),
+        (json!(true), Some(conv)),
+        "twice is once"
+    );
+    let listening = fx
+        .panel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "island_post" && v["activity"]["voice"]["state"] == "listening"
+        })
+        .expect("the Island listens");
+    assert_eq!(listening["activity"]["id"], "katniss.voice");
+    assert!(
+        fx.panel
+            .wait_for(Duration::from_secs(5), |v| v["op"] == "voice_level"
+                && v["source"] == "mic")
+            .is_some(),
+        "the mic's level reaches the Island"
+    );
+    let t0 = Instant::now();
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["heard"], "Set a 25 minute timer for tea.");
+    let started = fx
+        .panel
+        .wait_for(Duration::from_secs(5), |v| v["op"] == "timer_start")
+        .expect("timer_start reached the panel");
+    assert_eq!(started["seconds"], json!(1500));
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "a timer by voice starts ≤ 3 s after release"
+    );
+    // Her process was started while the key was down (so a model turn would be ready), but the timer needed no model.
+    assert!(
+        fx.root.log().iter().all(|l| l.get("user").is_none()),
+        "the model was asked nothing: {:?}",
+        fx.root.log()
+    );
+    let done = fx
+        .panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post" && v["activity"]["voice"]["folded"] == json!(true)
+        })
+        .expect("Done folds by itself");
+    assert_eq!(done["activity"]["voice"]["state"], "done");
+    assert_eq!(done["activity"]["ttl"], json!(30.0), "Undo stays its 30 s");
+    let states: Vec<String> = fx
+        .panel
+        .received()
+        .iter()
+        .filter(|v| v["op"] == "island_post" && v["activity"]["id"] == "katniss.voice")
+        .map(|v| {
+            v["activity"]["voice"]["state"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    assert!(
+        states.iter().any(|s| s == "listening")
+            && states.last().map(String::as_str) == Some("done"),
+        "{states:?}"
+    );
+
+    // The Island's Undo is the same op as "undo that".
+    fx.panel.push_event(
+        json!({"event": "island_action", "activity_id": "katniss.voice", "action": "undo"}),
+    );
+    assert!(
+        fx.panel
+            .wait_for(Duration::from_secs(5), |v| v["op"] == "timer_cancel")
+            .is_some(),
+        "Undo cancelled the timer"
+    );
+
+    // Nothing said: "I didn't catch that", and nothing runs.
+    let before = fx
+        .panel
+        .received()
+        .iter()
+        .filter(|v| v["op"] == "timer_start")
+        .count();
+    p.call("listen_start", json!({"conversation": conv}));
+    std::thread::sleep(Duration::from_millis(100));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["said"], "I didn't catch that.", "{r}");
+    assert!(
+        fx.panel
+            .wait_for(Duration::from_secs(5), |v| {
+                v["op"] == "island_post" && v["activity"]["voice"]["state"] == "error"
+            })
+            .is_some(),
+        "the Island says so"
+    );
+    let after = fx
+        .panel
+        .received()
+        .iter()
+        .filter(|v| v["op"] == "timer_start")
+        .count();
+    assert_eq!(before, after);
+    // Let go without wanting a turn: dropped.
+    p.call("listen_start", json!({"conversation": conv}));
+    assert_eq!(p.call("listen_cancel", json!({}))["ok"], json!(true));
+    assert_eq!(
+        p.call("listen_stop", json!({}))["ok"],
+        json!(false),
+        "nothing left to hear"
+    );
 }

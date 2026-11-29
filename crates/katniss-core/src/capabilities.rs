@@ -1952,6 +1952,9 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_undo", "the person's Undo on her last turn (\u{201c}undo that\u{201d} runs it without the model)"),
     x(Target::Katniss, "assistant_ask", "her own question to the person (the ask_person tool), not an action the person takes"),
     x(Target::Katniss, "assistant_released", "the talk key going up: when her timings start, not an action she takes"),
+    x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),
+    x(Target::Katniss, "listen_stop", "the talk key going up: the person's words, heard and handed to her as a turn"),
+    x(Target::Katniss, "listen_cancel", "the person letting go without speaking: the recording is dropped, nothing runs"),
     // ---- Katniss ----
     x(Target::Panel, "hello", "the connection's handshake, not an action"),
     x(Target::Panel, "panel_opened", "the panel's own bookkeeping, not an action"),
@@ -1960,6 +1963,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Panel, "thumbnail", "draws a row's picture; nothing for a model to read"),
     x(Target::Panel, "text_of_segment", "the panel's preview plumbing; preview covers reading a hit"),
     x(Target::Panel, "subscribe", "an event stream for the panel, not an action"),
+    x(Target::Panel, "voice_level", "the mic's and her voice's loudness for the Island's light, not an action"),
     x(Target::Panel, "command_run", "records that a command ran (frecency), not an action"),
     x(Target::Panel, "clip_ingest", "internal: only the panel's own clipboard capture may send it"),
     x(Target::Panel, "proc_unsubscribe", "ends the stream proc_subscribe opened; the host's plumbing"),
@@ -2098,6 +2102,7 @@ pub const PANEL_OPS: &[&str] = &[
     "keyboard_status",
     "autostart_get",
     "autostart_set",
+    "voice_level",
 ];
 
 /// The entries and exclusions of one op (any variant).

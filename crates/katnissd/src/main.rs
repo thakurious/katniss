@@ -12,9 +12,12 @@ mod clips;
 mod connectors;
 mod dayclose;
 mod detect;
+mod ears;
 mod embedding;
+mod face;
 mod idle;
 mod indexing;
+mod levels;
 mod meetings;
 mod ops;
 mod runner;
@@ -121,6 +124,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     worklog::spawn(d.clone());
     connectors::spawn(d.clone());
     social::spawn(d.clone());
+    face::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

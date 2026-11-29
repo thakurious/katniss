@@ -641,6 +641,27 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
 
+/// The ears heard nothing to act on (A17.4, D39): the Island says so with what was heard, and nothing runs (no model).
+pub fn not_heard(conv: i64, heard: &str, why: &str) {
+    let mut convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get_mut(&conv) else {
+        return;
+    };
+    if c.busy {
+        return;
+    }
+    let mut t = Turn::new(c.n + 1, "voice", heard, false);
+    t.state = State::Error;
+    t.error = Some(("not_heard".into(), why.into()));
+    let saved = c.turn.replace(t);
+    emit(
+        c,
+        "error",
+        json!({"heard": heard, "error": {"code": "not_heard", "message": why}}),
+    );
+    c.turn = saved;
+}
+
 /// `assistant_released {conversation}`: the talk key went up. The turn that follows (once the words are heard) measures
 /// its timings from here, as the person feels them.
 pub fn released(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
