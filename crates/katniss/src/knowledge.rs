@@ -212,6 +212,13 @@ pub fn facts(db: &Connection) -> String {
         ),
         6000,
     );
+    // What the person told her to remember (A22.7): her corrections become the reference's own.
+    section(
+        &mut out,
+        "What the person told the assistant to remember",
+        &rows(db, "SELECT kind, text FROM assistant_memory ORDER BY id"),
+        3000,
+    );
     section(
         &mut out,
         "Daybook stand-ups (the newest days)",
@@ -263,4 +270,39 @@ pub fn build(paths: &Paths) -> anyhow::Result<std::process::ExitCode> {
         reply.model
     );
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A22.13: what the model reads has no email addresses, stays capped, and carries what she was told to remember.
+    #[test]
+    fn the_facts_have_no_addresses_stay_capped_and_carry_her_memory() {
+        let mut db = Connection::open_in_memory().unwrap();
+        katniss_core::db::migrate(&mut db).unwrap();
+        for i in 0..400 {
+            db.execute(
+                "INSERT INTO meetings(id, title, attendees, started_at, state)
+                 VALUES(?1, ?2, 'jazer@acme.example, Robin', ?3, 'done')",
+                rusqlite::params![
+                    format!("m{i}"),
+                    format!("Weekly sync {i} (ops@acme.example)"),
+                    i
+                ],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO assistant_memory(kind, text, created_at, updated_at) VALUES('alias', 'Sagar is Sasha', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let f = facts(&db);
+        assert!(!f.contains("@acme.example"), "{f}");
+        assert!(f.contains("[email]"));
+        assert!(f.contains("Sagar is Sasha"));
+        assert!(f.contains("(more not shown)") || f.len() < 40_000);
+        assert!(f.len() < 40_000, "{} bytes", f.len());
+    }
 }

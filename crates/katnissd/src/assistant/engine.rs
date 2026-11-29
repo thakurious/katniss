@@ -356,6 +356,7 @@ pub fn init(d: &Arc<Daemon>) {
     super::watch::spawn(d.clone());
     super::announce::spawn(d.clone());
     crate::t3::spawn(d.clone());
+    super::director::spawn_keeper(d.clone());
 }
 
 fn spoke_now() {

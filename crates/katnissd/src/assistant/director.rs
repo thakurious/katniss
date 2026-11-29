@@ -2236,3 +2236,55 @@ they like things.";
         Err(e) => eprintln!("katnissd: compaction: {e}"),
     }
 }
+
+// ---- her knowledge, rebuilt at idle (A22.7) ------------------------------------------------------------------------
+
+/// How old the knowledge reference may get before it is rebuilt.
+const KNOWLEDGE_AGE: Duration = Duration::from_secs(20 * 3600);
+
+/// Once a day, while the laptop is idle and on AC power, in the daytime (§0.3: never at night), the knowledge reference
+/// is written again (`katniss assistant knowledge --live`: one model request, counted in `katniss usage`). The next
+/// session reads it.
+pub fn spawn_keeper(d: Arc<Daemon>) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("knowledge".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(600));
+                if let Some(why) = knowledge_due(&d) {
+                    crate::trace::ev("director", "knowledge", json!({"why": why}));
+                    let out = std::process::Command::new(brain::katniss_bin())
+                        .args(["assistant", "knowledge", "--live"])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::piped())
+                        .output();
+                    if let Some(o) = out.ok().filter(|o| !o.status.success()) {
+                        eprintln!(
+                            "katnissd: the knowledge rebuild failed: {}",
+                            String::from_utf8_lossy(&o.stderr).trim()
+                        );
+                    }
+                }
+            });
+    });
+}
+
+/// Why the knowledge reference is due now, or `None`.
+fn knowledge_due(d: &Arc<Daemon>) -> Option<&'static str> {
+    use chrono::{TimeZone, Timelike};
+    let cfg = eng::config(d);
+    if cfg.assistant.mode != "director" || !cfg.llm.enabled || !crate::trace::on_ac() {
+        return None;
+    }
+    let hour = d.clock.tz.timestamp_opt(now(), 0).single()?.hour();
+    if !(9..21).contains(&hour) || busy() || eng::quiet_for() < Duration::from_secs(600) {
+        return None;
+    }
+    let file = d.paths.data_dir.join("knowledge.md");
+    match std::fs::metadata(&file).and_then(|m| m.modified()) {
+        Err(_) => Some("missing"),
+        Ok(t) if t.elapsed().unwrap_or_default() > KNOWLEDGE_AGE => Some("a day old"),
+        Ok(_) => None,
+    }
+}
