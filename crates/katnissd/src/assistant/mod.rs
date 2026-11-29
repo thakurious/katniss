@@ -16,6 +16,9 @@ pub mod engine;
 pub mod fast;
 pub mod mouth;
 pub mod narrate;
+// Wired into the engine in the next commit (A18.3).
+#[allow(dead_code)]
+pub mod orchestra;
 pub mod speech;
 pub mod stats;
 pub mod undo;
