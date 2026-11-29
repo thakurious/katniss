@@ -60,6 +60,25 @@ STEPS_2 = [
 ]
 
 
+# Round three: ONE continuous conversation about one thing, many tools, real Jira writes (the human: "ACTUALLY create jira
+# tickets for testing, we can delete it later"; in KAN, the sandbox project, titled "Katniss test"), each confirmed by a
+# spoken yes. A step FAILS if it leaves the conversation it continues.
+STEPS_3 = [
+    "any important mail today",
+    "what's the refund one about",
+    "make a jira ticket for it in the KAN project, call it katniss test refund follow up",
+    "yes",
+    "assign it to me and add a comment saying I'm checking with accounts",
+    "yes",
+    "did anyone talk about this refund on slack",
+    "add a todo to follow up on it tomorrow",
+    "what's the ticket number again",
+    "move it to in progress",
+    "yes",
+    "what have we done so far",
+]
+
+
 class Conn:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
@@ -130,7 +149,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     c = Conn()
     report = []
-    steps = STEPS_2 if os.environ.get("ROUND") == "2" else STEPS
+    steps = {"2": STEPS_2, "3": STEPS_3}.get(os.environ.get("ROUND", ""), STEPS)
     for i, text in enumerate(steps, 1):
         secs = speak_to_mic(text, mic)
         t0 = time.time()

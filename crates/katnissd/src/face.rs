@@ -590,18 +590,33 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
     let mut news_n = 0i64;
     // The console as last seen, to notice it being used.
     let mut last_console = String::new();
+    // Connected once at start (not only when there is something to show): a face or console left on the Island by an
+    // earlier process of the daemon has nobody behind it, so its close button and tabs do nothing (2026-11-29: after a
+    // restart the person couldn't close the console or switch tabs). With nothing to show, it is taken down.
+    let mut checked = false;
     loop {
         let ev = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(e) => Some(e),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if panel.is_none() && retry <= Instant::now() && (face.is_some() || ev.is_some()) {
+        if panel.is_none()
+            && retry <= Instant::now()
+            && (face.is_some() || ev.is_some() || !checked)
+        {
             panel = connect(&d);
             if panel.is_none() {
                 retry = Instant::now() + Duration::from_secs(3);
             } else {
                 posted = None;
+                if face.is_none() {
+                    if let Some(p) = panel.as_ref() {
+                        let _ = p
+                            .writer
+                            .send("island_dismiss", json!({"activity_id": ACTIVITY}));
+                    }
+                }
+                checked = true;
             }
         }
         match ev {

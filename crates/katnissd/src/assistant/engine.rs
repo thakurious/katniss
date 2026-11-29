@@ -122,6 +122,8 @@ pub struct Turn {
     pub steps: Vec<String>,
     pub tools: Vec<String>,
     pub say: String,
+    /// Her answer as the model writes it, before the turn ends (the console shows it as it comes, D55 (1)).
+    pub draft: String,
     pub screen: String,
     pub question: Option<String>,
     pub choices: Vec<String>,
@@ -174,6 +176,7 @@ impl Turn {
             steps: Vec::new(),
             tools: Vec::new(),
             say: String::new(),
+            draft: String::new(),
             screen: String::new(),
             question: None,
             choices: Vec::new(),
@@ -2451,6 +2454,16 @@ word I know, and ask only if two are equally close.",
                     streamed.push_str(&t);
                     let s = splitter.feed(&t);
                     hold(s, &mut held, &mut open_cells);
+                    // What she is writing, for the console: the spoken part only (not the screen part after ---),
+                    // without her tags.
+                    let spoken_part = streamed.split("\n---").next().unwrap_or("");
+                    let draft = speech::plain(&speech::untag(spoken_part));
+                    if let Some(t) = lock(&ENGINE.convs)
+                        .get_mut(&conv)
+                        .and_then(|c| c.turn.as_mut())
+                    {
+                        t.draft = draft;
+                    }
                 }
                 Some(Line::BlockStop) => {
                     let s = splitter.flush();
@@ -2472,6 +2485,12 @@ word I know, and ask only if two are equally close.",
                     if !tools.is_empty() {
                         // The sentences so far led into a tool call: they were steps.
                         open_cells.clear();
+                        if let Some(t) = lock(&ENGINE.convs)
+                            .get_mut(&conv)
+                            .and_then(|c| c.turn.as_mut())
+                        {
+                            t.draft.clear();
+                        }
                         let lines: Vec<String> = std::mem::take(&mut pending_text)
                             .iter()
                             .map(|s| model::spoken(&speech::plain(s)))
@@ -4510,7 +4529,14 @@ pub fn console_block() -> Value {
             } else {
                 Value::Null
             };
-            turns.push(json!({"turn": t.n, "heard": t.understood, "lede": t.say, "state": t.state.word(),
+            // Her words as written, whole (D55 (1): shown, not paced to her voice): the answer, or while she writes it,
+            // what she has written so far.
+            let lede = if t.say.is_empty() {
+                t.draft.clone()
+            } else {
+                t.say.clone()
+            };
+            turns.push(json!({"turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
                               "step": step, "blocks": blocks, "question": t.question, "choices": t.choices,
                               "buttons": t.snapshot()["buttons"]}));
         }

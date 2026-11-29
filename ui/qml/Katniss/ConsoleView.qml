@@ -435,11 +435,41 @@ Item {
                 font.pixelSize: Type.caption.size
               }
             }
-            // Her lede: what she says, as she says it (whole when she won't).
+            // Her lede: her answer as she writes it (D55 (1): shown, not paced to her voice). New words are revealed
+            // smoothly and whole (2026-11-29: the karaoke of her spoken lines jumped once a second, dropped the sentences
+            // her voice skipped and glued her acknowledgement on). A tab opened later shows its text at once.
             Text {
+              id: lede
+              readonly property string full: String(turn.modelData.lede || "")
+              property int shown: full.length
+              property string was: full
               width: turn.width
               visible: text.length > 0
-              text: root.speaking && root.voice.spoken ? String(root.voice.spoken) : (turn.modelData.lede || "")
+              onFullChanged: {
+                // Keep what is already shown when the new text begins the same way (her final answer after the draft).
+                let k = 0;
+                const n = Math.min(lede.shown, lede.was.length, lede.full.length);
+                while (k < n && lede.was.charCodeAt(k) === lede.full.charCodeAt(k))
+                  k++;
+                lede.shown = root.reduceMotion ? lede.full.length : k;
+                lede.was = lede.full;
+              }
+              Timer {
+                interval: 16 // ds-allow: one frame of the reveal, not a motion duration
+                repeat: true
+                running: lede.shown < lede.full.length
+                onTriggered: {
+                  const behind = lede.full.length - lede.shown;
+                  lede.shown = Math.min(lede.full.length, lede.shown + Math.max(1, Math.ceil(behind / 18)));
+                }
+              }
+              text: {
+                if (lede.shown >= lede.full.length)
+                  return lede.full;
+                // Never half a word: up to the last space within what is revealed.
+                const cut = lede.full.lastIndexOf(" ", lede.shown);
+                return lede.full.slice(0, cut > 0 ? cut : 0);
+              }
               color: Tokens.islandInk
               wrapMode: Text.Wrap
               font.family: Type.sans
