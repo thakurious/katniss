@@ -2800,9 +2800,10 @@ seconds to the outcome 4.2 s (S2's ≤ 3 s): the model's own round trips, ~1.5 s
   reference is regenerated first) and more word errors: out for live speech. Temperature 0.8 had the fewest word errors
   (4.9 % vs 8.6 % at 0.6) with the same voiceprint, but one 0.7 line babbled; the default stays 0.6 until a larger
   listen.
-- **Emotion banks:** VoiceDesign makes a slightly different voice each take; for the Katniss persona three of five moods
-  (pleased, apologetic, warm) have a take closer to her than to any other persona (best of four); brisk and concerned
-  drifted every time. A failing mood falls back to her base voice.
+- **Emotion banks:** VoiceDesign makes a slightly different voice each take; across all twenty personas only 18 of 100
+  moods have a take closer to their persona than to any other (best of three or four; the Katniss persona: pleased,
+  apologetic, warm; twelve personas none; `evals/assistant/voice-banks-check.md`). A failing mood falls back to the base
+  voice. Banks are not a reliable route to mood on this model.
 
 **Stage 4 (asked first; nothing downloaded):** the 1.7B route measured with the 1.7B VoiceDesign checkpoint already here
 (same size and architecture as 1.7B CustomVoice): ≈ 1.10 × slower than real time on the Arc 140V, ≈ 4.2 s to the first
