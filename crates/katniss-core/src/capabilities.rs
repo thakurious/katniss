@@ -1409,6 +1409,15 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "console_scroll",
+        what: "Scroll the console hands-free: a page down or up, to the top, or back to the newest at the bottom.",
+        class: Class::Local,
+        undo: Some("console_scroll the other way"),
+        args: "step 1 (down) or -1 (up); to top or bottom",
+        examples: &[say("Scroll down."), say("Go to the top.")],
+        ..BASE
+    },
+    Capability {
         op: "console_close_tab",
         what: "Close the tab in front (or another), or every finished one; closed tabs stay in history.",
         class: Class::Local,
@@ -2865,6 +2874,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("console_pin", "on:bool"),
     ("console_size", "step:int"),
     ("console_close_tab", "stream:int, done:bool"),
+    ("console_scroll", "step:int, to:enum(top|bottom)"),
     ("card_filter", "text:str, where:str, stream:int"),
     ("card_sort", "column:str!, order:enum(asc|desc), stream:int"),
     ("card_reset", "stream:int"),

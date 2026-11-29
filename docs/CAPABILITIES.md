@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 79 op-only, 33 excluded
+### Katniss (`katnissd`): 54 voice-ready, 80 op-only, 33 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -478,6 +478,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `console_close` | local | console_open | none | none | "Hide it." | op-only |
 | `console_pin` | local | console_pin the other way | on true or false | none | "Pin it." | op-only |
 | `console_size` | local | console_size the other way | step 1 (bigger) or -1 (smaller) | none | "Bigger." | op-only |
+| `console_scroll` | local | console_scroll the other way | step 1 (down) or -1 (up); to top or bottom | none | "Scroll down." | op-only |
 | `console_close_tab` | local | console_show brings a closed tab back | stream, from console_show; done true for every finished tab | none | "Close this." | op-only |
 | `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
 | `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |

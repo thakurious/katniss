@@ -2929,10 +2929,86 @@ fn a21_tabs_switch_by_meaning_and_a_yes_confirms_only_what_is_shown() {
         "nothing on the Slack tab was confirmed"
     );
 
+    // Hands-free reading: "scroll up" moves the visible tab's view (no model).
+    let r = call(&mut p, "scroll up");
+    assert_eq!(r["said"], "Scrolled.", "{r}");
     // Back to it by name: its preview holds the floor again; the yes sends it once.
     let r = call(&mut p, "show me the Jazer one");
     assert_eq!(r["stream"], json!(slack), "{r}");
     let (_, ev) = say(&mut p, "yes");
     assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+}
+
+/// V12 for A21's ops: her own tools for the console and the card (what she calls when the host rules don't match a
+/// phrasing), each answering with `said`, through the fake model.
+#[test]
+fn every_console_op_is_one_of_her_tools_and_answers_with_said() {
+    let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
+    let fx = start(
+        "console-ops",
+        &format!(
+            "[jira]\nenabled = true\nwrite_back = true\nuv_bin = \"{FAKE_MCP}\"\nmcp_dir = \"{}\"\n",
+            PathBuf::from(format!("/tmp/alma-console-ops-{}", std::process::id())).join("jira").display()
+        ),
+        STREAMS_SEED,
+    );
+    std::fs::write(
+        fx.root.0.join("jira/answers.json"),
+        json!({"jira_search": {"issues": [
+            {"key": "AD-1", "summary": "One", "status": "To do", "due": day(-1), "priority": "Low"},
+            {"key": "AD-2", "summary": "Two", "status": "Done", "due": day(2), "priority": "High"}]}})
+        .to_string(),
+    )
+    .unwrap();
+    let step = |tool: &str, args: Value| json!({"tool": tool, "args": args, "expect": "said"});
+    fx.root.tape_match(json!([
+        {"expect": ["my jira issues"],
+         "steps": [{"tool": "jira_search", "args": {"jql": "assignee = currentUser()"}, "expect": "AD-1"}],
+         "final": "Two.\n---\n```results\nfrom: jira_search\ntitle: 2 open\ncolumns: key, summary, status, due\n```"},
+        {"expect": ["work the console"],
+         "steps": [
+            step("card_filter", json!({"where": "status != Done"})),
+            step("card_sort", json!({"column": "priority", "order": "desc"})),
+            step("card_reset", json!({})),
+            step("card_more", json!({})),
+            step("card_read", json!({"rows": 2})),
+            step("card_select", json!({"row": 1})),
+            step("console_scroll", json!({"step": -1})),
+            step("console_size", json!({"step": 1})),
+            step("console_pin", json!({"on": true})),
+            step("console_show", json!({"overview": true})),
+            step("console_close_tab", json!({"done": true})),
+            step("console_open", json!({})),
+            step("console_close", json!({}))
+         ],
+         "final": "Done."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let say = |p: &mut Conn, text: &str| {
+        p.turn(
+            "assistant_turn",
+            json!({"text": text, "source": "typed", "speak": false}),
+        )
+    };
+    say(&mut p, "my jira issues");
+    let (_, ev) = say(&mut p, "about my jira issues, work the console");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    let log = fx.root.log();
+    let bad: Vec<&Value> = log
+        .iter()
+        .filter(|l| l.get("mismatch").is_some() || l["is_error"] == json!(true))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+    let used: Vec<String> = tools_called(&fx.root);
+    for t in [
+        "card_filter",
+        "card_sort",
+        "card_read",
+        "console_scroll",
+        "console_show",
+        "console_close",
+    ] {
+        assert!(used.iter().any(|u| u == t), "{t}: {used:?}");
+    }
 }

@@ -1302,20 +1302,39 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "close this" | "close this tab" | "close the tab" => {
             return Some(("console_close_tab", json!({})))
         }
+        "scroll down" | "page down" | "down" | "further down" | "keep going" | "scroll" => {
+            return Some(("console_scroll", json!({"step": 1})))
+        }
+        "scroll up" | "page up" | "up" | "go back up" => {
+            return Some(("console_scroll", json!({"step": -1})))
+        }
+        "go to the top" | "back to the top" | "scroll to the top" | "top" => {
+            return Some(("console_scroll", json!({"to": "top"})))
+        }
+        "go to the bottom" | "scroll to the bottom" | "bottom" | "the end" => {
+            return Some(("console_scroll", json!({"to": "bottom"})))
+        }
         "close the finished ones"
         | "close everything that s done"
         | "close everything thats done"
         | "close the done ones" => return Some(("console_close_tab", json!({"done": true}))),
         _ => {}
     }
+    // The engine takes these over only when a tab matches ("show me my sprint" with no such tab stays a request).
     for p in [
         "show me what happened with the ",
         "show me what happened with ",
+        "show me what ",
         "show me the ",
+        "show me ",
         "back to the ",
+        "back to ",
         "go back to the ",
+        "go back to ",
         "go to the ",
+        "go to ",
         "switch to the ",
+        "switch to ",
     ] {
         if let Some(rest) = t.strip_prefix(p) {
             let subj = rest
@@ -1330,6 +1349,56 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         }
     }
     None
+}
+
+/// The tab named by `words` among `tabs` (id, the words that name it, its title): the best match, or the candidates'
+/// titles to ask between ("The Jazer one or the Robin one?"), empty when none matches. Never a guess between equals.
+pub fn pick_tab(words: &str, tabs: &[(i64, Vec<String>, String)]) -> Result<i64, Vec<String>> {
+    let norm_pr = |w: &str| {
+        flat(w)
+            .replace("pull request", "pr")
+            .replace("pull requests", "pr")
+    };
+    let mut want = content_words(&norm_pr(words));
+    if want.is_empty() {
+        // "the thread", "the message": words a title has even though they name nothing on their own.
+        want = flat(words)
+            .split_whitespace()
+            .filter(|w| w.len() >= 3 && !matches!(*w, "the" | "one" | "tab"))
+            .map(str::to_string)
+            .collect();
+    }
+    let mut scored: Vec<(usize, i64, String)> = tabs
+        .iter()
+        .map(|(id, names, title)| {
+            let mut names = names.clone();
+            names.extend(content_words(title));
+            names.extend(flat(title).split_whitespace().map(str::to_string));
+            // One word may be the start of the other: "auth" and "authentication", "Robin" and "Robin's".
+            let n = want
+                .iter()
+                .filter(|w| {
+                    names.iter().any(|x| {
+                        x == *w
+                            || (w.len() >= 4 && x.starts_with(w.as_str()))
+                            || (x.len() >= 4 && w.starts_with(x.as_str()))
+                    })
+                })
+                .count();
+            (n, *id, title.clone())
+        })
+        .filter(|x| x.0 > 0)
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    match scored.as_slice() {
+        [one] => Ok(one.1),
+        [a, b, ..] if a.0 > b.0 => Ok(a.1),
+        many => Err(many
+            .iter()
+            .take(3)
+            .map(|x| format!("the {} one", x.2))
+            .collect()),
+    }
 }
 
 /// Words that point at rows of a table on screen: "the first one", "the last two", "those", "these", "all of them".
@@ -1793,5 +1862,91 @@ mod tests {
             .count();
         println!("  corrections sent to a new stream: {corrections_lost}; new requests sent to a running stream: {joined_running}");
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+    /// Spike C3 (A21.11): 40 ways of saying "show me X" against five tabs, through the host rules: the right tab ≥ 95 %,
+    /// and never a wrong tab silently (an ambiguous one asks).
+    #[test]
+    fn spike_c3_switching_words_find_the_right_tab() {
+        let p = people();
+        let tab = |id: i64, req: &str, title: &str| (id, words_of(req, &p), title.to_string());
+        let tabs = vec![
+            tab(
+                1,
+                "how many of my Jira tasks are pending?",
+                "7 open in this sprint",
+            ),
+            tab(2, "tell Jazer on Slack I'm on it", "Jazer"),
+            tab(3, "ask the auth thread to add MFA", "Auth thread"),
+            tab(4, "merge PR 412 once CI is green", "PR 412"),
+            tab(5, "check what Robin sent me today", "Robin"),
+        ];
+        let cases: &[(&str, i64)] = &[
+            ("show me the Jira one", 1),
+            ("back to the Jira tab", 1),
+            ("show me the sprint", 1),
+            ("go to the jira tasks", 1),
+            ("show me what happened with the Jira task", 1),
+            ("switch to the sprint one", 1),
+            ("back to the tasks", 1),
+            ("show me the open ones tab", 1),
+            ("show me the Slack one", 2),
+            ("show me what happened with the Slack task", 2),
+            ("back to the Jazer one", 2),
+            ("go to the Jazer tab", 2),
+            ("switch to the slack message", 2),
+            ("show me the message to Jazer", 2),
+            ("back to the Slack thing", 2),
+            ("show me Jazer", 2),
+            ("back to the auth thread", 3),
+            ("show me the auth one", 3),
+            ("go to the MFA one", 3),
+            ("show me what happened with the auth thread", 3),
+            ("switch to the thread", 3),
+            ("show me the MFA task", 3),
+            ("back to the authentication thread", 3),
+            ("go to the auth tab", 3),
+            ("show me the PR one", 4),
+            ("back to PR 412", 4),
+            ("show me the CI one", 4),
+            ("go to the merge one", 4),
+            ("show me what happened with PR 412", 4),
+            ("switch to the pull request", 4),
+            ("show me the 412 tab", 4),
+            ("back to the CI task", 4),
+            ("show me the Robin one", 5),
+            ("back to Robin", 5),
+            ("show me what Robin sent", 5),
+            ("go to the Robin tab", 5),
+            ("show me what happened with the Robin thing", 5),
+            ("switch to Robin's", 5),
+            ("back to the Robin message", 5),
+            ("show me Robin's one", 5),
+        ];
+        let (mut right, mut wrong, mut asked) = (0, Vec::new(), Vec::new());
+        for (said, want) in cases {
+            let Some(("console_show", params)) = console_cmd(said) else {
+                wrong.push(format!("{said:?}: not a tab command"));
+                continue;
+            };
+            match pick_tab(params["subject"].as_str().unwrap_or(""), &tabs) {
+                Ok(id) if id == *want => right += 1,
+                Ok(id) => wrong.push(format!("{said:?}: tab {id}, wanted {want}")),
+                Err(t) => asked.push(format!("{said:?}: {t:?}")),
+            }
+        }
+        println!(
+            "spike C3: {right}/{} right; asked {}; wrong {}",
+            cases.len(),
+            asked.len(),
+            wrong.len()
+        );
+        for a in &asked {
+            println!("  asked: {a}");
+        }
+        for w in &wrong {
+            println!("  wrong: {w}");
+        }
+        assert!(wrong.is_empty(), "never a wrong tab silently: {wrong:#?}");
+        assert!(right * 100 >= cases.len() * 95, "{right}/{}", cases.len());
     }
 }

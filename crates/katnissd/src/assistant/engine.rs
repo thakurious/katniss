@@ -2904,7 +2904,11 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
     *lock(&FOCUS) = conv;
     // The request just made comes to the front (A21.5); nothing else moves the view by itself.
     *lock(&VISIBLE) = conv;
-    lock(&CONSOLE).overview = false;
+    {
+        let mut st = lock(&CONSOLE);
+        st.overview = false;
+        st.scroll = 0;
+    }
 }
 
 /// A routed request: where the orchestrator sends it.
@@ -3954,6 +3958,10 @@ struct ConsoleState {
     /// The newest turn of each stream the person has seen (a tab counts "new" past it).
     seen: HashMap<i64, i64>,
     closed: Vec<i64>,
+    /// Where the visible tab is scrolled, in pages up from the newest (0): "scroll up", "go to the top".
+    scroll: i64,
+    /// Bumped on every scroll request, so the same position asked again still moves the view.
+    scroll_n: u64,
 }
 
 static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
@@ -4115,7 +4123,12 @@ pub fn console_block() -> Value {
         0
     };
     let width = [560, 720, 880][(base + step as i32).clamp(0, 2) as usize];
-    let overview: Vec<Value> = if st.overview {
+    let (overview_on, pinned, focus, scroll, scroll_n) =
+        (st.overview, st.pinned, st.focus, st.scroll, st.scroll_n);
+    // `attention` takes the streams' lock itself: both are let go first (it deadlocked while the overview was on).
+    drop(convs);
+    drop(st);
+    let overview: Vec<Value> = if overview_on {
         attention()["streams"]
             .as_array()
             .cloned()
@@ -4123,8 +4136,8 @@ pub fn console_block() -> Value {
     } else {
         Vec::new()
     };
-    json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": st.pinned,
-           "focus": st.focus, "overview": overview})
+    json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
+           "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n}})
 }
 
 fn cut_words(s: &str, n: usize) -> String {
@@ -4271,6 +4284,24 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                 .unwrap_or_default();
             return Ok(json!({"stream": t, "said": format!("{title}.")}));
         }
+        "console_scroll" => {
+            // Hands-free reading (A21.7): a page up or down, the top, the bottom (the newest).
+            let mut st = lock(&CONSOLE);
+            match p.get("to").and_then(Value::as_str) {
+                Some("top") => st.scroll = 1000,
+                Some("bottom") => st.scroll = 0,
+                _ => {
+                    let step = p.get("step").and_then(Value::as_i64).unwrap_or(1);
+                    st.scroll = (st.scroll - step).clamp(0, 1000);
+                }
+            }
+            st.scroll_n += 1;
+            if st.scroll == 0 {
+                "At the newest.".into()
+            } else {
+                "Scrolled.".into()
+            }
+        }
         "console_close_tab" => {
             let vis = visible_stream();
             if p.get("done") == Some(&json!(true)) {
@@ -4323,36 +4354,12 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
 
 /// The tab whose subject or title matches the words; the candidates' titles when several (or none) do.
 fn tab_by_subject(words: &str) -> Result<i64, Vec<String>> {
-    let want = orchestra::content_words(words);
-    let convs = lock(&ENGINE.convs);
-    let mut scored: Vec<(usize, i64, String)> = convs
+    let tabs: Vec<(i64, Vec<String>, String)> = lock(&ENGINE.convs)
         .values()
         .filter(|c| c.turn.is_some())
-        .map(|c| {
-            let mut names = c.words.clone();
-            names.extend(orchestra::content_words(&tab_title(c)));
-            let n = want
-                .iter()
-                .filter(|w| {
-                    names
-                        .iter()
-                        .any(|x| x == *w || (w.len() >= 4 && x.starts_with(w.as_str())))
-                })
-                .count();
-            (n, c.id, tab_title(c))
-        })
-        .filter(|x| x.0 > 0)
+        .map(|c| (c.id, c.words.clone(), tab_title(c)))
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    match scored.as_slice() {
-        [one] => Ok(one.1),
-        [a, b, ..] if a.0 > b.0 => Ok(a.1),
-        many => Err(many
-            .iter()
-            .take(3)
-            .map(|x| format!("the {} one", x.2))
-            .collect()),
-    }
+    orchestra::pick_tab(words, &tabs)
 }
 
 // ---- the person's answers -----------------------------------------------------------------------------------------

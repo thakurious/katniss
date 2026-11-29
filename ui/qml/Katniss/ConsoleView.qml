@@ -35,6 +35,12 @@ Item {
   readonly property int targetHeight: Math.min(root.maxHeight, Math.round(content.implicitHeight) + Tokens.px(4))
   readonly property bool animating: root.visible && !root.reduceMotion
 
+  // Hands a card component what it draws (each declares `b`, some `buttons`; a Loader's item is untyped).
+  function hand(item, key, value) {
+    if (item && key in item)
+      item[key] = value
+  }
+
   // Inline markup of the renderer's blocks (**strong**, `code`, [label](url)) as Qt's StyledText, in the Island's ink.
   function inline(t) {
     var s = String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -301,8 +307,15 @@ Item {
       contentHeight: turnCol.implicitHeight
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-      // The newest stays in view (a chat: newest at the bottom).
-      onContentHeightChanged: contentY = Math.max(0, contentHeight - height)
+      // The newest stays in view (a chat: newest at the bottom), unless she was asked to scroll ("scroll up", "go to the
+      // top": `console_scroll`, hands-free).
+      readonly property int pages: root.block && root.block.scroll ? root.block.scroll.pages : 0
+      readonly property int asked: root.block && root.block.scroll ? root.block.scroll.n : 0
+      function place() {
+        contentY = Math.max(0, contentHeight - height - pages * height * 0.8)
+      }
+      onContentHeightChanged: place()
+      onAskedChanged: place()
       Column {
         id: turnCol
         width: scroller.width
@@ -382,9 +395,11 @@ Item {
                 sourceComponent: block.modelData.type === "results" ? resultsCard
                                                                      : block.modelData.type === "suggestions" ? suggestionsRow
                                                                                                              : block.modelData.type === "preview" ? previewFrame : textBlock
-                property var b: block.modelData
-                property var buttons: turn.modelData.buttons || []
-                property int order: block.index
+                // Each card declares what it draws; the Loader hands it over.
+                onLoaded: {
+                    root.hand(item, "b", block.modelData)
+                    root.hand(item, "buttons", turn.modelData.buttons || [])
+                }
               }
             }
           }
@@ -445,7 +460,7 @@ Item {
     id: textBlock
     Item {
       id: tb
-      readonly property var b: parent ? parent.b : ({})
+      property var b: ({})
       implicitHeight: col.implicitHeight
       Column {
         id: col
@@ -519,7 +534,7 @@ Item {
     id: resultsCard
     Rectangle {
       id: rc
-      readonly property var b: parent ? parent.b : ({})
+      property var b: ({})
       readonly property var cols: rc.b.columns || []
       implicitHeight: rcCol.implicitHeight
       radius: Tokens.px(14)
@@ -689,7 +704,7 @@ Item {
   Component {
     id: suggestionsRow
     Flow {
-      readonly property var b: parent ? parent.b : ({})
+      property var b: ({})
       spacing: Tokens.px(6)
       Repeater {
         model: parent.b.items || []
@@ -725,8 +740,8 @@ Item {
     id: previewFrame
     Rectangle {
       id: pf
-      readonly property var b: parent ? parent.b : ({})
-      readonly property var buttons: parent ? parent.buttons : []
+      property var b: ({})
+      property var buttons: []
       implicitHeight: pfCol.implicitHeight + Tokens.px(28)
       radius: Tokens.px(14)
       color: Tokens.islandTrack

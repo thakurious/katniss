@@ -484,6 +484,7 @@ pub(crate) fn handle(
         "console_show" => done(id, crate::assistant::engine::console_op(d, "console_show", p)),
         "console_close_tab" => done(id, crate::assistant::engine::console_op(d, "console_close_tab", p)),
         "console_state" => done(id, crate::assistant::engine::console_op(d, "console_state", p)),
+        "console_scroll" => done(id, crate::assistant::engine::console_op(d, "console_scroll", p)),
         // Her console (A21.6): operations on the card in view, no model.
         "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
             done(id, crate::assistant::engine::card_op(d, &req.op, p))
