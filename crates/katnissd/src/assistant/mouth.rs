@@ -477,6 +477,8 @@ impl Speaker for Real {
                 }
             );
         }
+        // The Island shows her words as they are heard (`levels` follows the audio).
+        crate::levels::line_text(&text);
         if let Some(clip) = styled {
             crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
         } else if let Some(clip) =

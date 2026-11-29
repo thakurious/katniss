@@ -28,13 +28,13 @@ ShellRoot {
     {"name": "voice-listening", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]})], "wait": 900, "mic": true},
     {"name": "voice-heard", "acts": [shell.voice({"state": "heard", "text": "Send Jazer a message on Slack with today's Daybook", "heard": "send Jazair a message on Slack with today's Daybook", "fixes": [{"heard": "Jazair", "meant": "Jazer"}], "buttons": ["stop"]})]},
     {"name": "voice-working", "acts": [shell.voice({"state": "working", "text": "Reading today's Daybook.", "steps": ["Reading today's Daybook."], "tools": [{"name": "Daybook", "icon": "calendar", "done": true}, {"name": "Names", "icon": "user", "done": true}, {"name": "Slack", "icon": "message-square", "done": false}], "buttons": ["stop"]})], "wait": 1100},
-    {"name": "voice-speaking", "acts": [shell.voice({"state": "done", "text": "You have two meetings left today, and Robin is waiting on your review of the pricing page.", "buttons": []})], "wait": 1500, "speech": true},
-    // A pause in her voice holds the reveal where it was (it used to start over), and the shape stays "speaking".
-    {"name": "voice-reveal-a", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1500, "speech": true},
-    {"name": "voice-reveal-gap", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1200},
-    {"name": "voice-reveal-b", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "buttons": []})], "wait": 1200, "speech": true},
-    {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
-    {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
+    {"name": "voice-speaking", "acts": [shell.voice({"state": "done", "text": "You have two meetings left today, and Robin is waiting on your review of the pricing page.", "spoken": "You have two meetings left today, and Robin", "buttons": []})], "wait": 1500, "speech": true},
+    // Her words stream as they are heard: nothing of the answer before her voice, then exactly what was said.
+    {"name": "voice-before", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "spoken": "", "buttons": []})], "wait": 600},
+    {"name": "voice-stream-a", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "spoken": "Three are in progress:", "buttons": []})], "wait": 600, "speech": true},
+    {"name": "voice-stream-b", "acts": [shell.voice({"state": "done", "text": "Three are in progress: meetings and discussions, the pacing report, and the export timeout.", "spoken": "Three are in progress: meetings and discussions, the pacing", "buttons": []})], "wait": 900},
+    {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "spoken": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
+    {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "spoken": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
     {"name": "voice-done", "acts": [shell.voice({"state": "done", "text": "Timer 25:00 tea", "buttons": ["undo"], "folded": true, "tone": "success"}, [{"id": "undo", "label": "Undo"}], "Timer 25:00 tea")], "wait": 1300},
     {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
@@ -161,7 +161,8 @@ ShellRoot {
           "counting": view.counting,
           "voice": view.voiced ? view.voice.state : "",
           "face": view.voiced ? faceShape() : "",
-          "lit": view.voiced ? Math.round(shell.faceProp("litChars", 0)) : 0
+          "shown": view.voiced ? String(shell.faceProp("shownText", "")).length : 0,
+          "words": view.voiced ? String(shell.faceProp("shownText", "")) : ""
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

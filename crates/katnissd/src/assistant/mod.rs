@@ -181,16 +181,33 @@ pub fn persons_only(op: &str) -> bool {
     )
 }
 
+/// The panel's search-as-you-type ops number their requests (`gen`) and the file search names its `mode`: plumbing a
+/// person never says and her tools don't carry. Filled in here (found live: every app lookup of hers failed with
+/// "missing field `gen`", 2026-11-29).
+pub fn plumbing(op: &str, params: &mut Value) {
+    if matches!(
+        op,
+        "apps_query" | "clip_query" | "calc" | "search" | "ext_query_main"
+    ) && params.get("gen").is_none()
+    {
+        params["gen"] = json!(1);
+    }
+    if op == "search" && params.get("mode").is_none() {
+        params["mode"] = json!("hybrid");
+    }
+}
+
 /// `panel_call {op, params}`: one Katniss op over Katniss's socket, as any same-user client (D35).
 pub fn panel_call(p: &Map<String, Value>) -> Result<Value, String> {
     let op = p
         .get("op")
         .and_then(Value::as_str)
         .ok_or("\"op\" (a Katniss op) is required")?;
-    let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
+    let mut params = p.get("params").cloned().unwrap_or_else(|| json!({}));
     if !params.is_object() {
         return Err("\"params\" must be an object".into());
     }
+    plumbing(op, &mut params);
     let mut link = katniss_panel_link::Link::connect(
         &katniss_panel_link::socket_path(),
         Duration::from_secs(20),
@@ -205,6 +222,22 @@ mod tests {
 
     fn m(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn her_panel_calls_carry_the_panels_plumbing() {
+        let mut p = json!({"text": "datagrip"});
+        plumbing("apps_query", &mut p);
+        assert_eq!(p, json!({"text": "datagrip", "gen": 1}));
+        let mut p = json!({"text": "invoice"});
+        plumbing("search", &mut p);
+        assert_eq!(p, json!({"text": "invoice", "gen": 1, "mode": "hybrid"}));
+        let mut p = json!({"text": "x", "gen": 7});
+        plumbing("calc", &mut p);
+        assert_eq!(p["gen"], 7, "a given value stays");
+        let mut p = json!({"app_id": "firefox"});
+        plumbing("app_launch", &mut p);
+        assert_eq!(p, json!({"app_id": "firefox"}));
     }
 
     #[test]

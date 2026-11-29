@@ -33,6 +33,12 @@ enum Event {
     },
     /// Nothing to show any more (the person let go without a turn): the Island drops her face.
     Dismiss,
+    /// The first `chars` characters of her line `line` have been heard.
+    Spoken {
+        line: u64,
+        text: String,
+        chars: usize,
+    },
 }
 
 static TX: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
@@ -44,6 +50,20 @@ pub fn level(source: &'static str, level: f64, t: Option<f64>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .send(Event::Level { source, level, t });
+    }
+}
+
+/// Her words as they are heard (from `levels`, which follows the audio): the Island streams them.
+pub fn spoken(line: u64, text: &str, chars: usize) {
+    if let Some(tx) = TX.get() {
+        let _ = tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(Event::Spoken {
+                line,
+                text: text.to_string(),
+                chars,
+            });
     }
 }
 
@@ -99,6 +119,8 @@ struct Face {
     buttons: Vec<String>,
     tone: String,
     proposal: Option<String>,
+    /// Her lines in this turn as heard so far: (line, its words, characters heard).
+    said: Vec<(u64, String, usize)>,
     /// When the turn's state became final (done, error) and when her voice was last heard.
     settled: Option<Instant>,
     folded: bool,
@@ -249,6 +271,25 @@ fn cut(s: &str, n: usize) -> String {
     out
 }
 
+/// Her words heard so far in this turn, the last ~240 characters (cut at a word, "…" in front).
+pub fn spoken_text(said: &[(u64, String, usize)]) -> String {
+    let all: Vec<String> = said
+        .iter()
+        .map(|(_, t, n)| t.chars().take(*n).collect::<String>())
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    let all = all.join(" ");
+    let n = all.chars().count();
+    if n <= 240 {
+        return all;
+    }
+    let tail: String = all.chars().skip(n - 240).collect();
+    match tail.split_once(' ') {
+        Some((_, rest)) => format!("…{rest}"),
+        None => tail,
+    }
+}
+
 /// The Island activity for `f`; `quiet` keeps it to text (Do Not Disturb, a recorded call).
 fn activity(f: &Face, quiet: bool) -> Value {
     let state = if f.folded && f.state == "done" {
@@ -310,6 +351,7 @@ fn activity(f: &Face, quiet: bool) -> Value {
         "folded": f.folded,
         "conversation": f.conv,
         "proposal": f.proposal.as_deref().map(|p| cut(p, 300)),
+        "spoken": spoken_text(&f.said),
     });
     let mut a = json!({
         "id": ACTIVITY,
@@ -476,6 +518,17 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                     }
                 }
                 continue;
+            }
+            Some(Event::Spoken { line, text, chars }) => {
+                if let Some(f) = face.as_mut() {
+                    match f.said.iter_mut().find(|x| x.0 == line) {
+                        Some(x) => x.2 = chars,
+                        None => f.said.push((line, text, chars)),
+                    }
+                    if let Some(b) = by_conv.get_mut(&f.conv) {
+                        b.said = f.said.clone();
+                    }
+                }
             }
             Some(Event::Dismiss) => {
                 if let Some(p) = panel.as_ref() {
@@ -651,6 +704,18 @@ mod tests {
         f.take(&v);
         assert!(f.tools.is_empty());
         assert_eq!(f.turn, 3);
+    }
+
+    #[test]
+    fn her_words_stream_as_they_are_heard() {
+        let said = vec![
+            (1, "Reading Jazer's messages.".to_string(), 25),
+            (2, "Nothing from Jazer today.".to_string(), 12),
+        ];
+        assert_eq!(spoken_text(&said), "Reading Jazer's messages. Nothing from");
+        let long = vec![(3, "word ".repeat(80), 400)];
+        let t = spoken_text(&long);
+        assert!(t.starts_with('…') && t.chars().count() <= 241, "{t}");
     }
 
     #[test]

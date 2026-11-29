@@ -441,6 +441,7 @@ pub fn speak(
             }
         }
         drop(sink);
+        crate::levels::line_done();
         let took = started.elapsed().as_secs_f64();
         if let Some((t1, m1)) = first_chunk {
             let span = made - m1;

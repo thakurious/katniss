@@ -44,8 +44,9 @@ checks = [
     ("done: folds to a 34 px pill with the tick", lambda s: s["voice-done"]["face"] == "folded" and s["voice-done"]["h"] == 34 and s["voice-done"]["w"] < 400 and centered(s["voice-done"])),
     ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
     ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
-    ("her words light only while her voice is heard, and a pause holds them (no restart)", lambda s: 0 < s["voice-reveal-a"]["lit"] <= s["voice-reveal-gap"]["lit"] <= s["voice-reveal-a"]["lit"] + 10 and s["voice-reveal-b"]["lit"] > s["voice-reveal-gap"]["lit"] + 5),
-    ("through the pause she keeps the speaking shape (the text doesn't flash whole)", lambda s: s["voice-reveal-gap"]["face"] == "speaking" and s["voice-reveal-b"]["face"] == "speaking"),
+    ("nothing of her answer shows before her voice says it", lambda s: s["voice-before"]["shown"] == 0 and s["voice-before"]["face"] == "done"),
+    ("her words stream exactly as heard", lambda s: s["voice-stream-a"]["words"] == "Three are in progress:" and s["voice-stream-a"]["face"] == "speaking"),
+    ("a pause keeps what was said and the speaking shape", lambda s: s["voice-stream-b"]["words"].endswith("the pacing") and s["voice-stream-b"]["face"] == "speaking"),
     ("reduce motion: her shape at once", lambda s: s["voice-reduced"]["w"] == 560 and s["voice-reduced"]["face"] == "working"),
 ]
 failed = 0

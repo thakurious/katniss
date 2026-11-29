@@ -41,16 +41,18 @@ Item {
   property real mic: 0
   property real speech: 0
   property real enteredAt: Date.now()
+  // Her words as they are heard: the daemon follows her audio and sends the words heard so far (`voice.spoken`); the
+  // Island never shows a word before she says it (the human, 2026-11-29: "the text should stream as she says").
+  readonly property string spoken: root.voice && root.voice.spoken ? String(root.voice.spoken) : ""
   // Her voice is being heard right now (levels arrive 30 a second while it plays).
   readonly property bool audible: root.now - root.speechAt < 300 && !root.quiet
-  // She has spoken this text: the speaking shape holds through the gaps between her sentences (it used to drop to
-  // the plain text at every gap and start the reveal again, 2026-11-29).
-  property bool spoke: false
-  // How many characters of `text` have been heard: it advances only while she is audible, so a pause pauses it.
-  property real litChars: 0
   property real textAt: Date.now()
-  // A new answer waits dimmed for her voice (up to 4 s) instead of showing whole and then starting over.
-  readonly property bool speaking: !root.quiet && (root.spoke || root.now - root.textAt < 4000 || root.now - root.speechAt < 1500)
+  // Text she won't say (quiet, her voice off or failing) shows whole after a while instead of never.
+  readonly property bool silentText: root.quiet || (root.now - root.textAt > 8000 && root.now - root.speechAt > 3000)
+  // What the words area shows: what she has said, or the text when she isn't going to say it.
+  readonly property string shownText: root.silentText ? root.text : root.spoken
+  readonly property bool speaking: !root.quiet && !root.folded && root.spoken.length > 0
+                                   && (root.state0 === "done" || root.now - root.speechAt < 1500)
   // The first moments after the key went down: the pill widens and two motes meet.
   readonly property bool summoned: root.state0 === "listening" && root.now - root.enteredAt < 360
   readonly property string shape: {
@@ -58,15 +60,12 @@ Item {
       return root.state0 === "done" ? "folded" : "error"
     if (root.summoned)
       return "summoned"
-    if (root.speaking && !root.folded && root.state0 === "done")
-      return "speaking"
-    if (root.now - root.speechAt < 1500 && !root.quiet && (root.state0 === "working" || root.state0 === "heard"))
+    if (root.speaking && (root.state0 === "done" || root.state0 === "working" || root.state0 === "heard"))
       return "speaking"
     return root.state0
   }
   readonly property bool animating: root.visible && !root.quiet && !root.reduceMotion
                                     && ["summoned", "listening", "working", "speaking", "heard"].indexOf(root.shape) >= 0
-                                    || (root.visible && root.speaking && !root.reduceMotion)
 
   onVisibleChanged: if (root.visible) {
     root.enteredAt = Date.now()
@@ -78,18 +77,10 @@ Item {
     if (root.state0 === "error" && !root.quiet && !root.reduceMotion)
       shake.restart()
   }
-  onTextChanged: {
-    root.litChars = 0
-    root.textAt = Date.now()
-    root.spoke = false
-    root.trace("text", {"chars": root.text.length})
-  }
-  onSpeechAtChanged: if (!root.spoke && root.text.length > 0 && root.visible) {
-    root.spoke = true
-    root.trace("voice_heard", {})
-  }
-  onAudibleChanged: root.trace(root.audible ? "audible" : "gap", {"lit": Math.round(root.litChars), "chars": root.text.length})
+  onTextChanged: root.textAt = Date.now()
+  onAudibleChanged: root.trace(root.audible ? "audible" : "gap", {"shown": root.spoken.length})
   onShapeChanged: root.trace("shape", {"shape": root.shape, "state": root.state0})
+  onSpokenChanged: root.trace("words", {"shown": root.spoken.length})
 
   // The face's own trace: `katniss voice trace` merges these journal lines with the daemon's timeline.
   function trace(kind, extra) {
@@ -99,10 +90,6 @@ Item {
     for (var k in extra)
       v[k] = extra[k]
     console.log("katniss-face " + JSON.stringify(v))
-  }
-  function advance(dt) {
-    if (root.audible)
-      root.litChars += dt / 1000 * Motion.voiceCharsPerSec
   }
   onFoldedChanged: if (root.folded && root.state0 === "done" && !root.reduceMotion)
     drain.restart()
@@ -132,25 +119,24 @@ Item {
   FrameAnimation {
     running: root.animating
     onTriggered: {
+      // Only the light moves per frame; everything that reads the clock follows the 10 Hz tick below (it used to
+      // re-evaluate the whole face every frame: 15-25 % of a core in the shell, competing with her voice).
       var dt = frameTime * 1000
-      root.now = Date.now()
-      root.advance(dt)
+      var t = Date.now()
       root.time += frameTime
-      var mt = root.now - root.micAt < 250 ? root.micLevel : 0
-      var st = root.now - root.speechAt < 250 ? root.speechLevel : 0
+      var mt = t - root.micAt < 250 ? root.micLevel : 0
+      var st = t - root.speechAt < 250 ? root.speechLevel : 0
       root.mic += (mt - root.mic) * (1 - Math.exp(-dt / (mt > root.mic ? Motion.levelAttackMs : Motion.levelReleaseMs)))
       root.speech += (st - root.speech) * (1 - Math.exp(-dt / (st > root.speech ? Motion.levelAttackMs : Motion.levelReleaseMs)))
     }
   }
-  // Still states only need the clock for the word reveal and the summon; a slow tick, and none at rest.
+  // The face's clock: 10 a second while she is on the Island and something may change (none at rest).
   Timer {
     interval: 100
     repeat: true
-    running: root.visible && !root.animating && (root.speaking || root.summoned || root.now - root.speechAt < 1000)
-    onTriggered: {
-      root.advance(Date.now() - root.now)
-      root.now = Date.now()
-    }
+    running: root.visible && (root.animating || root.speaking || root.summoned || root.now - root.speechAt < 3000
+                              || root.now - root.textAt < 9000)
+    onTriggered: root.now = Date.now()
   }
 
   // ---- the edge: the comet while working, a still accent (confirm) or warning (can't) edge ----
@@ -383,7 +369,9 @@ Item {
         id: mainText
         visible: ["heard", "working", "asking", "confirm", "error", "done"].indexOf(root.shape) >= 0
         width: parent.width
-        text: root.shape === "confirm" && root.voice.proposal ? root.voice.proposal : root.text
+        // What she says appears as she says it; your own words (heard), her step and a can't show at once.
+        text: root.shape === "confirm" && root.voice.proposal ? root.voice.proposal
+                                                              : (root.shape === "done" || root.shape === "asking" ? root.shownText : root.text)
         color: Tokens.islandInk
         wrapMode: Text.Wrap
         maximumLineCount: root.shape === "heard" ? 2 : 3
@@ -423,41 +411,21 @@ Item {
         }
       }
 
-      // Speaking: her words light as they are heard, and her ribbon pulses with her voice.
-      Flow {
+      // Speaking: her words as they are heard, streaming in (never before she says them).
+      Text {
         id: words
         visible: root.shape === "speaking"
         width: parent.width
-        spacing: 0
-        readonly property var list: root.text.length > 220 ? (root.text.slice(0, 219) + "…").split(" ") : root.text.split(" ")
-        readonly property real lit: root.reduceMotion || root.quiet ? 1e9 : root.litChars
-        Repeater {
-          model: words.list
-          delegate: Text {
-            id: word
-            required property string modelData
-            required property int index
-            readonly property int before: {
-              var n = 0
-              for (var i = 0; i < word.index; i++)
-                n += words.list[i].length + 1
-              return n
-            }
-            text: word.modelData + " "
-            color: Tokens.islandInk
-            opacity: word.before <= words.lit ? 1 : 0.22
-            Behavior on opacity {
-              NumberAnimation {
-                duration: Motion.voiceWordMs
-              }
-            }
-            font.family: Type.sans
-            font.features: Type.features
-            font.pixelSize: Type.body.size + 1
-            lineHeight: Type.body.lineHeight + 1
-            lineHeightMode: Text.FixedHeight
-          }
-        }
+        text: root.shownText
+        color: Tokens.islandInk
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
+        elide: Text.ElideLeft
+        font.family: Type.sans
+        font.features: Type.features
+        font.pixelSize: Type.body.size + 1
+        lineHeight: Type.body.lineHeight + 1
+        lineHeightMode: Text.FixedHeight
       }
       Ribbon {
         visible: root.shape === "speaking" || root.shape === "heard"
@@ -629,7 +597,7 @@ Item {
 
       // Confirm: what will be sent, said in full (her words), with a line of her light beside it.
       Row {
-        visible: root.shape === "confirm" && root.text.length > 0 && !!root.voice.proposal
+        visible: root.shape === "confirm" && root.shownText.length > 0 && !!root.voice.proposal
         width: parent.width
         spacing: Tokens.px(10)
         Rectangle {
@@ -641,7 +609,7 @@ Item {
         Text {
           id: quote
           width: parent.width - Tokens.px(12)
-          text: root.text
+          text: root.shownText
           color: Tokens.islandDim
           wrapMode: Text.Wrap
           maximumLineCount: 3
