@@ -535,3 +535,26 @@ turns, never the first sentence; offered only with a Qwen voice;
 (4) non-verbal sound effects ([sigh], [laugh], …) are not used: they made her slower for little gain.
 Measured first: PROGRESS 2026-11-29 (Qwen Katniss live: first word 0.71 s, answer 5.5 s, slow-turn silence ≤ 3.1 s;
 ≈ 190 MB RAM + ≈ 2.3 GB GPU memory while loaded, unloaded after five idle minutes; styles on with no change in speed).
+
+## D55. The Island becomes her console (human, 2026-11-29; the details are the agent's proposal, PLAN A21)
+The human: results, not names ("shows me the results actually with the Jira tasks … doesn't have to match the voice … tables"),
+an Island that "can stretch as much as needed", "redesigned like a chatbot UI" because after A18 it becomes "my only way of
+interacting with Katniss"; "another tab" per unrelated request, switched by voice ("show me what happened with the Slack task");
+"intelligent and self aware"; a prompt written for "direct and to the point" text that is "more detailed" than the voice;
+"an orchestrator which I can control via voice". Recorded as PLAN A21: (1) every answer may carry a **card** for the screen,
+shown in the Island, not paced to her voice; the voice stays short (A17.2's spoken part); (2) **results are drawn from the
+turn's tool results** (`results` blocks naming a call), never retyped by the model, and cost no extra model request;
+(3) the Island grows to fit (up to 70 % of the screen height, three widths) and becomes a **console**: a chat of turns, an
+input line, keyboard focus only when asked; this lifts A17.12's three lines and A17.5's 120 characters; (4) **one tab per
+A18 stream**, switched by voice or keys; (5) **the visible tab holds the floor**: a bare yes confirms only what is on screen
+(tightens A18.4 / D51 (3)); the view never switches tabs by itself: a background tab glows and counts, and the person
+switches to it by voice or keys; (6) the console **reports
+what it shows** to the daemon, and her streams get it as context, so "the third one" and "only the overdue ones" work; filter,
+sort and read-aloud are host ops with no model; (7) the console is her only screen, with A17.12's animated personality at every
+size; the panel's Assistant view is retired. Supersedes A18.9.
+**Answers of 2026-11-29:** (8) the talk key (Super+Alt+A) opens the console: hold to talk as today, a tap to type; no new
+binding ("normal super alt a opens it … console is anyways my primary area to interact with Katniss and its size anyways
+depends on the response"); (9) the sizes (up to 70 % of the height, widths 560/720/880, folding 45 s after last use) "work
+for now"; (10) a finished background stream only glows ("I can switch to it via voice"); (11) "only console, with same
+animated personality".
+
