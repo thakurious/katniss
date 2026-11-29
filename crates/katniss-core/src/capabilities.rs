@@ -1363,6 +1363,55 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Send it."), say("That's the prompt, done.")],
         ..BASE
     },
+    // ---- her console (A21.6): operations on what the person sees, no model ----------------------------------------------
+    Capability {
+        op: "card_filter",
+        what: "Narrow the table on the person's screen: a word (overdue, a status, words of a row) or a condition (status != Done, due < today). Changes only the view.",
+        class: Class::Local,
+        undo: Some("card_reset shows all the rows again"),
+        args: "text in words (overdue, in progress, Robin) or where (field op value)",
+        examples: &[say("Only the overdue ones."), say("Just the ones in progress.")],
+        ..BASE
+    },
+    Capability {
+        op: "card_sort",
+        what: "Sort the table on the person's screen by one of its fields (priority knows its words), ascending or descending.",
+        class: Class::Local,
+        undo: Some("card_reset puts the first order back"),
+        args: "column by name (priority, due, status); order asc or desc",
+        examples: &[say("Sort them by priority."), say("Order by due date, latest first.")],
+        ..BASE
+    },
+    Capability {
+        op: "card_reset",
+        what: "The table on the person's screen as it first showed: no filter of theirs, its first order.",
+        class: Class::Local,
+        undo: Some("card_filter or card_sort again"),
+        examples: &[say("Show all of them again."), say("Clear the filter.")],
+        ..BASE
+    },
+    Capability {
+        op: "card_more",
+        what: "Show every matching row of the table on screen (up to 50), not only the first ones.",
+        class: Class::Local,
+        undo: Some("card_reset"),
+        examples: &[say("Show all."), say("Show me the rest.")],
+        ..BASE
+    },
+    Capability {
+        op: "card_read",
+        what: "Read rows of the table on screen aloud, each from its own spoken line (key, summary, status, due).",
+        args: "how many rows",
+        examples: &[say("Read them to me."), say("Read me the first three.")],
+        ..BASE
+    },
+    Capability {
+        op: "card_select",
+        what: "Pick a row of the table on screen by its place (the third one): it becomes what \"it\" means.",
+        args: "row: its place, 1 for the first",
+        examples: &[say("The third one."), say("Pick the second row.")],
+        ..BASE
+    },
     // ---- coding threads (A19's part that A18 needs) -------------------------------------------------------------------
     Capability {
         op: "t3_threads",
@@ -2755,6 +2804,12 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("draft_start", "target:str!, kind:enum(t3|slack|jira), text:str, conversation:int"),
     ("draft_change", "task:int!, op:enum(append|replace_last|drop|set)!, text:str, index:int"),
     ("draft_send", "task:int!"),
+    ("card_filter", "text:str, where:str, stream:int"),
+    ("card_sort", "column:str!, order:enum(asc|desc), stream:int"),
+    ("card_reset", "stream:int"),
+    ("card_more", "stream:int"),
+    ("card_read", "rows:int, stream:int"),
+    ("card_select", "row:int!, stream:int"),
     ("t3_threads", "query:str, limit:int"),
     ("t3_send", "thread:str!, text:str!, how:enum(auto|after|now), conversation:int"),
     ("t3_pr_merge", "pr:any!, thread:str"),

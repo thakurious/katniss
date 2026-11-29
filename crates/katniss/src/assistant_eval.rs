@@ -1188,7 +1188,15 @@ fn streams_spike(
             for h in handles {
                 match h.join() {
                     Ok(Ok((id, secs, conv))) => {
-                        let g = ctl.call("assistant_get", json!({"conversation": conv}))?;
+                        // The turn is saved just after its last event: wait for the saved outcome.
+                        let mut g = ctl.call("assistant_get", json!({"conversation": conv}))?;
+                        for _ in 0..30 {
+                            if g["turns"][0]["timing"]["requests"].is_i64() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                            g = ctl.call("assistant_get", json!({"conversation": conv}))?;
+                        }
                         let timing = g["turns"][0]["timing"].clone();
                         turns.push(json!({"id": id, "secs": secs, "conversation": conv, "state": g["turns"][0]["state"],
                                           "requests": timing["requests"], "input_tokens": timing["input_tokens"],

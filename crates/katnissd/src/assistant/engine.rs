@@ -153,6 +153,10 @@ pub struct Turn {
     pub n_global: i64,
     /// A sentence of this turn has a speech style already.
     pub style_used: bool,
+    /// What her tools answered in this turn (for the card's `results` blocks, A21.3).
+    pub outs: Vec<super::show::ToolOut>,
+    /// The card: her screen part as blocks, `results` resolved from `outs` (kept with the unfiltered rows).
+    pub show: Vec<Value>,
 }
 
 impl Turn {
@@ -190,6 +194,8 @@ impl Turn {
             reply_sentences: 0,
             n_global: TURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
             style_used: false,
+            outs: Vec::new(),
+            show: Vec::new(),
         }
     }
 
@@ -279,6 +285,8 @@ struct Conv {
     asked: Option<Instant>,
     /// The task it was started for (a card, A18.7), if any.
     task: Option<i64>,
+    /// What its tab shows (A21.3): the newest turn's card that had a table; later turns without one keep it.
+    card: Vec<Value>,
 }
 
 impl Conv {
@@ -303,6 +311,7 @@ impl Conv {
             words: Vec::new(),
             asked: None,
             task: None,
+            card: Vec::new(),
         }
     }
 }
@@ -630,6 +639,16 @@ fn prune(d: &Daemon, keep_days: u32) {
     );
 }
 
+/// A card as stored: without the host's unfiltered rows, redacted, capped at 256 KiB.
+fn show_json(show: &[Value]) -> String {
+    let s = redacted(&json!(super::show::public(show)).to_string());
+    if s.len() > 256 * 1024 {
+        "[]".into()
+    } else {
+        s
+    }
+}
+
 fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     let detail = json!({"choices": t.choices, "question": t.question, "tools": t.tools,
         "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
@@ -646,19 +665,20 @@ fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     let timing = Value::Object(t.timing.clone()).to_string();
     if t.row == 0 {
         let _ = db.execute(
-            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing, show)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             rusqlite::params![conv, t.n, at, t.source, redacted(&t.heard), redacted(&t.understood), redacted(&steps),
-                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing],
+                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing,
+                show_json(&t.show)],
         );
         db.last_insert_rowid()
     } else {
         let _ = db.execute(
             "UPDATE assistant_turns SET understood=?2, steps=?3, say=?4, screen=?5, state=?6, detail=?7, model_turns=?8, ms=?9,
-                    timing=?10
+                    timing=?10, show=?11
              WHERE id=?1",
             rusqlite::params![t.row, redacted(&t.understood), redacted(&steps), redacted(&t.say), redacted(&t.screen),
-                t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing],
+                t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing, show_json(&t.show)],
         );
         t.row
     }
@@ -770,6 +790,7 @@ fn reaper(d: &Arc<Daemon>) {
     REAPER.call_once(move || {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
+            evict(&d);
             let idle = Duration::from_secs(config(&d).assistant.idle_secs);
             let mut convs = lock(&ENGINE.convs);
             for c in convs.values_mut() {
@@ -1246,8 +1267,43 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
     Value::Null
 }
 
+/// At most `streams_max` model processes plus one spare stay up (spike P1, 2026-11-29: finished streams kept theirs for
+/// the whole idle time, 32 processes and 7.5 GB after 40 turns): the least recently used idle one is let go first; its
+/// stream is restarted from its card when it is needed again (A18.7).
+fn evict(d: &Arc<Daemon>) {
+    let max = config(d).assistant.streams_max.max(1) + 1;
+    let mut gone = Vec::new();
+    {
+        let mut convs = lock(&ENGINE.convs);
+        loop {
+            let up = convs
+                .values()
+                .filter(|c| c.brain.is_some() || c.starting)
+                .count();
+            if up <= max {
+                break;
+            }
+            let Some(id) = convs
+                .values()
+                .filter(|c| c.brain.is_some() && !c.busy)
+                .min_by_key(|c| (c.turn.is_none() as u8 == 0, c.last_used))
+                .map(|c| c.id)
+            else {
+                break;
+            };
+            if let Some(b) = convs.get_mut(&id).and_then(|c| c.brain.take()) {
+                gone.push(b);
+            }
+        }
+    }
+    for b in gone {
+        b.stop();
+    }
+}
+
 /// Warm spares (A18.3): while any stream thinks, one more process waits ready for the next request.
 fn spare(d: &Arc<Daemon>) {
+    evict(d);
     let has_spare = lock(&ENGINE.convs).values().any(|c| {
         c.n == 0
             && c.turn.is_none()
@@ -1487,7 +1543,8 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
         if !t.settled || t.say.is_empty() {
             t.say = shown.clone();
         }
-        t.screen = speech::plain(&screen);
+        // Kept as written (A21.3): Markdown and blocks, for her console.
+        t.screen = screen.trim().to_string();
         t.mark("outcome_ms");
         if t.stopped {
             t.state = State::Done;
@@ -1529,6 +1586,7 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
             .and_then(|c| c.turn.as_ref())
             .map(|t| {
                 json!({"say": t.say, "screen": t.screen, "heard": t.heard,
+                "show": super::show::public(&t.show),
                 "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
                 "did": t.did.iter().map(|x| json!({"said": x.said, "undo": x.undo})).collect::<Vec<_>>(),
                 "error": t.error.as_ref().map(|e| json!({"code": e.0, "message": e.1}))})
@@ -2159,6 +2217,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
         );
         let mut extra = String::new();
         extra.push_str(&streams_text(conv));
+        extra.push_str(&card_text(visible_stream()));
         extra.push_str(&super::working::text());
         if !sit.words.is_empty() {
             extra.push_str(&format!("Situation: {}.\n", sit.words.join("; ")));
@@ -2228,6 +2287,7 @@ word I know, and ask only if two are equally close.",
     let mut last_line = Instant::now();
     let mut util: Option<f64> = u.as_ref().and_then(katniss_llm::Utilization::max);
     let mut nar = Narrator::new(people.clone());
+    let mut tool_names: HashMap<String, String> = HashMap::new();
     nar.named = ack_named;
     // Her sentences as they stream: spoken when there is room, their slot decided when it is known whether a tool
     // call follows (a step) or the turn ends (the reply).
@@ -2323,6 +2383,7 @@ word I know, and ask only if two are equally close.",
                             .collect();
                         for t in &tools {
                             nar.started(d, speak, &t.id, &t.name, &t.input);
+                            tool_names.insert(t.id.clone(), t.name.clone());
                         }
                         let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
                         let step_lines = lines.clone();
@@ -2339,6 +2400,20 @@ word I know, and ask only if two are equally close.",
                     }
                 }
                 Some(Line::ToolResult { id, is_error, text }) => {
+                    if !is_error {
+                        if let Some(name) = tool_names.get(&id) {
+                            let out = super::show::ToolOut {
+                                name: name.rsplit("__").next().unwrap_or(name).to_string(),
+                                value: super::show::parse_result(&text),
+                            };
+                            if let Some(t) = lock(&ENGINE.convs)
+                                .get_mut(&conv)
+                                .and_then(|c| c.turn.as_mut())
+                            {
+                                t.outs.push(out);
+                            }
+                        }
+                    }
                     if let Some(no) = nar.answered(d, speak, &id, is_error, &text) {
                         // A change she can't make: said now, not after another round trip.
                         say_line(
@@ -2441,6 +2516,15 @@ word I know, and ask only if two are equally close.",
         pending_text.join("\n")
     };
     let (say, screen) = model::split_reply(&speech::untag(&reply));
+    // The card: her screen part, its `results` drawn from this turn's tool results (A21.3, no model).
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if let Some(t) = c.turn.as_mut() {
+            t.show = super::show::build(&screen, &t.outs);
+            if t.show.iter().any(|b| b["type"] == "results") {
+                c.card = t.show.clone();
+            }
+        }
+    }
     // The previews answered with words: replaced by her new ones, or still waiting.
     let replaced = {
         let mut convs = lock(&ENGINE.convs);
@@ -2754,6 +2838,7 @@ fn scene(d: &Arc<Daemon>) -> orchestra::Scene {
         head: super::working::head(),
         tasks,
         people: people_of(d),
+        card: card_in_view(),
         // The tests shorten the floor's 60 s (`KATNISS_FLOOR_SECS`) rather than wait a minute.
         floor_secs: std::env::var("KATNISS_FLOOR_SECS")
             .ok()
@@ -2831,7 +2916,15 @@ fn route_turn(
     let vocab = katniss_core::heard::vocabulary(&d.db());
     let understood = katniss_core::heard::cleanup(text, &vocab);
     let sc = scene(d);
-    let r = orchestra::route(&understood, &sc);
+    let mut r = orchestra::route(&understood, &sc);
+    // A request about the rows on screen ("move the first one", "assign those to Robin") belongs to the stream that shows
+    // them (A21.6): it has the rows as context and its own tools' results.
+    if r == orchestra::Route::New && sc.card && orchestra::mentions_rows(&understood) {
+        r = orchestra::Route::To {
+            stream: visible_stream(),
+            why: orchestra::Why::It,
+        };
+    }
     crate::trace::ev(
         "orchestra",
         "route",
@@ -2975,6 +3068,25 @@ fn route_turn(
             id,
             json!({"said": "Nothing is waiting for a yes right now."}),
         ),
+        Route::OnScreen(op, params) => {
+            let q = params.as_object().cloned().unwrap_or_default();
+            match card_op(d, op, &q) {
+                Ok(mut r) => {
+                    let said = r["said"].as_str().unwrap_or("").to_string();
+                    if speak && !said.is_empty() {
+                        let conv = visible_stream();
+                        let line = mouth::Line::new(Kind::Reply, &said).of(mouth::Meta {
+                            conv,
+                            ..mouth::Meta::default()
+                        });
+                        mouth(d).say(line);
+                    }
+                    r["card"] = json!(op);
+                    proto::ok(id, r)
+                }
+                Err((code, m)) => proto::err(Some(id), code, m),
+            }
+        }
         Route::Next => match super::floor::next() {
             Some(i) => {
                 let line = format!("{}: {}", super::tasks::capital(&i.title), i.ask);
@@ -3452,6 +3564,356 @@ pub fn attention_next(d: &Arc<Daemon>) -> crate::ops::OpResult {
     }
 }
 
+// ---- cards: host operations on what is shown (A21.6) --------------------------------------------------------------
+
+/// The stream whose card is in view: the console's visible tab (`console_show`), else the one spoken to last.
+static VISIBLE: Mutex<i64> = Mutex::new(0);
+
+pub fn visible_stream() -> i64 {
+    let v = *lock(&VISIBLE);
+    if v != 0 && lock(&ENGINE.convs).contains_key(&v) {
+        v
+    } else {
+        *lock(&FOCUS)
+    }
+}
+
+/// The index of the newest `results` block of a stream's card.
+fn results_at(card: &[Value]) -> Option<usize> {
+    card.iter().rposition(|b| b["type"] == "results")
+}
+
+/// Whether the visible stream shows a table (the orchestrator's card rules apply only then).
+fn card_in_view() -> bool {
+    let conv = visible_stream();
+    lock(&ENGINE.convs)
+        .get(&conv)
+        .is_some_and(|c| results_at(&c.card).is_some())
+}
+
+/// The card's rows, as her context (V4: "the third one", "that issue" resolve without a search).
+fn card_text(conv: i64) -> String {
+    let convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get(&conv) else {
+        return String::new();
+    };
+    let Some(i) = results_at(&c.card) else {
+        return String::new();
+    };
+    let b = &c.card[i];
+    let rows: Vec<String> = b["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(20)
+        .enumerate()
+        .map(|(n, r)| format!("{}. {}", n + 1, r["said"].as_str().unwrap_or("")))
+        .collect();
+    format!(
+        "On the person's screen now, \"{}\" ({} of {} rows, in this order): {}.\n",
+        b["title"].as_str().unwrap_or(""),
+        b["matched"],
+        b["total"],
+        rows.join("; ")
+    )
+}
+
+/// `card_filter`, `card_sort`, `card_reset`, `card_more`, `card_read`, `card_select` on the visible card.
+pub fn card_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops::OpResult {
+    use super::show;
+    let conv = p
+        .get("stream")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(visible_stream);
+    let today = d.clock.day_key(now());
+    let mut convs = lock(&ENGINE.convs);
+    let t = convs.get_mut(&conv).ok_or((
+        Code::NotFound,
+        "Nothing is on screen to change.".to_string(),
+    ))?;
+    let i =
+        results_at(&t.card).ok_or((Code::NotFound, "There's no table on screen.".to_string()))?;
+    let b = t.card[i].clone();
+    let base: Vec<Value> = b["base"].as_array().cloned().unwrap_or_default();
+    let columns: Vec<String> = b["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().map(str::to_string))
+        .collect();
+    let words = |n: usize| super::tasks::number_word(n).to_lowercase();
+    let cur_where = b["where"].as_str().unwrap_or("").to_string();
+    let cur_sort = b["sort"].as_str().map(str::to_string);
+    let current = |w: &str, srt: Option<&String>| {
+        let mut conds = show::parse_where(w);
+        for c in &mut conds {
+            if c.value.eq_ignore_ascii_case("today") {
+                c.value = today.clone();
+            }
+        }
+        show::apply(
+            &base,
+            &conds,
+            srt.and_then(|x| show::parse_sort(x)).as_ref(),
+        )
+    };
+    let row_said = |n: usize| -> Option<(String, Value)> {
+        let r = b["rows"].get(n.checked_sub(1)?)?;
+        Some((
+            r["said"].as_str().unwrap_or("").to_string(),
+            r["entity"].clone(),
+        ))
+    };
+    let (new_where, new_sort, said): (String, Option<String>, String) = match op {
+        "card_filter" => {
+            let w = if let Some(w) = p.get("where").and_then(Value::as_str) {
+                w.to_string()
+            } else {
+                let text = p
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_lowercase();
+                if text.is_empty() {
+                    return Err((Code::BadRequest, "Filter by what?".into()));
+                }
+                let due = columns.iter().find(|c| c.starts_with("due")).cloned();
+                let status = columns
+                    .iter()
+                    .find(|c| *c == "status" || *c == "state")
+                    .cloned();
+                if matches!(text.as_str(), "overdue" | "late" | "past due") && due.is_some() {
+                    format!("{} < today", due.unwrap_or_default())
+                } else if let Some(st) = status.filter(|st| {
+                    base.iter()
+                        .any(|r| show::cell(r, st).to_lowercase().contains(&text))
+                }) {
+                    format!("{st} ~ {text}")
+                } else {
+                    let col = columns
+                        .iter()
+                        .find(|c| {
+                            base.iter()
+                                .any(|r| show::cell(r, c).to_lowercase().contains(&text))
+                        })
+                        .cloned()
+                        .ok_or((
+                            Code::NotFound,
+                            format!("No row mentions \u{201c}{text}\u{201d}."),
+                        ))?;
+                    format!("{col} ~ {text}")
+                }
+            };
+            let all = if cur_where.is_empty() {
+                w.clone()
+            } else {
+                format!("{cur_where} and {w}")
+            };
+            let n = current(&all, cur_sort.as_ref()).len();
+            (
+                all,
+                cur_sort.clone(),
+                format!(
+                    "{} of {}.",
+                    super::tasks::capital(&words(n)),
+                    words(base.len())
+                ),
+            )
+        }
+        "card_sort" => {
+            let col = p
+                .get("column")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
+            let col = base
+                .first()
+                .and_then(|r| r.as_object())
+                .and_then(|o| {
+                    o.keys()
+                        .find(|k| k.to_lowercase().starts_with(&col))
+                        .cloned()
+                })
+                .ok_or((
+                    Code::NotFound,
+                    format!("The table has no \u{201c}{col}\u{201d}."),
+                ))?;
+            let desc = p.get("order").and_then(Value::as_str) == Some("desc");
+            (
+                cur_where.clone(),
+                Some(format!("{col}{}", if desc { " desc" } else { "" })),
+                format!("Sorted by {col}."),
+            )
+        }
+        "card_reset" => {
+            let w = b["first_where"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| cur_where.clone());
+            let srt = b["first_sort"]
+                .as_str()
+                .map(str::to_string)
+                .or(cur_sort.clone());
+            let n = current(&w, srt.as_ref()).len();
+            (w, srt, format!("All {} again.", words(n)))
+        }
+        "card_more" => (
+            cur_where.clone(),
+            cur_sort.clone(),
+            "Showing all of them.".into(),
+        ),
+        "card_read" => {
+            let n = p
+                .get("rows")
+                .and_then(Value::as_u64)
+                .unwrap_or(5)
+                .clamp(1, 10) as usize;
+            let lines: Vec<String> = (1..=n).filter_map(|k| row_said(k).map(|x| x.0)).collect();
+            if lines.is_empty() {
+                return Ok(json!({"said": "The table is empty."}));
+            }
+            return Ok(json!({"said": format!("{}.", lines.join(". ")), "read": lines.len()}));
+        }
+        "card_select" => {
+            let n = p.get("row").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let (line, ent) =
+                row_said(n).ok_or((Code::NotFound, format!("There's no row {n}.")))?;
+            t.card[i]["selected"] = json!(n);
+            drop(convs);
+            if let Some(id) = ent["id"].as_str() {
+                super::working::note(id, Some(conv), None, "selected on screen");
+            }
+            emit_card(conv);
+            return Ok(json!({"row": n, "entity": ent, "said": line}));
+        }
+        other => return Err((Code::UnknownOp, format!("unknown card op {other:?}"))),
+    };
+    let shown = current(&new_where, new_sort.as_ref());
+    let mut nb = show::results_block(
+        b["from"].as_str().unwrap_or(""),
+        b["title"].as_str().unwrap_or(""),
+        &columns,
+        &base,
+        &shown,
+        json!({"where": if new_where.is_empty() { Value::Null } else { json!(new_where) }, "sort": new_sort,
+               "base": base, "first_where": b.get("first_where").cloned().unwrap_or_else(|| b["where"].clone()),
+               "first_sort": b.get("first_sort").cloned().unwrap_or_else(|| b["sort"].clone())}),
+    );
+    if op == "card_filter" || op == "card_sort" {
+        nb["changed"] = json!(op);
+    }
+    t.card[i] = nb;
+    drop(convs);
+    emit_card(conv);
+    Ok(json!({"stream": conv, "matched": shown.len(), "said": said}))
+}
+
+/// A preview on a row was confirmed: the row changes where it is (A21.3's live cards, from what was sent; the store's
+/// own sync confirms it later). A Jira move sets the issue's status.
+fn patch_after(d: &Daemon, action: i64) {
+    let payload: Option<String> = d
+        .db()
+        .query_row(
+            "SELECT payload FROM pending_actions WHERE id = ?1 AND state = 'sent'",
+            [action],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(pl) = payload.and_then(|p| serde_json::from_str::<Value>(&p).ok()) else {
+        return;
+    };
+    let args = &pl["args"];
+    let (key, to) = match pl["tool"].as_str() {
+        Some("jira_transition") => (
+            args["issue_key"].as_str().or_else(|| args["key"].as_str()),
+            args["transition"]
+                .as_str()
+                .or_else(|| args["transition_name"].as_str())
+                .or_else(|| args["status"].as_str()),
+        ),
+        _ => (pl["key"].as_str(), pl["to"].as_str()),
+    };
+    if let (Some(k), Some(t)) = (key, to) {
+        patch_entity("jira", k, "status", t);
+    }
+}
+
+/// A card's `where`, with `today` as today's date (the person's day, §1.3).
+fn conds_of(w: &str) -> Vec<super::show::Cond> {
+    let today = DAEMON.get().map(|d| d.clock.day_key(now()));
+    let mut c = super::show::parse_where(w);
+    for x in &mut c {
+        if x.value.eq_ignore_ascii_case("today") {
+            if let Some(t) = &today {
+                x.value = t.clone();
+            }
+        }
+    }
+    c
+}
+
+/// Every card showing that entity takes the new value, its order and filter kept.
+pub fn patch_entity(kind: &str, id: &str, field: &str, value: &str) {
+    use super::show;
+    let mut changed = Vec::new();
+    {
+        let mut convs = lock(&ENGINE.convs);
+        for c in convs.values_mut() {
+            for b in c.card.iter_mut().filter(|b| b["type"] == "results") {
+                let mut base: Vec<Value> = b["base"].as_array().cloned().unwrap_or_default();
+                let mut hit = false;
+                for r in &mut base {
+                    if show::entity_of(r).is_some_and(|e| e["kind"] == kind && e["id"] == id) {
+                        r[field] = json!(value);
+                        hit = true;
+                    }
+                }
+                if !hit {
+                    continue;
+                }
+                let columns: Vec<String> = b["columns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect();
+                let conds = conds_of(b["where"].as_str().unwrap_or(""));
+                let sort = b["sort"].as_str().and_then(show::parse_sort);
+                let shown = show::apply(&base, &conds, sort.as_ref());
+                let mut nb = show::results_block(
+                    b["from"].as_str().unwrap_or(""),
+                    b["title"].as_str().unwrap_or(""),
+                    &columns,
+                    &base,
+                    &shown,
+                    json!({"where": b["where"], "sort": b["sort"], "base": base, "first_where": b.get("first_where"),
+                           "first_sort": b.get("first_sort"), "live": {"entity": {"kind": kind, "id": id}, "field": field}}),
+                );
+                if let Some(sel) = b.get("selected") {
+                    nb["selected"] = sel.clone();
+                }
+                *b = nb;
+                changed.push(c.id);
+            }
+        }
+    }
+    changed.dedup();
+    for c in changed {
+        emit_card(c);
+    }
+}
+
+/// The visible card changed (filtered, sorted, a row selected): the console redraws it.
+fn emit_card(conv: i64) {
+    let mut convs = lock(&ENGINE.convs);
+    let Some(c) = convs.get_mut(&conv) else {
+        return;
+    };
+    let show = super::show::public(&c.card);
+    emit(c, "card", json!({"show": show}));
+}
+
 // ---- the person's answers -----------------------------------------------------------------------------------------
 
 fn norm(text: &str) -> String {
@@ -3595,12 +4057,18 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
     let mut results = Vec::new();
     for pr in &proposals {
         let r = match (pr, yes) {
-            (Proposal::Pending { action, .. }, true) => run_op(
-                d,
-                Target::Katniss,
-                "pending_confirm",
-                json!({"action": action}),
-            ),
+            (Proposal::Pending { action, .. }, true) => {
+                let r = run_op(
+                    d,
+                    Target::Katniss,
+                    "pending_confirm",
+                    json!({"action": action}),
+                );
+                if r.as_ref().is_ok_and(|v| v["state"] == "sent") {
+                    patch_after(d, *action);
+                }
+                r
+            }
             (Proposal::Pending { action, .. }, false) => run_op(
                 d,
                 Target::Katniss,

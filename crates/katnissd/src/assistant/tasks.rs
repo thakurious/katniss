@@ -1103,14 +1103,30 @@ pub fn missed_list(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 pub fn number_word(n: usize) -> String {
-    match n {
-        1 => "One".into(),
-        2 => "Two".into(),
-        3 => "Three".into(),
-        4 => "Four".into(),
-        5 => "Five".into(),
-        n => n.to_string(),
-    }
+    const W: [&str; 21] = [
+        "None",
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        "Five",
+        "Six",
+        "Seven",
+        "Eight",
+        "Nine",
+        "Ten",
+        "Eleven",
+        "Twelve",
+        "Thirteen",
+        "Fourteen",
+        "Fifteen",
+        "Sixteen",
+        "Seventeen",
+        "Eighteen",
+        "Nineteen",
+        "Twenty",
+    ];
+    W.get(n).map_or_else(|| n.to_string(), |w| (*w).to_string())
 }
 
 // ---- drafts (A18.8) -------------------------------------------------------------------------------------------------

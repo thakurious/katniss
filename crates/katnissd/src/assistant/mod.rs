@@ -19,6 +19,7 @@ pub mod floor;
 pub mod mouth;
 pub mod narrate;
 pub mod orchestra;
+pub mod show;
 pub mod speech;
 pub mod stats;
 pub mod tasks;

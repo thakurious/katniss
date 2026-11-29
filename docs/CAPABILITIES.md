@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 67 op-only, 32 excluded
+### Katniss (`katnissd`): 54 voice-ready, 73 op-only, 32 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -473,6 +473,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `draft_start` | local | task_cancel drops the draft | target: the thread by its title, the person by name, or the Jira key; kind (t3, slack, jira) when unclear; text to start with | none | "New prompt for the auth thread." | op-only |
 | `draft_change` | local | draft_change set puts the old text back | the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last) | none | "Change the last part to use Redis." | op-only |
 | `draft_send` | outside | — | the draft (task_list kind draft) | none | "Send it." | op-only |
+| `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
+| `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |
+| `card_reset` | local | card_filter or card_sort again | none | none | "Show all of them again." | op-only |
+| `card_more` | local | card_reset | none | none | "Show all." | op-only |
+| `card_read` | read | — | how many rows | none | "Read them to me." | op-only |
+| `card_select` | read | — | row: its place, 1 for the first | none | "The third one." | op-only |
 | `t3_threads` | read | — | words of the thread's title or its project | none | "Which threads are about authentication?" | op-only |
 | `t3_send` | outside | — | thread by its title ("the auth thread"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer) | none | "Ask the auth thread to add MFA." | op-only |
 | `t3_pr_merge` | system | — | the PR's number; the thread it belongs to, when known | none | "Merge PR 412." | op-only |

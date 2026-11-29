@@ -106,6 +106,8 @@ pub struct Scene {
     pub people: Vec<String>,
     /// The floor's window (default [`FLOOR_SECS`]; the tests shorten it).
     pub floor_secs: Option<f64>,
+    /// The visible tab shows a table (A21.6): "only the overdue ones", "sort by priority" are the host's.
+    pub card: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +180,8 @@ pub enum Route {
     Host(&'static str),
     /// A bare yes or no with nothing waiting for one.
     Nothing,
+    /// An operation on the visible card (A21.6), no model: the op and its parameters.
+    OnScreen(&'static str, serde_json::Value),
     New,
 }
 
@@ -1047,6 +1051,12 @@ pub fn route(text: &str, s: &Scene) -> Route {
     {
         return Route::Nothing;
     }
+    // What is on screen (A21.6): filter, sort, read, pick a row, with no model.
+    if s.card {
+        if let Some(r) = card_cmd(text) {
+            return r;
+        }
+    }
     // "send the Jazer one", "the Slack one", "yes, the Robin message": a waiting item (or the floor's) by its title.
     if let Some(r) = pick_by_name(text, s) {
         return r;
@@ -1180,6 +1190,118 @@ pub fn route(text: &str, s: &Scene) -> Route {
         }
     }
     Route::New
+}
+
+/// A command about the visible card: "only the overdue ones", "sort them by priority", "show all", "read them to me",
+/// "the third one".
+pub fn card_cmd(text: &str) -> Option<Route> {
+    use serde_json::json;
+    let t = flat(text);
+    for p in [
+        "only the ",
+        "just the ",
+        "show only the ",
+        "show me only the ",
+        "only show the ",
+        "filter to the ",
+    ] {
+        if let Some(rest) = t.strip_prefix(p) {
+            let x = rest
+                .trim_end_matches(" ones")
+                .trim_end_matches(" one")
+                .trim_end_matches(" issues")
+                .trim_end_matches(" tasks")
+                .trim();
+            if !x.is_empty() && x.split_whitespace().count() <= 3 {
+                return Some(Route::OnScreen("card_filter", json!({"text": x})));
+            }
+        }
+    }
+    for p in [
+        "sort them by ",
+        "sort it by ",
+        "sort by ",
+        "order them by ",
+        "order by ",
+        "sort the table by ",
+    ] {
+        if let Some(rest) = t.strip_prefix(p) {
+            let desc = rest.contains("highest first")
+                || rest.contains("newest first")
+                || rest.ends_with(" desc")
+                || rest.contains("descending");
+            let col = rest.split_whitespace().next().unwrap_or("");
+            if !col.is_empty() {
+                return Some(Route::OnScreen(
+                    "card_sort",
+                    json!({"column": col, "order": if desc { "desc" } else { "asc" }}),
+                ));
+            }
+        }
+    }
+    if matches!(
+        t.as_str(),
+        "show all"
+            | "show all of them"
+            | "clear the filter"
+            | "reset the table"
+            | "all of them again"
+            | "undo the filter"
+    ) {
+        return Some(Route::OnScreen("card_reset", json!({})));
+    }
+    if matches!(
+        t.as_str(),
+        "read them to me"
+            | "read them out"
+            | "read them"
+            | "read it out"
+            | "read the list"
+            | "read me the list"
+    ) {
+        return Some(Route::OnScreen("card_read", json!({})));
+    }
+    if let Some(rest) = t
+        .strip_prefix("the ")
+        .or_else(|| t.strip_prefix("select the "))
+        .or_else(|| t.strip_prefix("pick the "))
+    {
+        let w = rest.trim_end_matches(" one").trim_end_matches(" row");
+        if let Some(n) = ordinal(w).filter(|n| *n > 0) {
+            return Some(Route::OnScreen("card_select", json!({"row": n})));
+        }
+    }
+    None
+}
+
+/// Words that point at rows of a table on screen: "the first one", "the last two", "those", "these", "all of them".
+pub fn mentions_rows(text: &str) -> bool {
+    let t = format!(" {} ", flat(text));
+    [
+        " first one",
+        " second one",
+        " third one",
+        " fourth one",
+        " fifth one",
+        " last one",
+        " first two",
+        " last two",
+        " first three",
+        " these ",
+        " those ",
+        " them ",
+        " all of them",
+        " the top one",
+        " that issue",
+        " this issue",
+        " that row",
+        " this row",
+        " the first ",
+        " the second ",
+        " the third ",
+    ]
+    .iter()
+    .any(|w| t.contains(w))
 }
 
 /// A follow-up that refers to the answer just given ("and which of those …") is the follow-up rule's, not "it"'s.

@@ -428,8 +428,10 @@ impl Conn {
             let v = self.line();
             if v.get("event").is_some() {
                 let state = v["state"]["state"].as_str().unwrap_or("").to_string();
-                let last =
-                    v["kind"] != "proposal" && v["kind"] != "state" || v.get("say").is_some();
+                // A card redrawn, the attention list and news are not a turn's outcome.
+                let kind = v["kind"].as_str().unwrap_or("");
+                let last = !matches!(kind, "proposal" | "state" | "card" | "attention" | "news")
+                    || kind != "card" && v.get("say").is_some();
                 events.push(v);
                 if last && matches!(state.as_str(), "done" | "asking" | "confirm" | "error") {
                     return (reply, events);
@@ -2651,4 +2653,153 @@ fn every_new_op_is_one_of_her_tools_and_answers_with_said() {
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(t3.calls().len(), 0, "nothing sent, nothing merged");
+}
+
+// ---- A21: her console's cards (results drawn from the turn's tool results; host ops on what is shown) ------------------
+
+/// A21.1 scenarios 1–2 and the acceptance's card part, without the console: "how many of my Jira tasks are pending?" →
+/// a card of the fake store's issues, overdue first, never retyped; "only the overdue ones" → two rows, no model request;
+/// "move the first one to In progress" → a preview on that row → yes → the row's status changes in place.
+#[test]
+fn a21_a_results_card_is_drawn_from_the_tool_and_filtered_with_no_model() {
+    let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
+    let issues = json!([
+        {"key": "AD-2320", "summary": "Fix login redirect after SSO", "status": "In review", "due": day(-2), "priority": "High"},
+        {"key": "AD-2331", "summary": "Rate-limit the OTP endpoint", "status": "To do", "due": day(-1), "priority": "Medium"},
+        {"key": "AD-2342", "summary": "Mandate retry backoff", "status": "In progress", "due": day(0), "priority": "High"},
+        {"key": "AD-2350", "summary": "Payout report CSV export", "status": "To do", "due": day(2), "priority": "Low"},
+        {"key": "AD-2357", "summary": "Pacing chart tooltips", "status": "To do", "due": day(4), "priority": "Low"},
+        {"key": "AD-2361", "summary": "Audit log for role changes", "status": "In progress", "due": day(6), "priority": "Medium"},
+        {"key": "AD-2364", "summary": "Clean up old feature flags", "status": "To do", "due": day(14), "priority": "Lowest"}
+    ]);
+    let fx = start(
+        "cards",
+        &format!(
+            "[jira]\nenabled = true\nwrite_back = true\nuv_bin = \"{FAKE_MCP}\"\nmcp_dir = \"{}\"\n",
+            PathBuf::from(format!("/tmp/alma-cards-{}", std::process::id())).join("jira").display()
+        ),
+        STREAMS_SEED,
+    );
+    std::fs::write(
+        fx.root.0.join("jira/answers.json"),
+        json!({"jira_search": {"total": 7, "issues": issues}, "jira_transition": {"ok": true}})
+            .to_string(),
+    )
+    .unwrap();
+    fx.root.tape_match(json!([
+        {"expect": ["how many of my Jira tasks are pending"],
+         "steps": [{"tool": "jira_search", "args": {"jql": "assignee = currentUser() AND sprint in openSprints() AND statusCategory != Done"},
+                    "expect": "AD-2320"}],
+         "final": "[calm] Seven, and two are overdue.\n---\n# 7 open in this sprint, 2 overdue\n```results\nfrom: jira_search\ntitle: 7 open in this sprint\ncolumns: key, summary, status, due\nsort: due\n```\n```suggestions\nOnly the overdue ones\nSort them by priority\n```"},
+        {"expect": ["move the first one to In progress", "On the person's screen now", "1. AD-2320"],
+         "steps": [{"tool": "jira_transition", "args": {"issue_key": "AD-2320", "transition": "In progress"}, "expect": "preview"}],
+         "final": "[calm] Move AD-2320 to In progress?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let say = |p: &mut Conn, text: &str| {
+        p.turn(
+            "assistant_turn",
+            json!({"text": text, "source": "typed", "speak": false}),
+        )
+    };
+    let (_, ev) = say(&mut p, "how many of my Jira tasks are pending?");
+    let e = last(&ev);
+    assert_eq!(e["say"], "Seven, and two are overdue.", "{e}");
+    let card = e["show"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "results")
+        .expect("a results card")
+        .clone();
+    assert_eq!(card["title"], "7 open in this sprint");
+    assert_eq!(card["matched"], 7);
+    let keys: Vec<&str> = card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["cells"][0].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        vec!["AD-2320", "AD-2331", "AD-2342", "AD-2350", "AD-2357", "AD-2361", "AD-2364"],
+        "overdue first"
+    );
+    assert_eq!(
+        card["rows"][0]["cells"][1], "Fix login redirect after SSO",
+        "the store's own words, not retyped"
+    );
+    assert!(
+        card.get("base").is_none(),
+        "the unfiltered rows stay in the daemon"
+    );
+    assert!(e["show"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["type"] == "suggestions"));
+    let stored: String = fx
+        .root
+        .one("SELECT show FROM assistant_turns ORDER BY id DESC LIMIT 1");
+    assert!(stored.contains("AD-2364"), "kept for history");
+
+    // "Only the overdue ones": the host filters what is shown, no model request.
+    let claimed = |root: &Root| {
+        root.log()
+            .iter()
+            .filter(|l| l.get("claimed").is_some())
+            .count()
+    };
+    let before = claimed(&fx.root);
+    let r = p.call(
+        "assistant_turn",
+        json!({"text": "only the overdue ones", "source": "typed", "speak": false}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["matched"], 2, "{r}");
+    assert_eq!(r["said"], "Two of seven.");
+    assert_eq!(claimed(&fx.root), before, "no model request");
+    let r = p.call(
+        "assistant_turn",
+        json!({"text": "read them to me", "source": "typed", "speak": false}),
+    );
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .starts_with("AD-2320, Fix login redirect after SSO, In review"),
+        "{r}"
+    );
+
+    // "Move the first one to In progress": her stream gets the rows as context; a preview; the yes; the row changes.
+    let (_, ev) = say(&mut p, "move the first one to In progress");
+    assert_eq!(last(&ev)["state"]["state"], "confirm", "{ev:?}");
+    let jira_calls = |root: &Root| {
+        std::fs::read_to_string(root.0.join("jira/calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with("jira_transition "))
+            .count()
+    };
+    assert_eq!(jira_calls(&fx.root), 0, "nothing moved before the yes");
+    let mut sub = Conn::subscriber(&fx);
+    let (_, ev) = say(&mut p, "yes");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(jira_calls(&fx.root), 1);
+    let patched = sub
+        .wait_event(5, |v| v["kind"] == "card")
+        .expect("the card redrawn in place");
+    let rows = patched["show"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "results")
+        .unwrap()["rows"]
+        .clone();
+    assert_eq!(rows[0]["cells"][0], "AD-2320");
+    assert_eq!(
+        rows[0]["cells"][2], "In progress",
+        "changed in place: {rows}"
+    );
+    assert_eq!(rows.as_array().unwrap().len(), 2, "the filter kept");
 }

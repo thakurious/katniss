@@ -476,6 +476,10 @@ pub(crate) fn handle(
         "draft_start" => done(id, crate::assistant::tasks::draft_start(d, p)),
         "draft_change" => done(id, crate::assistant::tasks::draft_change(d, p)),
         "draft_send" => done(id, tokio::task::block_in_place(|| crate::assistant::tasks::draft_send(d, p))),
+        // Her console (A21.6): operations on the card in view, no model.
+        "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
+            done(id, crate::assistant::engine::card_op(d, &req.op, p))
+        }
         // T3 Code (A19's part that A18 needs): a thread by name, a prompt as a preview, a merge.
         "t3_threads" => done(id, crate::t3::threads(d, p)),
         "t3_send" => done(id, crate::t3::send(d, p)),
