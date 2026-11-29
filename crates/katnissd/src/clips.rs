@@ -235,6 +235,27 @@ pub fn earcon(d: &Daemon, up: bool) -> Option<PathBuf> {
     Some(p)
 }
 
+/// The news earcon (A18.5): three short rising tones, brighter than the key's two, so an announcement she makes unasked
+/// never sounds like the start of a reply. Made once, kept beside the other clips.
+pub fn news_earcon(d: &Daemon) -> Option<PathBuf> {
+    let p = d
+        .paths
+        .cache_dir
+        .join("voice-clips")
+        .join("earcon-news-1.wav");
+    if usable(&p) {
+        return Some(p);
+    }
+    let pcm = tones(&[(659.0, 55), (880.0, 55), (1175.0, 110)], 0.14);
+    let mut bytes = crate::voice_warm::wav_f32_header((pcm.len() * 4) as u32);
+    for s in pcm {
+        bytes.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::create_dir_all(p.parent()?).ok()?;
+    std::fs::write(&p, bytes).ok()?;
+    Some(p)
+}
+
 /// The clip her styled sentences are cloned from: her Qwen persona's own reference (none for the Supertonic backup).
 pub fn style_reference(d: &Daemon) -> Option<PathBuf> {
     let r = voices::style_reference(

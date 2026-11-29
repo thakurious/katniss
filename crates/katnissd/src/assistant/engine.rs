@@ -369,6 +369,12 @@ pub fn say_news(d: &Arc<Daemon>, text: &str, stream: Option<i64>, item: Option<u
     if !config(d).assistant.speak {
         return true;
     }
+    // Its own earcon first: news never sounds like the start of a reply (A18.5).
+    if mouth::Paced::from_env().is_none() && !crate::capture::get().recording() {
+        if let Some(p) = crate::clips::news_earcon(d) {
+            let _ = crate::voice_ops::chime(&p);
+        }
+    }
     let mut line = mouth::Line::new(Kind::News, text).of(mouth::Meta {
         conv: stream.unwrap_or(0),
         turn: 0,
