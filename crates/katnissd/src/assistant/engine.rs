@@ -1579,7 +1579,6 @@ fn front_for_answer(conv: i64) {
     }
     if has_tab && !chose_lately {
         *lock(&VISIBLE) = conv;
-        *lock(&FOCUS) = conv;
         {
             let mut st = lock(&CONSOLE);
             st.overview = false;
@@ -4113,14 +4112,12 @@ pub fn card_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops:
                 format!("{kept} and {w}")
             };
             let n = current(&all, cur_sort.as_ref()).len();
+            // Of what was on screen, not of every row the tool returned ("Three of 35" when four were shown).
+            let before = current(&cur_where, cur_sort.as_ref()).len();
             (
                 all,
                 cur_sort.clone(),
-                format!(
-                    "{} of {}.",
-                    super::tasks::capital(&words(n)),
-                    words(base.len())
-                ),
+                format!("{} of {}.", super::tasks::capital(&words(n)), words(before)),
             )
         }
         "card_sort" => {
@@ -4590,8 +4587,10 @@ fn mark_seen(conv: i64) {
 /// Shows a tab: it becomes the visible one, and its waiting item takes the floor (the visible tab holds it, D55 (5)).
 fn show_tab(conv: i64) {
     *lock(&LAST_SWITCH) = Some(Instant::now());
+    // Not FOCUS: that is the stream the person spoke to last, whose steps are said; showing a tab (even by her own
+    // console_show in the middle of a turn) mustn't silence the turn that did it (real use by voice, 2026-11-29: "next
+    // tab" was answered on screen only, its reply dropped as another stream's step).
     *lock(&VISIBLE) = conv;
-    *lock(&FOCUS) = conv;
     {
         let mut st = lock(&CONSOLE);
         st.overview = false;
@@ -4709,7 +4708,12 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                 .get(&t)
                 .map(tab_title)
                 .unwrap_or_default();
-            return Ok(json!({"stream": t, "said": format!("{title}.")}));
+            // Said aloud: the person's own words for it ("The mail one."), else its title.
+            let said = match p.get("subject").and_then(Value::as_str) {
+                Some(w) if !w.trim().is_empty() => format!("The {} one.", w.trim()),
+                _ => format!("{title}."),
+            };
+            return Ok(json!({"stream": t, "said": said}));
         }
         "console_scroll" => {
             // Hands-free reading (A21.7): a page up or down, the top, the bottom (the newest).

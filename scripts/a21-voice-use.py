@@ -140,7 +140,8 @@ def main():
         r = c.call("listen_start", {})
         time.sleep(secs + 0.2)
         r2 = c.call("listen_stop", {})
-        conv = r2.get("conversation") or r.get("conversation")
+        # The stream the words went to (routed), not the one opened at key-down.
+        conv = r2.get("stream") or r2.get("conversation") or r.get("conversation")
         # Until she has finished speaking (the daemon says when: `speaking`), the turn settled, and 2 s of quiet after
         # that, as a person waits for her to finish; at most 60 s.
         end = time.time() + 60
