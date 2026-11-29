@@ -282,6 +282,11 @@ fn offer_waiting(d: &Arc<Daemon>, st: &mut St) {
     st.offered = Some((i.id, Instant::now()));
     let text = match &i.kind {
         floor::Kind::Offer { .. } => format!("About {}: {}", i.title, i.ask),
+        // A question with no subject of its own is its title: "Open what? … is still waiting. Open what? …" was said
+        // (real use, 2026-11-29). Then it is asked once, as still waiting.
+        _ if i.title.trim_end().ends_with('?') || i.ask.starts_with(i.title.trim()) => {
+            format!("Still waiting on you: {}", i.ask)
+        }
         _ => format!("{} is still waiting. {}", tasks::capital(&i.title), i.ask),
     };
     floor::said(i.id);

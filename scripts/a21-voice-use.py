@@ -121,16 +121,16 @@ def main():
         time.sleep(secs + 0.2)
         r2 = c.call("listen_stop", {})
         conv = r2.get("conversation") or r.get("conversation")
-        # Until she has finished speaking: the turn settled, every line of hers ended (or was dropped), and 2 s of
-        # quiet after that (a person waits for her to finish before the next request); at most 60 s.
+        # Until she has finished speaking (the daemon says when: `speaking`), the turn settled, and 2 s of quiet after
+        # that, as a person waits for her to finish; at most 60 s.
         end = time.time() + 60
         quiet_since = None
         while time.time() < end:
             time.sleep(0.5)
-            turns, lines = turn_rows(t0 - 1)
-            settled = turns and turns[-1][3] in ("done", "asking", "confirm", "error")
-            playing = any(l[4] in (None, "", "queued", "playing") and l[2] != "earcon" for l in lines)
-            if settled and not playing:
+            turns, _ = turn_rows(t0 - 1)
+            settled = (not turns) or turns[-1][3] in ("done", "asking", "confirm", "error")
+            g = c.call("assistant_get", {"conversation": int(conv or 0)}) if conv else {}
+            if settled and g.get("speaking") is not True and time.time() - t0 > 2:
                 quiet_since = quiet_since or time.time()
                 if time.time() - quiet_since > 2.0:
                     break

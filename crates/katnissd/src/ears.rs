@@ -577,6 +577,17 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     } else {
         r
     };
+    // Answered by the host, not by her (no turn of hers will speak it): said aloud, a refusal too.
+    if r.get("turn").is_none() {
+        let words = r["said"]
+            .as_str()
+            .or_else(|| r["error"]["message"].as_str())
+            .unwrap_or("");
+        let to = r["stream"].as_i64().unwrap_or(conv);
+        if !words.is_empty() && r.get("results").is_none() {
+            crate::assistant::engine::say_host(d, to, words);
+        }
+    }
     let mut out = json!({"conversation": conv, "heard": heard.text, "hear_ms": heard.ms});
     if let Some(t) = r.get("turn") {
         out["turn"] = t.clone();

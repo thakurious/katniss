@@ -1539,6 +1539,20 @@ fn say_line(
     mouth(d).say(mouth::Line::new(kind, &text).of(m))
 }
 
+/// What the host answered a spoken request (a tab shown, the console folded, a filter, a refusal), said aloud: the
+/// person spoke and may not be looking (real use, 2026-11-29: "Okay.", "Here." and refusals were only on screen).
+pub fn say_host(d: &Arc<Daemon>, conv: i64, text: &str) {
+    if !config(d).assistant.speak {
+        return;
+    }
+    let text = katniss_llm::assistant::spoken(&speech::plain(text));
+    if text.is_empty() {
+        return;
+    }
+    let m = meta(conv, slot::HOST, json!({"host": true}));
+    mouth(d).say(mouth::Line::new(Kind::Speech, &text).of(m));
+}
+
 /// A line she won't say, and why: traced, so a silent turn can be explained (2026-11-29: two turns were silent and
 /// nothing said why).
 fn unsaid(conv: i64, slot_name: &str, text: &str, why: &str) -> bool {
@@ -1556,7 +1570,14 @@ fn front_for_answer(conv: i64) {
         .get(&conv)
         .is_some_and(|c| c.turn.is_some() && !c.host_only);
     let chose_lately = lock(&LAST_SWITCH).is_some_and(|t| t.elapsed() < Duration::from_secs(8));
-    if has_tab && *lock(&VISIBLE) != conv && !chose_lately {
+    if has_tab && *lock(&VISIBLE) == conv {
+        // Already in front: what she asks now holds the floor.
+        if let Some(i) = super::floor::of_stream(conv) {
+            super::floor::said(i.id);
+        }
+        return;
+    }
+    if has_tab && !chose_lately {
         *lock(&VISIBLE) = conv;
         *lock(&FOCUS) = conv;
         {
@@ -3126,13 +3147,19 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
         super::working::note(&s, Some(conv), None, "asked about");
     }
     *lock(&FOCUS) = conv;
-    // The request just made comes to the front (A21.5); nothing else moves the view by itself.
+    // The request just made comes to the front (A21.5).
     *lock(&VISIBLE) = conv;
     {
         let mut st = lock(&CONSOLE);
         st.overview = false;
         st.scroll = 0;
         st.hidden = false;
+    }
+    // …and holds the floor (D55 (5)): an older question on a tab no longer in front waits, and a bare yes or no answers
+    // only what is on screen (real use by voice, 2026-11-29: "no" to the Chrome preview answered an earlier "Open what?").
+    match super::floor::of_stream(conv) {
+        Some(i) => super::floor::said(i.id),
+        None => super::floor::release(),
     }
 }
 

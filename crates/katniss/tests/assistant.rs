@@ -3429,3 +3429,64 @@ fn spoken_requests_are_routed_like_typed_ones() {
         .count();
     assert_eq!(asked, 1, "the console's words never reached the model");
 }
+
+/// By voice, what is on screen is what a no answers, and the host's answers are said (real use by voice, 2026-11-29: a
+/// spoken "no" to the preview on screen answered an older question on another tab; "close the console" was answered
+/// only on screen).
+#[test]
+fn a_spoken_no_answers_the_tab_in_front_and_the_host_speaks() {
+    let fx = start_voiced("voicefloor", "", STREAMS_SEED, Some("60:0"));
+    fx.panel
+        .set_capabilities(&["island", "island-voice", "island-console"]);
+    voice_by_lines(&fx);
+    fx.root.tape_match(json!([
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["tell Robin on Slack the build is green"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07ROBIN", "text": "The build is green."}, "expect": "preview"}],
+         "final": "I'll tell Robin the build is green. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let mut sub = Conn::subscriber(&fx);
+    speak(&mut p, &fx, 0, "tell Jazer on Slack I'm on it");
+    let jazer = sub
+        .wait_event(15, |v| {
+            v["event"] == "assistant" && v["state"]["state"] == "confirm"
+        })
+        .expect("Jazer's preview")["conversation"]
+        .clone();
+    speak(&mut p, &fx, 1, "tell Robin on Slack the build is green");
+    let robin = sub
+        .wait_event(15, |v| {
+            v["event"] == "assistant"
+                && v["state"]["state"] == "confirm"
+                && v["conversation"] != jazer
+        })
+        .expect("Robin's preview")["conversation"]
+        .clone();
+    let r = speak(&mut p, &fx, 2, "no");
+    assert_eq!(
+        r["stream"], robin,
+        "the no answers the tab in front (Robin's): {r}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(slack_sent(&fx.root, "U07ROBIN"), 0);
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0);
+    let pending: i64 = fx.root.one(
+        "SELECT count(*) FROM pending_actions WHERE state = 'pending' AND preview LIKE '%on it%'",
+    );
+    assert_eq!(pending, 1, "Jazer's preview still waits");
+    speak(&mut p, &fx, 3, "close the console");
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT count(*) FROM assistant_lines WHERE slot = 'host' AND text = 'Okay.'");
+        if n == 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "the host's answer was never said");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
