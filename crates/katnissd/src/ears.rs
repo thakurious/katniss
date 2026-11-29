@@ -243,7 +243,56 @@ pub fn collapse_repeats(text: &str) -> String {
         }
         kept.push(p.trim().to_string());
     }
-    kept.join(" ")
+    collapse_phrase_runs(&kept.join(" "))
+}
+
+/// A phrase whisper repeats back to back without stops ("close Google Chrome, Google Chrome, Google Chrome", "tell me
+/// my tasks tell me my tasks", 2026-11-29) is kept once: any phrase said three times running, or one of three words
+/// or more said twice. "Very very" stays.
+fn collapse_phrase_runs(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let norm = |w: &str| {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let keys: Vec<String> = words.iter().map(|w| norm(w)).collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let mut skipped = false;
+        for n in 1..=8 {
+            if i + 2 * n > words.len() {
+                continue;
+            }
+            let same = |a: usize, b: usize| {
+                (0..n).all(|k| keys[a + k] == keys[b + k] && !keys[a + k].is_empty())
+            };
+            let mut reps = 1;
+            while i + (reps + 1) * n <= words.len() && same(i, i + reps * n) {
+                reps += 1;
+            }
+            if reps >= 3 || (reps >= 2 && n >= 3) {
+                // Keep the phrase once (its last copy's punctuation dropped), then go on after the run.
+                for k in 0..n {
+                    out.push(words[i + k]);
+                }
+                i += reps * n;
+                skipped = true;
+                break;
+            }
+        }
+        if !skipped {
+            out.push(words[i]);
+            i += 1;
+        }
+    }
+    let mut t = out.join(" ");
+    while t.ends_with(',') {
+        t.pop();
+    }
+    t
 }
 
 /// Whether the transcript is one of whisper's known hallucinations on near-silence.
@@ -505,6 +554,10 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     let mut tp = Map::new();
     tp.insert("text".into(), json!(heard.text));
     tp.insert("conversation".into(), json!(conv));
+    // Spoken words go where the orchestrator says, as typed ones do: the stream opened at key-down is only the warm
+    // one a new request takes (2026-11-29: without this every spoken request skipped routing, the floor's yes and no,
+    // and the console and card words; only typed requests were ever routed, and only those were tested).
+    tp.insert("route".into(), json!(true));
     tp.insert("source".into(), json!("voice"));
     if !heard.doubt.is_empty() {
         tp.insert(
@@ -516,11 +569,29 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
                 .collect::<Vec<_>>()),
         );
     }
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let r = crate::assistant::engine::turn(d, id, &tp, &tx);
+    // Some answers (the floor's yes or no) reply on the channel instead of returning: read it, don't drop it.
+    let r = if r.is_null() {
+        rx.try_recv().unwrap_or(Value::Null)
+    } else {
+        r
+    };
     let mut out = json!({"conversation": conv, "heard": heard.text, "hear_ms": heard.ms});
     if let Some(t) = r.get("turn") {
         out["turn"] = t.clone();
+    }
+    // Answered by the host (the floor's yes or no, a tab, the console): what it said, and where.
+    if let Some(v) = r.get("said").filter(|v| !v.is_null()) {
+        out["said"] = v.clone();
+    }
+    // The stream the words went to (routed: not always the one opened at key-down).
+    if let Some(v) = r
+        .get("stream")
+        .or_else(|| r.get("conversation"))
+        .filter(|v| v.is_i64())
+    {
+        out["stream"] = v.clone();
     }
     if r["ok"] == json!(false) {
         return r;
@@ -619,6 +690,24 @@ mod tests {
             "Send it. Then check Slack."
         );
         assert_eq!(collapse_repeats("very very good"), "very very good");
+        // Without stops (real use, 2026-11-29).
+        assert_eq!(
+            collapse_repeats(
+                "close Google Chrome, Google Chrome, Google Chrome, Google Chrome, Google Chrome"
+            ),
+            "close Google Chrome"
+        );
+        assert_eq!(
+            collapse_repeats(
+                "tell me my remaining tasks tell me my remaining tasks tell me my remaining tasks"
+            ),
+            "tell me my remaining tasks"
+        );
+        assert_eq!(
+            collapse_repeats("move it to done done done"),
+            "move it to done"
+        );
+        assert_eq!(collapse_repeats("no no"), "no no");
     }
 
     #[test]

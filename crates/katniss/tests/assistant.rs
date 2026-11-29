@@ -3305,3 +3305,127 @@ fn without_her_tools_she_says_so_instead_of_refusing() {
     );
     assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
 }
+
+/// A fake pair of ears that hears, for each key press, the next line of `heard.txt` (a person speaking request after
+/// request), and a second of tone as the mic.
+fn voice_by_lines(fx: &Fx) {
+    let tone: Vec<u8> = (0..16_000)
+        .flat_map(|i| (((i as f32 / 8.0).sin() * 6000.0) as i16).to_le_bytes())
+        .collect();
+    std::fs::write(fx.root.0.join("mic.raw"), tone).unwrap();
+    let hear = fx.root.0.join("fake-hear");
+    std::fs::write(
+        &hear,
+        format!(
+            r#"#!/usr/bin/env python3
+import sys, struct, json
+print("ready\t1", flush=True)
+n = 0
+while True:
+    c = sys.stdin.buffer.read(4)
+    if len(c) < 4:
+        break
+    k = struct.unpack("<I", c)[0]
+    if k == 0:
+        break
+    sys.stdin.buffer.read(k * 2)
+    lines = open("{}").read().splitlines()
+    t = lines[n] if n < len(lines) else ""
+    n += 1
+    print(json.dumps({{"text": t, "ms": 5, "speech_ms": 900 if t else 0, "audio_ms": k / 16, "doubt": []}}), flush=True)
+"#,
+            fx.root.0.join("heard.txt").display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hear, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Holds the talk key for one request: the ears hear `text`.
+fn speak(p: &mut Conn, fx: &Fx, n: usize, text: &str) -> Value {
+    let path = fx.root.0.join("heard.txt");
+    let mut lines: Vec<String> = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.resize(n, String::new());
+    lines.push(text.to_string());
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    std::thread::sleep(Duration::from_millis(300));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["heard"], text, "{r}");
+    r
+}
+
+/// The person's path is the talk key, not the typed box (2026-11-29: spoken requests skipped the orchestrator, so a
+/// spoken "no" went to a new stream and her model, and "close the console" by voice took the model and a new tab). Each
+/// spoken request is routed as a typed one is: the floor's no, the console's words, with no model call.
+#[test]
+fn spoken_requests_are_routed_like_typed_ones() {
+    let fx = start("voiceroute", "", STREAMS_SEED);
+    fx.panel
+        .set_capabilities(&["island", "island-voice", "island-console"]);
+    voice_by_lines(&fx);
+    fx.root.tape_match(json!([
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "I'll tell Jazer you're on it. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let mut sub = Conn::subscriber(&fx);
+    speak(&mut p, &fx, 0, "tell Jazer on Slack I'm on it");
+    let preview = sub
+        .wait_event(15, |v| {
+            v["event"] == "assistant" && v["state"]["state"] == "confirm"
+        })
+        .expect("the preview waits for a yes");
+    // "No", spoken: the floor's answer (nothing sent, no model call: the tape has no turn for it).
+    let r = speak(&mut p, &fx, 1, "no");
+    assert_eq!(
+        r["stream"], preview["conversation"],
+        "the no went to the preview's stream: {r}"
+    );
+    sub.wait_event(10, |v| {
+        v["event"] == "assistant"
+            && v["conversation"] == preview["conversation"]
+            && v["state"]["state"] == "done"
+    })
+    .expect("the preview's stream settles on the no");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0, "nothing sent");
+    let asked: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l.get("claimed").is_some())
+        .collect();
+    assert_eq!(
+        asked.len(),
+        1,
+        "only the first request reached the model: {asked:?}"
+    );
+    // The console by voice: the host's words, no model.
+    speak(&mut p, &fx, 2, "ok show me everything");
+    fx.panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post" && v["activity"]["console"]["shape"] == "overview"
+        })
+        .expect("the overview, by voice");
+    speak(&mut p, &fx, 3, "close the console");
+    fx.panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post" && v["activity"]["console"]["shape"] == "hidden"
+                || v["op"] == "island_post" && v["activity"]["voice"]["folded"] == json!(true)
+        })
+        .expect("folded, by voice");
+    let asked = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l.get("claimed").is_some())
+        .count();
+    assert_eq!(asked, 1, "the console's words never reached the model");
+}

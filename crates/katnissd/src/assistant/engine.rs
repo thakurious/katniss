@@ -1473,10 +1473,11 @@ fn say_line(
     {
         let mut convs = lock(&ENGINE.convs);
         let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
-            return false;
+            return unsaid(conv, slot_name, &text, "no turn");
         };
         if !t.speak || t.stopped {
-            return false;
+            let why = if t.stopped { "stopped" } else { "not spoken" };
+            return unsaid(conv, slot_name, &text, why);
         }
         // Two streams thinking: only the one the person spoke to last says its steps and host lines (A18.4).
         let minor = matches!(kind, Kind::Ack | Kind::Host)
@@ -1487,18 +1488,18 @@ fn say_line(
                 .as_ref()
                 .is_none_or(|c| *c.lock().unwrap_or_else(|e| e.into_inner()) == slot::STEP);
         if minor && *lock(&FOCUS) != conv && *lock(&FOCUS) != 0 {
-            return false;
+            return unsaid(conv, slot_name, &text, "another stream has the person");
         }
         let words = speech::plain(&text);
         if words.is_empty() || kind != Kind::Ack && speech::repeats(&words, &t.said) {
-            return false;
+            return unsaid(conv, slot_name, &text, "repeats a line");
         }
         let answer = matches!(
             slot_name,
             slot::REPLY | slot::CONFIRM | slot::ERROR | slot::QUESTION
         ) || cell.is_some();
         if answer && slot_name != slot::ERROR && speech::restates_refusal(&text, &t.refused) {
-            return false;
+            return unsaid(conv, slot_name, &text, "restates a refusal");
         }
         if slot_name == slot::ERROR && situation["early"] == json!(true) {
             t.refused.push(text.clone());
@@ -1513,11 +1514,19 @@ fn say_line(
             })
         {
             if t.reply_sentences >= 3 {
-                return false;
+                return unsaid(conv, slot_name, &text, "past three sentences");
             }
             t.reply_sentences += 1;
         }
         t.said.push(words);
+    }
+    // The tab she speaks for is the one in front (the human, 2026-11-29: "when speaking results about a tab it does
+    // not show that tab"), unless the person switched tabs themselves a moment ago.
+    if matches!(
+        slot_name,
+        slot::REPLY | slot::CONFIRM | slot::QUESTION | slot::ERROR
+    ) {
+        front_for_answer(conv);
     }
     let style = situation["style"]
         .as_str()
@@ -1528,6 +1537,42 @@ fn say_line(
     m.style = style;
     m.cell = cell;
     mouth(d).say(mouth::Line::new(kind, &text).of(m))
+}
+
+/// A line she won't say, and why: traced, so a silent turn can be explained (2026-11-29: two turns were silent and
+/// nothing said why).
+fn unsaid(conv: i64, slot_name: &str, text: &str, why: &str) -> bool {
+    crate::trace::ev(
+        "voice",
+        "unsaid",
+        json!({"conv": conv, "slot": slot_name, "why": why, "words": text.chars().take(60).collect::<String>()}),
+    );
+    false
+}
+
+/// Brings the stream she is answering for to the front of her console, unless the person chose a tab in the last 8 s.
+fn front_for_answer(conv: i64) {
+    let has_tab = lock(&ENGINE.convs)
+        .get(&conv)
+        .is_some_and(|c| c.turn.is_some() && !c.host_only);
+    let chose_lately = lock(&LAST_SWITCH).is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+    if has_tab && *lock(&VISIBLE) != conv && !chose_lately {
+        *lock(&VISIBLE) = conv;
+        *lock(&FOCUS) = conv;
+        {
+            let mut st = lock(&CONSOLE);
+            st.overview = false;
+            st.hidden = false;
+            st.closed.retain(|c| *c != conv);
+        }
+        mark_seen(conv);
+        // What you see is what a yes confirms (D55 (5)): the tab she speaks for holds the floor now.
+        match super::floor::of_stream(conv) {
+            Some(i) => super::floor::said(i.id),
+            None => super::floor::release(),
+        }
+        attention_changed();
+    }
 }
 
 fn slot_of(state: State) -> &'static str {

@@ -3458,8 +3458,9 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - **The visible tab holds the floor** (D55, tightening A18.4): a bare yes, no, "send it" or "the second one" applies only to
   the visible tab's question or preview, within A18.4's 60 s, only if the tab hasn't changed since it was said. Showing another
   tab moves the floor there; an announcement never switches tabs by itself.
-- **The view moves only when you move it** (the human, D55). A new stream's tab comes to the front only when it is the
-  request you just made. A stream that finishes or needs you while another tab is in front never comes forward by itself: its
+- **The view moves only when you move it, or when she speaks for a tab** (the human, D55, amended 2026-11-29). A new
+  stream's tab comes to the front when it is the request you just made, and any tab comes to the front when she says its
+  answer, question or preview (not within 8 s of you choosing a tab). A stream that finishes or needs you while another tab is in front never comes forward by itself: its
   tab glows and counts "1 new", she says it at the next pause (A18.5), and you switch to it by voice ("show me the Slack one")
   or keys.
 - **Switching by voice** is host routing first (A18.3's rules gain one): "show / back to / go to / open + a subject" → the

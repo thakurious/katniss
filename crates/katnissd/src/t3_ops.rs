@@ -2093,8 +2093,10 @@ pub fn issue_link(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// `t3_open {thread? | project?}`: brings T3's window up and says the thread's state. T3 gives outside clients no
 /// link that opens one thread in its window (spike T8, 2026-11-29), so the thread is named on screen.
 pub fn open(d: &Daemon, p: &Map<String, Value>) -> OpResult {
-    let t = tools(d)?;
+    // Opening the app needs no sign-in; only naming a thread does (2026-11-29: "open T3 code" was refused with "I'm
+    // not signed in to T3 yet").
     let mut out = if str_of(p, "thread").is_some() {
+        let t = tools(d)?;
         let th = thread_or_reply!(d, t.as_ref(), p);
         let title = name(th["title"].as_str().unwrap_or(""));
         json!({"thread": th["threadId"], "title": title, "state": state_word(&th),

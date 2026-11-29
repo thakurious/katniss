@@ -548,7 +548,9 @@ turn's tool results** (`results` blocks naming a call), never retyped by the mod
 input line, keyboard focus only when asked; this lifts A17.12's three lines and A17.5's 120 characters; (4) **one tab per
 A18 stream**, switched by voice or keys; (5) **the visible tab holds the floor**: a bare yes confirms only what is on screen
 (tightens A18.4 / D51 (3)); the view never switches tabs by itself: a background tab glows and counts, and the person
-switches to it by voice or keys; (6) the console **reports
+switches to it by voice or keys (**amended 2026-11-29 by the human** after using it: "when speaking results about a tab it
+does not show that tab": the tab she is answering for, asking or previewing for comes to the front as she says it, and holds
+the floor, unless the person chose a tab in the last 8 s); (6) the console **reports
 what it shows** to the daemon, and her streams get it as context, so "the third one" and "only the overdue ones" work; filter,
 sort and read-aloud are host ops with no model; (7) the console is her only screen, with A17.12's animated personality at every
 size; the panel's Assistant view is retired. Supersedes A18.9.

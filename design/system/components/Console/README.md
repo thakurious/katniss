@@ -6,7 +6,9 @@ signed off in Claude Design ("Katniss — Console", a private Claude Design canv
 
 **The concept:** the filament of `VoiceIsland` carries on at every size. Her thread of light is the console's top edge: a
 comet runs it while the visible stream works, it lights while she speaks. The tabs hang on the thread as **beads**; the
-visible tab's bead stretches into a bar of her light: that tab holds the floor, and a bare yes answers only it. The strip
+visible tab's bead stretches into a bar of her light: that tab holds the floor, and a bare yes answers only it. The tab she
+is speaking for (an answer, a question, a preview) comes to the front as she says it, unless the person chose a tab in the
+last 8 s (D55 amended 2026-11-29). The strip
 shows what fits; the rest wait behind "+N" (the overview). A **finished tab leaves by itself** after 20 minutes neither used
 nor in front (an answer never seen: an hour); a tab that works, waits for the person or watches never does. It isn't
 closed: a new request or an announcement brings it back (2026-11-29, the human).
