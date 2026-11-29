@@ -795,6 +795,8 @@ struct Ask {
     /// Previews still waiting from the turn before (the person answered them with words): kept if she makes no new
     /// one, discarded if she does.
     carry: Vec<Proposal>,
+    /// The words whisper was least sure of, with its probability (A17.11 part 1: the doubt goes to her).
+    doubt: Vec<(String, f64)>,
 }
 
 /// `assistant_turn {text, conversation?, source?, context?, speak?, dry_run?}`: replies `{conversation, turn}`, then
@@ -835,6 +837,14 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
             screen: p.get("context").cloned(),
             raw: true,
             carry: Vec::new(),
+            doubt: p
+                .get("doubt")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
+                .take(5)
+                .collect(),
         },
         tx,
     )
@@ -1761,6 +1771,18 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                         ask.heard
                     ));
                 }
+                if !ask.doubt.is_empty() {
+                    let words: Vec<String> = ask
+                        .doubt
+                        .iter()
+                        .map(|(w, p)| format!("\"{w}\" ({:.0} %)", p * 100.0))
+                        .collect();
+                    s.push_str(&format!(
+                        "\nSpeech-to-text was least sure of: {}. If one of them matters, read it as the closest name, key or \
+word I know, and ask only if two are equally close.",
+                        words.join(", ")
+                    ));
+                }
                 s
             }
             None => format!("The person typed: \"{understood}\""),
@@ -2344,6 +2366,7 @@ make the new preview (the old one is then discarded for you); if they want somet
                 screen: p.get("context").cloned(),
                 raw: false,
                 carry: proposals,
+                doubt: Vec::new(),
             }, tx))
         }
         State::Asking => {
@@ -2364,6 +2387,7 @@ make the new preview (the old one is then discarded for you); if they want somet
                     screen: p.get("context").cloned(),
                     raw: false,
                     carry: Vec::new(),
+                    doubt: Vec::new(),
                 },
                 tx,
             ))
@@ -2544,6 +2568,7 @@ pub fn answer(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Valu
             screen: p.get("context").cloned(),
             raw: true,
             carry: Vec::new(),
+            doubt: Vec::new(),
         },
         tx,
     )

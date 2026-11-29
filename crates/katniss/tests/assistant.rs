@@ -1523,3 +1523,28 @@ while True:
         "nothing left to hear"
     );
 }
+
+/// A17.11 part 1: what whisper was least sure of goes to her with the words, so a mishearing she can fix from context
+/// isn't a blank question.
+#[test]
+fn whispers_doubt_reaches_her_with_the_words() {
+    let fx = start("doubt", "", "");
+    fx.root.tape(json!([{"steps": [], "final": "Okay."}]));
+    let mut p = Conn::person(&fx);
+    let (_, events) = p.turn(
+        "assistant_turn",
+        json!({"text": "log two hours on bugs 93", "source": "voice",
+               "doubt": [{"w": "bugs", "p": 0.41}, {"w": "93", "p": 0.38}]}),
+    );
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    let asked = fx
+        .root
+        .log()
+        .iter()
+        .find_map(|l| l["user"].as_str().map(str::to_string))
+        .expect("her message");
+    assert!(
+        asked.contains("least sure of: \"bugs\" (41 %), \"93\" (38 %)"),
+        "{asked}"
+    );
+}
