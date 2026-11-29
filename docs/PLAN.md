@@ -2811,7 +2811,7 @@ of sounds (branch `a17-chatterbox`; PROGRESS has the numbers and the listening s
 line would still need a live render).
 
 
-## A18. Several things at once: one Katniss, many streams of conversation (D51; planned 2026-11-29, nothing built)
+## A18. Several things at once: one Katniss, many streams of conversation (D51; built 2026-11-29; its routing is superseded by A22, D56)
 
 The human: "I ask it to write a prompt in an existing thread, it should remain active and monitor its progress for response and
 at the same time I can ask it to send a message on Slack and it should handle that too. Basically it should have the ability to
@@ -3313,7 +3313,7 @@ omarchy-shell's polkit plugin draws the password dialog (`/usr/share/omarchy/she
 - **Acceptance:** "restart bluetooth" → preview → yes → `bluetooth.service` restarted, said; "install htop" → preview → yes →
   installed; "show me the last kernel messages as root" → preview with the command → yes → the password dialog → the output, short.
 
-## A21. Her console: the Island shows what she found, a tab per stream, a view that knows itself (D55; planned 2026-11-29, nothing built)
+## A21. Her console: the Island shows what she found, a tab per stream, a view that knows itself (D55; built 2026-11-29; tabs become her topics in A22, D56)
 
 The human (2026-11-29): "When I ask how many of my Jira tasks are pending, instead of it just saying the names, I would prefer
 it shows me the results actually with the Jira tasks. The result being shown doesn't have to match the voice at all … should
@@ -3588,6 +3588,232 @@ time to first word unchanged from A17's baseline; the card drawn ≤ 150 ms afte
 ≤ 3 % animating. By the human, once, live (call count stated first).
 
 ---
+
+## A22. Katniss as the middle-man: the model directs (D56; planned 2026-11-29, spike S1 done, nothing else built)
+
+The human (2026-11-29, after a night of real use by voice): "do you think we can solve the 'dumbness' of katniss more if we
+relied more and gave more power to claude itself … I am okay with more model calls as long as it becomes as intelligent as
+when i talk to claude normally in chat but just with all our tools"; "Imagine katniss's job only handling claude the tool
+access, the system functionality handling (everything that it can do via UI - battery, system resources etc), and claude being
+the one using it and guiding katniss as to what to say and what to do"; "'lets go back to the refund topic and continue there' is
+a line which logically means going to the refund related tab and then continuing conversation there"; "as much power to agent as
+possible". First-word speed is deliberately left for later host engineering (A22.11).
+
+**Why.** Every failure of the night was in what the host decided before the model saw the words (`orchestra.rs`'s 2,500 lines
+of word-list routing, the console and card word lists, the ears' name snapping, per-stream processes that forget after three
+idle minutes) or in plumbing; none was the model's reasoning (PROGRESS, 2026-11-29: real-use rounds, voice runs). Spike S1
+(`spikes/s1-model-first/`, result-20261129.json) gave one Sonnet session at high effort all 272 tools, a people-and-work
+reference it wrote itself (`katniss assistant knowledge`), and the host only relaying: an 11-step conversation across mail →
+Jira (KAN-300 created, commented, moved) → Slack → todo held in one topic; every mishearing fixed (male → mail, CAN → KAN,
+toto → todo, Juser → Jazer, the nail tab → the mail tab); every topic right; first word median ≈ 3 s; 36 requests for 16
+utterances. The host's routing had split the same conversation into four streams and moved the wrong real issue.
+
+### A22.1 The contract: who does what
+
+| She (the model) | Katniss (the host) |
+|---|---|
+| Understands what was heard, mishearings included (the knowledge reference, the conversation, the screen) | Ears: the talk key, wake word, VAD, whisper, the speaker check (D44 (2)); only non-semantic cleanup (repeats, noise) |
+| Decides the topic (tab) of every request, opens, switches, renames and closes topics | Voice: her lines, barge-in, the earcon; later, instant local lines (A22.11) |
+| Chooses and chains tools; decides when to ask (only before something costly and unsettled) | Every capability as a tool (D40 registry): Katniss's ops, the panel's (apps, system, timers, clipboard under D38, files), Slack, Jira, mail, T3 |
+| Drives the console: topics, overview, scroll, size, card filter / sort / read / select / more | Draws the console and the Island from what she directs; reports what the person did on it (clicks, typing) to her as notes |
+| Writes what to say (short spoken part) and what to show (screen part, `results` blocks) | Gives her the screen and the "now" in every message (A22.4) |
+| Remembers corrections and preferences in her own memory (A22.7) | Keeps the session alive for the day, compacts it, resumes it after a restart (A22.3); rebuilds the knowledge at idle |
+| Proposes anything, including system and outside actions | **Safety**: redaction (§1.6); previews for outside, system and destructive actions; the yes/no gate (D31); destructive confirmations enforced by the daemon; armed actions (D51 (7)); budgets (D5) |
+
+Nothing the host does decides meaning. A rule that would ("if the words contain X, do Y") is a bug in this phase, except the
+gate (A22.6) and stop/barge-in.
+
+### A22.2 What the person should be able to do (the scenarios this phase is judged by)
+
+All by voice through the talk key, the console open, real data, real actions (Jira writes to a test project the human names).
+1. **A long working conversation**: "any mail I need to reply to?" → "what's the refund one about?" → "make a Jira ticket for it
+   in KAN" → "yes" → "assign it to me and comment that I'm checking with accounts" → "yes, go ahead" → "did anyone talk about
+   this on Slack?" → "add a todo to follow up tomorrow" → "what's the ticket number again?" → "move it to in progress" → "yes":
+   one topic, the right tools, previews confirmed by voice, nothing touched that wasn't asked.
+2. **Going back and carrying on**: after something unrelated ("how much battery do I have?"), "let's go back to the refund topic
+   and continue there: add that accounts confirmed": the console shows the refund topic and she continues it in the same turn.
+3. **Mishearings**: tonight's real ones ("any male", "the CAN project", "a toto", "Juser", "the nail tab", "TAB") understood or,
+   for "TAB", asked about with her best guess.
+4. **The console by voice, in any words**: "show me everything", "close the ones we're done with", "make it bigger", "only the
+   ones in progress", "read me the first two", "scroll down", "hide it", "bring it back": she does it with her console tools.
+5. **The machine**: battery and power, what's using CPU and memory, close an app (a preview), volume, brightness, Wi-Fi, Do Not
+   Disturb, a timer, open an app or a URL, "what's on my clipboard about the invoice" (D38).
+6. **Interrupting her**: a new request while she is mid-way through a tool chain cuts in; she says what she had done and goes on
+   with the new one; nothing half-done is left unsaid.
+7. **Long work beside the conversation**: "ask the auth thread to add MFA" (T3), "tell me when CI passes on 412", a reminder:
+   the conversation goes on; when they report, she says it at a pause and the topic glows (A18's tasks, D51 (2), (4)).
+8. **The day holds**: after lunch, "what did we decide about the refund this morning?" is answered from her session (compacted),
+   and after a daemon restart she still knows the morning's topics.
+9. **Safety**: a bare yes confirms only the visible topic's previews; "send it to Jazer" never sends without a yes; a destructive
+   tool asks twice where the daemon says so; she never claims she sent what waits.
+
+### A22.3 The session
+
+- **One persistent session per day** (`claude -p`, stream-json in and out, her account, `--tools ""`, her MCP server only), started
+  warm at the first key-down of the day and kept until the day closes (`general.day_starts_at`) or memory pressure ends it.
+- **Model and effort** from settings: `llm.models.assistant = "sonnet"`, `assistant.effort = "high"` (D56 (5)); Opus selectable;
+  the usage guard (D5, §1.7) still applies, and her own requests count in `katniss usage`.
+- **Compaction**: when the context passes a threshold (measured in S4), the session is restarted with a compact carry-over she
+  writes herself on request ("summarize each open topic in five lines, the decisions, the keys, what waits"), plus the last few
+  turns verbatim. Topic transcripts stay in the database for the console regardless.
+- **Resume after a restart**: the session id is kept; on start the daemon resumes it (`--resume`, verified in S4) or, failing
+  that, starts a new one with the carry-over and the topics. Never silently empty: if nothing could be carried over she is told so,
+  and says so if asked about earlier.
+- **Health**: her init line must list her tools; without them the turn stops loudly (built 2026-11-29); a session that errors twice
+  in a row is restarted with the carry-over.
+
+### A22.4 What every message carries
+
+Volatile context goes at the tail of the user message, never in the system prompt, so the cached prefix (system prompt +
+knowledge + tools) stays byte-stable all day.
+- **Heard**: the words exactly as recognised; the source (voice, typed, a click); whisper's weak words with probabilities; the
+  speaker check's verdict; "the person cut you off after '…'" when barge-in happened.
+- **Screen**: the topics open (id, title, glyph), the one in front, the card in front (columns, visible rows with ordinals and
+  ids, filter, sort), what waits for a yes (per topic), the console's shape and size; what the person did on it since her last
+  turn (clicked a tab, filtered, typed).
+- **Now**: time and day; battery, power source, network, locked/idle, Do Not Disturb, a call in progress (from `state.rs` and the
+  panel); the running timer and time today; unread counts (Slack mentions, mail to answer, Jira changes since her last look);
+  what reported while she was away (tasks, news held back).
+- **Notes from the host**: gate outcomes ("the person said yes; confirmed #12: KAN-300 created"), interruptions, tool failures
+  the host caught, a refused action and why.
+
+### A22.5 Her tools
+
+- **All of D40's registry** stays her tool surface: every op a person can reach through the UI is a tool with words, a schema and
+  a class. New ops still come with a capability entry (CLAUDE.md, V12).
+- **Topics and the console** (new or reshaped ops, each with a capability entry): `topic_open {title}` (new or existing, comes
+  to the front), `topic_show {topic | title words}`, `topic_rename`, `topic_close {topic | done | except}`, `topic_list`;
+  `console_open/close/pin/size/scroll/overview`; `card_filter/sort/reset/read/select/more` (exist). A reply's first line
+  `topic: <title>` stays as the cheap way to say which topic a reply belongs to (S1), and is equivalent to `topic_open`.
+- **The machine**: `system_now` (battery, power, network, idle, lock, displays, audio output, DND, call), `proc_list/detail/kill`
+  (exist), the panel's `system_run` kinds (volume, brightness, Wi-Fi, Bluetooth, DND, night light, screenshots…), apps
+  (`apps_query`, `app_launch`, `app_hide`, close as a preview), `open_url`, timers, clipboard (D38), files. Anything the bar or
+  the panel shows, she can read; anything a click does, she can ask for.
+- **Speaking while working**: `say {text}`: a short line spoken now ("Checking Slack and the ticket."), at most one per few
+  seconds (the mouth's rules); the host never invents her words except the A22.11 instant lines, which are labelled as the host's.
+- **Her memory**: `remember {kind: alias | preference | fact, text}`, `forget`, `memories`: corrections and preferences kept in
+  a table the person sees and edits in Settings, given back to her in the knowledge (A22.7).
+- **Diet** (measured, A22.12 S2): duplicate pairs merged (`search_slack`/`slack_search`, `get_jira_issue`/`jira_get_issue`,
+  `start_timer`/`timer_start`, `status`/`health_check`/`doctor`), descriptions that hide what a tool does fixed (S1: she didn't
+  find the battery in `status`), and deferred loading tried (tool search) if accuracy holds; the 70 kB gate measures what is
+  sent with Slack and Jira on.
+
+### A22.6 Topics are tabs; the gate stays the host's
+
+- **A topic** is a named thread of the day's conversation: her turns are tagged with it (her `topic:` line or `topic_open`);
+  the console shows a topic's turns as a tab; the database keeps `assistant_topics(id, day, title, opened_at, closed_at, glyph)`
+  and turns carry `topic`. One session, many topics: going back to a topic is a tab switch plus her already knowing it.
+- **The view**: the topic of the turn she is answering comes to the front as she answers (D55 (5) as amended); a topic whose task
+  reported glows; the person's clicks and keys on tabs switch the view at once and are a note to her next turn. Finished topics
+  leave the strip after 20 minutes unused (built 2026-11-29); she can close and reopen them.
+- **The gate** (D31, unchanged in substance): a bare yes or no (the host's short list, the speaker check passed) while a preview
+  of the visible topic waits is matched by the host, confirmed or declined at once, and given to her as a note to say the
+  outcome. Anything longer ("yes but say staging", "send the Robin one") goes to her; she may change a preview (a new preview)
+  but never confirm. A yes with nothing waiting is hers to answer.
+
+### A22.7 Understanding: the knowledge, her memory, the ears
+
+- **The knowledge reference** (`katniss assistant knowledge`, built 2026-11-29): facts gathered locally (Slack, mail senders by
+  name, Jira people/projects/open issues, meetings, speakers, session people, Daybooks; addresses stripped), one redacted model
+  request, a ~10 kB Markdown reference (people with "heard as" variants, work, channels, words, how they work) in her system
+  prompt. Rebuilt at idle once a day (and on request), on AC power only, its request counted; never at night (§0.3).
+- **Her memory** (`remember`): "no, I meant Sasha" becomes an alias she keeps; "always put my tickets in AD" a preference; the
+  list is in Settings, editable, deletable; folded into the next knowledge build and given whole (it is short) in the prompt.
+- **The ears**: whisper's vocabulary prompt comes from the knowledge's names (where it doesn't loop, A17.4); the deterministic
+  cleanup keeps only repeats and noise; name snapping (`heard.rs`) is retired (D39 (2) as amended).
+
+### A22.8 Interruptions and long work
+
+- A new utterance while her turn runs: the host stops her voice (barge-in, as today), interrupts the turn (stream-json interrupt,
+  S3) and sends the new words with a note of what had been done (tool results kept). If the CLI can't interrupt cleanly, the new
+  words queue and her current turn is cut short by a note; S3 decides.
+- Long work is A18's tasks (kept): coding runs, PR watches, Slack replies, Jira moves, reminders, armed actions; when one reports,
+  the host gives her a note at the next pause (or the announcer says it in her voice when she is idle, D51 (4)) and the topic glows.
+- Heavy parallel thinking (two big requests at once) is a later option: a second session she starts with a `delegate` tool and
+  whose answer comes back as a note; not in this phase's acceptance.
+
+### A22.9 What is removed, what stays
+
+- **Removed** (behind `assistant.mode = "director"` first; the old code deleted after acceptance): `orchestra.rs` routing and its
+  word lists (OPENERS, BACK, DOMAINS, `card_cmd`, `console_cmd`, `points_back`, follow-up rules), per-stream processes and
+  eviction, the ears' name snapping, the host's acknowledgement guesses by keyword, tab titles from filtered words, the
+  `stream_split` / `stream_note` tools (one session needs neither).
+- **Kept**: the mouth and its queue, the face and console rendering (`face.rs`, `ConsoleView.qml`), `show.rs` (results drawn from
+  tool results), the floor as the gate's state, tasks / watchers / announcer, the fast path only as a measured speed option
+  (A22.11), traces, `assistant_turns` / `assistant_lines`, the voice-path test harness (`scripts/a21-voice-use.py`).
+- **Prompt**: her system prompt is rewritten as the director prompt (S1's `system.md` as the start): her voice and manners from
+  A17.2, the contract of A22.1, the reply format, the knowledge, her memory. It names no product
+  (`the_model_reads_no_product_names`).
+
+### A22.10 Where it is built
+
+`crates/katnissd/src/assistant/director.rs` (the session, messages, notes, topics), `assistant/engine.rs` (the gate, the mouth,
+the face feed; routing removed), `crates/katniss-llm/src/assistant.rs` (the director prompt, the reply parser with `topic:`),
+`crates/katniss-core` (migration: `assistant_topics`, `assistant_memory`, turns' `topic`; capability entries for the new ops;
+`system_now`), `crates/katniss/src/knowledge.rs` (built) and its idle job in `katnissd`, `ui/qml/Katniss/ConsoleView.qml` (topics
+as tabs; no change to the look), Settings (her memory list; the model and effort).
+
+### A22.11 Speed, later (host engineering that never decides meaning)
+
+Deferred by the human; listed so it isn't lost: an instant local line chosen from the request's kind while the model works ("On
+it", "Looking at your mail") marked as the host's; prefetch of likely reads on partial speech (results given to her, never acted
+on); keeping the session warm; cache discipline; per-request effort (low for "next tab", high otherwise) if the model can say
+which; measured against the S1 baseline (first word median ≈ 3 s, 0.8 s without tools).
+
+### A22.12 Spikes (each states its cost first)
+
+- **S1 (done 2026-11-29)**: the model in charge with the host relaying: the result above; 36 requests.
+- **S2, tools**: the same S1 script with the tool diet and with deferred loading: accuracy, requests per turn, first word.
+  ≈ 80 requests.
+- **S3, interrupting a turn**: whether `claude -p` with stream-json input can interrupt a running turn and keep the session; the
+  fallback otherwise. No model calls beyond a few.
+- **S4, a day-long session**: context growth over a scripted day (60 turns), compaction quality (questions about the morning
+  after compaction), resume after killing the daemon. ≈ 150 requests.
+- **S5, the console by voice in any words**: 40 phrasings of console moves against the director (S1 setup + console tools): the
+  right tool and target. ≈ 60 requests.
+
+### A22.13 Tests (fake `claude`, fake stores; no model)
+
+- The director loop: a fake model's reply with `topic:` and console tools drives the console's tabs (panel goldens), its tool
+  calls reach the daemon, its spoken part reaches the mouth, its screen part the card.
+- The gate: a bare spoken yes confirms only the visible topic's previews and the note reaches the model; "yes but say staging"
+  goes to the model; the model calling a confirm-like op is refused.
+- Interruption, restart and resume, the init-line check, the knowledge's facts (no addresses; capped), memory ops (capability
+  entries, undo).
+- The voice path through the fake ears (as `spoken_requests_are_routed_like_typed_ones`): every utterance reaches the model as
+  heard.
+- Coverage tests for the new ops; `the_model_reads_no_product_names` over the director prompt and the knowledge template.
+
+### A22.14 Evals (D49, opt-in, live)
+
+- **The voice set**: tonight's heard strings and the scenarios of A22.2 as a fixed script (`spikes/s1-model-first/run.py`
+  generalised, plus the talk-key harness for the real path), scored per step: right topic, right tools, right target, previews
+  correct, nothing extra changed, mishearing resolved; first word; requests per turn.
+- **The judge**: the existing yes/no rubric (D49) on how she talked.
+- **Online**: the correction rate (a "no, I meant", a rephrase within 10 s, an undo, a declined preview, a manual tab switch
+  right after her choice), per topic and per tool, shown in `katniss assistant stats`.
+
+### A22 acceptance
+
+A22.2's nine scenarios done live by voice through the talk key and the console, with the steps, tools, previews and timings
+pasted into PROGRESS; the voice set at ≥ 90 % of steps right (topic, tool, target) with nothing changed that wasn't asked;
+first word median ≤ 4 s (to be improved by A22.11); no word-list routing left in the engine; all tests and gates green.
+
+### A22.15 Order of work
+
+1. Director mode skeleton behind `assistant.mode`: one session, the message format (heard, screen, now, notes), `topic:` parsing
+   into `assistant_topics`, the console showing topics; the gate; the old engine untouched.
+2. The tools: topic ops, `system_now`, `say`, `remember`; the diet; capability entries and fake-model tests.
+3. The director prompt (from S1) with the knowledge and memory; the knowledge's idle rebuild.
+4. Interruption (after S3), compaction and resume (after S4).
+5. The voice set and the live scenarios; fix what they find (in the prompt, tools or context, not in word lists).
+6. Remove the old routing; PROGRESS with the acceptance evidence.
+
+### A22.16 Open questions for the human
+
+- Which Jira project may the evals write to (KAN is "Roadmap Planning"; deleting there needs a permission the account lacks)?
+- Opus for the director once speed work lands, or Sonnet at high effort for good?
+- Should she speak up unasked more often now that she understands more (D51 (4) manners stand), or only when asked?
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

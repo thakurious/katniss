@@ -340,7 +340,9 @@ work. Recorded as: (1) the assistant listens for English; Hinglish and Hindi are
 out as nonsense gets "I didn't catch that" with the transcript on the Island, not a guess; (2) names and keywords get three layers:
 whisper's vocabulary prompt where it doesn't loop (PLAN A17.4), a deterministic cleanup before Claude (repeated sentences and words
 dropped; near-misses snapped to a known word, by spelling or by sound, only for words whisper took for names; a number that belongs to
-exactly one known Jira key becomes that key), and Claude given the same vocabulary plus `resolve`; (3) Parakeet is dropped and its
+exactly one known Jira key becomes that key), and Claude given the same vocabulary plus `resolve` (**(2) amended by D56**: the deterministic snapping of near-misses is retired;
+the model fixes names from a knowledge reference it wrote itself; the ears keep only the non-semantic cleanup: repeats dropped,
+noise rejected); (3) Parakeet is dropped and its
 model deleted. Hindi comes back later with a model trained on Hinglish (to be measured then), not with these. This replaces D30's open
 engine question; D30's rule (chosen by measurement) stands.
 
@@ -396,7 +398,8 @@ voice only … its reply and its confirmation of asking me things should be inte
 it should behave like a human, that means acknowledgement, constant updates on what it is doing and proper human like conversation."
 Recorded as PLAN A17.11: (1) **context**: the model gets the doubt (what was heard, what the cleanup changed, the weak words), a picture
 of the last 15 minutes of the person's work gathered while they speak, memory search for older things, and the conversation so far;
-corrections ("no, Sasha") are kept as the person's own aliases for the cleanup and `resolve`; the speech engine's word list follows
+corrections ("no, Sasha") are kept as the person's own aliases for the cleanup and `resolve` (**amended by D56**: kept by the model
+in its own memory, which the person can see and edit, and folded into the knowledge reference); the speech engine's word list follows
 what is on screen and recent, **on this machine only** (window titles may bias recognition locally and are never sent: §1.10 holds);
 (2) **only the person's voice**: a speaker check with the D21 models (sherpa-onnx, CAM++; no new dependency) against a voiceprint
 enrolled from the person's own `me` tracks of recorded calls; other voices are dropped before transcription; a spoken "yes" and the
@@ -498,7 +501,9 @@ Katniss which Katniss can orchestrate"): `assistant.streams_max` is measured, no
 since the yes; the condition is checked by code, never by the model. This extends D31 (the yes may come before the moment it
 applies). Such requests come as ordinary speech; she says them back in one sentence; (8) she announces what she is handling (what
 she started or sent, and what she was asked to watch), unless the person widens it; (9) a run's spoken summary is written by the
-coding agent itself (`outputSchema`).
+coding agent itself (`outputSchema`). **Amended by D56 (2026-11-29):** (1) and (6) become topics inside one session the model
+directs, with long work (tasks, coding runs, watches) still running beside it and reporting back; the host no longer routes
+requests between streams; (2), (3) (now the visible topic's), (4), (5), (7), (8), (9) stand.
 
 ## D52. Screenshots and images may go to a coding-agent thread when the person asks (human, 2026-11-29)
 Asked whether a screenshot or a copied image may be attached to a T3 thread, the human: "Allowed." Recorded as: the screenshot, image
@@ -558,5 +563,34 @@ size; the panel's Assistant view is retired. Supersedes A18.9.
 binding ("normal super alt a opens it … console is anyways my primary area to interact with Katniss and its size anyways
 depends on the response"); (9) the sizes (up to 70 % of the height, widths 560/720/880, folding 45 s after last use) "work
 for now"; (10) a finished background stream only glows ("I can switch to it via voice"); (11) "only console, with same
-animated personality".
+animated personality". **Amended by D56 (2026-11-29):** tabs are the model's topics, and the model drives the console (switch,
+close, overview, filter, sort, read, scroll) through its tools; the host's word lists for the console and cards are retired; (1),
+(2), (3), (5) with its amendment, (7)–(11) stand.
+
+## D56. The model directs; Katniss is the middle-man (human, 2026-11-29)
+After a night of real use by voice (PLAN A21's real-use rounds, the voice runs) and spike S1, the human: "do you think we can
+solve the 'dumbness' of katniss more if we relied more and gave more power to claude itself … I am okay with more model calls as
+long as it becomes as intelligent as when i talk to claude normally in chat but just with all our tools"; "once voice is
+captured, almost every other thing can be driven by claude itself, that includes it knowing which tool to use, when to switch
+tabs, fixing misheard sounds"; "the massive word list can just be a specific claude skill once it scans all my indexed meetings,
+daybooks etc"; "can we give claude a little more power in a way that it also can control the console via katniss … 'lets go
+back to the refund topic and continue there' … Imagine katniss's job only handling claude the tool access, the system
+functionality handling (everything that it can do via UI - battery, system resources etc), and claude being the one using it
+and guiding katniss as to what to say and what to do"; "as much power to agent as possible"; first-word speed is to be solved
+later with custom engineering ("making katniss say certain things without model calls as she sends the work to claude").
+Evidence: S1 (one Sonnet session at high effort, all tools, the host only relaying) held an 11-step conversation across mail,
+Jira (a ticket created, commented, moved), Slack and todos, fixed every mishearing and chose every topic right, where the host's
+routing split the same conversation into four streams and moved the wrong real issue.
+Recorded as PLAN A22: (1) **the model directs**: every request goes, as heard, to one persistent session per day that decides
+what was meant, which topic (tab) it belongs to, which tools to use and in what order, what to say and what to show, and drives
+the console through tools; (2) **Katniss is the body and the rails**: ears and voice, everything the computer and the UI can do
+as tools (D40's registry), the screen and a "now" block in every message, drawing the console, the knowledge reference, the
+session's life, and safety; (3) **safety does not move**: redaction before anything leaves the machine (§1.6); outside, system
+and destructive actions are previews only the person confirms (D31; the host matches a bare yes or no to the visible topic's
+previews); the model never confirms; armed actions as D51 (7); (4) **the host's understanding is retired**: the orchestrator's
+routing, the console and card word lists and the ears' name snapping go; what stays deterministic is only what must be
+instant or safe (stop, barge-in, the yes/no gate, the earcon); (5) the model is Sonnet at high effort to start
+(`llm.models.assistant`, `assistant.effort`), Opus selectable; more model requests are accepted; (6) speed comes later from
+host-side engineering that never decides meaning (local acknowledgements while the model works, prefetch, cache discipline).
+Supersedes D51 (1)/(6) routing and D55 (4)–(6) host words; amends D39 (2) and D44 (1).
 

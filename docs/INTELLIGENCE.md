@@ -1,6 +1,8 @@
 # Making her understand more and know more: research and a proposal (2026-11-29)
 
-Status: **research, not a decision.** Nothing here changes D-entries or the PLAN until the human picks from §4. Sources: an
+Status: **research, not a decision.** The human chose a direction on 2026-11-29 that goes further than §4: the model
+directs and Katniss is the middle-man (D56, PLAN A22, spike S1). §4's word-list router (step 3) is dropped; its measurement,
+referent block, continuity, tool diet, situational context, people and memory steps live on inside A22. Nothing here changes D-entries or the PLAN until the human picks from §4. Sources: an
 audit of what she sees per turn (code, the trace, 103 stored turns, six real-use runs), an inventory of the data on this
 laptop, external research (2024–2026, primary sources where possible), and the voice-path runs of 2026-11-29 (PROGRESS).
 
