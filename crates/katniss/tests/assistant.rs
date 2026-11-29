@@ -1776,3 +1776,209 @@ fn her_panel_tools_reach_the_panel_with_their_op() {
         "no tool failed: {log:?}"
     );
 }
+
+// ---- T3 Code by voice (A19): a stand-in for T3's outside-agents MCP endpoint ---------------------------------
+
+/// T3's MCP endpoint, recorded: JSON-RPC over HTTP with a session id, the two projects and a thread, and every
+/// `tools/call` logged with its bearer token.
+struct FakeT3 {
+    url: String,
+    calls: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl FakeT3 {
+    fn start() -> Self {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = calls.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_err() {
+                    continue;
+                }
+                let (mut len, mut auth) = (0usize, String::new());
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap_or(0);
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    let lower = h.to_ascii_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                    if lower.starts_with("authorization:") {
+                        auth = h["authorization:".len()..].trim().to_string();
+                    }
+                }
+                let mut body = vec![0u8; len];
+                let _ = r.read_exact(&mut body);
+                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let result = if auth != "Bearer t3-test-token" {
+                    None
+                } else {
+                    match req["method"].as_str() {
+                        Some("initialize") => Some(
+                            json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "T3 Code"}}),
+                        ),
+                        Some("tools/call") => {
+                            let name = req["params"]["name"].as_str().unwrap_or("").to_string();
+                            let args = req["params"]["arguments"].clone();
+                            log.lock()
+                                .unwrap()
+                                .push(json!({"tool": name, "args": args}));
+                            let out = match name.as_str() {
+                                "t3_project_list" => {
+                                    json!({"projects": [{"id": "p-mad", "title": "acme-platform", "workspaceRoot": "/w/acme-platform",
+                                    "deletedAt": null, "archivedAt": null, "repositoryIdentity": {"displayName": "Acme-co/acme-platform", "owner": "Acme-co"}}], "nextCursor": null})
+                                }
+                                "t3_thread_list" => {
+                                    json!({"threads": [{"threadId": "t-1", "title": "Keycloak web login", "status": "running", "pendingRequestCount": 0,
+                                    "parentThreadId": null, "updatedAt": "2026-11-29T10:00:00Z"}], "total": 1})
+                                }
+                                "t3_thread_launch" => {
+                                    json!({"threadId": "t-new", "link": "[x](t3-thread://v2/e/t-new)"})
+                                }
+                                _ => json!({"ok": true}),
+                            };
+                            Some(
+                                json!({"content": [{"type": "text", "text": out.to_string()}], "structuredContent": out}),
+                            )
+                        }
+                        _ => Some(json!({})),
+                    }
+                };
+                let (status, text) = match result {
+                    None => ("401 Unauthorized", String::new()),
+                    Some(res) => (
+                        "200 OK",
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": res}).to_string(),
+                    ),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nMcp-Session-Id: sess-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+            }
+        });
+        Self { url, calls }
+    }
+    fn calls(&self, tool: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c["tool"] == tool)
+            .map(|c| c["args"].clone())
+            .collect()
+    }
+}
+
+fn start_with_t3(name: &str, t3: &FakeT3) -> Fx {
+    let fx = start(
+        name,
+        &format!(
+            "[social]\nsecrets = \"file\"\n\n[t3]\nenabled = true\nurl = \"{}\"\n",
+            t3.url
+        ),
+        "",
+    );
+    let secrets = fx.root.0.join("config/katniss/secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    std::fs::write(secrets.join("t3-token"), "t3-test-token").unwrap();
+    std::fs::write(secrets.join("t3-token-expires"), "4102444800").unwrap();
+    fx
+}
+
+/// A19.12, the A17.10 pair: "start a thread …" is a preview, nothing reaches T3 before the yes, the yes starts it
+/// once, and confirming twice starts one thread. Her tool is `coding_start`; the daemon's op is `t3_start`.
+#[test]
+fn a_coding_thread_starts_once_on_the_persons_yes() {
+    let t3 = FakeT3::start();
+    let fx = start_with_t3("t3-start", &t3);
+    fx.root.tape(json!([
+        {"steps": [{"tool": "coding_start", "args": {"project": "acme platform", "text": "Add MFA to the web login"}}],
+         "final": "I'll start a thread in acme-platform to add MFA to the web login. Start it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (reply, events) = p.turn(
+        "assistant_turn",
+        json!({"text": "start a thread in acme platform to add MFA to the web login", "source": "voice"}),
+    );
+    let conv = reply["conversation"].as_i64().unwrap();
+    let c = last(&events);
+    assert_eq!(c["state"]["state"], "confirm", "{c}");
+    let pending = c["proposals"][0]["pending"].as_i64().expect("a preview");
+    assert!(
+        t3.calls("t3_thread_launch").is_empty(),
+        "nothing started before the yes"
+    );
+    assert_eq!(
+        t3.calls("t3_project_list").len(),
+        1,
+        "the project resolved through T3"
+    );
+
+    let (r, events) = p.turn(
+        "assistant_turn",
+        json!({"conversation": conv, "text": "Yes, start it.", "source": "voice"}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    let launches = t3.calls("t3_thread_launch");
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    assert_eq!(launches[0]["projectId"], "p-mad");
+    assert_eq!(launches[0]["message"], "Add MFA to the web login");
+    assert_eq!(
+        launches[0]["clientRequestId"],
+        format!("katniss-action-{pending}")
+    );
+    let (r, _) = p.turn(
+        "assistant_answer",
+        json!({"conversation": conv, "confirm": true}),
+    );
+    assert_eq!(r["error"]["code"], "not_found", "{r}");
+    assert_eq!(
+        t3.calls("t3_thread_launch").len(),
+        1,
+        "confirmed twice, started once"
+    );
+}
+
+/// Reads run at once and stopping a run is held for the person: her `coding_stop` never reaches T3 by itself.
+#[test]
+fn coding_reads_run_and_a_stop_waits_for_the_person() {
+    let t3 = FakeT3::start();
+    let fx = start_with_t3("t3-read", &t3);
+    fx.root.tape(json!([
+        {"steps": [{"tool": "coding_overview", "args": {}},
+                   {"tool": "coding_stop", "args": {"thread": "keycloak web login"}}],
+         "final": "One running. Stop Keycloak web login?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, events) = p.turn("assistant_turn", json!({"text": "what's going on in T3, and stop the keycloak one", "source": "typed", "speak": false}));
+    assert!(
+        !t3.calls("t3_thread_list").is_empty(),
+        "the overview read T3"
+    );
+    assert!(
+        t3.calls("t3_thread_interrupt").is_empty(),
+        "the stop is held: {events:?}"
+    );
+    let log = fx.root.log();
+    let overview = log
+        .iter()
+        .find(|l| l["tool"] == "coding_overview")
+        .expect("her overview call");
+    assert_ne!(overview["is_error"], json!(true), "{overview}");
+    assert!(
+        overview.to_string().contains("One running"),
+        "the overview's said: {overview}"
+    );
+}

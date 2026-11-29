@@ -2285,6 +2285,11 @@ pub fn is_yes(text: &str) -> bool {
             | "ok send it"
             | "okay send it"
             | "yes go ahead"
+            // Her coding-thread previews ask "Start it?" and "Post it?" (A19.3).
+            | "start it"
+            | "yes start it"
+            | "post it"
+            | "yes post it"
             | "haan"
             | "haan bhejo"
             | "all of them"
@@ -2768,6 +2773,17 @@ pub fn observe(
                 };
                 propose(conv, pr);
             }
+        }
+        // A local change too big to just run (organizing more than three coding threads) comes back as a preview.
+        Class::Local if reply["action"].as_i64().is_some() && reply["preview"].is_string() => {
+            propose(
+                conv,
+                Proposal::Pending {
+                    action: reply["action"].as_i64().unwrap_or_default(),
+                    title: reply["title"].as_str().unwrap_or(c.what).to_string(),
+                    preview: reply["preview"].as_str().unwrap_or("").to_string(),
+                },
+            );
         }
         Class::Local => {
             let said = reply["said"].as_str().unwrap_or(c.what).to_string();
