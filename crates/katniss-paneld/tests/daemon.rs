@@ -758,6 +758,52 @@ fn pause_sets_status() {
     assert_eq!(status["paused_reason"], "user");
 }
 
+/// Katniss pauses indexing while she listens and speaks (its GPU worker made her voice stall, 2026-11-29): her pause
+/// never lifts the person's, her resume never clears it, and hers lifts by itself.
+#[test]
+fn katniss_pauses_indexing_without_undoing_the_persons_pause() {
+    let root = temp();
+    fs::write(
+        root.join("config.toml"),
+        "roots=[]\nexcluded_folders=[]\nexcluded_types=[]\nindex_dir=\"index\"\nmodels_dir=\"models\"\nhotkey=\"SUPER + D\"\nindex_on_battery=false\nencoder_idle_seconds=600\nonboarded=false\ncode_roots=[]\ncode_excluded=[]\ncode_editor=\"\"\ncode_quiet_seconds=2\n[ui]\nreduce_motion=false\n",
+    )
+    .unwrap();
+    let d = start(root, &[]);
+    let mut stream = connect(&d);
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut call = |v: Value| {
+        send(&mut stream, &v);
+        loop {
+            let r = recv(&mut reader);
+            if r["id"] == v["id"] {
+                return r;
+            }
+        }
+    };
+    call(json!({"id":1,"op":"hello","protocol":2,"client":"test","pid":1}));
+    // The person paused: Katniss's pause and resume leave it alone.
+    call(json!({"id":2,"op":"pause"}));
+    assert_eq!(
+        call(json!({"id":3,"op":"pause","reason":"assistant","for_secs":1}))["reason"],
+        "kept"
+    );
+    assert_eq!(
+        call(json!({"id":4,"op":"resume","reason":"assistant"}))["resumed"],
+        false
+    );
+    assert_eq!(call(json!({"id":5,"op":"status"}))["paused_reason"], "user");
+    assert_eq!(call(json!({"id":6,"op":"resume"}))["resumed"], true);
+    // Katniss's own pause, timed: it lifts by itself.
+    call(json!({"id":7,"op":"pause","reason":"assistant","for_secs":1}));
+    assert_eq!(
+        call(json!({"id":8,"op":"status"}))["paused_reason"],
+        "assistant"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    let st = call(json!({"id":9,"op":"status"}));
+    assert!(st["paused_reason"].is_null(), "{st}");
+}
+
 fn groups_contain(hit: &Value, name: &str) -> bool {
     hit["groups"].as_array().is_some_and(|groups| {
         groups.iter().any(|g| {

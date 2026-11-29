@@ -609,7 +609,7 @@ fn handle_op(req: Request, conn: &mut Conn, state: &Arc<MockState>) {
                 }),
             );
         }
-        Op::PanelOpened | Op::Pause | Op::Resume => reply_ok(conn, id, json!({})),
+        Op::PanelOpened | Op::Pause { .. } | Op::Resume { .. } => reply_ok(conn, id, json!({})),
         Op::Typing { .. } => reply_ok(conn, id, json!({})),
         Op::Search {
             text,

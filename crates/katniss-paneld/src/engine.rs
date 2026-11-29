@@ -129,6 +129,8 @@ struct Engine {
     code_searcher: Mutex<Option<Searcher>>,
     last_reload: Mutex<Instant>,
     paused: AtomicBool,
+    /// Counts pauses, so a timed pause lifts only if no other pause came after it.
+    pause_gen: std::sync::atomic::AtomicU64,
     sync_wanted: AtomicBool,
     helper: Mutex<Option<Arc<Helper>>>,
     /// Which spawn `helper` is (0: none). Events carry the id of the helper that sent them: the
@@ -413,6 +415,7 @@ pub fn run(opts: EngineOpts) -> io::Result<()> {
         code_searcher: Mutex::new(open_code_searcher(&index_dir)),
         last_reload: Mutex::new(Instant::now()),
         paused: AtomicBool::new(false),
+        pause_gen: std::sync::atomic::AtomicU64::new(0),
         sync_wanted: AtomicBool::new(false),
         helper: Mutex::new(None),
         helper_id: AtomicU64::new(0),
@@ -824,29 +827,60 @@ fn handle_op(req: Request, conn: &mut Conn, engine: &Arc<Engine>) {
             reply_ok(conn, id, json!({}));
             prewarm(engine);
         }
-        Op::Pause => {
+        Op::Pause { reason, for_secs } => {
+            let reason = reason.unwrap_or_else(|| "user".into());
+            {
+                let status = engine.status.lock().expect("status");
+                // A pause the person made (or the disk being full) is never replaced by a passing one.
+                if engine.paused.load(Ordering::SeqCst)
+                    && status.paused_reason.as_deref() != Some(reason.as_str())
+                {
+                    drop(status);
+                    reply_ok(conn, id, json!({"paused": true, "reason": "kept"}));
+                    return;
+                }
+            }
+            let gen = engine.pause_gen.fetch_add(1, Ordering::SeqCst) + 1;
             engine.paused.store(true, Ordering::SeqCst);
             if let Some(helper) = engine.helper.lock().expect("helper").as_ref() {
                 helper.stop();
             }
             {
                 let mut status = engine.status.lock().expect("status");
-                status.paused_reason = Some("user".into());
+                status.paused_reason = Some(reason.clone());
                 status.phase = "paused".into();
             }
             engine.broadcast_status();
-            reply_ok(conn, id, json!({}));
-        }
-        Op::Resume => {
-            engine.paused.store(false, Ordering::SeqCst);
-            {
-                let mut status = engine.status.lock().expect("status");
-                status.paused_reason = None;
-                status.phase = "idle".into();
+            if let Some(secs) = for_secs.filter(|s| *s > 0) {
+                let eng = Arc::clone(engine);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(secs.min(600)));
+                    let mine = eng.pause_gen.load(Ordering::SeqCst) == gen
+                        && eng.status.lock().expect("status").paused_reason.as_deref()
+                            == Some(reason.as_str());
+                    if mine {
+                        eng.resume_indexing();
+                    }
+                });
             }
-            engine.broadcast_status();
-            engine.start_helper();
-            reply_ok(conn, id, json!({}));
+            reply_ok(conn, id, json!({"paused": true}));
+        }
+        Op::Resume { reason } => {
+            if let Some(r) = reason {
+                if engine
+                    .status
+                    .lock()
+                    .expect("status")
+                    .paused_reason
+                    .as_deref()
+                    != Some(r.as_str())
+                {
+                    reply_ok(conn, id, json!({"resumed": false}));
+                    return;
+                }
+            }
+            engine.resume_indexing();
+            reply_ok(conn, id, json!({"resumed": true}));
         }
         Op::Typing { text, code } => {
             reply_ok(conn, id, json!({}));
@@ -2684,6 +2718,18 @@ impl Engine {
             .ok()
             .and_then(|h| h.clone())
             .is_some_and(|h| h.running())
+    }
+
+    /// Indexing runs again (a resume, or a timed pause that lifted by itself).
+    fn resume_indexing(self: &Arc<Self>) {
+        self.paused.store(false, Ordering::SeqCst);
+        {
+            let mut status = self.status.lock().expect("status");
+            status.paused_reason = None;
+            status.phase = "idle".into();
+        }
+        self.broadcast_status();
+        self.start_helper();
     }
 
     fn start_helper(self: &Arc<Self>) {

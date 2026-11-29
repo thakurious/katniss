@@ -273,6 +273,7 @@ pub fn speak(
     reaper();
     stop();
     preempt_render();
+    crate::gpu::claim();
     let asked = Instant::now();
     // Wait for a line still finishing (it was told to stop) to hand the helper back.
     let deadline = Instant::now() + Duration::from_secs(15);

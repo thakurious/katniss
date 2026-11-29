@@ -15,6 +15,7 @@ mod detect;
 mod ears;
 mod embedding;
 mod face;
+mod gpu;
 mod idle;
 mod indexing;
 mod levels;

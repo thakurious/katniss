@@ -89,8 +89,19 @@ pub enum Op {
         topics: Vec<String>,
     },
     Status,
-    Pause,
-    Resume,
+    /// Stops indexing. `reason` defaults to `user`; another reason (`assistant`: Katniss is listening or speaking and
+    /// needs the GPU) never clears a pause the person made, and with `for_secs` it lifts by itself.
+    Pause {
+        #[serde(default)]
+        reason: Option<String>,
+        #[serde(default)]
+        for_secs: Option<u64>,
+    },
+    /// Starts indexing again; with a `reason`, only a pause made for that reason is lifted.
+    Resume {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     Sync {
         #[serde(default)]
         code: bool,
@@ -810,8 +821,8 @@ impl Op {
             Self::QuickLook { .. } => "quick_look",
             Self::Subscribe { .. } => "subscribe",
             Self::Status => "status",
-            Self::Pause => "pause",
-            Self::Resume => "resume",
+            Self::Pause { .. } => "pause",
+            Self::Resume { .. } => "resume",
             Self::Sync { .. } => "sync",
             Self::ConfigGet => "config_get",
             Self::ConfigSet { .. } => "config_set",

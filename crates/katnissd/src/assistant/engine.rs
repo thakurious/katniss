@@ -626,8 +626,10 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         }
     }
     let _ = (chimed, t);
-    // A line being rendered ahead gives the GPU voice back now: her reply mustn't wait for it.
+    // A line being rendered ahead gives the GPU voice back now: her reply mustn't wait for it; the file indexer
+    // pauses while she listens and speaks.
     crate::voice_warm::preempt_render();
+    crate::gpu::claim();
     prewarm(d, conv);
     warm_clips(d);
     if config(d).assistant.speak && mouth::Paced::from_env().is_none() {
