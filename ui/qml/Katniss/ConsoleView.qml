@@ -67,6 +67,17 @@ Item {
       item[key] = value
   }
 
+  // A block's text: the panel's `html` (already escaped, StyledText-ready), else her inline markup.
+  function textOf(b) {
+    if (!b)
+      return ""
+    if (b.html !== undefined)
+      return String(b.html)
+    if (b.blocks)
+      return b.blocks.map(x => root.textOf(x)).join("<br>")
+    return root.inline(b.text)
+  }
+
   // Inline markup of the renderer's blocks (**strong**, `code`, [label](url)) as Qt's StyledText, in the Island's ink.
   function inline(t) {
     var s = String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -541,7 +552,7 @@ Item {
         Text {
           visible: tb.b.type === "heading"
           width: parent.width
-          text: root.inline(tb.b.text)
+          text: root.textOf(tb.b)
           textFormat: Text.StyledText
           color: Tokens.islandInk
           wrapMode: Text.Wrap
@@ -553,7 +564,7 @@ Item {
         Text {
           visible: ["paragraph", "quote", "callout"].indexOf(tb.b.type) >= 0
           width: parent.width
-          text: root.inline(tb.b.text)
+          text: root.textOf(tb.b)
           textFormat: Text.StyledText
           color: tb.b.type === "paragraph" ? Tokens.islandInk : Tokens.islandDim
           linkColor: Tokens.islandGlowText
@@ -579,13 +590,38 @@ Item {
             }
             Text {
               width: tb.width - Tokens.px(20)
-              text: root.inline(typeof li.modelData === "string" ? li.modelData : li.modelData.text)
+              text: typeof li.modelData === "string" ? root.inline(li.modelData) : root.textOf(li.modelData)
               textFormat: Text.StyledText
               color: Tokens.islandInk
               wrapMode: Text.Wrap
               font.family: Type.sans
               font.features: Type.features
               font.pixelSize: Type.body.size
+            }
+          }
+        }
+        Repeater {
+          model: tb.b.type === "table" ? [tb.b.header || []].concat(tb.b.rows || []) : []
+          delegate: Row {
+            id: tr
+            required property var modelData
+            required property int index
+            spacing: Tokens.px(12)
+            Repeater {
+              model: tr.modelData
+              delegate: Text {
+                id: tc
+                required property var modelData
+                width: (tb.width - Tokens.px(12) * Math.max(0, tr.modelData.length - 1)) / Math.max(1, tr.modelData.length)
+                elide: Text.ElideRight
+                text: typeof tc.modelData === "string" ? tc.modelData : root.textOf(tc.modelData)
+                textFormat: Text.StyledText
+                color: tr.index === 0 ? Tokens.islandDim : Tokens.islandInk
+                font.family: Type.sans
+                font.features: Type.features
+                font.pixelSize: Type.caption.size + 1
+                font.weight: tr.index === 0 ? Font.Medium : Font.Normal
+              }
             }
           }
         }

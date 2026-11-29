@@ -289,6 +289,8 @@ struct Conv {
     card: Vec<Value>,
     /// Its tab's title, from the request that opened it (a follow-up never renames it: "Those progress", 2026-11-29).
     title: Option<String>,
+    /// Only the host answered it (a timer, "what are you doing?"): no tab of its own unless it shows something.
+    host_only: bool,
 }
 
 impl Conv {
@@ -315,6 +317,7 @@ impl Conv {
             task: None,
             card: Vec::new(),
             title: None,
+            host_only: false,
         }
     }
 }
@@ -328,6 +331,8 @@ struct Engine {
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
 /// The daemon, for the announcer, the watchers and the face's attention events (set by [`init`]).
 static DAEMON: OnceLock<Arc<Daemon>> = OnceLock::new();
+/// When a tab was last switched to (a correction moments later switches again).
+static LAST_SWITCH: Mutex<Option<Instant>> = Mutex::new(None);
 /// The stream the person spoke to last (A18.4): its steps and host lines are said; the others' are shown.
 static FOCUS: Mutex<i64> = Mutex::new(0);
 /// When the person last said something (a request routed, the key going up).
@@ -2230,6 +2235,20 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             },
         );
         let mut extra = String::new();
+        {
+            let sys = d.sys().clone();
+            if let Some(pct) = sys.battery_pct {
+                extra.push_str(&format!(
+                    "Battery {:.0} %, {}.\n",
+                    pct,
+                    if sys.on_battery == Some(true) {
+                        "on battery"
+                    } else {
+                        "on AC power"
+                    }
+                ));
+            }
+        }
         extra.push_str(&streams_text(conv));
         extra.push_str(&card_text(visible_stream()));
         extra.push_str(&super::working::text());
@@ -2648,6 +2667,11 @@ fn context_people(d: &Daemon) -> Vec<String> {
 
 /// A routed request the host answers itself (no model): it ends the turn with what the op said.
 fn host_work(d: &Arc<Daemon>, conv: i64, ask: &Ask, work: HostWork) {
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if c.n <= 1 {
+            c.host_only = true;
+        }
+    }
     update(
         conv,
         "heard",
@@ -2704,6 +2728,11 @@ fn host_work(d: &Arc<Daemon>, conv: i64, ask: &Ask, work: HostWork) {
 }
 
 fn fast_path(d: &Arc<Daemon>, conv: i64, f: fast::Fast) {
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if c.n <= 1 {
+            c.host_only = true;
+        }
+    }
     match f {
         fast::Fast::Stop => {
             let _ = mouth(d).stop();
@@ -2957,6 +2986,36 @@ fn route_turn(
     let understood = katniss_core::heard::cleanup(text, &vocab);
     let sc = scene(d);
     let mut r = orchestra::route(&understood, &sc);
+    // "No, I meant the mail one" right after a tab switch corrects the switch (real use, 2026-11-29).
+    if orchestra::is_correction(&understood)
+        && lock(&LAST_SWITCH)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(orchestra::CORRECTION_SECS as u64))
+    {
+        let said = orchestra::norm(&understood).replace('\'', "");
+        let rest = [
+            "no i meant the ",
+            "no i meant ",
+            "i meant the ",
+            "i meant ",
+            "no the ",
+            "no ",
+        ]
+        .iter()
+        .find_map(|p| said.strip_prefix(p).map(str::to_string))
+        .unwrap_or(said.clone());
+        let subj = rest
+            .trim_end_matches(" one")
+            .trim_end_matches(" tab")
+            .to_string();
+        if let Ok(t) = tab_by_subject(&subj) {
+            show_tab(t);
+            let title = lock(&ENGINE.convs)
+                .get(&t)
+                .map(tab_title)
+                .unwrap_or_default();
+            return proto::ok(id, json!({"stream": t, "said": format!("{title}.")}));
+        }
+    }
     // Her console (A21.5): "show me the Slack one", "next tab", "show me everything", "hide", "pin it", "bigger".
     if let Some((op, params)) = orchestra::console_cmd(&understood) {
         // "show me the X one" only when a tab is about X: otherwise it is a request ("show me the sprint").
@@ -2978,7 +3037,19 @@ fn route_turn(
     }
     // A request about the rows on screen ("move the first one", "assign those to Robin") belongs to the stream that shows
     // them (A21.6): it has the rows as context and its own tools' results.
-    if r == orchestra::Route::New && sc.card && orchestra::mentions_rows(&understood) {
+    // The visible stream first: `visible_stream` takes the streams' lock itself (calling it inside `lock(..).get(..)`
+    // deadlocked).
+    let vis_now = visible_stream();
+    let just_answered = lock(&ENGINE.convs).get(&vis_now).is_some_and(|c| {
+        !c.busy
+            && c.ended.is_some_and(|e| {
+                e.elapsed() < Duration::from_secs(orchestra::FOLLOW_UP_SECS as u64)
+            })
+    });
+    if r == orchestra::Route::New
+        && (sc.card || just_answered)
+        && orchestra::mentions_rows(&understood)
+    {
         r = orchestra::Route::To {
             stream: visible_stream(),
             why: orchestra::Why::It,
@@ -3553,7 +3624,37 @@ pub fn drop_op(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
 pub fn attention_list(d: &Arc<Daemon>) -> crate::ops::OpResult {
     let a = attention();
     let mut parts: Vec<String> = Vec::new();
-    let streams = a["streams"].as_array().cloned().unwrap_or_default();
+    // Not the stream asking "what are you doing?" (it counted itself as "working on a request", real use 2026-11-29),
+    // nor streams only the host answered.
+    let (host_only, focus) = {
+        let convs = lock(&ENGINE.convs);
+        let h: Vec<i64> = convs
+            .values()
+            .filter(|c| c.host_only)
+            .map(|c| c.id)
+            .collect();
+        (h, *lock(&FOCUS))
+    };
+    let streams: Vec<Value> = a["streams"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| {
+            !s["conversation"]
+                .as_i64()
+                .is_some_and(|c| host_only.contains(&c) || c == focus)
+        })
+        .collect();
+    let open: Vec<String> = {
+        let convs = lock(&ENGINE.convs);
+        streams
+            .iter()
+            .filter(|s| s["thinking"] != json!(true))
+            .filter_map(|s| convs.get(&s["conversation"].as_i64()?).map(tab_title))
+            .take(4)
+            .collect()
+    };
     let thinking: Vec<String> = streams
         .iter()
         .filter(|s| s["thinking"] == json!(true))
@@ -3589,10 +3690,16 @@ pub fn attention_list(d: &Arc<Daemon>) -> crate::ops::OpResult {
         parts.push(format!("a draft for {}", dr.name()));
     }
     let mut said = if parts.is_empty() {
-        "Nothing right now.".to_string()
+        "Nothing is running right now.".to_string()
     } else {
         format!("I'm {}.", super::tasks::join_and(&parts))
     };
+    if !open.is_empty() {
+        said.push_str(&format!(
+            " Open: {}.",
+            super::tasks::join_and(&open.iter().map(|t| t.to_lowercase()).collect::<Vec<_>>())
+        ));
+    }
     match waits.len() {
         0 => {}
         1 => said.push_str(&format!(" Waiting for you: {}.", waits[0])),
@@ -4074,6 +4181,7 @@ pub fn console_block() -> Value {
     let mut list: Vec<&Conv> = convs
         .values()
         .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id))
+        .filter(|c| !c.host_only || c.id == vis || !c.card.is_empty())
         .filter(|c| {
             c.busy
                 || c.id == vis
@@ -4220,6 +4328,7 @@ fn mark_seen(conv: i64) {
 
 /// Shows a tab: it becomes the visible one, and its waiting item takes the floor (the visible tab holds it, D55 (5)).
 fn show_tab(conv: i64) {
+    *lock(&LAST_SWITCH) = Some(Instant::now());
     *lock(&VISIBLE) = conv;
     *lock(&FOCUS) = conv;
     {

@@ -40,7 +40,10 @@ in square brackets, at the start; they are never spoken.
 as a heading (# 7 open in this sprint, 2 overdue), then the evidence; no preamble, no sign-off. Never retype rows a tool \
 returned: name the call in a fenced results block and the screen draws its rows: ```results / from: <tool name> / title: \
 <heading> / columns: <fields of its rows> / where: <field op value> (ops = != < > ~, joined by and; today is today's date) \
-/ sort: <field> [desc] / limit: <n> / ```. Three or fewer plain items are a list. IDs, links, exact dates and numbers in \
+/ sort: <field> [desc] / limit: <n> / ```. Things with two or more attributes (issues, todos, \
+messages, pull requests, calls) are a results block even when the rows are already in what you were told up front: name \
+the read tool that lists them (list_jira_issues, list_todos, list_prs) and the screen fetches it. Three or fewer plain \
+items are a list. IDs, links, exact dates and numbers in \
 digits belong there, not in speech; say when you show part (\"7 of 23\"). Only what this turn's tools found or what is on \
 the screen. Up to three next steps the person could say, one per line, in a ```suggestions block. About 250 words at most. \
 When the card is the answer, the spoken part is just its headline (\"Seven, two overdue.\").

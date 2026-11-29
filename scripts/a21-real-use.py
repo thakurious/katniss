@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""A21 by hand, as the person would use it: a working session against the LIVE daemon and the live Island, her real
+model, every request a try-out (`dry_run`: nothing is changed or sent; previews stop at the preview). Typed, not spoken
+(her voice stays quiet). For each step: what was said, how long until the outcome, where it went (which stream/tab), what
+she answered, and a picture of the Island's area (`grim`, the top centre only).
+
+    KATNISS_LIVE=1 python3 -I scripts/a21-real-use.py [out dir]
+
+Opt-in (D49): it uses the model on her account; the run prints how many requests it made. Stdlib only."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STEPS = [
+    "what's on my plate today?",
+    "how many of my Jira tasks are pending?",
+    "only the in progress ones",
+    "sort them by priority",
+    "what's the second one about?",
+    "move the first one to done",
+    "check what Robin sent me on Slack today",
+    "reply to him that I'll look at it after lunch",
+    "any important mail today?",
+    "show me the Jira one",
+    "what are you doing?",
+    "remind me to check the deploy at five",
+    "set a 25 minute timer for tea",
+    "how much battery do I have?",
+    "what's using the most memory right now?",
+    "hide it",
+    "bring it back",
+    "scroll down",
+    "show me the Robin one",
+    "no, I meant the mail one",
+    "close the finished ones",
+]
+
+
+class Conn:
+    def __init__(self):
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.connect(os.environ["XDG_RUNTIME_DIR"] + "/katniss/katnissd.sock")
+        self.s.settimeout(240)
+        self.f = self.s.makefile("rw")
+        self.n = 0
+        self.send("hello", {"protocol": 1, "client": "a21-real-use"})
+        self.read_reply(self.n)
+
+    def send(self, op, params):
+        self.n += 1
+        self.f.write(json.dumps(dict(params, id=self.n, op=op)) + "\n")
+        self.f.flush()
+        return self.n
+
+    def line(self):
+        return json.loads(self.f.readline())
+
+    def read_reply(self, rid):
+        while True:
+            v = self.line()
+            if v.get("id") == rid:
+                return v
+
+
+def turn(c, text):
+    rid = c.send("assistant_turn", {"text": text, "source": "typed", "speak": False, "dry_run": True})
+    t0 = time.time()
+    conv = None
+    while True:
+        v = c.line()
+        if v.get("id") == rid:
+            if not v.get("ok"):
+                return {"error": v.get("error"), "secs": time.time() - t0}
+            if "turn" not in v:  # answered by the host (a card op, a tab switch, hide)
+                return {"host": True, "said": v.get("said"), "secs": time.time() - t0, "conversation": v.get("stream")}
+            conv = v.get("conversation")
+            continue
+        if v.get("event") and v.get("conversation") == conv:
+            st = v["state"]["state"]
+            last = v.get("kind") not in ("proposal", "state", "card", "attention", "news") or (
+                v.get("kind") != "card" and "say" in v)
+            if last and st in ("done", "asking", "confirm", "error"):
+                return {"conversation": conv, "state": st, "said": v.get("say"), "secs": time.time() - t0,
+                        "show": [b.get("type") for b in v.get("show") or []],
+                        "tools": None}
+
+
+def island():
+    try:
+        out = subprocess.run(["katniss-panel", "island", "list"], capture_output=True, text=True, timeout=5).stdout
+        acts = json.loads(out or "[]")
+        for a in acts if isinstance(acts, list) else acts.get("activities", []):
+            if a.get("id") == "katniss.voice":
+                c = a.get("console") or {}
+                return {"shape": c.get("shape") or ("face" if a.get("voice") else None),
+                        "tabs": [(t.get("title"), t.get("glyph"), t.get("visible")) for t in c.get("tabs", [])],
+                        "rows": [len(b.get("rows", [])) for t in c.get("turns", []) for b in t.get("blocks", [])
+                                 if b.get("type") == "results"],
+                        "folded": (a.get("voice") or {}).get("folded")}
+    except Exception as e:  # noqa: BLE001 (a report)
+        return {"error": str(e)}
+    return {"shape": None}
+
+
+def main():
+    if os.environ.get("KATNISS_LIVE") != "1":
+        sys.exit("this uses her model on her account (D49): run with KATNISS_LIVE=1")
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
+        f"~/.cache/katniss-build/real-use-{time.strftime('%Y%m%d-%H%M%S')}"))
+    out.mkdir(parents=True, exist_ok=True)
+    c = Conn()
+    rows = []
+    for i, text in enumerate(STEPS, 1):
+        r = turn(c, text)
+        time.sleep(1.2)  # the Island catches up
+        isl = island()
+        shot = out / f"{i:02d}.png"
+        subprocess.run(["grim", "-g", "318,0 900x720", str(shot)], capture_output=True, timeout=10)
+        rows.append({"step": i, "said_by_me": text, **r, "island": isl})
+        print(json.dumps(rows[-1])[:400], flush=True)
+        time.sleep(1.0)
+    json.dump(rows, open(out / "steps.json", "w"), indent=1)
+    print(f"\nRun: {out}")
+
+
+if __name__ == "__main__":
+    main()

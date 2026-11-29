@@ -381,6 +381,9 @@ const OPENERS: &[&str] = &[
     "mute",
     "undo",
     "run",
+    "any",
+    "anything",
+    "hows",
 ];
 
 fn first_word(t: &str) -> &str {
@@ -780,8 +783,12 @@ pub fn is_follow_up(text: &str) -> bool {
         || t.starts_with("and who")
         || t.starts_with("anything")
         || t.starts_with("any ")
-        || t.starts_with("which of")
-        || t.starts_with("how many of")
+        || (t.starts_with("which of those")
+            || t.starts_with("which of them")
+            || t.starts_with("which of these"))
+        || (t.starts_with("how many of those")
+            || t.starts_with("how many of them")
+            || t.starts_with("how many of these"))
         || t.starts_with("and the ")
         || t.starts_with("only ")
         || t.starts_with("just the")
@@ -1179,6 +1186,7 @@ pub fn route(text: &str, s: &Scene) -> Route {
                     .partial_cmp(&b.answered_secs)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
+            .filter(|x| !new_domain(text, &x.words))
         {
             return Route::To {
                 stream: x.id,
@@ -1429,6 +1437,36 @@ pub fn mentions_rows(text: &str) -> bool {
     ]
     .iter()
     .any(|w| t.contains(w))
+}
+
+/// Whether the words bring in a kind of thing the stream never touched ("any important mail today?" after a question
+/// about the sprint is a new request, "anything due tomorrow?" after the day's plate is not; real use, 2026-11-29).
+pub fn new_domain(text: &str, stream_words: &[String]) -> bool {
+    const DOMAINS: &[&[&str]] = &[
+        &["mail", "email", "emails", "inbox", "gmail"],
+        &["slack", "message", "messages", "dm", "dms", "channel"],
+        &["jira", "ticket", "tickets", "issue", "issues", "sprint"],
+        &["pr", "prs", "pull", "review", "reviews", "ci"],
+        &["call", "calls", "meeting", "meetings"],
+        &["todo", "todos", "task", "tasks", "reminder"],
+        &["commit", "commits", "branch"],
+        &["thread", "threads", "agent"],
+        &["timer", "timers", "time", "logged"],
+        &[
+            "battery",
+            "memory",
+            "cpu",
+            "process",
+            "processes",
+            "app",
+            "apps",
+        ],
+    ];
+    let words: Vec<String> = flat(text).split_whitespace().map(str::to_string).collect();
+    DOMAINS.iter().any(|d| {
+        words.iter().any(|w| d.contains(&w.as_str()))
+            && !stream_words.iter().any(|w| d.contains(&w.as_str()))
+    })
 }
 
 /// A follow-up that refers to the answer just given ("and which of those …") is the follow-up rule's, not "it"'s.

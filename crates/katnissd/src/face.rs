@@ -219,6 +219,7 @@ pub fn tool_chip(name: &str) -> (String, &'static str) {
         ("search", "Search", "search"),
         ("project", "Projects", "folder"),
         ("commit", "Commits", "git-commit-horizontal"),
+        ("proc", "Processes", "cpu"),
         ("pr", "Pull requests", "git-pull-request"),
         ("clip", "Clipboard", "clipboard"),
         ("panel", "Desktop", "monitor"),

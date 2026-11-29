@@ -215,6 +215,9 @@ Item {
     height: targetHeight
     radius: Math.min(height / 2, root.expanded || root.voiced ? 22 : 15)
     color: root.fill
+    // Her console is large and as dark as many windows: a faint edge keeps it a shape of its own (real-use, 2026-11-29).
+    border.width: root.consoled ? 1 : 0
+    border.color: Qt.rgba(1, 1, 1, 0.10)
     clip: true
     opacity: root.mode === "hidden" ? 0 : 1
     transformOrigin: Item.Top
