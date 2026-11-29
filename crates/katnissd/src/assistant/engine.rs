@@ -24,7 +24,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::brain::{self, Brain};
 use super::mouth::{self, slot, Kind, Mouth};
 use super::undo::{self, Undo};
-use super::{ack, context, fast, narrate, speech, stats};
+use super::{ack, context, fast, narrate, orchestra, speech, stats};
 use crate::state::{now, Daemon};
 use chrono::{TimeZone, Timelike};
 
@@ -77,6 +77,8 @@ pub enum Proposal {
     },
     /// A held `system`/`spend` call (`assistant::hold`): `confirm_answer` runs it.
     Held { held: u64, question: String },
+    /// An armed action (A18.6): the person's yes arms the watch that will do it once.
+    Arm { task: i64, title: String },
 }
 
 impl Proposal {
@@ -88,12 +90,14 @@ impl Proposal {
                 preview,
             } => json!({"pending": action, "title": title, "preview": preview}),
             Proposal::Held { held, question } => json!({"held": held, "title": question}),
+            Proposal::Arm { task, title } => json!({"arm": task, "title": title}),
         }
     }
     fn title(&self) -> &str {
         match self {
             Proposal::Pending { title, .. } => title,
             Proposal::Held { question, .. } => question,
+            Proposal::Arm { title, .. } => title,
         }
     }
 }
@@ -267,6 +271,40 @@ struct Conv {
     prev_state: Option<State>,
     /// When the person last said no to one of her previews.
     last_no: Option<Instant>,
+    /// What it is about (A18.3), for routing and the reply's opener: "Jazer", "the auth thread".
+    subject: Option<String>,
+    /// The words that name it (its requests' content words, people, keys).
+    words: Vec<String>,
+    /// When the person last asked it something, and when its last answer ended.
+    asked: Option<Instant>,
+    /// The task it was started for (a card, A18.7), if any.
+    task: Option<i64>,
+}
+
+impl Conv {
+    fn new(id: i64, dry_run: bool) -> Self {
+        Self {
+            id,
+            dry_run,
+            brain: None,
+            busy: false,
+            turn: None,
+            n: 0,
+            last_used: Instant::now(),
+            notes: Vec::new(),
+            tx: None,
+            starting: false,
+            undos: Vec::new(),
+            released: None,
+            ended: None,
+            prev_state: None,
+            last_no: None,
+            subject: None,
+            words: Vec::new(),
+            asked: None,
+            task: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -276,6 +314,156 @@ struct Engine {
 }
 
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+/// The daemon, for the announcer, the watchers and the face's attention events (set by [`init`]).
+static DAEMON: OnceLock<Arc<Daemon>> = OnceLock::new();
+/// The stream the person spoke to last (A18.4): its steps and host lines are said; the others' are shown.
+static FOCUS: Mutex<i64> = Mutex::new(0);
+/// When the person last said something (a request routed, the key going up).
+static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Starts what runs beside the conversations (A18): the watchers, the announcer, T3's events.
+pub fn init(d: &Arc<Daemon>) {
+    if DAEMON.set(d.clone()).is_err() {
+        return;
+    }
+    super::watch::spawn(d.clone());
+    super::announce::spawn(d.clone());
+    crate::t3::spawn(d.clone());
+}
+
+fn spoke_now() {
+    *lock(&LAST_REQUEST) = Some(Instant::now());
+}
+
+/// Seconds since anything was said, by her or the person (the announcer waits for a pause, A18.5).
+pub fn quiet_secs() -> f64 {
+    let mine = MOUTH
+        .get()
+        .and_then(|m| m.last().1)
+        .map(|t| t.elapsed().as_secs_f64());
+    let theirs = lock(&LAST_REQUEST).map(|t| t.elapsed().as_secs_f64());
+    match (mine, theirs) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        (None, None) => f64::MAX,
+    }
+}
+
+/// An op run as the person: a confirmation they gave, an armed action, a draft becoming its preview.
+pub fn run_as_person(d: &Arc<Daemon>, op: &str, params: Value) -> crate::ops::OpResult {
+    run_op(d, Target::Katniss, op, params).map_err(|(code, m)| {
+        let c = match code.as_str() {
+            "not_found" => Code::NotFound,
+            "bad_request" => Code::BadRequest,
+            "not_ready" => Code::NotReady,
+            "forbidden" => Code::Forbidden,
+            _ => Code::Internal,
+        };
+        (c, m)
+    })
+}
+
+/// Says a task's news in her voice (the announcer chose the moment). The floor item it offers, if any, holds the
+/// floor from when it is heard.
+pub fn say_news(d: &Arc<Daemon>, text: &str, stream: Option<i64>, item: Option<u64>) -> bool {
+    if !config(d).assistant.speak {
+        return true;
+    }
+    let mut line = mouth::Line::new(Kind::News, text).of(mouth::Meta {
+        conv: stream.unwrap_or(0),
+        turn: 0,
+        slot: slot::NEWS,
+        cell: None,
+        t0: Instant::now(),
+        situation: json!({"news": true}),
+        mood: None,
+        style: None,
+    });
+    if let Some(i) = item {
+        line.on_end = Some(Box::new(move || super::floor::refresh(i)));
+    }
+    mouth(d).say(line)
+}
+
+/// Sends an announcement to the Island and the Assistant view.
+pub fn emit_news(text: &str, items: Value) {
+    let v = json!({"event": "assistant", "conversation": 0, "turn": 0, "kind": "news", "say": text, "items": items,
+                   "state": {"state": "news", "text": text, "steps": [], "choices": [], "buttons": [], "tone": "accent"}});
+    lock(&ENGINE.subs).retain(|s| s.send(v.clone()).is_ok());
+    attention_changed();
+}
+
+/// What the person's attention is wanted for, now: live streams, what waits, what is watched (A18.9).
+pub fn attention() -> Value {
+    let streams: Vec<Value> = {
+        let convs = lock(&ENGINE.convs);
+        let mut v: Vec<&Conv> = convs
+            .values()
+            .filter(|c| {
+                c.turn.is_some() && (c.busy || c.last_used.elapsed() < Duration::from_secs(10 * 60))
+            })
+            .collect();
+        v.sort_by_key(|c| std::cmp::Reverse(c.id));
+        v.iter()
+            .take(6)
+            .map(|c| {
+                let t = c.turn.as_ref();
+                let state = t.map_or("done", |t| t.state.word());
+                json!({"conversation": c.id, "subject": c.subject, "state": if c.busy && state == "done" { "working" } else { state },
+                       "thinking": c.busy, "text": t.map(|t| t.snapshot()["text"].clone()).unwrap_or_default(),
+                       "heard": t.map(|t| t.understood.clone())})
+            })
+            .collect()
+    };
+    let holder = super::floor::holder();
+    let waiting = super::floor::waiting();
+    let (tasks, news, missed) = match DAEMON.get() {
+        Some(d) => {
+            let db = d.db();
+            let live = super::tasks::list(&db, super::tasks::LIVE);
+            let unheard: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM assistant_news WHERE state IN ('waiting','island')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let missed: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM assistant_news WHERE state = 'muted'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            (live, unheard, missed)
+        }
+        None => (Vec::new(), 0, 0),
+    };
+    let worst = tasks
+        .iter()
+        .map(|t| match t.state.as_str() {
+            "needs_you" | "proposed" => (0, "needs_you"),
+            _ => (2, "active"),
+        })
+        .min()
+        .map(|x| x.1);
+    json!({"streams": streams,
+           "floor": holder.map(|i| json!({"item": i.id, "conversation": i.stream, "title": i.title, "ask": i.ask,
+                                           "kind": match i.kind { super::floor::Kind::Question { .. } => "question",
+                                                                   super::floor::Kind::Preview => "preview",
+                                                                   super::floor::Kind::Offer { .. } => "offer" }})),
+           "waiting": waiting.iter().map(|i| json!({"item": i.id, "conversation": i.stream, "title": i.title})).collect::<Vec<_>>(),
+           "tasks": {"active": tasks.len(), "worst": worst,
+                     "list": tasks.iter().take(8).map(|t| json!({"task": t.id, "kind": t.kind, "name": t.name(),
+                         "state": t.state, "glyph": t.glyph()})).collect::<Vec<_>>()},
+           "news": news, "missed": missed})
+}
+
+/// Tells the Island and the Assistant view that what waits or is watched changed.
+pub fn attention_changed() {
+    let v = json!({"event": "assistant", "conversation": 0, "turn": 0, "kind": "attention", "attention": attention()});
+    lock(&ENGINE.subs).retain(|s| s.send(v.clone()).is_ok());
+}
 static MOUTH: OnceLock<Mouth> = OnceLock::new();
 static CLIENT: OnceLock<katniss_llm::Client> = OnceLock::new();
 static REAPER: std::sync::Once = std::sync::Once::new();
@@ -299,6 +487,11 @@ fn journal(d: Arc<Daemon>) -> mouth::Journal {
     Box::new(move |r: mouth::Record| {
         if r.meta.conv == 0 {
             return;
+        }
+        if r.outcome == mouth::Outcome::Said
+            && matches!(r.meta.slot_now(), slot::CONFIRM | slot::QUESTION)
+        {
+            super::floor::heard(r.meta.conv);
         }
         let ms = |t: Instant| -> i64 {
             if t >= r.meta.t0 {
@@ -494,26 +687,7 @@ fn conversation(d: &Daemon, p: &Map<String, Value>, source: &str) -> Result<i64,
     prune(d, cfg.assistant.keep_days);
     let id = new_conversation(d, source, dry_run)?;
     convs = lock(&ENGINE.convs);
-    convs.insert(
-        id,
-        Conv {
-            id,
-            dry_run,
-            brain: None,
-            busy: false,
-            turn: None,
-            n: 0,
-            last_used: Instant::now(),
-            notes: Vec::new(),
-            tx: None,
-            starting: false,
-            undos: Vec::new(),
-            released: None,
-            ended: None,
-            prev_state: None,
-            last_no: None,
-        },
-    );
+    convs.insert(id, Conv::new(id, dry_run));
     Ok(id)
 }
 
@@ -599,7 +773,17 @@ fn reaper(d: &Arc<Daemon>) {
                     }
                 }
             }
+            let gone: Vec<i64> = convs
+                .values()
+                .filter(|c| !c.busy && c.last_used.elapsed() >= FORGET)
+                .map(|c| c.id)
+                .collect();
             convs.retain(|_, c| c.busy || c.last_used.elapsed() < FORGET);
+            drop(convs);
+            for g in gone {
+                super::floor::remove_stream(g);
+                super::working::forget_stream(g);
+            }
         });
     });
 }
@@ -818,6 +1002,37 @@ struct Ask {
     carry: Vec<Proposal>,
     /// The words whisper was least sure of, with its probability (A17.11 part 1: the doubt goes to her).
     doubt: Vec<(String, f64)>,
+    /// For a stream still thinking: wait for its turn to end, then run (a correction, a follow-up), instead of
+    /// starting a stream beside it.
+    queue: bool,
+    /// Done by the host without the model (A18's routes: an answer to the floor, a draft line, "what are you doing").
+    host: Option<HostWork>,
+}
+
+/// What the host does for a routed request, with no model.
+#[derive(Debug, Clone)]
+enum HostWork {
+    /// Says this and ends in that state (an offered next step asked again, "Okay.").
+    Say(State, String),
+    /// Runs one op as the person; a preview it makes waits on the floor, an armed watch waits for the yes.
+    Op { op: &'static str, params: Value },
+}
+
+impl Ask {
+    fn words(heard: &str, source: &str, speak: bool, screen: Option<Value>) -> Self {
+        Self {
+            heard: heard.into(),
+            framed: None,
+            source: source.into(),
+            speak,
+            screen,
+            raw: true,
+            carry: Vec::new(),
+            doubt: Vec::new(),
+            queue: false,
+            host: None,
+        }
+    }
 }
 
 /// `assistant_turn {text, conversation?, source?, context?, speak?, dry_run?}`: replies `{conversation, turn}`, then
@@ -837,6 +1052,13 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
     let source = p.get("source").and_then(Value::as_str).unwrap_or("typed");
     if !matches!(source, "voice" | "typed" | "cli") {
         return bad(id, "\"source\" is voice, typed or cli");
+    }
+    spoke_now();
+    // Without a conversation (the talk key, the Island's box, the CLI) the orchestrator decides where the words go
+    // (A18.3); the ears name only the warm spare stream they opened at key-down (`route`).
+    let named = p.get("conversation").and_then(Value::as_i64);
+    if named.is_none() || p.get("route") == Some(&json!(true)) {
+        return route_turn(d, id, text, source, p, tx);
     }
     let conv = match conversation(d, p, source) {
         Ok(c) => c,
@@ -866,6 +1088,8 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
                 .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
                 .take(5)
                 .collect(),
+            queue: false,
+            host: None,
         },
         tx,
     )
@@ -879,8 +1103,10 @@ fn speaks(d: &Daemon, source: &str, p: &Map<String, Value>) -> bool {
 
 fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
     reaper(d);
+    let max = config(d).assistant.streams_max.max(1);
     let n = {
         let mut convs = lock(&ENGINE.convs);
+        let thinking = convs.values().filter(|x| x.busy && x.id != conv).count();
         let Some(c) = convs.get_mut(&conv) else {
             return proto::err(
                 Some(id),
@@ -890,19 +1116,26 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
         };
         if c.busy {
             // Her question was already asked (the person has it); her process is only finishing the turn. The answer
-            // waits for it instead of being refused.
+            // waits for it instead of being refused. A correction or follow-up waits for its stream too (A18.3).
             let settled = c.turn.as_ref().is_some_and(|t| t.settled);
-            if !settled {
-                return proto::err(
-                    Some(id),
-                    Code::Busy,
-                    "I'm still answering; say stop first, or wait for me to finish.",
-                );
+            if !settled && !ask.queue {
+                // Nothing is refused as busy (A18.3): a new request runs beside it, in a stream of its own.
+                let dry = c.dry_run;
+                drop(convs);
+                let mut q = Map::new();
+                q.insert("dry_run".into(), json!(dry));
+                return match new_stream(d, &q, &ask.source) {
+                    Ok(new) => {
+                        name_stream(d, new, &ask.heard);
+                        start(d, id, new, ask, tx)
+                    }
+                    Err(e) => proto::err(Some(id), Code::Internal, e),
+                };
             }
             drop(convs);
             let (d, tx) = (d.clone(), tx.clone());
             std::thread::spawn(move || {
-                let end = Instant::now() + Duration::from_secs(60);
+                let end = Instant::now() + Duration::from_secs(if ask.queue { 240 } else { 60 });
                 while lock(&ENGINE.convs).get(&conv).is_some_and(|c| c.busy) && Instant::now() < end
                 {
                     std::thread::sleep(Duration::from_millis(20));
@@ -914,9 +1147,42 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
             });
             return Value::Null;
         }
+        // As many streams think at once as the machine carries (A18.3, `assistant.streams_max`); one more waits for
+        // the next free one ("Right after this one.").
+        if thinking >= max && ask.host.is_none() {
+            drop(convs);
+            let (d, tx) = (d.clone(), tx.clone());
+            if ask.speak {
+                let line =
+                    mouth::Line::new(Kind::Speech, "Right after this one.").of(mouth::Meta {
+                        conv,
+                        slot: slot::HOST,
+                        ..mouth::Meta::default()
+                    });
+                mouth(&d).say(line);
+            }
+            std::thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(300);
+                while Instant::now() < end
+                    && lock(&ENGINE.convs)
+                        .values()
+                        .filter(|x| x.busy && x.id != conv)
+                        .count()
+                        >= max
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let r = start(&d, id, conv, ask, &tx);
+                if !r.is_null() {
+                    let _ = tx.send(r);
+                }
+            });
+            return Value::Null;
+        }
         c.busy = true;
         c.n += 1;
         c.last_used = Instant::now();
+        c.asked.get_or_insert_with(Instant::now);
         c.tx = Some(tx.clone());
         // The clock starts at key-up when the ears said so a moment ago (whisper ran in between), else now.
         let t0 = c
@@ -952,6 +1218,8 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
         }
     }
     let _ = tx.send(proto::ok(id, json!({"conversation": conv, "turn": n})));
+    spare(d);
+    attention_changed();
     let d = d.clone();
     std::thread::spawn(move || {
         run(&d, conv, ask);
@@ -967,8 +1235,28 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
                 save(&d, conv, &t);
             }
         }
+        attention_changed();
     });
     Value::Null
+}
+
+/// Warm spares (A18.3): while any stream thinks, one more process waits ready for the next request.
+fn spare(d: &Arc<Daemon>) {
+    let has_spare = lock(&ENGINE.convs).values().any(|c| {
+        c.n == 0
+            && c.turn.is_none()
+            && c.subject.is_none()
+            && !c.dry_run
+            && (c.brain.is_some() || c.starting)
+    });
+    if has_spare {
+        return;
+    }
+    let mut q = Map::new();
+    q.insert("dry_run".into(), json!(false));
+    if let Ok(conv) = conversation(d, &q, "voice") {
+        prewarm(d, conv);
+    }
 }
 
 /// One op run as the person (the fast path, a confirmation, an undo): `Ok` is its reply.
@@ -1113,6 +1401,17 @@ fn say_line(
         if !t.speak || t.stopped {
             return false;
         }
+        // Two streams thinking: only the one the person spoke to last says its steps and host lines (A18.4).
+        let minor = matches!(kind, Kind::Ack | Kind::Host)
+            || matches!(
+                slot_name,
+                slot::STEP | slot::HOST | slot::PARTIAL | slot::STILL
+            ) && cell
+                .as_ref()
+                .is_none_or(|c| *c.lock().unwrap_or_else(|e| e.into_inner()) == slot::STEP);
+        if minor && *lock(&FOCUS) != conv && *lock(&FOCUS) != 0 {
+            return false;
+        }
         let words = speech::plain(&text);
         if words.is_empty() || kind != Kind::Ack && speech::repeats(&words, &t.said) {
             return false;
@@ -1168,6 +1467,8 @@ fn slot_of(state: State) -> &'static str {
 /// asked as soon as she asked it) sends nothing more.
 fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
     let say = speech::untag(&say);
+    // Two streams in flight: each reply opens with what it is about ("About Jazer: …", A18.4), built by the host.
+    let say = with_opener(d, conv, say);
     let shown = speech::plain(&say);
     let (speak, settled) = {
         let mut convs = lock(&ENGINE.convs);
@@ -1232,6 +1533,70 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
         t.state = state;
         t.mark("final_ms");
     });
+    take_floor(conv, state);
+}
+
+/// A turn ended waiting for the person (a preview): it takes the floor; ended otherwise, what it waited for is gone.
+fn take_floor(conv: i64, state: State) {
+    let item = {
+        let convs = lock(&ENGINE.convs);
+        convs.get(&conv).and_then(|c| c.turn.as_ref()).map(|t| {
+            let title = match t.proposals.as_slice() {
+                [one] => one.title().to_string(),
+                [] => String::new(),
+                many => format!(
+                    "{} previews: {}",
+                    many.len(),
+                    many.iter()
+                        .map(Proposal::title)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+            };
+            (title, t.say.clone(), t.proposals.is_empty())
+        })
+    };
+    match (state, item) {
+        (State::Confirm, Some((title, say, false))) => {
+            super::floor::put(Some(conv), super::floor::Kind::Preview, &title, &say);
+        }
+        (State::Asking, _) => {}
+        _ => super::floor::remove_stream(conv),
+    }
+    attention_changed();
+}
+
+/// The reply's subject opener, when another stream is in flight (thinking, or its lines playing or waiting).
+fn with_opener(d: &Arc<Daemon>, conv: i64, say: String) -> String {
+    if say.trim().is_empty() {
+        return say;
+    }
+    let (subject, others) = {
+        let convs = lock(&ENGINE.convs);
+        let subject = convs.get(&conv).and_then(|c| c.subject.clone());
+        let others = convs
+            .values()
+            .any(|c| c.id != conv && c.busy && c.turn.as_ref().is_some_and(|t| !t.settled));
+        (subject, others)
+    };
+    let voiced = MOUTH
+        .get()
+        .is_some_and(|m| m.streams().iter().any(|s| *s != conv && *s != 0));
+    let _ = d;
+    match subject {
+        Some(s) if others || voiced => {
+            let o = orchestra::opener(&s);
+            if say
+                .to_lowercase()
+                .starts_with(&o.to_lowercase().trim_end_matches(':').to_string())
+            {
+                say
+            } else {
+                format!("{o} {say}")
+            }
+        }
+        _ => say,
+    }
 }
 
 fn fail(d: &Arc<Daemon>, conv: i64, code: &str, words: &str) {
@@ -1597,6 +1962,9 @@ fn refusal(text: &str) -> Option<String> {
 
 /// A turn, start to end (on its own thread).
 fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
+    if let Some(work) = ask.host.clone() {
+        return host_work(d, conv, &ask, work);
+    }
     let speak = ask.speak;
     let mut understood = ask.heard.clone();
     if ask.raw {
@@ -1760,6 +2128,8 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             },
         );
         let mut extra = String::new();
+        extra.push_str(&streams_text(conv));
+        extra.push_str(&super::working::text());
         if !sit.words.is_empty() {
             extra.push_str(&format!("Situation: {}.\n", sit.words.join("; ")));
         }
@@ -2067,6 +2437,9 @@ word I know, and ask only if two are equally close.",
             Proposal::Held { held, .. } => {
                 let _ = super::take(held);
             }
+            Proposal::Arm { task, .. } => {
+                let _ = run_op(d, Target::Katniss, "task_cancel", json!({"task": task}));
+            }
         }
     }
     let (state, say) = {
@@ -2142,6 +2515,63 @@ fn context_people(d: &Daemon) -> Vec<String> {
     st.query_map([], |r| r.get::<_, String>(0))
         .map(|it| it.filter_map(Result::ok).collect())
         .unwrap_or_default()
+}
+
+/// A routed request the host answers itself (no model): it ends the turn with what the op said.
+fn host_work(d: &Arc<Daemon>, conv: i64, ask: &Ask, work: HostWork) {
+    update(
+        conv,
+        "heard",
+        json!({"heard": ask.heard, "understood": ask.heard}),
+        |t| {
+            t.state = State::Heard;
+            t.proposals = ask.carry.clone();
+        },
+    );
+    match work {
+        HostWork::Say(state, said) => finish(d, conv, state, said, String::new()),
+        HostWork::Op { op, params } => {
+            update(conv, "step", json!({"tools": [op]}), |t| {
+                t.tools.push(op.into());
+                t.state = State::Working;
+            });
+            let p = params.as_object().cloned().unwrap_or_default();
+            match run_op(d, Target::Katniss, op, params) {
+                Ok(r) => {
+                    let said = r["said"].as_str().unwrap_or("Done.").to_string();
+                    if let Some(action) = r["action"].as_i64() {
+                        let pr = Proposal::Pending {
+                            action,
+                            title: r["title"].as_str().unwrap_or("A preview").to_string(),
+                            preview: r["preview"].as_str().unwrap_or("").to_string(),
+                        };
+                        update(conv, "proposal", json!({"title": pr.title()}), |t| {
+                            t.proposals.push(pr.clone())
+                        });
+                        return finish(
+                            d,
+                            conv,
+                            State::Confirm,
+                            said,
+                            r["preview"].as_str().unwrap_or("").to_string(),
+                        );
+                    }
+                    let u = undo::recipe(Target::Katniss, op, &p, &r, None);
+                    if u.is_some() {
+                        did(conv, said.clone(), u);
+                    }
+                    let screen = r["draft"].as_array().map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    });
+                    finish(d, conv, State::Done, said, screen.unwrap_or_default());
+                }
+                Err((code, why)) => fail(d, conv, &code, &format!("I couldn't: {why}")),
+            }
+        }
+    }
 }
 
 fn fast_path(d: &Arc<Daemon>, conv: i64, f: fast::Fast) {
@@ -2245,6 +2675,745 @@ fn undo_last(d: &Arc<Daemon>, conv: i64) -> Result<String, String> {
     Ok(format!("Undone: {}.", done.join(", ")))
 }
 
+// ---- streams, orchestrated (A18.3) ------------------------------------------------------------------------------
+
+/// What the orchestrator sees now.
+fn scene(d: &Arc<Daemon>) -> orchestra::Scene {
+    let streams: Vec<orchestra::StreamView> = {
+        let convs = lock(&ENGINE.convs);
+        convs
+            .values()
+            .filter(|c| c.turn.is_some() || c.subject.is_some())
+            .map(|c| orchestra::StreamView {
+                id: c.id,
+                subject: c.subject.clone(),
+                words: c.words.clone(),
+                asked_secs: c.asked.map(|t| t.elapsed().as_secs_f64()),
+                answered_secs: (!c.busy)
+                    .then_some(c.ended)
+                    .flatten()
+                    .map(|t| t.elapsed().as_secs_f64()),
+            })
+            .collect()
+    };
+    let (floor, waiting) = super::floor::view();
+    let db = d.db();
+    let live = super::tasks::list(&db, super::tasks::LIVE);
+    drop(db);
+    let draft = live
+        .iter()
+        .find(|t| t.kind == "draft")
+        .map(|t| orchestra::DraftView {
+            task: t.id,
+            added_secs: (now() - t.updated_at).max(0) as f64,
+        });
+    let tasks = live
+        .iter()
+        .filter(|t| t.kind != "draft")
+        .map(|t| orchestra::TaskView {
+            id: t.id,
+            subject: t.name(),
+            stream: t.stream,
+        })
+        .collect();
+    orchestra::Scene {
+        streams,
+        floor,
+        waiting,
+        draft,
+        head: super::working::head(),
+        tasks,
+        people: people_of(d),
+    }
+}
+
+fn doubt_of(p: &Map<String, Value>) -> Vec<(String, f64)> {
+    p.get("doubt")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
+        .take(5)
+        .collect()
+}
+
+/// A stream for a new request: the warm spare the ears opened (or one waiting with its process up), else a new one.
+fn new_stream(d: &Arc<Daemon>, p: &Map<String, Value>, source: &str) -> Result<i64, String> {
+    let dry = p.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+    let hint = p.get("conversation").and_then(Value::as_i64);
+    {
+        let convs = lock(&ENGINE.convs);
+        let fresh = |c: &Conv| {
+            c.n == 0 && !c.busy && c.turn.is_none() && c.dry_run == dry && c.subject.is_none()
+        };
+        if let Some(h) = hint.filter(|h| convs.get(h).is_some_and(fresh)) {
+            return Ok(h);
+        }
+        if let Some(c) = convs
+            .values()
+            .filter(|c| fresh(c) && (c.brain.is_some() || c.starting))
+            .map(|c| c.id)
+            .min()
+        {
+            return Ok(c);
+        }
+    }
+    let mut q = p.clone();
+    q.remove("conversation");
+    conversation(d, &q, source)
+}
+
+/// Names a stream by what it was asked (its subject and words), and gives it the person's attention.
+fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
+    let people = people_of(d);
+    let subject = orchestra::subject_of(text, &people);
+    let words = orchestra::words_of(text, &people);
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+        if c.subject.is_none() {
+            c.subject = subject.as_ref().map(|s| s.0.clone());
+        }
+        for w in words {
+            if !c.words.contains(&w) {
+                c.words.push(w);
+            }
+        }
+        c.asked = Some(Instant::now());
+    }
+    if let Some((s, _)) = subject {
+        super::working::note(&s, Some(conv), None, "asked about");
+    }
+    *lock(&FOCUS) = conv;
+}
+
+/// A routed request: where the orchestrator sends it.
+fn route_turn(
+    d: &Arc<Daemon>,
+    id: u64,
+    text: &str,
+    source: &str,
+    p: &Map<String, Value>,
+    tx: &Tx,
+) -> Value {
+    let vocab = katniss_core::heard::vocabulary(&d.db());
+    let understood = katniss_core::heard::cleanup(text, &vocab);
+    let sc = scene(d);
+    let r = orchestra::route(&understood, &sc);
+    crate::trace::ev(
+        "orchestra",
+        "route",
+        json!({"text": understood, "route": format!("{r:?}")}),
+    );
+    let speak = speaks(d, source, p);
+    let screen = p.get("context").cloned();
+    let words = |framed: Option<String>, queue: bool| {
+        let mut a = Ask::words(text, source, speak, screen.clone());
+        a.doubt = doubt_of(p);
+        a.raw = framed.is_none();
+        a.framed = framed;
+        a.queue = queue;
+        a
+    };
+    let host = |work: HostWork| {
+        let mut a = Ask::words(text, source, speak, screen.clone());
+        a.raw = false;
+        a.host = Some(work);
+        a
+    };
+    let fresh = |d: &Arc<Daemon>| new_stream(d, p, source);
+    use orchestra::{Answer, DraftCmd, Route};
+    match r {
+        Route::New => match fresh(d) {
+            Ok(conv) => {
+                name_stream(d, conv, &understood);
+                start(d, id, conv, words(None, false), tx)
+            }
+            Err(e) => proto::err(Some(id), Code::Internal, e),
+        },
+        Route::To { stream, why } => {
+            if !lock(&ENGINE.convs).contains_key(&stream) {
+                return match fresh(d) {
+                    Ok(conv) => {
+                        name_stream(d, conv, &understood);
+                        start(d, id, conv, words(None, false), tx)
+                    }
+                    Err(e) => proto::err(Some(id), Code::Internal, e),
+                };
+            }
+            name_stream(d, stream, &understood);
+            let framed = (why == orchestra::Why::Correction).then(|| {
+                format!("The person corrects what they just asked: \"{understood}\". Redo it with the correction (a preview you made before is discarded for you when you make the new one).")
+            });
+            let carry = super::floor::of_stream(stream)
+                .filter(|_| why == orchestra::Why::Correction)
+                .and_then(|_| {
+                    lock(&ENGINE.convs)
+                        .get(&stream)
+                        .and_then(|c| c.turn.as_ref().map(|t| t.proposals.clone()))
+                })
+                .unwrap_or_default();
+            let mut a = words(framed, true);
+            a.carry = carry;
+            start(d, id, stream, a, tx)
+        }
+        Route::Card { task } => match fresh(d) {
+            Ok(conv) => {
+                let card = card_of(d, task);
+                if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                    c.task = Some(task);
+                    c.notes.push(card.0);
+                    c.subject = Some(card.1.clone());
+                }
+                name_stream(d, conv, &understood);
+                super::tasks::set_stream(&d.db(), task, conv);
+                start(d, id, conv, words(None, false), tx)
+            }
+            Err(e) => proto::err(Some(id), Code::Internal, e),
+        },
+        Route::Floor { item, answer } => floor_answer(d, id, item, answer, text, source, p, tx),
+        Route::Pick { item, yes } => {
+            super::floor::said(item);
+            floor_answer(
+                d,
+                id,
+                item,
+                if yes { Answer::Yes } else { Answer::No },
+                text,
+                source,
+                p,
+                tx,
+            )
+        }
+        Route::AskAgain { item } => {
+            let Some(i) = super::floor::get(item) else {
+                return proto::err(
+                    Some(id),
+                    Code::NotFound,
+                    "Nothing is waiting for your yes now.",
+                );
+            };
+            super::floor::said(item);
+            let again = format!(
+                "That was a while ago, so to be sure: {}",
+                lower_start(&i.ask)
+            );
+            if let Some(conv) = i.stream {
+                if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                    emit(c, "asked_again", json!({"say": again, "item": item}));
+                }
+            }
+            let _ = say_news(d, &again, i.stream, Some(item));
+            proto::ok(
+                id,
+                json!({"conversation": i.stream, "asked_again": true, "said": again}),
+            )
+        }
+        Route::Which { items } => {
+            let titles: Vec<String> = items
+                .iter()
+                .filter_map(|i| super::floor::get(*i))
+                .map(|i| i.title)
+                .collect();
+            let q = format!("{}?", super::tasks::capital(&titles.join(" or ")));
+            match fresh(d) {
+                Ok(conv) => {
+                    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                        c.subject = Some("which one".into());
+                    }
+                    PICKS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(conv, items.clone());
+                    let mut a = host(HostWork::Say(State::Asking, q.clone()));
+                    a.carry = Vec::new();
+                    let r = start(d, id, conv, a, tx);
+                    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                        if let Some(t) = c.turn.as_mut() {
+                            t.question = Some(q.clone());
+                            t.choices = titles.clone();
+                        }
+                    }
+                    r
+                }
+                Err(e) => proto::err(Some(id), Code::Internal, e),
+            }
+        }
+        Route::Next => match super::floor::next() {
+            Some(i) => {
+                let line = format!("{}: {}", super::tasks::capital(&i.title), i.ask);
+                let _ = say_news(d, &line, i.stream, Some(i.id));
+                attention_changed();
+                proto::ok(
+                    id,
+                    json!({"item": i.id, "conversation": i.stream, "said": line}),
+                )
+            }
+            None => proto::ok(id, json!({"said": "Nothing else is waiting."})),
+        },
+        Route::Stop { stream } => {
+            let mut q = Map::new();
+            if let Some(s) = stream {
+                q.insert("conversation".into(), json!(s));
+            }
+            stop(d, &q);
+            proto::ok(id, json!({"conversation": stream, "said": "Okay."}))
+        }
+        Route::Drop { stream } => {
+            let said = drop_stream(d, stream);
+            proto::ok(id, json!({"conversation": stream, "said": said}))
+        }
+        Route::Host(op) => match fresh(d) {
+            Ok(conv) => {
+                *lock(&FOCUS) = conv;
+                start(
+                    d,
+                    id,
+                    conv,
+                    host(HostWork::Op {
+                        op,
+                        params: json!({}),
+                    }),
+                    tx,
+                )
+            }
+            Err(e) => proto::err(Some(id), Code::Internal, e),
+        },
+        Route::Draft { task, cmd } => {
+            let conv = super::tasks::get(&d.db(), task)
+                .and_then(|t| t.stream)
+                .filter(|c| lock(&ENGINE.convs).get(c).is_some_and(|c| !c.busy));
+            let conv = match conv.map(Ok).unwrap_or_else(|| fresh(d)) {
+                Ok(c) => c,
+                Err(e) => return proto::err(Some(id), Code::Internal, e),
+            };
+            super::tasks::set_stream(&d.db(), task, conv);
+            *lock(&FOCUS) = conv;
+            let work = match cmd {
+                DraftCmd::Append => HostWork::Op {
+                    op: "draft_change",
+                    params: json!({"task": task, "op": "append", "text": understood}),
+                },
+                DraftCmd::ReadBack => HostWork::Op {
+                    op: "task_get",
+                    params: json!({"task": task}),
+                },
+                DraftCmd::ReplaceLast(w) => HostWork::Op {
+                    op: "draft_change",
+                    params: json!({"task": task, "op": "replace_last", "text": w}),
+                },
+                DraftCmd::Drop(n) => HostWork::Op {
+                    op: "draft_change",
+                    params: json!({"task": task, "op": "drop", "index": n}),
+                },
+                DraftCmd::Send => HostWork::Op {
+                    op: "draft_send",
+                    params: json!({"task": task}),
+                },
+                DraftCmd::Cancel => HostWork::Op {
+                    op: "task_cancel",
+                    params: json!({"task": task}),
+                },
+                DraftCmd::WriteUp => {
+                    let t = super::tasks::get(&d.db(), task);
+                    let body = t.as_ref().map(|t| t.body.join(" ")).unwrap_or_default();
+                    let name = t.as_ref().map(|t| t.name()).unwrap_or_default();
+                    let framed = format!(
+                        "The person dictated a draft for {name} (task {task}) and asks you to write it up properly: \"{body}\". \
+Keep every requirement and add none; fix only wording. Call draft_change with task {task}, op \"set\" and the new text, \
+then say in one sentence that it's rewritten (the screen shows it). Don't send it."
+                    );
+                    return start(d, id, conv, words(Some(framed), true), tx);
+                }
+            };
+            start(d, id, conv, host(work), tx)
+        }
+    }
+}
+
+/// Which waiting items a "which one?" question of the host picks between, by its stream.
+static PICKS: LazyLock<Mutex<HashMap<i64, Vec<u64>>>> = LazyLock::new(Default::default);
+
+fn lower_start(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) if c.clone().next().is_some_and(char::is_lowercase) => {
+            f.to_lowercase().collect::<String>() + c.as_str()
+        }
+        Some(f) => f.to_string() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A task's card (A18.7): what a stream started for it knows up front. (note, the task's spoken name)
+fn card_of(d: &Daemon, task: i64) -> (String, String) {
+    let Some(t) = super::tasks::get(&d.db(), task) else {
+        return (String::new(), "it".into());
+    };
+    let ids = &t.subject;
+    let note = format!(
+        "You are coming back to something from earlier (task {}): {}. Its subject: {} ({} {}). State: {}. Last said about it: \"{}\". \
+The original request's conversation was {}. Use these ids; no need to search for it again.",
+        t.id,
+        super::tasks::spoken_task(&t),
+        t.name(),
+        ids["kind"].as_str().unwrap_or(""),
+        ids["id"].as_str().unwrap_or(""),
+        t.state,
+        t.said.clone().unwrap_or_default(),
+        t.origin["conversation"]
+    );
+    (note, t.name())
+}
+
+/// The person's answer to the item holding the floor (or picked by name).
+#[allow(clippy::too_many_arguments)]
+fn floor_answer(
+    d: &Arc<Daemon>,
+    id: u64,
+    item: u64,
+    answer: orchestra::Answer,
+    text: &str,
+    source: &str,
+    p: &Map<String, Value>,
+    tx: &Tx,
+) -> Value {
+    use orchestra::Answer;
+    let Some(i) = super::floor::get(item) else {
+        return proto::err(Some(id), Code::NotFound, "Nothing is waiting for that now.");
+    };
+    match i.kind {
+        super::floor::Kind::Preview | super::floor::Kind::Question { .. } => {
+            let Some(conv) = i.stream else {
+                super::floor::remove(item);
+                return proto::err(Some(id), Code::NotFound, "Nothing is waiting for that now.");
+            };
+            // A host "which one?": the pick is a waiting item, confirmed.
+            if let Answer::Pick(n) = answer {
+                let picks = PICKS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&conv);
+                if let Some(target) = picks.and_then(|v| v.get(n - 1).copied()) {
+                    super::floor::remove(item);
+                    super::floor::said(target);
+                    return floor_answer(d, id, target, Answer::Yes, text, source, p, tx);
+                }
+            }
+            *lock(&FOCUS) = conv;
+            match answer {
+                Answer::Yes if matches!(i.kind, super::floor::Kind::Preview) => {
+                    decide(d, id, conv, true, tx)
+                }
+                Answer::No if matches!(i.kind, super::floor::Kind::Preview) => {
+                    decide(d, id, conv, false, tx)
+                }
+                _ => answer_in_words(d, id, conv, text, source, p, tx).unwrap_or_else(|| {
+                    super::floor::remove(item);
+                    proto::err(Some(id), Code::NotFound, "Nothing is waiting for that now.")
+                }),
+            }
+        }
+        super::floor::Kind::Offer { task, run } => {
+            super::floor::remove(item);
+            attention_changed();
+            let conv = match new_stream(d, p, source) {
+                Ok(c) => c,
+                Err(e) => return proto::err(Some(id), Code::Internal, e),
+            };
+            *lock(&FOCUS) = conv;
+            let speak = speaks(d, source, p);
+            let mut a = Ask::words(text, source, speak, p.get("context").cloned());
+            a.raw = false;
+            match (answer.clone(), run) {
+                (Answer::No, _) => {
+                    if run {
+                        let _ = run_op(d, Target::Katniss, "task_cancel", json!({"task": task}));
+                    }
+                    a.host = Some(HostWork::Say(State::Done, "Okay, I'll leave it.".into()));
+                }
+                (Answer::Yes | Answer::Pick(_), true) => {
+                    let t = super::tasks::get(&d.db(), task);
+                    let said = match t
+                        .as_ref()
+                        .map(|t| super::watch::run_armed(d, t, &json!({})))
+                    {
+                        Some(Ok(_)) => {
+                            super::tasks::set_state(
+                                &d.db(),
+                                task,
+                                "done",
+                                Some("Done, as asked again."),
+                            );
+                            format!(
+                                "Done: I {}.",
+                                t.as_ref().map_or("did it".into(), |t| t.then["what"]
+                                    .as_str()
+                                    .unwrap_or("did it")
+                                    .to_string())
+                            )
+                        }
+                        Some(Err(e)) => format!("That didn't go through: {e}."),
+                        None => "It's gone.".into(),
+                    };
+                    a.host = Some(HostWork::Say(State::Done, said));
+                }
+                (Answer::Words, true) | (_, false) => {
+                    let card = card_of(d, task);
+                    if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
+                        c.task = Some(task);
+                        c.notes.push(card.0);
+                        c.subject = Some(card.1.clone());
+                    }
+                    super::tasks::set_stream(&d.db(), task, conv);
+                    let reply = if answer == Answer::Words {
+                        format!("\"{text}\"")
+                    } else {
+                        "yes".into()
+                    };
+                    a.framed = Some(format!(
+                        "I told the person about {} and offered: \"{}\". They answered: {reply}. Do what they want now; \
+anything that leaves the machine is a preview for their yes.",
+                        i.title, i.ask
+                    ));
+                    a.queue = true;
+                }
+            }
+            start(d, id, conv, a, tx)
+        }
+    }
+}
+
+/// "drop the Slack one": the stream ends, its preview is discarded, and she says so.
+fn drop_stream(d: &Arc<Daemon>, conv: i64) -> String {
+    let c = lock(&ENGINE.convs).remove(&conv);
+    let Some(mut c) = c else {
+        return "That one is already gone.".into();
+    };
+    let mut gone = Vec::new();
+    for pr in c
+        .turn
+        .as_ref()
+        .map(|t| t.proposals.clone())
+        .unwrap_or_default()
+    {
+        gone.push(pr.title().to_string());
+        match pr {
+            Proposal::Pending { action, .. } => {
+                let _ = run_op(
+                    d,
+                    Target::Katniss,
+                    "pending_discard",
+                    json!({"action": action}),
+                );
+            }
+            Proposal::Held { held, .. } => {
+                let _ = super::take(held);
+            }
+            Proposal::Arm { task, .. } => {
+                let _ = run_op(d, Target::Katniss, "task_cancel", json!({"task": task}));
+            }
+        }
+    }
+    if let Some(b) = c.brain.take() {
+        b.stop();
+    }
+    if let Some(t) = c.turn.as_mut() {
+        t.stopped = true;
+    }
+    super::floor::remove_stream(conv);
+    super::working::forget_stream(conv);
+    attention_changed();
+    let what = c.subject.unwrap_or_else(|| "that one".into());
+    if gone.is_empty() {
+        format!("Dropped {what}.")
+    } else {
+        format!("Dropped {what}; nothing was sent.")
+    }
+}
+
+/// What the other streams are doing, for a stream's message (A18.3: streams know about each other).
+fn streams_text(me: i64) -> String {
+    let convs = lock(&ENGINE.convs);
+    let others: Vec<String> = convs
+        .values()
+        .filter(|c| {
+            c.id != me && c.turn.is_some() && c.last_used.elapsed() < Duration::from_secs(15 * 60)
+        })
+        .map(|c| {
+            let t = c.turn.as_ref();
+            let doing = match t.map(|t| t.state) {
+                Some(State::Confirm) => "waiting for the person's yes on a preview",
+                Some(State::Asking) => "waiting for the person's answer",
+                _ if c.busy => "working on it",
+                _ => "answered",
+            };
+            format!(
+                "stream {} ({}): \"{}\", {doing}",
+                c.id,
+                c.subject.clone().unwrap_or_else(|| "no subject".into()),
+                t.map(|t| t.understood.chars().take(80).collect::<String>())
+                    .unwrap_or_default()
+            )
+        })
+        .collect();
+    if others.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Other streams of this conversation with the person right now (don't redo their work; stream_note hands one a fact): {}.\n",
+            others.join("; ")
+        )
+    }
+}
+
+/// `assistant_split {parts: [{job, subject?}]}` from her `stream_split` tool: independent parts of one request run as
+/// streams of their own, at once, each reporting on its own (A18.3).
+pub fn split(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
+    let parts = p
+        .get("parts")
+        .and_then(Value::as_array)
+        .ok_or("\"parts\" is required")?;
+    if parts.is_empty() || parts.len() > 4 {
+        return Err("one to four parts".into());
+    }
+    let (heard, source, speak, dry) = {
+        let convs = lock(&ENGINE.convs);
+        let c = convs.get(&conv).ok_or("there is no turn to split")?;
+        let t = c.turn.as_ref().ok_or("there is no turn to split")?;
+        (t.understood.clone(), t.source.clone(), t.speak, c.dry_run)
+    };
+    let mut started = Vec::new();
+    for part in parts {
+        let job = part["job"]
+            .as_str()
+            .map(str::trim)
+            .filter(|j| !j.is_empty())
+            .ok_or("each part needs a \"job\"")?;
+        let mut q = Map::new();
+        q.insert("dry_run".into(), json!(dry));
+        let new = conversation(d, &q, &source)?;
+        name_stream(d, new, part["subject"].as_str().unwrap_or(job));
+        let mut a = Ask::words(job, &source, speak, None);
+        a.raw = false;
+        a.framed = Some(format!(
+            "The person asked: \"{heard}\". Another stream handles the rest; this part is yours alone: {job}"
+        ));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = start(d, 0, new, a, &tx);
+        started.push(new);
+    }
+    *lock(&FOCUS) = conv;
+    Ok(json!({"started": started.len(), "streams": started,
+              "note": "Each part now runs in its own stream and reports to the person on its own. Do only what is left for you; don't mention their parts."}))
+}
+
+/// `assistant_note {stream, text}` from her `stream_note` tool: a fact for another stream, read with its next message.
+pub fn note(conv: i64, p: &Map<String, Value>) -> Result<Value, String> {
+    let to = p
+        .get("stream")
+        .and_then(Value::as_i64)
+        .ok_or("\"stream\" is required")?;
+    let text = p
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or("\"text\" is required")?;
+    let mut convs = lock(&ENGINE.convs);
+    let c = convs.get_mut(&to).ok_or("that stream has ended")?;
+    c.notes
+        .push(format!("A note from stream {conv}: {}", redacted(text)));
+    Ok(json!({"noted": true}))
+}
+
+/// `assistant_drop {conversation}`: the person ends one of her streams (the Assistant view's End, "drop the Slack one").
+pub fn drop_op(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
+    let Some(conv) = p.get("conversation").and_then(Value::as_i64) else {
+        return bad(id, "\"conversation\" is required");
+    };
+    let said = drop_stream(d, conv);
+    proto::ok(id, json!({"conversation": conv, "said": said}))
+}
+
+/// `attention_list`: what she is doing and what waits for the person, as one short spoken list (A18.1 scenario 4).
+pub fn attention_list(d: &Arc<Daemon>) -> crate::ops::OpResult {
+    let a = attention();
+    let mut parts: Vec<String> = Vec::new();
+    let streams = a["streams"].as_array().cloned().unwrap_or_default();
+    let thinking: Vec<String> = streams
+        .iter()
+        .filter(|s| s["thinking"] == json!(true))
+        .map(|s| {
+            s["subject"]
+                .as_str()
+                .map_or_else(|| "a request".to_string(), |x| x.to_string())
+        })
+        .collect();
+    if !thinking.is_empty() {
+        parts.push(format!("working on {}", super::tasks::join_and(&thinking)));
+    }
+    let mut waits: Vec<String> = Vec::new();
+    if let Some(f) = a["floor"]["title"].as_str() {
+        waits.push(f.to_string());
+    }
+    for w in a["waiting"].as_array().into_iter().flatten() {
+        if let Some(t) = w["title"].as_str() {
+            waits.push(t.to_string());
+        }
+    }
+    let live = super::tasks::list(&d.db(), super::tasks::LIVE);
+    let watching: Vec<String> = live
+        .iter()
+        .filter(|t| t.kind != "draft")
+        .take(3)
+        .map(super::tasks::spoken_task)
+        .collect();
+    if !watching.is_empty() {
+        parts.push(super::tasks::join_and(&watching));
+    }
+    if let Some(dr) = live.iter().find(|t| t.kind == "draft") {
+        parts.push(format!("a draft for {}", dr.name()));
+    }
+    let mut said = if parts.is_empty() {
+        "Nothing right now.".to_string()
+    } else {
+        format!("I'm {}.", super::tasks::join_and(&parts))
+    };
+    match waits.len() {
+        0 => {}
+        1 => said.push_str(&format!(" Waiting for you: {}.", waits[0])),
+        n => said.push_str(&format!(
+            " {} things wait for you: {}.",
+            super::tasks::number_word(n),
+            super::tasks::join_and(&waits)
+        )),
+    }
+    let n = a["news"].as_i64().unwrap_or(0) + a["missed"].as_i64().unwrap_or(0);
+    if n > 0 {
+        said.push_str(&format!(
+            " And {} unheard; ask what you missed.",
+            if n == 1 {
+                "one thing".to_string()
+            } else {
+                format!("{n} things")
+            }
+        ));
+    }
+    Ok(json!({"attention": a, "count": waits.len(), "said": said}))
+}
+
+/// `attention_next`: the floor moves to the next waiting item, which is said.
+pub fn attention_next(d: &Arc<Daemon>) -> crate::ops::OpResult {
+    match super::floor::next() {
+        Some(i) => {
+            let line = format!("{}: {}", super::tasks::capital(&i.title), i.ask);
+            let _ = say_news(d, &line, i.stream, Some(i.id));
+            attention_changed();
+            Ok(json!({"item": i.id, "conversation": i.stream, "title": i.title, "said": line}))
+        }
+        None => Ok(json!({"said": "Nothing else is waiting."})),
+    }
+}
+
 // ---- the person's answers -----------------------------------------------------------------------------------------
 
 fn norm(text: &str) -> String {
@@ -2265,80 +3434,16 @@ fn norm(text: &str) -> String {
 
 /// A yes the host matches itself while a preview waits (D31). "yes, but say staging" is not one: it edits.
 pub fn is_yes(text: &str) -> bool {
-    matches!(
-        norm(text).as_str(),
-        "yes"
-            | "yeah"
-            | "yep"
-            | "yup"
-            | "sure"
-            | "ok"
-            | "okay"
-            | "yes please"
-            | "send it"
-            | "send"
-            | "do it"
-            | "go ahead"
-            | "confirm"
-            | "yes send it"
-            | "yes do it"
-            | "ok send it"
-            | "okay send it"
-            | "yes go ahead"
-            | "haan"
-            | "haan bhejo"
-            | "all of them"
-            | "yes to all"
-            | "all three"
-            | "both"
-    )
+    orchestra::is_yes(text)
 }
 
 pub fn is_no(text: &str) -> bool {
-    matches!(
-        norm(text).as_str(),
-        "no" | "nope"
-            | "cancel"
-            | "don t"
-            | "dont"
-            | "don t send it"
-            | "don t send"
-            | "never mind"
-            | "nevermind"
-            | "stop"
-            | "no don t"
-            | "no thanks"
-            | "nahi"
-            | "forget it"
-            | "cancel it"
-    )
+    orchestra::is_no(text)
 }
 
 /// The choice `text` picks among `choices` (1-based): "2", "the second one", "second", or the choice's own words.
 pub fn choice_of(text: &str, choices: &[String]) -> Option<usize> {
-    let t = norm(text);
-    let t = t
-        .trim_start_matches("the ")
-        .trim_end_matches(" one")
-        .trim_end_matches(" please")
-        .to_string();
-    const ORD: &[&[&str]] = &[
-        &["1", "one", "first", "number one", "number 1"],
-        &["2", "two", "second", "number two", "number 2"],
-        &["3", "three", "third", "number three", "number 3"],
-    ];
-    for (i, words) in ORD.iter().enumerate() {
-        if i < choices.len() && words.contains(&t.as_str()) {
-            return Some(i + 1);
-        }
-    }
-    if t == "last" && !choices.is_empty() {
-        return Some(choices.len());
-    }
-    choices
-        .iter()
-        .position(|c| norm(c) == t || (t.len() >= 4 && norm(c).contains(&t)))
-        .map(|i| i + 1)
+    orchestra::choice_of(text, choices)
 }
 
 /// What a conversation waits for: the state, her question and its choices, the previews.
@@ -2360,7 +3465,8 @@ fn waiting(conv: i64) -> Option<Waiting> {
 
 /// Whether conversation `conv` waits for the person's yes to a preview (the voice check judges a spoken yes harder).
 pub fn waits_for_yes(conv: i64) -> bool {
-    waiting(conv).is_some_and(|w| w.0 == State::Confirm)
+    let _ = conv;
+    super::floor::holder().is_some_and(|i| !matches!(i.kind, super::floor::Kind::Question { .. }))
 }
 
 /// A request that is really the person's answer to what she waits for.
@@ -2393,9 +3499,12 @@ make the new preview (the old one is then discarded for you); if they want somet
                 raw: false,
                 carry: proposals,
                 doubt: Vec::new(),
+                queue: false,
+                host: None,
             }, tx))
         }
         State::Asking => {
+            super::floor::remove_stream(conv);
             let q = question.unwrap_or_default();
             let picked = choice_of(text, &choices).map(|i| choices[i - 1].clone());
             let answer = picked.unwrap_or_else(|| text.to_string());
@@ -2414,6 +3523,8 @@ make the new preview (the old one is then discarded for you); if they want somet
                     raw: false,
                     carry: Vec::new(),
                     doubt: Vec::new(),
+                    queue: false,
+                    host: None,
                 },
                 tx,
             ))
@@ -2439,6 +3550,8 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
     if proposals.is_empty() {
         return proto::err(Some(id), Code::NotFound, "Nothing is waiting for your yes.");
     }
+    // Answered: it no longer holds the floor (the next waiting item is offered at a pause).
+    super::floor::remove_stream(conv);
     let mut said = Vec::new();
     let mut failed = Vec::new();
     let mut results = Vec::new();
@@ -2462,6 +3575,13 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
             },
             (Proposal::Held { held, .. }, false) => {
                 let _ = super::take(*held);
+                Ok(json!({"said": "Dropped."}))
+            }
+            (Proposal::Arm { task, .. }, true) => super::watch::arm(d, *task)
+                .map(|s| json!({"said": s}))
+                .map_err(|e| ("not_found".to_string(), e)),
+            (Proposal::Arm { task, .. }, false) => {
+                let _ = run_op(d, Target::Katniss, "task_cancel", json!({"task": task}));
                 Ok(json!({"said": "Dropped."}))
             }
         };
@@ -2527,6 +3647,7 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
         json!({"conversation": conv, "results": results, "said": words}),
     );
     let _ = tx.send(reply);
+    attention_changed();
     std::thread::spawn(move || {
         if state == State::Error {
             update(conv, "state", json!({}), |t| {
@@ -2595,6 +3716,8 @@ pub fn answer(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Valu
             raw: true,
             carry: Vec::new(),
             doubt: Vec::new(),
+            queue: false,
+            host: None,
         },
         tx,
     )
@@ -2660,7 +3783,7 @@ pub fn list(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
             "SELECT c.id, c.started_at, c.updated_at, c.source, c.dry_run, COUNT(t.id),
                     (SELECT heard FROM assistant_turns WHERE conversation = c.id ORDER BY n LIMIT 1)
              FROM assistant_conversations c LEFT JOIN assistant_turns t ON t.conversation = c.id
-             WHERE c.updated_at >= ?1 GROUP BY c.id ORDER BY c.updated_at DESC LIMIT ?2",
+             WHERE c.updated_at >= ?1 GROUP BY c.id HAVING COUNT(t.id) > 0 ORDER BY c.updated_at DESC LIMIT ?2",
         )
         .and_then(|mut st| {
             st.query_map(rusqlite::params![now() - days * 86_400, limit], |r| {
@@ -2768,6 +3891,14 @@ pub fn observe(
                 };
                 propose(conv, pr);
             }
+        }
+        Class::Local if reply["arm"].is_i64() => {
+            // An armed watch (A18.6): a preview the person's yes arms.
+            let pr = Proposal::Arm {
+                task: reply["arm"].as_i64().unwrap_or(0),
+                title: reply["title"].as_str().unwrap_or(c.what).to_string(),
+            };
+            propose(conv, pr);
         }
         Class::Local => {
             let said = reply["said"].as_str().unwrap_or(c.what).to_string();
@@ -2918,6 +4049,15 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
         t.mark("final_ms");
         t.settled = true;
     });
+    super::floor::put(
+        Some(conv),
+        super::floor::Kind::Question {
+            choices: choices.clone(),
+        },
+        &q,
+        &speech::plain(&text),
+    );
+    attention_changed();
     Ok(
         json!({"asked": true, "note": "The person sees your question now. End your turn: say only the question."}),
     )

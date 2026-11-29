@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 28 excluded
+### Katniss (`katnissd`): 54 voice-ready, 67 op-only, 32 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -461,6 +461,21 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_list` | read | — | how many days back | none | "What did I ask you yesterday?" | op-only |
 | `assistant_get` | read | — | the conversation, from assistant_list | none | "What did you tell me this morning about the sprint?" | op-only |
 | `assistant_stats` | read | — | how many days back | none | "How repetitive have you been this week?" | op-only |
+| `task_list` | read | — | the state (live, needs you, done, all); the kind (t3_run, pr, slack_reply, jira, remind, draft); what it is about in words | none | "What are you watching?" | op-only |
+| `task_get` | read | — | the task, from task_list (found by what it is about) | none | "How's the watch on PR 412?" | op-only |
+| `task_watch` | local | task_cancel drops the watch | the thread, PR, person or Jira key by name; status (merged, ci_passed, Done); at in words (at four, in 20 minutes); text of a reminder | none | "Tell me when Robin replies." | op-only |
+| `task_cancel` | local | task_cancel with restore puts it back | the task, from task_list (found by what it is about) | none | "Stop watching that." | op-only |
+| `task_snooze` | local | task_snooze until now lifts it | the task, from task_list; until in words (till lunch, at five, tomorrow) | none | "Nothing about the SSO thread till lunch." | op-only |
+| `quiet_set` | local | quiet_set with clear removes the rule | level (all, needs_you, none) or mute (t3, slack, jira, prs, or words of a subject); until in words (until five, for an hour, till lunch, now) | none | "Quiet until five." | op-only |
+| `missed_list` | read | — | how many | none | "What did I miss?" | op-only |
+| `attention_list` | read | — | none | none | "What are you doing?" | op-only |
+| `attention_next` | local | attention_next again brings the other one round | none | none | "Next." | op-only |
+| `draft_start` | local | task_cancel drops the draft | target: the thread by its title, the person by name, or the Jira key; kind (t3, slack, jira) when unclear; text to start with | none | "New prompt for the auth thread." | op-only |
+| `draft_change` | local | draft_change set puts the old text back | the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last) | none | "Change the last part to use Redis." | op-only |
+| `draft_send` | outside | — | the draft (task_list kind draft) | none | "Send it." | op-only |
+| `t3_threads` | read | — | words of the thread's title or its project | none | "Which threads are about authentication?" | op-only |
+| `t3_send` | outside | — | thread by its title ("the auth thread"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer) | none | "Ask the auth thread to add MFA." | op-only |
+| `t3_pr_merge` | system | — | the PR's number; the thread it belongs to, when known | none | "Merge PR 412." | op-only |
 | `ask` | spend | — | the question in words | none | "Ask Katniss what we decided about retries." | op-only |
 | `ask_cancel` | local | ask again | none | none | "Stop that answer." | op-only |
 | `settings_set` | system | — | the setting by its words (agent writes, primary agent, compose mail); the value in words | none | "Turn off agent writes." | op-only |
@@ -497,6 +512,10 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
 | `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
 | `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |
+| `assistant_drop` | — | — | — | none | — | excluded: the person ending one of her streams (the Assistant view's End); “drop the Slack one” runs it without the model |
+| `assistant_split` | — | — | — | none | — | excluded: her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes |
+| `assistant_note` | — | — | — | none | — | excluded: her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes |
+| `news_inject` | — | — | — | none | — | excluded: test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1 |
 | `listen_start` | — | — | — | none | — | excluded: the talk key going down: opens the mic for the person; she never opens it herself |
 | `listen_stop` | — | — | — | none | — | excluded: the talk key going up: the person's words, heard and handed to her as a turn |
 | `wake_status` | — | — | — | none | — | excluded: the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting |

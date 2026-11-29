@@ -66,6 +66,61 @@ pub fn recipe(
                 &format!("the todo back to {was}"),
             )
         }
+        (Target::Katniss, "task_watch") if reply["created"] == json!(true) => {
+            let id = reply["task"].as_i64()?;
+            undo(
+                target,
+                "task_cancel",
+                json!({"task": id}),
+                "the watch dropped",
+            )
+        }
+        (Target::Katniss, "task_cancel") if reply["state"] == "cancelled" => {
+            let id = reply["task"].as_i64()?;
+            undo(
+                target,
+                "task_cancel",
+                json!({"task": id, "restore": true}),
+                "the watch back on",
+            )
+        }
+        (Target::Katniss, "task_snooze") => {
+            let id = reply["task"].as_i64()?;
+            undo(
+                target,
+                "task_snooze",
+                json!({"task": id, "until": "now"}),
+                "the snooze lifted",
+            )
+        }
+        (Target::Katniss, "quiet_set") => {
+            let id = reply["quiet"].as_i64()?;
+            undo(
+                target,
+                "quiet_set",
+                json!({"clear": id}),
+                "the quiet rule removed",
+            )
+        }
+        (Target::Katniss, "draft_start") => {
+            let id = reply["task"].as_i64()?;
+            undo(
+                target,
+                "task_cancel",
+                json!({"task": id}),
+                "the draft dropped",
+            )
+        }
+        (Target::Katniss, "draft_change") => {
+            let id = reply["task"].as_i64()?;
+            let was = reply["before"].as_str()?;
+            undo(
+                target,
+                "draft_change",
+                json!({"task": id, "op": "set", "text": was}),
+                "the draft as it was",
+            )
+        }
         (Target::Katniss, "todo_add") => {
             if reply["created"] == json!(false) {
                 return None; // it found the same open todo: nothing new to take back

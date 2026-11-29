@@ -64,6 +64,8 @@ fn generated(c: &'static Capability, siblings: &[&'static Capability]) -> Tool {
         (Target::Katniss, "meeting_stop", Some(_)) => {
             (&["discard"], Some(("discard", json!(true))))
         }
+        // The daemon fills in the stream that asked (A18): she never names it.
+        (Target::Katniss, "task_watch" | "draft_start" | "t3_send", _) => (&["conversation"], None),
         _ => (&[], None),
     };
     let mut description = c.what.trim().to_string();
@@ -134,10 +136,52 @@ your best guess (\"Sasha or Mikrank?\"). Up to three choices, each a few words; 
     }
 }
 
-/// Every tool she has: the agents' tools, `ask_person`, and one for each capability no agent tool reaches.
+/// `stream_split` (A18.3): independent parts of one request handed to new streams that run at once and each report on
+/// their own. Parts that depend on each other stay in one turn, as one combined preview.
+fn stream_split() -> Tool {
+    Tool {
+        name: "stream_split",
+        title: "Hand parts to other streams",
+        description: "When one request holds independent jobs (\"ask the auth thread to add MFA and tell Jazer I'm on it\"), hand \
+the parts that aren't yours to new streams that run at once and each report to the person on their own; then do only \
+what is left. Never split parts that depend on each other (a new Jira key going into a prompt): those stay one combined \
+preview."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "parts": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "properties": {
+                "job": {"type": "string", "description": "The part, as a request in the person's words."},
+                "subject": {"type": "string", "description": "What it is about, in a few words (\"Jazer\")."}},
+                "required": ["job"], "additionalProperties": false}}},
+            "required": ["parts"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("assistant_split", Value::Object(args.clone()))),
+    }
+}
+
+/// `stream_note` (A18.3): a fact for another of her streams, read with its next message.
+fn stream_note() -> Tool {
+    Tool {
+        name: "stream_note",
+        title: "Tell another stream",
+        description: "Hand a fact you found to another of your streams (listed up front as \"stream N\"), so it doesn't redo the \
+work; it reads it with its next message."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "stream": {"type": "integer", "description": "The stream's number."},
+            "text": {"type": "string", "description": "The fact, in a sentence."}},
+            "required": ["stream", "text"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("assistant_note", Value::Object(args.clone()))),
+    }
+}
+
+/// Every tool she has: the agents' tools, `ask_person`, `stream_split`, `stream_note`, and one for each capability no
+/// agent tool reaches.
 pub fn all() -> Vec<Tool> {
     let mut out = tools::all();
     out.push(ask_person());
+    out.push(stream_split());
+    out.push(stream_note());
     let mut seen: Vec<(Target, &str, Option<&str>)> = Vec::new();
     for c in caps::CAPABILITIES.iter().filter(|c| c.tools.is_empty()) {
         // The panel's system_run is one tool for its kinds; Katniss's variants are each their own.
@@ -192,7 +236,11 @@ mod tests {
         assert_eq!(names.len(), n, "unique names");
         for t in &tools {
             assert!(
-                t.name.len() <= 64 && t.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                // Digits too: MCP allows them, and A19's coding-thread tools are named `t3_*`.
+                t.name.len() <= 64
+                    && t.name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
                 "{}",
                 t.name
             );

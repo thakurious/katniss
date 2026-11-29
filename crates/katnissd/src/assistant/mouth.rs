@@ -38,6 +38,8 @@ pub enum Kind {
     Speech,
     Host,
     Reply,
+    /// A task's announcement (A18.5): queued only in a pause, never dropped by a reply.
+    News,
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -54,6 +56,7 @@ pub mod slot {
     pub const QUESTION: &str = "question";
     pub const CONFIRM: &str = "confirm";
     pub const ERROR: &str = "error";
+    pub const NEWS: &str = "news";
 }
 
 /// A slot decided later: her sentences are spoken as she writes them, before it is known whether they lead into a
@@ -159,6 +162,7 @@ impl Line {
             Kind::Speech => slot::STEP,
             Kind::Host => slot::HOST,
             Kind::Reply => slot::REPLY,
+            Kind::News => slot::NEWS,
         };
         Self {
             text: text.to_string(),
@@ -282,10 +286,12 @@ impl Mouth {
         let mut q = lock(&self.0.queue);
         match line.kind {
             Kind::Reply => {
-                // Host lines and an acknowledgement still waiting are out of date once the answer is here.
-                let (keep, stale): (VecDeque<Line>, VecDeque<Line>) = q
-                    .drain(..)
-                    .partition(|l| !matches!(l.kind, Kind::Host | Kind::Ack));
+                // Host lines and an acknowledgement still waiting are out of date once the answer is here: its own
+                // stream's only (A18.4: a line is never cut by a line of another stream).
+                let conv = line.meta.conv;
+                let (keep, stale): (VecDeque<Line>, VecDeque<Line>) = q.drain(..).partition(|l| {
+                    !(matches!(l.kind, Kind::Host | Kind::Ack) && l.meta.conv == conv)
+                });
                 *q = keep;
                 for l in stale {
                     l.end_unsaid(journal, Outcome::Dropped);
@@ -298,7 +304,7 @@ impl Mouth {
                     return false;
                 }
             }
-            Kind::Ack | Kind::Speech => {}
+            Kind::Ack | Kind::Speech | Kind::News => {}
         }
         q.push_back(line);
         self.0.cv.notify_all();
@@ -338,6 +344,17 @@ impl Mouth {
     /// Whether anything is being said or waits.
     pub fn busy(&self) -> bool {
         !lock(&self.0.queue).is_empty() || lock(&self.0.playing).is_some()
+    }
+
+    /// The streams with lines playing or waiting.
+    pub fn streams(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = lock(&self.0.queue).iter().map(|l| l.meta.conv).collect();
+        if let Some(p) = lock(&self.0.playing).as_ref() {
+            v.push(p.conv);
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// When the last line's sound started, and when the last line ended.

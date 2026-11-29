@@ -462,6 +462,26 @@ pub(crate) fn handle(
         "assistant_get" => crate::assistant::engine::get(d, id, p),
         "assistant_released" => crate::assistant::engine::released(d, id, p),
         "assistant_stats" => crate::assistant::engine::stats_op(d, id, p),
+        "assistant_drop" => crate::assistant::engine::drop_op(d, id, p),
+        // Several things at once (A18): tasks that watch, the floor, quiet rules, drafts.
+        "task_list" => done(id, crate::assistant::tasks::task_list(d, p)),
+        "task_get" => done(id, crate::assistant::tasks::task_get(d, p)),
+        "task_watch" => done(id, crate::assistant::tasks::task_watch(d, p)),
+        "task_cancel" => done(id, crate::assistant::tasks::task_cancel(d, p)),
+        "task_snooze" => done(id, crate::assistant::tasks::task_snooze(d, p)),
+        "quiet_set" => done(id, crate::assistant::tasks::quiet_set(d, p)),
+        "missed_list" => done(id, crate::assistant::tasks::missed_list(d, p)),
+        "attention_list" => done(id, crate::assistant::engine::attention_list(d)),
+        "attention_next" => done(id, crate::assistant::engine::attention_next(d)),
+        "draft_start" => done(id, crate::assistant::tasks::draft_start(d, p)),
+        "draft_change" => done(id, crate::assistant::tasks::draft_change(d, p)),
+        "draft_send" => done(id, tokio::task::block_in_place(|| crate::assistant::tasks::draft_send(d, p))),
+        // T3 Code (A19's part that A18 needs): a thread by name, a prompt as a preview, a merge.
+        "t3_threads" => done(id, crate::t3::threads(d, p)),
+        "t3_send" => done(id, crate::t3::send(d, p)),
+        "t3_pr_merge" => done(id, tokio::task::block_in_place(|| crate::t3::pr_merge(d, p))),
+        // Test plumbing for spike P3 and the end-to-end tests: news from a fake event source.
+        "news_inject" => done(id, news_inject(d, p)),
         // Her ears (A17.4): the talk key down, up, or let go without a turn. The key-up runs whisper (≈ 1 s).
         "listen_start" => tokio::task::block_in_place(|| crate::ears::start(d, id, p)),
         "listen_stop" => tokio::task::block_in_place(|| crate::ears::stop(d, id, p)),
@@ -469,7 +489,9 @@ pub(crate) fn handle(
         "wake_status" => proto::ok(id, crate::wake::status()),
         "voiceprint_enroll" => done(id, tokio::task::block_in_place(|| crate::voiceprint::enroll(d, p))),
         // Her own question: only on her connection (`assistant_call`).
-        "assistant_ask" => proto::err(Some(id), Code::Forbidden, "only her own connection asks the person"),
+        "assistant_ask" | "assistant_split" | "assistant_note" => {
+            proto::err(Some(id), Code::Forbidden, "only her own connection works with her streams")
+        }
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
             Some(n) => proto::ok(id, json!({"cancelled": ask::cancel(n)})),
             None => proto::err(Some(id), Code::BadRequest, "\"ask\" (the number from the reply) is required"),
@@ -501,6 +523,24 @@ fn assistant_call(
             Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
         };
     }
+    // Her own ways of working with her other streams (A18.3): only on her connection.
+    if req.op == "assistant_split" || req.op == "assistant_note" {
+        let r = if req.op == "assistant_split" {
+            engine::split(d, conv, &req.params)
+        } else {
+            engine::note(conv, &req.params)
+        };
+        return match r {
+            Ok(v) => proto::ok(req.id, v),
+            Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
+        };
+    }
+    // A watch, a draft and a coding prompt belong to the stream that asked for them.
+    let mut req = req.clone();
+    if matches!(req.op.as_str(), "task_watch" | "draft_start" | "t3_send") && conv != 0 {
+        req.params.entry("conversation").or_insert(json!(conv));
+    }
+    let req = &req;
     let (target, op, params) = if req.op == "panel_call" {
         let op = req
             .params
@@ -542,6 +582,41 @@ fn assistant_call(
         }
         Gate::Refuse(why) => proto::err(Some(req.id), Code::Forbidden, why),
     }
+}
+
+/// `news_inject {said, offer?, priority?, subject?}`: news from a fake event source, for spike P3 (the announcements'
+/// timing judged by ear) and the tests. Refused unless the daemon was started with `KATNISS_FAKE_EVENTS=1`.
+fn news_inject(d: &Arc<Daemon>, p: &serde_json::Map<String, Value>) -> ops::OpResult {
+    if std::env::var("KATNISS_FAKE_EVENTS").as_deref() != Ok("1") {
+        return Err((
+            Code::Forbidden,
+            "fake events are off (KATNISS_FAKE_EVENTS=1)".into(),
+        ));
+    }
+    let said = p
+        .get("said")
+        .and_then(Value::as_str)
+        .ok_or((Code::BadRequest, "\"said\" is required".to_string()))?;
+    let priority = p.get("priority").and_then(Value::as_str).unwrap_or("info");
+    let subject = p.get("subject").and_then(Value::as_str).unwrap_or("");
+    let event = format!(
+        "fake:{}",
+        p.get("event")
+            .and_then(Value::as_str)
+            .map_or_else(|| now().to_string() + said, str::to_string)
+    );
+    let n = crate::assistant::tasks::news(
+        &d.db(),
+        None,
+        priority,
+        p.get("kind").and_then(Value::as_str).unwrap_or("fake"),
+        subject,
+        said,
+        p.get("offer").and_then(Value::as_str),
+        &event,
+    );
+    crate::assistant::engine::attention_changed();
+    Ok(json!({"news": n, "said": "Queued."}))
 }
 
 /// `confirm_answer {held, yes}`: the person's answer to a held call. Yes runs it as it was asked; no drops it. Once only.

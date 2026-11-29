@@ -29,6 +29,7 @@ mod social;
 mod state;
 mod system;
 mod systemd;
+mod t3;
 mod todos_watch;
 mod trace;
 mod understand;
@@ -130,6 +131,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     connectors::spawn(d.clone());
     social::spawn(d.clone());
     face::spawn(d.clone());
+    assistant::engine::init(&d);
     wake::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));

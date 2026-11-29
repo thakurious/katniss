@@ -168,7 +168,7 @@ impl Face {
                 t.1 = true;
             }
         }
-        if matches!(state.as_str(), "done" | "error") {
+        if matches!(state.as_str(), "done" | "error" | "news") {
             self.settled.get_or_insert_with(Instant::now);
         } else {
             self.settled = None;
@@ -290,8 +290,27 @@ pub fn spoken_text(said: &[(u64, String, usize)]) -> String {
     }
 }
 
+/// The streams beside the one shown, what waits and what is watched (A18.9): the Island's stack.
+fn stack(f: &Face, att: &Value) -> Value {
+    let streams: Vec<Value> = att["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(5)
+        .map(|s| {
+            json!({"conversation": s["conversation"], "subject": s["subject"].as_str().map(|x| cut(x, 40)),
+                   "state": s["state"], "thinking": s["thinking"], "shown": s["conversation"] == json!(f.conv)})
+        })
+        .collect();
+    let waiting = att["waiting"].as_array().map_or(0, Vec::len);
+    json!({"streams": streams, "waiting": waiting,
+           "floor": att["floor"]["title"].as_str().map(|t| cut(t, 120)),
+           "tasks": {"active": att["tasks"]["active"].as_u64().unwrap_or(0), "worst": att["tasks"]["worst"]},
+           "news": att["news"].as_u64().unwrap_or(0) + att["missed"].as_u64().unwrap_or(0)})
+}
+
 /// The Island activity for `f`; `quiet` keeps it to text (Do Not Disturb, a recorded call).
-fn activity(f: &Face, quiet: bool) -> Value {
+fn activity(f: &Face, quiet: bool, att: &Value) -> Value {
     let state = if f.folded && f.state == "done" {
         "done"
     } else {
@@ -352,11 +371,12 @@ fn activity(f: &Face, quiet: bool) -> Value {
         "conversation": f.conv,
         "proposal": f.proposal.as_deref().map(|p| cut(p, 300)),
         "spoken": spoken_text(&f.said),
+        "stack": stack(f, att),
     });
     let mut a = json!({
         "id": ACTIVITY,
         "icon": match state { "done" => "circle-check", "error" => "triangle-alert", "confirm" => "send",
-                              "asking" => "circle-help", _ => "audio-lines" },
+                              "asking" => "circle-help", "news" => "bell-ring", _ => "audio-lines" },
         "title": cut(if title.is_empty() { "Katniss" } else { &title }, 120),
         "priority": 95,
         "actions": buttons.into_iter().take(3).collect::<Vec<_>>(),
@@ -382,7 +402,33 @@ fn activity(f: &Face, quiet: bool) -> Value {
     if state == "error" && f.folded {
         a["ttl"] = json!(4.0);
     }
+    if state == "news" && f.folded {
+        a["ttl"] = json!(DONE_TTL);
+    }
     a
+}
+
+/// Do Not Disturb, asked of the shell at most every 10 s (the announcer waits while it is on, A18.5).
+pub fn dnd() -> bool {
+    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    if std::env::var_os("KATNISS_PANEL_SOCKET").is_some()
+        && std::env::var_os("KATNISS_FAKE_DND").is_some()
+    {
+        return std::env::var("KATNISS_FAKE_DND").as_deref() == Ok("1");
+    }
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, q)) = *c {
+        if at.elapsed() < Duration::from_secs(10) {
+            return q;
+        }
+    }
+    let q = std::process::Command::new("omarchy-shell")
+        .args(["notifications", "isDnd"])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "on");
+    *c = Some((Instant::now(), q));
+    q
 }
 
 /// Whether the Island should be quiet: Do Not Disturb (asked of the shell at most every 10 s) or a call being recorded.
@@ -481,6 +527,9 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
     let mut posted: Option<Value> = None;
     let mut dnd: Option<(Instant, bool)> = None;
     let mut by_conv: HashMap<i64, Face> = HashMap::new();
+    // What waits and what is watched (the engine's `attention` events, A18.9).
+    let mut att = json!({});
+    let mut news_n = 0i64;
     loop {
         let ev = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(e) => Some(e),
@@ -496,6 +545,25 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
         }
         match ev {
+            Some(Event::Turn(v)) if v["kind"] == "attention" => {
+                att = v["attention"].clone();
+                if face.is_none() {
+                    continue;
+                }
+            }
+            Some(Event::Turn(v)) if v["kind"] == "news" => {
+                // An announcement: her face shows it while she says it, then folds (A18.5).
+                news_n += 1;
+                let mut f = Face {
+                    conv: 0,
+                    turn: -news_n,
+                    ..Face::default()
+                };
+                let mut ev = v.clone();
+                ev["turn"] = json!(-news_n);
+                f.take(&ev);
+                face = Some(f);
+            }
             Some(Event::Turn(v)) => {
                 let conv = v["conversation"].as_i64().unwrap_or(0);
                 let f = by_conv.entry(conv).or_default();
@@ -562,7 +630,7 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
         }
         let Some(f) = face.as_ref() else { continue };
-        let a = activity(f, quiet(&mut dnd));
+        let a = activity(f, quiet(&mut dnd), &att);
         if posted.as_ref() == Some(&a) {
             continue;
         }
@@ -620,7 +688,7 @@ mod tests {
             json!({"state": "listening", "text": "Listening…", "buttons": ["stop"]}),
             json!({}),
         ));
-        let a = activity(&f, false);
+        let a = activity(&f, false, &json!({}));
         assert_eq!(a["id"], ACTIVITY);
         assert_eq!(a["voice"]["state"], "listening");
         assert_eq!(a["actions"][0]["id"], "stop");
@@ -630,7 +698,7 @@ mod tests {
             json!({"state": "heard", "text": "", "buttons": ["stop"]}),
             json!({"heard": "send Jazair a message", "understood": "send Jazer a message"}),
         ));
-        let a = activity(&f, false);
+        let a = activity(&f, false, &json!({}));
         assert_eq!(
             a["voice"]["fixes"][0],
             json!({"heard": "Jazair", "meant": "Jazer"})
@@ -647,7 +715,7 @@ mod tests {
             json!({"state": "working", "text": "Writing it.", "steps": ["Reading today's Daybook.", "Writing it."], "buttons": ["stop"]}),
             json!({"tools": ["mcp__katniss__slack_dm"]}),
         ));
-        let a = activity(&f, false);
+        let a = activity(&f, false, &json!({}));
         let tools = a["voice"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 3);
         assert_eq!(
@@ -664,7 +732,7 @@ mod tests {
             json!({"state": "confirm", "text": "Here's the note.", "buttons": ["send", "show", "cancel"], "tone": "accent"}),
             json!({"title": "Send to Jazer Ross on Slack"}),
         ));
-        let a = activity(&f, true);
+        let a = activity(&f, true, &json!({}));
         assert_eq!(a["title"], "Send to Jazer Ross on Slack");
         assert_eq!(a["voice"]["quiet"], true);
         assert_eq!(a["actions"][1]["opens"]["view_id"], "assistant");
@@ -681,11 +749,11 @@ mod tests {
         ));
         assert!(f.settled.is_some());
         assert!(
-            activity(&f, false).get("ttl").is_none(),
+            activity(&f, false, &json!({})).get("ttl").is_none(),
             "no TTL until it folds"
         );
         f.folded = true;
-        assert_eq!(activity(&f, false)["ttl"], UNDO_TTL);
+        assert_eq!(activity(&f, false, &json!({}))["ttl"], UNDO_TTL);
     }
 
     #[test]

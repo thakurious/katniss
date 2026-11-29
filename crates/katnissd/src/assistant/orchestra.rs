@@ -34,14 +34,10 @@ pub struct StreamView {
     pub subject: Option<String>,
     /// Lowercase words that name it: its subject, the people and keys of its requests.
     pub words: Vec<String>,
-    /// Its model is working on a turn now.
-    pub thinking: bool,
     /// Seconds since the person's last request to it.
     pub asked_secs: Option<f64>,
     /// Seconds since its last answer ended.
     pub answered_secs: Option<f64>,
-    /// The stream is a held-over card (its process was released); routing to it restarts it.
-    pub released: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +86,8 @@ pub struct TaskView {
 /// The working set's newest entry (the shared "it", A18.2).
 #[derive(Debug, Clone)]
 pub struct Head {
+    /// Shown in the trace; the route uses the stream and task.
+    #[allow(dead_code)]
     pub subject: String,
     pub stream: Option<i64>,
     pub task: Option<i64>,
@@ -957,7 +955,14 @@ fn new_during_draft(text: &str) -> bool {
 
 fn stream_named<'a>(text: &str, s: &'a Scene) -> Option<&'a StreamView> {
     let words = content_words(text);
-    let id = best(&words, s.streams.iter().map(|x| (x.id, x.words.clone())))?;
+    let id = best(
+        &words,
+        s.streams.iter().map(|x| {
+            let mut n = x.words.clone();
+            n.extend(x.subject.as_deref().map(content_words).unwrap_or_default());
+            (x.id, n)
+        }),
+    )?;
     s.streams.iter().find(|x| x.id == id)
 }
 
@@ -974,7 +979,10 @@ pub fn route(text: &str, s: &Scene) -> Route {
             if !(cmd == DraftCmd::Send && floor_fresh) {
                 return Route::Draft { task: d.task, cmd };
             }
-        } else if !new_during_draft(text) && !(floor_fresh && (is_yes(text) || is_no(text))) {
+        } else if d.added_secs < 15.0 * 60.0
+            && !new_during_draft(text)
+            && !(floor_fresh && (is_yes(text) || is_no(text)))
+        {
             return Route::Draft {
                 task: d.task,
                 cmd: DraftCmd::Append,
@@ -1267,10 +1275,8 @@ mod tests {
             id,
             subject: subject_of(request, &people()).map(|x| x.0),
             words: words_of(request, &people()),
-            thinking: answered.is_none(),
             asked_secs: Some(asked),
             answered_secs: answered,
-            released: false,
         }
     }
 
@@ -1520,10 +1526,8 @@ mod tests {
                         id: i as i64,
                         subject: subject_of(req, &people).map(|x| x.0),
                         words: words_of(req, &people),
-                        thinking: s[2].is_null(),
                         asked_secs: s[1].as_f64(),
                         answered_secs: s[2].as_f64(),
-                        released: false,
                     }
                 })
                 .collect();

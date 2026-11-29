@@ -10,18 +10,21 @@
 //! that need no model ([`fast`]).
 
 pub mod ack;
+pub mod announce;
 pub mod brain;
 pub mod context;
 pub mod engine;
 pub mod fast;
+pub mod floor;
 pub mod mouth;
 pub mod narrate;
-// Wired into the engine in the next commit (A18.3).
-#[allow(dead_code)]
 pub mod orchestra;
 pub mod speech;
 pub mod stats;
+pub mod tasks;
 pub mod undo;
+pub mod watch;
+pub mod working;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -178,6 +181,7 @@ pub fn persons_only(op: &str) -> bool {
             | "assistant_stop"
             | "assistant_undo"
             | "assistant_released"
+            | "assistant_drop"
             | "listen_start"
             | "listen_stop"
             | "listen_cancel"

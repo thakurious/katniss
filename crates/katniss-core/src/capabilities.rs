@@ -1258,6 +1258,135 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("How repetitive have you been this week?"), say("How fast have you been answering me?")],
         ..BASE
     },
+    // ---- several things at once (A18, D51): watches, reminders, the floor, quiet rules, drafts -------------------------
+    Capability {
+        op: "task_list",
+        what: "What you are watching, reminding and drafting for the person (a coding run, a pull request, a reply, a Jira issue, a reminder, a draft), with a count. Filter by state, kind or what it is about.",
+        args: "the state (live, needs you, done, all); the kind (t3_run, pr, slack_reply, jira, remind, draft); what it is about in words",
+        examples: &[say("What are you watching?"), say("Are you still keeping an eye on the auth thread?")],
+        ..BASE
+    },
+    Capability {
+        op: "task_get",
+        what: "One thing you watch or remind about: its subject, its state and what was last said about it; a draft's text so far (\"read it back\").",
+        args: "the task, from task_list (found by what it is about)",
+        examples: &[say("How's the watch on PR 412?"), say("Read the draft back.")],
+        ..BASE
+    },
+    Capability {
+        op: "task_watch",
+        what: "Watch something; tell the person when it happens: a coding run done (t3_run), a PR's CI or merge (pr), a Slack reply (slack_reply), a Jira move (jira), a reminder (remind). Code checks it. then: say, or ask (offer the next step). With action {tool, args, what} it is armed: runs once when it happens; the person's yes arms it. Sent prompts are watched already.",
+        class: Class::Local,
+        undo: Some("task_cancel drops the watch"),
+        args: "the thread, PR, person or Jira key by name; status (merged, ci_passed, Done); at in words (at four, in 20 minutes); text of a reminder",
+        examples: &[
+            say("Tell me when Robin replies."),
+            say("Remind me to check the migration at four."),
+            say("Merge PR 412 once CI is green."),
+            say("When Robin answers, forward it to Jazer."),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "task_cancel",
+        what: "Stop watching something, cancel a reminder, disarm an armed action (\"don't merge it after all\") or drop a draft.",
+        class: Class::Local,
+        undo: Some("task_cancel with restore puts it back"),
+        args: "the task, from task_list (found by what it is about)",
+        examples: &[say("Stop watching that."), say("Don't merge it after all.")],
+        ..BASE
+    },
+    Capability {
+        op: "task_snooze",
+        what: "No news about one watched thing until a time (it is still watched; news waits).",
+        class: Class::Local,
+        undo: Some("task_snooze until now lifts it"),
+        args: "the task, from task_list; until in words (till lunch, at five, tomorrow)",
+        examples: &[say("Nothing about the SSO thread till lunch."), say("Snooze the CI watch for an hour.")],
+        ..BASE
+    },
+    Capability {
+        op: "quiet_set",
+        what: "When you may speak up unasked, until a time: none (quiet), needs_you (only what needs the person), all; or mute one kind (t3, slack, jira, prs) or subject. Muted news is kept and said when they ask what they missed.",
+        class: Class::Local,
+        undo: Some("quiet_set with clear removes the rule"),
+        args: "level (all, needs_you, none) or mute (t3, slack, jira, prs, or words of a subject); until in words (until five, for an hour, till lunch, now)",
+        examples: &[say("Quiet until five."), say("Only tell me if something needs me."), say("Nothing about T3 till lunch.")],
+        ..BASE
+    },
+    Capability {
+        op: "missed_list",
+        what: "What the person didn't hear: news held back by a quiet rule or shown only during a call or Do Not Disturb, newest last. Said once, then it counts as heard.",
+        args: "how many",
+        examples: &[say("What did I miss?"), say("Anything happen while I was in the call?")],
+        ..BASE
+    },
+    Capability {
+        op: "attention_list",
+        what: "What you are doing right now and what waits for the person: streams still thinking, the question or preview on the floor and the others waiting, what you watch, unheard news. One short spoken list.",
+        args: "none",
+        examples: &[say("What are you doing?"), say("What's waiting for me?")],
+        ..BASE
+    },
+    Capability {
+        op: "attention_next",
+        what: "Moves the floor to the next item waiting for the person (a preview or a question) and says it; the one before waits again.",
+        class: Class::Local,
+        undo: Some("attention_next again brings the other one round"),
+        args: "none",
+        examples: &[say("Next."), say("What's the other one?")],
+        ..BASE
+    },
+    Capability {
+        op: "draft_start",
+        what: "Start a draft the person dictates over several holds of the talk key: a prompt for a coding thread, a Slack message to someone, a comment on a Jira issue. Each hold adds what was heard.",
+        class: Class::Local,
+        undo: Some("task_cancel drops the draft"),
+        args: "target: the thread by its title, the person by name, or the Jira key; kind (t3, slack, jira) when unclear; text to start with",
+        examples: &[say("New prompt for the auth thread."), say("Let me dictate a message to Jazer."), say("Draft a comment on AD-2320.")],
+        ..BASE
+    },
+    Capability {
+        op: "draft_change",
+        what: "Change a draft: add a line, replace its last part, drop a part, or set the whole text (after writing it up properly).",
+        class: Class::Local,
+        undo: Some("draft_change set puts the old text back"),
+        args: "the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last)",
+        examples: &[say("Change the last part to use Redis."), say("Drop the second point.")],
+        ..BASE
+    },
+    Capability {
+        op: "draft_send",
+        what: "The draft is finished: it becomes the normal preview for its target (a coding prompt, a Slack message, a Jira comment), which waits for the person's yes.",
+        class: Class::Outside,
+        args: "the draft (task_list kind draft)",
+        examples: &[say("Send it."), say("That's the prompt, done.")],
+        ..BASE
+    },
+    // ---- coding threads (A19's part that A18 needs) -------------------------------------------------------------------
+    Capability {
+        op: "t3_threads",
+        what: "The person's coding-agent threads by title (newest first, every project), from what is already on this laptop: no call.",
+        args: "words of the thread's title or its project",
+        examples: &[say("Which threads are about authentication?"), say("Find the OTP retry thread.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_send",
+        what: "A prompt for a coding-agent thread, as a preview with its whole text that the person confirms; once sent, its run is watched and the person hears when it is done (no need to ask). The prompt is what the person said, cleaned; add nothing.",
+        class: Class::Outside,
+        args: "thread by its title (\"the auth thread\"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer)",
+        examples: &[say("Ask the auth thread to add MFA."), say("After it finishes, tell it to write tests too.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_pr_merge",
+        what: "Merge a pull request through the coding agent's host. The person confirms it (or armed it ahead: \"merge it once CI is green\").",
+        class: Class::System,
+        args: "the PR's number; the thread it belongs to, when known",
+        examples: &[say("Merge PR 412."), say("Merge it.")],
+        ..BASE
+    },
     // ---- D41: what was the person's alone, now the assistant's too, confirmed by the person's yes --------------------
     Capability {
         op: "ask",
@@ -1952,6 +2081,10 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_undo", "the person's Undo on her last turn (\u{201c}undo that\u{201d} runs it without the model)"),
     x(Target::Katniss, "assistant_ask", "her own question to the person (the ask_person tool), not an action the person takes"),
     x(Target::Katniss, "assistant_released", "the talk key going up: when her timings start, not an action she takes"),
+    x(Target::Katniss, "assistant_drop", "the person ending one of her streams (the Assistant view's End); \u{201c}drop the Slack one\u{201d} runs it without the model"),
+    x(Target::Katniss, "assistant_split", "her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes"),
+    x(Target::Katniss, "assistant_note", "her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes"),
+    x(Target::Katniss, "news_inject", "test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1"),
     x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),
     x(Target::Katniss, "listen_stop", "the talk key going up: the person's words, heard and handed to her as a turn"),
     x(Target::Katniss, "wake_status", "the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting"),
@@ -2610,6 +2743,21 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("assistant_list", "days:int, limit:int"),
     ("assistant_get", "conversation:int!"),
     ("assistant_stats", "days:int, conversations:list"),
+    ("task_list", "state:enum(live|needs_you|done|all), kind:str, subject:str, limit:int"),
+    ("task_get", "task:int!"),
+    ("task_watch", "what:enum(t3_run|pr|slack_reply|jira|remind)!, subject:str, thread:str, pr:str, person:str, key:str, status:str, at:str, text:str, then:enum(say|ask), action:obj, conversation:int"),
+    ("task_cancel", "task:int!, restore:bool"),
+    ("task_snooze", "task:int!, until:str!"),
+    ("quiet_set", "level:enum(all|needs_you|none), mute:str, until:str, clear:int"),
+    ("missed_list", "limit:int"),
+    ("attention_list", ""),
+    ("attention_next", ""),
+    ("draft_start", "target:str!, kind:enum(t3|slack|jira), text:str, conversation:int"),
+    ("draft_change", "task:int!, op:enum(append|replace_last|drop|set)!, text:str, index:int"),
+    ("draft_send", "task:int!"),
+    ("t3_threads", "query:str, limit:int"),
+    ("t3_send", "thread:str!, text:str!, how:enum(auto|after|now), conversation:int"),
+    ("t3_pr_merge", "pr:any!, thread:str"),
     ("ask_cancel", "ask:int!"),
     ("settings_set", "changes:obj!"),
     ("voice_list", ""),

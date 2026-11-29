@@ -407,7 +407,8 @@ fn a_vague_task_gets_a_question_with_the_suggested_ones_then_done_with_undo() {
     assert_eq!(r["error"]["code"], "not_found", "once: {r}");
 
     // What she was given: her account, her own tools, isolated, no API key.
-    let first = &fx.root.log()[0];
+    let all = fx.root.log();
+    let first = all.iter().find(|l| l.get("argv").is_some()).unwrap();
     assert_eq!(
         first["config_dir"],
         fx.root.0.join("account").display().to_string()
@@ -427,8 +428,11 @@ fn a_vague_task_gets_a_question_with_the_suggested_ones_then_done_with_undo() {
     ] {
         assert!(argv.contains(&want), "{want}: {argv:?}");
     }
-    let tools: Vec<String> = fx.root.log()[1]["tools"]
-        .as_array()
+    // A warm spare's process may log beside hers (A18.3): the first tool list is hers.
+    let log = fx.root.log();
+    let tools: Vec<String> = log
+        .iter()
+        .find_map(|l| l["tools"].as_array())
         .unwrap()
         .iter()
         .map(|t| t.as_str().unwrap().to_string())
