@@ -26,6 +26,9 @@ fn name_of(c: &Capability) -> String {
         (Target::Katniss, "meeting_do", Some(v)) => format!("meeting_{v}"),
         (Target::Katniss, "meeting_stop", Some(v)) => format!("meeting_{v}"),
         (Target::Panel, op, _) => op.to_string(),
+        // The coding threads (T3, A19) are her own ability to her: `t3_start` is `coding_start` (tool names are
+        // letters and underscores, and what she reads names no product).
+        (Target::Katniss, op, _) if op.starts_with("t3_") => format!("coding_{}", &op[3..]),
         (_, op, _) => op.to_string(),
     }
 }

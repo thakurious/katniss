@@ -99,6 +99,17 @@ pub fn recipe(
                 "the timer cancelled",
             )
         }
+        // T3's local changes (A19.3) read what they change and say their own inverse in the reply.
+        (Target::Katniss, op) if op.starts_with("t3_") => {
+            let u = &reply["undo"];
+            let inverse = u["op"].as_str().filter(|o| o.starts_with("t3_"))?;
+            undo(
+                target,
+                inverse,
+                u["params"].clone(),
+                u["label"].as_str().unwrap_or("the change taken back"),
+            )
+        }
         _ => None,
     }
 }

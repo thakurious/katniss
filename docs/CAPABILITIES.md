@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 28 excluded
+### Katniss (`katnissd`): 54 voice-ready, 74 op-only, 28 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -470,6 +470,28 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `integration_select` | system | — | slack or gmail; the channel, person or label by name (integration_options) | none | "Follow the design channel." | op-only |
 | `integration_purge` | system | — | jira, slack or gmail | none | "Forget everything from Slack." | op-only |
 | `gmail_connect` | system | — | with or without compose | none | "Connect Gmail." | op-only |
+| `t3_overview` | read | — | optionally a project | none | "What's going on in T3?" | op-only |
+| `t3_thread` | read | — | the thread by title or branch | none | "Catch me up on the auth thread." | op-only |
+| `t3_projects` | read | — | optionally a name | none | "Which projects do I have in T3?" | op-only |
+| `t3_models` | read | — | a model and effort in words | none | "Which models can I use?" | op-only |
+| `t3_queue` | read | — | the thread by title or branch | none | "What's queued for the auth thread?" | op-only |
+| `t3_pr` | read | — | the thread by title or branch | none | "Is CI green on the auth thread's PR?" | op-only |
+| `t3_start` | outside | — | project, prompt, model and effort as said | none | "Start a thread in acme platform to fix the OTP retry, Opus on high, plan first." | op-only |
+| `t3_answer` | outside | — | the thread by title or branch; the answer as said | none | "Redis." | op-only |
+| `t3_queue_change` | outside | — | the thread by title or branch; the message by number or words | none | "Drop the second queued message." | op-only |
+| `t3_project_add` | outside | — | a folder (~/Work/foo) or a repository (owner/name) | none | "Add ~/Work/foo as a project." | op-only |
+| `t3_pr_reply` | outside | — | the thread by title or branch; what to say | none | "Reply on the PR that the naming is fixed." | op-only |
+| `t3_ci_rerun` | outside | — | the thread by title or branch; optionally the check | none | "Re-run CI on the auth thread." | op-only |
+| `t3_organize` | local | the inverse action (unpin, unsnooze, unsettle, unarchive) | threads by name, or a project and state; a day in words for until | none | "Settle it." | op-only |
+| `t3_rename` | local | rename it back to the old title | the thread by title or branch; the new title | none | "Rename it to OTP retry backoff." | op-only |
+| `t3_configure` | local | switch back to the model it had | the thread by title or branch; model and effort in words | none | "Switch it to Sonnet." | op-only |
+| `t3_project_change` | local | the old title or model | project by name; the new title or model | none | "Rename the playground project to sandbox." | op-only |
+| `t3_pr_watch` | local | stop watching (or watch again) | the thread by title or branch | none | "Watch its CI." | op-only |
+| `t3_issue_link` | local | unlink it (or link it again) | the thread by title or branch; the Jira key as said (AD 2320) | none | "Link it to AD-2320." | op-only |
+| `t3_open` | local | nothing to undo: closing the window is the person's | optionally a thread or project | none | "Open the thread about authentication in acme." | op-only |
+| `t3_stop` | system | — | the thread by title or branch | none | "Stop the migration thread." | op-only |
+| `t3_project_remove` | system | — | project by name | none | "Remove the old playground project." | op-only |
+| `t3_connect` | system | — | none | none | "Sign in to T3." | op-only |
 | `pending_confirm` | system | — | the preview, by what it is (the reply to the bank, the AD-12 move) | none | "Send the reply to the bank." | op-only |
 | `pending_discard` | system | — | the preview, by what it is | none | "Throw the AD-12 comment away." | op-only |
 | `inbox_resolve` | system | — | the item by what it asks; the answer by its words | none | "Yes, file it under the existing feature." | op-only |

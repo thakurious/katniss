@@ -497,7 +497,7 @@ mod tests {
                 let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
                 log.lock().unwrap().push(format!(
                     "{} {}",
-                    &line[..4].trim(),
+                    line[..4].trim(),
                     path.split('?').next().unwrap()
                 ));
                 let (status, out) = if path.starts_with("/.well-known/oauth-authorization-server") {

@@ -295,6 +295,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: connect::GmailCmd,
     },
+    /// T3 Code: sign in, status, its tools.
+    T3 {
+        #[command(subcommand)]
+        cmd: connect::T3Cmd,
+    },
     /// Jira: propose a comment (a preview that waits for your ↵).
     Jira {
         #[command(subcommand)]
@@ -663,6 +668,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Pending { cmd } => return connect::pending(cli, paths, cmd),
         Cmd::Mail { cmd } => return connect::mail(cli, paths, cmd),
         Cmd::Gmail { cmd } => return connect::gmail(cli, paths, cmd),
+        Cmd::T3 { cmd } => return connect::t3(cli, paths, cmd),
         Cmd::Jira { cmd } => return connect::jira(cli, paths, cmd),
         Cmd::Backfill {
             days,

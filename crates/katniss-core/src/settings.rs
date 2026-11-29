@@ -300,6 +300,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "t3.enabled",
+        "integrations",
+        "T3 Code",
+        "Katniss reads and runs your coding threads in T3 through its outside-agents connection. Turned on when you sign in; every prompt she sends is a preview you confirm.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "gmail.compose",
         "integrations",
         "Gmail: compose and send from Katniss",

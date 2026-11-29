@@ -70,6 +70,18 @@ pub enum GmailCmd {
 }
 
 #[derive(Subcommand)]
+pub enum T3Cmd {
+    /// Sign in to T3 Code in your browser (approve Katniss there and pick Full access).
+    Connect,
+    /// Whether Katniss is signed in to T3, and for how many more days.
+    Status,
+    /// Compare T3's live tools with the ones Katniss has placed (new, gone, changed).
+    Tools,
+    /// Sign out: T3 ends the session and the token is forgotten.
+    Disconnect,
+}
+
+#[derive(Subcommand)]
 pub enum JiraCmd {
     /// Propose a comment on an issue: a preview that waits for your ↵.
     Comment {
@@ -279,5 +291,86 @@ pub fn gmail(cli: &crate::Cli, paths: &Paths, cmd: &GmailCmd) -> anyhow::Result<
                 .to_string()
         },
     );
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn t3(cli: &crate::Cli, paths: &Paths, cmd: &T3Cmd) -> anyhow::Result<ExitCode> {
+    use katniss_connect::t3_signin::{self as signin, SignIn};
+    let config = katniss_core::settings::load(paths)?;
+    let secrets = katniss_connect::secrets::from_config(&config.social.secrets, &paths.config_dir);
+    let url = katniss_connect::t3::endpoint(&config.t3.url, &paths.home).ok_or_else(|| {
+        anyhow::anyhow!(
+            "T3 isn't running: no server in ~/.t3/userdata/server-runtime.json and no t3.url"
+        )
+    })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    match cmd {
+        T3Cmd::Connect => {
+            let open = |u: &str| {
+                eprintln!("Opening your browser: approve Katniss and pick Full access. If nothing opens, visit:\n{u}");
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(u)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            };
+            let t = signin::login(&url, secrets.as_ref(), &open, Duration::from_secs(600), now)?;
+            katniss_core::settings::set(paths, "t3.enabled", "true")?;
+            let days = (t.expires_at - now) / 86_400;
+            crate::print(
+                cli.json,
+                &json!({"signed_in": true, "days": days, "scope": t.scope}),
+                || format!("Signed in to T3 for {days} days ({}).\n", t.scope),
+            );
+        }
+        T3Cmd::Status => {
+            let st = signin::status(secrets.as_ref(), now);
+            let (state, days) = match st {
+                SignIn::Missing => ("not signed in", None),
+                SignIn::Expired => ("expired", None),
+                SignIn::Valid { days_left } => ("signed in", Some(days_left)),
+            };
+            crate::print(
+                cli.json,
+                &json!({"state": state, "days_left": days, "server": url, "enabled": config.t3.enabled}),
+                || {
+                    format!(
+                        "{state}{} · {url}\n",
+                        days.map(|d| format!(" ({d} days left)"))
+                            .unwrap_or_default()
+                    )
+                },
+            );
+        }
+        T3Cmd::Tools => {
+            let token = secrets
+                .get(katniss_connect::t3::TOKEN)
+                .ok_or_else(|| anyhow::anyhow!("not signed in: katniss t3 connect"))?;
+            let list = katniss_connect::t3::T3::new(&url, &token)
+                .list_tools()
+                .map_err(|e| anyhow::anyhow!(e))?;
+            let r = katniss_connect::t3_tools::review(&list);
+            let n = list["tools"].as_array().map_or(0, Vec::len);
+            crate::print(
+                cli.json,
+                &json!({"tools": n, "new": r.new, "gone": r.gone, "changed": r.changed}),
+                || {
+                    format!(
+                        "{n} tools. New: {:?}. Gone: {:?}. Changed: {:?}\n",
+                        r.new, r.gone, r.changed
+                    )
+                },
+            );
+        }
+        T3Cmd::Disconnect => {
+            signin::sign_out(&url, secrets.as_ref());
+            katniss_core::settings::set(paths, "t3.enabled", "false")?;
+            crate::print(cli.json, &json!({"signed_in": false}), || {
+                "Signed out of T3.\n".to_string()
+            });
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }

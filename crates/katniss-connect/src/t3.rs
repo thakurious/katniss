@@ -162,6 +162,25 @@ impl T3 {
         })
     }
 
+    /// The tools T3 offers this client (`tools/list`, every page), for the coverage review (A19.1).
+    pub fn list_tools(&self) -> Result<Value, String> {
+        self.ready()?;
+        let mut tools = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..20 {
+            let p = cursor
+                .as_ref()
+                .map_or_else(|| json!({}), |c| json!({"cursor": c}));
+            let r = self.post("tools/list", p)?;
+            tools.extend(r["tools"].as_array().cloned().unwrap_or_default());
+            match r["nextCursor"].as_str() {
+                Some(c) if !c.is_empty() => cursor = Some(c.to_string()),
+                _ => break,
+            }
+        }
+        Ok(json!({"tools": tools}))
+    }
+
     /// New events after `cursor`: (events, the cursor to ask from next).
     pub fn poll(&self, cursor: Option<&str>) -> Result<(Vec<Value>, Option<String>), String> {
         self.ready()?;
