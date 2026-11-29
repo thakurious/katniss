@@ -485,6 +485,17 @@ fn the_model_reads_no_product_names() {
     assert!(system.starts_with("You are Katniss, "));
     bad("SYSTEM", &system["You are Katniss, ".len()..]);
     bad("TRY_OUT", katniss_llm::assistant::TRY_OUT);
+    // The director (A22): her prompt and her tool list.
+    let director = katniss_llm::director::DIRECTOR;
+    assert!(director.starts_with("You are Katniss, "));
+    bad("DIRECTOR", &director["You are Katniss, ".len()..]);
+    bad("director TRY_OUT", katniss_llm::director::TRY_OUT);
+    let empty = katniss_llm::director::prompt("", &[], true, true);
+    bad("director prompt", &empty["You are Katniss, ".len()..]);
+    for t in super::assistant::director() {
+        bad(t.name, t.title);
+        bad(t.name, &t.description);
+    }
     bad("STYLES", katniss_llm::assistant::STYLES);
     for (situation, lines) in katniss_llm::assistant::SAMPLES {
         bad(situation, situation);

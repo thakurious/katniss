@@ -313,9 +313,12 @@ fn load_topics(d: &Arc<Daemon>, day: &str) {
     }
 }
 
+/// A turn's row: id, n, source, heard, say, screen, state, show.
+type LastTurn = (i64, i64, String, String, String, String, String, String);
+
 /// A topic of today, back in the engine from the database (its number of turns and its last exchange).
 fn restore(d: &Daemon, conv: i64, title: &str) {
-    let last: Option<(i64, i64, String, String, String, String, String, String)> = d
+    let last: Option<LastTurn> = d
         .db()
         .query_row(
             "SELECT id, n, source, heard, COALESCE(say, ''), COALESCE(screen, ''), state, show FROM assistant_turns

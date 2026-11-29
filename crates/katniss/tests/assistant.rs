@@ -134,7 +134,15 @@ impl Root {
             },
         )
         .env("KATNISS_FAKE_EVENTS", "1")
-        .env("KATNISS_FAKE_RECORDING", self.0.join("recording"));
+        .env("KATNISS_FAKE_RECORDING", self.0.join("recording"))
+        // The machine's volume and brightness: a file, never the real ones.
+        .env("KATNISS_FAKE_MACHINE", self.0.join("machine.json"));
+        if !self.0.join("machine.json").exists() {
+            let _ = std::fs::write(
+                self.0.join("machine.json"),
+                r#"{"volume": 60, "muted": false, "brightness": 40}"#,
+            );
+        }
         if let Ok(f) = std::fs::read_to_string(self.0.join("floor-secs")) {
             c.env("KATNISS_FLOOR_SECS", f.trim());
         }
@@ -215,6 +223,18 @@ fn start_full(
     speaker: Option<&str>,
     settings: &str,
 ) -> Fx {
+    start_caps(name, extra_config, seed, speaker, settings, &[])
+}
+
+/// As `start_full`, with the fake panel saying it draws `caps` from the start (the face reads them when it connects).
+fn start_caps(
+    name: &str,
+    extra_config: &str,
+    seed: &str,
+    speaker: Option<&str>,
+    settings: &str,
+    caps: &[&str],
+) -> Fx {
     let root = Root::with_voice(name, extra_config, speaker);
     if !settings.is_empty() {
         std::fs::write(root.0.join("config/katniss/settings.toml"), settings).unwrap();
@@ -233,6 +253,9 @@ fn start_full(
     conn.execute_batch(seed).unwrap();
     drop(conn);
     let panel = MockPanel::start(&root.0.join("katniss-panel"));
+    if !caps.is_empty() {
+        panel.set_capabilities(caps);
+    }
     let daemon = Proc(root.command(&katnissd_bin(), &panel.path).spawn().unwrap());
     let end = Instant::now() + Duration::from_secs(15);
     while UnixStream::connect(root.socket()).is_err() {
@@ -3502,4 +3525,519 @@ fn a_spoken_no_answers_the_tab_in_front_and_the_host_speaks() {
         assert!(Instant::now() < end, "the host's answer was never said");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+// ---- A22: the director (one session; she decides the topic, the tools and the console; the host keeps the gate) -------
+
+const DIRECTOR: &str = "[assistant]\nmode = \"director\"\n";
+
+fn start_director(name: &str, extra: &str, seed: &str, speaker: Option<&str>) -> Fx {
+    start_caps(
+        name,
+        extra,
+        seed,
+        speaker,
+        DIRECTOR,
+        &["island", "island-voice", "island-console"],
+    )
+}
+
+fn typed(p: &mut Conn, text: &str) -> (Value, Vec<Value>) {
+    p.turn(
+        "assistant_turn",
+        json!({"text": text, "source": "typed", "speak": false}),
+    )
+}
+
+/// The console as the panel was last sent it, once `f` accepts it.
+fn console_when(fx: &Fx, f: impl Fn(&Value) -> bool) -> Value {
+    fx.panel
+        .wait_for(Duration::from_secs(10), |v| {
+            v["op"] == "island_post"
+                && v["activity"].get("console").is_some()
+                && f(&v["activity"]["console"])
+        })
+        .map(|v| v["activity"]["console"].clone())
+        .unwrap_or_else(|| {
+            let last = fx
+                .panel
+                .received()
+                .into_iter()
+                .rev()
+                .find(|v| v["op"] == "island_post" && v["activity"].get("console").is_some());
+            let ops: Vec<String> = fx
+                .panel
+                .received()
+                .iter()
+                .map(|v| v["op"].to_string())
+                .collect();
+            panic!("the console never got there; last: {last:#?}; the panel got {ops:?}")
+        })
+}
+
+fn titles(console: &Value) -> Vec<String> {
+    console["tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["title"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn no_mismatch(root: &Root) {
+    let m: Vec<Value> = root
+        .log()
+        .into_iter()
+        .filter(|l| l.get("mismatch").is_some())
+        .collect();
+    assert!(m.is_empty(), "the fake model saw something else: {m:#?}");
+}
+
+/// A22.2 scenarios 1–2 in small: every request reaches her as heard, with the screen and the now; her first line
+/// `topic: …` makes the tab, a quick question about the machine is its own topic, and "let's go back to the mail one"
+/// is her going back (the host matched no words): the console shows that topic again, its turns continue there. One
+/// process for all of it, its session saved (resumable).
+#[test]
+fn a22_her_topic_line_makes_the_tab_and_going_back_continues_there() {
+    let fx = start_director("dtopics", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["Heard (typed): \"any mail I need to reply to?\"", "Screen:", "no topics yet today", "Now:"],
+         "steps": [], "final": "topic: Mail to answer\n[calm] Nothing needs you in mail."},
+        {"expect": ["Heard (typed): \"how much battery do I have?\"", "\"Mail to answer\" (done, in front)"],
+         "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
+        {"expect": ["Heard (typed): \"let's go back to the mail one\"", "\"Laptop\" (done, in front)"],
+         "steps": [{"say": "topic: Mail to answer"}, {"tool": "memories", "args": {}, "expect": "said"}],
+         "final": "[calm] Still nothing in mail."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (r, ev) = typed(&mut p, "any mail I need to reply to?");
+    let session = r["conversation"].as_i64().unwrap();
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "done", "{e}");
+    assert_eq!(
+        e["say"], "Nothing needs you in mail.",
+        "the topic line is never said or shown"
+    );
+    let mail = e["conversation"].as_i64().unwrap();
+    assert_ne!(mail, session, "the turn moved into its topic");
+    let (_, ev) = typed(&mut p, "how much battery do I have?");
+    let laptop = last(&ev)["conversation"].as_i64().unwrap();
+    assert_ne!(laptop, mail);
+    let (_, ev) = typed(&mut p, "let's go back to the mail one");
+    let e = last(&ev);
+    assert_eq!(
+        e["conversation"],
+        json!(mail),
+        "back in the mail topic: {e}"
+    );
+    assert_eq!(e["say"], "Still nothing in mail.");
+    no_mismatch(&fx.root);
+    let c = console_when(&fx, |c| {
+        c["visible"] == json!(mail) && c["tabs"].as_array().is_some_and(|t| t.len() == 2)
+    });
+    assert_eq!(titles(&c), vec!["Mail to answer", "Laptop"], "{c}");
+    assert!(
+        c["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["stream"] != json!(session)),
+        "the session itself is never a tab"
+    );
+    let g = p.call("assistant_get", json!({"conversation": mail}));
+    let heard: Vec<&str> = g["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["heard"].as_str())
+        .collect();
+    assert_eq!(
+        heard,
+        vec![
+            "any mail I need to reply to?",
+            "let's go back to the mail one"
+        ]
+    );
+    let argvs: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l.get("argv").is_some())
+        .collect();
+    assert_eq!(argvs.len(), 1, "one session, one process: {argvs:?}");
+    let argv: Vec<String> = serde_json::from_value(argvs[0]["argv"].clone()).unwrap();
+    assert!(
+        argv.contains(&"--session-id".to_string())
+            && !argv.contains(&"--no-session-persistence".to_string())
+    );
+    let mcp = argv[argv.iter().position(|a| a == "--mcp-config").unwrap() + 1].clone();
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
+    assert!(
+        cfg["mcpServers"]["katniss"]["args"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("--director")),
+        "her director tools"
+    );
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_topics"),
+        2
+    );
+}
+
+/// A22.6 / D31: a bare yes while a preview of the topic in front waits is run by the host and handed to her as a note
+/// (she says what came of it); a yes with nothing waiting is hers to answer; she never confirms.
+#[test]
+fn a22_a_bare_yes_runs_the_preview_in_front_and_she_says_what_came_of_it() {
+    let fx = start_director("dgate", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"},
+                   {"tool": "pending_confirm", "args": {"action": 1}}],
+         "final": "topic: Jazer\n[calm] I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["Heard (typed): \"yes\"", "The person said yes in topic"],
+         "steps": [], "final": "topic: Jazer\n[pleased] Sent to Jazer."},
+        {"expect": ["Heard (typed): \"yes\""],
+         "steps": [], "final": "topic: Jazer\n[calm] Nothing is waiting now."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "tell Jazer on Slack I'm on it");
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "confirm", "{e}");
+    let jazer = e["conversation"].as_i64().unwrap();
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        0,
+        "her own confirm only joined the preview"
+    );
+    console_when(&fx, |c| {
+        c["tabs"].as_array().is_some_and(|t| {
+            t.iter()
+                .any(|x| x["stream"] == json!(jazer) && x["glyph"] == "needs")
+        })
+    });
+    let (r, ev) = typed(&mut p, "yes");
+    assert!(
+        r["results"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1 && a[0]["ok"] == json!(true)),
+        "{r}"
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "sent once, by the host"
+    );
+    let e = last(&ev);
+    assert_eq!(e["say"], "Sent to Jazer.", "she says the outcome: {e}");
+    let (r, _) = typed(&mut p, "yes");
+    assert!(
+        r.get("results").is_none(),
+        "nothing waits: the yes went to her: {r}"
+    );
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+    no_mismatch(&fx.root);
+}
+
+/// "yes, but say it's on staging" is hers: she makes the changed preview, the waiting one is dropped, and the next yes
+/// sends only the new one.
+#[test]
+fn a22_yes_but_changes_the_preview_and_only_the_new_one_is_sent() {
+    let fx = start_director("dchange", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["tell Jazer the deploy is done"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done."}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] I'll tell Jazer the deploy is done. Send it?"},
+        {"expect": ["yes but say it's on staging", "A preview waits in topic"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done on staging."}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] Changed to staging. Send it?"},
+        {"expect": ["The person said yes"], "steps": [], "final": "topic: Deploy\n[pleased] Sent."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "tell Jazer the deploy is done");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    let (_, ev) = typed(&mut p, "yes but say it's on staging");
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "confirm", "{e}");
+    assert_eq!(
+        e["proposals"].as_array().map(Vec::len),
+        Some(1),
+        "only the new preview waits: {e}"
+    );
+    let (r, _) = typed(&mut p, "yes");
+    assert_eq!(r["results"].as_array().map(Vec::len), Some(1), "{r}");
+    let sent: Vec<String> = fx
+        .root
+        .slack_calls()
+        .into_iter()
+        .filter(|c| c.starts_with("slack_dm "))
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("staging"), "{sent:?}");
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'"),
+        0,
+        "the old preview was dropped, not left waiting"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// A22.8 (spike S3): a new request while she works cuts her turn short at once (an interrupt, the session kept); she
+/// hears what she had done with the new words.
+#[test]
+fn a22_a_new_request_interrupts_her_and_she_hears_what_she_had_done() {
+    let fx = start_director("dcut", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["check everything for me"],
+         "steps": [{"say": "topic: Everything"}, {"tool": "memories", "args": {}}, {"say": "Checking everything."}, {"sleep": 8}],
+         "final": "topic: Everything\n[calm] All fine."},
+        {"expect": ["You were cut short while working on \"check everything for me\"", "tools that ran: memories",
+                    "never mind, what time is it"],
+         "steps": [], "final": "topic: Time\n[brisk] Late."}
+    ]));
+    let mut a = Conn::person(&fx);
+    let mut sub = Conn::subscriber(&fx);
+    let t0 = Instant::now();
+    a.send(
+        "assistant_turn",
+        json!({"text": "check everything for me", "source": "typed", "speak": false}),
+    );
+    sub.wait_event(10, |v| v["event"] == "assistant" && v["kind"] == "step")
+        .expect("she is working");
+    let mut b = Conn::person(&fx);
+    let (_, ev) = typed(&mut b, "never mind, what time is it");
+    let e = last(&ev);
+    assert_eq!(e["say"], "Late.", "{e}");
+    assert!(
+        t0.elapsed() < Duration::from_secs(7),
+        "cut short, not waited for: {:?}",
+        t0.elapsed()
+    );
+    let log = fx.root.log();
+    assert!(
+        log.iter().any(|l| l["control"] == "interrupt"),
+        "an interrupt was sent"
+    );
+    assert!(log.iter().any(|l| l["interrupted"] == json!(true)));
+    assert_eq!(
+        log.iter().filter(|l| l.get("argv").is_some()).count(),
+        1,
+        "the same session went on"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// A22.3 / scenario 8: after a daemon restart her session is resumed (`--resume`), and the morning's topics are tabs
+/// again; when it can't be resumed, a fresh session starts with what the day held (never silently empty).
+#[test]
+fn a22_the_day_holds_across_a_restart_resumed_or_carried_over() {
+    let mut fx = start_director("dday", "", STREAMS_SEED, None);
+    fx.root.tape_match(json!([
+        {"expect": ["the refund ticket is KAN-300"], "steps": [], "final": "topic: Refund\n[calm] Noted: KAN-300."},
+        {"expect": ["what was the refund ticket"], "steps": [], "final": "topic: Refund\n[calm] KAN-300."},
+        {"expect": ["Carried over from earlier today", "Refund", "the refund ticket is KAN-300", "which ticket again"],
+         "steps": [], "final": "topic: Refund\n[calm] KAN-300, from this morning."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "remember: the refund ticket is KAN-300");
+    let refund = last(&ev)["conversation"].as_i64().unwrap();
+    let first: Vec<String> = serde_json::from_value(
+        fx.root
+            .log()
+            .into_iter()
+            .find(|l| l.get("argv").is_some())
+            .unwrap()["argv"]
+            .clone(),
+    )
+    .unwrap();
+    let session = first[first.iter().position(|a| a == "--session-id").unwrap() + 1].clone();
+    fx.restart();
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "what was the refund ticket?");
+    assert_eq!(
+        last(&ev)["conversation"],
+        json!(refund),
+        "the same topic after the restart"
+    );
+    let argvs: Vec<Vec<String>> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter_map(|l| serde_json::from_value(l.get("argv")?.clone()).ok())
+        .collect();
+    assert_eq!(argvs.len(), 2);
+    assert!(
+        argvs[1]
+            .windows(2)
+            .any(|w| w[0] == "--resume" && w[1] == session),
+        "resumed: {:?}",
+        argvs[1]
+    );
+    // It can't be resumed any more: a fresh session, told what the day held.
+    std::fs::write(fx.root.0.join("resume-fails"), "").unwrap();
+    fx.restart();
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "which ticket again?");
+    let e = last(&ev);
+    assert_eq!(e["say"], "KAN-300, from this morning.", "{e}");
+    assert!(fx
+        .root
+        .log()
+        .iter()
+        .any(|l| l.get("resume_failed").is_some()));
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM assistant_sessions WHERE ended_why = 'failed'"),
+        1
+    );
+    no_mismatch(&fx.root);
+}
+
+/// D56 (9), scenario 10 in small: news reaches her at a pause; she decides. One she keeps quiet about makes no tab and no
+/// sound; one worth saying is said in her words, in a topic of its own.
+#[test]
+fn a22_news_reaches_her_at_a_pause_and_she_decides_whether_to_say_it() {
+    let fx = start_director("dnews", "", STREAMS_SEED, Some("40:0"));
+    fx.root.tape(json!([
+        {"expect": ["News, at a pause", "CI passed on 411"], "steps": [], "final": "topic: Builds\n(quiet)"},
+        {"expect": ["News, at a pause", "CI failed on 412"], "steps": [],
+         "final": "topic: Builds\n[concerned] CI failed on pull request four twelve. Want me to look?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let r = p.call(
+        "news_inject",
+        json!({"said": "CI passed on 411.", "priority": "info", "event": "ci-411"}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(15);
+    while !fx.root.log().iter().any(|l| {
+        l["user"]
+            .as_str()
+            .is_some_and(|u| u.contains("CI passed on 411"))
+    }) {
+        assert!(Instant::now() < end, "the news never reached her");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_topics"),
+        0,
+        "a quiet one makes no tab"
+    );
+    let r = p.call(
+        "news_inject",
+        json!({"said": "CI failed on 412.", "priority": "failed", "event": "ci-412"}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(15);
+    let builds = loop {
+        let t = p.call("topic_list", json!({}));
+        if let Some(b) = t["topics"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["title"] == "Builds"))
+        {
+            break b["topic"].as_i64().unwrap();
+        }
+        assert!(Instant::now() < end, "no Builds topic: {t}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let lines = lines_when_quiet(&mut p, builds);
+    let said: Vec<&str> = lines
+        .iter()
+        .filter(|l| l["outcome"] == "said")
+        .filter_map(|l| l["text"].as_str())
+        .collect();
+    assert!(
+        said.iter().any(|l| l.contains("CI failed")),
+        "said in her words: {said:?}"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// V12 for A22's ops: each of her new tools through the fake model, answering with `said`; the machine is a file here,
+/// never the real volume.
+#[test]
+fn a22_her_new_tools_answer_with_said() {
+    let fx = start_director("dtools", "", STREAMS_SEED, None);
+    let step = |tool: &str, args: Value, save: &str| json!({"tool": tool, "args": args, "save": save, "expect": "said"});
+    fx.root.tape(json!([
+        {"expect": ["try your new abilities"],
+         "steps": [
+            step("topic_open", json!({"title": "Machine check"}), "t"),
+            step("say", json!({"text": "Checking the machine."}), "s"),
+            step("system_now", json!({}), "n"),
+            step("machine_set", json!({"volume": "down", "brightness": 55}), "m"),
+            step("remember", json!({"kind": "alias", "text": "Sagar is Sasha"}), "r"),
+            step("memories", json!({}), "ms"),
+            step("topic_list", json!({}), "l"),
+            step("topic_rename", json!({"topic": "{{int:t.topic}}", "title": "Laptop"}), "rn"),
+            step("forget", json!({"memory": "{{int:r.memory}}"}), "f")
+         ],
+         "final": "[brisk] Done."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "try your new abilities");
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "done", "{e}");
+    no_mismatch(&fx.root);
+    let errors: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l["is_error"] == json!(true))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let m: Value =
+        serde_json::from_str(&std::fs::read_to_string(fx.root.0.join("machine.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (m["volume"].as_i64(), m["brightness"].as_i64()),
+        (Some(50), Some(55))
+    );
+    // One tab without a card is drawn as her face: the topics are read with the person's own op.
+    let t = p.call("topic_list", json!({}));
+    assert_eq!(t["topics"].as_array().map(Vec::len), Some(1), "{t}");
+    assert_eq!(t["topics"][0]["title"], "Laptop", "{t}");
+    assert_eq!(
+        t["topics"][0]["topic"], e["conversation"],
+        "topic_open moved the turn into it"
+    );
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_memory"),
+        0,
+        "remembered, then forgotten"
+    );
+}
+
+/// A22.13's voice path: every spoken request reaches her as heard (mishearings and all, the host snaps no names), with
+/// whisper's doubt; a spoken bare no answers the preview in front with no model call.
+#[test]
+fn a22_spoken_requests_reach_her_as_heard() {
+    let fx = start_director("dvoice", "", STREAMS_SEED, None);
+    voice_by_lines(&fx);
+    fx.root.tape(json!([
+        {"expect": ["Heard (by voice; speech recognition, may be misheard): \"Did Juser message me on Slack today?\""],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "Did you message me?"}, "expect": "preview"}],
+         "final": "topic: Jazer\n[calm] Jazer, I take it. Ask him if he messaged you?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let mut sub = Conn::subscriber(&fx);
+    speak(&mut p, &fx, 0, "Did Juser message me on Slack today?");
+    sub.wait_event(15, |v| {
+        v["event"] == "assistant" && v["state"]["state"] == "confirm"
+    })
+    .expect("her preview waits");
+    speak(&mut p, &fx, 1, "no");
+    let end = Instant::now() + Duration::from_secs(10);
+    while fx
+        .root
+        .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'")
+        != 0
+    {
+        assert!(Instant::now() < end, "the spoken no dropped nothing");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0);
+    no_mismatch(&fx.root);
 }
