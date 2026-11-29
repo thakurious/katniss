@@ -23,14 +23,17 @@ cp -u "$HERE/katniss-chatter.cpp" src/katniss_chatter.cpp
 [ -d ggml/.git ] || ./scripts/setup-ggml.sh >/dev/null
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON >/dev/null
 cmake --build build -j"$(nproc)" --target katniss-chatter >/dev/null
-mkdir -p models
-[ -s models/chatterbox-t3-turbo.gguf ] || HF_HOME=$HOME/.cache/katniss-build/hf "$PYTHON" scripts/convert-t3-turbo-to-gguf.py --out models/chatterbox-t3-turbo.gguf
-[ -s models/chatterbox-s3gen.gguf ] || HF_HOME=$HOME/.cache/katniss-build/hf "$PYTHON" scripts/convert-s3gen-to-gguf.py --out models/chatterbox-s3gen.gguf
-[ -s models/chatterbox-t3-turbo-q4_0.gguf ] || "$PYTHON" scripts/requantize-gguf.py models/chatterbox-t3-turbo.gguf models/chatterbox-t3-turbo-q4_0.gguf q4_0 >/dev/null
 install -m 755 build/katniss-chatter "$DEST/bin/katniss-chatter"
 cp -au build/ggml/src/libggml*.so* build/ggml/src/ggml-vulkan/libggml-vulkan.so* "$DEST/lib/" 2>/dev/null || true
-cp -u models/chatterbox-t3-turbo-q4_0.gguf "$DEST/models/chatterbox-t3-turbo-q4_0.gguf"
-cp -u models/chatterbox-s3gen.gguf "$DEST/models/chatterbox-s3gen.gguf"
+# The weights are converted only when DEST lacks them, so the build cache's copies (and the download) can be removed.
+if [ ! -s "$DEST/models/chatterbox-t3-turbo-q4_0.gguf" ] || [ ! -s "$DEST/models/chatterbox-s3gen.gguf" ]; then
+  mkdir -p models
+  [ -s models/chatterbox-t3-turbo.gguf ] || HF_HOME=$HOME/.cache/katniss-build/hf "$PYTHON" scripts/convert-t3-turbo-to-gguf.py --out models/chatterbox-t3-turbo.gguf
+  [ -s models/chatterbox-s3gen.gguf ] || HF_HOME=$HOME/.cache/katniss-build/hf "$PYTHON" scripts/convert-s3gen-to-gguf.py --out models/chatterbox-s3gen.gguf
+  [ -s models/chatterbox-t3-turbo-q4_0.gguf ] || "$PYTHON" scripts/requantize-gguf.py models/chatterbox-t3-turbo.gguf models/chatterbox-t3-turbo-q4_0.gguf q4_0 >/dev/null
+  cp -u models/chatterbox-t3-turbo-q4_0.gguf "$DEST/models/chatterbox-t3-turbo-q4_0.gguf"
+  cp -u models/chatterbox-s3gen.gguf "$DEST/models/chatterbox-s3gen.gguf"
+fi
 LD_LIBRARY_PATH="$DEST/lib" "$DEST/bin/katniss-chatter" 2>&1 | grep -q usage && echo "katniss-chatter runs"
 du -sh "$DEST"
 echo "installed in $DEST"
