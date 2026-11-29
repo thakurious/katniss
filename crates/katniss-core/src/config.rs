@@ -43,6 +43,7 @@ pub struct Config {
     pub mcp: Mcp,
     pub assistant: Assistant,
     pub social: Social,
+    pub t3: T3,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -473,6 +474,11 @@ pub struct Assistant {
     pub wake_word: bool,
     /// The wake word listens only on AC power.
     pub wake_ac_only: bool,
+    /// How many streams of conversation may think at once (A18.3; spike P1 measures it). A request over the limit
+    /// waits for the next free one.
+    pub streams_max: usize,
+    /// A watch ends after this many hours if its subject hasn't settled (A18.6).
+    pub watch_hours: u64,
 }
 
 impl Default for Assistant {
@@ -488,6 +494,30 @@ impl Default for Assistant {
             voice_check: false,
             wake_word: false,
             wake_ac_only: false,
+            streams_max: 4,
+            watch_hours: 24,
+        }
+    }
+}
+
+/// T3 Code through its outside-agents MCP (A19, D50). The token is in the secret store (`t3-token`), never here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct T3 {
+    /// Off until the person signs in.
+    pub enabled: bool,
+    /// The server's origin; empty: the one in `~/.t3/userdata/server-runtime.json`.
+    pub url: String,
+    /// Seconds between two reads of T3's events (the event stream is A19.2's).
+    pub poll_secs: u64,
+}
+
+impl Default for T3 {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            poll_secs: 5,
         }
     }
 }

@@ -18,6 +18,7 @@ pub mod publish;
 pub mod remote;
 pub mod secrets;
 pub mod slack;
+pub mod t3;
 pub mod triage;
 
 pub use http::Error;

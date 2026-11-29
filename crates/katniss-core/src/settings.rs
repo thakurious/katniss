@@ -368,6 +368,22 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.streams_max",
+        "agents",
+        "Things Katniss thinks about at once",
+        "How many requests she works on at the same time; one more waits for the next free one. Each uses the model subscription like a request of its own.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
+        "assistant.watch_hours",
+        "agents",
+        "Watch things for at most",
+        "Hours. Something Katniss watches for you (a reply, a ticket, a pull request) is let go after this long if nothing happens.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
         "assistant.keep_days",
         "agents",
         "Keep conversations with Katniss for",
