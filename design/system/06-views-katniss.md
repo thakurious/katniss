@@ -23,6 +23,27 @@ Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
 - **Status** "Answered in 4.2 s · 5 sources · claude sonnet" / "Answering…" / "Couldn't answer: Claude is rate limited until 15:40".
 - **Empty** "Ask about anything you've worked on" · "Your sessions, commits, PRs, meetings and todos are searched first; Claude answers from them."
 
+## Assistant (her screen, A17.5)
+
+- **Command** "Talk to Katniss" (audio-lines). **Views** `assistant` (`list-preview`) and `conversation` (`detail`), both
+  with `presence: "voice"`: the search bar's hairline is her filament (the Island's light: your voice as a ribbon in
+  `textSecondary`, a comet of `accent` while she works, her `accent` ribbon while she speaks, a still `accent` line while
+  she waits for an answer or a yes). Placeholder "Ask Katniss, or hold Super+Alt+A and talk" / "Say or type a follow-up".
+- **List** Typing makes the first row, group "Ask Katniss": sparkles · the request; ↵ pushes the conversation and sends
+  it. Below, this week's conversations: mic (spoken) or message-square (typed) · her first request · Acc. "2 turns" ·
+  the day in words; groups Today / This week. Preview: the conversation whole.
+- **Conversation** one reading surface: each turn = the person's words as a `turn` heading, *Heard “Jazair” → Jazer* when
+  the cleanup changed a word, her steps as a `timeline` ("Looked at the Daybook, Slack" closes it), what she said as prose,
+  her question's choices as a list with their keys, what waits for a yes as an `info` callout (title = where it goes,
+  body = the message whole), what she changed as a `success` callout ("Ctrl+Z undoes it"), a failure as `warning`.
+- **Actions** with text in the field: ↵ Say it (continues the conversation; "yes", "the second one" and "yes but say
+  it's on staging" are answers). Empty field: confirm ↵ Send · Ctrl Delete Don't send; asking Ctrl 1–3 the choices (labelled
+  by the choice); done Ctrl Z Undo; working Stop her; always Ctrl C Copy what she said. Every one is the op the Island,
+  the keys and her voice use (D40).
+- **Status** "Katniss · waiting for your yes · 4.1 s · 3 model requests" (the state in words, then the turn's time and requests).
+- **Empty** "Ask her anything" · "Type a request and press ↵, or hold Super+Alt+A and say it."
+- **Live** it redraws as she works, whoever started the turn (the talk key, her name, the Island, the CLI).
+
 ## Todos
 
 - **Layout** `list-detail`. **Scopes** Open · Waiting · Done · Suggested · All, with counts. Default Open.
@@ -182,3 +203,4 @@ Write a post, see exactly what LinkedIn will show, and press ↵ to post it. Not
 | Posting | send icon · "Posting to LinkedIn" | the step: "Uploading the video" · "LinkedIn is processing the video" · "Posting" | — |
 | Posted | check · "Posted to LinkedIn" | the post's first line | Open (opens the post) |
 | Not posted | triangle-alert · "Not posted" | the reason, or "It may have posted" | Open (opens Posts, Problems) |
+| Her face (`katniss.voice`) | the VoiceIsland component (components/VoiceIsland): listening, heard, working, speaking, asking, confirm, done, can't | — (the pill grows to fit; a click opens the Assistant view) | Stop · Send · Show · Cancel · Undo · the choices: each an op |

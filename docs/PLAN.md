@@ -2245,6 +2245,17 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
     after the process exits; the LiteLLM backup.
 
 ### A17.4 Ears: capture and speech-to-text
+**As built (2026-11-29, branch `a17-face`):** `crates/katnissd/src/ears.rs`, ops `listen_start` / `listen_stop` /
+`listen_cancel` (`katniss listen …`; `voice_stop` was taken by the voice preview). `pw-record` streams raw 16 kHz mono to a
+pipe: the audio never touches the disk (stricter than the 0600 file above). The warm ears are `native/katniss-hear.c`
+(`native/hear.sh`), linking the meetings' whisper.cpp: turbo, `-l en`, window cut to the clip, no prompt, Silero VAD
+first (whisper.cpp's own), `max_tokens` 6/s + 16, one segment; they report the speech segments and the words whisper was
+least sure of (A17.11 part 1). Measured: load 0.96 s; an 11 s clip in 0.85–0.93 s warm; silence rejected in 8–15 ms. A
+span spoken during a recorded call is written to the recording's `assistant-spans.json` and its `me` lines are dropped
+from that meeting's transcript (tested). No speech or whisper's silence words → "I didn't catch that", nothing runs.
+**Found:** the installed meetings `whisper-cli` can't start: its RUNPATH still points at the removed
+`~/.cache/almanac-build` (D47's rename); `katniss-hear` links the ggml libraries itself so it doesn't depend on it.
+
 - Holding the key runs `pw-record --rate 16000 --channels 1 --format s16` on the default source (A6's capture code) into
   `$XDG_RUNTIME_DIR/katniss/voice/<id>.wav` (0600). Release ends it; it stops at 60 s; Silero VAD trims the silence; the file is deleted
   after transcription.
@@ -2306,6 +2317,12 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
   of the transcript (tested with a fixture).
 
 ### A17.5 Face: the Island and the Katniss Assistant view
+**As built (2026-11-29, branch `a17-face`):** the Island part is A17.12's VoiceIsland. The Assistant view is
+`crates/katniss/src/panel_ext/assistant.rs` (command "Talk to Katniss"; views `assistant` and `conversation`, specified in
+`design/system/06-views-katniss.md` → Assistant), live from a subscription to her turns; both declare `presence: "voice"`
+and the panel draws her filament on the search bar's hairline (`VoiceFilament.qml`). Spoken replies were already built
+(A17.13); their speech levels now go to the light, stamped with when they are heard.
+
 - **Island** activity `katniss.voice`: "Listening" (the level as its progress) → "Heard: <transcript>" (so mistakes are visible) → the
   steps → the outcome. The outcome is "Done · Timer 25:00 tea" with Undo, a question with up to three choices, or "Send to Jazer?" with
   Send · Show · Cancel. Titles stop at 120 characters, so the full text lives in the Katniss view (Show is `opens {ext: "katniss",
@@ -2336,6 +2353,14 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
 - **Answering a question:** hold the key again; the mic never opens by itself (until A17.9).
 
 ### A17.12 The living Island: an animated face while she listens and talks (D48; planned 2026-11-28, nothing built)
+**As built (2026-11-29, branch `a17-face`; design first in Claude Design, "Katniss — Living Island & Assistant"):**
+`ui/qml/Katniss/VoiceIsland.qml` with two GPU shaders (`shaders/ribbon.frag`, `edge.frag`), the activity `katniss.voice`
+posted by `crates/katnissd/src/face.rs` (its `voice` block behind `island-voice`; buttons are the ops), `voice_level` (mic
+from the ears, speech from the player stamped with when it is heard). Every state in `design/system/components/VoiceIsland`
+renders offscreen (OpenGL RHI) and is checked (`ui/harness/island/check.py`, 23 checks); `scripts/assistant-shots.py`
+renders view and face in 4 themes. Not done: spikes I1 (live frame time/CPU on the Arc), I2 (edge glow, not built),
+I3 (sync measured against the speaker loopback), and the human's sign-off of the look.
+
 The human asked for a proper phase: while the person talks to Katniss, the Island at the top of the screen becomes her face.
 It grows out of its resting pill, moves with the person's voice while she listens, breathes while she works, glows with her
 own voice while she speaks, shows the words as they are said, and folds back when she is done. The feel is that of the newest
@@ -2403,6 +2428,10 @@ the look from offscreen screenshots before it is built into the live Island.
 - Older panel without `island-voice`: the plain A17.5 activity, unchanged.
 
 ### A17.6 Keys and setup
+**Changed 2026-11-29:** Omarchy now binds Super+Alt+Space to Apps, so the talk key is **Super+Alt+A** (free), bound with
+Omarchy's `o.bind_hold` (press `katniss listen start`, release `katniss listen stop`) in `keys_lua()`; `katniss setup keys`
+writes it after asking. Not written live yet.
+
 Hold **Super+Alt+Space** to talk (A10's key, free today: Omarchy's dictation has Alt+Space and Right Alt, Katniss has Super+Alt+R/M).
 `katniss voice start|stop|cancel` serves other bindings. `katniss setup keys` writes the bind into `~/.config/hypr/katniss.lua` after
 asking, with a backup (CLAUDE.md).
@@ -2430,6 +2459,11 @@ asking, with a backup (CLAUDE.md).
   input tokens. Why the tokens: her ~220 tools (≈ 17 k tokens after compaction) and the context are re-read on every model
   request, so a turn costs its requests × that. Her question and a refusal are now said as soon as the daemon has them,
   so the extra round trip no longer delays the person.
+  **2026-11-29 (`a17-face`), from the last live run's turns:** 16 of 31 turns are one read + the answer (2 requests);
+  the misses are sequential lookups (Slack, mail and Jira one after another: 6 requests where one step makes 2) and reads
+  the context already had. Built, not yet measured live: the context also carries time logged today, today's recorded
+  calls, open pull requests, the active sprint by status, failed jobs; her prompt plans the lookup and makes it in one
+  step (one call per place or person) and answers from the context. The live eval costs ≈ 80 requests (asked first).
 
 ### A17.8 Order
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).
@@ -2462,6 +2496,15 @@ asking, with a backup (CLAUDE.md).
 - A spoken reply starts ≤ 1 s after its text starts, stops within 100 ms when the key is held, and is never played during a recording.
 
 ### A17.9 Wake word (later; the human asked for it, D36)
+**As built (2026-11-29, branch `a17-face`), off by default:** `native/katniss-wake.c` (`native/wake.sh`), sherpa-onnx's
+English zipformer keyword spotter (gigaspeech 3.3M, int8), keywords "Katniss" / "hey Katniss" in the model's own tokens;
+`crates/katnissd/src/wake.rs` runs it on the default mic only with `assistant.wake_word` on and never during a recorded
+call, locked, asleep, on battery with `assistant.wake_ac_only`, or while she speaks; a request it starts ends after 0.9 s
+of quiet or closes after 4 s with nothing said. **Measured (`scripts/a17-wake-check.py`) on 8.52 h of recorded calls,
+both tracks: 0 false triggers (gate ≤ 1 per 8 h), 1.66 % of one core (gate ≤ 3 %).** On synthetic speech (Supertonic,
+3 voices) 5 of 6 lines with her name fired, 0 of 6 without. Still to do: misses on the person's own voice (≥ 45 of 50,
+their recordings), and the bar widget's indicator (`wake_status` exists).
+
 - **What:** saying a keyword ("Katniss" or "hey Katniss", D45) starts listening, as holding the key does; the rest of A17 is
   unchanged.
 - **How:** sherpa-onnx's keyword spotter, an open-vocabulary streaming model (a few MB) that takes the keyword as text, so a new phrase
@@ -2487,6 +2530,14 @@ resolution, prompt rules and both acceptance cases moved there unchanged. Git hi
 ---
 
 ### A17.11 Katniss: understanding from context, only the person's voice, talking like a person (D44, D45; planned 2026-11-28)
+**As built (2026-11-29, branch `a17-face`):** part 1's doubt (whisper's least-sure words go to her with the words). Part 2:
+`crates/katnissd/src/voiceprint.rs` with `assistant.voice_check` (off by default) and `katniss voice enroll`
+(`voiceprint_enroll`, from the person's own recordings). Zones measured offline (`scripts/a17-voice-zones.py`, 35 of
+their requests leave-one-out, 474 far-side call stretches): ≥ 0.58 acts (94.3 % of requests, 0.0 % of others), 0.50–0.58
+"Say it again?", < 0.50 dropped; a spoken yes to a preview counts only at ≥ 0.50 (short answers 100 %). The plan's
+middle zone "acts when one voice" was measured and rejected: it let 19 % of other voices act. The gate (≥ 98 % / ≤ 1 %)
+is not met (lowest request 0.526, highest other 0.574): enrolment from the headphone mic is next (their recordings).
+
 The assistant is **Katniss** (D45). A17.2–A17.5 are the parts; this is what makes them feel like one person who knows the work.
 Nothing here is built; each part has a spike on the person's own data first.
 

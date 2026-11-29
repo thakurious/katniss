@@ -1,6 +1,6 @@
 # Motion
 
-Motion in Katniss is short, physical and always explains a change of place. Nothing loops except progress (loading bar, spinner, skeleton shimmer, the recording dot, the stream caret). Tokens: `duration-instant` 60, `duration-fast` 120, `duration-base` 160, `duration-slow` 240 ms; `ease-out` cubic-bezier(0.16, 1, 0.3, 1) for arriving, `ease-in` cubic-bezier(0.4, 0, 1, 1) for leaving, `ease-standard` cubic-bezier(0.2, 0, 0, 1) for in-place changes. In QML use `Easing.Bezier` with `bezierCurve: [x1, y1, x2, y2, 1, 1]`.
+Motion in Katniss is short, physical and always explains a change of place. Nothing loops except progress (loading bar, spinner, skeleton shimmer, the recording dot, the stream caret) and her face while she listens, works or speaks (A17.12: the light is how she shows she is alive; it stops when she does). Tokens: `duration-instant` 60, `duration-fast` 120, `duration-base` 160, `duration-slow` 240 ms; `ease-out` cubic-bezier(0.16, 1, 0.3, 1) for arriving, `ease-in` cubic-bezier(0.4, 0, 1, 1) for leaving, `ease-standard` cubic-bezier(0.2, 0, 0, 1) for in-place changes. In QML use `Easing.Bezier` with `bezierCurve: [x1, y1, x2, y2, 1, 1]`.
 
 ## Every animated moment
 
@@ -28,6 +28,15 @@ Motion in Katniss is short, physical and always explains a change of place. Noth
 | Row added (undo, quick add) | height 0→36 and opacity | fast / ease-out | Row removed: opacity → 0 (fast), then the rows below slide up (fast) |
 | Island | spring (existing: spring 4, damping 0.32; bubble 5 / 0.25) | — | Unchanged; already good |
 | Recording dot | opacity 1 ↔ 0.35 | 1400 ms loop / ease-in-out | Static under Reduce Motion |
+| Her face: summon (VoiceIsland) | pill spring to 300 × 40; two motes x from the ends to the centre, opacity up then down | spring; `voiceSummonMs` 620 / ease-out | First light ≤ 180 ms after the key |
+| Her face: ribbon | three sine threads drift (`ribbonYouSpeed`, `ribbonHerSpeed`); height = level through an envelope | `levelAttackMs` 40 / `levelReleaseMs` 160 | A loop only while she listens or speaks; a still line under Reduce Motion |
+| Her face: working | a comet runs the pill's edge; the iris turns | `loopEdgeSweep` 3200, `loopIris` 2400 | A still accent edge under Reduce Motion |
+| Her face: a step or tool chip | opacity 0→1 | `voiceStepMs` 260 / ease-out | |
+| Her face: words | each word's opacity 0.22→1 as it is heard | `voiceWordMs` 140 at `voiceCharsPerSec` 14 | All lit at once under Reduce Motion |
+| Her face: choices | a soft glow passes once over each | `voiceChoiceMs` 1100, +`voiceChoiceStaggerMs` 140 each | Never repeated |
+| Her face: done | ring drains 360°→0, tick fades and scales in | `voiceDrainMs` 700, tick after `voiceTickDelayMs` 380 | Folds 1.2 s after her voice ends |
+| Her face: can't | x −7, +6, −3, 0 | `voiceShakeMs` 380 | Once; never under Reduce Motion |
+| Her filament (panel) | the search bar's hairline carries the ribbon, the comet or a still accent line | as her face | Only on views with `presence: "voice"` |
 
 ## Rules
 

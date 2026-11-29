@@ -51,6 +51,7 @@
 | CalcCard | `CalcCard.qml` |
 | ImageGrid | `ClipboardView.qml` (grid), `ThemesView.qml`, extension `layout: "grid"` in `ExtensionView.qml` |
 | Island | `Island.qml`, `IslandView.qml` (its own fixed palette) |
+| VoiceIsland (her face, A17.12) | `VoiceIsland.qml`, `shaders/ribbon.frag`, `shaders/edge.frag` (+ `.qsb`, built with `/usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12`); her filament in the panel: `VoiceFilament.qml` in `QueryField.qml` |
 
 ## Rules for new UI (checked)
 
