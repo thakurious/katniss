@@ -3874,6 +3874,40 @@ first word median ≤ 4 s (to be improved by A22.11); no word-list routing left 
   her words, quiet about a backup, quiet during a call and said after it); a forced compaction answered about the evening
   from the carry-over. KAN-301 (a "Katniss test" ticket in the KAN backlog) was created, commented, moved and closed.
 
+### A22.18 After the first voice run (the human, 2026-11-30): to tackle next
+
+The human watched and listened to `spikes/a22-director/voice.py` (19 steps, the console on the real panel, her voice
+aloud): "Better than before". What to fix, in their words first:
+
+1. **"'Bigger' and 'Hidden' were commands which katniss just said instead of doing it."** Her tools ran
+   (`console_size`, `console_close` are in those turns' tools), yet the console didn't visibly change. Suspects: the
+   size step changes `CONSOLE.size` for the visible stream while the panel keeps its width (or the step is lost while a
+   wider card stays), and `console_close` sets `hidden` while her own turn keeps the face open and the next post shows it
+   again (the run's console after "Hidden" was still `card`). Check on the real panel; a test that the posted console
+   changes width and folds after her tool call, not only that the op answered.
+2. **"Sometimes the text got streamed twice before she started speaking."** The console's lede is the draft while she
+   writes, then her text again (when a block ends, or the turn moves into its topic: the staging conversation's draft and
+   the topic's). Find which: the draft isn't cleared on the move, or a non-streamed message re-feeds text already
+   streamed. A test on the posted lede over a turn's life.
+3. **"Major pauses between sentences which are already printed … right now all the text is written first and then she
+   starts speaking."** What is shown should be heard without gaps: sentences go to her voice as soon as each is complete,
+   with the render of the next overlapping the current one; if the voice can't keep up (the GPU, Qwen's speed), the text
+   streams with the voice instead of ahead of it. Measure per line: queued → start → end against the text's arrival
+   (`assistant_lines` has the timings); suspects are the `LINE_SPACING`/`gap` rules carried over from the streams engine,
+   `say_line`'s one-sentence-per-line renders, and holding sentences until the topic line is read.
+4. **"Moving the confirmation check to the agent so generic terms can be accepted instead of hardcoded 'yes'."** Live:
+   whisper heard "Yes, go ahead" as "Yes good."; the host's list missed it and she (rightly, by D31) couldn't confirm. The
+   human proposes that she decides whether the person's words confirm the preview in front. This changes D31 / D56 (3)
+   ("the model never confirms"), so it is a decision for the human with its safeguards stated: e.g. she calls a
+   `confirm_preview {action, heard}` op that the host runs only for the preview in front, only within the turn the
+   person's words started, only for a voice that passed the speaker check, and journals her reading of the words; or the
+   host keeps the gate but asks her a yes/no classification of the words (a fast, separate request). Write the decision
+   before building.
+
+Also from the same run: the first word heard after the key went up had a median of 6.5 s (3.6–10.8) against the 4 s
+target (tool chains of 2–4 requests, then whisper and her voice): A22.11's speed work; "only the ones in progress" searched
+Jira again instead of filtering the card on screen (10.4 s): her prompt or the card's tools.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
