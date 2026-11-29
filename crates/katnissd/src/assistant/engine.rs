@@ -1570,8 +1570,15 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                     .chain(ack::variants(&ack::Cell::Neutral))
                     .filter(|v| crate::clips::ready_or_wait(d, v, None, Duration::ZERO).is_some())
                     .collect();
-                let picked = lock(&ack::HISTORY).pick("neutral", &ready, ack::roll());
-                picked.or(Some(l))
+                // Only a fresh one: with few lines ready (a slow voice still rendering them) the same two would
+                // come back every turn (measured: "One sec" opened 8 of 31); then the named line is said live.
+                let mut h = lock(&ack::HISTORY);
+                let fresh = h.fresh("neutral", &ready);
+                if fresh.is_empty() {
+                    Some(l)
+                } else {
+                    h.pick("neutral", &fresh, ack::roll()).or(Some(l))
+                }
             }
             other => other,
         };

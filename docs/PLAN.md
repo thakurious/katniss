@@ -2808,8 +2808,10 @@ seconds to the outcome 4.2 s (S2's ≤ 3 s): the model's own round trips, ~1.5 s
 **Stage 4 (asked first; nothing downloaded):** the 1.7B route measured with the 1.7B VoiceDesign checkpoint already here
 (same size and architecture as 1.7B CustomVoice): ≈ 1.10 × slower than real time on the Arc 140V, ≈ 4.2 s to the first
 chunk cold, 2.0 s load, 690 MB RSS + 2.4 GB of weights; CustomVoice also isn't supported by qwen3-tts.cpp (a port, or
-Python). Chatterbox Turbo (GGML, Vulkan plugin): ≈ 980 MB of GGUF, ≥ 2 GB of GPU memory, published speed only on an RTX
-4090. A small local model for acknowledgements: 0.3–0.6 GB; not needed now that the pools are rendered ahead (a generated
+Python). Chatterbox Turbo: **measured 2026-11-29 (the human's yes)**: through chatterbox.cpp on Vulkan, first audio 1.2–2.0 s
+and 1.1–1.4 × real time while streaming on battery (Qwen 0.8 s, 0.83 ×), the Katniss persona as clear as Qwen (6 % word
+errors), and 19 tags for sounds and styles; built in as three optional expressive voices with a rate-limited closed set
+of sounds (branch `a17-chatterbox`; PROGRESS has the numbers and the listening set). A small local model for acknowledgements: 0.3–0.6 GB; not needed now that the pools are rendered ahead (a generated
 line would still need a live render).
 
 

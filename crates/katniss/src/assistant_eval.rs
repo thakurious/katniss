@@ -527,7 +527,10 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
     let count = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
     let (mut last, mut still) = (count(), Instant::now());
     let end = Instant::now() + Duration::from_secs(600);
-    while still.elapsed() < Duration::from_secs(12) && Instant::now() < end {
+    // A GPU voice renders ahead only after 20 s of quiet, and slowly: wait longer before calling it done.
+    let gpu = katniss_core::voices::find(&cfg.assistant.voice).is_some_and(|v| v.engine.gpu());
+    let settle = Duration::from_secs(if gpu { 45 } else { 12 });
+    while still.elapsed() < settle && Instant::now() < end {
         std::thread::sleep(Duration::from_secs(1));
         let n = count();
         if n != last {

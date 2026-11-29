@@ -613,6 +613,15 @@ impl History {
         }
     }
 
+    /// The lines of `pool` not said lately in `cell` and not opening like the last two lines.
+    pub fn fresh(&mut self, cell: &'static str, pool: &[String]) -> Vec<String> {
+        let recent = self.cell_mut(cell).clone();
+        pool.iter()
+            .filter(|l| !recent.contains(l) && !self.openings.contains(&super::stats::opening(l)))
+            .cloned()
+            .collect()
+    }
+
     /// One of `pool` not said lately in `cell` and not opening like the last two lines; `roll` picks among them.
     pub fn pick(&mut self, cell: &'static str, pool: &[String], roll: u64) -> Option<String> {
         if pool.is_empty() {
