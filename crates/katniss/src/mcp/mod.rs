@@ -188,9 +188,9 @@ impl Server {
     }
 
     fn tool_list(&self) -> Value {
-        json!({"tools": self.tools.iter().map(|t| json!({
-            // Her list leaves out a title that only repeats the name (most generated tools): read on every request.
-            "name": t.name, "title": if self.compact && t.title == t.name { None } else { Some(t.title) },
+        json!({"tools": self.tools.iter().map(|t| {
+            let mut v = json!({
+            "name": t.name, "title": t.title,
             "description": t.description, "inputSchema": if self.compact { published(&t.schema) } else { t.schema.clone() },
             "annotations": {
                 "title": t.title,
@@ -198,7 +198,14 @@ impl Server {
                 "destructiveHint": false,
                 "idempotentHint": t.class == Class::Read,
                 "openWorldHint": false
-            }})).collect::<Vec<_>>()})
+            }});
+            // Her list leaves out a title that only repeats the name (most generated tools). Left OUT: the client
+            // refuses the whole list over one `"title": null` (2026-11-29: she had no tools for an hour).
+            if self.compact && t.title == t.name {
+                v.as_object_mut().map(|o| o.remove("title"));
+            }
+            v
+        }).collect::<Vec<_>>()})
     }
 
     /// The reply to a `tools/call`: a protocol error for an unknown tool, a tool error (`isError`) for anything the model can

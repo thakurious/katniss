@@ -85,8 +85,28 @@ def rpc(method, params=None, notify=False):
 
 rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "0"}})
 rpc("notifications/initialized", notify=True)
-tools = [t["name"] for t in rpc("tools/list")["result"]["tools"]]
-log(tools=tools)
+def valid_tool(t):
+    """As the real client checks tools/list (2026-11-29: it refused the whole list over one `"title": null`)."""
+    if not isinstance(t.get("name"), str):
+        return False
+    for k in ("title", "description"):
+        if k in t and not isinstance(t[k], str):
+            return False
+    if not isinstance(t.get("inputSchema"), dict) or t["inputSchema"].get("type") != "object":
+        return False
+    a = t.get("annotations", {})
+    if not isinstance(a, dict) or ("title" in a and not isinstance(a["title"], str)):
+        return False
+    return all(isinstance(a[h], bool) for h in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+               if h in a)
+
+
+listed = rpc("tools/list")["result"]["tools"]
+# A test can make her server fail to load (a file `no-tools` next to the tape).
+no_tools = os.path.exists(os.path.join(os.path.dirname(os.environ["FAKE_CLAUDE_TAPE"]), "no-tools"))
+server_ok = all(valid_tool(t) for t in listed) and not no_tools
+tools = [t["name"] for t in listed] if server_ok else []
+log(tools=tools, server_ok=server_ok)
 TAPE_PATH = os.environ["FAKE_CLAUDE_TAPE"]
 tape_doc = json.load(open(TAPE_PATH))
 tape = tape_doc["turns"]
@@ -133,7 +153,7 @@ def fill(v):
 
 
 out({"type": "system", "subtype": "init", "tools": ["mcp__katniss__" + t for t in tools],
-     "mcp_servers": [{"name": "katniss", "status": "connected"}]})
+     "mcp_servers": [{"name": "katniss", "status": "connected" if server_ok else "failed"}]})
 n = 0
 for line in sys.stdin:
     if not line.strip():

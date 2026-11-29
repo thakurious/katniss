@@ -3268,3 +3268,40 @@ fn coding_reads_run_and_a_stop_waits_for_the_person() {
         "the overview's said: {overview}"
     );
 }
+
+/// Her tools didn't load (the client refused the list, the server failed): she never answers without them, says so, and
+/// the next request starts a fresh process that has them (2026-11-29: she said "I can't" to opening an app for an hour).
+#[test]
+fn without_her_tools_she_says_so_instead_of_refusing() {
+    let fx = start("notools", "", "");
+    fx.root.tape_match(json!([
+        {"expect": ["open the files app"], "steps": [], "final": "I can't open apps from here."},
+        {"expect": ["open the files app"], "steps": [], "final": "Opening Files."}
+    ]));
+    std::fs::write(fx.root.0.join("no-tools"), "").unwrap();
+    let mut p = Conn::person(&fx);
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "open the files app", "source": "typed", "speak": false}),
+    );
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "error", "{e}");
+    assert!(
+        e["say"]
+            .as_str()
+            .unwrap_or("")
+            .contains("tools didn't load"),
+        "{e}"
+    );
+    assert!(
+        !e.to_string().contains("can't open apps"),
+        "her tool-less answer is never shown: {e}"
+    );
+    // Loaded again: the next request is answered by a fresh process.
+    std::fs::remove_file(fx.root.0.join("no-tools")).unwrap();
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "open the files app", "source": "typed", "speak": false}),
+    );
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+}

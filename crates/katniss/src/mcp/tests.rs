@@ -523,3 +523,44 @@ fn published_schemas_drop_what_the_model_doesnt_need() {
         json!({"type": "object", "properties": {"when": {"type": "string", "description": "A day."}}})
     );
 }
+
+/// Her `tools/list` as the client checks it (2026-11-29: one `"title": null` made the client refuse the whole list, and
+/// she had no tools for an hour while every test passed). Every field present is the type MCP says; nothing is null.
+#[test]
+fn her_tool_list_is_what_the_client_accepts() {
+    for s in [
+        super::Server::new(65_536),
+        super::Server::new(65_536).assistant(),
+    ] {
+        let list = s.tool_list();
+        let tools = list["tools"].as_array().expect("tools");
+        assert!(tools.len() > 40);
+        for t in tools {
+            let o = t.as_object().expect("a tool is an object");
+            for (k, v) in o {
+                assert!(!v.is_null(), "{}: {k} is null", t["name"]);
+            }
+            assert!(t["name"].is_string() && t["description"].is_string(), "{t}");
+            assert!(
+                t.get("title").is_none_or(Value::is_string),
+                "{}: title",
+                t["name"]
+            );
+            assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+            let ann = &t["annotations"];
+            assert!(
+                ann.get("title").is_none_or(Value::is_string),
+                "{}: annotations.title",
+                t["name"]
+            );
+            for h in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(ann[h].is_boolean(), "{}: {h}", t["name"]);
+            }
+        }
+    }
+}

@@ -2454,13 +2454,44 @@ word I know, and ask only if two are equally close.",
                         );
                     }
                 }
-                Some(Line::Usage { utilization, .. }) => {
-                    if let Some(x) = utilization {
-                        util = x.max().or(util);
-                        client.guard.observe(x);
-                    }
+                Some(Line::Usage {
+                    utilization: Some(x),
+                    ..
+                }) => {
+                    util = x.max().or(util);
+                    client.guard.observe(x);
                 }
+                Some(Line::Usage { .. }) => {}
                 Some(Line::Result(e)) => result = Some(e),
+                // Without her tools she can only talk, and would say "I can't" to what she can do (2026-11-29: the
+                // client refused her whole tool list for an hour and she declined to open apps). Never answer without
+                // them: say so, and the next request starts a fresh process.
+                Some(Line::Init { tools, connected }) if tools == 0 || !connected => {
+                    crate::trace::ev(
+                        "assistant",
+                        "no_tools",
+                        json!({"conv": conv, "tools": tools, "connected": connected}),
+                    );
+                    eprintln!(
+                        "katnissd: her tools didn't load (tools {tools}, connected {connected})"
+                    );
+                    brain.stop();
+                    // The warm spares were started with the same list: they go too.
+                    let idle: Vec<Brain> = lock(&ENGINE.convs)
+                        .values_mut()
+                        .filter(|c| !c.busy)
+                        .filter_map(|c| c.brain.take())
+                        .collect();
+                    for b in idle {
+                        b.stop();
+                    }
+                    return fail(
+                            d,
+                            conv,
+                            "not_ready",
+                            "My tools didn't load, so I can't do that right now. Ask me again in a moment.",
+                        );
+                }
                 Some(Line::Init { .. }) | None => {}
             }
         }
