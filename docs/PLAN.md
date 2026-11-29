@@ -69,6 +69,9 @@ One project, two daemons (D47; before it, Almanac and Trowel were two repos):
 | 17 | Katniss | A15 social publishing (D26; planned 2026-11-26, not started) | LinkedIn and X connected; posts with the human's text or AI help and the human's images/video, sent on ↵; a persona |
 | 18 | Katniss | A16 Change with AI (D29; built 2026-11-26 for todos) | Say what should change on an item; one model call proposes a diff; ↵ makes it in Katniss and Jira |
 | 19 | Katniss | A17 voice assistant (planned 2026-11-27, not started; D30–D36) | Speak or type a request; Claude resolves it over every Katniss and Katniss capability, asks when unsure, and anything that leaves the machine waits for the person's yes |
+| 20 | Katniss | A18 several things at once (D51; planned 2026-11-29) | Many streams of conversation one Katniss orchestrates, tasks that watch things (and act when told to), one floor for a yes, announcements with manners, drafts |
+| 21 | Katniss | A19 T3 Code, tightly connected (D50; replaces A17.10; planned 2026-11-29) | Every T3 thread and project by voice through T3's outside-agents MCP; hear when a run is done, answer its questions, follow up |
+| 22 | Katniss | A20 root actions by voice (D53; planned 2026-11-29) | Named root actions on a spoken yes through a root helper; any other root command with the password dialog |
 
 Katniss phases 11–13 are **done and deployed** (2026-11-19): protocol v4 is real, so A5 builds against `~/Projects/katniss-panel/EXTENSIONS.md`
 (demo: `tests/ext-demo/demo.py`), not against a plan. Phases A0–A4 still don't need it (they use a mock for `embed_texts` and run without Katniss views).
@@ -383,7 +386,9 @@ Katniss must not eat the user's interactive budget.
 - What goes to Claude: redacted excerpts needed for the task (session prompts/answers, commit
   messages and stats, PR titles/bodies, meeting transcripts). Never: window titles (only per-project time
   totals), screenshots (only file names), file contents of secrets, and clipboard history except the
-  entries the voice assistant fetches because the person asked about them (D38, A17.2).
+  entries the voice assistant fetches because the person asked about them (D38, A17.2). One exception for screenshots (D52): a
+  screenshot, copied image or file the person asks to attach to a coding-agent thread goes to that thread (A19.3); Katniss's own
+  model still sees only its name, kind and time.
 - Audio retention: `meetings.keep_audio_days = 14`, then audio is deleted and the transcript kept.
 - `katniss forget <entity|project|date-range>` deletes from DB, index, vault regions (asks to confirm).
 
@@ -2436,7 +2441,7 @@ asking, with a backup (CLAUDE.md).
 6. A17.9: the wake word.
 7. Later: the LiteLLM tool loop as a backup, a generic `katniss-panel mcp` (D35), and handing a coding task to Claude Code in a terminal
    (A10's `run_claude`, always confirmed).
-8. Later (D43): A17.10, T3 Code by voice, after 1–4 work; its spikes T0–T3 first.
+8. Later (D43, D50): T3 Code by voice is now A19, on top of A18 (several things at once); A19.13 has its order.
 9. Katniss (D44, D45): A17.11's spikes S3 and S6 first (they need no A17 code); its parts build with A17.3, A17.4 and A17.5.
 
 ### A17 acceptance
@@ -2474,72 +2479,10 @@ asking, with a backup (CLAUDE.md).
   CPU cost while listening (gate ≤ 3 % of one core, measured with `proc_detail`).
 - **Asks first:** turning on the always-open mic is the human's switch, never a default.
 
-### A17.10 T3 Code by voice (later; the human asked for it, D43; planned 2026-11-27, nothing built)
-- **What the human wants:** "Open the thread which deals with authentication in acme project" → the assistant picks the thread (or
-  asks which one when several fit), opens it in T3 Code and says one line of status; then "ask it to add MFA feature" → that prompt goes
-  to the thread. Also: open T3 Code, ask about threads ("what's running in katniss?"), start a thread in a project by voice.
-- **What this machine has (checked 2026-11-27, read only):**
-  - The `t3` CLI talks to the running T3 server: `t3 thread list --project <path inside the project> --json` (fields include
-    `threadId`, `title`, `status`, `settled`, `updatedAt`, `pullRequests`, `linkedPullRequest`, `link`, `model`), `t3 thread show <id>
-    --messages N --json` (full id only: a short prefix gives "no longer available"), `t3 thread start <project> <message>` (`--model`,
-    `--option effort=…`, `--worktree <base>`, `--branch`, `--wait`), `t3 thread send <id> <message>` (a busy thread takes it as its next
-    turn; `--wait` exits 2 when the thread waits for an answer), `t3 app [<path>]` (opens a project in the desktop app), `t3 project
-    add|remove|rename`.
-  - **There is no `t3 project list`.** T3's own `t3_project_list` exists only as an MCP tool for agents running inside T3. Katniss's own
-    `projects` (with their paths) are the list instead: each path is passed to `t3 thread list --project`, and a project unknown to T3
-    gives "No T3 Code project matches" and is skipped.
-  - T3 Code registers the `t3code://` URL scheme (`com.t3tools.T3Code.desktop`), so opening one thread is probably a link; its format is
-    not known yet (spike T1).
-  - Tried on the real data: "acme" fits three T3 projects (acme-platform, acme-orchestrator, acme-war-room), and
-    "authentication" in acme-platform fits three of its 17 thread titles (Keycloak web login, company-wide SSO PRD, phone OTP SSO
-    feasibility). So the first answer is usually a question, as with A17.0's examples.
-- **Capabilities** (A17.2 registry rows; Katniss calls `t3` as a child process with `--json`, no new dependency, nothing changed in T3):
-  | Capability | Calls | Class |
-  |---|---|---|
-  | `t3_threads {project?, query?}` | `t3 thread list` over the matching projects | read |
-  | `t3_thread {thread, messages?}` | `t3 thread show --json` | read |
-  | `t3_open {project?, thread?}` | Katniss `app_launch` for T3 Code, `t3 app <path>`, or the `t3code://` link (T1) | local (nothing to undo) |
-  | `t3_send {thread, text}` | `t3 thread send` | outside: a preview, sent on the person's yes |
-  | `t3_start {project, text, model?, effort?, worktree?, branch?}` | `t3 thread start` (`--provider`, `--model`, `--option effort=…`) | outside: a preview, sent on the person's yes |
-  Excluded until spike T2 shows a way from outside T3: stopping a run and answering a thread's approval or question. Always excluded:
-  deleting threads or projects and T3's settings (the person's own, as D25).
-- **Resolution:** `resolve` gets two kinds. `t3_project` matches T3 project names, Katniss project names and repo owner/name
-  ("acme" → the Acme-co repos). `t3_thread` matches titles first, then branch and PR titles, then the last messages (fetched
-  with `t3 thread show` for the top 10 by title and recency only, so no request reads every thread). Ties break by most recent
-  `updatedAt`. When two candidates are close, the answer is `ask_person` with up to three choices, each with its status ("1. Keycloak web
-  login, finished, PR open"). "It", "that thread" and "there" refer to the conversation's last resolved thread (the turn's context, as
-  "this" does for a Katniss row).
-- **One-line status:** from `t3 thread show`: running / waiting for you / finished / failed, how long ago, an open PR, and the gist
-  of the last reply. This is the `say` text (A17.5); the screen shows the last reply in full.
-- **Sending a prompt:** the preview shows the thread's title and the exact text ("Send to *Keycloak web login*: Add MFA to the web
-  login?"), confirmed by ↵, a click or a spoken yes (D31). By default the text is what the person said after the A17.4 cleanup. Claude
-  may only fix what was clearly misheard, never add requirements. A request that is plainly a draft ("write it up properly") lets
-  Claude expand it, shown in the same preview. A thread waiting for an answer is said so first ("It's waiting for your approval; send
-  anyway?"). Sending twice on two yeses sends once (idempotence: the pending action has one id).
-- **Prompts written from what was fetched (D42):** when the request says to work on something the assistant read ("start working on
-  those Slack issues"), Claude writes the prompt from it: the issues, quoted with their Slack permalinks, and a Jira key made in the
-  same request. The preview always shows the full prompt.
-- **Model and effort:** "use Claude Opus 5.5 on medium" sets `model` and `effort`; the provider id and model slug come from T3's list
-  of providers and models (spike T4). An unknown model is a question, not a guess; without one the project's default is used.
-- **Privacy:** thread titles and messages are the person's own coding sessions (T3 runs Claude Code and Codex, whose sessions Katniss already
-  collects); they go to Claude
-  redacted by §1.6 like any tool result, and are not written to the vault or index by this path.
-- **Spikes first:** T4 how to list T3's providers and model slugs from outside T3 (to map "Claude Opus 5.5" to `--provider`/`--model`). T0 project listing as above on all of Katniss's projects (time per `t3 thread list`; target ≤ 0.3 s each); T1 the
-  `t3code://` link that opens one thread (from T3's desktop file and its docs; fallback `t3 app <path>`); T2 a way to stop a run and
-  answer an approval from outside T3 (CLI, the server's API, or a T3 feature request), else they stay excluded; T3 what `send` does to a
-  thread that waits for an answer.
-- **Acceptance:** with a fake `t3` on PATH replaying recorded JSON and a fake `claude`: "open the thread which deals with
-  authentication in acme project" on the 2026-11-27 shape → a question with the candidates and nothing opened; with one match →
-  opened and a one-line status; "ask it to add MFA feature" → a preview for that thread, nothing sent before the yes (the fake `t3` fails
-  the test on an earlier `send`), sent once on the yes; a project T3 doesn't know is skipped without an error. By voice, once, by the
-  human: the same two requests end to end.
-- **Acceptance, across connections (the human's example, D42):** "check the latest messages I got from Robin Stone on Slack today
-  flagging some issues, and in T3 create a new thread in acme platform and start working on those Slack issues, use Claude Opus 5.5
-  on medium, and also create a Jira ticket under AD Sprint 10" → with fake `slack-mcp`, `jira-mcp`, `t3` and `claude`: today's messages
-  from him read, one combined preview with the Jira story (project AD, Sprint 10, the issues in its description) and the T3 thread
-  (acme-platform, Opus 5.5, effort medium, the prompt listing the issues and the new key); nothing written before the yes; on the
-  yes the issue is created first and its key is in the thread's prompt; "only the ticket" creates only the issue; a failed create sends
-  nothing to T3.
+### A17.10 T3 Code by voice: replaced by A19 (D50, 2026-11-29)
+Planned on 2026-11-27 over the `t3` CLI (D43). T3's outside-agents MCP endpoint, found on 2026-11-29, reaches far more (every
+thread and project, questions, stops, events), so the plan is now **A19**, built on **A18** (several things at once). A17.10's
+resolution, prompt rules and both acceptance cases moved there unchanged. Git history has the old text.
 
 ---
 
@@ -2812,6 +2755,473 @@ Python). Chatterbox Turbo (GGML, Vulkan plugin): ≈ 980 MB of GGUF, ≥ 2 GB of
 4090. A small local model for acknowledgements: 0.3–0.6 GB; not needed now that the pools are rendered ahead (a generated
 line would still need a live render).
 
+
+## A18. Several things at once: one Katniss, many streams of conversation (D51; planned 2026-11-29, nothing built)
+
+The human: "I ask it to write a prompt in an existing thread, it should remain active and monitor its progress for response and
+at the same time I can ask it to send a message on Slack and it should handle that too. Basically it should have the ability to
+handle multiple conversations with me." T3 (A19) is the first place this is used, but nothing here is about T3: a Slack reply, a
+CI run, a Jira move or a reminder is watched the same way. A19 depends on this phase for everything after "sent". The human's
+answers (2026-11-29): as many at once as the machine allows, "separate streams of conversations inside Katniss which Katniss can
+orchestrate"; pre-confirmed actions yes; she talks like a person, so requests come as ordinary speech, not commands.
+
+### A18.0 What the code does today (read 2026-11-29, `crates/katnissd/src/assistant/`)
+- One model process per conversation (`brain.rs`), started at key-down, gone after `assistant.idle_secs` (180 s); the conversation
+  stays in memory for 30 minutes (`FORGET`) and in `assistant_conversations` for 7 days.
+- **One turn at a time.** A request while her model is still working gets `busy` ("I'm still answering; say stop first",
+  `engine.rs` `start`), unless her question was already asked. So "and tell Jazer I'm on it" said two seconds after a request fails.
+- One voice queue for everything (`mouth.rs`: ack, speech, host and reply lines; one line plays at a time; Stop empties it).
+- A yes, a no or a pick is matched by the host only while *that* conversation waits for one (D31).
+- Nothing watches anything after a turn ends. Previews wait in the Inbox (pending actions); nothing else outlives the turn.
+
+### A18.1 What the person should be able to do (the scenarios this phase is judged by)
+1. **Overlap.** "Ask the auth thread to add MFA" → preview → "yes" → sent, and she says she'll watch it. Five seconds later: "tell
+   Jazer on Slack I'm on it" → a Slack preview → "yes" → sent. Twelve minutes later, unasked: "The auth thread is done: MFA is
+   behind a flag and the tests pass. Want a PR?"
+2. **Talking while she thinks.** A second request while the first is still with her model runs at the same time, not after it.
+   When two replies are in flight, each starts with what it is about ("About Jazer: …").
+3. **Good manners.** News never talks over the person, over her own reply, or into a recorded call. It waits for a pause; several
+   items are said together ("Two things: …"); during a call or Do Not Disturb it is on the Island only and said afterwards.
+4. **"What are you doing?" / "What's waiting for me?"** One short spoken list: what she's watching, what needs the person.
+5. **A yes goes to one thing.** With two previews open, a bare "yes" confirms only the one on the Island that she said last; the
+   other waits and the Island says "1 more waiting". "Send the Jazer one" picks by name.
+6. **Coming back later.** "About the auth thread, also add tests", an hour after the first request, finds the thread without
+   the old conversation.
+7. **Watching on request, said naturally.** "Tell me when Robin replies", "let me know when CI passes", "remind me to check the
+   migration at four", and with an action: "merge it once CI is green", "when Robin answers, forward it to Jazer", "if the tests
+   fail, tell it to fix them". She hears these as a watch with a follow-up and says it back in one sentence ("I'll merge PR 412
+   when CI passes. OK?"); the person's yes arms it (A18.6).
+8. **Quiet when asked.** "Stop watching that", "quiet until five", "only tell me if something needs me", "nothing about T3 till
+   lunch", "what did I miss?".
+9. **Long dictation.** A prompt longer than one breath: "new prompt for the auth thread" → several holds of the key, each added →
+   "read it back" → "change the last bit to …" → "send it".
+
+### A18.2 Four new things in the engine
+- **Streams** (today's conversations, many live at once): each piece of work has its own model process, context, previews, undo
+  list and steps. The person talks to one Katniss; the **orchestrator** (A18.3) routes and the one voice speaks (A18.4). Exactly one
+  stream has the **floor**: its question or preview is the one on the Island and the one a bare yes answers.
+- **Tasks** (durable, table `assistant_tasks`, migration 020): something that goes on after a turn ends. Columns: `id`, `kind`
+  (`watch_t3_run`, `watch_pr`, `watch_slack_reply`, `watch_jira`, `remind`, `draft`), `subject` (an entity ref: kind, id and its
+  spoken name, e.g. "the auth thread"), `origin` (conversation and turn), `state` (`active`, `needs_you`, `done`, `failed`,
+  `cancelled`, `expired`), `condition` (what ends it), `then` (A18.6), `said` (the last line about it), `last_event` (for dedupe),
+  `created_at`, `updated_at`, `expires_at`. They survive a daemon restart; streams don't need to (a stream can be restarted from
+  its task's card, A18.7).
+- **The attention queue** (in memory, rebuilt from tasks and pending actions at start): everything that wants the person: a task's
+  news, a question from a coding agent (A19), a preview not yet answered. Priority: needs-you (question, approval, preview) >
+  failed > done > information. The head of the queue is offered the floor when the floor is free.
+- **The working set** (the shared "it"): the last 12 things mentioned or announced in any conversation (thread, PR, person, todo,
+  Slack message, Jira issue, project), with when and why. It goes to every stream up front (A17.3's context), and the host
+  uses it for "it", "that thread", "him". An announcement puts its subject first, so "make a PR for it" right after "the auth thread
+  is done" means that thread.
+
+### A18.3 Streams, orchestrated (replaces the `busy` refusal)
+- **One Katniss, many streams.** The orchestrator is host code in `katnissd` (the part that already matches a yes): it decides where
+  each thing the person says goes, which stream holds the floor, and what is said next. Streams never speak on their own; their
+  lines go through the one voice (A18.4), so the person hears one person, not several.
+- **As many as the machine carries.** No fixed two: `assistant.streams_max` comes from spike P1 (memory, CPU, start time, how much
+  the subscription takes; a model process was 200–285 MB of RSS on 2026-11-29), with a target of at least 4 thinking at once. A
+  stream that is only waiting (for a yes, for a coding run, for a reply) holds no model process: it is released after
+  `assistant.idle_secs` and restarted from its card when it is needed again (A18.7). Warm spares: one at key-down, and one more
+  while any stream is thinking. Above the limit a request waits ("Right after this one.") and starts when a process is free.
+- **Routing, rules first** (no model, before anything else):
+  - "stop", "cancel", "never mind" → the stream named, else the one with the floor;
+  - a yes, a no or a pick while a question or preview has the floor → that item (D31, A18.4);
+  - a correction within 20 s of a stream's request ("no, Sasha", "I meant staging", "actually make it tomorrow") → that stream as
+    its next message (A17.11's correction rule);
+  - "about X …", "back to X", "it", where X resolves to a stream's subject or a task (A18.7) → that stream, restarted from its card
+    if it was released;
+  - anything else → a **new stream**, at once, beside the others. When unsure it is a new stream: that is safe, because anything
+    that leaves the machine still waits for a yes.
+- **One request, several streams.** "Ask the auth thread to add MFA and tell Jazer I'm on it": the stream that gets it hands the
+  independent parts to new streams with `stream_split {parts: [{job, subject?}]}` (assistant-only tool), so they run at once and
+  each reports on its own. Parts that depend on each other (a new Jira key in a T3 prompt) stay in one stream as one combined
+  preview (A17.2).
+- **Streams know about each other.** Each gets the live streams (subject, state, one line) and the working set up front, so none
+  redoes another's work; `stream_note {stream, text}` (assistant-only) hands a fact to another stream, read with its next message.
+- **Seen and ended by voice:** "what are you doing?" lists the streams and tasks; "drop the Slack one" ends that stream (its preview
+  is discarded, and she says so).
+- "Undo that" undoes the most recent change across all streams and says which ("Undid the timer."). The usage guard applies per
+  model request as today; a stream's turn costs what a turn costs (≈ 2.7 requests, A17.13).
+
+### A18.4 One floor, one voice
+- **Lanes in the voice queue.** Every line carries its stream or task and a priority. A line is never cut by a line of
+  another stream; a reply finishes, then the next item by priority plays. A new slot `news` (task announcements) joins `ack`,
+  `step`, `host`, `reply`, `question`, `confirm`, `error`; steps of a stream that doesn't have the floor are shown, not said.
+- **Subject openers.** When two streams are in flight, the host starts each reply with its subject ("About Jazer:",
+  "The auth thread:"), built from the working set, no model.
+- **The floor rule (the safety core).** One question or preview holds the floor: on the Island, and the last one said. A bare
+  "yes", "no", "send it" or "the second one" applies only to it, and only within 60 s of it being said, and only if nothing else
+  took the floor since. Others wait, counted on the Island. "Next" moves the floor; "the Slack one", "send the message to Jazer"
+  matches waiting items by their titles (host match, ambiguous → she asks "The Jazer message or the Robin one?"). A preview's text
+  never changes while it holds the floor (V7); an edit makes a new preview that takes the floor. A spoken yes passes the speaker
+  check (A17.11 part 2).
+- **Barge-in** (the key) stops all lanes, as today.
+
+### A18.5 Announcements: when she speaks unasked
+- **Never** while the key is held, while she is saying a reply, while a call is recorded (A6), or in Do Not Disturb. Those wait.
+- **When:** the first pause of ≥ 2 s after her last line, with the floor free. Several waiting items are said together, needs-you
+  first: "Two things: the auth thread asks which store to use, and Robin replied." The first item then takes the floor.
+- **What:** one sentence from the event's `said` (no model; A19.5 says where a coding run's sentence comes from) and, when there is
+  an obvious next step, an offer ("Want a PR?", "Retry?"). An answer within 60 s answers the offer; silence leaves it waiting.
+- **The Island** shows a news chip with the task's glyph and the waiting count; a distinct earcon for news (not the reply's).
+- **Quiet rules** (`assistant_quiet` rows with an expiry; local, undo removes): levels `all` / `needs_you` / `none` for a while
+  ("quiet until five", "only if something needs me") and mutes by kind or subject ("nothing about T3 till lunch"). Muted news is
+  kept, not dropped. "What did I miss?" says the unheard items, newest last.
+- **After a call** (A6's recording ends): "While you were in the call: …", the needs-you items only, the rest on the Island.
+
+### A18.6 Tasks: watching things
+- **Made by her** with the tool `watch {subject, until?, then?}` (local; undo cancels it), by the person ("tell me when …"), or
+  **implicitly**: every coding-agent send or start (A19) makes a `watch_t3_run` task, so "tell me when it's done" is never needed.
+- **Watchers are deterministic** code in `katnissd`, driven by events (T3's milestones, A19.2), by the stores that already sync
+  (Slack followed conversations, Jira, PRs from the GitHub collector), or by time (the job queue, §1.4). No model runs to watch.
+  Every event has an id; a task ignores one it has seen (idempotence).
+- **`then`** says what happens when the condition holds: `say` (tell), `ask` (tell and offer the next step; the default), or
+  `armed`: an action the person confirmed ahead, with its condition ("merge it once CI is green", "when it's done, open a PR").
+  Approved by the human (D51). The preview names both ("When CI passes on PR 412, I'll merge it. OK?"); the yes arms it; it runs
+  **once** when the condition holds and is announced ("Merged PR 412, as you asked."); if what it would do changed since the yes (new
+  commits, a different value in its text, another target) it asks again instead of running; it ends with its watch, is listed by
+  "what are you doing?", and "don't merge it after all" disarms it. The condition is checked by the watcher, never by the model.
+- **Expiry:** a watch ends when its subject settles or after `assistant.watch_hours` (24); a coding run's watch lives as long as
+  the run; reminders at their time.
+- **Ops** (each with a capability entry, `said`, and a fake-model test, V2–V12): `task_list {state?, kind?, subject?}` and
+  `task_get` (read), `task_watch` (local, undo cancels), `task_cancel` (local, undo re-arms), `task_snooze {until}` (local),
+  `attention_list` ("what's waiting for me"; read), `attention_next` (moves the floor; local), `quiet_set {level?, mute?, until}`
+  (local, undo), `missed_list` (read).
+- **Restart:** tasks reload; each watcher reconciles its source (T3: the threads' current states, A19.2) and announces only what
+  changed while it was down, once.
+
+### A18.7 Coming back to something
+- `resolve` gets the kind `task`; a request whose subject is a live task, or the working set's "it", starts a conversation primed
+  with the task's card: the original request, the subject and its ids, the state, the last `said`, links. "About the auth thread,
+  also add tests" an hour later needs no search and no old process.
+- A preview still waiting from earlier retakes the floor when named ("back to the Slack message").
+
+### A18.8 Drafts: dictating something long
+- "New prompt for the auth thread", "let me dictate a message to Jazer", "draft a comment on AD-2320" open a `draft` task with its
+  target. Each hold of the key adds what was heard (the A17.4 cleanup only, no model). The talk key's 60 s limit stays per hold; a
+  draft has no limit beyond its target's.
+- "Read it back" (said, or shown if long), "change the last part to …", "drop the second point", "write it up properly" (her model
+  edits, shown as a diff), "send it" / "done" (it becomes the normal preview for its target, which then needs the yes). "Cancel the
+  draft" ends it. The Assistant view shows the draft as it grows.
+- While a draft is open, holds go to it unless the words are clearly a new request ("… and also, what's on my calendar" is not a
+  draft line). The host's rule: a draft line never starts with her name or a command verb from the fast path; when unsure she asks
+  "Add that to the prompt?".
+
+### A18.9 The face
+- **Island:** the floor conversation as today (A17.5, A17.12) plus a small stack: the number of active tasks and the worst state's
+  glyph; the news chip (A18.5); "1 more waiting" beside a preview.
+- **Assistant view:** sections Now (the floor), Waiting for you, Watching, Done today, as work-view rows (one line, status glyph,
+  at most two accessories, dates in words). ↵ on a row takes the floor or opens the subject.
+- Design system first (`design/system/05`/`06` and the Island spec), screenshots light and dark, the human signs off before gallery
+  baselines change.
+
+### A18.10 Spikes (before building)
+- **P1, how many streams at once:** 1, 2, 4 and 6 model processes thinking together: memory, start time, whether each slows the
+  others (all on `personal-team-2`), token and five-hour use; 10 overlapping sets from the eval set, dry run (≈ 120 model requests,
+  asked first, D49). Sets `assistant.streams_max`.
+- **P2, the routing rules:** replay the eval set's follow-ups and 20 recorded corrections through A18.3's rules; target: no
+  correction goes to a new conversation, no new request goes to a running one.
+- **P3, timing by ear:** the human judges announcements in a 15-minute session with fake events (no model): the 2 s pause, batching,
+  the earcon.
+
+### A18.11 Tests (fake `claude`, fake event sources; no model)
+- Two, then four requests 2 s apart all run as separate streams; replies in finishing order, each with its subject opener;
+  nothing refused as `busy`; a fifth over a limit of four waits and runs next.
+- "Do X and tell Jazer Y" → `stream_split` → two streams; a dependent pair stays one combined preview.
+- An armed merge: runs once when the fake CI passes; asks again when a commit arrived after the yes; disarmed by voice.
+- Two previews open: a bare yes confirms only the floor one (the fake `slack-mcp` fails on the other); "the Jazer one" picks by
+  name; a yes 61 s later asks again.
+- An event during a recorded call: Island only, said once after the call; the same event twice: one announcement.
+- Restart with a task active: reloaded, reconciled, announced once.
+- Quiet rules: muted news kept and said by "what did I miss?".
+- "It" after an announcement refers to its subject.
+- A draft of three holds, an edit, "send it" → one preview with the whole text; a new request said mid-draft is not added to it.
+- Every new op: capability entry, `said`, one fake-model test (V12).
+
+### A18 acceptance
+With fake `claude`, fake T3 (A19.12) and fake `slack-mcp`: the human's example (A18.1 scenario 1): the MFA prompt and the Slack
+message 5 s apart → two previews in order, each confirmed by its own yes, each sent once; the fake T3 settles the run 2 minutes
+later → "The auth thread is done …" said within 3 s if quiet, or right after a reply in progress; "make a PR for it" then refers to
+that thread. By voice, once, by the human: the same, live (call count stated first).
+
+---
+
+## A19. T3 Code, tightly connected: every thread in every project by voice (D50; replaces A17.10; planned 2026-11-29, nothing built)
+
+The human wants to work with T3 Code only through Katniss: find any thread in any project, send it a prompt, hear a short answer
+when it is done, answer its questions, follow up, organise threads, add projects, all by voice, with T3's own window optional.
+A17.10 planned this over the `t3` CLI. T3 has since been found to ship an official API for outside agents, which does far more,
+so this phase replaces A17.10. Forking T3 was considered and rejected (D50). The watching and the "several things at once" are
+A18; this phase is what is specific to T3.
+
+### A19.0 What T3 offers from outside (checked 2026-11-29: source `pingdotgg/t3code` at `d1a1ede5`, MIT; live server 0.1.14-nightly.20261127.5332)
+- **The outside-agents MCP endpoint** (`docs/user/outside-agents.md` in T3): `http://127.0.0.1:3773/mcp` on this machine (the origin
+  is in `~/.t3/userdata/server-runtime.json`). Probed: a request without a token gets 401 with
+  `resource_metadata=…/.well-known/oauth-protected-resource/mcp`; scopes `orchestration:read`, `orchestration:operate`.
+- **Sign-in:** OAuth authorization code with PKCE (S256), dynamic client registration (`/oauth/mcp/register`), public client (no
+  secret), **no refresh token**; a sign-in lasts 30 days and is revoked in T3's Settings → Sharing & access. The person approves
+  the first sign-in in the browser (an authorized T3 window, T3 Connect, or a pairing code from `t3 auth pairing create`) and picks
+  an access level: Read only, Supervised (approval-required), Edits, Auto, or Full access. A thread Katniss starts can't run in a
+  broader mode than that level.
+- **Tools an outside client gets** (those not marked `hiddenFromOutsideClients`): threads `t3_thread_list` (all projects, statuses,
+  settled, snoozed, title filter), `t3_thread_search` (title, branch, PR, project, then message text), `t3_thread_read` (messages or
+  activity, paged), `t3_thread_launch`, `t3_thread_send` (`auto` / `queue` / `steer` / `restart`, `freshContext`,
+  `outputSchema`), `t3_thread_wait`, `t3_thread_interrupt`, `t3_thread_update` (rename, regenerate title), `t3_thread_organize`
+  (pin, snooze, settle, archive, mark unread, and their inverses), `t3_thread_configure` (provider, model, options),
+  `t3_thread_transfer`, `t3_thread_send_attachments`, `t3_queue` (list, read, edit, cancel, reorder, promote to steer),
+  `t3_pending_request` (list, read, respond: questions only); projects `t3_project_list/read/create/update/delete/clone`;
+  `t3_worktree_list`; `orchestrator_capabilities` (providers, models, options); pull requests `pull_request_list/read/create/
+  update/merge/review/respond`, `ci_logs`, `ci_rerun`, `watch_pull_request`, `link_pull_request(s)`, `list_thread_pull_requests`,
+  PR guides; issues `list_issues`, `read_issue`, `create_issue`, `comment_on_issue`, `set_issue_state`, `link_issue`; T3's own
+  `schedule_task` family; `t3_workflow`; environments (`t3_environment_*`); theme; T3 feedback.
+- **Hidden from outside clients:** `delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`,
+  `t3_worktree_handoff`, `t3_worktree_status`, `t3_submit_output`, `send_to_user`, `task_status`/`task_cancel`.
+- **Events** (MCP extension `io.modelcontextprotocol/events`): `events/list`, `events/poll`, `events/stream`, `events/subscribe`
+  (HTTPS webhooks, up to 1-hour leases), `events/unsubscribe`. Milestones: `thread.run_settled` (completed, failed, interrupted,
+  cancelled), `thread.needs_input` (kind `user_input` or `approval`), `thread.input_resolved`, `pr.watch_wake`, guest requests, and
+  workflow events. Each has a stable id, project, thread and parent thread, and `isSubagentChild`. **Kept in memory only (the latest
+  1 000)**: a client that was away must read the current state, not replay.
+- **Not reachable from outside, by design or not yet:** answering a **permission approval** ("grants no approval rights", "cannot
+  approve a permission request"); **deleting a thread** (T3's UI has `thread.delete` on its own WebSocket protocol only); a turn's
+  undo/checkpoint revert; forking a thread; project scripts and terminals; removing a worktree; a "run started" or progress
+  milestone.
+- **Headless:** `t3 serve` (no browser) and `t3 service install` (a background user service, `docs/user/background-service.md`).
+  Today the desktop AppImage starts its own server (`bin.mjs --bootstrap-fd 3`), bound to `0.0.0.0:3773` (every interface, pairing
+  still required).
+- **Katniss already reads T3:** the collector (A2.3) reads `~/.t3/userdata/statev2.sqlite` read-only every 30 s (titles, projects,
+  branches, PRs, deleted; 292 threads on 2026-11-28). That stays the fast source for names; the MCP is for live state and actions.
+
+### A19.1 The connection (`katniss-connect/src/t3.rs`)
+- **MCP over HTTP with `reqwest`** (already a dependency; no new one): JSON-RPC POSTs, SSE responses, the `Mcp-Session-Id` header,
+  `initialize` → `tools/list` → calls. The base URL is the `origin` in `server-runtime.json`, else `t3.url` in the config.
+- **Sign-in:** `katniss connect t3` and a Settings row (D41: a `system` capability by voice too): dynamic registration, PKCE, a
+  localhost redirect listener (as `google.rs` does), the browser opened at T3's approve page. The token goes to the keyring like the
+  other connectors' secrets, never to logs or the config. 30-day life, no refresh: an Inbox item "Sign in to T3 again" 3 days
+  before it runs out, and at once on 401.
+- **Access level: Full access** (the human, 2026-11-29), so she can start threads in the full-access mode the human uses. The
+  person picks it on T3's approve page at sign-in.
+- **Tools follow T3.** At connect Katniss reads `tools/list` and the coverage test (A17.2) places every T3 tool: in a Katniss
+  capability below or in `EXCLUDED` with a reason. A tool T3 adds later becomes an Inbox item ("T3 has a new ability: …"), not a
+  silent gap; a tool whose schema changed is reported, and its calls keep working while the fields they use are still there
+  (fixtures of `tools/list` are recorded in tests).
+- **Several machines:** every capability takes an optional `environment` (T3's linked environments), resolved by name ("on the
+  VPS"). Off until the human links one.
+
+### A19.2 Events and the mirror
+- One `events/stream` per daemon (fallback `events/poll` every 5 s), reconnected with backoff. Webhooks are not used (they need
+  `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS` and a listener).
+- **On every (re)connect: reconcile.** List the threads in `running`, `waiting`, `queued`, `starting` across all projects and the
+  ones a task watches; compare with the mirror; turn each difference into the event it implies, once (A18.6's restart rule). This
+  also covers a T3 restart or update.
+- **The mirror** `t3_live` (thread id, status, run id, pending request ids, updated): the live state the collector's 30 s snapshot
+  lacks. `resolve` and the Threads view read the collector's tables plus this mirror, so reads need no call.
+- Events go to A18's watchers: `thread.run_settled` and `thread.needs_input` to `watch_t3_run` tasks, `pr.watch_wake` to
+  `watch_pr`. **She announces what she is handling** (the human, 2026-11-29): threads she started or sent to, and anything the
+  person asked her to watch ("keep an eye on the acme threads", "tell me about anything in T3" widen it; `t3.announce`). Other
+  threads are still read and listed on request, never announced. Subagent children are muted.
+
+### A19.3 Capabilities (A17.2 registry rows; each with words, a schema, `said`, examples and a fake-model test)
+| Capability | T3 tool(s) | Class | Undo / note |
+|---|---|---|---|
+| `t3_overview {project?}` | `t3_thread_list` (all projects, by status) | read | "Three running, two waiting for you, four done since this morning." Needs-you first |
+| `t3_threads {project?, query?, status?, settled?}` | mirror, then `t3_thread_list` / `t3_thread_search` | read | filters and counts (V9) |
+| `t3_thread {thread, show: status\|reply\|activity\|changes\|question}` | `t3_thread_read`, `t3_pending_request read` | read | `changes`: `git diff --stat` of the thread's worktree, run locally by Katniss (T3 hides its worktree status from outside) |
+| `t3_projects {query?}` | `t3_project_list/read` | read | |
+| `t3_models {provider?}` | `orchestrator_capabilities` | read | "Claude Opus 5.5" → provider id + slug + effort options |
+| `t3_queue {thread}` | `t3_queue list/read` | read | |
+| `t3_pr {thread}` | `list_thread_pull_requests`, `pull_request_read`, `ci_logs` | read | "PR 412 is open, CI failed on lint." |
+| `t3_start {project, text, title?, model?, effort?, plan?, mode?, worktree?, base?, branch?}` | `t3_thread_launch` | outside | the preview shows project, model, workspace and the full prompt; makes a `watch_t3_run` task |
+| `t3_send {thread, text, how?: auto\|after\|now\|restart, fresh?}` | `t3_thread_send` | outside | `after` = queue, `now` = steer; makes a watch task |
+| `t3_answer {thread, request, answers}` | `t3_pending_request respond` | the person's answer | a pick said by the person runs (it is their answer, D31); text she writes for it is a preview |
+| `t3_stop {thread}` | `t3_thread_interrupt` | system | "Stop *OTP retry*?"; one yes |
+| `t3_organize {thread\|threads, action}` | `t3_thread_organize` | local | undo is the inverse action; more than 3 threads at once → a preview with the list |
+| `t3_rename {thread, title?}` | `t3_thread_update` | local | undo restores the old title; no title → T3 regenerates it |
+| `t3_configure {thread, model?, effort?}` | `t3_thread_configure` | local | undo sets the old model back |
+| `t3_queue_change {thread, item, action, text?}` | `t3_queue edit/cancel/reorder/promote_to_steer` | outside | it changes what an agent will be told |
+| `t3_project_add {path? \| repo?, title?, model?}` | `t3_project_clone` then `t3_project_create` | outside | "Add ~/Work/foo", "clone acme/xyz into Work and add it" |
+| `t3_project_change {project, title?, model?}` | `t3_project_update` | local | undo restores |
+| `t3_project_remove {project}` | `t3_project_delete` | system | the folder stays on disk; says how many threads go with it |
+| `t3_pr_open {thread}` / `t3_pr_merge {pr}` / `t3_pr_reply {…}` / `t3_ci_rerun {pr}` | `pull_request_create/merge/respond`, `ci_rerun` | outside (merge: system) | or "ask the thread to open one" via `t3_send` |
+| `t3_pr_watch {pr}` | `watch_pull_request` | local | feeds `pr.watch_wake` → A18 |
+| `t3_issue_link {thread, issue}` | `link_issue` | local | Jira keys resolve as today (A17.2) |
+| `t3_open {thread? \| project?}` | the thread's `link` / `t3 app <path>` / Katniss's Threads view | local | nothing to undo |
+| `attach` on `t3_start` / `t3_send` `{screenshot?, clipboard?, file?}` | `t3_attachment_prepare_upload`, then `t3_thread_send_attachments` or the launch's `attachments` | part of that preview | D52: only what the person asked for ("my last screenshot", "the image I copied"); a thumbnail on screen; her model sees name, kind and time only |
+| `t3_headless {on \| off}` | `t3 service install` / `uninstall`, `~/.t3/service.env` | system | A19.9; off by default; undo is the other one |
+
+- **Excluded, with reasons:** permission approvals (T3 refuses outside clients: `t3_open` is offered instead, A19.5); deleting a
+  thread (not reachable; archive is offered); undo of a turn, fork, scripts, terminals, worktree removal (not reachable); previews,
+  renders, devices, handoff (thread-only tools); T3's theme, MCP servers, environment linking, feedback and scheduled tasks (T3's
+  own settings and features, used in T3; scheduled tasks may become capabilities later); workflows (later, with the human).
+- **Several in one request** stay one combined preview (A17.2): "start threads for my three sprint tickets" is one preview with
+  three rows; the Slack → Jira → T3 example (A17.10's acceptance, kept in A19.11) is one preview with the key filled in.
+
+### A19.4 Finding things by voice
+- `resolve` kinds `t3_project` (T3 project names, Katniss's projects, repo owner/name: "acme" → the Acme-co repos) and
+  `t3_thread` (titles, then branch and PR titles, from the collector and the mirror; then `t3_thread_search` for message text,
+  only when names don't settle it). Ties break by needs-you, then running, then most recent. Close candidates → a question with up
+  to three choices, each with its state ("1. Keycloak web login, done, PR open").
+- **Spoken states:** running, waiting for you, done, failed, stopped, queued; with "how long ago" in words.
+- **"It", "that thread", "the other one"** come from A18's working set; an announcement makes its thread "it".
+- **By what it did:** "the thread that changed the OTP service" → the collector's sessions (files touched, commits) through
+  `search_memory`, joined to the T3 thread by its native session id (A2.3). Katniss knows more about past threads than T3's search.
+
+### A19.5 Following a run: the loop the human asked for
+- **Every start or send from Katniss** makes a `watch_t3_run` task (A18.6) and passes T3's `outputSchema` asking the agent to end
+  its turn with `{said: one sentence to be spoken, ≤ 160 characters, no ids or URLs; needs_you: bool; next?: the obvious next step}`.
+  The coding agent writes its own spoken summary in the turn it already runs: **no extra model call** (spike T5 checks every
+  provider honours it and that it doesn't change the work).
+- **Done** (`thread.run_settled completed`): "*The auth thread* is done: MFA is behind a flag and the tests pass." plus an offer from
+  the state: no PR → "Want a PR?"; PR open → its CI; `needs_you` → "It wants you to look at the migration." Without an `output`
+  (threads started in T3's window): the first sentence of the last reply, trimmed by rules; if that can't be spoken (code, a table),
+  her model writes one sentence (one call, counted; `t3.summaries`, default `agent` as the human chose).
+- **Failed / stopped:** "*X* failed: the build broke on a missing env var. Retry?" → "yes" is `t3_send how: restart` with the same
+  text (a preview, since it runs the agent again).
+- **A question** (`thread.needs_input user_input`): read with `t3_pending_request read`; needs-you priority; said as "*The auth thread*
+  asks: Redis or Postgres for the retry counter? It suggests Redis." with the choices on the Island; the person's pick ("Redis",
+  "the first one", "Postgres, and keep the TTL short") → `respond`. Several questions in one request are asked one at a time. A
+  question answered in T3's window meanwhile (`thread.input_resolved`) is withdrawn from the floor and said so.
+- **An approval** (`thread.needs_input approval`): "*X* wants permission to run a command. I can't approve from here: open it?" →
+  "yes" opens T3 at that thread (`t3_open`). Katniss counts them per project; when one project asks often she says so once, since the
+  thread's mode is the person's setting. An upstream request for an opt-in approval scope is A19.10.
+- **Plan mode:** "plan it first" starts with `interactionMode: plan`. When the plan is ready: "The plan for *X* is ready: five steps,
+  touching auth and the OTP service. Go ahead?" → yes sends "Go ahead with the plan" with the default mode. How a plan shows up from
+  outside (a question, an approval, or a finished run) is spike T6.
+- **Progress while it runs:** "how's the auth thread doing?" → its latest activity in words ("running the tests, eleven minutes
+  in"), from `t3_thread_read view: activity`. No spoken updates unasked (they would be noise).
+- **PRs:** `t3_pr_watch` after a PR opens (asked once per thread: "Watch its CI?"); `pr.watch_wake` → "CI passed on *X*'s PR" /
+  "review comments on *X*'s PR: two, both about naming."
+
+### A19.6 The person's day in T3, said out loud (the eval set and the acceptance list)
+| Said | What happens |
+|---|---|
+| "What's going on in T3?" | `t3_overview`: counts by state, needs-you first, then "want the details?" |
+| "What's waiting for me?" | needs-you threads one at a time; "next" moves on |
+| "Catch me up on the auth thread" | its last reply's gist, changes (files, lines), PR and CI |
+| "Open the thread about authentication in acme" | resolve → a question if several fit → `t3_open` + one-line status |
+| "Ask it to add MFA" / "tell it to use the existing OTP service instead" | `t3_send` preview (`auto`: steers a running turn, else starts one) |
+| "After it finishes, tell it to write tests too" | `t3_send how: after` (queued) |
+| "Stop the migration thread" | `t3_stop` preview |
+| "Start a thread in acme platform on a new worktree off main: fix Robin's OTP bug from Slack, Opus on high, plan first" | Slack read → `t3_start` preview with the prompt quoting the messages and links |
+| "Start threads for my three sprint tickets" | Jira read → one combined preview, three rows |
+| "Start a thread to fix this, attach my last screenshot" | `t3_start` with the screenshot attached (D52), its thumbnail in the preview |
+| "Merge it once CI is green" / "if the tests fail, tell it to fix them" | an armed `t3_pr_merge` / `t3_send` (A18.6) |
+| "I'm closing T3, keep it running" | `t3_headless on` preview (A19.9) |
+| "Run the same thing on Codex too" | `t3_start` with the same text and the other provider |
+| "Redis" (after its question) | `t3_answer` |
+| "What did it change?" | `t3_thread show: changes` (diff stat said; the diff on screen) |
+| "Open a PR for it" / "is CI green?" / "merge it" | `t3_pr_open` preview / `t3_pr` / `t3_pr_merge` preview |
+| "Tell Robin the fix is up, with the PR link" | Slack preview (the PR from the working set) |
+| "Link it to AD-2320" / "move AD-2320 to review" | `t3_issue_link` / the Jira capability (A17.2) |
+| "Settle it" / "archive everything done in katniss older than a week" / "snooze the SSO thread till Monday" / "pin it" | `t3_organize` (bulk: a preview listing them) |
+| "Rename it to OTP retry backoff" | `t3_rename` |
+| "Switch it to Sonnet" | `t3_configure` |
+| "Add ~/Work/foo as a project" / "clone acme/xyz and add it" / "remove the old playground project" | `t3_project_add` / `t3_project_remove` |
+| "Tell the frontend thread what the API thread decided" | read one, `t3_send` the other (the preview shows the text) |
+| "When the API thread is done, start the frontend one with its summary" | an armed `t3_start` (A18.6): one yes now, it starts when the API thread is done |
+| "How much Claude do I have left?" | the existing usage report |
+| "New prompt for the auth thread …" (several holds) … "send it" | A18.8 draft → `t3_send` preview |
+
+### A19.7 Prompts she writes (from A17.10, kept)
+- By default the prompt is what the person said after the A17.4 cleanup; she fixes only what was clearly misheard, never adds
+  requirements. "Write it up properly" lets her expand it, shown in the same preview. Content she fetched (Slack messages, a Jira
+  issue, a meeting's decision) is quoted with its links (D42). The preview always shows the whole prompt.
+- What Katniss adds to a prompt goes through redaction (§1.6) first: it reaches a model through T3.
+- Model and effort: "Opus on high" maps through `t3_models`; an unknown model is a question; nothing named → the project's default.
+- A thread busy with a turn: "It's still working on the last one; add this after it, or tell it now?" (`after` / `now`).
+
+### A19.8 Seeing it without T3's window: the Threads view
+- A Katniss work view `t3` (panel extension, the rules of `design/system/06-views-katniss`): rows grouped Needs you, Running, Done
+  (unread), Recent; one line each (title), a status glyph, two accessories (project, time in words), keys and ids in `keywords`.
+- Detail: the last reply (Markdown), the pending question with its choices (↵ answers), changes, PR and CI, the queue. Actions call
+  the same ops as the voice (V1): send, answer, stop, settle, archive, pin, snooze, rename, open in T3.
+- Opened by "show me the threads" or ↵ on a T3 news chip. Design system first; screenshots light and dark; the human signs off.
+
+### A19.9 Headless T3 (off by default; she turns it on when asked)
+- The human (2026-11-29): it stays off by default, and when asked ("run T3 in the background", "I'm closing T3's window, keep it
+  going") Katniss turns it on herself: `t3_headless on` (system class, one preview, one yes). It backs up `~/.t3/service.env` (if
+  any) to `<file>.bak.katniss-<timestamp>`, runs `t3 service install`, writes `T3CODE_HOST=127.0.0.1` into `service.env` (this
+  machine only; the human said yes), restarts the service, reconnects and re-reads `tools/list`, and writes the revert into
+  PROGRESS. `t3_headless off` runs `t3 service uninstall` and restores the backup. A user service: no root needed.
+- Spike T7 first: (a) whether the desktop app attaches to the service or starts a second server on the same `~/.t3/userdata` (if
+  it does the latter, `on` closes the desktop app first and says so); (b) Katniss works with the desktop app closed; (c) `t3 update`
+  keeps the service, and Katniss reconnects after it.
+
+### A19.10 What to ask T3 for (the human sends it, through `t3 feedback` or an issue)
+An opt-in approval scope for outside clients (so a spoken yes, matched by the host, could approve; D31 unchanged); thread delete and
+turn undo for outside clients; a `thread.run_started` and a coarse progress milestone; a documented link to open one thread in the
+desktop app. If T3 adds any of them, it becomes a capability under the same classes.
+
+### A19.11 Spikes (before building; each says its cost first)
+- **T1 sign-in:** registration, PKCE and the localhost redirect from Katniss; which access level lets Katniss start threads in the
+  modes the human uses (no agent turns).
+- **T2 events:** `events/stream` life and reconnect; what arrives for a Claude question, an approval, a Codex question; the 1 000
+  buffer after a long sleep of the laptop (no agent turns: watched while the human works).
+- **T3 send modes:** `auto`, `queue`, `steer`, `restart` on Claude, Codex and Cursor threads (in a scratch thread: ≈ 8 short agent
+  turns on the subscription, asked first).
+- **T4 models:** `orchestrator_capabilities` names every provider, model and effort option the human uses (read only).
+- **T5 `outputSchema`:** each provider returns `said` and the work is unchanged (≈ 6 scratch turns, asked first).
+- **T6 plan mode:** how a Claude plan reaches an outside client (2 scratch turns).
+- **T7 headless:** A19.9.
+- **T8 opening one thread:** the `link` T3 returns, `t3code://` and `t3 app` (no agent turns).
+
+### A19.12 Tests (no model, no T3)
+- A **fake T3 MCP server** (`tests/fixtures/fake_t3.py`): serves recorded `tools/list`, threads, questions and an events stream from
+  a script; fails the test on any write before the person's yes.
+- Cases: the A17.10 pair (several matches → a question and nothing opened; one match → opened with a one-line status; "ask it to add
+  MFA" → a preview, sent once on the yes, twice-confirmed sends once); a project T3 doesn't know → said, no error; the A18 loop
+  (send → `run_settled` → the announcement from `output.said` → "open a PR for it" → a preview for that thread); a question → said
+  with choices → "the first one" → `respond` once with that answer; an approval → `t3_open` offered, nothing approved; the same
+  event twice → one announcement; the server restarted mid-run → reconciled, one announcement; a 401 → the Inbox item and no retry
+  loop; a new tool in `tools/list` → the Inbox item, coverage test names it; bulk archive of 5 → one preview.
+- **Across connections (the human's example, D42, from A17.10):** Robin's Slack issues today → a T3 thread in acme-platform on
+  Opus 5.5 medium → a Jira story in AD Sprint 10: one combined preview; nothing written before the yes; the issue first, its key in
+  the prompt; "only the ticket" creates only the issue; a failed create sends nothing to T3.
+
+### A19 acceptance
+The tests above green, and by voice, once, by the human (call count stated first), with T3's window closed (after T7): "what's
+going on in T3", "open the thread about authentication in acme" (a question), the pick, "ask it to add MFA" (yes), a Slack
+message while it runs (yes), the spoken "done" with its offer, "open a PR for it" (yes), "settle it".
+
+### A19.13 Order
+1. A19.1 connection and sign-in, A19.4 resolution, the read capabilities (no A18 needed); spikes T1, T2, T4, T8.
+2. A18.2–A18.4 (tasks, the floor, lanes, parallel turns).
+3. A19.2 events and the mirror + A18.5–A18.7; then A19.5 (spikes T3, T5, T6 first).
+4. The outside and local capabilities of A19.3; A19.6 as the eval set.
+5. A18.8 drafts; A19.8 the Threads view; A18.9 the Island.
+6. A19.9 headless (T7 first). Armed actions (A18.6) with the PR and run watches.
+
+
+---
+
+## A20. Root actions by voice (D53; planned 2026-11-29, nothing built)
+
+The human: "I need to give katniss sudo access." Checked 2026-11-29: `sudo -n true` asks for a password; `pkexec` is installed and
+omarchy-shell's polkit plugin draws the password dialog (`/usr/share/omarchy/shell/plugins/polkit`). T3's background service
+(A19.9) is a user service and needs no root.
+
+- **Her model never gets a root shell.** Root work is done by the daemon, by one of two paths, each a `system` capability (a preview
+  with the exact effect; D31):
+  1. **Named root actions, a spoken yes is enough.** A small root helper `katniss-root` (our own Rust binary, root-owned in
+     `/usr/local/lib/katniss/`) accepts only typed requests from an allow-list, and one sudoers drop-in lets the daemon's user run
+     it without a password: `/etc/sudoers.d/katniss` = `<user> ALL=(root) NOPASSWD: /usr/local/lib/katniss/katniss-root`, checked
+     with `visudo -c` before it is moved in. The first list: start, stop or restart a system service from a named set (bluetooth,
+     NetworkManager, cups, docker, …); install or remove a named repo package with pacman (never an AUR build as root); mount or
+     unmount a removable drive; set the time zone; read the system journal (`journalctl -b`, redacted before her model sees it).
+     The helper checks every argument again (it trusts nothing from the daemon), logs each call to the journal, and refuses the rest.
+  2. **Any other root command, the person's password each time.** The preview shows the exact command line; on the yes the daemon
+     runs it with `pkexec`, so the system's own password dialog appears and the person types the password. A spoken yes alone never
+     runs an arbitrary command as root. A full system update goes this way (or through Omarchy's own update command).
+- **Never, refused with the reason:** the lock screen, the bootloader, PAM, `/etc/sudoers*` beyond the one drop-in, users and
+  passwords, disk partitioning (CLAUDE.md: nothing that could leave the session unusable).
+- **Install and remove:** `katniss setup root` (the human's sudo once: the helper and the drop-in, with a backup of nothing
+  overwritten); `katniss setup root --remove` deletes both. The revert goes into PROGRESS when installed. Adding an action to the
+  list is a code change with tests, never a setting.
+- **Spikes:** R1 `pkexec` started from `katnissd` (a user service) shows omarchy-shell's dialog and returns the exit code and output;
+  R2 the drop-in passes `visudo -c`, and the helper refuses malformed requests (its parser fuzzed in tests).
+- **Tests (no root in CI):** the helper's parser (allow-list, argument checks, refusals), every root capability is `system`, a fake
+  `sudo` and a fake `pkexec`; the model's connection has no tool that reaches the helper or `pkexec` except these capabilities.
+- **Acceptance:** "restart bluetooth" → preview → yes → `bluetooth.service` restarted, said; "install htop" → preview → yes →
+  installed; "show me the last kernel messages as root" → preview with the command → yes → the password dialog → the output, short.
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

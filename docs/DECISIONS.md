@@ -386,6 +386,9 @@ way from outside T3.
 
 (Numbered D41 on its branch; renumbered at the merge because D41 "nothing is off limits" landed first.)
 
+**Changed by D50 (2026-11-29):** the transport is T3's outside-agents MCP endpoint, not the `t3` CLI, and the plan is PLAN A19.
+Stopping a run and answering a thread's questions are reachable now; approvals still are not.
+
 ## D44. The assistant understands from context, hears only the person, and talks like a person (human, 2026-11-28)
 The human: "make assistant more intelligent than just transcribing my voice and doing tool calls, it should be able to understand what
 I am saying based on context of this system … recognize my voice so that I am in middle of a crowd and say something it acts on my
@@ -466,4 +469,49 @@ usage guard (stop at 60 % five-hour use). (2) The deterministic tests with the f
 the gates (nothing sent before the yes, sent once, the model never confirms) on every build. (3) A live run stays a
 try-out (`dry_run`) unless the human asks otherwise: nothing is changed or sent from the person's real accounts.
 Changes CLAUDE.md's "No LLM calls in tests" for these runs only.
+
+## D50. T3 Code through its outside-agents MCP; no fork (agent proposed, human agreed, 2026-11-29)
+The human asked whether to fork T3 Code to get full control of its threads and projects, keeping upstream updates and security
+fixes. Checked (source `pingdotgg/t3code` `d1a1ede5`, MIT; the live server): T3 already ships an official MCP endpoint for outside
+agents (`/mcp`, OAuth with PKCE, 30-day sign-ins, an access level the person picks) with nearly every thread and project action, the
+questions agents ask, stops, PRs, and an events stream (a run settled, a thread needs input, a PR woke). A fork would track a
+codebase of ~34 000 files that took 50 commits in about five hours on 2026-11-28, and every merge conflict would delay security
+fixes. Recorded as: (1) **no fork**: Katniss is an outside client of T3's MCP, written with `reqwest` (no new dependency), every T3
+tool placed by the coverage test; (2) what T3 keeps from outside clients (answering permission approvals, deleting threads, turn
+undo, scripts) stays excluded, and the human may ask T3 for it (A19.10); Katniss offers to open the thread instead; (3) running T3
+headless (`t3 service`) is off by default and Katniss turns it on or off when the person asks (a `system` preview), bound to
+127.0.0.1, after spike T7 (the human, 2026-11-29); Katniss signs in with **Full access** (the human); (4) supersedes D43's transport; A17.10 is
+replaced by PLAN A19. The model still never confirms (D31): starting, sending, stopping and removing are previews.
+
+## D51. Katniss does several things at once (human, 2026-11-29)
+The human: "it should remain active and monitor its progress for response and at the same time I can ask it to send a message on
+slack … it should have the ability to handle multiple conversations with me", and to split it from the T3 plan. Recorded as PLAN
+A18: (1) several streams of conversation may think at once (see (6)), replacing the `busy` refusal; (2) **tasks**,
+kept in the database, watch things after a turn ends (a coding run, a PR, a Slack reply, a Jira issue, a reminder), driven by events
+and synced stores, never by the model; every coding-agent send is watched without being asked; (3) **one floor**: exactly one
+question or preview is on the Island, and a bare spoken yes confirms only that one, within 60 s of it being said, so a yes can
+never land on the wrong preview; (4) **announcements with manners**: never over the person, over her reply, during a recorded call
+or Do Not Disturb; batched at a pause; quiet rules by voice; (5) **drafts** for dictating long prompts over several holds of the
+key. **Answers of 2026-11-29:** (6) as many streams at once as the machine carries ("separate streams of conversations inside
+Katniss which Katniss can orchestrate"): `assistant.streams_max` is measured, not fixed at two; (7) **armed actions are approved**:
+"merge it once CI is green" is confirmed once, now, and runs once when the condition holds, asking again if what it would do changed
+since the yes; the condition is checked by code, never by the model. This extends D31 (the yes may come before the moment it
+applies). Such requests come as ordinary speech; she says them back in one sentence; (8) she announces what she is handling (what
+she started or sent, and what she was asked to watch), unless the person widens it; (9) a run's spoken summary is written by the
+coding agent itself (`outputSchema`).
+
+## D52. Screenshots and images may go to a coding-agent thread when the person asks (human, 2026-11-29)
+Asked whether a screenshot or a copied image may be attached to a T3 thread, the human: "Allowed." Recorded as: the screenshot, image
+or file the person names ("my last screenshot", "the image I copied") is attached to that thread (A19.3), shown as a thumbnail in the
+preview, only on request and only that one. Katniss's own model still sees only its name, kind and time. Amends §1.10 and VOICE V11
+for this path only; window titles stay on the machine.
+
+## D53. Root actions by voice (human, 2026-11-29)
+The human: "I need to give katniss sudo access." Recorded as PLAN A20, the agent's proposal: her model never gets a root shell.
+(1) Named root actions (system services from a set, repo packages, removable drives, time zone, the journal) run through our own
+root helper `katniss-root`, allowed by one sudoers drop-in without a password, so a spoken yes on the preview is enough; the helper
+checks every argument and refuses anything else; (2) any other root command is shown exactly and run with `pkexec`, so the person
+types the password in the system's dialog each time; a spoken yes alone never runs an arbitrary root command; (3) the lock screen,
+bootloader, PAM, sudoers beyond the drop-in, users and partitions are refused. The human may widen (2) to a spoken yes; the agent
+recommends against it, since the command line is written by the model.
 
