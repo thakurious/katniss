@@ -127,6 +127,12 @@ fn describe(v: &Value, all: bool) -> Option<String> {
             s(v, "gaps"),
             s(v, "starved_ms")
         ),
+        ("voice", "pace") => format!(
+            "the voice ran at {}× real time mid-line; the next line buffers for {}×",
+            s(v, "measured"),
+            s(v, "next_cushion_pace")
+        ),
+        ("gpu", "indexer_paused") => format!("file indexer paused for {} s so her voice has the GPU", s(v, "for_secs")),
         ("voice", "clip") => format!("played a ready-made clip ({} s)", s(v, "secs")),
         ("voice", "render_preempted") => "a line being rendered ahead was cut short for her".into(),
         ("clips", "render") => format!("rendered ahead in {} ms ({}): \"{}\"", s(v, "ms"),
@@ -165,7 +171,7 @@ fn diagnose(recs: &[&Value]) -> Vec<String> {
     for v in recs.iter().filter(|v| v["kind"] == "line_done") {
         let x = v["made_x_real_time"].as_f64().unwrap_or(0.0);
         let starved = v["starved_ms"].as_f64().unwrap_or(0.0);
-        if starved > 0.0 || x > 1.0 {
+        if starved > 0.0 {
             out.push(format!(
                 "Her voice was made at {x}× real time (slower than it plays when above 1): the player ran dry {} time(s), {starved:.0} ms in all. That is the pausing you hear.",
                 s(v, "gaps")
@@ -229,11 +235,7 @@ pub fn show(
     all: bool,
 ) -> anyhow::Result<ExitCode> {
     let recs = records(paths);
-    let conv = conversation.or_else(|| {
-        recs.iter()
-            .rev()
-            .find_map(|v| v["conv"].as_i64().filter(|c| *c > 0))
-    });
+    let conv = conversation.or_else(|| recs.iter().rev().find_map(|v| v["conv"].as_i64()));
     let Some(conv) = conv else {
         println!("No trace yet: talk to her (hold Super+Alt+A), then run this again.");
         return Ok(ExitCode::SUCCESS);
@@ -281,10 +283,16 @@ pub fn show(
                         .to_string()
                 })
                 .unwrap_or_default();
-            out.push_str(&format!(
-                "Conversation {conv}, turn {} ({when})\n",
-                t["turn"]
-            ));
+            if conv == 0 {
+                out.push_str(&format!(
+                    "Her voice outside a conversation, a preview ({when})\n"
+                ));
+            } else {
+                out.push_str(&format!(
+                    "Conversation {conv}, turn {} ({when})\n",
+                    t["turn"]
+                ));
+            }
             for v in t["events"].as_array().into_iter().flatten() {
                 if let Some(d) = describe(v, all) {
                     let ms = v["wall"].as_i64().unwrap_or(from) - from;
