@@ -55,7 +55,8 @@ are due this week" or "what did Jazer say yesterday" is one call, not several. E
 Jira") that the Island shows and the assistant can say.
 
 **V11. Privacy by class.** What must never reach a model is never in a capability's output: window titles, screenshots, secret files
-(§1.10). Clipboard history only through the assistant, on request (D38). Every string an op returns to the assistant is redacted again
+(§1.10); a screenshot or image the person asks to attach to a coding-agent thread goes to that thread, not to her model
+(D52). Clipboard history only through the assistant, on request (D38). Every string an op returns to the assistant is redacted again
 (§1.6). An integration's write tools are reached only through `outside` previews.
 
 **V12. Tested by voice, without a model.** A new capability ships with its registry entry (or `CAPABILITIES.md` row), the coverage test
