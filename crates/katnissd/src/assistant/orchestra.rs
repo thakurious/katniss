@@ -851,7 +851,39 @@ pub fn is_follow_up(text: &str) -> bool {
     if JOINS.contains(first) && words.len() > 1 {
         return true;
     }
-    words.len() <= 6 && BACK.iter().any(|b| words.contains(b)) && !commands.contains(first)
+    // "What did I do yesterday?" asks a whole question; "and yesterday?", "same for tomorrow" follow one.
+    let days = ["tomorrow", "yesterday", "today"];
+    words.len() <= 6
+        && BACK
+            .iter()
+            .any(|b| words.contains(b) && (!days.contains(b) || words.len() <= 3))
+        && !commands.contains(first)
+}
+
+/// A follow-up by its opening words alone ("and which of those …", "what about …", "only …"), not by a word like "that"
+/// somewhere in a short request.
+fn is_plain_follow_up(text: &str) -> bool {
+    let t = flat(text);
+    [
+        "what about",
+        "how about",
+        "and what",
+        "and which",
+        "and how",
+        "and when",
+        "and who",
+        "which of those",
+        "which of them",
+        "which of these",
+        "how many of those",
+        "how many of them",
+        "how many of these",
+        "and the ",
+        "only ",
+        "just the",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
 }
 
 /// "it", "that", "that thread", "him" as the object, with no subject of its own: "make a PR for it", "merge that",
@@ -908,14 +940,36 @@ pub fn points_back(text: &str, people: &[String]) -> bool {
         "one",
         "ones",
         "stuff",
+        "dm",
+        "dms",
+        "slack",
+        "requests",
+        "reviews",
+        "pings",
+        "mentions",
     ];
     let w0: Vec<&str> = t.split_whitespace().collect();
-    if w0
-        .windows(2)
-        .any(|p| p[1] == "that" && things.contains(&p[0]))
-        && !w0
-            .iter()
-            .any(|w| matches!(*w, "it" | "this" | "him" | "them" | "he" | "she" | "they"))
+    let relative = [
+        "need", "needs", "are", "is", "have", "has", "were", "was", "came", "mention", "mentions",
+        "i", "still", "might", "should", "want", "wait", "waiting",
+    ];
+    let after_a_thing = |p: &[&str]| {
+        p[1] == "that"
+            && (things.contains(&p[0])
+                || (relative.contains(&p[2])
+                    && !matches!(
+                        p[0],
+                        "do" | "did" | "is" | "about" | "to" | "with" | "on" | "for"
+                    )))
+    };
+    let names_it = w0
+        .iter()
+        .any(|w| matches!(*w, "it" | "this" | "him" | "them" | "he" | "she" | "they"));
+    if (w0.windows(3).any(after_a_thing)
+        || w0
+            .windows(2)
+            .any(|p| p[1] == "that" && things.contains(&p[0])))
+        && !names_it
     {
         return false;
     }
@@ -927,6 +981,28 @@ pub fn points_back(text: &str, people: &[String]) -> bool {
     words.iter().take(8).any(|w| back.contains(w))
         || t.contains("that thread")
         || t.contains("that one")
+}
+
+/// A reply with no one named ("draft a reply saying I'll check tomorrow", "reply that I'm on it"): to what was just
+/// shown (real use, 2026-11-29: it opened a stream of its own that asked "reply to whom?").
+pub fn answers_shown(text: &str, people: &[String]) -> bool {
+    if subject_of(text, people).is_some() {
+        return false;
+    }
+    let t = bare(text);
+    [
+        "reply ",
+        "draft a reply",
+        "write a reply",
+        "write back",
+        "respond ",
+        "answer saying",
+        "answer that",
+        "tell them ",
+        "say that ",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
 }
 
 // ---- drafts ---------------------------------------------------------------------------------------------------------
@@ -1285,8 +1361,10 @@ pub fn route(text: &str, s: &Scene) -> Route {
     // A follow-up about the answer just given: first the one on screen, when it has answered.
     if is_follow_up(text) {
         if let Some(v) = s.visible.and_then(|v| s.streams.iter().find(|x| x.id == v)) {
-            if v.answered_secs.is_some()
-                && (s.card || v.answered_secs.is_some_and(|a| a <= FOLLOW_UP_SECS * 4.0))
+            // Within the follow-up time any follow-up; later, only one that says so by its opening words.
+            let a = v.answered_secs.unwrap_or(f64::MAX);
+            if (a <= FOLLOW_UP_SECS
+                || (is_plain_follow_up(text) && (s.card || a <= FOLLOW_UP_SECS * 4.0)))
                 && !new_domain(text, &v.words)
             {
                 return Route::To {
@@ -1321,6 +1399,7 @@ pub fn card_cmd(text: &str) -> Option<Route> {
     use serde_json::json;
     let t = bare(text);
     for p in [
+        "the ones ",
         "only the ",
         "just the ",
         "show only the ",
@@ -1496,7 +1575,15 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "show me what ",
         "show me the ",
         "show me ",
+        "switch back to the ",
+        "switch back to my ",
+        "switch back to ",
+        "flip to the ",
+        "jump to the ",
+        "take me to the ",
+        "take me back to the ",
         "back to the ",
+        "back to my ",
         "back to ",
         "go back to the ",
         "go back to ",
@@ -2252,5 +2339,34 @@ mod tests {
         assert!(points_back("reply to that", &[]));
         assert!(points_back("what did he say", &[]));
         assert!(points_back("add a todo to reply to that by tonight", &[]));
+    }
+
+    #[test]
+    fn real_use_round_five_words() {
+        use serde_json::json;
+        assert_eq!(
+            console_cmd("ok switch back to the sprint"),
+            Some(("console_show", json!({"subject": "sprint"})))
+        );
+        assert!(!points_back("any slack DMs that need an answer?", &[]));
+        assert!(!points_back("anything that needs me", &[]));
+        assert!(points_back("what did that say", &[]));
+        assert!(answers_shown(
+            "draft a reply saying I'll check tomorrow",
+            &[]
+        ));
+        assert!(!answers_shown(
+            "reply to Jazer that I'm on it",
+            &["Jazer".to_string()]
+        ));
+        assert!(!is_follow_up("what did I do yesterday?"));
+        assert!(is_follow_up("and yesterday?"));
+        assert_eq!(
+            card_cmd("the ones not started yet"),
+            Some(Route::OnScreen(
+                "card_filter",
+                json!({"text": "not started yet"})
+            ))
+        );
     }
 }

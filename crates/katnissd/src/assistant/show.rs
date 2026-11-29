@@ -435,11 +435,22 @@ fn resolve(body: &str, outs: &[ToolOut], fetch: &dyn Fn(&str) -> Option<Value>) 
             .collect(),
         None => default_columns(&all[0]),
     };
-    // A column no row has is a mistyped name: the block falls back rather than show an empty column.
+    // A column no row has is a mistyped name: the block falls back rather than show an empty column. A field the rows
+    // have but leave empty (no todo has a due date) is only left out (real use, 2026-11-29: "show me my todos" lost
+    // its card to an empty "due").
+    let has_key = |c: &str| {
+        all.iter()
+            .any(|r| r.as_object().is_some_and(|o| o.contains_key(c)))
+    };
+    let mut columns = columns;
     if columns
         .iter()
-        .any(|c| all.iter().all(|r| cell(r, c).is_empty()))
+        .any(|c| all.iter().all(|r| cell(r, c).is_empty()) && !has_key(c))
     {
+        return None;
+    }
+    columns.retain(|c| all.iter().any(|r| !cell(r, c).is_empty()));
+    if columns.is_empty() {
         return None;
     }
     // No `where` over work that is partly finished: the open part, the finished hidden and counted ("4 of 35 ·
@@ -744,5 +755,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(b["matched"], 1);
+    }
+
+    #[test]
+    fn an_empty_field_is_left_out_and_a_mistyped_one_falls_back() {
+        let out = ToolOut {
+            name: "list_todos".into(),
+            value: json!({"todos": [
+                {"todo": "TD-1", "text": "Pay rent", "due": null, "status": "open"},
+                {"todo": "TD-2", "text": "Call bank", "due": null, "status": "open"},
+            ]}),
+        };
+        let b = resolve(
+            "from: list_todos\ncolumns: id, text, due, status",
+            std::slice::from_ref(&out),
+            &|_| None,
+        )
+        .unwrap();
+        assert_eq!(b["columns"], json!(["id", "text", "status"]));
+        assert!(resolve(
+            "from: list_todos\ncolumns: text, duedate",
+            std::slice::from_ref(&out),
+            &|_| None
+        )
+        .is_none());
     }
 }

@@ -3027,6 +3027,23 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
                 .take(3)
                 .map(str::to_string)
                 .collect();
+            // "Catch me up" kept only "Catch": a short request with one word left is its own title.
+            let all: Vec<String> = orchestra::norm(text)
+                .replace('\'', "")
+                .split_whitespace()
+                .filter(|x| {
+                    !matches!(
+                        *x,
+                        "hey" | "hi" | "hello" | "ok" | "okay" | "so" | "katniss"
+                    )
+                })
+                .map(str::to_string)
+                .collect();
+            let w = if w.len() == 1 && (2..=4).contains(&all.len()) {
+                all
+            } else {
+                w
+            };
             if !w.is_empty() {
                 let mut t = w.join(" ");
                 if let Some(f) = t.get(..1) {
@@ -3100,10 +3117,18 @@ fn route_turn(
             .as_str()
             .or(params["except"].as_str())
             .is_none_or(|subj| !matches!(tab_by_subject(subj), Err(ref t) if t.is_empty()));
+        // A console command also beats a free answer to her question ("ok switch back to the sprint" while she waits
+        // for "which one?": real use, 2026-11-29); a yes or no stays the floor's.
         if names_a_tab
             && matches!(
                 r,
-                orchestra::Route::New | orchestra::Route::To { .. } | orchestra::Route::Card { .. }
+                orchestra::Route::New
+                    | orchestra::Route::To { .. }
+                    | orchestra::Route::Card { .. }
+                    | orchestra::Route::Floor {
+                        answer: orchestra::Answer::Words,
+                        ..
+                    }
             )
         {
             let q = params.as_object().cloned().unwrap_or_default();
@@ -3127,7 +3152,8 @@ fn route_turn(
     if r == orchestra::Route::New
         && (sc.card || just_answered)
         && (orchestra::mentions_rows(&understood)
-            || orchestra::points_back(&understood, &sc.people))
+            || orchestra::points_back(&understood, &sc.people)
+            || orchestra::answers_shown(&understood, &sc.people))
     {
         r = orchestra::Route::To {
             stream: visible_stream(),
@@ -3939,8 +3965,22 @@ pub fn card_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops:
                     .iter()
                     .find(|c| *c == "status" || *c == "state")
                     .cloned();
+                // Status in words: "not started yet" is To Do, "started" in progress, "finished" Done (by Jira's
+                // status category, show::holds). Real use, 2026-11-29.
+                let by_status = match text.trim_end_matches(" yet") {
+                    "not started" | "to do" | "todo" | "new" | "unstarted" | "open" => {
+                        Some("to do")
+                    }
+                    "in progress" | "started" | "ongoing" | "active" | "being worked on" => {
+                        Some("in progress")
+                    }
+                    "done" | "finished" | "closed" | "completed" | "complete" => Some("done"),
+                    _ => None,
+                };
                 if matches!(text.as_str(), "overdue" | "late" | "past due") && due.is_some() {
                     format!("{} < today", due.unwrap_or_default())
+                } else if let (Some(v), Some(st)) = (by_status, status.as_ref()) {
+                    format!("{st} = {v}")
                 } else if let Some(st) = status.filter(|st| {
                     base.iter()
                         .any(|r| show::cell(r, st).to_lowercase().contains(&text))
@@ -3961,10 +4001,20 @@ pub fn card_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops:
                     format!("{col} ~ {text}")
                 }
             };
-            let all = if cur_where.is_empty() {
+            // A new status replaces the one before ("the done ones" after the open ones), the rest adds up.
+            let kept = if w.starts_with("status ") || w.starts_with("state ") {
+                cur_where
+                    .split(" and ")
+                    .filter(|c| !c.starts_with("status ") && !c.starts_with("state "))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            } else {
+                cur_where.clone()
+            };
+            let all = if kept.is_empty() {
                 w.clone()
             } else {
-                format!("{cur_where} and {w}")
+                format!("{kept} and {w}")
             };
             let n = current(&all, cur_sort.as_ref()).len();
             (
@@ -4618,6 +4668,10 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                     if let Some(next) = tab_streams().into_iter().next_back() {
                         *lock(&VISIBLE) = next;
                     }
+                }
+                // The last one closed: nothing left to show, the console folds (real use: an empty console stayed).
+                if tab_streams().is_empty() {
+                    console_hide();
                 }
                 "Closed.".into()
             }
