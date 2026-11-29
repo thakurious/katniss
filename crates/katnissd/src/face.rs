@@ -31,6 +31,8 @@ enum Event {
         level: f64,
         t: Option<f64>,
     },
+    /// Nothing to show any more (the person let go without a turn): the Island drops her face.
+    Dismiss,
 }
 
 static TX: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
@@ -42,6 +44,16 @@ pub fn level(source: &'static str, level: f64, t: Option<f64>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .send(Event::Level { source, level, t });
+    }
+}
+
+/// Takes her face off the Island at once (a hold cancelled before any turn began: no turn event will fold it).
+pub fn dismiss() {
+    if let Some(tx) = TX.get() {
+        let _ = tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(Event::Dismiss);
     }
 }
 
@@ -392,7 +404,12 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
     use crate::assistant::engine;
     match action {
         "stop" => {
-            engine::stop(d, &p);
+            // While the talk key (or her name) holds the mic, Stop drops what was said; afterwards it stops her.
+            if crate::ears::holding() {
+                crate::ears::cancel(d, 0, &Map::new());
+            } else {
+                engine::stop(d, &p);
+            }
         }
         "send" => {
             p.insert("confirm".into(), json!(true));
@@ -458,6 +475,21 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                         }
                     }
                 }
+                continue;
+            }
+            Some(Event::Dismiss) => {
+                if let Some(p) = panel.as_ref() {
+                    if p.writer
+                        .send("island_dismiss", json!({"activity_id": ACTIVITY}))
+                        .is_err()
+                    {
+                        panel = None;
+                    }
+                }
+                if let Some(f) = face.take() {
+                    by_conv.remove(&f.conv);
+                }
+                posted = None;
                 continue;
             }
             None => {}

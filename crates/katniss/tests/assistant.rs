@@ -1521,6 +1521,14 @@ while True:
     // Let go without wanting a turn: dropped.
     p.call("listen_start", json!({"conversation": conv}));
     assert_eq!(p.call("listen_cancel", json!({}))["ok"], json!(true));
+    assert!(
+        fx.panel
+            .wait_for(Duration::from_secs(5), |v| {
+                v["op"] == "island_dismiss" && v["activity_id"] == "katniss.voice"
+            })
+            .is_some(),
+        "letting go without a turn takes her face off the Island"
+    );
     assert_eq!(
         p.call("listen_stop", json!({}))["ok"],
         json!(false),

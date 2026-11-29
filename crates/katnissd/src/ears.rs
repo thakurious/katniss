@@ -508,6 +508,8 @@ pub fn cancel(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     sp.insert("conversation".into(), json!(h.conv));
     crate::assistant::engine::stop(d, &sp);
     crate::face::level("mic", 0.0, None);
+    // No turn began, so no turn event folds her face: take it off the Island now.
+    crate::face::dismiss();
     proto::ok(id, json!({"said": "Okay."}))
 }
 
