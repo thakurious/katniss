@@ -40,7 +40,7 @@ WHISPER = f"{HOME}/.cache/katniss-build/whisper.cpp/build/bin/whisper-cli"
 WHISPER_MODEL = f"{HOME}/.local/share/katniss/models/ggml-large-v3-turbo-q5_0.bin"
 OUT = f"{HOME}/.cache/katniss-build/qwen-banks"
 # VoiceDesign makes a slightly different voice each time: several takes per mood, the one closest to her kept.
-CANDIDATES = 4
+CANDIDATES = int(os.environ.get("KATNISS_BANK_CANDIDATES", "4"))
 
 spec = importlib.util.spec_from_file_location("personas", os.path.join(os.path.dirname(__file__), "a17-katniss-personas.py"))
 personas = importlib.util.module_from_spec(spec)

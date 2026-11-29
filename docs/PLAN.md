@@ -2421,6 +2421,10 @@ asking, with a backup (CLAUDE.md).
   authentication question with the suggested todos as choices; today's draft Daybook used; Slack write-back off named).
   `ask_person` and a refused tool each cost one more round trip; 124–166 k input tokens a turn (mostly cached). PROGRESS has
   the table.
+  **Re-measured 2026-11-29 (A17.13, 31 live turns):** 2.7 requests and 4.2 s to the outcome per turn (model 3.6 s), 83 k
+  input tokens. Why the tokens: her ~220 tools (≈ 17 k tokens after compaction) and the context are re-read on every model
+  request, so a turn costs its requests × that. Her question and a refusal are now said as soon as the daemon has them,
+  so the extra round trip no longer delays the person.
 
 ### A17.8 Order
 1. A17.2: the registry, the coverage test, `resolve`, the assistant scope (no model).
@@ -2784,7 +2788,28 @@ take per line (`@<mood>\t<text>`). The ack and update pools were widened once wi
 verdicts in `evals/assistant/verdicts/`, replayed by a fake-claude test); blind before/after clips
 (`scripts/a17-listening-clips.py`).
 
-**Stage 4** is measured and asked (nothing downloaded): see PROGRESS.
+**Measured live (2026-11-29, 27 requests / 31 turns each, try-outs, five-hour use of her account 1 → 4 % over all runs).**
+Supertonic, before → after: turns opening like one of the last ten 48 % → 0 %, top-5 opening share 77 % → 26 %, answer
+322 → 66 characters, her first word 2.37 → 0.71 s after key-up (whisper's 0.70 s is the floor), the answer's first sound
+10.4 → 4.9 s, longest silence while working 5.1 → 2.1 s median and 12.1 → 3.8 s worst (23 → 1 turn over 3.5 s), input
+tokens per turn 98 k → 83 k, the judge's yes share 0.78 / 0.80 → 0.91 / 0.93 (two readings). The Katniss Qwen persona with
+her bank: first word 0.71 s, longest silence in the 8–10 s turns 3.1 s. **Not met:** model requests per turn stay 2.7
+(any lookup needs two; S2's ≤ 2 holds only for single-lookup turns; her question no longer waits for the third) and
+seconds to the outcome 4.2 s (S2's ≤ 3 s): the model's own round trips, ~1.5 s each.
+- **Voice settings (sweep, the Katniss persona, six lines each):** in-context cloning costs 4–6 s to first audio (the
+  reference is regenerated first) and more word errors: out for live speech. Temperature 0.8 had the fewest word errors
+  (4.9 % vs 8.6 % at 0.6) with the same voiceprint, but one 0.7 line babbled; the default stays 0.6 until a larger
+  listen.
+- **Emotion banks:** VoiceDesign makes a slightly different voice each take; for the Katniss persona three of five moods
+  (pleased, apologetic, warm) have a take closer to her than to any other persona (best of four); brisk and concerned
+  drifted every time. A failing mood falls back to her base voice.
+
+**Stage 4 (asked first; nothing downloaded):** the 1.7B route measured with the 1.7B VoiceDesign checkpoint already here
+(same size and architecture as 1.7B CustomVoice): ≈ 1.10 × slower than real time on the Arc 140V, ≈ 4.2 s to the first
+chunk cold, 2.0 s load, 690 MB RSS + 2.4 GB of weights; CustomVoice also isn't supported by qwen3-tts.cpp (a port, or
+Python). Chatterbox Turbo (GGML, Vulkan plugin): ≈ 980 MB of GGUF, ≥ 2 GB of GPU memory, published speed only on an RTX
+4090. A small local model for acknowledgements: 0.3–0.6 GB; not needed now that the pools are rendered ahead (a generated
+line would still need a live render).
 
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)

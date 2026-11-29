@@ -498,3 +498,28 @@ pub fn line_for(voice: &Voice, tts: &Path, text: &str, mood: Option<&str>) -> St
         take => format!("@{take}\t{text}"),
     }
 }
+
+/// Loads `voice`'s warm helper in the background if it isn't loaded (the talk key went down: by the time her first
+/// live line comes, the model is loaded; the first line of a session otherwise waited ≈ 6 s for a Qwen persona).
+pub fn warm_up(voice: &'static Voice, tts: &Path) {
+    if voices::warm(voice, tts).is_none()
+        || lock(&HELPER).as_ref().is_some_and(|h| h.voice == voice.id)
+    {
+        return;
+    }
+    let tts = tts.to_path_buf();
+    std::thread::spawn(move || {
+        reaper();
+        let mut slot = lock(&HELPER);
+        if slot.as_ref().is_some_and(|h| h.voice == voice.id) || lock(&BUSY).is_some() {
+            return;
+        }
+        if let Some(mut old) = slot.take() {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
+        if let Ok(h) = spawn(voice, &tts) {
+            *slot = Some(h);
+        }
+    });
+}

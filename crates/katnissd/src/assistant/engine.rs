@@ -612,6 +612,10 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
     let _ = (chimed, t);
     prewarm(d, conv);
     warm_clips(d);
+    if config(d).assistant.speak && mouth::Paced::from_env().is_none() {
+        let voice = crate::voice_ops::chosen(d);
+        crate::voice_warm::warm_up(voice, &katniss_core::voices::tts_dir(&d.paths.data_dir));
+    }
     let mut convs = lock(&ENGINE.convs);
     if let Some(c) = convs.get_mut(&conv) {
         c.tx = Some(tx.clone());
