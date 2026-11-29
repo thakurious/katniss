@@ -22,6 +22,8 @@ git apply --check "$HERE/qwen3-tts.patch" 2>/dev/null && git apply "$HERE/qwen3-
 cp -u "$HERE/katniss-tts.cpp" src/katniss_tts.cpp
 [ -f ggml/build/src/libggml.so ] || { cmake -S ggml -B ggml/build -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release >/dev/null &&
   cmake --build ggml/build -j"$(nproc)" >/dev/null; }
+# A build directory configured from another path (the build cache was renamed with the project, D47) is started afresh.
+if [ -f build/CMakeCache.txt ] && ! grep -q "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD\$" build/CMakeCache.txt; then rm -rf build; fi
 # libggml.so needs its Vulkan and CPU backends found at link time (a fresh build dir failed without this).
 G="$PWD/ggml/build/src"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,$G/ggml-vulkan:$G/ggml-cpu:$G" >/dev/null
