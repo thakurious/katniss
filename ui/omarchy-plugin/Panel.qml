@@ -46,6 +46,15 @@ Item {
       "extensions": extensionsView
     })
   readonly property var current: root.views[root.view]
+  // Katniss's conversation as the Island shows it (`island-voice`): an empty block when nothing is said, so her
+  // screen still draws its filament line when a turn starts.
+  readonly property var voiceNow: {
+    var list = daemon.island || []
+    for (var i = 0; i < list.length; i++)
+      if (list[i].id === "katniss.voice" && list[i].voice)
+        return list[i].voice
+    return null
+  }
   readonly property alias search: searchView
   readonly property alias client: daemon
   readonly property alias query: query
@@ -892,6 +901,12 @@ Item {
             pushed: viewStack.depth > 0 || root.current.innerDepth > 0
             fieldVisible: root.current.fieldShown !== false
             loading: !!root.current.loading
+            // Her filament under the field while her screen is open (A17.5).
+            presence: root.current.decl && root.current.decl.presence === "voice" ? root.voiceNow : null
+            micLevel: daemon.micLevel
+            speechLevel: daemon.speechLevel
+            micAt: daemon.micAt
+            speechAt: daemon.speechAt
             onBackClicked: root.escapeStep()
             hybridPending: root.phase === "words"
             countText: root.activityBadge

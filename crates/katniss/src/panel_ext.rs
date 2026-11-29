@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
+mod assistant;
 mod change;
 mod connect;
 mod posts;
@@ -84,6 +85,8 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("change", "sparkles", "sparkles"),
     ("posts", "send", "text"),
     ("media", "images", "image"),
+    ("assistant", "audio-lines", "audio"),
+    ("conversation", "audio-lines", "audio"),
 ];
 
 fn icon_of(id: &str, v5: bool) -> &'static str {
@@ -120,9 +123,16 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
                 "placeholder": "Filter by file name, or type a path",
                 "empty": {"title": "No images or videos yet", "subtitle": "Katniss looks in Pictures and Videos; the folders are social.media_dirs in config.toml."}}));
         }
+        // Her screen (A17.5): the conversations and one conversation, live.
+        views.extend(assistant::views());
         views.push(json!({"id": "change", "title": "Change with AI", "layout": "detail",
             "placeholder": "Say what should change, like log 1h 30m today",
             "empty": {"title": "This todo is gone", "subtitle": "It was finished elsewhere, merged or forgotten."}}));
+    }
+    if v5 {
+        if let Some(cmds) = r["commands"].as_array_mut() {
+            cmds.insert(0, assistant::command());
+        }
     }
     for c in r["commands"].as_array_mut().into_iter().flatten() {
         let id = c["id"].as_str().unwrap_or("").to_string();
@@ -1440,6 +1450,7 @@ impl Ext {
                     (rows, format!("{n} items"), Some(counts))
                 }),
             "ask" => self.ask_view_rows(text.trim(), current.as_deref(), with_hits),
+            "assistant" => self.assistant_rows(&text),
             "todos" => self.todos_view_rows(&text, &chip),
             "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
             "settings" => self.settings_view_rows(&text, &chip),
@@ -1581,7 +1592,11 @@ impl Ext {
         let row_id = body["row_id"].as_str().unwrap_or("").to_string();
         // A slow preview (a Jira issue, a long note) shows the view's loading bar.
         let _loading = self.loading(body["view_session"].as_u64());
-        let preview = if let Some(q) = row_id.strip_prefix("ask|").filter(|_| self.v5) {
+        let preview = if row_id.starts_with("a|") {
+            self.assistant_preview(&row_id).unwrap_or_else(
+                || json!({"type": "markdown", "markdown": "This conversation is gone."}),
+            )
+        } else if let Some(q) = row_id.strip_prefix("ask|").filter(|_| self.v5) {
             self.ask_row_preview(q)
         } else if let Some(q) = row_id.strip_prefix("ask|") {
             let st = self.ask_state(q);
@@ -1875,6 +1890,8 @@ impl Ext {
                 me.detail_action(view.unwrap_or(0), &action, &query);
             } else if let Some(page) = row_id.strip_prefix("mpage|") {
                 me.memory_page(view, page);
+            } else if row_id.starts_with("a|") {
+                me.assistant_row_action(&row_id, &action);
             } else if me.v5 && me.push_instead(&row_id, &action, view) {
                 // A `push` action Katniss sent back: the view is pushed from here.
             } else if let Some(cmd) = row_id.strip_prefix("cmd:") {
@@ -3705,6 +3722,10 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
             config.day_starts_at(),
         ),
     });
+    if v5 {
+        // Her conversations redraw as she works (A17.5).
+        assistant::follow(ext.clone());
+    }
     {
         let ext = ext.clone();
         std::thread::spawn(move || loop {

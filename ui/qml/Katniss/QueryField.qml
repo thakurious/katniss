@@ -14,6 +14,12 @@ Item {
   // Semantic search still running (kept for callers); any loading shows the bar.
   property bool hybridPending: false
   property bool loading: false
+  // Her filament (A17.5): the Island's `voice` block while a view with `presence: "voice"` is open, and the levels.
+  property var presence: null
+  property real micLevel: 0
+  property real speechLevel: 0
+  property real micAt: 0
+  property real speechAt: 0
   // The view the panel is inside ("Clipboard History"), shown as a pill before the text; `crumbIcon` is a Lucide name.
   property string crumb: ""
   property string crumbIcon: ""
@@ -205,5 +211,17 @@ Item {
     anchors.right: parent.right
     anchors.bottom: parent.bottom
     running: root.loading || root.hybridPending
+  }
+  VoiceFilament {
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: -height / 2
+    height: implicitHeight
+    voice: root.presence
+    micLevel: root.micLevel
+    speechLevel: root.speechLevel
+    micAt: root.micAt
+    speechAt: root.speechAt
   }
 }

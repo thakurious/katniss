@@ -1,0 +1,384 @@
+{
+  "command": {
+    "icon": "audio-lines",
+    "id": "assistant",
+    "keywords": [
+      "assistant",
+      "katniss",
+      "voice",
+      "talk",
+      "ask her",
+      "conversation",
+      "speak"
+    ],
+    "name": "Talk to Katniss",
+    "opens_view": "assistant",
+    "subtitle": "Ask her anything by typing, or hold Super+Alt+A and say it"
+  },
+  "pages": {
+    "asking": {
+      "actions": [
+        {
+          "id": "choice-1",
+          "keys": "ctrl+1",
+          "label": "The draft"
+        },
+        {
+          "id": "choice-2",
+          "keys": "ctrl+2",
+          "label": "Yesterday's"
+        },
+        {
+          "id": "choice-3",
+          "keys": "ctrl+3",
+          "label": "Write today's now"
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy what she said"
+        }
+      ],
+      "preview": {
+        "blocks": [
+          {
+            "question": "send Jazer a message on Slack with today's Daybook",
+            "type": "turn"
+          },
+          {
+            "html": "<i>Heard “Jazair” → Jazer</i>",
+            "type": "paragraph"
+          },
+          {
+            "items": [
+              {
+                "icon": "sparkles",
+                "time": "1",
+                "title": "Reading today's Daybook."
+              },
+              {
+                "icon": "search",
+                "time": "",
+                "title": "Looked at the Daybook, Slack"
+              }
+            ],
+            "type": "timeline"
+          },
+          {
+            "html": "Today's Daybook is still a draft. Send the draft, or yesterday's?",
+            "type": "paragraph"
+          },
+          {
+            "items": [
+              {
+                "blocks": [],
+                "checked": null,
+                "html": "The draft (Ctrl+1)"
+              },
+              {
+                "blocks": [],
+                "checked": null,
+                "html": "Yesterday's (Ctrl+2)"
+              },
+              {
+                "blocks": [],
+                "checked": null,
+                "html": "Write today's now (Ctrl+3)"
+              }
+            ],
+            "ordered": false,
+            "start": 1,
+            "type": "list"
+          }
+        ],
+        "markdown": "## send Jazer a message on Slack with today's Daybook\n\nHeard “Jazair” → Jazer\n\n- 1 Reading today's Daybook.\n\n-  Looked at the Daybook, Slack\n\nToday's Daybook is still a draft. Send the draft, or yesterday's?\n\n- The draft (Ctrl+1)\n\n- Yesterday's (Ctrl+2)\n\n- Write today's now (Ctrl+3)",
+        "type": "markdown"
+      },
+      "status": "Katniss · asking you · 4.1 s · 3 model requests"
+    },
+    "confirm": {
+      "actions": [
+        {
+          "id": "send",
+          "keys": "enter",
+          "label": "Send"
+        },
+        {
+          "id": "cancel",
+          "keys": "ctrl+delete",
+          "label": "Don't send"
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy what she said"
+        }
+      ],
+      "preview": {
+        "blocks": [
+          {
+            "question": "send Jazer a message on Slack with today's Daybook",
+            "type": "turn"
+          },
+          {
+            "html": "<i>Heard “Jazair” → Jazer</i>",
+            "type": "paragraph"
+          },
+          {
+            "items": [
+              {
+                "icon": "sparkles",
+                "time": "1",
+                "title": "Reading today's Daybook."
+              },
+              {
+                "icon": "search",
+                "time": "",
+                "title": "Looked at the Daybook, Slack"
+              }
+            ],
+            "type": "timeline"
+          },
+          {
+            "html": "Today's Daybook is still a draft. Send the draft, or yesterday's?",
+            "type": "paragraph"
+          },
+          {
+            "question": "the draft",
+            "type": "turn"
+          },
+          {
+            "items": [
+              {
+                "icon": "sparkles",
+                "time": "1",
+                "title": "Writing it for Jazer."
+              },
+              {
+                "icon": "search",
+                "time": "",
+                "title": "Looked at the Daybook, Slack"
+              }
+            ],
+            "type": "timeline"
+          },
+          {
+            "html": "Here's the note for Jazer, with today's three points. Send it?",
+            "type": "paragraph"
+          },
+          {
+            "html": "Today so far: priced the three SSO vendors (FusionAuth comes out cheapest), fixed AD-2320, the export timeout, and reviewed Robin's pricing-page pull request.",
+            "title": "Slack · message to Jazer Ross",
+            "tone": "info",
+            "type": "callout"
+          }
+        ],
+        "markdown": "## send Jazer a message on Slack with today's Daybook\n\nHeard “Jazair” → Jazer\n\n- 1 Reading today's Daybook.\n\n-  Looked at the Daybook, Slack\n\nToday's Daybook is still a draft. Send the draft, or yesterday's?\n\n## the draft\n\n- 1 Writing it for Jazer.\n\n-  Looked at the Daybook, Slack\n\nHere's the note for Jazer, with today's three points. Send it?\n\nToday so far: priced the three SSO vendors (FusionAuth comes out cheapest), fixed AD-2320, the export timeout, and reviewed Robin's pricing-page pull request.",
+        "type": "markdown"
+      },
+      "status": "Katniss · waiting for your yes · 4.1 s · 3 model requests"
+    },
+    "working": {
+      "actions": [
+        {
+          "id": "stop",
+          "label": "Stop her"
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy what she said"
+        }
+      ],
+      "preview": {
+        "blocks": [
+          {
+            "question": "send Jazer a message on Slack with today's Daybook",
+            "type": "turn"
+          },
+          {
+            "html": "<i>Heard “Jazair” → Jazer</i>",
+            "type": "paragraph"
+          },
+          {
+            "items": [
+              {
+                "icon": "sparkles",
+                "time": "1",
+                "title": "Reading today's Daybook."
+              },
+              {
+                "icon": "search",
+                "time": "",
+                "title": "Looked at the Daybook, Slack"
+              }
+            ],
+            "type": "timeline"
+          },
+          {
+            "html": "Today's Daybook is still a draft. Send the draft, or yesterday's?",
+            "type": "paragraph"
+          },
+          {
+            "question": "the draft",
+            "type": "turn"
+          },
+          {
+            "items": [
+              {
+                "icon": "sparkles",
+                "time": "1",
+                "title": "Writing it for Jazer."
+              },
+              {
+                "icon": "search",
+                "time": "",
+                "title": "Looked at the Daybook, Slack"
+              }
+            ],
+            "type": "timeline"
+          }
+        ],
+        "markdown": "## send Jazer a message on Slack with today's Daybook\n\nHeard “Jazair” → Jazer\n\n- 1 Reading today's Daybook.\n\n-  Looked at the Daybook, Slack\n\nToday's Daybook is still a draft. Send the draft, or yesterday's?\n\n## the draft\n\n- 1 Writing it for Jazer.\n\n-  Looked at the Daybook, Slack",
+        "type": "markdown"
+      },
+      "status": "Katniss · working"
+    }
+  },
+  "rows": [
+    {
+      "accessories": [
+        {
+          "text": "2 turns"
+        },
+        {
+          "text": "Today"
+        }
+      ],
+      "actions": [
+        {
+          "id": "open",
+          "keys": "enter",
+          "label": "Open the conversation",
+          "push": {
+            "params": {
+              "conversation": 12
+            },
+            "view_id": "conversation"
+          }
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy her last answer"
+        }
+      ],
+      "group": "Today",
+      "icon": "mic",
+      "id": "a|12",
+      "keywords": [
+        "conversation 12"
+      ],
+      "subtitle": "",
+      "title": "Send Jazer a message on Slack with today's Daybook"
+    },
+    {
+      "accessories": [
+        {
+          "text": "1 turn"
+        },
+        {
+          "text": "Today"
+        }
+      ],
+      "actions": [
+        {
+          "id": "open",
+          "keys": "enter",
+          "label": "Open the conversation",
+          "push": {
+            "params": {
+              "conversation": 11
+            },
+            "view_id": "conversation"
+          }
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy her last answer"
+        }
+      ],
+      "group": "Today",
+      "icon": "mic",
+      "id": "a|11",
+      "keywords": [
+        "conversation 11"
+      ],
+      "subtitle": "",
+      "title": "What's on my plate today?"
+    },
+    {
+      "accessories": [
+        {
+          "text": "1 turn"
+        },
+        {
+          "text": "Today"
+        }
+      ],
+      "actions": [
+        {
+          "id": "open",
+          "keys": "enter",
+          "label": "Open the conversation",
+          "push": {
+            "params": {
+              "conversation": 10
+            },
+            "view_id": "conversation"
+          }
+        },
+        {
+          "id": "copy",
+          "keys": "ctrl+c",
+          "label": "Copy her last answer"
+        }
+      ],
+      "group": "Today",
+      "icon": "message-square",
+      "id": "a|10",
+      "keywords": [
+        "conversation 10"
+      ],
+      "subtitle": "",
+      "title": "Start a 25 minute timer for tea"
+    }
+  ],
+  "views": [
+    {
+      "empty": {
+        "subtitle": "Type a request and press ↵, or hold Super+Alt+A and say it. What you asked this week is listed here.",
+        "title": "Ask her anything"
+      },
+      "icon": "audio-lines",
+      "id": "assistant",
+      "layout": "list-preview",
+      "placeholder": "Ask Katniss, or hold Super+Alt+A and talk",
+      "presence": "voice",
+      "title": "Katniss"
+    },
+    {
+      "empty": {
+        "subtitle": "Conversations are kept for a week.",
+        "title": "This conversation is gone"
+      },
+      "icon": "audio-lines",
+      "id": "conversation",
+      "layout": "detail",
+      "placeholder": "Say or type a follow-up",
+      "presence": "voice",
+      "title": "Katniss"
+    }
+  ]
+}

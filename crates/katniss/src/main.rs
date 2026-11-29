@@ -323,6 +323,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: voice::VoiceCmd,
     },
+    /// The talk key: `katniss listen start` while it is held, `katniss listen stop` when it is let go.
+    Listen {
+        #[command(subcommand)]
+        cmd: voice::ListenCmd,
+    },
     /// Import older history. `--dry-run` shows what it would cost without spending anything.
     Backfill {
         /// How many days back (default: `backfill.days` from config.toml).
@@ -636,6 +641,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Voice { cmd } => return voice::run(cli, paths, cmd),
+        Cmd::Listen { cmd } => return voice::listen(cli, paths, cmd),
         Cmd::Mcp {
             cmd: None,
             dry_run,

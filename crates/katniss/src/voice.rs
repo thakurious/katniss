@@ -83,3 +83,34 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &VoiceCmd) -> anyhow::Result<Ex
     }
     Ok(ExitCode::SUCCESS)
 }
+
+/// `katniss listen …` (A17.4, A17.6): the talk key. Bound by `katniss setup keys` with Omarchy's `o.bind_hold`: the
+/// key going down runs `start`, letting go runs `stop`. `cancel` drops what was heard.
+#[derive(Subcommand)]
+pub enum ListenCmd {
+    /// Open the mic: Katniss listens until `stop` (60 s at most).
+    Start,
+    /// Stop listening and hand her what was said.
+    Stop,
+    /// Stop listening and drop it: nothing runs.
+    Cancel,
+}
+
+pub fn listen(cli: &crate::Cli, paths: &Paths, cmd: &ListenCmd) -> anyhow::Result<ExitCode> {
+    let op = match cmd {
+        ListenCmd::Start => "listen_start",
+        ListenCmd::Stop => "listen_stop",
+        ListenCmd::Cancel => "listen_cancel",
+    };
+    let mut c = Client::connect(&paths.socket())?;
+    let r = c.call_slow(op, json!({}), std::time::Duration::from_secs(30))?;
+    crate::print(cli.json, &r, || {
+        let heard = r["heard"].as_str().unwrap_or("");
+        if heard.is_empty() {
+            format!("{}\n", r["said"].as_str().unwrap_or("Okay."))
+        } else {
+            format!("Heard: {heard}\n")
+        }
+    });
+    Ok(ExitCode::SUCCESS)
+}

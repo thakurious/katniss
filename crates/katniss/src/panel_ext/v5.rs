@@ -7,7 +7,7 @@ use super::*;
 use crate::panel_blocks as b;
 
 /// The views drawn as one reading surface (`ext_view_detail`), not as a list.
-pub const DETAIL_VIEWS: [&str; 4] = ["answer", "meeting", "item", "change"];
+pub const DETAIL_VIEWS: [&str; 5] = ["answer", "meeting", "item", "change", "conversation"];
 
 /// Memory rows per page: with the two rows that page, an answer stays within Katniss's 200 rows.
 pub const PAGE: u64 = 198;
@@ -242,6 +242,7 @@ impl Ext {
                 self.item_detail(session, &params)
             }
             "change" => self.change_view(session, &params),
+            "conversation" => self.conversation_detail(session, &params, &text),
             _ => {}
         }
     }
@@ -260,6 +261,7 @@ impl Ext {
         match view.as_str() {
             "answer" => self.answer_action(session, action, query),
             "change" => self.change_action(session, action, query),
+            "conversation" => self.conversation_action(session, action, query),
             "meeting" => {
                 let id = params["id"].as_str().unwrap_or("").to_string();
                 if action == "review" {
