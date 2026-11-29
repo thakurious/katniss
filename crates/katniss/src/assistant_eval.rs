@@ -30,6 +30,9 @@ pub struct Opts {
     pub only: Vec<String>,
     pub voice: Option<String>,
     pub aloud: bool,
+    /// Spike P1: stream counts to measure (empty: the talk evaluation).
+    pub streams: Vec<usize>,
+    pub sets: usize,
     pub max_use: f64,
     pub katnissd: Option<PathBuf>,
     /// A katniss-tts to use instead of the installed one (a build not yet installed), and a voices directory with
@@ -509,6 +512,9 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
         set.len(),
         root.display()
     );
+    if !o.streams.is_empty() {
+        return streams_spike(&socket, &root, &set, o, &account, before, _daemon.0.id());
+    }
     let mut c = Conn::open(&socket)?;
     let mut control = Conn::open(&socket)?;
     // Her acknowledgements are rendered ahead when a conversation starts (once per voice): let that finish first, as
@@ -1046,5 +1052,232 @@ pub fn judge(
         println!("{}: {}", run.display(), serde_json::to_string_pretty(&s)?);
     }
     eprintln!("Judge model requests: {calls}.");
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+// ---- spike P1 (A18.10): how many streams can think at once --------------------------------------------------------
+
+/// The model processes of the evaluation daemon (her `claude -p` streams), as (pid, RSS in kB).
+fn streams_rss(daemon: u32) -> Vec<(u32, u64)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+            continue;
+        };
+        let field = |k: &str| {
+            status
+                .lines()
+                .find(|l| l.starts_with(k))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|x| x.parse::<u64>().ok())
+        };
+        if field("PPid:") != Some(u64::from(daemon)) {
+            continue;
+        }
+        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let cmd = String::from_utf8_lossy(&cmd);
+        if cmd.contains("--input-format") && cmd.contains("stream-json") {
+            out.push((pid, field("VmRSS:").unwrap_or(0)));
+        }
+    }
+    out
+}
+
+fn streams_spike(
+    socket: &Path,
+    root: &Path,
+    set: &[Request],
+    o: &Opts,
+    account: &Path,
+    before: Result<(Option<f64>, Option<f64>), String>,
+    daemon: u32,
+) -> anyhow::Result<std::process::ExitCode> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let quick: Vec<Request> = set.iter().filter(|r| !r.slow).cloned().collect();
+    let pool = if quick.is_empty() {
+        set.to_vec()
+    } else {
+        quick
+    };
+    let planned: usize = o
+        .streams
+        .iter()
+        .map(|&n| if n == 1 { 4 } else { n * o.sets })
+        .sum();
+    eprintln!(
+        "Spike P1: {} turns ({}), ≈ {} model requests at ≈ 2.7 a turn.",
+        planned,
+        o.streams
+            .iter()
+            .map(|n| format!("{n} at once"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        (planned as f64 * 2.7).round()
+    );
+    let mut next = 0usize;
+    let mut rows = Vec::new();
+    for &n in &o.streams {
+        let sets = if n == 1 { 4 } else { o.sets.max(1) };
+        for s in 0..sets {
+            let picks: Vec<Request> = (0..n)
+                .map(|_| {
+                    let r = pool[next % pool.len()].clone();
+                    next += 1;
+                    r
+                })
+                .collect();
+            let stop = Arc::new(AtomicBool::new(false));
+            let peak = Arc::new(Mutex::new((0u64, 0usize, 0u64)));
+            let sampler = {
+                let (stop, peak) = (stop.clone(), peak.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        let procs = streams_rss(daemon);
+                        let total: u64 = procs.iter().map(|p| p.1).sum();
+                        let one = procs.iter().map(|p| p.1).max().unwrap_or(0);
+                        let mut p = peak.lock().unwrap_or_else(|e| e.into_inner());
+                        *p = (p.0.max(total), p.1.max(procs.len()), p.2.max(one));
+                        drop(p);
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                })
+            };
+            let t0 = Instant::now();
+            let handles: Vec<_> = picks
+                .iter()
+                .cloned()
+                .map(|r| {
+                    let socket = socket.to_path_buf();
+                    std::thread::spawn(move || -> anyhow::Result<(String, f64, i64)> {
+                        let mut c = Conn::open(&socket)?;
+                        let t = Instant::now();
+                        let id = c.send(
+                            "assistant_turn",
+                            json!({"text": r.text, "source": "voice", "speak": false, "dry_run": true}),
+                        )?;
+                        let mut conv = None;
+                        let end = Instant::now() + Duration::from_secs(300);
+                        loop {
+                            let left = end.saturating_duration_since(Instant::now());
+                            let (_, v) = c.next(left).ok_or_else(|| anyhow!("{}: the turn didn't end", r.id))?;
+                            if v["id"] == json!(id) {
+                                if v["ok"] != json!(true) {
+                                    bail!("{}: {}", r.id, v["error"]);
+                                }
+                                conv = v["conversation"].as_i64();
+                                continue;
+                            }
+                            if v.get("event").is_none() || v["conversation"].as_i64() != conv {
+                                continue;
+                            }
+                            let state = v["state"]["state"].as_str().unwrap_or("");
+                            let last = (v["kind"] != "proposal" && v["kind"] != "state") || v.get("say").is_some();
+                            if last && matches!(state, "done" | "asking" | "confirm" | "error") {
+                                return Ok((r.id.clone(), t.elapsed().as_secs_f64(), conv.unwrap_or(0)));
+                            }
+                        }
+                    })
+                })
+                .collect();
+            let mut turns = Vec::new();
+            let mut ctl = Conn::open(socket)?;
+            for h in handles {
+                match h.join() {
+                    Ok(Ok((id, secs, conv))) => {
+                        let g = ctl.call("assistant_get", json!({"conversation": conv}))?;
+                        let timing = g["turns"][0]["timing"].clone();
+                        turns.push(json!({"id": id, "secs": secs, "conversation": conv, "state": g["turns"][0]["state"],
+                                          "requests": timing["requests"], "input_tokens": timing["input_tokens"],
+                                          "model_ms": timing["model_ms"], "result_ms": timing["result_ms"]}));
+                    }
+                    Ok(Err(e)) => turns.push(json!({"error": e.to_string()})),
+                    Err(_) => turns.push(json!({"error": "the turn's thread panicked"})),
+                }
+            }
+            let wall = t0.elapsed().as_secs_f64();
+            stop.store(true, Ordering::SeqCst);
+            let _ = sampler.join();
+            let (rss, procs, one) = *peak.lock().unwrap_or_else(|e| e.into_inner());
+            eprintln!(
+                "  {n} at once, set {}: {:.1} s, peak {} processes, {} MB",
+                s + 1,
+                wall,
+                procs,
+                rss / 1024
+            );
+            rows.push(json!({"n": n, "set": s + 1, "wall_s": wall, "peak_procs": procs, "peak_rss_mb": rss / 1024,
+                             "peak_one_mb": one / 1024, "turns": turns}));
+            // Each set starts from rest: the processes of the last one are let go between sets.
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+    let after = use_of(account);
+    let requests: i64 = rows
+        .iter()
+        .flat_map(|r| r["turns"].as_array().cloned().unwrap_or_default())
+        .filter_map(|t| t["requests"].as_i64())
+        .sum();
+    let summary = json!({"before": format!("{before:?}"), "after": format!("{after:?}"), "requests": requests, "sets": rows});
+    std::fs::write(
+        root.join("streams.json"),
+        serde_json::to_string_pretty(&summary)?,
+    )?;
+    let mut md = String::from("# Spike P1: streams thinking at once\n\n| At once | Sets | Turn time mean / max | Wall per set | Peak processes | Peak RSS (all / one) | Requests |\n|---|---|---|---|---|---|---|\n");
+    for &n in &o.streams {
+        let sets: Vec<&Value> = rows.iter().filter(|r| r["n"] == json!(n)).collect();
+        let secs: Vec<f64> = sets
+            .iter()
+            .flat_map(|r| r["turns"].as_array().cloned().unwrap_or_default())
+            .filter_map(|t| t["secs"].as_f64())
+            .collect();
+        let mean = secs.iter().sum::<f64>() / secs.len().max(1) as f64;
+        let max = secs.iter().cloned().fold(0.0, f64::max);
+        let wall = sets
+            .iter()
+            .filter_map(|r| r["wall_s"].as_f64())
+            .sum::<f64>()
+            / sets.len().max(1) as f64;
+        let procs = sets
+            .iter()
+            .filter_map(|r| r["peak_procs"].as_u64())
+            .max()
+            .unwrap_or(0);
+        let rss = sets
+            .iter()
+            .filter_map(|r| r["peak_rss_mb"].as_u64())
+            .max()
+            .unwrap_or(0);
+        let one = sets
+            .iter()
+            .filter_map(|r| r["peak_one_mb"].as_u64())
+            .max()
+            .unwrap_or(0);
+        let req: i64 = sets
+            .iter()
+            .flat_map(|r| r["turns"].as_array().cloned().unwrap_or_default())
+            .filter_map(|t| t["requests"].as_i64())
+            .sum();
+        md.push_str(&format!(
+            "| {n} | {} | {mean:.1} / {max:.1} s | {wall:.1} s | {procs} | {rss} / {one} MB | {req} |\n",
+            sets.len()
+        ));
+    }
+    md.push_str(&format!(
+        "\nFive-hour use before {}, after {}; {requests} model requests in all.\n",
+        before
+            .as_ref()
+            .map(|b| pct(b.0))
+            .unwrap_or_else(|e| e.clone()),
+        after
+            .as_ref()
+            .map(|a| pct(a.0))
+            .unwrap_or_else(|e| e.clone())
+    ));
+    std::fs::write(root.join("streams.md"), &md)?;
+    println!("{md}\nRun: {}", root.display());
     Ok(std::process::ExitCode::SUCCESS)
 }

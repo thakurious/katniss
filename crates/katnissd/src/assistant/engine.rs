@@ -1529,11 +1529,13 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
             })
             .unwrap_or_default()
     };
+    // The floor changes before the person can see the outcome: a yes sent the moment the preview shows must find it.
+    take_floor(conv, state);
     update(conv, kind, extra, |t| {
         t.state = state;
         t.mark("final_ms");
     });
-    take_floor(conv, state);
+    attention_changed();
 }
 
 /// A turn ended waiting for the person (a preview): it takes the floor; ended otherwise, what it waited for is gone.
@@ -1564,7 +1566,6 @@ fn take_floor(conv: i64, state: State) {
         (State::Asking, _) => {}
         _ => super::floor::remove_stream(conv),
     }
-    attention_changed();
 }
 
 /// A preview's title as a person says it: the Slack ids of people she follows become their first names ("Message
@@ -4075,11 +4076,6 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
         t.mark("outcome_ms");
         json!({"say": t.say, "screen": "", "heard": t.heard, "proposals": [], "did": [], "error": null})
     };
-    update(conv, "question", extra, |t| {
-        t.state = State::Asking;
-        t.mark("final_ms");
-        t.settled = true;
-    });
     super::floor::put(
         Some(conv),
         super::floor::Kind::Question {
@@ -4088,6 +4084,11 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
         &q,
         &speech::plain(&text),
     );
+    update(conv, "question", extra, |t| {
+        t.state = State::Asking;
+        t.mark("final_ms");
+        t.settled = true;
+    });
     attention_changed();
     Ok(
         json!({"asked": true, "note": "The person sees your question now. End your turn: say only the question."}),

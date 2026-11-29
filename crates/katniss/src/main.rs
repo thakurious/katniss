@@ -113,6 +113,13 @@ enum AssistantCmd {
         /// Play her voice instead of throwing it away at its pace.
         #[arg(long)]
         aloud: bool,
+        /// Spike P1 (A18.10): how many streams think at once, e.g. 1,2,4,6. Runs sets of that many requests at the
+        /// same time (try-outs, no voice) and reports memory, time and the subscription's use instead of the talk eval.
+        #[arg(long, value_delimiter = ',')]
+        streams: Vec<usize>,
+        /// Sets per stream count in the spike (one stream: four single turns).
+        #[arg(long, default_value_t = 3)]
+        sets: usize,
         /// Don't start when the five-hour use is at or over this fraction.
         #[arg(long, default_value_t = 0.60)]
         max_use: f64,
@@ -563,6 +570,8 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     only,
                     voice,
                     aloud,
+                    streams,
+                    sets,
                     max_use,
                     katnissd,
                     tts_bin,
@@ -582,6 +591,8 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     only: only.clone(),
                     voice: voice.clone(),
                     aloud: *aloud,
+                    streams: streams.clone(),
+                    sets: *sets,
                     max_use: *max_use,
                     katnissd: katnissd.clone(),
                     tts_bin: tts_bin.clone(),
