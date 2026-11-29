@@ -593,4 +593,11 @@ instant or safe (stop, barge-in, the yes/no gate, the earcon); (5) the model is 
 (`llm.models.assistant`, `assistant.effort`), Opus selectable; more model requests are accepted; (6) speed comes later from
 host-side engineering that never decides meaning (local acknowledgements while the model works, prefetch, cache discipline).
 Supersedes D51 (1)/(6) routing and D55 (4)–(6) host words; amends D39 (2) and D44 (1).
+**Answers of 2026-11-29:** (7) test tickets for evaluations go in a project's **backlog** ("You can create them in Backlog if
+needed"): not in a sprint, titled "Katniss test …", closed after the run (the account can't delete issues in KAN); (8) the
+director's model is **Sonnet at high effort** for good ("Sonnet High"); (9) she **may speak up unasked**, and should sound like a
+person rather than a programmed one ("it would be better if she speaks more naturally than a programmed human"): the
+announcer's manners stay (never over the person, during a call or Do Not Disturb, batched at a pause; D51 (4)), but what she
+says and when within them is hers, in her own words, and the host's canned line lists (acknowledgements, "still working",
+decline lines) give way to her lines as A22.11 allows.
 

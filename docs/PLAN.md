@@ -3809,11 +3809,18 @@ first word median ≤ 4 s (to be improved by A22.11); no word-list routing left 
 5. The voice set and the live scenarios; fix what they find (in the prompt, tools or context, not in word lists).
 6. Remove the old routing; PROGRESS with the acceptance evidence.
 
-### A22.16 Open questions for the human
+### A22.16 The human's answers (2026-11-29, D56 (7)–(9))
 
-- Which Jira project may the evals write to (KAN is "Roadmap Planning"; deleting there needs a permission the account lacks)?
-- Opus for the director once speed work lands, or Sonnet at high effort for good?
-- Should she speak up unasked more often now that she understands more (D51 (4) manners stand), or only when asked?
+- **Test tickets** go in a project's backlog (not a sprint), titled "Katniss test …", and are closed after each run; the
+  account can't delete in KAN, so nothing relies on deleting.
+- **The model** is Sonnet at high effort for good; Opus stays selectable but isn't the plan.
+- **Speaking up**: she may speak unasked, naturally, in her own words. The director gets the same notes the announcer acts on
+  (a task reported, a mention, a meeting starting, CI failing, a reminder) and decides whether and how to say it; the
+  announcer's manners stay the host's (never over the person, over her reply, during a call or Do Not Disturb; batched at a
+  pause; quiet rules by voice). The host's canned lines (acknowledgement lists, "still working", decline lines in `ack.rs`)
+  are replaced by her words, except the A22.11 instant lines while the model works, which should be few and varied. Added to
+  A22.2: **10. She speaks up well**: in a working hour with a task reporting, a Slack mention and a failed CI run, she says the
+  ones worth it at pauses, in her own words, never over the person, and stays quiet during a call.
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
