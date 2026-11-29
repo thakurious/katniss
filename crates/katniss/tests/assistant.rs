@@ -4042,3 +4042,38 @@ fn a22_spoken_requests_reach_her_as_heard() {
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0);
     no_mismatch(&fx.root);
 }
+
+/// Live, 2026-11-30: a first answer named no topic, its follow-up did. The tab the host had to make takes her title;
+/// the thread isn't split in two.
+#[test]
+fn a22_a_topic_she_didnt_name_takes_the_title_she_gives_next() {
+    let fx = start_director("dplace", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["any mail", "(Your reply starts with `topic: <title>`.)"], "steps": [{"tool": "memories", "args": {}}],
+         "final": "[calm] One refund thread to watch."},
+        {"expect": ["what was the refund amount", "\"Conversation\" (done, in front)"], "steps": [],
+         "final": "topic: Refund escalation\n[calm] Six thousand nine hundred ninety-eight rupees."},
+        {"expect": ["and the battery?", "\"Refund escalation\" (done, in front)"], "steps": [],
+         "final": "topic: Laptop\n[brisk] Plugged in."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "any mail?");
+    let first = last(&ev)["conversation"].clone();
+    let (_, ev) = typed(&mut p, "what was the refund amount?");
+    assert_eq!(last(&ev)["conversation"], first, "the same thread");
+    let (_, ev) = typed(&mut p, "and the battery?");
+    assert_ne!(
+        last(&ev)["conversation"],
+        first,
+        "a new title elsewhere is a new topic"
+    );
+    let t = p.call("topic_list", json!({}));
+    let titles: Vec<&str> = t["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["title"].as_str())
+        .collect();
+    assert_eq!(titles, vec!["Refund escalation", "Laptop"], "{t}");
+    no_mismatch(&fx.root);
+}

@@ -100,6 +100,8 @@ struct Dir {
     last_say: Option<Instant>,
     /// Previews waiting in the topic the running turn moved into: kept unless she replaces them.
     carried: Vec<Proposal>,
+    /// Topics the host made because she named none (`PLACEHOLDER`): her next title names them.
+    placeholders: Vec<i64>,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -675,8 +677,36 @@ fn default_topic(d: &Arc<Daemon>) -> i64 {
                 .map(|c| c.id)
         }
     };
-    pick.or_else(|| open_topic(d, "Conversation").ok())
-        .unwrap_or(0)
+    pick.or_else(|| {
+        let t = open_topic(d, PLACEHOLDER).ok()?;
+        lock(&DIR).placeholders.push(t);
+        Some(t)
+    })
+    .unwrap_or(0)
+}
+
+/// The title of a topic the host had to make because she named none.
+const PLACEHOLDER: &str = "Conversation";
+
+/// Her title for a turn: a placeholder topic in front (made because she named none last time) takes it, so the thread
+/// it holds isn't split in two (live, 2026-11-30: a first answer without a topic line, then its follow-up named
+/// "Refund escalation"); otherwise the topic of that title.
+fn topic_for(d: &Arc<Daemon>, title: &str) -> Result<i64, String> {
+    let key = norm(title);
+    let exists = lock(&ENGINE.convs)
+        .values()
+        .any(|c| c.topic && c.title.as_deref().map(norm).as_deref() == Some(key.as_str()));
+    let vis = *lock(&eng::VISIBLE);
+    let placeholder = lock(&DIR).placeholders.contains(&vis);
+    if !exists && placeholder && key != norm(PLACEHOLDER) {
+        lock(&DIR).placeholders.retain(|p| *p != vis);
+        let mut q = Map::new();
+        q.insert("topic".into(), json!(vis));
+        q.insert("title".into(), json!(title));
+        topic_op(d, "topic_rename", &q).map_err(|e| e.1)?;
+        return Ok(vis);
+    }
+    open_topic(d, title)
 }
 
 /// `topic_open {title}`, `topic_rename {topic, title}`, `topic_list {closed?}`: her topics (A22.5).
@@ -929,6 +959,8 @@ fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) ->
             m.push('\n');
         }
     }
+    // Live, 2026-11-30: a first answer after several tool calls named no topic. One line keeps it in mind.
+    m.push_str("(Your reply starts with `topic: <title>`.)\n");
     eng::redacted(&m)
 }
 
@@ -1598,7 +1630,7 @@ fn stream(
             // Her topic_open moved it already.
             return;
         }
-        let to = open_topic(d, &title).unwrap_or_else(|_| default_topic(d));
+        let to = topic_for(d, &title).unwrap_or_else(|_| default_topic(d));
         move_turn(d, staging, to);
     };
     loop {
@@ -1947,7 +1979,7 @@ fn end_turn(d: &Arc<Daemon>, staging: i64, req: &Req, brain: Brain, out: Streame
     if news {
         let title = NEWS_TOPIC.lock().unwrap_or_else(|e| e.into_inner()).take();
         let to = match title {
-            Some(t) => open_topic(d, &t).unwrap_or_else(|_| default_topic(d)),
+            Some(t) => topic_for(d, &t).unwrap_or_else(|_| default_topic(d)),
             None => default_topic(d),
         };
         move_turn(d, staging, to);
