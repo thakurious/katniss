@@ -538,6 +538,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     if heard.speech_ms <= 0.0 || is_noise(&heard.text) {
         let why = "I didn't catch that.";
         crate::assistant::engine::not_heard(conv, &heard.text, why);
+        crate::assistant::engine::say_host(d, conv, why);
         return proto::ok(
             id,
             json!({"conversation": conv, "heard": heard.text, "said": why}),
@@ -546,6 +547,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     // Only the person's voice (A17.11 part 2), when they turned it on and she knows their voice.
     if let Some(why) = voice_check(d, conv, &samples, &heard) {
         crate::assistant::engine::not_heard(conv, &heard.text, why);
+        crate::assistant::engine::say_host(d, conv, why);
         return proto::ok(
             id,
             json!({"conversation": conv, "heard": heard.text, "said": why, "voice_check": false}),
@@ -584,7 +586,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
             .or_else(|| r["error"]["message"].as_str())
             .unwrap_or("");
         let to = r["stream"].as_i64().unwrap_or(conv);
-        if !words.is_empty() && r.get("results").is_none() {
+        if !words.is_empty() && r.get("results").is_none() && r["spoken"] != json!(true) {
             crate::assistant::engine::say_host(d, to, words);
         }
     }

@@ -1553,6 +1553,11 @@ pub fn say_host(d: &Arc<Daemon>, conv: i64, text: &str) {
     mouth(d).say(mouth::Line::new(Kind::Speech, &text).of(m));
 }
 
+/// Whether the person made a request after `t`.
+pub fn moved_on_since(t: Instant) -> bool {
+    lock(&LAST_REQUEST).is_some_and(|r| r > t)
+}
+
 /// A line she won't say, and why: traced, so a silent turn can be explained (2026-11-29: two turns were silent and
 /// nothing said why).
 fn unsaid(conv: i64, slot_name: &str, text: &str, why: &str) -> bool {
@@ -3416,6 +3421,7 @@ fn route_turn(
                             ..mouth::Meta::default()
                         });
                         mouth(d).say(line);
+                        r["spoken"] = json!(true);
                     }
                     r["card"] = json!(op);
                     proto::ok(id, r)

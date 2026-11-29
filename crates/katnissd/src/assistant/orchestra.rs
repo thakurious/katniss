@@ -1607,6 +1607,28 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
     None
 }
 
+/// Two words one letter apart (a letter changed, added or dropped): "nail" and "mail".
+fn one_off(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 1 || a == b {
+        return false;
+    }
+    let (s, l) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    let mut i = 0;
+    while i < s.len() && s[i] == l[i] {
+        i += 1;
+    }
+    if s.len() == l.len() {
+        s[i + 1..] == l[i + 1..]
+    } else {
+        s[i..] == l[i + 1..]
+    }
+}
+
 /// The words that name a tab, without "the", "one", "tab", "task", "thing".
 fn tab_words(rest: &str) -> String {
     rest.trim_start_matches("the ")
@@ -1654,7 +1676,8 @@ pub fn pick_tab(words: &str, tabs: &[(i64, Vec<String>, String)]) -> Result<i64,
             names.extend(kind_words(&names.clone()));
             names.extend(content_words(title));
             names.extend(flat(title).split_whitespace().map(str::to_string));
-            // One word may be the start of the other: "auth" and "authentication", "Robin" and "Robin's".
+            // One word may be the start of the other: "auth" and "authentication", "Robin" and "Robin's"; or one sound
+            // off, as the ears mishear it ("the nail tab" for the mail one, real use by voice, 2026-11-29).
             let n = want
                 .iter()
                 .filter(|w| {
@@ -1662,6 +1685,7 @@ pub fn pick_tab(words: &str, tabs: &[(i64, Vec<String>, String)]) -> Result<i64,
                         x == *w
                             || (w.len() >= 4 && x.starts_with(w.as_str()))
                             || (x.len() >= 4 && w.starts_with(x.as_str()))
+                            || (w.len() >= 4 && x.len() >= 4 && one_off(w, x))
                     })
                 })
                 .count();
@@ -2373,5 +2397,24 @@ mod tests {
                 json!({"text": "not started yet"})
             ))
         );
+    }
+
+    #[test]
+    fn a_misheard_tab_word_one_sound_off_still_finds_it() {
+        let tabs = vec![
+            (
+                1,
+                vec!["jira".to_string()],
+                "Show me my Jira tickets".to_string(),
+            ),
+            (
+                2,
+                vec!["mail".to_string(), "reply".to_string()],
+                "Mail need reply".to_string(),
+            ),
+        ];
+        assert_eq!(pick_tab("nail", &tabs), Ok(2));
+        assert_eq!(pick_tab("jura", &tabs), Ok(1));
+        assert!(one_off("mail", "nail") && one_off("mail", "mails") && !one_off("mail", "jira"));
     }
 }

@@ -273,6 +273,13 @@ fn offer_waiting(d: &Arc<Daemon>, st: &mut St) {
     let Some(i) = floor::free_head() else {
         return;
     };
+    // A question the person moved on from (they asked something else after it) stays on its tab, unrepeated (real use
+    // by voice, 2026-11-29: "Did you mean the Jira tab, or the mail one?" was said again in the middle of the next answer).
+    if matches!(i.kind, floor::Kind::Question { .. })
+        && i.said_at.is_some_and(super::engine::moved_on_since)
+    {
+        return;
+    }
     if st
         .offered
         .is_some_and(|(id, at)| id == i.id && at.elapsed() < REOFFER)
