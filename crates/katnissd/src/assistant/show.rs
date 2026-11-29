@@ -229,6 +229,33 @@ fn num(s: &str) -> Option<f64> {
 }
 
 fn holds(row: &Value, c: &Cond) -> bool {
+    // Jira's statuses are many ("Done in Prod", "QA"): "status != Done" also reads the status's category when the row has
+    // one (real use, 2026-11-29: finished issues stayed in a table filtered that way).
+    if c.field == "status"
+        && ["done", "to do", "in progress", "new", "indeterminate"]
+            .contains(&c.value.to_lowercase().as_str())
+    {
+        let cat = ["status_category", "statusCategory", "status_cat"]
+            .iter()
+            .map(|k| cell(row, k).to_lowercase())
+            .find(|x| !x.is_empty());
+        if let Some(cat) = cat {
+            let want = match c.value.to_lowercase().as_str() {
+                "done" => "done",
+                "to do" | "new" => "new",
+                _ => "indeterminate",
+            };
+            let is = cat == want
+                || cat.replace(' ', "") == want
+                || (want == "new" && cat == "to do")
+                || (want == "indeterminate" && cat == "in progress");
+            return match c.op.as_str() {
+                "=" | "~" => is,
+                "!=" | "!~" => !is,
+                _ => is,
+            };
+        }
+    }
     let v = cell(row, &c.field);
     let (a, b) = (v.to_lowercase(), c.value.to_lowercase());
     match c.op.as_str() {
@@ -611,5 +638,22 @@ mod tests {
             "markdown",
             "nothing to fetch: her words"
         );
+    }
+
+    #[test]
+    fn status_done_reads_the_category_of_jiras_many_statuses() {
+        // Real use: "status != Done" kept "Done in Prod" issues.
+        let rows = vec![
+            json!({"key": "AD-1", "status": "Done in Prod", "status_category": "done"}),
+            json!({"key": "AD-2", "status": "In Progress", "status_category": "indeterminate"}),
+            json!({"key": "AD-3", "status": "QA", "status_category": "indeterminate"}),
+        ];
+        let open = apply(&rows, &parse_where("status != Done"), None);
+        assert_eq!(
+            open.iter().map(|r| cell(r, "key")).collect::<Vec<_>>(),
+            vec!["AD-2", "AD-3"]
+        );
+        let wip = apply(&rows, &parse_where("status = in progress"), None);
+        assert_eq!(wip.len(), 2, "QA is in progress too, by its category");
     }
 }

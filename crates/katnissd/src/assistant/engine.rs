@@ -2883,6 +2883,7 @@ fn scene(d: &Arc<Daemon>) -> orchestra::Scene {
         tasks,
         people: people_of(d),
         card: card_in_view(),
+        visible: Some(visible_stream()),
         // The tests shorten the floor's 60 s (`KATNISS_FLOOR_SECS`) rather than wait a minute.
         floor_secs: std::env::var("KATNISS_FLOOR_SECS")
             .ok()
@@ -2942,13 +2943,20 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
         }
         c.asked = Some(Instant::now());
         if c.title.is_none() {
-            const FILLER: &[&str] = &[
-                "many", "much", "any", "those", "these", "some", "please", "really", "pending",
+            // The request's own words without the asking ("what do I have on today?" is "Today").
+            const ASKING: &[&str] = &[
+                "what", "whats", "which", "who", "how", "when", "where", "is", "are", "do", "does",
+                "did", "i", "me", "my", "the", "a", "an", "on", "of", "to", "for", "in", "any",
+                "many", "much", "some", "those", "these", "have", "has", "should", "can", "could",
+                "you", "please", "show", "tell", "check", "get", "give", "find", "list", "really",
+                "pending", "it", "that", "this", "at", "right", "now", "and",
             ];
-            let w: Vec<String> = orchestra::content_words(text)
-                .into_iter()
-                .filter(|w| !FILLER.contains(&w.as_str()))
+            let w: Vec<String> = orchestra::norm(text)
+                .replace('\'', "")
+                .split_whitespace()
+                .filter(|w| !ASKING.contains(w))
                 .take(3)
+                .map(str::to_string)
                 .collect();
             if !w.is_empty() {
                 let mut t = w.join(" ");
@@ -3048,7 +3056,8 @@ fn route_turn(
     });
     if r == orchestra::Route::New
         && (sc.card || just_answered)
-        && orchestra::mentions_rows(&understood)
+        && (orchestra::mentions_rows(&understood)
+            || orchestra::points_back(&understood, &sc.people))
     {
         r = orchestra::Route::To {
             stream: visible_stream(),
@@ -3220,7 +3229,12 @@ fn route_turn(
                     r["card"] = json!(op);
                     proto::ok(id, r)
                 }
-                Err((code, m)) => proto::err(Some(id), code, m),
+                Err(_) => {
+                    // The host can't do it ("only the ones due this week"): she does, on the tab that shows the table.
+                    let stream = visible_stream();
+                    name_stream(d, stream, &understood);
+                    start(d, id, stream, words(None, true), tx)
+                }
             }
         }
         Route::Next => match super::floor::next() {

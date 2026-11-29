@@ -108,6 +108,8 @@ pub struct Scene {
     pub floor_secs: Option<f64>,
     /// The visible tab shows a table (A21.6): "only the overdue ones", "sort by priority" are the host's.
     pub card: bool,
+    /// The visible tab's stream: "those", "and which of them…" mean what is on screen (real use, 2026-11-29).
+    pub visible: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -803,7 +805,7 @@ pub fn is_follow_up(text: &str) -> bool {
 
 /// "it", "that", "that thread", "him" as the object, with no subject of its own: "make a PR for it", "merge that",
 /// "what did it change?". "I'm on it" is not one.
-fn points_back(text: &str, people: &[String]) -> bool {
+pub fn points_back(text: &str, people: &[String]) -> bool {
     if subject_of(text, people).is_some() {
         return false;
     }
@@ -816,7 +818,10 @@ fn points_back(text: &str, people: &[String]) -> bool {
         return false;
     }
     let words: Vec<&str> = t.split_whitespace().collect();
-    let back = ["it", "that", "this", "him", "them", "its"];
+    // "What did he say?" after a request about Jazer (real use, 2026-11-29).
+    let back = [
+        "it", "that", "this", "him", "them", "its", "he", "she", "his", "her", "they", "their",
+    ];
     words.iter().take(8).any(|w| back.contains(w))
         || t.contains("that thread")
         || t.contains("that one")
@@ -1175,8 +1180,19 @@ pub fn route(text: &str, s: &Scene) -> Route {
             }
         }
     }
-    // A follow-up about the answer just given.
+    // A follow-up about the answer just given: first the one on screen, when it has answered.
     if is_follow_up(text) {
+        if let Some(v) = s.visible.and_then(|v| s.streams.iter().find(|x| x.id == v)) {
+            if v.answered_secs.is_some()
+                && (s.card || v.answered_secs.is_some_and(|a| a <= FOLLOW_UP_SECS * 4.0))
+                && !new_domain(text, &v.words)
+            {
+                return Route::To {
+                    stream: v.id,
+                    why: Why::FollowUp,
+                };
+            }
+        }
         if let Some(x) = s
             .streams
             .iter()
@@ -1211,10 +1227,17 @@ pub fn card_cmd(text: &str) -> Option<Route> {
         "filter to the ",
     ] {
         if let Some(rest) = t.strip_prefix(p) {
+            // "the ones in progress", "the ones that are overdue", "the overdue ones": the words that filter.
             let x = rest
+                .trim_start_matches("ones ")
+                .trim_start_matches("ones ")
+                .trim_start_matches("that are ")
+                .trim_start_matches("which are ")
+                .trim_start_matches("with ")
                 .trim_end_matches(" ones")
                 .trim_end_matches(" one")
                 .trim_end_matches(" issues")
+                .trim_end_matches(" tickets")
                 .trim_end_matches(" tasks")
                 .trim();
             if !x.is_empty() && x.split_whitespace().count() <= 3 {

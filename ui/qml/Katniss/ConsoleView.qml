@@ -455,7 +455,7 @@ Item {
               spacing: Tokens.px(8)
               Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: turn.modelData.step && !turn.modelData.step.live
+                visible: !!turn.modelData.step && !turn.modelData.step.live
                 name: "check"
                 size: Tokens.px(13)
                 color: Tokens.islandSuccess

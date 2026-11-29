@@ -40,6 +40,31 @@ STEPS = [
 ]
 
 
+# Round two: other words for much the same day, so the fixes are not tested on the phrasings they were made from.
+STEPS_2 = [
+    "what do I have on today?",
+    "show me my open jira tickets",
+    "just the ones in progress",
+    "what's the first one about?",
+    "log an hour on it",
+    "did Jazer message me on slack today?",
+    "what did he say?",
+    "any mails I should answer?",
+    "show me the jira tickets",
+    "and which of those are due this week?",
+    "what are you doing?",
+    "remind me to call the bank tomorrow at 10",
+    "what's my battery at?",
+    "which app is eating my cpu?",
+    "hide it",
+    "show it again",
+    "next tab",
+    "previous tab",
+    "show me the mail one",
+    "close this",
+]
+
+
 class Conn:
     def __init__(self):
         self.s = socket.socket(socket.AF_UNIX)
@@ -114,7 +139,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     c = Conn()
     rows = []
-    for i, text in enumerate(STEPS, 1):
+    steps = STEPS_2 if os.environ.get("ROUND") == "2" else STEPS
+    for i, text in enumerate(steps, 1):
         r = turn(c, text)
         time.sleep(1.2)  # the Island catches up
         isl = island()
