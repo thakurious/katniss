@@ -4238,6 +4238,27 @@ struct ConsoleState {
     scroll_n: u64,
     /// Folded away ("hide", Esc, the close button, 45 s unused): everything above is kept, so it reopens where it was.
     hidden: bool,
+    /// When each tab was last in front (a finished tab closes by itself once it is neither used nor looked at).
+    shown_at: HashMap<i64, Instant>,
+}
+
+/// A finished tab closes by itself after this long unused and not looked at (the human, 2026-11-29: "finished tabs
+/// should close on their own after a while"); an answer never seen stays longer.
+const TAB_IDLE: Duration = Duration::from_secs(20 * 60);
+const TAB_IDLE_UNSEEN: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a tab stays on the strip: what works, waits for the person or watches always does, as does the one in front;
+/// a finished one until it has been quiet (unused and not shown) for `TAB_IDLE`, or `TAB_IDLE_UNSEEN` if its newest
+/// answer was never seen. It isn't closed: a new request or an announcement brings it back.
+fn tab_stays(
+    busy: bool,
+    front: bool,
+    waits: bool,
+    watched: bool,
+    quiet: Duration,
+    unseen: bool,
+) -> bool {
+    busy || front || waits || watched || quiet < if unseen { TAB_IDLE_UNSEEN } else { TAB_IDLE }
 }
 
 static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
@@ -4310,17 +4331,27 @@ pub fn console_block() -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let st = lock(&CONSOLE);
+    let mut st = lock(&CONSOLE);
+    st.shown_at.insert(vis, Instant::now());
     let convs = lock(&ENGINE.convs);
     let mut list: Vec<&Conv> = convs
         .values()
         .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id))
         .filter(|c| !c.host_only || c.id == vis || !c.card.is_empty())
         .filter(|c| {
-            c.busy
-                || c.id == vis
-                || c.last_used.elapsed() < Duration::from_secs(10 * 60)
-                || watched.contains(&c.id)
+            let quiet = st.shown_at.get(&c.id).map_or(c.last_used.elapsed(), |t| {
+                t.elapsed().min(c.last_used.elapsed())
+            });
+            let n = c.turn.as_ref().map_or(0, |t| t.n);
+            let unseen = c.id != vis && st.seen.get(&c.id).is_some_and(|s| n > *s);
+            tab_stays(
+                c.busy,
+                c.id == vis,
+                waiting.iter().any(|w| w.0 == Some(c.id)),
+                watched.contains(&c.id),
+                quiet,
+                unseen,
+            )
         })
         .collect();
     list.sort_by_key(|c| c.id);
@@ -5363,6 +5394,27 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_finished_tab_closes_by_itself_once_quiet_and_nothing_else_does() {
+        use super::{tab_stays, Duration};
+        let min = |m: u64| Duration::from_secs(m * 60);
+        // Finished: stays while used or looked at in the last 20 minutes.
+        assert!(tab_stays(false, false, false, false, min(19), false));
+        assert!(!tab_stays(false, false, false, false, min(21), false));
+        // An answer never seen stays an hour.
+        assert!(tab_stays(false, false, false, false, min(45), true));
+        assert!(!tab_stays(false, false, false, false, min(61), true));
+        // Working, in front, waiting for the person, watching: never closed by time.
+        for (busy, front, waits, watched) in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true),
+        ] {
+            assert!(tab_stays(busy, front, waits, watched, min(600), false));
+        }
+    }
+
     use super::*;
 
     #[test]
