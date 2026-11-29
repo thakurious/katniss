@@ -639,6 +639,17 @@ fn prune(d: &Daemon, keep_days: u32) {
     );
 }
 
+/// A read tool's answer, fetched by the host for a card (her block named a read she didn't call this turn). Reads only.
+fn fetch_read(d: &Arc<Daemon>, tool: &str) -> Option<Value> {
+    use katniss_core::capabilities::{Class as C, CAPABILITIES};
+    let c = CAPABILITIES.iter().find(|c| {
+        c.target == Target::Katniss
+            && c.class == C::Read
+            && (c.tools.contains(&tool) || c.op == tool)
+    })?;
+    run_op(d, Target::Katniss, c.op, json!({})).ok()
+}
+
 /// A card as stored: without the host's unfiltered rows, redacted, capped at 256 KiB.
 fn show_json(show: &[Value]) -> String {
     let s = redacted(&json!(super::show::public(show)).to_string());
@@ -2519,7 +2530,8 @@ word I know, and ask only if two are equally close.",
     // The card: her screen part, its `results` drawn from this turn's tool results (A21.3, no model).
     if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
         if let Some(t) = c.turn.as_mut() {
-            t.show = super::show::build(&screen, &t.outs);
+            let fetch = |tool: &str| fetch_read(d, tool);
+            t.show = super::show::build_with(&screen, &t.outs, &fetch);
             if t.show.iter().any(|b| b["type"] == "results") {
                 c.card = t.show.clone();
             }
@@ -4772,7 +4784,7 @@ pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
     let db = d.db();
     let turns: Vec<Value> = db
         .prepare(
-            "SELECT n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing
+            "SELECT n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing, show
              FROM assistant_turns WHERE conversation = ?1 ORDER BY n",
         )
         .and_then(|mut st| {
@@ -4783,7 +4795,8 @@ pub fn get(d: &Daemon, id: u64, p: &Map<String, Value>) -> Value {
                     "steps": js(r.get::<_, String>(5)?), "say": r.get::<_, Option<String>>(6)?,
                     "screen": r.get::<_, Option<String>>(7)?, "state": r.get::<_, String>(8)?,
                     "detail": js(r.get::<_, String>(9)?), "model_turns": r.get::<_, Option<i64>>(10)?,
-                    "ms": r.get::<_, Option<i64>>(11)?, "timing": js(r.get::<_, String>(12)?)}))
+                    "ms": r.get::<_, Option<i64>>(11)?, "timing": js(r.get::<_, String>(12)?),
+                    "show": js(r.get::<_, String>(13)?)}))
             })?
             .collect()
         })

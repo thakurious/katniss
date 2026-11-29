@@ -150,7 +150,7 @@ def run(args):
                XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                XDG_CACHE_HOME=str(root / "cache"), XDG_RUNTIME_DIR=str(run_dir), PIPEWIRE_RUNTIME_DIR=runtime,
                KATNISS_FAKE_EVENTS="1", KATNISS_FAKE_RECORDING=str(root / "recording"), KATNISS_FAKE_DND="0",
-               KATNISS_PANEL_SOCKET=(os.environ.get("KATNISS_PANEL_SOCKET") or f"{runtime}/katniss-panel/katniss-panel.sock")
+               KATNISS_PANEL_SOCKET=(os.environ.get("KATNISS_PANEL_SOCKET") or f"{runtime}/katniss-panel/katniss-paneld.sock")
                if args.island else "/nonexistent/katniss-panel.sock")
     wl = os.environ.get("WAYLAND_DISPLAY", "")
     if wl and not wl.startswith("/"):

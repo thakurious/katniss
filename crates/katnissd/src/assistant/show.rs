@@ -71,11 +71,24 @@ pub fn rows_of(v: &Value) -> Vec<Value> {
 
 /// A field of a row as text: strings as they are, numbers, `{name}` / `{display_name}` objects by their name.
 pub fn cell(row: &Value, field: &str) -> String {
-    let v = row.get(field).or_else(|| {
-        // "status" may be "status_name", "due" may be "due_date": the first field that starts with it.
-        row.as_object()
-            .and_then(|o| o.iter().find(|(k, _)| k.starts_with(field)).map(|(_, v)| v))
-    });
+    // The usual other names of a field ("id" of a todo is "todo"; "title" is "text" or "summary").
+    let alias: &[&str] = match field {
+        "id" => &["todo", "key", "number"],
+        "title" => &["text", "summary", "name"],
+        "text" => &["summary", "title"],
+        "summary" => &["title", "text"],
+        "status" => &["state"],
+        "state" => &["status"],
+        _ => &[],
+    };
+    let v = row
+        .get(field)
+        .or_else(|| alias.iter().find_map(|a| row.get(*a)))
+        .or_else(|| {
+            // "status" may be "status_name", "due" may be "due_date": the first field that starts with it.
+            row.as_object()
+                .and_then(|o| o.iter().find(|(k, _)| k.starts_with(field)).map(|(_, v)| v))
+        });
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -345,16 +358,22 @@ fn fields(body: &str) -> Map<String, Value> {
     m
 }
 
-/// A `results` fence resolved against the turn's tool results; `None` falls back to its Markdown.
-fn resolve(body: &str, outs: &[ToolOut]) -> Option<Value> {
+/// A `results` fence resolved against the turn's tool results; `None` falls back to its Markdown. A read tool the turn
+/// didn't call (she answered from what she knew up front) is fetched by the host with `fetch`: still the data, not her
+/// words (spike C1, 2026-11-29: 2 of 6 blocks named such a tool).
+fn resolve(body: &str, outs: &[ToolOut], fetch: &dyn Fn(&str) -> Option<Value>) -> Option<Value> {
     let f = fields(body);
     let from = f.get("from")?.as_str()?.trim();
     let from = from.trim_start_matches("mcp__katniss__");
-    let out = outs
+    let value = match outs
         .iter()
         .rev()
-        .find(|o| o.name == from || o.name.ends_with(&format!("__{from}")))?;
-    let all = rows_of(&out.value);
+        .find(|o| o.name == from || o.name.ends_with(&format!("__{from}")))
+    {
+        Some(out) => out.value.clone(),
+        None => fetch(from)?,
+    };
+    let all = rows_of(&value);
     if all.is_empty() {
         return None;
     }
@@ -403,7 +422,17 @@ fn resolve(body: &str, outs: &[ToolOut]) -> Option<Value> {
 }
 
 /// Her screen part as blocks: Markdown chunks, `results` resolved from this turn's tools, `suggestions`.
+#[cfg(test)]
 pub fn build(screen: &str, outs: &[ToolOut]) -> Vec<Value> {
+    build_with(screen, outs, &|_| None)
+}
+
+/// As [`build`], with a way to fetch a read tool the turn didn't call.
+pub fn build_with(
+    screen: &str,
+    outs: &[ToolOut],
+    fetch: &dyn Fn(&str) -> Option<Value>,
+) -> Vec<Value> {
     let mut blocks: Vec<Value> = Vec::new();
     let mut md: Vec<String> = Vec::new();
     let mut fence: Option<(String, Vec<&str>)> = None;
@@ -419,7 +448,7 @@ pub fn build(screen: &str, outs: &[ToolOut]) -> Vec<Value> {
             if line.trim_start().starts_with("```") {
                 let text = body.join("\n");
                 match kind.as_str() {
-                    "results" => match resolve(&text, outs) {
+                    "results" => match resolve(&text, outs, fetch) {
                         Some(b) => {
                             flush(&mut md, &mut blocks);
                             blocks.push(b);
@@ -559,5 +588,28 @@ mod tests {
         assert_eq!(cell(&s[0], "key"), "AD-2350");
         let c = parse_where("status = To do and priority ~ med");
         assert_eq!(apply(&rows, &c, None).len(), 1);
+    }
+
+    #[test]
+    fn a_read_she_didnt_call_is_fetched_by_the_host() {
+        // Spike C1: she answered from what she knew up front and named list_todos, which she hadn't called.
+        let screen = "```results\nfrom: list_todos\ntitle: Open todos\ncolumns: id, text, due\n```";
+        let fetch = |tool: &str| {
+            (tool == "list_todos").then(
+                || json!({"todos": [{"todo": 7, "text": "Pacing report", "due": "2026-11-30"}]}),
+            )
+        };
+        let b = build_with(screen, &[], &fetch);
+        assert_eq!(b[0]["type"], "results", "{b:?}");
+        assert_eq!(
+            b[0]["rows"][0]["cells"],
+            json!(["7", "Pacing report", "2026-11-30"]),
+            "id is the todo's number"
+        );
+        assert_eq!(
+            build_with(screen, &[], &|_| None)[0]["type"],
+            "markdown",
+            "nothing to fetch: her words"
+        );
     }
 }
