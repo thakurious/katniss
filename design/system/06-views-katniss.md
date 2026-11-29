@@ -147,7 +147,7 @@ Say in your own words what should change on one item; the model proposes the exa
 
 ## Agents and integrations
 
-- **Layout** `list-detail`. **Scopes** Agents · Integrations · Following · Meetings and time · Usage.
+- **Layout** `list-detail`. **Scopes** Agents · Integrations · Following · Meetings and time · Usage · She remembers.
 - **Row** setting icon · label · Acc. (1) value tag (`accent` "On", neutral text), (2) `warning` "After restart" or `outline` "config.toml". Every row has a label (today the Claude account directory row has none).
 - **Detail** title, Properties (Value, From, Applies), help as Prose (keys shown as `code`, never raw `snake_case` in sentences), the readiness state as a callout (`success` Ready · `warning` Not ready), then the editor inline: toggle, segmented, dropdown, text — saving with ↵.
 - **Integrations** rows Jira / Slack / Gmail: brand-neutral icons, Acc. state tag (`success` On, neutral Off, `warning` Needs setup, `danger` Problem) and "Read 8 min ago" in the detail. Actions ↵ Read now · Ctrl 1 Sign in again… · Ctrl Delete Forget what was read… (ConfirmSheet).
@@ -156,6 +156,7 @@ Say in your own words what should change on one item; the model proposes the exa
 - **Following** rows: channel / person / label icon · name · Acc. `success` check "Following". ↵ Follow / Stop following (undoable). A loading skeleton while the list is fetched.
 - **Agents** include **Model for Change with AI** (`llm.models.act`, default `sonnet`), next to the bulk and synthesis models.
 - **Usage** a `metrics` block on top (Claude subscription %, calls today, failures), then rows per day and provider with tokens in `numeric`.
+- **She remembers** (A22.7) what the person told her to keep: bookmark icon · the sentence · Acc. neutral "Name", "Preference" or "Fact". Ctrl Delete Forget this (undoable from the toast). Empty: "Nothing remembered yet".
 
 ## Posts (LinkedIn first)
 

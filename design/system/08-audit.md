@@ -18,7 +18,7 @@ Every screen below was rendered and looked at, not inferred: the real panel QML 
 | Memory | All, Features (error), Sessions, PRs |
 | Mail | Write with the compose form, reply selection, empty Waiting to send, action panel |
 | Inbox | Open (empty), Resolved |
-| Agents and integrations | Agents, Integrations, Following, Meetings and time, Usage, a setting's form |
+| Agents and integrations | Agents, Integrations, Following, Meetings and time, Usage, She remembers, a setting's form |
 | Island | compact, split, more, progress, expanded, alert, alert settled |
 
 **Not reachable offscreen:** meeting Review mode (the `review` action sets state but the view did not redraw; may be a real bug, check live), real key events inside form fields, Frosted blur, Quick Look, onboarding steps 2–5, the bar widget, and anything that sends.

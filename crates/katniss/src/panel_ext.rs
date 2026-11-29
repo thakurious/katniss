@@ -47,6 +47,7 @@ const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
     ("settings", "follow", "Nothing to follow yet", "Turn on Slack or Gmail under Integrations, then pick what Katniss may read here."),
     ("settings", "meetings", "No settings match", "Clear the filter to see the call and time settings."),
     ("settings", "usage", "No model calls yet", "Every call Katniss makes to Claude or opencode is counted here."),
+    ("settings", "remembers", "Nothing remembered yet", "Correct her (\u{201c}no, I meant Sasha\u{201d}) or tell her a preference and she keeps it here."),
     ("mail", "write", "Nothing to write from", "Turn on Gmail and its compose switch in Agents and integrations, then write a mail here."),
     ("mail", "waiting", "Nothing waiting to send", "Mail you prepare waits here until you press ↵ on it."),
     ("memory", "all", "Nothing yet", "Your work appears here as Katniss learns about it."),
@@ -230,7 +231,7 @@ fn registration_base() -> Value {
              "layout": "list-preview", "default_chip": "agents",
              "chips": [{"id": "agents", "label": "Agents"}, {"id": "integrations", "label": "Integrations"},
                        {"id": "follow", "label": "Follow"}, {"id": "meetings", "label": "Meetings and time"},
-                       {"id": "usage", "label": "Usage"}],
+                       {"id": "usage", "label": "Usage"}, {"id": "remembers", "label": "She remembers"}],
              "empty": {"title": "Nothing matches", "subtitle": "Settings are saved in ~/.config/katniss/settings.toml; config.toml is never rewritten"}},
             {"id": "mail", "title": "Compose mail", "placeholder": "Filter recent mail, or the actions waiting",
              "layout": "list-preview", "default_chip": "write",
@@ -1178,6 +1179,8 @@ enum Undo {
     Public(i64, bool),
     /// A waiting post was changed: undoing puts back `post_edit`'s `previous`.
     Post(i64, Value),
+    /// Something she remembered was forgotten: undoing remembers it again `(kind, text)`.
+    Remembered(String, String),
 }
 
 /// The form showing in the Todos or Work log preview, besides a todo's own edit form.
@@ -1908,6 +1911,8 @@ impl Ext {
                 // a post, the composer, Recent media, the LinkedIn card or a public project
             } else if me.connect_action(&row_id, &action, &form, view) {
                 // an integration card, something to follow, a pending action or the composer
+            } else if let Some(id) = row_id.strip_prefix("km|") {
+                me.remembered_action(id, &action);
             } else if let Some(key) = row_id.strip_prefix("s|") {
                 me.settings_action(key, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("w|") {
@@ -2903,6 +2908,9 @@ impl Ext {
         if chip == "follow" {
             return self.follow_rows(text);
         }
+        if chip == "remembers" {
+            return self.remembered_rows(text);
+        }
         let list = self.dcall("settings_list", json!({}))?;
         let today = self.today().format("%Y-%m-%d").to_string();
         let mut rows = if chip == "integrations" {
@@ -2924,6 +2932,52 @@ impl Ext {
             _ => format!("{n} settings · ↵ changes one · saved in settings.toml, config.toml is never rewritten"),
         };
         Ok((rows, status, None))
+    }
+
+    /// What she was told to remember (A22.7): one row each, Ctrl+Delete forgets it (with an Undo).
+    fn remembered_rows(&self, text: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("memories", json!({}))?;
+        let needle = text.trim().to_lowercase();
+        let rows: Vec<Value> = v["memories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| needle.is_empty() || m["text"].as_str().unwrap_or("").to_lowercase().contains(&needle))
+            .map(|m| {
+                let kind = m["kind"].as_str().unwrap_or("fact");
+                let label = match kind {
+                    "alias" => "Name",
+                    "preference" => "Preference",
+                    _ => "Fact",
+                };
+                json!({"id": format!("km|{}", m["memory"]), "title": m["text"], "icon": "bookmark",
+                       "accessories": [{"text": label, "tone": "muted"}], "keywords": [kind],
+                       "actions": [{"id": "forget", "label": "Forget this", "keys": "ctrl+delete"}]})
+            })
+            .collect();
+        let status = format!(
+            "{} kept · she reads them every day · Ctrl+Delete forgets one",
+            rows.len()
+        );
+        Ok((rows, status, None))
+    }
+
+    fn remembered_action(self: &Arc<Self>, id: &str, action: &str) {
+        let Ok(id) = id.parse::<i64>() else { return };
+        if action != "forget" {
+            return;
+        }
+        match self.dcall("forget", json!({"memory": id})) {
+            Ok(v) => self.toast_undo(
+                "Forgotten",
+                Undo::Remembered(
+                    v["kind"].as_str().unwrap_or("fact").to_string(),
+                    v["text"].as_str().unwrap_or("").to_string(),
+                ),
+            ),
+            Err(e) => self.toast(&format!("Can't forget it: {e}")),
+        }
+        self.refresh_views_of(&["settings"], None);
     }
 
     fn settings_preview(&self, key: &str, view: Option<u64>) -> Value {
@@ -3258,6 +3312,11 @@ impl Ext {
                            "media": previous["media"]}),
                 );
                 self.refresh_views_of(&["posts", "inbox"], None);
+                r
+            }
+            Undo::Remembered(kind, text) => {
+                let r = self.dcall("remember", json!({"kind": kind, "text": text}));
+                self.refresh_views_of(&["settings"], None);
                 r
             }
         };
