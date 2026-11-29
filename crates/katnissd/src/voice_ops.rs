@@ -29,9 +29,7 @@ pub fn chosen(d: &Daemon) -> &'static Voice {
 fn row(v: &Voice, current: &str) -> Value {
     let engine = match v.engine {
         voices::Engine::Supertonic(_) => "supertonic",
-        voices::Engine::Pocket(_) => "pocket",
         voices::Engine::Qwen(_) => "qwen",
-        voices::Engine::Chatterbox(_) => "chatterbox",
     };
     json!({"id": v.id, "label": v.label, "engine": engine, "pitch_hz": v.pitch_hz, "clarity": v.clarity,
            "first_sound_ms": v.first_sound_ms, "current": v.id == current})
@@ -68,6 +66,10 @@ fn stop_playing() {
 /// `voice_preview {voice?, text?}`: renders `text` (default: a Katniss sample) in `voice` (an id or a name as said;
 /// default: the chosen one) and starts playing it; answers once it plays.
 pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
+    let named = p
+        .get("voice")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
     let voice = match p
         .get("voice")
         .and_then(Value::as_str)
@@ -103,6 +105,20 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         ));
     }
     let tts = voices::tts_dir(&d.paths.data_dir);
+    let backup = voices::find(voices::BACKUP)
+        .filter(|b| b.id != voice.id && voices::missing(b, &tts).is_empty());
+    let mut voice = voice;
+    let missing = voices::missing(voice, &tts);
+    // Her own voice can't start (its files missing): the backup speaks (D54), unless a voice was asked for by name.
+    if !missing.is_empty() && !named {
+        if let Some(b) = backup {
+            eprintln!(
+                "katnissd: {} isn't installed; the backup voice speaks",
+                voice.id
+            );
+            voice = b;
+        }
+    }
     let missing = voices::missing(voice, &tts);
     if !missing.is_empty() {
         return Err((
@@ -113,7 +129,6 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 missing[0].display(),
                 match voice.engine {
                     voices::Engine::Qwen(_) => "native/qwen-tts.sh",
-                    voices::Engine::Chatterbox(_) => "native/chatterbox-tts.sh (and native/qwen-tts.sh for the persona's reference)",
                     _ => "native/tts.sh",
                 }
             ),
@@ -123,8 +138,21 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         // A warm voice (a Qwen persona, or a sherpa voice with katniss-say): it answers once the first audio plays.
         stop_playing();
         let mood = p.get("mood").and_then(Value::as_str);
-        let first_ms = crate::voice_warm::speak(voice, &tts, text, mood)
-            .map_err(|e| (Code::Internal, format!("The voice couldn't speak: {e}")))?;
+        let spoken = crate::voice_warm::speak(voice, &tts, text, mood);
+        let (voice, first_ms) = match (spoken, backup) {
+            (Ok(ms), _) => (voice, ms),
+            // The GPU voice failed (busy, a driver problem): the backup says it, so she is never silent (D54).
+            (Err(e), Some(b)) if !named && voice.engine.gpu() => {
+                eprintln!(
+                    "katnissd: {} couldn't speak ({e}); the backup voice speaks",
+                    voice.id
+                );
+                let ms = crate::voice_warm::speak(b, &tts, text, None)
+                    .map_err(|e| (Code::Internal, format!("The voice couldn't speak: {e}")))?;
+                (b, ms)
+            }
+            (Err(e), _) => return Err((Code::Internal, format!("The voice couldn't speak: {e}"))),
+        };
         return Ok(
             json!({"voice": voice.id, "label": voice.label, "first_audio_ms": first_ms,
                          "said": format!("This is {}.", voice.label)}),
@@ -302,11 +330,11 @@ mod tests {
         assert!(r["said"]
             .as_str()
             .unwrap()
-            .contains("Supertonic, low and even"));
+            .contains("Katniss (stoic, steady)"));
         // Saved through Settings, read again on the next call: no restart.
-        katniss_core::settings::set(&d.paths, "assistant.voice", "pocket-vera").unwrap();
+        katniss_core::settings::set(&d.paths, "assistant.voice", "supertonic-4").unwrap();
         let r = list(&d).unwrap();
-        assert_eq!(r["current"], "pocket-vera");
+        assert_eq!(r["current"], "supertonic-4");
         let current: Vec<&Value> = r["voices"]
             .as_array()
             .unwrap()
@@ -314,7 +342,10 @@ mod tests {
             .filter(|v| v["current"] == json!(true))
             .collect();
         assert_eq!(current.len(), 1);
-        assert_eq!(current[0]["label"], "Pocket, Vera");
+        assert_eq!(
+            current[0]["label"],
+            "Supertonic (backup, works without the GPU)"
+        );
     }
 
     #[test]
@@ -322,13 +353,16 @@ mod tests {
         let d = daemon("preview", "");
         let (code, msg) = preview(&d, &obj(json!({"voice": "nobody"}))).unwrap_err();
         assert_eq!(code, Code::BadRequest);
-        assert!(msg.contains("Pocket, Vera"), "{msg}");
-        let (code, msg) =
-            preview(&d, &obj(json!({"voice": "vera", "text": "x".repeat(401)}))).unwrap_err();
+        assert!(msg.contains("Katniss (stoic, steady)"), "{msg}");
+        let (code, msg) = preview(
+            &d,
+            &obj(json!({"voice": "supertonic", "text": "x".repeat(401)})),
+        )
+        .unwrap_err();
         assert_eq!(code, Code::BadRequest);
         assert!(msg.contains("400"), "{msg}");
         // No voice files under this test's data dir: it says what to install instead of failing to run.
-        let (code, msg) = preview(&d, &obj(json!({"voice": "vera"}))).unwrap_err();
+        let (code, msg) = preview(&d, &obj(json!({"voice": "supertonic"}))).unwrap_err();
         assert_eq!(code, Code::NotReady);
         assert!(msg.contains("native/tts.sh"), "{msg}");
         assert_eq!(stop().unwrap()["said"], "Stopped.");

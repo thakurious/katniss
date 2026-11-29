@@ -553,7 +553,10 @@ mod tests {
             .unwrap()
             .contains("Supertonic, low and even"));
         assert_eq!(props[2]["value"], "at once");
-        assert!(p["markdown"].as_str().unwrap().contains("Pocket, Azelma"));
+        assert!(p["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Supertonic (backup, works without the GPU)"));
     }
 
     #[test]

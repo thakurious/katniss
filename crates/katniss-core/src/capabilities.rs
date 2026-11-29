@@ -1295,9 +1295,9 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "voice_preview",
         what: "Say a line in one of her voices so the person can hear it before choosing; plays a short sample and changes nothing. Not while a call is recorded.",
-        args: "the voice by name (vera, low and even); optionally the line to say",
+        args: "the voice by name (Mara, Iris, the backup); optionally the line to say",
         cli: true,
-        examples: &[say("Let me hear the Vera voice."), say("Say something in the low Supertonic voice.")],
+        examples: &[say("Let me hear the Mara voice."), say("What does the backup voice sound like?")],
         ..BASE
     },
     Capability {

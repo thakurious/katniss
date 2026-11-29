@@ -89,7 +89,7 @@ fn render(
         return crate::voice_warm::render_wav(voice, &tts, text, mood, out);
     }
     match voice.engine {
-        Engine::Qwen(_) | Engine::Chatterbox(_) => unreachable!("rendered warm above"),
+        Engine::Qwen(_) => unreachable!("rendered warm above"),
         _ => {
             let dir = d.paths.runtime_dir.join("voice-render").join(format!(
                 "{:016x}",
@@ -235,34 +235,20 @@ pub fn earcon(d: &Daemon, up: bool) -> Option<PathBuf> {
     Some(p)
 }
 
-/// What a voice's style clone is cloned from when the voice has no reference clip of its own (Supertonic, Pocket): a
-/// few calm sentences in the voice itself, rendered once.
-const STYLE_REFERENCE_TEXT: &str =
-    "I've gone through everything on your list today. Two things are still open, and one \
-of them is due on Friday. The rest can wait until next week, so there's no need to rush tonight.";
-
-/// The clip her styled sentences are cloned from, rendering it in her own voice once if it is needed.
+/// The clip her styled sentences are cloned from: her Qwen persona's own reference (none for the Supertonic backup).
 pub fn style_reference(d: &Daemon) -> Option<PathBuf> {
-    let voice = crate::voice_ops::chosen(d);
-    let tts = voices::tts_dir(&d.paths.data_dir);
-    let own = d
-        .paths
-        .cache_dir
-        .join("voice-clips")
-        .join(voice.id)
-        .join("style-reference.wav");
-    let r = voices::style_reference(voice, &tts, &own);
-    if usable(&r) {
-        return Some(r);
-    }
-    render(d, voice, STYLE_REFERENCE_TEXT, None, &own).ok()?;
-    usable(&own).then_some(own)
+    let r = voices::style_reference(
+        crate::voice_ops::chosen(d),
+        &voices::tts_dir(&d.paths.data_dir),
+    )?;
+    usable(&r).then_some(r)
 }
 
 /// Whether her styled sentences can be spoken now (Chatterbox installed, or the tests' stand-in).
 pub fn styles_available(d: &Daemon) -> bool {
     std::env::var("KATNISS_FAKE_STYLES").is_ok_and(|v| v == "1")
-        || voices::styles_installed(&voices::tts_dir(&d.paths.data_dir))
+        || (crate::voice_ops::chosen(d).engine.gpu()
+            && voices::styles_installed(&voices::tts_dir(&d.paths.data_dir)))
 }
 
 fn styled_path(d: &Daemon, text: &str, style: &str) -> PathBuf {

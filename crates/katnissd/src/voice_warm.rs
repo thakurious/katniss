@@ -171,11 +171,7 @@ fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
         voice: voice.id,
         rate,
         // Chatterbox streamed at 1.1-1.4 x real time here on battery (scripts/a17-chatterbox.py), Qwen at ~1.05.
-        pace: if matches!(voice.engine, voices::Engine::Chatterbox(_)) {
-            1.3
-        } else {
-            RATE
-        },
+        pace: RATE,
         child,
         stdin,
         stdout,

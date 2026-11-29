@@ -515,3 +515,23 @@ types the password in the system's dialog each time; a spoken yes alone never ru
 bootloader, PAM, sudoers beyond the drop-in, users and partitions are refused. The human may widen (2) to a spoken yes; the agent
 recommends against it, since the command line is written by the model.
 
+
+## D54. Her voices are Qwen's personalities, with one Supertonic backup; speech styles, no sound effects (human, 2026-11-29)
+The human, after listening: "the katniss qwen ones are just so much better than supertonic one … we might as well drop
+supertonic … and only work with qwen personalities and customizations", then "in katniss voice selection … all of it can
+remain qwen and its variations with just one basic supertonic backup. Also free up spaces from removing all the caches we
+can remove." Earlier the same evening: "The sound effects are not something for which I wanna sacrifice the speed for,
+however the speech styles such as sarcastic, funny, whispering etc is something I would want to incorporate when needed.
+Only use it tastefully where it fits, not always." Recorded as:
+(1) the voice catalog is the twenty Qwen3-TTS personalities and one Supertonic voice (`supertonic-4`, labelled as the
+backup); Pocket and the other Supertonic styles are removed; **the default voice is Katniss** (`qwen-stoic`), replacing
+D46's "the default stays Supertonic";
+(2) the Supertonic backup also speaks whenever her chosen Qwen voice can't start (its files missing, the GPU helper
+failing), so she is never silent; it needs no GPU;
+(3) speech styles (`voices::STYLES`: sarcastic, happy, whispering, surprised) are spoken by a Chatterbox Turbo clone of her
+Qwen persona (chatterbox.cpp, MIT; installed by `native/chatterbox-tts.sh`), only for the rare sentence she tags, rendered
+while the sentences before it play and said plainly if not ready in time: at most one sentence a turn, one every four
+turns, never the first sentence; offered only with a Qwen voice;
+(4) non-verbal sound effects ([sigh], [laugh], …) are not used: they made her slower for little gain.
+Measured first: PROGRESS 2026-11-29 (Qwen Katniss live: first word 0.71 s, answer 5.5 s, slow-turn silence ≤ 3.1 s;
+≈ 190 MB RAM + ≈ 2.3 GB GPU memory while loaded, unloaded after five idle minutes; styles on with no change in speed).
