@@ -35,6 +35,9 @@ for f in qwen3-tts-0.6b-q8_0.gguf qwen3-tts-tokenizer-f16.gguf; do
   if [ -s "models/$f" ]; then cp -u "models/$f" "$DEST/models/"; fi
   [ -s "$DEST/models/$f" ] || curl -fsSL --retry 3 -o "$DEST/models/$f" "$HF/$f"
 done
-LD_LIBRARY_PATH="$DEST/lib" "$DEST/bin/katniss-tts" 2>&1 | grep -q usage && echo "katniss-tts runs"
+# Paths relative to the install, not to the build folder (a removed build cache broke them, 2026-11-29).
+python3 -I "$HERE/../scripts/set-runpath.py" '$ORIGIN/../lib' "$DEST/bin/katniss-tts"
+find "$DEST/lib" -type f -name 'libggml*.so*' -exec python3 -I "$HERE/../scripts/set-runpath.py" '$ORIGIN' {} +
+"$DEST/bin/katniss-tts" 2>&1 | grep -q usage && echo "katniss-tts runs"
 du -sh "$DEST"
 echo "installed in $DEST"

@@ -34,6 +34,9 @@ if [ ! -s "$DEST/models/chatterbox-t3-turbo-q4_0.gguf" ] || [ ! -s "$DEST/models
   cp -u models/chatterbox-t3-turbo-q4_0.gguf "$DEST/models/chatterbox-t3-turbo-q4_0.gguf"
   cp -u models/chatterbox-s3gen.gguf "$DEST/models/chatterbox-s3gen.gguf"
 fi
-LD_LIBRARY_PATH="$DEST/lib" "$DEST/bin/katniss-chatter" 2>&1 | grep -q usage && echo "katniss-chatter runs"
+# Paths relative to the install, not to the build folder (a removed build cache broke them, 2026-11-29).
+python3 -I "$HERE/../scripts/set-runpath.py" '$ORIGIN/../lib' "$DEST/bin/katniss-chatter"
+find "$DEST/lib" -type f -name 'libggml*.so*' -exec python3 -I "$HERE/../scripts/set-runpath.py" '$ORIGIN' {} +
+"$DEST/bin/katniss-chatter" 2>&1 | grep -q usage && echo "katniss-chatter runs"
 du -sh "$DEST"
 echo "installed in $DEST"
