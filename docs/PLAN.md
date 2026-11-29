@@ -2368,6 +2368,8 @@ phone assistants (a calm, living light rather than a spinner), but **the look is
 through `Tokens`, shapes and motion from our design system. No other product's artwork, colours or animation are copied.
 A17.5's Island text (titles, buttons, the 120-character limit) is the content; this phase is how it looks and moves.
 
+_A21 (D55) lifts this table's size limits (three lines, 120 characters): answers with something to show open a card in the console._
+
 **What the person sees, state by state** (one Island activity `katniss.voice` that changes shape, never a stack of toasts):
 | State | Shape | Motion | Content |
 |---|---|---|---|
@@ -2961,6 +2963,7 @@ orchestrate"; pre-confirmed actions yes; she talks like a person, so requests co
   "Add that to the prompt?".
 
 ### A18.9 The face
+_Superseded by A21 (D55): the console draws the streams as tabs; the notes below stay as the minimum._
 - **Island:** the floor conversation as today (A17.5, A17.12) plus a small stack: the number of active tasks and the worst state's
   glyph; the news chip (A18.5); "1 more waiting" beside a preview.
 - **Assistant view:** sections Now (the floor), Waiting for you, Watching, Done today, as work-view rows (one line, status glyph,
@@ -3275,6 +3278,258 @@ omarchy-shell's polkit plugin draws the password dialog (`/usr/share/omarchy/she
   `sudo` and a fake `pkexec`; the model's connection has no tool that reaches the helper or `pkexec` except these capabilities.
 - **Acceptance:** "restart bluetooth" → preview → yes → `bluetooth.service` restarted, said; "install htop" → preview → yes →
   installed; "show me the last kernel messages as root" → preview with the command → yes → the password dialog → the output, short.
+
+## A21. Her console: the Island shows what she found, a tab per stream, a view that knows itself (D55; planned 2026-11-29, nothing built)
+
+The human (2026-11-29): "When I ask how many of my Jira tasks are pending, instead of it just saying the names, I would prefer
+it shows me the results actually with the Jira tasks. The result being shown doesn't have to match the voice at all … should
+handle things like tables … The size of the island can stretch as much as needed to fit the content. With A18 done … the island
+becomes my only way of interacting with Katniss and to have continuous conversations, so it should be redesigned like a chatbot
+UI." Then: when another, unrelated request comes, "it should just add another tab and process and show results there and I
+should be able to switch to another tab by voice … 'show me what happened with the Slack task' … The whole island should be
+intelligent and self aware." And: the voice stays as it is, the text "more detailed", "direct and to the point", from a prompt
+written for it. "Think of it like an orchestrator which I can control via voice instead of just an interface for Katniss."
+
+So the Island stops being a caption under her voice (A17.12: three lines, 120-character titles, the full text "in the Katniss
+view") and becomes **her console**: the place where every stream of A18 lives, where results are shown as results (tables,
+issues, messages, diffs), and which knows what it shows, so "the second one", "only the overdue ones" and "show me the Slack
+one" work by voice. Her voice keeps doing what it does well: a short spoken answer. The screen does what voice can't: the
+whole answer, precisely. This phase supersedes A17.12's size limits and A18.9 (the face of streams), and A17.5's "full text
+lives in the Katniss view" (D55).
+
+### A21.0 What exists to build on (read 2026-11-29)
+- **Two texts per turn already.** Her instructions (`crates/katniss-llm/src/assistant.rs`) put detail after a line `---`
+  ("shown, never spoken"); `split_reply` splits it; the engine then flattens it with `speech::plain` into `t.screen`, and the
+  Island never shows it (A17.12 draws only the spoken words). So the screen part is written today and thrown away as text.
+- **A renderer for structured content:** `Prose` and its blocks (`design/system/04-content-rendering.md`: heading, list,
+  table, properties, callout, diff, mail, timeline, metrics, sources, code), with the legacy Markdown → blocks conversion
+  (GFM tables and task lists) and streaming parse from the Ask view.
+- **The Island** (`ui/qml/Katniss/Island.qml`, `VoiceIsland.qml`): a layer-shell surface on the overlay layer, top centre,
+  `keyboardFocus: None`, its height following its content (560 px wide in voice shapes; the screen is 1536×960 logical at
+  ×1.25). Its state comes from `katnissd` (`face.rs`, activity `katniss.voice`), its light from `voice_level`.
+- **Her screen in the panel** (A17.5, `panel_ext/assistant.rs`): the conversation as one reading surface (turn headings,
+  steps as a timeline, previews as callouts, Undo), live from the `assistant` topic.
+- **A18** (planned): streams, the floor, tasks, the attention queue, the working set, drafts. This phase is their face.
+
+### A21.1 What the person should be able to do (the scenarios this phase is judged by)
+1. **Results, not a recital.** "How many of my Jira tasks are pending?" She says "Seven, and two are overdue." The Island
+   opens a card: "7 open in this sprint" over a table of the seven real issues (key, summary, status glyph, due in words),
+   overdue first, sorted the way it says. Nothing in it was retyped by the model.
+2. **Ask about what you see.** "Only the overdue ones" filters the table; "sort them by priority" re-sorts it; "what's the
+   third one about?" answers about that row; "move the first one to In progress" makes a preview on that row; the row's status
+   changes in place when it moves. Filter and sort need no model request.
+3. **More said on screen than aloud.** "What did we decide about the auth migration?" She says two sentences; the card has
+   the decision, who made it, when, what's still open, and its sources (the Ask pattern: citations, `sources` block).
+4. **A tab per stream.** While the Jira card is open: "tell Jazer on Slack I'm on it." A second tab, "Jazer · Slack", opens
+   beside "Jira · sprint" and shows the preview; her yes sends it; the tab shows "Sent" and settles. "Show me the Jira one"
+   brings the table back, as it was left.
+5. **Switching by meaning, not by number.** "Show me what happened with the Slack task", "back to the auth thread", "the
+   one about the migration", "next tab", "show me everything" all work, by voice and by keys (Ctrl 1–9, Ctrl Tab).
+6. **She tells you where things are.** "What are you doing?" opens the overview: every stream and watch as a one-line card
+   with its state glyph. A stream that finishes while you read another one never steals the view: its tab glows and counts
+   "1 new"; she says it at the next pause (A18.5).
+7. **A yes goes to what you see.** With two previews open, the one on the visible tab is the floor; a bare "yes" can only
+   confirm that one (A18.4's rule, made visible).
+8. **A real chat when you want one.** Click the Island or press the console key: it takes keyboard focus, shows an input
+   line, and the history of each tab scrolls; type a follow-up, Esc gives focus back to the window you were in.
+9. **It gets out of the way.** A spoken-only answer folds back as today. A card stays while you use it, then folds to the
+   pill with its tab count; "hide", "bring it back", "bigger", "smaller", "pin it", and "open it in the panel" work by voice.
+
+### A21.2 The console's anatomy
+- **Shapes** (one surface, one activity, growing out of A17.12's face; never a second window):
+  | Shape | When | Size | Content |
+  |---|---|---|---|
+  | Pill | rest, or folded with work in flight | as A17.12 | her light; with streams: the count and the worst state's glyph (A18.9) |
+  | Face | a turn with no card | A17.12's bar | the ribbon, the heard words, her lede (below) |
+  | Card | an answer with something to show | grows to fit: width 560 → 720 → 880 by content (a table wider than 720 asks for 880), height up to 70 % of the screen, then the card scrolls | tab strip (when > 1 tab), the turn, the card, its actions |
+  | Console | summoned, typing, or "pin it" | as Card, plus the input line; history above | the whole tab, scrollable, with focus |
+  | Overview | "what are you doing?", Ctrl 0 | as Card | every stream and watch as a one-line card |
+- **A turn in the console** (chat layout, newest at the bottom, top to bottom): the person's words as heard (a correction
+  shown as *Heard "Jazair" → Jazer*); her **lede**, the spoken sentence in a larger type, revealed with her voice; her **steps**,
+  one live line ("Searching Jira for your open issues…") that collapses to "Checked Jira · 1.2 s" when done; the **card**
+  (A21.3), which appears as soon as it is ready and is never paced to the voice; the **actions** row (a preview's Send · Edit ·
+  Don't send, Undo, the card's own actions); up to three **suggestions**, each something you can say ("Move them to done",
+  "Only mine", "Draft a standup from these").
+- **The lede's reveal, smooth** (answers the human's "jarring and stuttery", PROGRESS 2026-11-29): a continuous per-glyph
+  fade driven by a clock interpolated between the heard positions (60 Hz in the renderer, corrected toward each `voice.spoken`
+  update, never jumping back and never ahead of her voice by more than one word); the 240-character window goes, because the
+  console scrolls; a long lede wraps and the turn grows.
+- **Tabs:** one per live stream (A18.2), titled by the host from the stream's subject in the working set, no model
+  ("Jira · sprint", "Jazer · Slack", "Auth thread"); a state glyph (thinking: a moving comet; needs you: a still accent dot;
+  watching: an eye; done: a check, for a while; failed: a warning); a "new" count when something happened there unseen. At most
+  five shown, the rest under "+3". A done tab closes 10 minutes after it was seen, into the history ("earlier today");
+  a stream with an active task keeps its tab while the task lives.
+- **Motion and look** (the sci-fi feel of A17.12, our own): a card materialises out of her ribbon (the light sweeps across
+  it once, `Motion` tokens), tabs slide in from the strip's end, a table's rows arrive in one short stagger, a live value
+  changes with a brief glow; Reduce motion makes every one of them a fade. Designed first in Claude Design (A21.10, step 1).
+
+### A21.3 Cards: results shown from the data, not retyped
+The core idea: the model decides **what** to show and **how**; the rows come from the tool results of that turn, so they are
+real, current, cheap in output tokens, and can't be mistyped.
+- **Her reply** keeps its shape (A17.2): the spoken part, a line `---`, then the screen part, which is Markdown (headings,
+  paragraphs, lists, GFM tables, citations `[n]`) plus **result blocks**, fenced:
+  ````
+  ```results
+  from: jira_search          (a tool call of this turn; the latest if there are several)
+  title: 7 open in this sprint
+  columns: key, summary, status, due
+  where: status != Done
+  sort: due
+  ```
+  ````
+  `from` names the call; `columns` picks fields of its rows; `where`/`sort`/`limit` are a small, closed grammar evaluated by
+  the daemon. An unknown field or a call that didn't happen degrades to her Markdown, never to an error on screen.
+- **No extra model request.** The screen part comes after the spoken part in the same answer, so her voice starts as today
+  and the card streams in behind it. Gate: requests per turn and time to first word unchanged from the A17 baseline (A21.11).
+- **Entity rows.** A result row whose source is an entity the daemon knows (Jira issue, Slack message or thread, PR, commit,
+  todo, time entry, meeting, mail, person, app, file, T3 thread) is drawn as an **entity row**: its glyph, one line, at most two
+  accessories, status as a glyph (the work-view rules of `06-views-katniss.md`), with its own actions (open, and the ops it
+  allows: move, comment, assign, reply, start timer…). ↵ or a click opens its detail **inside the card** (the same detail
+  the work views draw); Esc returns to the list.
+- **Live cards.** A card subscribes to its entities: a moved issue changes in place, a timer counts, a PR's CI glyph turns,
+  a T3 run (A19) shows its steps. Updates come from the stores and events the daemon already has (A18.6's watchers), not from
+  the model; the card says "updated 2 min ago" when its source can't update live.
+- **New blocks** (added to `04-content-rendering.md`, drawn by `Prose`): `results` (a table or list of entity rows with
+  sort and filter state), `entity` (one item: properties, the latest activity, actions), `progress` (a stream's or a run's
+  steps, live), `suggestions` (chips that are also things to say), `preview` (what a yes would send, exactly; already the
+  `mail`/`diff`/callout forms, framed as the floor's item). Existing blocks are used as they are.
+- **Size:** a card shows at most 50 rows (then "Showing 50 of 212 · say 'show all' or open it in the panel"); a table wider
+  than the console scrolls sideways inside the card; a detail is capped as `Long text` says (64 KiB).
+- **Stored:** each turn keeps its screen part (`assistant_turns.screen`, now the Markdown as written, not flattened) and a new
+  `show` (JSON: blocks with the tool results they were built from, redacted and capped), so a tab reopened from history draws
+  the same card without a model call, and says how old it is.
+
+### A21.4 What she writes for the screen (her prompt for it)
+A section of her instructions, versioned like Appendix B's prompts, with worked examples from fixtures:
+- **Answer first.** The first line is the answer as a heading ("7 open in this sprint · 2 overdue"); then the evidence. No
+  preamble, no restating the question, no sign-off, no "here is".
+- **Data as data.** Things with two or more attributes are a `results` block (or a table when they don't come from one tool
+  call); three or fewer plain items are a list; a single item is an `entity`. Never retype rows a tool returned.
+- **Precise where voice is gentle.** IDs, links, exact dates and numbers in digits belong on screen (the voice keeps its rules:
+  no IDs, numbers in words). Truncation is said ("7 of 23").
+- **Only what was found.** Every fact on the card comes from this turn's tools or the working set; when nothing matched, a
+  neutral callout says what was searched.
+- **The next step, as something to say.** Up to three suggestions, each a request she can take as spoken.
+- **Budgets.** The screen part ≤ ≈ 250 words of prose plus blocks; longer detail goes into collapsed sections; a spoken part
+  that would only repeat the card is shortened to its headline ("Seven, two overdue.").
+- **The voice part doesn't point at the screen** every time; "They're on screen" only when the card is the answer (a list of
+  more than five).
+- Judged in the opt-in live evaluation (D49): a yes/no rubric for the screen part (answer first, no filler, data as a block,
+  nothing invented, suggestions sayable), on the eval set, its call count stated first.
+
+### A21.5 Tabs and the floor: what you see is what a yes confirms
+- **A tab is a stream** (A18.2); the overview is the attention queue (A18.2) drawn. Opening a stream opens its tab; ending a
+  stream ("drop the Slack one") closes it, with what it discarded said.
+- **The visible tab holds the floor** (D55, tightening A18.4): a bare yes, no, "send it" or "the second one" applies only to
+  the visible tab's question or preview, within A18.4's 60 s, only if the tab hasn't changed since it was said. Showing another
+  tab moves the floor there; an announcement never switches tabs by itself.
+- **The view follows her only when you aren't reading.** A new stream's tab comes to the front when you asked for it (the
+  request you just made). A stream that finishes or needs you while another tab is in front gets a glow and a count; it comes
+  to the front only if the console has had no key, pointer or scroll for 10 s and nothing else needs you, and then she says why
+  ("The Slack message is sent.").
+- **Switching by voice** is host routing first (A18.3's rules gain one): "show / back to / go to / open + a subject" → the
+  tab whose subject, title or task matches (the working-set matcher of A18.4; ambiguous → she asks "The Jazer message or the
+  Robin one?"); "next / previous tab", "show me everything", "close this", "close the finished ones". When the rules don't
+  match, the model has the tool `console_show {stream}` with the tabs listed in its context.
+
+### A21.6 A view that knows itself
+- **The console reports what is on it** to the daemon, as state, not pixels: the tabs, the visible tab, the card's blocks
+  with their row order after sort and filter, the selected row, what is scrolled into view, the size, whether it has focus
+  (`console_state`, panel → daemon, on change, debounced 200 ms).
+- **She gets it as context** (V4, "this works"): every turn of a stream carries its visible card's rows in order (entity refs
+  and their spoken names, never the whole data), so "the third one", "that issue", "the ones from Robin", "this table" resolve
+  without a search; "what am I looking at?" is answered from it.
+- **Host operations on what is shown, no model:** `card_filter {text|column=value}`, `card_sort {column, order}`,
+  `card_reset`, `card_select {row}`, `card_open {row}`, `card_read {rows?}` (reads rows aloud from their `said`, e.g. "AD-2320,
+  fix login, in progress, due Friday"), `card_copy` (as Markdown), `card_more` ("show all"). The fast path (A17.13) matches
+  their common phrasings; anything else goes to her with the card as context.
+- **Actions on rows are the ops that exist** (D40): "move the first one to In progress" is `jira_transition` on that row's
+  issue, a preview the person confirms on the visible tab (V5).
+- **About itself:** "what's in the other tabs?" (one line each), "close everything that's done", "clear the console",
+  "make it bigger", "open this in the panel" (the same tab in the panel's Assistant view, full keyboard), "pin it" / "unpin".
+
+### A21.7 Focus, size and staying out of the way
+- **Focus only when asked.** The console takes keyboard focus (`WlrKeyboardFocus.OnDemand`) on a click, the console key,
+  or "let me type"; Esc, a click elsewhere, or 30 s idle with an empty input gives it back to the window that had it. An
+  announcement, a new tab or a live update never takes focus.
+- **Folding.** A spoken-only answer folds as today (A17.12). A card stays open while it is used (pointer over it, focus,
+  scroll, a voice request about it) and folds to the pill 45 s after the last use, unless pinned; "bring it back" or a click on
+  the pill reopens it as it was. Esc folds at once.
+- **Placement.** Top centre on the focused output, growing downward; never over a fullscreen window unless summoned; during
+  a screen share or a recorded call the console shows the floor's line only (A17.5's recorded-call rule), and a card opens only when
+  asked. Do Not Disturb keeps the pill still.
+- **Sizes by voice:** "bigger" / "smaller" step through the widths and heights; the choice is kept per tab.
+- **Keys** (`02-keyboard.md`, through `KeyRouter.qml`, only while focused): Ctrl 1–9 tabs, Ctrl 0 overview, Ctrl Tab /
+  Ctrl Shift Tab, ↑↓ rows, ↵ open, Esc back / fold, Ctrl W close tab, Ctrl P pin, Ctrl ↵ open in the panel; the console key
+  to summon it is a new global binding (asks the human first: it changes `~/.config/hypr`).
+
+### A21.8 Where it is built (one project, D47)
+- **One conversation component, two hosts.** `ConversationView.qml` (tabs, turns, cards, input) is drawn by the Island's
+  console and by the panel's Assistant view, so the two never disagree; the panel is the console with more room and full
+  keyboard. The panel ext's Markdown views for the assistant are retired once the component lands.
+- **State is the daemon's** (D40: nothing is computed only in the UI): tabs, turns, cards, sort/filter state, the floor. The
+  panel draws and reports; every button, key and gesture is an op. Ops (each with its capability entry, `said`, undo where
+  local, fake-model test, V2–V12): `console_open {stream?}`, `console_close`, `console_pin {on}`, `console_size {step}`,
+  `console_show {stream | overview}`, `console_close_tab {stream | done}`, `console_state` (panel only, `EXCLUDED` from her
+  tools: it is the view's own report), and the `card_*` ops of A21.6.
+- **Wire:** a new `hello` capability `island-console`; the `assistant` topic gains `tab` and `card` events (a card's blocks,
+  then patches: rows changed, sort, filter, live updates). Older panels keep A17.12's face.
+- **Engine:** `split_reply` keeps the screen part as written; a `show` builder resolves `results` blocks against the turn's
+  tool results (redacted first, §1.6) and emits blocks; live cards register with A18.6's watchers by entity.
+- **Design system first:** `01-anatomy.md` (the console's shapes and sizes), `02-keyboard.md` (its keys), `03-motion.md` (card,
+  tab and row motion), `04-content-rendering.md` (the new blocks), a `components/Console` spec with every shape and state in
+  light and dark; the human signs off before gallery baselines change.
+
+### A21.9 Privacy
+- The screen shows what she found, on this machine; what is shown follows the rules of what she may read (window titles never;
+  clipboard entries only the ones asked about, D38; secret files never).
+- `console_state` goes to her model as entity refs and spoken names only; the card's full data stays in the daemon.
+- The stored `show` is redacted before it is written, like `say` and `screen` (§1.6), and kept with its conversation (7 days).
+
+### A21.10 Order of work
+1. **Design in Claude Design** ("Katniss — Console"): every shape, a turn, the Jira results card, an entity detail, a preview,
+   tabs with each state, the overview, focus and fold, in four themes, as a prototype that moves; the human picks and signs
+   off. Then `design/system/` as A21.8 says.
+2. **Cards without tabs** (needs no A18): the screen part kept, `results` blocks, entity rows, the prompt (A21.4), the Card
+   shape on today's single conversation. Spike C1 first.
+3. **The console:** focus, folding, history, input, the panel as a second host, the smooth lede.
+4. **The view that knows itself:** `console_state`, the `card_*` ops, rows as context.
+5. **Tabs** (after A18.3–A18.4): a tab per stream, the floor on the visible tab, switching by voice, the overview.
+6. **Live cards** (after A18.6): entities updating in place.
+
+### A21.11 Spikes (before building)
+- **C1, her screen part:** with the new instructions, the eval set's requests (dry run, D49) answered live: well-formed
+  `results` blocks ≥ 95 %, no invented rows, output tokens and time to first word against today; requests per turn unchanged
+  (≈ 40 model requests, asked first).
+- **C2, a surface that grows:** in Quickshell 0.3.x on Hyprland 0.56, resizing a layer-shell surface each frame vs drawing
+  inside a fixed largest surface with an input mask that follows the card: frame time (p95 ≤ 16.7 ms), CPU (≤ 3 % animating,
+  0 % at rest), clicks through the empty part, and whether `OnDemand` focus returns to the previous window on Esc.
+- **C3, switching words:** 40 phrasings of "show me X" against fake tabs through the host rules: the right tab ≥ 95 %, never
+  a wrong tab silently (no model).
+- **C4, reading:** the human judges a recording of scenario 1–4 with fake data: sizes, folding, the 10 s follow rule.
+
+### A21.12 Tests (fake `claude`, fake stores and events; no model)
+- A reply with a `results` block draws the rows of that turn's tool result, with columns, filter and sort as written; a
+  block naming a missing call or field falls back to her Markdown.
+- "Only the overdue ones", "sort by priority", "the third one", "read them to me", "copy that" run with no model request.
+- "Move the first one to In progress" makes a preview on that row's issue; confirmed, the row's status changes in place.
+- Two streams: two tabs; a bare yes confirms only the visible tab's preview; switching tabs moves the floor; a finished
+  stream in the background glows and counts, and comes forward only after 10 s without use.
+- "Show me what happened with the Slack task" → that tab; an ambiguous one asks.
+- A tab reopened from history draws its card from `show`, with its age, without a model call.
+- The console never takes focus on its own; Esc returns focus.
+- Island harness (offscreen): every shape and state of `components/Console`, in light and dark; the keymap check.
+
+### A21 acceptance
+With fake `claude`, fake Jira and fake `slack-mcp`: "how many of my Jira tasks are pending?" → spoken "Seven, two overdue",
+the card shows the seven issues of the fake store (key, summary, status, due), overdue first; "only the overdue ones" → two
+rows, no model request; "move the first one to In progress" → preview on that row → "yes" → the row's status changes in
+place. Then "tell Jazer on Slack I'm on it" → a second tab with the preview → "yes" → sent once; "show me the Jira one" → the
+filtered table as left; a bare "yes" with the Jira tab visible confirms nothing on the Slack tab. Gates: requests per turn and
+time to first word unchanged from A17's baseline; the card drawn ≤ 150 ms after her screen part ends; Island CPU 0 % at rest,
+≤ 3 % animating. By the human, once, live (call count stated first).
+
+---
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

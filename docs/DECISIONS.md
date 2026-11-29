@@ -535,3 +535,20 @@ turns, never the first sentence; offered only with a Qwen voice;
 (4) non-verbal sound effects ([sigh], [laugh], …) are not used: they made her slower for little gain.
 Measured first: PROGRESS 2026-11-29 (Qwen Katniss live: first word 0.71 s, answer 5.5 s, slow-turn silence ≤ 3.1 s;
 ≈ 190 MB RAM + ≈ 2.3 GB GPU memory while loaded, unloaded after five idle minutes; styles on with no change in speed).
+
+## D55. The Island becomes her console (human, 2026-11-29; the details are the agent's proposal, PLAN A21)
+The human: results, not names ("shows me the results actually with the Jira tasks … doesn't have to match the voice … tables"),
+an Island that "can stretch as much as needed", "redesigned like a chatbot UI" because after A18 it becomes "my only way of
+interacting with Katniss"; "another tab" per unrelated request, switched by voice ("show me what happened with the Slack task");
+"intelligent and self aware"; a prompt written for "direct and to the point" text that is "more detailed" than the voice;
+"an orchestrator which I can control via voice". Recorded as PLAN A21: (1) every answer may carry a **card** for the screen,
+shown in the Island, not paced to her voice; the voice stays short (A17.2's spoken part); (2) **results are drawn from the
+turn's tool results** (`results` blocks naming a call), never retyped by the model, and cost no extra model request;
+(3) the Island grows to fit (up to 70 % of the screen height, three widths) and becomes a **console**: a chat of turns, an
+input line, keyboard focus only when asked; this lifts A17.12's three lines and A17.5's 120 characters; (4) **one tab per
+A18 stream**, switched by voice or keys; (5) **the visible tab holds the floor**: a bare yes confirms only what is on screen
+(tightens A18.4 / D51 (3)); the view never switches tabs by itself while the person is using it; (6) the console **reports
+what it shows** to the daemon, and her streams get it as context, so "the third one" and "only the overdue ones" work; filter,
+sort and read-aloud are host ops with no model; (7) one conversation component draws both the Island console and the panel's
+Assistant view. Supersedes A18.9.
+
