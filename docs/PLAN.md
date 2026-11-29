@@ -3795,7 +3795,7 @@ which; measured against the S1 baseline (first word median ≈ 3 s, 0.8 s withou
 
 ### A22 acceptance
 
-A22.2's nine scenarios done live by voice through the talk key and the console, with the steps, tools, previews and timings
+A22.2's ten scenarios (the tenth in A22.16) done live by voice through the talk key and the console, with the steps, tools, previews and timings
 pasted into PROGRESS; the voice set at ≥ 90 % of steps right (topic, tool, target) with nothing changed that wasn't asked;
 first word median ≤ 4 s (to be improved by A22.11); no word-list routing left in the engine; all tests and gates green.
 
