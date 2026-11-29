@@ -547,8 +547,14 @@ turn's tool results** (`results` blocks naming a call), never retyped by the mod
 (3) the Island grows to fit (up to 70 % of the screen height, three widths) and becomes a **console**: a chat of turns, an
 input line, keyboard focus only when asked; this lifts A17.12's three lines and A17.5's 120 characters; (4) **one tab per
 A18 stream**, switched by voice or keys; (5) **the visible tab holds the floor**: a bare yes confirms only what is on screen
-(tightens A18.4 / D51 (3)); the view never switches tabs by itself while the person is using it; (6) the console **reports
+(tightens A18.4 / D51 (3)); the view never switches tabs by itself: a background tab glows and counts, and the person
+switches to it by voice or keys; (6) the console **reports
 what it shows** to the daemon, and her streams get it as context, so "the third one" and "only the overdue ones" work; filter,
-sort and read-aloud are host ops with no model; (7) one conversation component draws both the Island console and the panel's
-Assistant view. Supersedes A18.9.
+sort and read-aloud are host ops with no model; (7) the console is her only screen, with A17.12's animated personality at every
+size; the panel's Assistant view is retired. Supersedes A18.9.
+**Answers of 2026-11-29:** (8) the talk key (Super+Alt+A) opens the console: hold to talk as today, a tap to type; no new
+binding ("normal super alt a opens it … console is anyways my primary area to interact with Katniss and its size anyways
+depends on the response"); (9) the sizes (up to 70 % of the height, widths 560/720/880, folding 45 s after last use) "work
+for now"; (10) a finished background stream only glows ("I can switch to it via voice"); (11) "only console, with same
+animated personality".
 

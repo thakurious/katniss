@@ -3307,7 +3307,7 @@ lives in the Katniss view" (D55).
 - **The Island** (`ui/qml/Katniss/Island.qml`, `VoiceIsland.qml`): a layer-shell surface on the overlay layer, top centre,
   `keyboardFocus: None`, its height following its content (560 px wide in voice shapes; the screen is 1536×960 logical at
   ×1.25). Its state comes from `katnissd` (`face.rs`, activity `katniss.voice`), its light from `voice_level`.
-- **Her screen in the panel** (A17.5, `panel_ext/assistant.rs`): the conversation as one reading surface (turn headings,
+- **Her screen in the panel** (A17.5, retired by this phase, `panel_ext/assistant.rs`): the conversation as one reading surface (turn headings,
   steps as a timeline, previews as callouts, Undo), live from the `assistant` topic.
 - **A18** (planned): streams, the floor, tasks, the attention queue, the working set, drafts. This phase is their face.
 
@@ -3330,10 +3330,11 @@ lives in the Katniss view" (D55).
    "1 new"; she says it at the next pause (A18.5).
 7. **A yes goes to what you see.** With two previews open, the one on the visible tab is the floor; a bare "yes" can only
    confirm that one (A18.4's rule, made visible).
-8. **A real chat when you want one.** Click the Island or press the console key: it takes keyboard focus, shows an input
-   line, and the history of each tab scrolls; type a follow-up, Esc gives focus back to the window you were in.
+8. **A real chat when you want one.** A tap of the talk key (Super+Alt+A) or a click on the Island: it takes keyboard
+   focus, shows an input line, and the history of each tab scrolls; type a follow-up, Esc gives focus back to the window you
+   were in. Holding the key talks, as today, with the console open.
 9. **It gets out of the way.** A spoken-only answer folds back as today. A card stays while you use it, then folds to the
-   pill with its tab count; "hide", "bring it back", "bigger", "smaller", "pin it", and "open it in the panel" work by voice.
+   pill with its tab count; "hide", "bring it back", "bigger", "smaller" and "pin it" work by voice.
 
 ### A21.2 The console's anatomy
 - **Shapes** (one surface, one activity, growing out of A17.12's face; never a second window):
@@ -3393,7 +3394,7 @@ real, current, cheap in output tokens, and can't be mistyped.
   sort and filter state), `entity` (one item: properties, the latest activity, actions), `progress` (a stream's or a run's
   steps, live), `suggestions` (chips that are also things to say), `preview` (what a yes would send, exactly; already the
   `mail`/`diff`/callout forms, framed as the floor's item). Existing blocks are used as they are.
-- **Size:** a card shows at most 50 rows (then "Showing 50 of 212 · say 'show all' or open it in the panel"); a table wider
+- **Size:** a card shows at most 50 rows (then "Showing 50 of 212 · say 'show all'", which pages the rest in); a table wider
   than the console scrolls sideways inside the card; a detail is capped as `Long text` says (64 KiB).
 - **Stored:** each turn keeps its screen part (`assistant_turns.screen`, now the Markdown as written, not flattened) and a new
   `show` (JSON: blocks with the tool results they were built from, redacted and capped), so a tab reopened from history draws
@@ -3423,10 +3424,10 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - **The visible tab holds the floor** (D55, tightening A18.4): a bare yes, no, "send it" or "the second one" applies only to
   the visible tab's question or preview, within A18.4's 60 s, only if the tab hasn't changed since it was said. Showing another
   tab moves the floor there; an announcement never switches tabs by itself.
-- **The view follows her only when you aren't reading.** A new stream's tab comes to the front when you asked for it (the
-  request you just made). A stream that finishes or needs you while another tab is in front gets a glow and a count; it comes
-  to the front only if the console has had no key, pointer or scroll for 10 s and nothing else needs you, and then she says why
-  ("The Slack message is sent.").
+- **The view moves only when you move it** (the human, D55). A new stream's tab comes to the front only when it is the
+  request you just made. A stream that finishes or needs you while another tab is in front never comes forward by itself: its
+  tab glows and counts "1 new", she says it at the next pause (A18.5), and you switch to it by voice ("show me the Slack one")
+  or keys.
 - **Switching by voice** is host routing first (A18.3's rules gain one): "show / back to / go to / open + a subject" → the
   tab whose subject, title or task matches (the working-set matcher of A18.4; ambiguous → she asks "The Jazer message or the
   Robin one?"); "next / previous tab", "show me everything", "close this", "close the finished ones". When the rules don't
@@ -3446,10 +3447,14 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - **Actions on rows are the ops that exist** (D40): "move the first one to In progress" is `jira_transition` on that row's
   issue, a preview the person confirms on the visible tab (V5).
 - **About itself:** "what's in the other tabs?" (one line each), "close everything that's done", "clear the console",
-  "make it bigger", "open this in the panel" (the same tab in the panel's Assistant view, full keyboard), "pin it" / "unpin".
+  "make it bigger", "pin it" / "unpin".
 
 ### A21.7 Focus, size and staying out of the way
-- **Focus only when asked.** The console takes keyboard focus (`WlrKeyboardFocus.OnDemand`) on a click, the console key,
+- **The talk key opens it** (the human, D55: "normal Super Alt A opens it"; no new binding). Key down opens the console
+  (or the face, when there is nothing to show yet) and listens, as today; a **tap** (released within 300 ms with no speech
+  heard; today such a press is dropped as too short, A17.4) opens the console with keyboard focus for typing; a tap while it has
+  focus folds it. Hyprland's binding is unchanged; the press and release already reach `katnissd`.
+- **Focus only when asked.** The console takes keyboard focus (`WlrKeyboardFocus.OnDemand`) on a click, a tap of the talk key,
   or "let me type"; Esc, a click elsewhere, or 30 s idle with an empty input gives it back to the window that had it. An
   announcement, a new tab or a live update never takes focus.
 - **Folding.** A spoken-only answer folds as today (A17.12). A card stays open while it is used (pointer over it, focus,
@@ -3458,15 +3463,18 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - **Placement.** Top centre on the focused output, growing downward; never over a fullscreen window unless summoned; during
   a screen share or a recorded call the console shows the floor's line only (A17.5's recorded-call rule), and a card opens only when
   asked. Do Not Disturb keeps the pill still.
-- **Sizes by voice:** "bigger" / "smaller" step through the widths and heights; the choice is kept per tab.
+- **Size follows the answer** (the human: "its size anyways depends on the response"): the console is as big as its
+  content within the limits of A21.2 (agreed "for now", D55); "bigger" / "smaller" step through them, kept per tab.
 - **Keys** (`02-keyboard.md`, through `KeyRouter.qml`, only while focused): Ctrl 1–9 tabs, Ctrl 0 overview, Ctrl Tab /
-  Ctrl Shift Tab, ↑↓ rows, ↵ open, Esc back / fold, Ctrl W close tab, Ctrl P pin, Ctrl ↵ open in the panel; the console key
-  to summon it is a new global binding (asks the human first: it changes `~/.config/hypr`).
+  Ctrl Shift Tab, ↑↓ rows, ↵ open, Esc back / fold, Ctrl W close tab, Ctrl P pin.
 
 ### A21.8 Where it is built (one project, D47)
-- **One conversation component, two hosts.** `ConversationView.qml` (tabs, turns, cards, input) is drawn by the Island's
-  console and by the panel's Assistant view, so the two never disagree; the panel is the console with more room and full
-  keyboard. The panel ext's Markdown views for the assistant are retired once the component lands.
+- **The console is her only screen** (the human, D55). `ConversationView.qml` (tabs, turns, cards, input) lives in the
+  Island and carries her animated personality: A17.12's ribbon, light and shapes are the console's own top edge and voice,
+  so it breathes while she works and glows while she speaks at every size, not only in the bar. The panel's Assistant view
+  (A17.5, `panel_ext/assistant.rs`, the "Talk to Katniss" command and its views) is retired when the console lands; the
+  command stays as a way to open the console (`console_open`), and `06-views-katniss.md` → Assistant points to the console
+  spec.
 - **State is the daemon's** (D40: nothing is computed only in the UI): tabs, turns, cards, sort/filter state, the floor. The
   panel draws and reports; every button, key and gesture is an op. Ops (each with its capability entry, `said`, undo where
   local, fake-model test, V2–V12): `console_open {stream?}`, `console_close`, `console_pin {on}`, `console_size {step}`,
@@ -3492,7 +3500,8 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
    off. Then `design/system/` as A21.8 says.
 2. **Cards without tabs** (needs no A18): the screen part kept, `results` blocks, entity rows, the prompt (A21.4), the Card
    shape on today's single conversation. Spike C1 first.
-3. **The console:** focus, folding, history, input, the panel as a second host, the smooth lede.
+3. **The console:** focus, the talk key's tap, folding, history, input, her face at every size, the smooth lede; the
+   panel's Assistant view retired.
 4. **The view that knows itself:** `console_state`, the `card_*` ops, rows as context.
 5. **Tabs** (after A18.3–A18.4): a tab per stream, the floor on the visible tab, switching by voice, the overview.
 6. **Live cards** (after A18.6): entities updating in place.
@@ -3506,7 +3515,7 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
   0 % at rest), clicks through the empty part, and whether `OnDemand` focus returns to the previous window on Esc.
 - **C3, switching words:** 40 phrasings of "show me X" against fake tabs through the host rules: the right tab ≥ 95 %, never
   a wrong tab silently (no model).
-- **C4, reading:** the human judges a recording of scenario 1–4 with fake data: sizes, folding, the 10 s follow rule.
+- **C4, reading:** the human judges a recording of scenario 1–4 with fake data: sizes, folding, the glow and count of a tab in the background.
 
 ### A21.12 Tests (fake `claude`, fake stores and events; no model)
 - A reply with a `results` block draws the rows of that turn's tool result, with columns, filter and sort as written; a
@@ -3514,7 +3523,7 @@ A section of her instructions, versioned like Appendix B's prompts, with worked 
 - "Only the overdue ones", "sort by priority", "the third one", "read them to me", "copy that" run with no model request.
 - "Move the first one to In progress" makes a preview on that row's issue; confirmed, the row's status changes in place.
 - Two streams: two tabs; a bare yes confirms only the visible tab's preview; switching tabs moves the floor; a finished
-  stream in the background glows and counts, and comes forward only after 10 s without use.
+  stream in the background glows and counts and never comes forward by itself.
 - "Show me what happened with the Slack task" → that tab; an ambiguous one asks.
 - A tab reopened from history draws its card from `show`, with its age, without a model call.
 - The console never takes focus on its own; Esc returns focus.
