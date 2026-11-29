@@ -490,12 +490,8 @@ pub fn run_armed(d: &Arc<Daemon>, t: &Task, ctx: &Value) -> Result<Value, String
     let tool = a["tool"].as_str().ok_or("no action")?;
     let mut args = a["args"].clone();
     fill(&mut args, ctx);
-    let op = katniss_core::capabilities::CAPABILITIES
-        .iter()
-        .find(|c| {
-            c.target == katniss_core::capabilities::Target::Katniss
-                && (c.op == tool || c.tools.contains(&tool))
-        })
+    let op = katniss_core::capabilities::of_tool(tool)
+        .next()
         .map(|c| c.op)
         .ok_or("that action isn't mine")?;
     let r = super::engine::run_as_person(d, op, args).map_err(|e| e.1)?;

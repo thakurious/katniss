@@ -278,7 +278,9 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
             .map_err(|e| e.to_string())
             .and_then(|g| gmail::send(&conn, &g, &claimed)),
         "social" => crate::social::send(&conn, &claimed),
-        "t3" => crate::t3::confirmed(d, &claimed),
+        // A prompt sent to a thread (A18, watched) is the engine's; every other coding action is A19's.
+        "t3" if claimed.action.kind == "send" => crate::t3::confirmed(d, &claimed),
+        "t3" => crate::t3_ops::confirmed(d, &claimed),
         other => Err(format!("{other} has no write-back")),
     };
     let error = outcome.as_ref().err().cloned();

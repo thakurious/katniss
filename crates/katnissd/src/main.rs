@@ -30,6 +30,7 @@ mod state;
 mod system;
 mod systemd;
 mod t3;
+mod t3_ops;
 mod todos_watch;
 mod trace;
 mod understand;
@@ -130,6 +131,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     worklog::spawn(d.clone());
     connectors::spawn(d.clone());
     social::spawn(d.clone());
+    t3_ops::spawn(d.clone());
     face::spawn(d.clone());
     assistant::engine::init(&d);
     wake::spawn(d.clone());

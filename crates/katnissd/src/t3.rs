@@ -5,7 +5,7 @@
 //!
 //! The poller reads `events/poll` every `t3.poll_secs`; on its first read after a (re)start it reconciles: each thread
 //! a live task watches is read (`t3_thread_read`) and a run that settled while Katniss was away becomes the event it
-//! implies, once (A19.2). Not built: the sign-in (A19.1), the event stream, `tools/list` coverage.
+//! implies, once (A19.2). The sign-in and the rest of T3 by voice are `t3_ops` (A19).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,17 +32,22 @@ fn config(d: &Daemon) -> katniss_core::config::Config {
     katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone())
 }
 
-/// The client, when T3 is switched on and signed in.
+/// The client, when T3 runs and the sign-in is valid. A valid sign-in is what turns T3 on (A19.1: the sign-in writes
+/// no setting, the running daemon refuses keys it doesn't know); `t3.enabled` still turns it on by hand.
 pub fn connect(d: &Daemon) -> Result<T3, String> {
+    use katniss_connect::t3_signin::{status, SignIn};
     let cfg = config(d);
-    if !cfg.t3.enabled {
-        return Err("T3 isn't connected (A19's sign-in)".into());
-    }
     let url = client::endpoint(&cfg.t3.url, &d.paths.home)
         .ok_or("T3 isn't running: I can't find its server")?;
     let secrets = katniss_connect::secrets::from_config(&cfg.social.secrets, &d.paths.config_dir);
-    let token = secrets.get(client::TOKEN).ok_or("sign in to T3 first")?;
-    Ok(T3::new(&url, &token))
+    match status(secrets.as_ref(), now()) {
+        SignIn::Missing => Err("I'm not signed in to T3 yet: say \"sign in to T3\"".into()),
+        SignIn::Expired => Err("my T3 sign-in ran out: say \"sign in to T3\" to renew it".into()),
+        SignIn::Valid { .. } => {
+            let token = secrets.get(client::TOKEN).ok_or("sign in to T3 first")?;
+            Ok(T3::new(&url, &token))
+        }
+    }
 }
 
 /// `t3_threads {query?, limit?}`: coding threads by title, newest first, from the collector's copy (no call).
@@ -173,6 +178,19 @@ pub fn pr_merge(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     if let Some(t) = str_of(p, "thread") {
         args["threadId"] = json!(t);
     }
+    if let Some(r) = str_of(p, "repository") {
+        args["repository"] = json!(r);
+    }
+    // T3 merges only the head it was shown (`expectedHeadSha`, API-NOTES): read it first, so a push since the
+    // person's yes is never merged unseen.
+    let read = t3
+        .call("pull_request_read", args.clone())
+        .map_err(|e| (Code::Internal, e))?;
+    let head = read["headSha"]
+        .as_str()
+        .or_else(|| read["pullRequest"]["headSha"].as_str())
+        .ok_or((Code::Internal, format!("T3 didn't say PR {number}'s head")))?;
+    args["expectedHeadSha"] = json!(head);
     t3.call("pull_request_merge", args)
         .map_err(|e| (Code::Internal, e))?;
     Ok(json!({"pr": number, "merged": true, "said": format!("Merged PR {number}.")}))
@@ -220,9 +238,7 @@ static STARTED: std::sync::Once = std::sync::Once::new();
 
 /// Starts the poller when T3 is switched on.
 pub fn spawn(d: Arc<Daemon>) {
-    if !config(&d).t3.enabled {
-        return;
-    }
+    // Always: the loop waits quietly until T3 runs and a sign-in is valid (the sign-in turns it on, A19.1).
     STARTED.call_once(|| {
         std::thread::Builder::new()
             .name("t3-events".into())
@@ -243,7 +259,7 @@ fn poll_loop(d: &Arc<Daemon>) {
             reconciled = false;
         }
         let Some(c) = client.as_ref() else {
-            std::thread::sleep(every.max(Duration::from_secs(5)));
+            std::thread::sleep(every.max(Duration::from_secs(30)));
             continue;
         };
         if !reconciled {
@@ -277,15 +293,16 @@ fn reconcile(d: &Arc<Daemon>, c: &T3) {
         let Some(thread) = t.condition["thread"].as_str() else {
             continue;
         };
+        // T3's thread read has the views `messages` and `activity`; its status is in `thread` (API-NOTES, A19).
         let Ok(r) = c.call(
             "t3_thread_read",
-            json!({"threadId": thread, "view": "status"}),
+            json!({"threadId": thread, "limit": 1, "maxCharsPerItem": 2000}),
         ) else {
             continue;
         };
-        let status = r["status"]
+        let status = r["thread"]["status"]
             .as_str()
-            .or_else(|| r["thread"]["status"].as_str())
+            .or_else(|| r["status"].as_str())
             .unwrap_or("");
         if matches!(
             status,
@@ -296,9 +313,9 @@ fn reconcile(d: &Arc<Daemon>, c: &T3) {
             } else {
                 status
             };
-            let run = r["runId"]
+            let run = r["thread"]["latestRunId"]
                 .as_str()
-                .or_else(|| r["lastRunId"].as_str())
+                .or_else(|| r["runId"].as_str())
                 .unwrap_or("last");
             let ev = json!({"id": format!("reconcile:{thread}:{run}"), "type": "thread.run_settled",
                             "threadId": thread, "outcome": outcome, "output": r["output"]});

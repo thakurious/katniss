@@ -73,11 +73,20 @@ def call_tool(name, args):
         if not os.path.exists(path("no-settle")):
             threading.Timer(SETTLE, settle, [tid]).start()
         return {"ok": True, "threadId": tid, "runId": f"run-{int(time.time() * 1000)}"}
+    # As the real T3 (API-NOTES): a merge needs the head it was shown; a thread read has no "status" view and keeps
+    # the status in "thread".
+    if name == "pull_request_read":
+        return {"number": args.get("number"), "state": "open", "headSha": "abc123"}
     if name == "pull_request_merge":
+        if args.get("expectedHeadSha") != "abc123":
+            raise ValueError("expectedHeadSha is required")
         return {"merged": True, "number": args.get("number")}
     if name == "t3_thread_read":
+        if args.get("view") not in (None, "messages", "activity"):
+            raise ValueError("unknown view")
         t = threads().get(args.get("threadId"), {"status": "running"})
-        return {"status": t["status"], "output": t.get("output")}
+        return {"thread": {"threadId": args.get("threadId"), "status": t["status"],
+                           "latestRunId": "run-last"}, "items": [], "output": t.get("output")}
     return {"ok": True}
 
 

@@ -17,7 +17,8 @@ pub const INSTRUCTIONS: &str = "These tools are your own abilities on the person
 timers, files, clipboard and system controls, and their settings. Reads run at once. Changes to their own todos, timers and \
 time run and can be undone. Anything that reaches another person or service, ends the session or a process, deletes, changes \
 a setting or uses the model subscription comes back as a preview or a question that waits for the person's own yes: say \
-what it will do and stop. You can never confirm. When unsure what they mean, call ask_person.";
+what it will do and stop. You can never confirm. A tool marked [undo] runs at once and can be undone, [preview] makes \
+a preview the person confirms, [needs yes] waits for the person's yes. When unsure what they mean, call ask_person.";
 
 /// The tool's name for a capability no agent tool reaches: the op, with the variant for ops that do several things by
 /// an argument (`meeting_forget`, `meeting_discard`); the panel's `system_run` is one tool for all its kinds.
@@ -26,6 +27,9 @@ fn name_of(c: &Capability) -> String {
         (Target::Katniss, "meeting_do", Some(v)) => format!("meeting_{v}"),
         (Target::Katniss, "meeting_stop", Some(v)) => format!("meeting_{v}"),
         (Target::Panel, op, _) => op.to_string(),
+        // The coding threads (T3, A19) are her own ability to her: `t3_start` is `coding_start` (tool names are
+        // letters and underscores, and what she reads names no product).
+        (Target::Katniss, op, _) if op.starts_with("t3_") => format!("coding_{}", &op[3..]),
         (_, op, _) => op.to_string(),
     }
 }
@@ -33,9 +37,10 @@ fn name_of(c: &Capability) -> String {
 fn reach(class: CapClass) -> &'static str {
     match class {
         CapClass::Read => "",
-        CapClass::Local => " Runs at once; it can be undone.",
-        CapClass::Outside => " Makes a preview the person confirms.",
-        CapClass::System => " Waits for the person's yes.",
+        // Said once in INSTRUCTIONS; every tool re-reads its tag on each request (the list's budget, 2026-11-29).
+        CapClass::Local => " [undo]",
+        CapClass::Outside => " [preview]",
+        CapClass::System => " [needs yes]",
         CapClass::Spend => " Uses the model subscription, so it waits for the person's yes.",
     }
 }
@@ -288,7 +293,8 @@ mod tests {
         let forget = tools.iter().find(|t| t.name == "meeting_forget").unwrap();
         assert!(forget.schema["properties"].get("action").is_none());
         assert!(
-            forget.description.contains("person's yes"),
+            forget.description.contains("[needs yes]")
+                && INSTRUCTIONS.contains("[needs yes] waits for the person's yes"),
             "{}",
             forget.description
         );
@@ -321,9 +327,19 @@ mod tests {
     #[test]
     fn her_tool_list_stays_small() {
         let tools = all();
+        // What her server sends (`tools/list` in the assistant scope): name, title, description and the compact schema
+        // (`published`). Measured on the raw schema before 2026-11-29, which she never reads and which left the title out.
         let text: String = tools
             .iter()
-            .map(|t| format!("{}{}{}", t.name, t.description, t.schema))
+            .map(|t| {
+                format!(
+                    "{}{}{}{}",
+                    t.name,
+                    if t.title == t.name { "" } else { t.title },
+                    t.description,
+                    super::super::published(&t.schema)
+                )
+            })
             .collect();
         let bytes = text.len() + INSTRUCTIONS.len();
         // ≈ 4 bytes a token.

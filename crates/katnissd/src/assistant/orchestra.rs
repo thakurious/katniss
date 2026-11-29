@@ -301,6 +301,11 @@ const YES: &[&str] = &[
     "please do",
     "yes please do",
     "arm it",
+    // Her coding-thread previews ask "Start it?" and "Post it?" (A19.3).
+    "start it",
+    "yes start it",
+    "post it",
+    "yes post it",
 ];
 
 const NO: &[&str] = &[

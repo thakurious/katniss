@@ -273,3 +273,45 @@ Sources: docs.x.com pages and X staff answers on devcommunity.x.com; help.x.com 
 - **Automation:** a human-reviewed draft sent only on an explicit click is ordinary posting, not automation (staff
   [#274315](https://devcommunity.x.com/t/274315/2), [#277741](https://devcommunity.x.com/t/277741/2)); unattended posting needs the
   Automated label ([developer-guidelines](https://docs.x.com/developer-guidelines)). `made_with_ai` on create is for AI-generated media.
+
+## 7. T3 Code's outside-agents MCP endpoint (A19; source `pingdotgg/t3code` at `d1a1ede5`, live 0.1.14-nightly.20261127.5332, read 2026-11-29)
+
+No agent turns were spent; the shapes below come from T3's source, its discovery documents (unauthenticated GETs) and
+the live server's own tool schemas and replies (read-only calls: `t3_thread_list`, `t3_project_list`,
+`orchestrator_capabilities`). Katniss is not signed in yet (spike T1 needs the human's approval in the browser).
+
+- **Endpoint:** `origin` of `~/.t3/userdata/server-runtime.json` (`http://127.0.0.1:3773`; the server binds `0.0.0.0`)
+  + `/mcp`. JSON-RPC 2.0 POSTs, `Accept: application/json, text/event-stream`; `initialize` returns `Mcp-Session-Id`,
+  sent on every later request. 401/403 without a valid bearer token.
+- **Discovery:** `GET /.well-known/oauth-authorization-server` → `authorization_endpoint` `/oauth/mcp/authorize`,
+  `token_endpoint` `/oauth/mcp/token`, `registration_endpoint` `/oauth/mcp/register`, `revocation_endpoint`
+  `/oauth/mcp/revoke`; `grant_types_supported: [authorization_code]` (no refresh), `code_challenge_methods_supported:
+  [S256]`, `token_endpoint_auth_methods_supported: [none]`, scopes `orchestration:read orchestration:operate`,
+  `authorization_response_iss_parameter_supported: true`. `GET /.well-known/oauth-protected-resource/mcp` → `resource`
+  `{origin}/mcp`.
+- **Register** (JSON): `{client_name, redirect_uris[], token_endpoint_auth_method: "none"}` → 201 `{client_id, …}`.
+  The client id is signed by T3 (stateless). Redirects: `https:`, or `http:` on `localhost`/`127.0.0.1`/`[::1]`;
+  loopback redirects match on any port (RFC 8252 §7.3), path and query must match.
+- **Authorize** (GET, in the browser): `response_type=code&client_id&redirect_uri&state&code_challenge&
+  code_challenge_method=S256&resource&scope`. The person approves (an authorized T3 window, T3 Connect, or a pairing code
+  from `t3 auth pairing create`) and picks Read only / Supervised / Edits / Auto / Full access. The redirect carries
+  `code`, `state` and `iss`; errors `error` and `error_description`.
+- **Token** (form-encoded): `grant_type=authorization_code&code&redirect_uri&client_id&code_verifier&resource` →
+  `{access_token, token_type: "Bearer", expires_in (≈ 30 days), scope}`. A code is spent even when a later check fails.
+- **Revoke** (form-encoded): `token`, `token_type_hint`.
+- **Reply shapes used:** `t3_thread_list` → `{threads[{threadId, projectId, title, status, pendingRequestCount,
+  openPullRequestCount, providerInstanceId, model, runtimeMode, interactionMode, latestRunId, settled, snoozed, pinned,
+  parentThreadId, createdAt, updatedAt, …}], nextCursor, total}`; statuses `idle preparing queued starting running
+  waiting completed interrupted failed cancelled rolled_back`. `t3_thread_read` → `{thread{… as above, worktreePath,
+  activeRunId, runCount}, items[{type, text, title, status, …}], nextPosition}`; views `messages`, `activity`.
+  `t3_project_list` → `{projects[{id, title, workspaceRoot, repositoryIdentity{displayName, owner, name}, archivedAt,
+  deletedAt, defaultModelSelection}], nextCursor}`. `orchestrator_capabilities` → `{providers[{providerInstanceId,
+  driverKind, displayName, models[{id, label, options[{id, values, default}]}], constraints[]}]}`; a non-empty
+  `constraints` means the provider can't run (signed out, disabled, unpaid).
+- **Writes used:** `t3_thread_launch {projectId, title, message, modelSelection{instanceId, provider, model, options[{id,
+  value}]}, runtimeMode, interactionMode, workspaceStrategy{type: root|worktree, baseRef, branch, startFromOrigin},
+  outputSchema, clientRequestId}` (retry with the same `clientRequestId`); `t3_pending_request respond {threadId,
+  requestId, answers{<question id>: value}}`; `t3_thread_organize {threadId, action, snoozedUntil}`; `t3_thread_update
+  {threadId, action: rename|regenerate_title, title}`; `t3_thread_configure {threadId, modelSelection}` (no
+  `modelSelection` reads it); `t3_queue {threadId, action, queuedRunId, text, beforeRunId, targetRunId}`;
+  `pull_request_merge` requires `expectedHeadSha`; `pull_request_create`/`update` work only inside a thread.

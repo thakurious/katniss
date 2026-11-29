@@ -189,7 +189,9 @@ impl Server {
 
     fn tool_list(&self) -> Value {
         json!({"tools": self.tools.iter().map(|t| json!({
-            "name": t.name, "title": t.title, "description": t.description, "inputSchema": if self.compact { published(&t.schema) } else { t.schema.clone() },
+            // Her list leaves out a title that only repeats the name (most generated tools): read on every request.
+            "name": t.name, "title": if self.compact && t.title == t.name { None } else { Some(t.title) },
+            "description": t.description, "inputSchema": if self.compact { published(&t.schema) } else { t.schema.clone() },
             "annotations": {
                 "title": t.title,
                 "readOnlyHint": t.class == Class::Read,

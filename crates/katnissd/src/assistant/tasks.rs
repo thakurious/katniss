@@ -767,10 +767,7 @@ pub fn task_watch(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     };
     if let Some(a) = &action {
         let tool = a["tool"].as_str().unwrap_or("");
-        let cap = katniss_core::capabilities::CAPABILITIES.iter().find(|c| {
-            c.target == katniss_core::capabilities::Target::Katniss
-                && (c.op == tool || c.tools.contains(&tool))
-        });
+        let cap = katniss_core::capabilities::of_tool(tool).next();
         match cap {
             Some(c)
                 if matches!(

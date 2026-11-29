@@ -649,12 +649,8 @@ fn prune(d: &Daemon, keep_days: u32) {
 
 /// A read tool's answer, fetched by the host for a card (her block named a read she didn't call this turn). Reads only.
 fn fetch_read(d: &Arc<Daemon>, tool: &str) -> Option<Value> {
-    use katniss_core::capabilities::{Class as C, CAPABILITIES};
-    let c = CAPABILITIES.iter().find(|c| {
-        c.target == Target::Katniss
-            && c.class == C::Read
-            && (c.tools.contains(&tool) || c.op == tool)
-    })?;
+    use katniss_core::capabilities::{of_tool, Class as C};
+    let c = of_tool(tool).find(|c| c.class == C::Read)?;
     run_op(d, Target::Katniss, c.op, json!({})).ok()
 }
 
@@ -1998,11 +1994,8 @@ impl Narrator {
 
 /// Whether a tool changes something (its refusal is final enough to say at once).
 fn changes(tool: &str) -> bool {
-    use katniss_core::capabilities::{Class as C, CAPABILITIES};
-    if CAPABILITIES
-        .iter()
-        .any(|c| c.class != C::Read && (c.tools.contains(&tool) || c.op == tool))
-    {
+    use katniss_core::capabilities::{of_tool, Class as C};
+    if of_tool(tool).any(|c| c.class != C::Read) {
         return true;
     }
     (tool.starts_with("slack_") || tool.starts_with("jira_"))
@@ -5228,6 +5221,17 @@ pub fn observe(
                 title: reply["title"].as_str().unwrap_or(c.what).to_string(),
             };
             propose(conv, pr);
+        }
+        // A local change too big to just run (organizing more than three coding threads) comes back as a preview.
+        Class::Local if reply["action"].as_i64().is_some() && reply["preview"].is_string() => {
+            propose(
+                conv,
+                Proposal::Pending {
+                    action: reply["action"].as_i64().unwrap_or_default(),
+                    title: reply["title"].as_str().unwrap_or(c.what).to_string(),
+                    preview: reply["preview"].as_str().unwrap_or("").to_string(),
+                },
+            );
         }
         Class::Local => {
             let said = reply["said"].as_str().unwrap_or(c.what).to_string();

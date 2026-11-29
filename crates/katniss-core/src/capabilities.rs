@@ -1574,6 +1574,189 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "t3_overview",
+        what: "The person's coding threads (T3) at a glance: running, waiting for them, done today; needs-you first.",
+        class: Class::Read,
+        args: "optionally a project",
+        examples: &[say("What's going on in T3?"), say("What's waiting for me in acme?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_thread",
+        what: "One coding thread: state, last reply, activity, changes, pending question or model (show).",
+        class: Class::Read,
+        args: "the thread by title or branch",
+        examples: &[say("Catch me up on the auth thread."), say("What did it change?"), say("How's the migration thread doing?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_projects",
+        what: "The person's coding projects in T3, each with its folder, repository and active threads.",
+        class: Class::Read,
+        args: "optionally a name",
+        examples: &[say("Which projects do I have in T3?"), say("How many threads does katniss have?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_models",
+        what: "The models coding threads can run on, or one model as said resolved.",
+        class: Class::Read,
+        args: "a model and effort in words",
+        examples: &[say("Which models can I use?"), say("Is Opus available on high?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_queue",
+        what: "The messages waiting to be sent to a coding thread after its current turn.",
+        class: Class::Read,
+        args: "the thread by title or branch",
+        examples: &[say("What's queued for the auth thread?"), say("Is anything waiting to be sent to it?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_pr",
+        what: "A coding thread's PR: its state and CI, failing checks with their logs.",
+        class: Class::Read,
+        args: "the thread by title or branch",
+        examples: &[say("Is CI green on the auth thread's PR?"), say("What's the PR status of it?")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_start",
+        what: "Start a coding thread in a project with a prompt; optional model, effort, plan first, new worktree off a base.",
+        class: Class::Outside,
+        args: "project, prompt, model and effort as said",
+        examples: &[say("Start a thread in acme platform to fix the OTP retry, Opus on high, plan first."), say("Run the same thing on Codex too.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_answer",
+        what: "Answer a coding thread's question with the person's pick or words.",
+        class: Class::Outside,
+        args: "the thread by title or branch; the answer as said",
+        examples: &[say("Redis."), say("Tell the auth thread to use Postgres.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_queue_change",
+        what: "Edit, drop, move last or send now a coding thread's queued message.",
+        class: Class::Outside,
+        args: "the thread by title or branch; the message by number or words",
+        examples: &[say("Drop the second queued message."), say("Tell it the queued one now.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_project_add",
+        what: "Add a folder to T3 as a project, cloning a repository into ~/Work first when one is named.",
+        class: Class::Outside,
+        args: "a folder (~/Work/foo) or a repository (owner/name)",
+        examples: &[say("Add ~/Work/foo as a project."), say("Clone acme/xyz and add it.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_pr_reply",
+        what: "Comment on a coding thread's PR, or reply to one of its review threads.",
+        class: Class::Outside,
+        args: "the thread by title or branch; what to say",
+        examples: &[say("Reply on the PR that the naming is fixed."), say("Comment on its PR: ready for review.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_ci_rerun",
+        what: "Re-run a coding thread's failing PR checks, or one named check.",
+        class: Class::Outside,
+        args: "the thread by title or branch; optionally the check",
+        examples: &[say("Re-run CI on the auth thread."), say("Re-run the lint check.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_organize",
+        what: "Pin, snooze, settle, archive or mark unread coding threads (or the inverse), by name or filter; more than three is a preview.",
+        class: Class::Local,
+        undo: Some("the inverse action (unpin, unsnooze, unsettle, unarchive)"),
+        args: "threads by name, or a project and state; a day in words for until",
+        examples: &[say("Settle it."), say("Archive everything done in katniss older than a week."), say("Snooze the SSO thread till Monday.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_rename",
+        what: "Rename a coding thread; with no title its title is written again from its content.",
+        class: Class::Local,
+        undo: Some("rename it back to the old title"),
+        args: "the thread by title or branch; the new title",
+        examples: &[say("Rename it to OTP retry backoff."), say("Give the auth thread a better title.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_configure",
+        what: "Switch a coding thread to another model or effort (its permission mode stays).",
+        class: Class::Local,
+        undo: Some("switch back to the model it had"),
+        args: "the thread by title or branch; model and effort in words",
+        examples: &[say("Switch it to Sonnet."), say("Put the auth thread on Opus high.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_project_change",
+        what: "Rename a T3 project or set the model its new threads start on.",
+        class: Class::Local,
+        undo: Some("the old title or model"),
+        args: "project by name; the new title or model",
+        examples: &[say("Rename the playground project to sandbox."), say("Make acme platform default to Opus.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_pr_watch",
+        what: "Watch a coding thread's PR (CI, reviews, merge), or stop.",
+        class: Class::Local,
+        undo: Some("stop watching (or watch again)"),
+        args: "the thread by title or branch",
+        examples: &[say("Watch its CI."), say("Stop watching the auth PR.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_issue_link",
+        what: "Link a Jira issue to a coding thread so it shows beside the thread, or unlink it.",
+        class: Class::Local,
+        undo: Some("unlink it (or link it again)"),
+        args: "the thread by title or branch; the Jira key as said (AD 2320)",
+        examples: &[say("Link it to AD-2320."), say("Unlink AD-12 from the auth thread.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_open",
+        what: "Bring the coding app's window up and say the thread's state.",
+        class: Class::Local,
+        undo: Some("nothing to undo: closing the window is the person's"),
+        args: "optionally a thread or project",
+        examples: &[say("Open the thread about authentication in acme."), say("Open T3.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_stop",
+        what: "Stop a coding thread's running turn.",
+        class: Class::System,
+        args: "the thread by title or branch",
+        examples: &[say("Stop the migration thread."), say("Stop it.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_project_remove",
+        what: "Remove a T3 project with its threads (say how many first); the folder stays.",
+        class: Class::System,
+        args: "project by name",
+        examples: &[say("Remove the old playground project."), say("Delete the scratch project from T3.")],
+        ..BASE
+    },
+    Capability {
+        op: "t3_connect",
+        what: "Start the T3 sign-in in the browser; the person approves there and picks Full access.",
+        class: Class::System,
+        args: "none",
+        examples: &[say("Sign in to T3."), say("Connect to T3 again.")],
+        ..BASE
+    },
+    Capability {
         op: "pending_confirm",
         what: "Send a waiting preview (mail, Jira edit, move, comment, worklog). The host shows it and sends on the person's yes; the model never sends alone (D31).",
         class: Class::System,
@@ -2392,6 +2575,16 @@ pub fn counts(target: Target) -> (usize, usize, usize) {
     )
 }
 
+/// The daemon's capabilities a tool she called reaches: the op itself, a tool that calls it, or her own name for it
+/// (`coding_start` is `t3_start`: what she reads names no product, A19).
+pub fn of_tool(tool: &str) -> impl Iterator<Item = &'static Capability> + '_ {
+    let renamed = tool.strip_prefix("coding_").map(|r| format!("t3_{r}"));
+    CAPABILITIES.iter().filter(move |c| {
+        c.target == Target::Katniss
+            && (c.op == tool || c.tools.contains(&tool) || renamed.as_deref() == Some(c.op))
+    })
+}
+
 /// The "Registry" section of `docs/CAPABILITIES.md`: one row per entry and per exclusion.
 pub fn markdown() -> String {
     let mut out = String::new();
@@ -2892,6 +3085,28 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("integration_select", "integration:enum(slack|gmail)!, kind:str!, ref:str!, label:str, on:bool!, extra:any"),
     ("integration_purge", "integration:enum(jira|slack|gmail)!"),
     ("gmail_connect", "compose:bool"),
+    ("t3_overview", "project:str"),
+    ("t3_thread", "thread:str!, project:str, show:enum(status|reply|activity|changes|question|model)"),
+    ("t3_projects", "query:str"),
+    ("t3_models", "query:str, effort:str"),
+    ("t3_queue", "thread:str!, project:str"),
+    ("t3_pr", "thread:str!, project:str"),
+    ("t3_start", "project:str!, text:str!, title:str, model:str, effort:str, plan:bool, mode:enum(full|auto|edits|supervised), worktree:bool, base:str, branch:str"),
+    ("t3_answer", "thread:str!, answers:str!, project:str, request:str"),
+    ("t3_queue_change", "thread:str!, action:enum(edit|cancel|last|now)!, item:str, text:str, project:str"),
+    ("t3_project_add", "path:str, repo:str, title:str, model:str"),
+    ("t3_pr_reply", "thread:str!, body:str!, review_thread:str, resolved:bool, project:str"),
+    ("t3_ci_rerun", "thread:str!, check:str, project:str"),
+    ("t3_organize", "action:enum(pin|unpin|snooze|unsnooze|settle|unsettle|archive|unarchive|mark_unread)!, thread:str, threads:list, project:str, status:enum(done|failed|stopped|any), older_days:int, until:day"),
+    ("t3_rename", "thread:str!, title:str, project:str"),
+    ("t3_configure", "thread:str!, model:str, effort:str, selection:obj, project:str"),
+    ("t3_project_change", "project:str!, title:str, model:str, effort:str, selection:obj"),
+    ("t3_pr_watch", "thread:str!, off:bool, project:str"),
+    ("t3_issue_link", "thread:str!, issue:str!, off:bool, project:str"),
+    ("t3_open", "thread:str, project:str"),
+    ("t3_stop", "thread:str!, project:str"),
+    ("t3_project_remove", "project:str!"),
+    ("t3_connect", ""),
     ("pending_confirm", "action:int!"),
     ("pending_discard", "action:int!"),
     ("inbox_resolve", "item:int!, action:str!"),
