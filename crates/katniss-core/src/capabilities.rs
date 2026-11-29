@@ -1954,6 +1954,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_released", "the talk key going up: when her timings start, not an action she takes"),
     x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),
     x(Target::Katniss, "listen_stop", "the talk key going up: the person's words, heard and handed to her as a turn"),
+    x(Target::Katniss, "wake_status", "the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting"),
     x(Target::Katniss, "voiceprint_enroll", "learning the person's voice from their own recordings: the person's to start, never hers (A17.11)"),
     x(Target::Katniss, "listen_cancel", "the person letting go without speaking: the recording is dropped, nothing runs"),
     // ---- Katniss ----

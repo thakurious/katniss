@@ -284,11 +284,15 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     let got = samples.clone();
     let started = Instant::now();
     let d2 = d.clone();
+    // Started by her name (A17.9), not the key: the request ends when the person stops speaking, or after 4 s of
+    // nothing (no model call).
+    let auto = p.get("auto") == Some(&json!(true));
     let reader = std::thread::Builder::new()
         .name("ears".into())
         .spawn(move || {
             // 33 ms blocks: one level each.
             let mut block = vec![0u8; (RATE as usize / 30) * 2];
+            let mut end = Endpoint::default();
             loop {
                 if out.read_exact(&mut block).is_err() {
                     return;
@@ -300,7 +304,28 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
                     .map(|c| i16::from_le_bytes(*c))
                     .collect();
                 let f: Vec<f32> = s.iter().map(|x| f32::from(*x) / 32768.0).collect();
-                crate::face::level("mic", crate::levels::level_of(&f), None);
+                let level = crate::levels::level_of(&f);
+                crate::face::level("mic", level, None);
+                if auto {
+                    match end.step(level) {
+                        Some(true) => {
+                            lock(&got).extend_from_slice(&s);
+                            let d = d2.clone();
+                            std::thread::spawn(move || {
+                                let _ = stop(&d, 0, &Map::new());
+                            });
+                            return;
+                        }
+                        Some(false) => {
+                            let d = d2.clone();
+                            std::thread::spawn(move || {
+                                let _ = cancel(&d, 0, &Map::new());
+                            });
+                            return;
+                        }
+                        None => {}
+                    }
+                }
                 let full = {
                     let mut g = lock(&got);
                     g.extend_from_slice(&s);
@@ -338,6 +363,40 @@ fn end_hold(h: &mut Hold, tail: bool) -> Vec<i16> {
         let _ = r.join();
     }
     std::mem::take(&mut *lock(&h.samples))
+}
+
+/// When a request started by her name is over, from the mic's level (33 ms blocks): `Some(true)` the person spoke
+/// and has been quiet 0.9 s; `Some(false)` nothing was said within 4 s.
+#[derive(Default)]
+pub struct Endpoint {
+    blocks: u32,
+    spoke: bool,
+    quiet: u32,
+}
+
+impl Endpoint {
+    /// Speech is above −34 dBFS (0.4), quiet below −40 dBFS (0.25), on `levels::level_of`'s scale.
+    pub fn step(&mut self, level: f64) -> Option<bool> {
+        self.blocks += 1;
+        if level >= 0.4 {
+            self.spoke = true;
+            self.quiet = 0;
+        } else if level < 0.25 {
+            self.quiet += 1;
+        }
+        if self.spoke && self.quiet >= 27 {
+            return Some(true);
+        }
+        if !self.spoke && self.blocks >= 120 {
+            return Some(false);
+        }
+        None
+    }
+}
+
+/// Whether the talk key (or her name) holds the mic now.
+pub fn holding() -> bool {
+    lock(&HOLD).is_some()
 }
 
 /// `listen_stop`: the talk key went up. The words go to her as a turn; replies `{conversation, heard, turn?}`.
@@ -455,6 +514,28 @@ pub fn cancel(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_started_by_her_name_ends_when_the_person_stops() {
+        let mut e = Endpoint::default();
+        // Nothing said: closed after 4 s, no turn.
+        let silent: Vec<Option<bool>> = (0..120).map(|_| e.step(0.05)).collect();
+        assert_eq!(silent.last(), Some(&Some(false)));
+        assert!(silent[..119].iter().all(Option::is_none));
+        // Speech, a short pause inside it, then 0.9 s of quiet: done.
+        let mut e = Endpoint::default();
+        for _ in 0..30 {
+            assert_eq!(e.step(0.6), None);
+        }
+        for _ in 0..10 {
+            assert_eq!(e.step(0.1), None, "a breath is not the end");
+        }
+        for _ in 0..30 {
+            assert_eq!(e.step(0.6), None);
+        }
+        let ends: Vec<Option<bool>> = (0..27).map(|_| e.step(0.1)).collect();
+        assert_eq!(ends.last(), Some(&Some(true)));
+    }
 
     #[test]
     fn whispers_silence_words_are_not_a_request() {

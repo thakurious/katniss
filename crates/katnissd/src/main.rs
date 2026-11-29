@@ -34,6 +34,7 @@ mod vault;
 mod voice_ops;
 mod voice_warm;
 mod voiceprint;
+mod wake;
 mod worklog;
 
 use std::os::unix::fs::PermissionsExt;
@@ -126,6 +127,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     connectors::spawn(d.clone());
     social::spawn(d.clone());
     face::spawn(d.clone());
+    wake::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));
     }

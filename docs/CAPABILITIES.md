@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 26 excluded
+### Katniss (`katnissd`): 54 voice-ready, 52 op-only, 28 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -499,6 +499,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |
 | `listen_start` | — | — | — | none | — | excluded: the talk key going down: opens the mic for the person; she never opens it herself |
 | `listen_stop` | — | — | — | none | — | excluded: the talk key going up: the person's words, heard and handed to her as a turn |
+| `wake_status` | — | — | — | none | — | excluded: the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting |
+| `voiceprint_enroll` | — | — | — | none | — | excluded: learning the person's voice from their own recordings: the person's to start, never hers (A17.11) |
 | `listen_cancel` | — | — | — | none | — | excluded: the person letting go without speaking: the recording is dropped, nothing runs |
 
 ### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 28 excluded

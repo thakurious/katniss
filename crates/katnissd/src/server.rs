@@ -466,6 +466,7 @@ pub(crate) fn handle(
         "listen_start" => tokio::task::block_in_place(|| crate::ears::start(d, id, p)),
         "listen_stop" => tokio::task::block_in_place(|| crate::ears::stop(d, id, p)),
         "listen_cancel" => tokio::task::block_in_place(|| crate::ears::cancel(d, id, p)),
+        "wake_status" => proto::ok(id, crate::wake::status()),
         "voiceprint_enroll" => done(id, tokio::task::block_in_place(|| crate::voiceprint::enroll(d, p))),
         // Her own question: only on her connection (`assistant_call`).
         "assistant_ask" => proto::err(Some(id), Code::Forbidden, "only her own connection asks the person"),
