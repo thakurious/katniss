@@ -150,6 +150,8 @@ pub fn said(op: &str, p: &Map<String, Value>, r: &Value, today: &str) -> Option<
             }
         }
         "status" => "Everything is running.".into(),
+        // ---- the panel's own changes (its replies carry no words)
+        "app_launch" => format!("Opening {}.", app_name(p)),
         "entity_get" => format!(
             "Here's {}.",
             text(&r["title"]).unwrap_or_else(|| "that item".into())
@@ -215,14 +217,34 @@ fn nouns(op: &str) -> (&'static str, &'static str) {
 
 /// The size of the reply's main list: its `count` if it has one, else its longest array.
 fn list_count(op: &str, r: &Value) -> Option<(usize, (&'static str, &'static str))> {
+    // A reply with no list in it is no list: it gets no count (an empty launch reply read as "No results found.",
+    // 2026-11-29).
     let o = r.as_object()?;
     let n = o
         .get("count")
         .and_then(Value::as_u64)
         .map(|n| n as usize)
-        .or_else(|| o.values().filter_map(Value::as_array).map(Vec::len).max())
-        .unwrap_or(0);
+        .or_else(|| o.values().filter_map(Value::as_array).map(Vec::len).max())?;
     Some((n, nouns(op)))
+}
+
+/// The app a launch named: the words the person used, else the end of its id (`jetbrains-datagrip` → "Datagrip").
+fn app_name(p: &Map<String, Value>) -> String {
+    if let Some(q) = p
+        .get("query")
+        .and_then(Value::as_str)
+        .filter(|q| !q.trim().is_empty())
+    {
+        return q.trim().to_string();
+    }
+    let id = p.get("app_id").and_then(Value::as_str).unwrap_or("");
+    let id = id.strip_suffix(".desktop").unwrap_or(id);
+    let last = id.rsplit(['-', '.', '_']).next().unwrap_or("");
+    let mut c = last.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => "the app".into(),
+    }
 }
 
 fn count(v: &Value) -> usize {
@@ -339,6 +361,33 @@ mod tests {
 
     fn m(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_launch_says_the_app_and_an_empty_reply_counts_nothing() {
+        let t = "2026-11-29";
+        let r = json!({"ok": true});
+        assert_eq!(
+            said(
+                "app_launch",
+                &m(json!({"app_id": "jetbrains-datagrip"})),
+                &r,
+                t
+            )
+            .unwrap(),
+            "Opening Datagrip."
+        );
+        assert_eq!(
+            said(
+                "app_launch",
+                &m(json!({"app_id": "x", "query": "DataGrip"})),
+                &r,
+                t
+            )
+            .unwrap(),
+            "Opening DataGrip."
+        );
+        assert_eq!(said("app_hide", &m(json!({})), &json!({}), t), None);
     }
 
     #[test]

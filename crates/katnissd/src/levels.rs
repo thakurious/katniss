@@ -49,6 +49,10 @@ struct Line {
     text: String,
     given_s: f64,
     done: bool,
+    /// Stopped before its end (barge-in, Stop): never reported whole.
+    cut: bool,
+    /// The characters already reported heard.
+    heard: usize,
 }
 
 /// Her speech levels waiting to be heard, oldest first.
@@ -60,8 +64,6 @@ struct Speech {
     next_text: Option<String>,
     lines: Vec<Line>,
     seq: u64,
-    /// The words already reported heard, per line, so only changes go out.
-    reported: (u64, usize),
 }
 
 static SPEECH: LazyLock<Mutex<Speech>> = LazyLock::new(|| {
@@ -71,7 +73,6 @@ static SPEECH: LazyLock<Mutex<Speech>> = LazyLock::new(|| {
         next_text: None,
         lines: Vec::new(),
         seq: 0,
-        reported: (0, 0),
     })
 });
 static TICKER: Once = Once::new();
@@ -113,6 +114,8 @@ pub fn speech_start() {
         text,
         given_s: 0.0,
         done: false,
+        cut: false,
+        heard: 0,
     });
     // Lines long heard are forgotten.
     if s.lines.len() > 8 {
@@ -171,6 +174,9 @@ pub fn speech_stop() {
     let mut s = lock(&SPEECH);
     s.queue.clear();
     s.next = None;
+    for l in &mut s.lines {
+        l.cut = true;
+    }
     drop(s);
     crate::face::level("speech", 0.0, None);
 }
@@ -203,6 +209,47 @@ pub fn chars_heard(text: &str, heard_s: f64, total_s: f64) -> usize {
     end
 }
 
+/// What became heard by `now`: the latest level frame due, and the words heard so far of every line that moved. Every
+/// frame due counts, not only the last (a line's last frame and the next line's first can fall due on one tick, and the
+/// first line then never reached its end, 2026-11-29); a finished line whose audio has all been heard is whole, even
+/// when it was marked finished after its last frame played.
+fn heard_now(s: &mut Speech, now: Instant) -> (Option<Frame>, Vec<(u64, String, usize)>) {
+    let mut last = None;
+    let mut ends: Vec<(u64, f64)> = Vec::new();
+    while s.queue.front().is_some_and(|f| f.at <= now) {
+        let f = s.queue.pop_front().expect("front");
+        match ends.iter_mut().find(|e| e.0 == f.line) {
+            Some(e) => e.1 = e.1.max(f.end_s),
+            None => ends.push((f.line, f.end_s)),
+        }
+        last = Some(f);
+    }
+    let queued: Vec<u64> = s.queue.iter().map(|f| f.line).collect();
+    let mut words = Vec::new();
+    for l in s.lines.iter_mut().filter(|l| !l.text.is_empty()) {
+        let len = l.text.chars().count();
+        let end = ends.iter().find(|e| e.0 == l.id).map(|e| e.1);
+        let whole = l.done && !l.cut && l.given_s > 0.0 && !queued.contains(&l.id);
+        let n = if whole {
+            len
+        } else if let Some(end) = end {
+            let total = if l.done {
+                l.given_s
+            } else {
+                l.given_s.max(len as f64 / CHARS_PER_SEC)
+            };
+            chars_heard(&l.text, end, total)
+        } else {
+            continue;
+        };
+        if n > l.heard {
+            l.heard = n;
+            words.push((l.id, l.text.clone(), n));
+        }
+    }
+    (last, words)
+}
+
 /// Sends each queued speech level when it is heard, and the words of her line heard so far (`face::spoken`).
 fn ticker() {
     TICKER.call_once(|| {
@@ -210,46 +257,11 @@ fn ticker() {
             .name("speech-levels".into())
             .spawn(|| loop {
                 std::thread::sleep(FRAME);
-                let (due, words) = {
-                    let mut s = lock(&SPEECH);
-                    let now = Instant::now();
-                    let mut last = None;
-                    while s.queue.front().is_some_and(|f| f.at <= now) {
-                        last = s.queue.pop_front();
-                    }
-                    let mut words = None;
-                    if let Some(f) = &last {
-                        if let Some(l) = s
-                            .lines
-                            .iter()
-                            .find(|l| l.id == f.line && !l.text.is_empty())
-                        {
-                            let total = if l.done {
-                                l.given_s
-                            } else {
-                                l.given_s.max(l.text.chars().count() as f64 / CHARS_PER_SEC)
-                            };
-                            // The last frame of a finished line: all of it was heard.
-                            let last_of_line = l.done && !s.queue.iter().any(|q| q.line == l.id);
-                            let n = if last_of_line {
-                                l.text.chars().count()
-                            } else {
-                                chars_heard(&l.text, f.end_s, total)
-                            };
-                            if s.reported != (l.id, n) {
-                                words = Some((l.id, l.text.clone(), n));
-                            }
-                        }
-                    }
-                    if let Some((id, _, n)) = &words {
-                        s.reported = (*id, *n);
-                    }
-                    (last, words)
-                };
+                let (due, words) = heard_now(&mut lock(&SPEECH), Instant::now());
                 if let Some(f) = due {
                     crate::face::level("speech", f.level, Some(unix(f.at)));
                 }
-                if let Some((id, text, n)) = words {
+                for (id, text, n) in words {
                     crate::face::spoken(id, &text, n);
                 }
             })
@@ -320,6 +332,93 @@ mod tests {
         assert_eq!(rate, 24_000);
         assert_eq!(got.len(), samples.len());
         assert!(wav_samples(b"not a wav").is_none());
+    }
+
+    fn speech() -> Speech {
+        Speech {
+            queue: VecDeque::new(),
+            next: None,
+            next_text: None,
+            lines: Vec::new(),
+            seq: 0,
+        }
+    }
+
+    fn line(s: &mut Speech, id: u64, text: &str, frames: &[(Instant, f64)], done: bool) {
+        s.lines.push(Line {
+            id,
+            text: text.into(),
+            given_s: frames.last().map_or(0.0, |f| f.1),
+            done,
+            cut: false,
+            heard: 0,
+        });
+        for &(at, end_s) in frames {
+            s.queue.push_back(Frame {
+                at,
+                level: 0.5,
+                line: id,
+                end_s,
+            });
+        }
+    }
+
+    #[test]
+    fn no_line_loses_its_end_words() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        // Line 1's last frame and line 2's first are due on the same tick: line 1 still ends whole.
+        let mut s = speech();
+        line(
+            &mut s,
+            1,
+            "I couldn't open DataGrip.",
+            &[(ms(0), 0.9), (ms(33), 1.7)],
+            true,
+        );
+        line(
+            &mut s,
+            2,
+            "You could open it yourself.",
+            &[(ms(40), 0.1), (ms(900), 1.9)],
+            true,
+        );
+        let (_, w) = heard_now(&mut s, ms(10));
+        assert_eq!(w.len(), 1);
+        let (_, w) = heard_now(&mut s, ms(50));
+        assert_eq!(w[0], (1, "I couldn't open DataGrip.".into(), 25), "{w:?}");
+        assert_eq!(w[1].0, 2);
+        // Marked finished after its last frame was heard (it ran dry): whole on the next tick.
+        let mut s = speech();
+        line(
+            &mut s,
+            3,
+            "My app search keeps failing.",
+            &[(ms(0), 0.5)],
+            false,
+        );
+        let (_, w) = heard_now(&mut s, ms(10));
+        assert!(w[0].2 < 28);
+        s.lines[0].done = true;
+        let (_, w) = heard_now(&mut s, ms(20));
+        assert_eq!(w, vec![(3, "My app search keeps failing.".into(), 28)]);
+        // Nothing changed: nothing goes out.
+        assert!(heard_now(&mut s, ms(30)).1.is_empty());
+        // Stopped mid-line: what was heard stays, the rest never shows.
+        let mut s = speech();
+        line(
+            &mut s,
+            4,
+            "Here is a long answer that she never finished saying.",
+            &[(ms(0), 0.5), (ms(500), 4.0)],
+            true,
+        );
+        let (_, w) = heard_now(&mut s, ms(10));
+        let part = w[0].2;
+        s.queue.clear();
+        s.lines[0].cut = true;
+        assert!(heard_now(&mut s, ms(600)).1.is_empty());
+        assert!(part < 53);
     }
 
     #[test]
