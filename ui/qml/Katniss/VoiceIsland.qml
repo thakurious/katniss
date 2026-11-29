@@ -51,6 +51,9 @@ Item {
   readonly property bool silentText: root.quiet || (root.now - root.textAt > 8000 && root.now - root.speechAt > 3000)
   // What the words area shows: what she has said, or the text when she isn't going to say it.
   readonly property string shownText: root.silentText ? root.text : root.spoken
+  // For the harness: the end of her words is in view, and older lines have scrolled up.
+  readonly property bool newestInView: words.y + words.height <= words.parent.height + 1
+  readonly property bool olderScrolled: words.y < 0
   readonly property bool speaking: !root.quiet && !root.folded && root.spoken.length > 0
                                    && (root.state0 === "done" || root.now - root.speechAt < 1500)
   // The first moments after the key went down: the pill widens and two motes meet.
@@ -412,20 +415,26 @@ Item {
       }
 
       // Speaking: her words as they are heard, streaming in (never before she says them).
-      Text {
-        id: words
+      // The newest words stay in view at the bottom; older lines scroll up out of the window (a 3-line text cut at
+      // its end hid the words she was saying, 2026-11-29).
+      Item {
         visible: root.shape === "speaking"
         width: parent.width
-        text: root.shownText
-        color: Tokens.islandInk
-        wrapMode: Text.Wrap
-        maximumLineCount: 3
-        elide: Text.ElideLeft
-        font.family: Type.sans
-        font.features: Type.features
-        font.pixelSize: Type.body.size + 1
-        lineHeight: Type.body.lineHeight + 1
-        lineHeightMode: Text.FixedHeight
+        height: Math.min(words.implicitHeight, (Type.body.lineHeight + 1) * 3)
+        clip: true
+        Text {
+          id: words
+          width: parent.width
+          anchors.bottom: parent.bottom
+          text: root.shownText
+          color: Tokens.islandInk
+          wrapMode: Text.Wrap
+          font.family: Type.sans
+          font.features: Type.features
+          font.pixelSize: Type.body.size + 1
+          lineHeight: Type.body.lineHeight + 1
+          lineHeightMode: Text.FixedHeight
+        }
       }
       Ribbon {
         visible: root.shape === "speaking" || root.shape === "heard"

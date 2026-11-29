@@ -108,7 +108,9 @@ fn generated(c: &'static Capability, siblings: &[&'static Capability]) -> Tool {
             }
             match target {
                 Target::Katniss => b.call(op, Value::Object(p)),
-                Target::Panel => b.call("panel_call", json!({"op": op, "params": p})),
+                // `panel_op`, not `op`: `op` is the request's own name on the wire, and the two collided (every panel
+                // call of hers reached the daemon nameless, found live 2026-11-29).
+                Target::Panel => b.call("panel_call", json!({"panel_op": op, "params": p})),
             }
         }),
     }
@@ -224,7 +226,7 @@ mod tests {
                                 _ => true,
                             }
                     }
-                    Target::Panel => op == "panel_call" && p["op"] == c.op,
+                    Target::Panel => op == "panel_call" && p["panel_op"] == c.op,
                 })
             });
             assert!(reached, "{} has no tool", c.label());
@@ -261,7 +263,7 @@ mod tests {
             b.0[0],
             (
                 "panel_call".into(),
-                json!({"op": "system_run", "params": {"command_id": "night-light"}})
+                json!({"panel_op": "system_run", "params": {"command_id": "night-light"}})
             )
         );
     }

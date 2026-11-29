@@ -1737,3 +1737,42 @@ while True:
         "no model request"
     );
 }
+
+/// Her panel tools reach the panel with their op and the panel's plumbing (found live 2026-11-29: every one reached
+/// the daemon nameless, because `op` named both the request and the panel op, and `apps_query` lacked `gen`).
+#[test]
+fn her_panel_tools_reach_the_panel_with_their_op() {
+    let fx = start("apps", "", "");
+    fx.root.tape(json!([
+        {"steps": [{"tool": "apps_query", "args": {"text": "DataGrip"}},
+                   {"tool": "app_launch", "args": {"app_id": "jetbrains-datagrip"}}],
+         "final": "Opening DataGrip."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, events) = p.turn(
+        "assistant_turn",
+        json!({"text": "open DataGrip", "source": "typed", "speak": false}),
+    );
+    assert_eq!(last(&events)["state"]["state"], "done", "{events:?}");
+    let got = fx.panel.received();
+    let q = got
+        .iter()
+        .find(|v| v["op"] == "apps_query")
+        .expect("apps_query reached the panel");
+    assert_eq!(
+        (q["text"].as_str(), q["gen"].as_i64()),
+        (Some("DataGrip"), Some(1))
+    );
+    let l = got
+        .iter()
+        .find(|v| v["op"] == "app_launch")
+        .expect("app_launch reached the panel");
+    assert_eq!(l["app_id"], "jetbrains-datagrip");
+    let log = fx.root.log();
+    assert!(
+        log.iter()
+            .filter(|l| l.get("tool").is_some())
+            .all(|l| l["is_error"] != json!(true)),
+        "no tool failed: {log:?}"
+    );
+}

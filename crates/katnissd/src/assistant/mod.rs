@@ -200,9 +200,10 @@ pub fn plumbing(op: &str, params: &mut Value) {
 /// `panel_call {op, params}`: one Katniss op over Katniss's socket, as any same-user client (D35).
 pub fn panel_call(p: &Map<String, Value>) -> Result<Value, String> {
     let op = p
-        .get("op")
+        .get("panel_op")
+        .or_else(|| p.get("op"))
         .and_then(Value::as_str)
-        .ok_or("\"op\" (a Katniss op) is required")?;
+        .ok_or("\"panel_op\" (a panel op) is required")?;
     let mut params = p.get("params").cloned().unwrap_or_else(|| json!({}));
     if !params.is_object() {
         return Err("\"params\" must be an object".into());

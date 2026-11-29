@@ -504,7 +504,8 @@ fn assistant_call(
     let (target, op, params) = if req.op == "panel_call" {
         let op = req
             .params
-            .get("op")
+            .get("panel_op")
+            .or_else(|| req.params.get("op"))
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();

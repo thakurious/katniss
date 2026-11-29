@@ -344,6 +344,11 @@ fn config(d: &Daemon) -> katniss_core::config::Config {
 
 // ---- events -------------------------------------------------------------------------------------------------------
 
+/// Whether she has lines being said or waiting to be said (the Island stays open until they are all heard).
+pub fn voice_busy() -> bool {
+    MOUTH.get().is_some_and(Mouth::busy)
+}
+
 /// `subscribe {topics: ["assistant"]}`: every turn's events, for the Island and the Assistant view.
 pub fn subscribe(tx: &Tx) {
     lock(&ENGINE.subs).push(tx.clone());

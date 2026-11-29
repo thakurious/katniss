@@ -553,6 +553,7 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                 && f.settled.is_some_and(|t| t.elapsed() >= FOLD_AFTER)
                 && !crate::levels::speaking()
                 && !crate::voice_ops::playing()
+                && !crate::assistant::engine::voice_busy()
             {
                 f.folded = true;
                 if let Some(b) = by_conv.get_mut(&f.conv) {
