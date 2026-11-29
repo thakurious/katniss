@@ -2976,9 +2976,17 @@ _Superseded by A21 (D55): the console draws the streams as tabs; the notes below
   others (all on `personal-team-2`), token and five-hour use; 10 overlapping sets from the eval set, dry run (≈ 120 model requests,
   asked first, D49). Sets `assistant.streams_max`.
 - **P2, the routing rules:** replay the eval set's follow-ups and 20 recorded corrections through A18.3's rules; target: no
-  correction goes to a new conversation, no new request goes to a running one.
+  correction goes to a new conversation, no new request goes to a running one. **As built (2026-11-29):** this machine had
+  14 live turns and no recorded correction, so the corrections were written (`evals/assistant/routing.json`, 51 cases);
+  51/51 after one widening (first run 50/51).
 - **P3, timing by ear:** the human judges announcements in a 15-minute session with fake events (no model): the 2 s pause, batching,
   the earcon.
+
+**As built (2026-11-29, branch `a18-streams`):** besides `assistant_tasks`, migration 020 adds `assistant_quiet` and
+`assistant_news` (news kept until heard, one row per event), and tasks carry `seen`, `body` (a draft's lines), `stream`
+and `snoozed_until`. A bare yes with nothing waiting is answered by the host. A19's part A18's acceptance needs is built
+(`t3_threads`, `t3_send`, `t3_pr_merge`, `events/poll`), without the sign-in. Test hooks: `KATNISS_FAKE_RECORDING`,
+`KATNISS_FAKE_DND`, `KATNISS_FLOOR_SECS`, `news_inject` with `KATNISS_FAKE_EVENTS=1`. A18.9 is superseded by A21 (D55).
 
 ### A18.11 Tests (fake `claude`, fake event sources; no model)
 - Two, then four requests 2 s apart all run as separate streams; replies in finishing order, each with its subject opener;
