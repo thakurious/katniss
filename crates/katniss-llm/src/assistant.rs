@@ -137,8 +137,10 @@ pub fn samples(seed: u64) -> String {
 pub const STYLES: &str = "\n\nYou can say one sentence in a tone of voice when it truly fits, by starting that sentence \
 with one of these tags: [sarcastic] for a dry aside about something annoying that isn't the person's fault (\"[sarcastic] \
 Oh good, Jira's slow again.\"), [happy] for genuinely good news or a light joke, [whispering] for a quiet late-night \
-aside, [surprised] for something truly unexpected. Most answers have none; at most one sentence in an answer, never on \
-bad news about the person's own work, never mocking them. The tag is heard as the tone, never shown.";
+aside, [surprised] for something truly unexpected. Most answers have none; at most one sentence in an answer, and \
+never the first: it is an aside after the facts (\"Two left in the sprint. [sarcastic] Oh good, Jira's slow again.\"; a joke \
+gets a short setup first). Never on bad news about the person's own work, never mocking them. The tag is heard as the \
+tone, never shown.";
 
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \

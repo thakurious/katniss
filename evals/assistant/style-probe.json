@@ -1,0 +1,11 @@
+{
+  "about": "Requests where a tone of voice could fit, to see whether she uses a speech style tastefully and whether the styled sentence plays in time (styles need the style voice: --chatterbox-dir). The last one is a plain control.",
+  "requests": [
+    {"id": "late-night", "text": "it's two in the morning and I'm still debugging. what's left on my plate?"},
+    {"id": "jira-slow", "text": "is Jira being slow again? check my sprint"},
+    {"id": "joke", "text": "tell me a quick joke about sprints"},
+    {"id": "good-news", "text": "did anything good happen in my pull requests today?"},
+    {"id": "surprise", "text": "wait, are all my todos actually done?"},
+    {"id": "control", "text": "what's in my sprint?"}
+  ]
+}

@@ -980,6 +980,14 @@ static TURNS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0
 static LAST_STYLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-100);
 const STYLE_EVERY: i64 = 4;
 
+/// Whether anything of hers (her own words, not the acknowledgement) was said or queued in this turn already.
+fn spoke_before(conv: i64) -> bool {
+    lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref())
+        .is_some_and(|t| !t.steps.is_empty() || t.reply_sentences > 0)
+}
+
 /// Whether a sentence of this turn may keep the style she gave it: the style voice is there, no sentence of this
 /// turn has one, and none of the last few turns did. Claims it when so.
 fn claim_style(d: &Daemon, conv: i64) -> bool {
@@ -1771,8 +1779,10 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
             let cell: mouth::SlotCell = Arc::new(Mutex::new(slot::STEP));
             open_cells.push(cell.clone());
             if speak {
-                // A style is kept only when it may be (rarely), and its render starts now, while earlier lines play.
-                if s.style.is_some() && !claim_style(d, conv) {
+                // A style is kept only when it may be (rarely) and something of hers plays before it: its render starts
+                // now and needs that time (a styled first sentence would be said plainly anyway: measured).
+                let first = held.is_empty() && open_cells.len() == 1 && !spoke_before(conv);
+                if s.style.is_some() && (first || !claim_style(d, conv)) {
                     s.style = None;
                 }
                 mouth(d).prepare(&s.text, s.mood, s.style);
