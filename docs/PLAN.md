@@ -2999,7 +2999,7 @@ that thread. By voice, once, by the human: the same, live (call count stated fir
 
 ---
 
-## A19. T3 Code, tightly connected: every thread in every project by voice (D50; replaces A17.10; planned 2026-11-29, nothing built)
+## A19. T3 Code, tightly connected: every thread in every project by voice (D50; replaces A17.10; planned 2026-11-29; step 1 and the A18-free capabilities built on branch `a19-t3`, 2026-11-29)
 
 The human wants to work with T3 Code only through Katniss: find any thread in any project, send it a prompt, hear a short answer
 when it is done, answer its questions, follow up, organise threads, add projects, all by voice, with T3's own window optional.
@@ -3043,6 +3043,29 @@ A18; this phase is what is specific to T3.
   still required).
 - **Katniss already reads T3:** the collector (A2.3) reads `~/.t3/userdata/statev2.sqlite` read-only every 30 s (titles, projects,
   branches, PRs, deleted; 292 threads on 2026-11-28). That stays the fast source for names; the MCP is for live state and actions.
+
+- **Checked while building (2026-11-29, the live server's own tool schemas and T3's source):**
+  - `pull_request_create` and `pull_request_update` act on "this thread's" branch: they work only from **inside** a
+    thread. From Katniss, "open a PR for it" is a `t3_send` asking the thread to open one (`t3_pr_open` is not a
+    separate tool call).
+  - `pull_request_merge` **requires `expectedHeadSha`** (the `headSha` of `pull_request_read`); `t3_pr` returns it.
+  - `t3_thread_read` has two views, `messages` and `activity`; the thread's state is the `thread` object every read
+    returns (`status`, `pendingRequestCount`, `openPullRequestCount`, `worktreePath`, `latestRunId`, `activeRunId`).
+  - A question's answer is `answers: {<question id>: <option value or label, or the person's words>}` (a list when the
+    question is `multiSelect`); `t3_pending_request list` gives `requestIds`, `read` gives `questions[]` with
+    `options[{label, description, value?}]` and `allowCustomAnswer`.
+  - OAuth: registration is JSON (`client_name`, `redirect_uris`), T3 signs the client id itself; loopback redirects
+    match on any port; the token request is form-encoded with `resource`; the redirect carries `iss` (RFC 9207).
+  - **Spike T4 (models, read only):** providers usable now are three Claude accounts ("Claude Personal Pro",
+    "Claude Personal Team", "Claude Support") with the same models (Opus 5.5, Sonnet 5.5, Fable 5.2, Haiku 5.5; effort
+    low…max, ultrathink), and OpenCode; Codex is signed out and Cursor needs a paid plan, so neither is picked. "Opus on
+    high" goes to the account of the person's newest thread; with nothing to go by she asks which account ("pro",
+    "team" settle it).
+  - **Spike T8 (opening one thread, no agent turns):** outside clients get `t3-thread://v2/<environment>/<thread>`
+    links, which nothing on this machine opens (T3 renders them as chips in its own window); with T3 Connect they get a
+    hosted link instead. The desktop app's `t3code://` handler serves its sign-in only. So `t3_open` brings T3's window
+    up (`gtk-launch com.t3tools.T3Code`) and says the thread's state; "a documented link to open one thread" stays in
+    A19.10.
 
 ### A19.1 The connection (`katniss-connect/src/t3.rs`)
 - **MCP over HTTP with `reqwest`** (already a dependency; no new one): JSON-RPC POSTs, SSE responses, the `Mcp-Session-Id` header,
@@ -3094,7 +3117,7 @@ A18; this phase is what is specific to T3.
 | `t3_project_add {path? \| repo?, title?, model?}` | `t3_project_clone` then `t3_project_create` | outside | "Add ~/Work/foo", "clone acme/xyz into Work and add it" |
 | `t3_project_change {project, title?, model?}` | `t3_project_update` | local | undo restores |
 | `t3_project_remove {project}` | `t3_project_delete` | system | the folder stays on disk; says how many threads go with it |
-| `t3_pr_open {thread}` / `t3_pr_merge {pr}` / `t3_pr_reply {…}` / `t3_ci_rerun {pr}` | `pull_request_create/merge/respond`, `ci_rerun` | outside (merge: system) | or "ask the thread to open one" via `t3_send` |
+| `t3_pr_merge {pr}` / `t3_pr_reply {thread, body}` / `t3_ci_rerun {thread}` | `pull_request_merge` (with `expectedHeadSha`) / `pull_request_respond` / `ci_rerun` | outside (merge: system) | "open a PR for it" is `t3_send` asking the thread (`pull_request_create` works only inside a thread) |
 | `t3_pr_watch {pr}` | `watch_pull_request` | local | feeds `pr.watch_wake` → A18 |
 | `t3_issue_link {thread, issue}` | `link_issue` | local | Jira keys resolve as today (A17.2) |
 | `t3_open {thread? \| project?}` | the thread's `link` / `t3 app <path>` / Katniss's Threads view | local | nothing to undo |
@@ -3107,6 +3130,9 @@ A18; this phase is what is specific to T3.
   own settings and features, used in T3; scheduled tasks may become capabilities later); workflows (later, with the human).
 - **Several in one request** stay one combined preview (A17.2): "start threads for my three sprint tickets" is one preview with
   three rows; the Slack → Jira → T3 example (A17.10's acceptance, kept in A19.11) is one preview with the key filled in.
+
+- **Her tool names:** the model reads the ops as `coding_*` (`coding_start`, `coding_thread`, …): tool names are letters
+  and underscores, and what she reads names no product. The socket ops stay `t3_*`.
 
 ### A19.4 Finding things by voice
 - `resolve` kinds `t3_project` (T3 project names, Katniss's projects, repo owner/name: "acme" → the Acme-co repos) and
@@ -3162,7 +3188,7 @@ A18; this phase is what is specific to T3.
 | "Run the same thing on Codex too" | `t3_start` with the same text and the other provider |
 | "Redis" (after its question) | `t3_answer` |
 | "What did it change?" | `t3_thread show: changes` (diff stat said; the diff on screen) |
-| "Open a PR for it" / "is CI green?" / "merge it" | `t3_pr_open` preview / `t3_pr` / `t3_pr_merge` preview |
+| "Open a PR for it" / "is CI green?" / "merge it" | `t3_send` preview asking the thread / `t3_pr` / `t3_pr_merge` preview |
 | "Tell Robin the fix is up, with the PR link" | Slack preview (the PR from the working set) |
 | "Link it to AD-2320" / "move AD-2320 to review" | `t3_issue_link` / the Jira capability (A17.2) |
 | "Settle it" / "archive everything done in katniss older than a week" / "snooze the SSO thread till Monday" / "pin it" | `t3_organize` (bulk: a preview listing them) |
