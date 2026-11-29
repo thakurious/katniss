@@ -287,6 +287,8 @@ struct Conv {
     task: Option<i64>,
     /// What its tab shows (A21.3): the newest turn's card that had a table; later turns without one keep it.
     card: Vec<Value>,
+    /// Its tab's title, from the request that opened it (a follow-up never renames it: "Those progress", 2026-11-29).
+    title: Option<String>,
 }
 
 impl Conv {
@@ -312,6 +314,7 @@ impl Conv {
             asked: None,
             task: None,
             card: Vec::new(),
+            title: None,
         }
     }
 }
@@ -2909,6 +2912,23 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
             }
         }
         c.asked = Some(Instant::now());
+        if c.title.is_none() {
+            const FILLER: &[&str] = &[
+                "many", "much", "any", "those", "these", "some", "please", "really", "pending",
+            ];
+            let w: Vec<String> = orchestra::content_words(text)
+                .into_iter()
+                .filter(|w| !FILLER.contains(&w.as_str()))
+                .take(3)
+                .collect();
+            if !w.is_empty() {
+                let mut t = w.join(" ");
+                if let Some(f) = t.get(..1) {
+                    t = f.to_uppercase() + &t[1..];
+                }
+                c.title = Some(t);
+            }
+        }
     }
     if let Some((s, _)) = subject {
         super::working::note(&s, Some(conv), None, "asked about");
@@ -2920,6 +2940,7 @@ fn name_stream(d: &Arc<Daemon>, conv: i64, text: &str) {
         let mut st = lock(&CONSOLE);
         st.overview = false;
         st.scroll = 0;
+        st.hidden = false;
     }
 }
 
@@ -3974,6 +3995,8 @@ struct ConsoleState {
     scroll: i64,
     /// Bumped on every scroll request, so the same position asked again still moves the view.
     scroll_n: u64,
+    /// Folded away ("hide", Esc, the close button, 45 s unused): everything above is kept, so it reopens where it was.
+    hidden: bool,
 }
 
 static CONSOLE: LazyLock<Mutex<ConsoleState>> = LazyLock::new(Default::default);
@@ -3998,6 +4021,9 @@ fn tab_title(c: &Conv) -> String {
             return t.to_string();
         }
     }
+    if let Some(t) = &c.title {
+        return t.clone();
+    }
     let words: Vec<String> = c
         .turn
         .as_ref()
@@ -4021,6 +4047,9 @@ fn tab_title(c: &Conv) -> String {
 /// What the console shows now (`island-console`): drawn by the panel, every gesture an op (D40).
 pub fn console_block() -> Value {
     let vis = visible_stream();
+    if lock(&CONSOLE).hidden {
+        return json!({"shape": "hidden", "visible": vis});
+    }
     let waiting: Vec<(Option<i64>, String)> = {
         let mut v: Vec<(Option<i64>, String)> = super::floor::waiting()
             .into_iter()
@@ -4170,6 +4199,14 @@ fn tools_words(tools: &[String]) -> String {
     super::tasks::join_and(&names)
 }
 
+/// The console folds by itself after a while unused (A21.7): hidden, its state kept for when it is opened again.
+pub fn console_hide() {
+    let mut st = lock(&CONSOLE);
+    if !st.pinned && !st.focus {
+        st.hidden = true;
+    }
+}
+
 /// The person looked at a stream's tab: what it shows counts as seen.
 fn mark_seen(conv: i64) {
     let n = lock(&ENGINE.convs)
@@ -4188,6 +4225,7 @@ fn show_tab(conv: i64) {
     {
         let mut st = lock(&CONSOLE);
         st.overview = false;
+        st.hidden = false;
         st.closed.retain(|c| *c != conv);
     }
     mark_seen(conv);
@@ -4219,13 +4257,16 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
             if let Some(s) = p.get("stream").and_then(Value::as_i64) {
                 show_tab(s);
             }
-            lock(&CONSOLE).focus = true;
+            // Back where it was (the tab, its filter, the scroll): only the fold is undone.
+            let mut st = lock(&CONSOLE);
+            st.hidden = false;
+            st.focus = p.get("focus").and_then(Value::as_bool).unwrap_or(true);
             "Here.".to_string()
         }
         "console_close" => {
             let mut st = lock(&CONSOLE);
+            st.hidden = true;
             st.focus = false;
-            st.overview = false;
             st.pinned = false;
             "Okay.".into()
         }
@@ -4256,7 +4297,11 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
         }
         "console_show" => {
             if p.get("overview") == Some(&json!(true)) {
-                lock(&CONSOLE).overview = true;
+                {
+                    let mut st = lock(&CONSOLE);
+                    st.overview = true;
+                    st.hidden = false;
+                }
                 attention_changed();
                 return attention_list(d).map(|mut r| {
                     r["shape"] = json!("overview");

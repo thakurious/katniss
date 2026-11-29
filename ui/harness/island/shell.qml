@@ -48,6 +48,8 @@ ShellRoot {
                    "blocks": [{"type": "preview", "title": "Message Jazer", "text": "I'm on it."}]}]})], "wait": 900},
     {"name": "console-wide", "acts": [shell.consoleAct({"shape": "card", "width": 880, "visible": 7, "tabs": [],
         "turns": [{"heard": "which pull requests are open?", "lede": "Five, one with failing checks.", "blocks": [{"type": "results", "title": "5 open", "columns": ["number", "title", "state", "author", "updated"], "rows": [{"cells": ["412", "MFA behind a flag", "open", "you", "today"]}], "total": 5, "matched": 5}]}]})], "wait": 900},
+    {"name": "console-many", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 6, "tabs": [{"stream": 1, "title": "Tab number 1 with a long title", "glyph": "done"},{"stream": 2, "title": "Tab number 2 with a long title", "glyph": "done"},{"stream": 3, "title": "Tab number 3 with a long title", "glyph": "done"},{"stream": 4, "title": "Tab number 4 with a long title", "glyph": "done"},{"stream": 5, "title": "Tab number 5 with a long title", "glyph": "done"},{"stream": 6, "title": "Tab number 6 with a long title", "glyph": "done", "visible": true},{"stream": 7, "title": "Tab number 7 with a long title", "glyph": "done"},{"stream": 8, "title": "Tab number 8 with a long title", "glyph": "done"},{"stream": 9, "title": "Tab number 9 with a long title", "glyph": "done"}],
+        "turns": [{"heard": "and which of those are in progress?", "lede": "Two are in progress.", "blocks": []}]})], "wait": 900},
     {"name": "console-overview", "acts": [shell.consoleAct({"shape": "overview", "width": 720, "visible": 7,
         "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "watch"}, {"stream": 8, "title": "Jazer", "glyph": "needs"}],
         "overview": [{"conversation": 8, "subject": "Jazer", "state": "confirm", "text": "Message ready. Send it?"}, {"conversation": 7, "subject": "Jira sprint", "state": "done", "thinking": true, "text": "Watching AD-2320"}], "turns": []})], "wait": 900},
@@ -124,6 +126,14 @@ ShellRoot {
   }
 
   // The face's shape as drawn (its child of the pill).
+  function consoleProp(name, none) {
+    const p = view.pillItem
+    for (let i = 0; i < p.children.length; i++)
+      if (p.children[i].shownTabs !== undefined)
+        return p.children[i][name]
+    return none
+  }
+
   function faceShape() {
     return shell.faceProp("shape", "")
   }
@@ -191,7 +201,9 @@ ShellRoot {
           "newest": view.voiced ? shell.faceProp("newestInView", false) : false,
           "scrolled": view.voiced ? shell.faceProp("olderScrolled", false) : false,
           "console": view.consoled ? String(view.consoleBlock.shape) : "",
-          "consoleFocus": view.consoleFocus
+          "consoleFocus": view.consoleFocus,
+          "tabsShown": view.consoled ? (shell.consoleProp("shownTabs", []) || []).length : 0,
+          "tabsAll": view.consoled ? (shell.consoleProp("tabs", []) || []).length : 0
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

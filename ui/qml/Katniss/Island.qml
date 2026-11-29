@@ -83,9 +83,8 @@ Item {
         root.client.islandAction(activityId, actionId)
         if (b && b.opens && b.opens.ext && b.opens.view_id)
           root.openView(b.opens)
-        else if (actionId === "open" && view.voice && !view.consoled)
-          // A click on her face: the whole conversation in the Assistant view (A17.5).
-          root.openView({"ext": "katniss", "view_id": "assistant", "params": {"conversation": view.voice.conversation}})
+        // A click on her face ("open") reopens her console where it was: the daemon handles it (A21; the Assistant
+        // view it used to open is retired).
       }
     }
   }

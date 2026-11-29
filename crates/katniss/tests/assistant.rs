@@ -2929,6 +2929,36 @@ fn a21_tabs_switch_by_meaning_and_a_yes_confirms_only_what_is_shown() {
         "nothing on the Slack tab was confirmed"
     );
 
+    // Closed by mistake: "hide it" folds the console; "bring it back" opens it where it was (the Jira tab, filtered).
+    let r = call(&mut p, "hide it");
+    assert_eq!(r["said"], "Okay.", "{r}");
+    let n_before = fx.panel.received().len();
+    let r = call(&mut p, "bring it back");
+    assert_eq!(r["said"], "Here.", "{r}");
+    let reopened = fx
+        .panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post" && v["activity"]["console"]["visible"] == json!(jira)
+        })
+        .expect("reopened");
+    let _ = (reopened, n_before);
+    let latest = fx
+        .panel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "island_post" && v["activity"].get("console").is_some())
+        .unwrap();
+    let rows = latest["activity"]["console"]["turns"][0]["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "results")
+        .unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(rows, 2, "where it was: the filter kept");
     // Hands-free reading: "scroll up" moves the visible tab's view (no model).
     let r = call(&mut p, "scroll up");
     assert_eq!(r["said"], "Scrolled.", "{r}");

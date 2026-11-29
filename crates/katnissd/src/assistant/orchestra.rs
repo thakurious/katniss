@@ -1288,9 +1288,9 @@ pub fn console_cmd(text: &str) -> Option<(&'static str, serde_json::Value)> {
         "hide" | "hide it" | "hide the console" | "fold it" | "go away" => {
             return Some(("console_close", json!({})))
         }
-        "bring it back" | "open the console" | "show the console" | "let me type" => {
-            return Some(("console_open", json!({})))
-        }
+        "bring it back" | "open the console" | "show the console" | "show it again"
+        | "open it again" => return Some(("console_open", json!({"focus": false}))),
+        "let me type" | "i want to type" => return Some(("console_open", json!({}))),
         "pin it" | "pin the console" | "keep it open" => {
             return Some(("console_pin", json!({"on": true})))
         }

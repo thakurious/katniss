@@ -554,6 +554,18 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
         }
         "close" => {
             let _ = engine::console_op(d, "console_close", &Map::new());
+            crate::assistant::engine::attention_changed();
+        }
+        "overview" => {
+            let mut q = Map::new();
+            q.insert("overview".into(), json!(true));
+            let _ = engine::console_op(d, "console_show", &q);
+        }
+        // A click on her folded pill: the console back where it was.
+        "open" | "reopen" => {
+            let mut q = Map::new();
+            q.insert("focus".into(), json!(false));
+            let _ = engine::console_op(d, "console_open", &q);
         }
         a if a.starts_with("choice:") => {
             if let Ok(n) = a["choice:".len()..].parse::<u64>() {
@@ -575,6 +587,8 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
     // What waits and what is watched (the engine's `attention` events, A18.9).
     let mut att = json!({});
     let mut news_n = 0i64;
+    // The console as last seen, to notice it being used.
+    let mut last_console = String::new();
     loop {
         let ev = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(e) => Some(e),
@@ -660,32 +674,69 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
             None => {}
         }
-        // Done or can't: fold once her voice has ended.
+        // Her console (A21), once per pass: what it shows decides whether the Island stays open.
+        let cb = panel
+            .as_ref()
+            .filter(|p| p.console)
+            .map(|_| crate::assistant::engine::console_block());
+        let shape = cb
+            .as_ref()
+            .and_then(|c| c["shape"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let card = matches!(shape.as_str(), "card" | "console" | "overview");
+        // A tab shown or a card changed after her face folded: the console comes back (it needs no turn to show).
+        if face.is_none() && card {
+            face = Some(Face {
+                conv: cb.as_ref().and_then(|c| c["visible"].as_i64()).unwrap_or(0),
+                turn: -1,
+                state: "done".into(),
+                tone: "calm".into(),
+                settled: Some(Instant::now()),
+                ..Face::default()
+            });
+        }
+        // Using the console (a tab, a filter, a scroll) keeps it open: its 45 s count from the last change.
+        let console_now = cb.as_ref().map(|c| c.to_string()).unwrap_or_default();
+        if console_now != last_console {
+            last_console = console_now;
+            if let Some(f) = face.as_mut() {
+                if f.settled.is_some() {
+                    f.settled = Some(Instant::now());
+                }
+            }
+        }
+        // Done or can't: fold once her voice has ended; a card after 45 s unused, unless pinned or typing.
         if let Some(f) = face.as_mut() {
-            let cb = panel
-                .as_ref()
-                .filter(|p| p.console)
-                .map(|_| crate::assistant::engine::console_block());
-            let card = cb.as_ref().is_some_and(|c| c["shape"] != "face");
             let pinned = cb
                 .as_ref()
                 .is_some_and(|c| c["pinned"] == json!(true) || c["focus"] == json!(true));
             let wait = if card { CARD_FOLD } else { FOLD_AFTER };
-            if !pinned
-                && !f.folded
-                && f.settled.is_some_and(|t| t.elapsed() >= wait)
-                && !crate::levels::speaking()
-                && !crate::voice_ops::playing()
-                && !crate::assistant::engine::voice_busy()
+            let hidden = shape == "hidden";
+            if (hidden && !f.folded)
+                || (!pinned
+                    && !f.folded
+                    && f.settled.is_some_and(|t| t.elapsed() >= wait)
+                    && !crate::levels::speaking()
+                    && !crate::voice_ops::playing()
+                    && !crate::assistant::engine::voice_busy())
             {
                 f.folded = true;
+                if card {
+                    // Folded, not forgotten: it reopens where it was ("bring it back", a click on the pill).
+                    crate::assistant::engine::console_hide();
+                }
                 if let Some(b) = by_conv.get_mut(&f.conv) {
                     b.folded = true;
                 }
             }
         }
         let Some(f) = face.as_ref() else { continue };
-        let a = activity(f, quiet(&mut dnd), &att);
+        let mut a = activity(f, quiet(&mut dnd), &att);
+        if card && !f.folded {
+            if let Some(c) = &cb {
+                a["console"] = c.clone();
+            }
+        }
         if posted.as_ref() == Some(&a) {
             continue;
         }
@@ -693,13 +744,6 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             let mut send = a.clone();
             if !p.voice {
                 send.as_object_mut().map(|o| o.remove("voice"));
-            }
-            if p.console {
-                // Her console (A21): tabs, the visible tab's turn and card; the panel draws it at card size.
-                let c = crate::assistant::engine::console_block();
-                if c["shape"] != "face" {
-                    send["console"] = c;
-                }
             }
             if posted
                 .as_ref()

@@ -20,6 +20,32 @@ Item {
   property int maxHeight: Tokens.px(672)
   signal action(string id)
 
+  // A clicked tab shows as chosen at once; the daemon's answer confirms it (a click felt laggy waiting for it).
+  property int pendingTab: -1
+  onBlockChanged: if (root.pendingTab >= 0 && root.block && root.block.visible === root.pendingTab)
+    root.pendingTab = -1
+  // Cards already shown: redrawn without their arrival (a tab switch or a filter must not replay it).
+  property var seen: ({})
+  function firstTime(key) {
+    if (root.seen[key])
+      return false
+    root.seen[key] = true
+    return true
+  }
+  // As many tabs as fit beside the close button; the visible one always among them, the rest counted.
+  readonly property int maxTabs: Math.max(1, Math.floor((root.width - Tokens.px(96)) / Tokens.px(158)))
+  readonly property var shownTabs: {
+    const all = root.tabs
+    if (all.length <= root.maxTabs)
+      return all
+    let vis = 0
+    for (let i = 0; i < all.length; i++)
+      if (all[i].visible)
+        vis = i
+    const start = Math.max(0, Math.min(vis - Math.floor(root.maxTabs / 2), all.length - root.maxTabs))
+    return all.slice(start, start + root.maxTabs)
+  }
+
   readonly property string shape: root.block && root.block.shape ? String(root.block.shape) : "card"
   readonly property var tabs: root.block && root.block.tabs ? root.block.tabs : []
   readonly property var turns: root.block && root.block.turns ? root.block.turns : []
@@ -91,6 +117,32 @@ Item {
     }
   }
 
+  // Close: it folds and remembers where it was ("bring it back", the talk key or a click opens it there again).
+  Rectangle {
+    id: closeButton
+    z: 2
+    anchors.right: parent.right
+    anchors.rightMargin: Tokens.px(12)
+    y: Tokens.px(12)
+    width: Tokens.px(28)
+    height: width
+    radius: width / 2
+    color: closeMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+    Icon {
+      anchors.centerIn: parent
+      name: "x"
+      size: Tokens.px(14)
+      color: Tokens.islandDim
+    }
+    MouseArea {
+      id: closeMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.action("close")
+    }
+  }
+
   Column {
     id: content
     width: parent.width
@@ -100,15 +152,18 @@ Item {
     Row {
       id: tabRow
       visible: root.tabs.length > 1 || root.shape === "overview"
+      width: root.width - Tokens.px(64)
+      clip: true
       x: Tokens.px(16)
       topPadding: Tokens.px(14)
       spacing: Tokens.px(4)
       Repeater {
-        model: root.tabs.slice(0, 5)
+        model: root.shownTabs
         delegate: Item {
           id: tab
           required property var modelData
-          readonly property bool on: !!tab.modelData.visible && root.shape !== "overview"
+          readonly property bool on: root.shape !== "overview"
+                                     && (root.pendingTab >= 0 ? root.pendingTab === tab.modelData.stream : !!tab.modelData.visible)
           readonly property string glyph: String(tab.modelData.glyph || "")
           width: tabBody.implicitWidth + Tokens.px(24)
           height: Tokens.px(30)
@@ -202,6 +257,8 @@ Item {
             }
             Text {
               anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, Tokens.px(118))
+              elide: Text.ElideRight
               text: tab.modelData.title || ""
               color: tab.on ? Tokens.islandInk : (tab.modelData.fresh ? Tokens.islandGlowText : Tokens.islandDim)
               font.family: Type.sans
@@ -232,17 +289,32 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.action("tab:" + tab.modelData.stream)
+            onClicked: {
+              root.pendingTab = tab.modelData.stream
+              root.action("tab:" + tab.modelData.stream)
+            }
           }
         }
       }
+      // The tabs that don't fit: a click (or "show me everything") opens the overview of all of them.
       Text {
-        visible: root.tabs.length > 5
-        anchors.verticalCenter: parent.verticalCenter
-        text: "+" + (root.tabs.length - 5)
-        color: Tokens.islandDim
+        visible: root.tabs.length > root.shownTabs.length
+        height: Tokens.px(30)
+        leftPadding: Tokens.px(6)
+        rightPadding: Tokens.px(6)
+        verticalAlignment: Text.AlignVCenter
+        text: "+" + (root.tabs.length - root.shownTabs.length)
+        color: moreMouse.containsMouse ? Tokens.islandInk : Tokens.islandDim
         font.family: Type.sans
         font.pixelSize: Type.caption.size
+        font.weight: Font.Medium
+        MouseArea {
+          id: moreMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.action("overview")
+        }
       }
     }
 
@@ -541,7 +613,19 @@ Item {
       color: Tokens.islandTrack
       clip: true
       opacity: 0
-      Component.onCompleted: appear.start()
+      // Its arrival plays once per card; redrawn (a tab switch, a filter, a row changed) it is simply there.
+      property bool fresh: false
+      property bool ready: false
+      onBChanged: {
+        if (rc.ready || !rc.b || !rc.b.type)
+          return
+        rc.fresh = root.firstTime((rc.b.title || "") + "|" + (rc.b.from || "") + "|" + (rc.b.total || 0))
+        rc.ready = true
+        if (rc.fresh && !root.reduceMotion)
+          appear.start()
+        else
+          rc.opacity = 1
+      }
       ParallelAnimation {
         id: appear
         NumberAnimation {
@@ -562,7 +646,7 @@ Item {
       // Her light sweeps across the card once as it arrives.
       Rectangle {
         id: sweep
-        visible: !root.reduceMotion
+        visible: !root.reduceMotion && rc.fresh
         width: parent.width * 0.4
         height: parent.height
         opacity: 0.5
@@ -618,7 +702,7 @@ Item {
           }
         }
         Repeater {
-          model: rc.b.rows || []
+          model: rc.ready ? (rc.b.rows || []) : []
           delegate: Item {
             id: row
             required property var modelData
@@ -628,8 +712,9 @@ Item {
                                          && row.modelData.entity.id === rc.b.live.entity.id
             width: rc.width
             height: Tokens.px(34)
-            opacity: 0
-            Component.onCompleted: rowIn.start()
+            opacity: rc.fresh ? 0 : 1
+            Component.onCompleted: if (rc.fresh)
+              rowIn.start()
             SequentialAnimation {
               id: rowIn
               PauseAnimation {
