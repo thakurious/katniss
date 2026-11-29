@@ -187,9 +187,11 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
     }
     let (mut items, lead) = if st.after_call {
         st.after_call = false;
+        // The director decides what is worth saying after a call (D56 (9)); the host's own line keeps to needs-you.
+        let director = super::director::on(d);
         let island: Vec<News> = load(d, "island")
             .into_iter()
-            .filter(|n| n.priority == "needs_you")
+            .filter(|n| director || n.priority == "needs_you")
             .collect();
         let mut all = island;
         all.extend(keep);

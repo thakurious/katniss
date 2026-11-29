@@ -204,7 +204,8 @@ pub fn system_now(d: &Arc<Daemon>) -> crate::ops::OpResult {
         let s = d.sys();
         (s.battery_pct, s.on_battery, s.online, s.locked)
     };
-    let wifi = if fake().is_some() {
+    // Read-only, so real even when the levels are a stand-in.
+    let wifi = if std::env::var_os("KATNISS_FAKE_NETWORK").is_some() {
         None
     } else {
         run("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "dev"]).and_then(|s| {
