@@ -38,6 +38,8 @@ pub struct Opts {
     pub qwen_voices: Option<PathBuf>,
     /// A katniss-say (the warm Supertonic/Pocket helper) not yet installed.
     pub say_bin: Option<PathBuf>,
+    /// A Chatterbox folder (bin/, lib/, models/ from native/chatterbox-tts.sh) not yet installed.
+    pub chatterbox_dir: Option<PathBuf>,
 }
 
 fn epoch() -> i64 {
@@ -174,6 +176,7 @@ fn prepare(
     tts_bin: Option<&Path>,
     qwen_voices: Option<&Path>,
     say_bin: Option<&Path>,
+    chatterbox_dir: Option<&Path>,
 ) -> anyhow::Result<katniss_core::config::Config> {
     let live = katniss_core::paths::Paths::from_env();
     let mut cfg = katniss_core::settings::load(&live)?;
@@ -240,18 +243,22 @@ fn prepare(
     std::fs::create_dir_all(root.join("cache/katniss"))?;
     let _ = std::os::unix::fs::symlink(&clips, root.join("cache/katniss/voice-clips"));
     let tts = live.data_dir.join("tts");
-    if tts_bin.is_some() || qwen_voices.is_some() || say_bin.is_some() {
+    if tts_bin.is_some() || qwen_voices.is_some() || say_bin.is_some() || chatterbox_dir.is_some() {
         // The run's own voice directory: the live files linked, the Qwen binary and voices as asked.
         let mine = root.join("data/katniss/tts");
         std::fs::create_dir_all(mine.join("qwen/bin"))?;
         std::fs::create_dir_all(mine.join("bin"))?;
         for e in std::fs::read_dir(&tts)?.flatten() {
-            if e.file_name() != "qwen" && e.file_name() != "bin" {
+            if e.file_name() != "qwen" && e.file_name() != "bin" && e.file_name() != "chatterbox" {
                 let _ = std::os::unix::fs::symlink(e.path(), mine.join(e.file_name()));
             }
         }
         for e in std::fs::read_dir(tts.join("bin"))?.flatten() {
             let _ = std::os::unix::fs::symlink(e.path(), mine.join("bin").join(e.file_name()));
+        }
+        let cb = chatterbox_dir.map_or_else(|| tts.join("chatterbox"), Path::to_path_buf);
+        if cb.exists() {
+            std::os::unix::fs::symlink(cb, mine.join("chatterbox"))?;
         }
         if let Some(say) = say_bin {
             let _ = std::fs::remove_file(mine.join("bin/katniss-say"));
@@ -436,6 +443,7 @@ pub fn run(paths: &katniss_core::paths::Paths, o: &Opts) -> anyhow::Result<std::
         o.tts_bin.as_deref(),
         o.qwen_voices.as_deref(),
         o.say_bin.as_deref(),
+        o.chatterbox_dir.as_deref(),
     )?;
     let live_panel = katniss_panel_link::socket_path();
     let bin = o.katnissd.clone().unwrap_or_else(|| {

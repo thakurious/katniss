@@ -17,6 +17,29 @@ pub enum Engine {
     /// A Qwen3-TTS persona: the reference clip `<tts>/qwen/voices/<id>.wav`, spoken by the warm 0.6B model
     /// (`native/qwen-tts.sh`: qwen3-tts.cpp on the Arc GPU, D45).
     Qwen(&'static str),
+    /// The same persona's reference clip, cloned by Chatterbox Turbo (`native/chatterbox-tts.sh`: chatterbox.cpp on
+    /// the Arc GPU), which can also make a few non-verbal sounds written in the text ([`SOUNDS`]).
+    Chatterbox(&'static str),
+}
+
+impl Engine {
+    /// It runs on the GPU with one warm helper (rendering ahead would make a live line wait for it).
+    pub fn gpu(self) -> bool {
+        matches!(self, Engine::Qwen(_) | Engine::Chatterbox(_))
+    }
+
+    /// It can make the sounds of [`SOUNDS`] when they are written in the text.
+    pub fn expressive(self) -> bool {
+        matches!(self, Engine::Chatterbox(_))
+    }
+}
+
+/// The non-verbal sounds an expressive voice makes from a tag in the text (Chatterbox Turbo's own tags; a closed set
+/// she may use sparingly, checked by the daemon, stripped for the other voices).
+pub const SOUNDS: &[&str] = &["sigh", "chuckle", "laugh", "gasp", "clear throat"];
+
+pub fn is_sound(tag: &str) -> bool {
+    SOUNDS.contains(&tag)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +73,13 @@ const fn v(
         first_sound_ms,
     }
 }
+
+const CLARITY_STOIC: u8 = 94;
+const FIRST_STOIC: u16 = 1300;
+const CLARITY_NEWSREADER: u8 = 91;
+const FIRST_NEWSREADER: u16 = 2040;
+const CLARITY_CHEERFUL: u8 = 91;
+const FIRST_CHEERFUL: u16 = 1190;
 
 /// The catalog: Qwen's twenty personas first (spike S7: designed in words with Qwen3-TTS VoiceDesign, spoken live by
 /// the 0.6B model; first sound ≈ 0.75–1.0 s warm), then Supertonic and Pocket, deepest first within each.
@@ -294,6 +324,33 @@ pub const VOICES: &[Voice] = &[
         91,
         1230,
     ),
+    // Chatterbox Turbo clones of three personas (their Qwen-designed references), measured 2026-11-29 on battery
+    // (scripts/a17-chatterbox.py voices): slower than the 0.6B Qwen here (first audio 1.2-2 s, 1.1-1.4 x real time),
+    // but they can sigh and chuckle. Of six measured, warm and brisk were too unclear (85 %, 81 %), calm too slow.
+    v(
+        "chatterbox-stoic",
+        "Katniss (stoic, steady), expressive",
+        Engine::Chatterbox("stoic"),
+        211,
+        CLARITY_STOIC,
+        FIRST_STOIC,
+    ),
+    v(
+        "chatterbox-newsreader",
+        "Grace (professional, crisp), expressive",
+        Engine::Chatterbox("newsreader"),
+        246,
+        CLARITY_NEWSREADER,
+        FIRST_NEWSREADER,
+    ),
+    v(
+        "chatterbox-cheerful",
+        "Sunny (cheerful), expressive",
+        Engine::Chatterbox("cheerful"),
+        291,
+        CLARITY_CHEERFUL,
+        FIRST_CHEERFUL,
+    ),
 ];
 
 /// The ids, in catalog order: the setting's choices (kept equal to [`VOICES`] by a test).
@@ -328,6 +385,9 @@ pub const IDS: &[&str] = &[
     "pocket-anna",
     "pocket-eve",
     "pocket-azelma",
+    "chatterbox-stoic",
+    "chatterbox-newsreader",
+    "chatterbox-cheerful",
 ];
 
 /// The labels, in the same order (the setting's choice labels).
@@ -362,6 +422,9 @@ pub const LABELS: &[&str] = &[
     "Pocket, Anna",
     "Pocket, Eve",
     "Pocket, Azelma",
+    "Katniss (stoic, steady), expressive",
+    "Grace (professional, crisp), expressive",
+    "Sunny (cheerful), expressive",
 ];
 
 pub const DEFAULT: &str = "supertonic-4";
@@ -402,7 +465,19 @@ pub fn by_name(said: &str) -> Option<&'static Voice> {
                 .iter()
                 .filter(|v| v.label.to_lowercase().contains(&s) || v.id.contains(&s))
                 .collect();
-            (hits.len() == 1).then(|| hits[0])
+            // "Katniss" means the plain voice; "Katniss expressive" (or "expressive") the clone that can sigh.
+            let plain: Vec<&Voice> = hits
+                .iter()
+                .copied()
+                .filter(|v| !v.engine.expressive())
+                .collect();
+            if hits.len() == 1 {
+                Some(hits[0])
+            } else if plain.len() == 1 && !s.contains("expressive") {
+                Some(plain[0])
+            } else {
+                None
+            }
         })
 }
 
@@ -433,6 +508,11 @@ pub const QWEN_TEMPERATURE: &str = "0.6";
 /// length-prefixed f32 PCM out, a zero length after each line). Qwen personas: `qwen/bin/katniss-tts`; Supertonic and
 /// Pocket: `bin/katniss-say` (native/katniss-say.c), else `None` (they render line by line, cold).
 pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
+    if let Engine::Chatterbox(_) = voice.engine {
+        let mut r = render(voice, tts, "", Path::new("/"));
+        r.args[2] = "-".into();
+        return Some(r);
+    }
     if let Engine::Qwen(id) = voice.engine {
         let mut r = render(voice, tts, "", Path::new("/"));
         r.args[2] = "-".into();
@@ -457,7 +537,7 @@ pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
                 .display()
                 .to_string(),
         ),
-        Engine::Qwen(_) => unreachable!("handled above"),
+        Engine::Qwen(_) | Engine::Chatterbox(_) => unreachable!("handled above"),
     };
     Some(Render {
         bin: bin.clone(),
@@ -480,6 +560,33 @@ pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
 
 /// How to say `text` in `voice`, writing into `dir`.
 pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
+    if let Engine::Chatterbox(id) = voice.engine {
+        let c = tts.join("chatterbox");
+        let models = c.join("models");
+        let reference = tts.join("qwen/voices").join(format!("{id}.wav"));
+        let line = text.replace(['\n', '\r'], " ");
+        return Render {
+            bin: c.join("bin/katniss-chatter"),
+            args: vec![
+                models.display().to_string(),
+                reference.display().to_string(),
+                dir.join("preview-").display().to_string(),
+                "4".into(),
+            ],
+            env: vec![(
+                "LD_LIBRARY_PATH".into(),
+                c.join("lib").display().to_string(),
+            )],
+            stdin: Some(format!("{line}\nexit\n")),
+            out: dir.join("preview-0.wav"),
+            needs: vec![
+                c.join("bin/katniss-chatter"),
+                models.join("chatterbox-t3-turbo-q4_0.gguf"),
+                models.join("chatterbox-s3gen.gguf"),
+                reference,
+            ],
+        };
+    }
     if let Engine::Qwen(id) = voice.engine {
         let q = tts.join("qwen");
         let models = q.join("models");
@@ -563,7 +670,7 @@ pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
             ],
             vec![],
         ),
-        Engine::Qwen(_) => unreachable!("handled above"),
+        Engine::Qwen(_) | Engine::Chatterbox(_) => unreachable!("handled above"),
     };
     let out = dir.join("preview.wav");
     let mut all: Vec<String> = files
@@ -638,6 +745,11 @@ mod tests {
             "five match: ambiguous"
         );
         assert!(by_name("nobody").is_none());
+        assert_eq!(
+            by_name("Katniss (stoic, steady), expressive").map(|v| v.id),
+            Some("chatterbox-stoic")
+        );
+        assert!(VOICES.iter().filter(|v| v.engine.expressive()).count() == 3);
     }
 
     #[test]

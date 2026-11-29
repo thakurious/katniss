@@ -20,7 +20,8 @@ pub fn strip_mood(text: &str) -> (Option<&'static str>, String) {
     while let Some(r) = rest.strip_prefix('[') {
         let Some(end) = r.find(']') else { break };
         let tag = r[..end].trim().to_lowercase();
-        if tag.len() > 20 || tag.contains(' ') {
+        // A sound ("[sigh]") is part of what is said, not a mood: it stays.
+        if tag.len() > 20 || tag.contains(' ') || voices::is_sound(&tag) {
             break;
         }
         if let Some(m) = voices::MOODS.iter().find(|m| **m == tag) {
@@ -31,15 +32,36 @@ pub fn strip_mood(text: &str) -> (Option<&'static str>, String) {
     (mood, rest.to_string())
 }
 
-/// Removes every `[mood]`-like tag anywhere in a text (what is shown and kept never carries them).
+/// Removes every `[mood]`-like tag anywhere in a text, except her sounds (`voices::SOUNDS`), which [`sounds`] decides
+/// on later.
 pub fn untag(text: &str) -> String {
+    tags_out(text, true)
+}
+
+/// Removes every tag, sounds too: the words as shown on the screen and kept.
+pub fn plain(text: &str) -> String {
+    let t = tags_out(text, false);
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn tags_out(text: &str, keep_sounds: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(i) = rest.find('[') {
         let (before, after) = rest.split_at(i);
         out.push_str(before);
-        match after[1..].find(']') {
-            Some(j)
+        let tag = after[1..]
+            .find(']')
+            .map(|j| (j, after[1..1 + j].trim().to_lowercase()));
+        match tag {
+            Some((j, t)) if keep_sounds && voices::is_sound(&t) => {
+                out.push_str(&after[..2 + j]);
+                rest = &after[2 + j..];
+            }
+            Some((j, t)) if voices::is_sound(&t) => {
+                rest = after[2 + j..].trim_start_matches(' ');
+            }
+            Some((j, _))
                 if j <= 20
                     && !after[1..1 + j].contains(' ')
                     && after[1..1 + j].chars().all(char::is_alphabetic) =>
@@ -236,6 +258,33 @@ pub fn restates_refusal(line: &str, refused: &[String]) -> bool {
     })
 }
 
+/// Her sounds in a line as the voice will say them: none for a voice that can't make them; for one that can, at most
+/// one, and only when `allowed` (the rate limit); whether one is kept.
+pub fn sounds(text: &str, expressive: bool, allowed: bool) -> (String, bool) {
+    let mut kept = false;
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('[') {
+        let (before, after) = rest.split_at(i);
+        out.push_str(before);
+        match after[1..].find(']') {
+            Some(j) if voices::is_sound(&after[1..1 + j].trim().to_lowercase()) => {
+                if expressive && allowed && !kept {
+                    out.push_str(&format!("[{}]", after[1..1 + j].trim().to_lowercase()));
+                    kept = true;
+                }
+                rest = &after[2 + j..];
+            }
+            _ => {
+                out.push('[');
+                rest = &after[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    (out.split_whitespace().collect::<Vec<_>>().join(" "), kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +345,37 @@ mod tests {
         );
         assert_eq!(untag("Sent. [warm] Anything else?"), "Sent. Anything else?");
         assert_eq!(untag("see [the list] here"), "see [the list] here");
+    }
+
+    #[test]
+    fn her_sounds_are_kept_for_a_voice_that_makes_them_once_and_only_when_allowed() {
+        let line = "[sigh] I can't post to Slack. [chuckle] Odd, I know.";
+        assert_eq!(strip_mood("[apologetic] [sigh] Sorry.").1, "[sigh] Sorry.");
+        assert_eq!(untag("[calm] [sigh] Sorry."), "[sigh] Sorry.");
+        assert_eq!(
+            plain("[calm] [sigh] Sorry. [clear throat] Okay."),
+            "Sorry. Okay."
+        );
+        assert_eq!(
+            sounds(line, true, true),
+            (
+                "[sigh] I can't post to Slack. Odd, I know.".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            sounds(line, true, false),
+            ("I can't post to Slack. Odd, I know.".to_string(), false)
+        );
+        assert_eq!(
+            sounds(line, false, true),
+            ("I can't post to Slack. Odd, I know.".to_string(), false)
+        );
+        assert_eq!(
+            sounds("[Clear throat] Okay.", true, true).0,
+            "[clear throat] Okay."
+        );
+        assert_eq!(sounds("see [the list]", true, true).0, "see [the list]");
     }
 
     #[test]

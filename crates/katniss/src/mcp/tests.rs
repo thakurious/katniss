@@ -485,6 +485,7 @@ fn the_model_reads_no_product_names() {
     assert!(system.starts_with("You are Katniss, "));
     bad("SYSTEM", &system["You are Katniss, ".len()..]);
     bad("TRY_OUT", katniss_llm::assistant::TRY_OUT);
+    bad("SOUNDS", katniss_llm::assistant::SOUNDS);
     for (situation, lines) in katniss_llm::assistant::SAMPLES {
         bad(situation, situation);
         for l in *lines {

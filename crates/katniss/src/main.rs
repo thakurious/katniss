@@ -78,6 +78,7 @@ enum SetupCmd {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once per run: boxing the eval's options would only add noise
 enum AssistantCmd {
     /// How she has sounded, measured from what she said: repetition, acknowledgements, timings, model requests.
     Stats {
@@ -126,6 +127,9 @@ enum AssistantCmd {
         /// A katniss-say build (the warm Supertonic/Pocket helper) to speak with.
         #[arg(long)]
         say_bin: Option<std::path::PathBuf>,
+        /// A Chatterbox folder (from native/chatterbox-tts.sh) to speak with.
+        #[arg(long)]
+        chatterbox_dir: Option<std::path::PathBuf>,
     },
     /// The live judge (D49): one batched model call per evaluation run scores how she talked (yes/no rubric).
     Judge {
@@ -558,6 +562,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     tts_bin,
                     qwen_voices,
                     say_bin,
+                    chatterbox_dir,
                 }),
             ..
         } => {
@@ -576,6 +581,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
                     tts_bin: tts_bin.clone(),
                     qwen_voices: qwen_voices.clone(),
                     say_bin: say_bin.clone(),
+                    chatterbox_dir: chatterbox_dir.clone(),
                 },
             )
         }

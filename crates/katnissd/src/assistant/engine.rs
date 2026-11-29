@@ -145,6 +145,8 @@ pub struct Turn {
     pub refused: Vec<String>,
     /// How many sentences of her answer were queued (at most three are spoken; the screen has all of them).
     pub reply_sentences: usize,
+    /// This turn's number among all turns since the daemon started (for the sound rate limit).
+    pub n_global: i64,
 }
 
 impl Turn {
@@ -180,6 +182,7 @@ impl Turn {
             reply_spoken: false,
             refused: Vec::new(),
             reply_sentences: 0,
+            n_global: TURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
         }
     }
 
@@ -514,6 +517,8 @@ fn spec(d: &Daemon, conv: i64, dry_run: bool) -> brain::Spec {
         katniss_bin: brain::katniss_bin(),
         conversation: conv,
         dry_run,
+        sounds: katniss_core::voices::find(&cfg.assistant.voice)
+            .is_some_and(|v| v.engine.expressive()),
     }
 }
 
@@ -963,6 +968,15 @@ fn run_op(
     }
 }
 
+/// Turns started, any conversation (the clock of the sound rate limit).
+static TURNS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The turn her last sound was in, and how many turns apart two sounds are at least ("a laugh at most one turn in four
+/// or five", the research's rate limit for expressive moves).
+static LAST_SOUND: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-100);
+const SOUND_EVERY: i64 = 4;
+/// Sounds may be kept at all (tests switch the rate limit off to check one).
+static SOUND_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Says one line of conversation `conv`'s current turn: not when the turn doesn't speak or was stopped, and not when
 /// it mostly repeats a line already said in this turn (each thing once; it is still on the screen). Whether it was
 /// queued.
@@ -1015,7 +1029,8 @@ fn say_line(
         if !t.speak || t.stopped {
             return false;
         }
-        if kind != Kind::Ack && speech::repeats(&text, &t.said) {
+        let words = speech::plain(&text);
+        if words.is_empty() || kind != Kind::Ack && speech::repeats(&words, &t.said) {
             return false;
         }
         let answer = matches!(
@@ -1042,7 +1057,24 @@ fn say_line(
             }
             t.reply_sentences += 1;
         }
-        t.said.push(text.clone());
+        t.said.push(words);
+    }
+    // Her sounds: kept only for a voice that can make them, one at a time, one every few turns.
+    let expressive = crate::voice_ops::chosen(d).engine.expressive();
+    let allowed = SOUND_ALLOWED.load(std::sync::atomic::Ordering::SeqCst)
+        && lock(&ENGINE.convs)
+            .get(&conv)
+            .and_then(|c| c.turn.as_ref())
+            .is_some_and(|t| {
+                t.n_global >= LAST_SOUND.load(std::sync::atomic::Ordering::SeqCst) + SOUND_EVERY
+            });
+    let (text, kept) = speech::sounds(&text, expressive, allowed);
+    if kept {
+        let n = lock(&ENGINE.convs)
+            .get(&conv)
+            .and_then(|c| c.turn.as_ref())
+            .map_or(0, |t| t.n_global);
+        LAST_SOUND.store(n, std::sync::atomic::Ordering::SeqCst);
     }
     let mut m = meta(conv, slot_name, situation);
     m.mood = mood.map(str::to_string);
@@ -1064,6 +1096,7 @@ fn slot_of(state: State) -> &'static str {
 /// asked as soon as she asked it) sends nothing more.
 fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String) {
     let say = speech::untag(&say);
+    let shown = speech::plain(&say);
     let (speak, settled) = {
         let mut convs = lock(&ENGINE.convs);
         let Some(c) = convs.get_mut(&conv) else {
@@ -1073,9 +1106,9 @@ fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, screen: String)
             return;
         };
         if !t.settled || t.say.is_empty() {
-            t.say = say.clone();
+            t.say = shown.clone();
         }
-        t.screen = speech::untag(&screen);
+        t.screen = speech::plain(&screen);
         t.mark("outcome_ms");
         if t.stopped {
             t.state = State::Done;
@@ -1788,7 +1821,7 @@ fn run(d: &Arc<Daemon>, conv: i64, ask: Ask) {
                         open_cells.clear();
                         let lines: Vec<String> = std::mem::take(&mut pending_text)
                             .iter()
-                            .map(|s| model::spoken(&speech::untag(s)))
+                            .map(|s| model::spoken(&speech::plain(s)))
                             .filter(|s| !s.is_empty())
                             .collect();
                         for t in &tools {
@@ -2770,7 +2803,7 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
         let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
             return Err("there is no turn to ask in".into());
         };
-        t.say = speech::untag(&text);
+        t.say = speech::plain(&text);
         t.reply_spoken = true;
         t.mark("outcome_ms");
         json!({"say": t.say, "screen": "", "heard": t.heard, "proposals": [], "did": [], "error": null})

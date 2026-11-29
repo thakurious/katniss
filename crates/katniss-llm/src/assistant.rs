@@ -132,6 +132,12 @@ pub fn samples(seed: u64) -> String {
     out
 }
 
+/// Added to [`SYSTEM`] when her voice can make a few sounds (an expressive voice).
+pub const SOUNDS: &str = "\n\nYour voice can make a few sounds when you write them in what you say: [sigh], [chuckle], [laugh], \
+[gasp], [clear throat]. Use one only where a person naturally would (a small chuckle at good news that surprised you, a quiet \
+sigh when something can't be done, clearing your throat before a long answer), at most one in an answer and rarely: most \
+answers have none. Never mock the person. They are spoken, never shown.";
+
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \
 nothing is stored or sent. Say plainly that it would happen (\"I'd add that todo.\"). A change answers with a stand-in id: \

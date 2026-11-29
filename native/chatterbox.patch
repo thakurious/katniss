@@ -1,0 +1,12 @@
+diff --git i/CMakeLists.txt w/CMakeLists.txt
+index e39d04b..8323e8e 100644
+--- i/CMakeLists.txt
++++ w/CMakeLists.txt
+@@ -253,3 +253,7 @@ if (TTS_CPP_INSTALL AND TTS_CPP_BUILD_LIBRARY)
+         )
+     endif()
+ endif()
++
++# Katniss: a warm voice that reads lines from stdin (native/katniss-chatter.cpp)
++add_executable(katniss-chatter src/katniss_chatter.cpp)
++target_link_libraries(katniss-chatter PRIVATE tts-cpp)

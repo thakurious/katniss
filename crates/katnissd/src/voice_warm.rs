@@ -30,6 +30,8 @@ struct Helper {
     voice: &'static str,
     /// Its audio's sample rate (from its READY line: Qwen 24 kHz, Supertonic 44.1 kHz).
     rate: u32,
+    /// How much longer than real time it takes to make speech (the cushion before a line plays is sized from it).
+    pace: f64,
     child: Child,
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -168,6 +170,12 @@ fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
     Ok(Helper {
         voice: voice.id,
         rate,
+        // Chatterbox streamed at 1.1-1.4 x real time here on battery (scripts/a17-chatterbox.py), Qwen at ~1.05.
+        pace: if matches!(voice.engine, voices::Engine::Chatterbox(_)) {
+            1.3
+        } else {
+            RATE
+        },
         child,
         stdin,
         stdout,
@@ -279,6 +287,7 @@ pub fn speak(
         return Err("the voice stopped; try again".into());
     }
     let rate_arg = helper.rate.to_string();
+    let pace = helper.pace;
     let rate = f64::from(helper.rate);
     let mut sink: Option<Box<dyn Write + Send>> = if discard() {
         *lock(&PLAYER) = Some(Player::Pace {
@@ -335,7 +344,7 @@ pub fn speak(
             made += n as f64 / 4.0 / rate;
             if !streaming {
                 held.extend_from_slice(&buf);
-                let need = (RATE - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
+                let need = (pace - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
                 if made + LEAD_MAX_SECS < need {
                     continue;
                 }
@@ -408,7 +417,7 @@ pub fn render_wav(
     out: &Path,
 ) -> Result<(), String> {
     reaper();
-    let qwen = matches!(voice.engine, voices::Engine::Qwen(_));
+    let qwen = voice.engine.gpu();
     if qwen && playing() {
         return Err("busy speaking".into());
     }

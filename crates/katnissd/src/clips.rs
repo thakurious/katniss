@@ -85,11 +85,11 @@ fn render(
     if !voices::missing(voice, &tts).is_empty() {
         return Err("the voice isn't installed".into());
     }
-    if matches!(voice.engine, Engine::Qwen(_)) || voices::warm(voice, &tts).is_some() {
+    if voice.engine.gpu() || voices::warm(voice, &tts).is_some() {
         return crate::voice_warm::render_wav(voice, &tts, text, mood, out);
     }
     match voice.engine {
-        Engine::Qwen(_) => unreachable!("rendered warm above"),
+        Engine::Qwen(_) | Engine::Chatterbox(_) => unreachable!("rendered warm above"),
         _ => {
             let dir = d.paths.runtime_dir.join("voice-render").join(format!(
                 "{:016x}",
@@ -110,9 +110,9 @@ fn render(
 /// Starts rendering `text` in the chosen voice, unless it is ready or on its way.
 pub fn prepare(d: &Arc<Daemon>, text: &str, mood: Option<&str>) {
     let voice = crate::voice_ops::chosen(d);
-    // A Qwen persona has one helper on the GPU: rendering ahead would make her live lines wait for it (measured: a
+    // A GPU voice (a Qwen persona, a Chatterbox clone) has one helper: rendering ahead would make her live lines wait for it (measured: a
     // reply 5-9 s late). It streams its first audio in about a second anyway.
-    if matches!(voice.engine, Engine::Qwen(_)) {
+    if voice.engine.gpu() {
         return;
     }
     let p = path(d, voice, text, mood);
@@ -125,7 +125,7 @@ pub fn prepare(d: &Arc<Daemon>, text: &str, mood: Option<&str>) {
         if set.contains(&p) {
             return;
         }
-        if !matches!(voice.engine, Engine::Qwen(_)) && RUNNING.load(Ordering::SeqCst) >= 2 {
+        if !voice.engine.gpu() && RUNNING.load(Ordering::SeqCst) >= 2 {
             return;
         }
         set.insert(p.clone());
@@ -162,7 +162,7 @@ pub fn warm(d: &Arc<Daemon>, lines: Vec<String>) {
                 continue;
             }
             // A live line goes first; for a Qwen persona (one helper on the GPU), only while she has been quiet a while.
-            let qwen = matches!(voice.engine, Engine::Qwen(_));
+            let qwen = voice.engine.gpu();
             loop {
                 let quiet = !crate::voice_ops::playing()
                     && (!qwen || crate::assistant::engine::quiet_for() > Duration::from_secs(20));

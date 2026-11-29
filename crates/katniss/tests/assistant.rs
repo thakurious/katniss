@@ -168,7 +168,21 @@ fn start(name: &str, extra_config: &str, seed: &str) -> Fx {
 }
 
 fn start_voiced(name: &str, extra_config: &str, seed: &str, speaker: Option<&str>) -> Fx {
+    start_full(name, extra_config, seed, speaker, "")
+}
+
+/// `settings`: a settings.toml (what Settings writes; it wins over config.toml), e.g. her chosen voice.
+fn start_full(
+    name: &str,
+    extra_config: &str,
+    seed: &str,
+    speaker: Option<&str>,
+    settings: &str,
+) -> Fx {
     let root = Root::with_voice(name, extra_config, speaker);
+    if !settings.is_empty() {
+        std::fs::write(root.0.join("config/katniss/settings.toml"), settings).unwrap();
+    }
     std::fs::create_dir_all(root.db().parent().unwrap()).unwrap();
     let conn = katniss_core::db::open(&root.db()).unwrap();
     conn.execute_batch(seed).unwrap();
@@ -1282,4 +1296,58 @@ fn the_host_doesnt_repeat_what_the_acknowledgement_named() {
             .any(|l| matches!(l["slot"].as_str(), Some("still" | "slow" | "host"))),
         "the silence was still filled: {lines:?}"
     );
+}
+
+/// An expressive voice (Chatterbox) may make one of her sounds: kept in what she says (not on the screen), at most one
+/// every few turns, and her prompt tells her about them; with a voice that can't make them they are stripped.
+#[test]
+fn her_sounds_are_spoken_by_an_expressive_voice_only_and_rarely() {
+    let tape = json!([
+        {"steps": [], "final": "[pleased] [chuckle] Done. That went better than expected."},
+        {"steps": [], "final": "[sigh] I can't post that: Slack is switched off."}
+    ]);
+    for (voice, expressive) in [("chatterbox-stoic", true), ("supertonic-4", false)] {
+        let fx = start_full(
+            &format!("sounds{expressive}"),
+            "",
+            ONE_TODO,
+            Some("80:10"),
+            &format!("[assistant]\nvoice = \"{voice}\"\n"),
+        );
+        fx.root.tape(tape.clone());
+        let mut p = Conn::person(&fx);
+        let (conv, events, _) = voiced_turn(&mut p, None, "mark the pacing report done");
+        assert_eq!(
+            last(&events)["say"],
+            "Done. That went better than expected.",
+            "the screen has no tag"
+        );
+        let (_, _, _) = voiced_turn(&mut p, Some(conv), "and post it to Slack");
+        let lines = lines_when_quiet(&mut p, conv);
+        let said: Vec<&str> = lines
+            .iter()
+            .filter(|l| l["slot"] == "reply")
+            .map(|l| l["text"].as_str().unwrap())
+            .collect();
+        if expressive {
+            assert!(said.contains(&"[chuckle] Done."), "{said:?}");
+            assert!(
+                said.iter().all(|l| !l.contains("[sigh]")),
+                "the rate limit: one in four turns: {said:?}"
+            );
+        } else {
+            assert!(said.iter().all(|l| !l.contains('[')), "{said:?}");
+        }
+        let system = std::fs::read_to_string(
+            fx.root
+                .0
+                .join(format!("run/katniss/assistant/{conv}/system.md")),
+        )
+        .expect("her system prompt");
+        assert_eq!(
+            system.contains("Your voice can make a few sounds"),
+            expressive,
+            "{voice}"
+        );
+    }
 }

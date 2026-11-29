@@ -31,6 +31,7 @@ fn row(v: &Voice, current: &str) -> Value {
         voices::Engine::Supertonic(_) => "supertonic",
         voices::Engine::Pocket(_) => "pocket",
         voices::Engine::Qwen(_) => "qwen",
+        voices::Engine::Chatterbox(_) => "chatterbox",
     };
     json!({"id": v.id, "label": v.label, "engine": engine, "pitch_hz": v.pitch_hz, "clarity": v.clarity,
            "first_sound_ms": v.first_sound_ms, "current": v.id == current})
@@ -112,12 +113,13 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 missing[0].display(),
                 match voice.engine {
                     voices::Engine::Qwen(_) => "native/qwen-tts.sh",
+                    voices::Engine::Chatterbox(_) => "native/chatterbox-tts.sh (and native/qwen-tts.sh for the persona's reference)",
                     _ => "native/tts.sh",
                 }
             ),
         ));
     }
-    if matches!(voice.engine, voices::Engine::Qwen(_)) || voices::warm(voice, &tts).is_some() {
+    if voice.engine.gpu() || voices::warm(voice, &tts).is_some() {
         // A warm voice (a Qwen persona, or a sherpa voice with katniss-say): it answers once the first audio plays.
         stop_playing();
         let mood = p.get("mood").and_then(Value::as_str);
