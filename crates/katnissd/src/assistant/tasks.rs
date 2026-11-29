@@ -748,7 +748,7 @@ pub fn task_watch(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             })?;
             (
                 "watch_t3_run",
-                json!({"kind": "t3_thread", "id": id, "name": thread_name(&title)}),
+                json!({"kind": "t3_thread", "id": id, "name": said_thread(said).unwrap_or_else(|| thread_name(&title))}),
                 json!({"thread": id}),
                 expires,
             )
@@ -841,9 +841,33 @@ pub fn task_watch(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     Ok(out)
 }
 
+/// A thread's spoken name: the person's own words when they named it ("the auth thread"), else its title's first words.
 pub fn thread_name(title: &str) -> String {
-    let short: Vec<&str> = title.split_whitespace().take(4).collect();
-    format!("the {} thread", short.join(" "))
+    if let Some(n) = said_thread(title) {
+        return n;
+    }
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .take(3)
+        .map(|w| {
+            if w.chars().skip(1).any(char::is_uppercase) {
+                w.to_string()
+            } else {
+                w.to_lowercase()
+            }
+        })
+        .collect();
+    format!("the {} thread", words.join(" "))
+}
+
+/// "the auth thread" said by the person, as they said it.
+pub fn said_thread(said: &str) -> Option<String> {
+    let s = super::orchestra::norm(said);
+    s.contains("thread").then(|| {
+        let x = super::orchestra::subject_of(said, &[]).map(|x| x.0);
+        x.filter(|x| x.ends_with(" thread"))
+    })?
 }
 
 fn pr_until_words(name: &str, c: &Value) -> String {

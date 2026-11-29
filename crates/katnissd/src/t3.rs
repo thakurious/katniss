@@ -116,7 +116,8 @@ pub fn send(d: &Daemon, p: &Map<String, Value>) -> OpResult {
             "I can't find a thread called \u{201c}{said}\u{201d}."
         ))
     })?;
-    let name = crate::assistant::tasks::thread_name(&title);
+    let name = crate::assistant::tasks::said_thread(said)
+        .unwrap_or_else(|| crate::assistant::tasks::thread_name(&title));
     // What Katniss adds to a prompt reaches a model through T3: redacted first (§1.6, A19.7).
     let text = katniss_core::redact::redact(text).text;
     let preview = format!("**To:** {title} (T3)\n\n{text}");

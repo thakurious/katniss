@@ -90,6 +90,12 @@ impl Capture {
     }
 
     pub fn recording(&self) -> bool {
+        // Tests stand a file in for a recorded call (`KATNISS_FAKE_RECORDING`): no device is opened.
+        if let Some(f) = std::env::var_os("KATNISS_FAKE_RECORDING") {
+            if std::path::Path::new(&f).exists() {
+                return true;
+            }
+        }
         self.st().active.is_some()
     }
 

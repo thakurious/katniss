@@ -104,6 +104,8 @@ pub struct Scene {
     pub tasks: Vec<TaskView>,
     /// The people she knows by name (full names).
     pub people: Vec<String>,
+    /// The floor's window (default [`FLOOR_SECS`]; the tests shorten it).
+    pub floor_secs: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +176,8 @@ pub enum Route {
     },
     /// "what are you doing?", "what's waiting for me?", "what did I miss?": answered by the host, no model.
     Host(&'static str),
+    /// A bare yes or no with nothing waiting for one.
+    Nothing,
     New,
 }
 
@@ -1008,7 +1012,7 @@ pub fn route(text: &str, s: &Scene) -> Route {
             _ => None,
         };
         if yes || no || pick.is_some() {
-            if f.said_secs > FLOOR_SECS {
+            if f.said_secs > s.floor_secs.unwrap_or(FLOOR_SECS) {
                 return Route::AskAgain { item: f.item };
             }
             let answer = match (pick, yes) {
@@ -1024,13 +1028,24 @@ pub fn route(text: &str, s: &Scene) -> Route {
         // Words that answer her question: short, not a new request, soon after it.
         if let FloorKind::Question { .. } = f.kind {
             let short = t.split_whitespace().count() <= 8;
-            if short && f.said_secs <= FLOOR_SECS && !opens_request(text) && !is_correction(text) {
+            if short
+                && f.said_secs <= s.floor_secs.unwrap_or(FLOOR_SECS)
+                && !opens_request(text)
+                && !is_correction(text)
+            {
                 return Route::Floor {
                     item: f.item,
                     answer: Answer::Words,
                 };
             }
         }
+    }
+    if s.floor.is_none()
+        && s.waiting.is_empty()
+        && (is_yes(text) || is_no(text))
+        && !is_correction(text)
+    {
+        return Route::Nothing;
     }
     // "send the Jazer one", "the Slack one", "yes, the Robin message": a waiting item (or the floor's) by its title.
     if let Some(r) = pick_by_name(text, s) {

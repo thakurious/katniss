@@ -211,13 +211,13 @@ pub fn t3_event(d: &Arc<Daemon>, ev: &Value) {
         .or_else(|| ev["thread_id"].as_str())
         .or_else(|| ev["thread"]["id"].as_str())
         .unwrap_or("");
-    let live = tasks::list(&d.db(), &["active", "needs_you"]);
+    // A watch not yet armed still records what it will act on (the fingerprint taken at the yes).
+    let live = tasks::list(&d.db(), &["active", "needs_you", "proposed"]);
     match kind {
         "thread.run_settled" | "thread.needs_input" | "thread.input_resolved" => {
-            for t in live
-                .iter()
-                .filter(|t| t.kind == "watch_t3_run" && t.condition["thread"] == thread)
-            {
+            for t in live.iter().filter(|t| {
+                t.kind == "watch_t3_run" && t.state != "proposed" && t.condition["thread"] == thread
+            }) {
                 run_event(d, t, kind, &id, ev);
             }
         }
@@ -345,6 +345,9 @@ fn pr_event(d: &Arc<Daemon>, t: &Task, id: &str, ev: &Value) {
         c["head"] = json!(h);
         tasks::set_condition(&d.db(), t.id, &c);
     }
+    if t.state == "proposed" {
+        return;
+    }
     let until = t.condition["until"].as_str().unwrap_or("ci_passed");
     let number = t.condition["number"].as_i64().unwrap_or(0);
     let hit = match until {
@@ -441,7 +444,9 @@ fn armed(
                 None,
                 event,
             );
-            if let Some(id) = news_id(&d.db(), event) {
+            // Bound first: a guard in an `if let` lives through its block, and the lock isn't reentrant.
+            let nid = news_id(&d.db(), event);
+            if let Some(id) = nid {
                 let _ = d.db().execute(
                     "UPDATE assistant_news SET kind = 'rearm' WHERE id = ?1",
                     [id],

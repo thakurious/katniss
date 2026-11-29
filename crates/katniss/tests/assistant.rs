@@ -13,6 +13,7 @@ use katniss_panel_link::mock::MockPanel;
 use serde_json::{json, Value};
 
 const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_claude.py");
+const FAKE_T3: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_t3.py");
 const FAKE_MCP: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../katniss-connect/tests/fixtures/fake_remote_mcp.py"
@@ -58,6 +59,14 @@ impl Root {
     }
     fn socket(&self) -> PathBuf {
         self.0.join("run/katniss/katnissd.sock")
+    }
+    /// A tape for several streams: each process takes the first unclaimed turn its message matches.
+    fn tape_match(&self, turns: Value) {
+        std::fs::write(
+            self.0.join("tape.json"),
+            json!({"match": true, "turns": turns}).to_string(),
+        )
+        .unwrap();
     }
     fn tape(&self, turns: Value) {
         std::fs::write(
@@ -115,6 +124,20 @@ impl Root {
         if self.0.join("fake-styles").exists() {
             c.env("KATNISS_FAKE_STYLES", "1");
         }
+        // No Do Not Disturb from the real shell; news from fake event sources; a file stands in for a recorded call.
+        c.env(
+            "KATNISS_FAKE_DND",
+            if self.0.join("dnd").exists() {
+                "1"
+            } else {
+                "0"
+            },
+        )
+        .env("KATNISS_FAKE_EVENTS", "1")
+        .env("KATNISS_FAKE_RECORDING", self.0.join("recording"));
+        if let Ok(f) = std::fs::read_to_string(self.0.join("floor-secs")) {
+            c.env("KATNISS_FLOOR_SECS", f.trim());
+        }
         // Her ears never open a real mic in a test: a file of audio, and a stand-in that "hears" fixed words.
         c.env("KATNISS_HEAR_BIN", self.0.join("fake-hear"))
             .env("KATNISS_MIC_FILE", self.0.join("mic.raw"))
@@ -134,7 +157,10 @@ impl Root {
 
 impl Drop for Root {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // `KATNISS_KEEP_TEST_ROOT=1` keeps it to read the daemon's trace after a failure.
+        if std::env::var_os("KATNISS_KEEP_TEST_ROOT").is_none() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -197,6 +223,11 @@ fn start_full(
         // The style voice's stand-in (KATNISS_FAKE_STYLES): styles are available, the paced speaker says them.
         std::fs::write(root.0.join("fake-styles"), "").unwrap();
     }
+    if extra_config.contains("[t3]") {
+        // The fake T3's token, where the secret store keeps it (`social.secrets = "file"`).
+        std::fs::create_dir_all(root.0.join("config/katniss/secrets")).unwrap();
+        std::fs::write(root.0.join("config/katniss/secrets/t3-token"), "test-token").unwrap();
+    }
     std::fs::create_dir_all(root.db().parent().unwrap()).unwrap();
     let conn = katniss_core::db::open(&root.db()).unwrap();
     conn.execute_batch(seed).unwrap();
@@ -212,6 +243,94 @@ fn start_full(
         root,
         panel,
         _daemon: daemon,
+    }
+}
+
+impl Fx {
+    /// Stops the daemon (as a crash would) and starts it again on the same data.
+    fn restart(&mut self) {
+        let _ = self._daemon.0.kill();
+        let _ = self._daemon.0.wait();
+        let _ = std::fs::remove_file(self.root.socket());
+        self._daemon = Proc(
+            self.root
+                .command(&katnissd_bin(), &self.panel.path)
+                .spawn()
+                .unwrap(),
+        );
+        let end = Instant::now() + Duration::from_secs(15);
+        while UnixStream::connect(self.root.socket()).is_err() {
+            assert!(Instant::now() < end, "katnissd didn't come back");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+/// A fake T3 (`tests/fixtures/fake_t3.py`) on its own port; a send settles its run `settle` seconds later.
+struct T3Fake {
+    dir: PathBuf,
+    port: u16,
+    _p: Proc,
+}
+
+impl T3Fake {
+    fn start(name: &str, settle: f64) -> Self {
+        let dir = PathBuf::from(format!("/tmp/alma-t3-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Proc(
+            Command::new(FAKE_T3)
+                .arg(&dir)
+                .env("FAKE_T3_SETTLE_SECS", settle.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let end = Instant::now() + Duration::from_secs(10);
+        let port = loop {
+            if let Ok(t) = std::fs::read_to_string(dir.join("port")) {
+                break t.trim().parse().unwrap();
+            }
+            assert!(Instant::now() < end, "the fake T3 didn't start");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        Self { dir, port, _p: p }
+    }
+    fn config(&self) -> String {
+        format!(
+            "[t3]\nenabled = true\nurl = \"http://127.0.0.1:{}\"\npoll_secs = 1\n\n[social]\nsecrets = \"file\"\n",
+            self.port
+        )
+    }
+    /// The tools T3 was asked to run: "<tool> <arguments json>".
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+    fn count(&self, tool: &str) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| c.starts_with(&format!("{tool} ")))
+            .count()
+    }
+    fn event(&self, ev: Value) {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.dir.join("events.jsonl"))
+            .unwrap();
+        writeln!(f, "{ev}").unwrap();
+    }
+}
+
+impl Drop for T3Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -239,6 +358,42 @@ impl Conn {
     }
     fn person(fx: &Fx) -> Self {
         Self::open(fx, json!({"client": "test"}))
+    }
+    /// The person's connection, subscribed to her events (the Island's view of every stream and announcement).
+    fn subscriber(fx: &Fx) -> Self {
+        let mut c = Self::person(fx);
+        let r = c.call("subscribe", json!({"topics": ["assistant"]}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        c
+    }
+    /// The next event within `secs` that `want` accepts.
+    fn wait_event(&mut self, secs: u64, want: impl Fn(&Value) -> bool) -> Option<Value> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        self.r
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut out = None;
+        while Instant::now() < end {
+            let mut s = String::new();
+            match self.r.read_line(&mut s) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                        if want(&v) {
+                            out = Some(v);
+                            break;
+                        }
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        self.r
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        out
     }
     fn send(&mut self, op: &str, params: Value) -> u64 {
         self.id += 1;
@@ -1779,4 +1934,721 @@ fn her_panel_tools_reach_the_panel_with_their_op() {
             .all(|l| l["is_error"] != json!(true)),
         "no tool failed: {log:?}"
     );
+}
+
+// ---- A18: several things at once (streams, the floor, tasks that watch, announcements, drafts) ---------------------
+
+const STREAMS_SEED: &str = r#"
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07JAZER', 'Jazer Ross', 0);
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07ROBIN', 'Robin Meyer', 0);
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07SASHA', 'Sasha Kemp', 0);
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07MIKRANK', 'Mitchell Shaw', 0);
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07PIA', 'Pia Nair', 0);
+    INSERT INTO sessions(id, tool, title, started_at, last_at, meta) VALUES('t3:thr-auth', 't3', 'Auth: add MFA', 0, 100,
+      '{"t3": {"thread_id": "thr-auth", "title": "Auth: add MFA", "project": "acme-platform", "deleted": false}}');"#;
+
+fn slack_sent(root: &Root, user: &str) -> usize {
+    root.slack_calls()
+        .iter()
+        .filter(|c| {
+            (c.starts_with("slack_dm ") || c.starts_with("slack_post_message ")) && c.contains(user)
+        })
+        .count()
+}
+
+/// The pid of the fake `claude` process that took tape turn `i` (each stream is its own process).
+fn taker(root: &Root, i: i64) -> Option<i64> {
+    root.log()
+        .iter()
+        .find(|l| l["claimed"] == json!(i))
+        .and_then(|l| l["pid"].as_i64())
+}
+
+/// A18's acceptance (A18.1 scenario 1) with fake `claude`, fake T3 and fake `slack-mcp`: the MFA prompt and the Slack
+/// message 5 s apart → two previews in order, each confirmed by its own yes, each sent once; the fake T3 settles the
+/// run `settle` seconds later → "The auth thread is done …" said within 3 s (quiet); "make a PR for it" then refers to
+/// that thread.
+fn acceptance(name: &str, settle: f64) {
+    let t3 = T3Fake::start(name, settle);
+    let fx = start_voiced(name, &t3.config(), STREAMS_SEED, Some("60:0"));
+    fx.root.tape_match(json!([
+        {"expect": ["Ask the auth thread to add MFA"],
+         "steps": [{"tool": "t3_send", "args": {"thread": "the auth thread", "text": "Add MFA."}, "expect": "action"}],
+         "final": "I'll ask the auth thread to add MFA. Send it?"},
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["make a PR for it", "the auth thread"],
+         "steps": [{"tool": "t3_send", "args": {"thread": "the auth thread", "text": "Open a PR for this work."}, "expect": "action"}],
+         "final": "I'll ask the auth thread to open a PR. Send it?"}
+    ]));
+    let mut sub = Conn::subscriber(&fx);
+    let mut p = Conn::person(&fx);
+    let t_first = Instant::now();
+    let (r, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "Ask the auth thread to add MFA", "source": "voice"}),
+    );
+    let conv1 = r["conversation"].as_i64().expect("a stream");
+    let c = last(&ev);
+    assert_eq!(c["state"]["state"], "confirm", "{c}");
+    assert!(
+        c["proposals"][0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("auth thread"),
+        "{c}"
+    );
+    assert_eq!(
+        t3.calls().len(),
+        0,
+        "nothing reaches T3 before the yes: {:?}",
+        t3.calls()
+    );
+    let (r, ev) = p.turn("assistant_turn", json!({"text": "yes", "source": "voice"}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(t3.count("t3_thread_send"), 1, "{:?}", t3.calls());
+    assert!(t3.calls()[0].contains("thr-auth") && t3.calls()[0].contains("outputSchema"));
+    let sent_at = Instant::now();
+
+    // Five seconds after the first request, the Slack message: its own stream, its own preview, its own yes.
+    std::thread::sleep(Duration::from_secs(5).saturating_sub(t_first.elapsed()));
+    let (r, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "tell Jazer on Slack I'm on it", "source": "voice"}),
+    );
+    let conv2 = r["conversation"].as_i64().unwrap();
+    assert_ne!(conv1, conv2, "a stream of its own");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0);
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "Yes, send it.", "source": "voice"}),
+    );
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "{:?}",
+        fx.root.slack_calls()
+    );
+    // Said twice, sent once (V7): nothing waits for a yes now.
+    let r = p.call("assistant_turn", json!({"text": "yes", "source": "voice"}));
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Nothing is waiting"),
+        "{r}"
+    );
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+    assert_eq!(t3.count("t3_thread_send"), 1);
+
+    // The fake T3 settles the run; she says so within 3 s, unasked.
+    let news = sub
+        .wait_event(settle as u64 + 20, |v| v["kind"] == "news")
+        .expect("the run's news");
+    let settled_at = std::fs::metadata(t3.dir.join("events.jsonl"))
+        .and_then(|m| m.modified())
+        .unwrap();
+    let late = std::time::SystemTime::now()
+        .duration_since(settled_at)
+        .unwrap_or_default();
+    let say = news["say"].as_str().unwrap();
+    assert!(
+        say.starts_with("The auth thread is done: MFA is behind a flag and the tests pass."),
+        "{say}"
+    );
+    assert!(say.ends_with("Want a PR?"), "{say}");
+    assert!(
+        late <= Duration::from_secs(3),
+        "said {late:?} after the run settled"
+    );
+    eprintln!(
+        "acceptance: sent → settled {:.1} s; settled → said {:.2} s: {say}",
+        sent_at.elapsed().as_secs_f64(),
+        late.as_secs_f64()
+    );
+
+    // "Make a PR for it": "it" is the thread just announced, and the stream that sent its prompt takes it.
+    let (r, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "make a PR for it", "source": "voice"}),
+    );
+    assert_eq!(
+        r["conversation"].as_i64(),
+        Some(conv1),
+        "the auth thread's stream: {r}"
+    );
+    let c = last(&ev);
+    assert_eq!(c["state"]["state"], "confirm", "{c}");
+    assert!(
+        c["proposals"][0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("auth thread"),
+        "{c}"
+    );
+    assert_eq!(
+        taker(&fx.root, 0),
+        taker(&fx.root, 2),
+        "the same process answered both"
+    );
+    assert_ne!(
+        taker(&fx.root, 0),
+        taker(&fx.root, 1),
+        "the Slack message ran in another"
+    );
+    assert_eq!(
+        t3.count("t3_thread_send"),
+        1,
+        "the PR prompt waits for its own yes"
+    );
+    let news_rows: i64 = fx.root.one("SELECT COUNT(*) FROM assistant_news");
+    assert_eq!(news_rows, 1, "one announcement");
+}
+
+#[test]
+fn a18_acceptance_two_previews_two_yeses_the_run_announced_and_it() {
+    acceptance("a18acc", 8.0);
+}
+
+/// The acceptance as the plan states it: the run settles 2 minutes after the send (slow; run with `--ignored`).
+#[test]
+#[ignore]
+fn a18_acceptance_with_the_run_settling_two_minutes_later() {
+    acceptance("a18acc2", 120.0);
+}
+
+/// A18.11: four requests 2 s apart run as four streams (none refused as busy), replies in finishing order, each with
+/// its subject opener while another is in flight; a fifth over the limit of four waits and runs next.
+#[test]
+fn four_requests_run_as_streams_and_a_fifth_waits_for_a_free_one() {
+    let fx = start("streams4", "", STREAMS_SEED);
+    let slow = |who: &str, s: f64| {
+        json!({"expect": [format!("what did {who} say")], "steps": [{"sleep": s}],
+               "final": format!("{who} said the build is green.")})
+    };
+    fx.root.tape_match(json!([
+        slow("Jazer", 9.0),
+        slow("Robin", 7.0),
+        slow("Sasha", 5.0),
+        slow("Mikrank", 3.0),
+        slow("Pia", 0.5)
+    ]));
+    let names = ["Jazer", "Robin", "Sasha", "Mikrank", "Pia"];
+    let t0 = Instant::now();
+    let mut handles = Vec::new();
+    for (i, who) in names.iter().enumerate() {
+        let sock = fx.root.socket();
+        let who = who.to_string();
+        std::thread::sleep(Duration::from_millis(if i == 0 { 0 } else { 600 }));
+        handles.push(std::thread::spawn(move || {
+            let s = UnixStream::connect(sock).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            let mut c = Conn { r: BufReader::new(s.try_clone().unwrap()), w: s, id: 0 };
+            c.call("hello", json!({"client": "test", "protocol": 1}));
+            let (r, ev) = c.turn(
+                "assistant_turn",
+                json!({"text": format!("what did {who} say yesterday?"), "source": "typed", "speak": false}),
+            );
+            (who, r, last(&ev).clone(), Instant::now())
+        }));
+    }
+    let mut done: Vec<(String, Value, Value, Instant)> =
+        handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for (who, r, e, _) in &done {
+        assert_eq!(
+            r["ok"],
+            json!(true),
+            "{who}: nothing is refused as busy: {r}"
+        );
+        assert_eq!(e["state"]["state"], "done", "{who}: {e}");
+    }
+    let convs: std::collections::HashSet<i64> = done
+        .iter()
+        .map(|d| d.1["conversation"].as_i64().unwrap())
+        .collect();
+    assert_eq!(convs.len(), 5, "five streams");
+    done.sort_by_key(|d| d.3);
+    let order: Vec<&str> = done.iter().map(|d| d.0.as_str()).collect();
+    eprintln!(
+        "finishing order: {order:?} after {:.1} s",
+        t0.elapsed().as_secs_f64()
+    );
+    // Pia's turn (the fifth) waited for the first free stream: Mikrank's (3 s) ended first.
+    assert_eq!(order[0], "Mikrank", "{order:?}");
+    assert_eq!(
+        order[1], "Pia",
+        "the fifth runs as soon as one is free: {order:?}"
+    );
+    for (who, _, e, _) in done.iter().take(4) {
+        let say = e["say"].as_str().unwrap();
+        assert!(
+            say.starts_with(&format!("About {who}:")),
+            "{who}: the subject opener: {say}"
+        );
+    }
+}
+
+/// A18.11: "do X and tell Jazer Y" → `stream_split` → two streams, each with its preview; the yes goes to the one said
+/// last, the other waits ("1 more waiting").
+#[test]
+fn a_request_with_two_parts_splits_into_two_streams() {
+    let t3 = T3Fake::start("split", 600.0);
+    let fx = start("split", &t3.config(), STREAMS_SEED);
+    fx.root.tape_match(json!([
+        {"expect": ["Ask the auth thread to add MFA and tell Jazer"],
+         "steps": [{"tool": "stream_split", "args": {"parts": [{"job": "tell Jazer I'm on it", "subject": "Jazer"}]},
+                    "expect": "started"},
+                   {"tool": "t3_send", "args": {"thread": "the auth thread", "text": "Add MFA."}, "expect": "action"}],
+         "final": "I'll ask the auth thread to add MFA. Send it?"},
+        {"expect": ["this part is yours alone: tell Jazer I'm on it"],
+         "steps": [{"sleep": 1.0}, {"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "I'll tell Jazer you're on it. Send it?"}
+    ]));
+    let mut sub = Conn::subscriber(&fx);
+    let mut p = Conn::person(&fx);
+    let (r, _) = p.turn(
+        "assistant_turn",
+        json!({"text": "Ask the auth thread to add MFA and tell Jazer I'm on it", "source": "typed", "speak": false}),
+    );
+    let conv1 = r["conversation"].as_i64().unwrap();
+    let other = sub
+        .wait_event(20, |v| {
+            v["kind"] == "proposal"
+                && v["conversation"]
+                    .as_i64()
+                    .is_some_and(|c| c != conv1 && c != 0)
+        })
+        .expect("the split part's preview, in its own stream");
+    let att = sub
+        .wait_event(10, |v| {
+            v["kind"] == "attention"
+                && v["attention"]["waiting"]
+                    .as_array()
+                    .is_some_and(|w| w.len() == 1)
+        })
+        .expect("one more waiting");
+    assert!(att["attention"]["floor"]["title"].is_string(), "{att}");
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "yes", "source": "typed", "speak": false}),
+    );
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    // The one said last (Jazer's, later) took the yes; the prompt still waits.
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "{other}");
+    assert_eq!(
+        t3.count("t3_thread_send"),
+        0,
+        "the other preview still waits: {:?}",
+        t3.calls()
+    );
+}
+
+/// A18.11: two previews open; a bare yes confirms only the floor one (the fake `slack-mcp` would show the other);
+/// "send the Robin one" picks by name; a yes after the floor's window asks again.
+#[test]
+fn a_bare_yes_confirms_only_the_floor_preview() {
+    let mut fx = start("floor", "", STREAMS_SEED);
+    std::fs::write(fx.root.0.join("floor-secs"), "3").unwrap();
+    fx.restart();
+    fx.root.tape_match(json!([
+        {"expect": ["tell Robin the build is ready"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07ROBIN", "text": "The build is ready."}, "expect": "preview"}],
+         "final": "I'll tell Robin the build is ready. Send it?"},
+        {"expect": ["tell Jazer the build is ready"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The build is ready."}, "expect": "preview"}],
+         "final": "I'll tell Jazer the build is ready. Send it?"},
+        {"expect": ["tell Jazer the demo moved"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The demo moved to Friday."}, "expect": "preview"}],
+         "final": "I'll tell Jazer the demo moved. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let quiet = json!({"source": "typed", "speak": false});
+    let turn = |p: &mut Conn, text: &str| {
+        let mut q = quiet.clone();
+        q["text"] = json!(text);
+        p.turn("assistant_turn", q)
+    };
+    let (_, ev) = turn(&mut p, "tell Robin the build is ready");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    let (_, ev) = turn(&mut p, "tell Jazer the build is ready");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    let (_, ev) = turn(&mut p, "yes");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "the floor one (said last)"
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07ROBIN"),
+        0,
+        "the other waits: {:?}",
+        fx.root.slack_calls()
+    );
+    let (_, ev) = turn(&mut p, "send the Robin one");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(slack_sent(&fx.root, "U07ROBIN"), 1, "picked by name");
+    // Past the floor's window (3 s here, 60 s live) a bare yes asks again first.
+    let (_, ev) = turn(&mut p, "tell Jazer the demo moved");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    std::thread::sleep(Duration::from_millis(3500));
+    let r = p.call(
+        "assistant_turn",
+        json!({"text": "yes", "source": "typed", "speak": false}),
+    );
+    assert_eq!(r["asked_again"], json!(true), "{r}");
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "nothing sent on a late yes"
+    );
+    let (_, ev) = turn(&mut p, "yes");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        2,
+        "the yes after the question again sends it"
+    );
+}
+
+/// A18.11: an armed merge runs once when the fake CI passes; asks again when a commit arrived after the yes; is
+/// disarmed by voice.
+#[test]
+fn an_armed_merge_runs_once_asks_again_after_a_new_commit_and_is_disarmed_by_voice() {
+    let t3 = T3Fake::start("armed", 600.0);
+    let fx = start("armed", &t3.config(), STREAMS_SEED);
+    let arm = |n: i64| {
+        json!({"expect": [format!("merge PR {n} once CI is green")],
+               "steps": [{"tool": "task_watch", "args": {"what": "pr", "pr": n.to_string(), "status": "ci_passed",
+                          "action": {"tool": "t3_pr_merge", "args": {"pr": n.to_string()}, "what": "merge it"}},
+                          "expect": "arm"}],
+               "final": format!("When CI passes on PR {n}, I'll merge it. OK?")})
+    };
+    fx.root.tape_match(json!([
+        arm(412),
+        arm(413),
+        arm(414),
+        {"expect": ["don't merge PR 414 after all"],
+         "steps": [{"tool": "task_list", "args": {"subject": "PR 414"}, "save": "r1"},
+                   {"tool": "task_cancel", "args": {"task": "{{int:r1.tasks.0.task}}"}, "expect": "won't"}],
+         "final": "All right, I won't merge it."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let say = |p: &mut Conn, text: &str| {
+        p.turn(
+            "assistant_turn",
+            json!({"text": text, "source": "typed", "speak": false}),
+        )
+    };
+    let wake = |n: i64, id: &str, ci: &str, head: &str| {
+        t3.event(
+            json!({"id": id, "type": "pr.watch_wake", "pr": {"number": n}, "ci": ci, "head": head}),
+        );
+    };
+    // PR 412: the head before the yes is aaa; CI passes on aaa → merged once.
+    let (_, ev) = say(&mut p, "merge PR 412 once CI is green");
+    let c = last(&ev);
+    assert_eq!(c["state"]["state"], "confirm", "{c}");
+    assert_eq!(c["say"], "When CI passes on PR 412, I'll merge it. OK?");
+    wake(412, "w1", "running", "aaa");
+    std::thread::sleep(Duration::from_millis(1800));
+    let (_, ev) = say(&mut p, "yes");
+    assert!(
+        last(&ev)["say"].as_str().unwrap().starts_with("Armed"),
+        "{ev:?}"
+    );
+    assert_eq!(t3.count("pull_request_merge"), 0, "armed, not run");
+    wake(412, "w2", "passed", "aaa");
+    wake(412, "w2", "passed", "aaa");
+    let end = Instant::now() + Duration::from_secs(10);
+    while t3.count("pull_request_merge") == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(t3.count("pull_request_merge"), 1, "once: {:?}", t3.calls());
+    let said: String = fx
+        .root
+        .one("SELECT said FROM assistant_news WHERE event = 't3:w2'");
+    assert!(said.contains("I merged it, as you asked"), "{said}");
+    // PR 413: armed on bbb, a commit (ccc) arrives, CI passes on ccc → asks again, nothing merged.
+    let (_, _) = say(&mut p, "merge PR 413 once CI is green");
+    wake(413, "w3", "running", "bbb");
+    std::thread::sleep(Duration::from_millis(1800));
+    say(&mut p, "yes");
+    wake(413, "w4", "running", "ccc");
+    wake(413, "w5", "passed", "ccc");
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut asked = String::new();
+    while asked.is_empty() && Instant::now() < end {
+        asked = rusqlite::Connection::open(fx.root.db())
+            .unwrap()
+            .query_row(
+                "SELECT said FROM assistant_news WHERE event = 't3:w5'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(asked.contains("changed since you said yes"), "{asked}");
+    assert_eq!(
+        t3.count("pull_request_merge"),
+        1,
+        "not merged: it changed since the yes"
+    );
+    // PR 414: armed, then disarmed by voice; CI passes; nothing happens.
+    say(&mut p, "merge PR 414 once CI is green");
+    say(&mut p, "yes");
+    let (_, ev) = say(&mut p, "don't merge PR 414 after all");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    wake(414, "w6", "passed", "ddd");
+    std::thread::sleep(Duration::from_millis(3000));
+    assert_eq!(
+        t3.count("pull_request_merge"),
+        1,
+        "disarmed: {:?}",
+        t3.calls()
+    );
+}
+
+/// A18.11: news during a recorded call is on the Island only and said once after the call; the same event twice is
+/// one announcement.
+#[test]
+fn news_during_a_call_waits_for_the_call_and_the_same_event_is_said_once() {
+    let fx = start("call", "", STREAMS_SEED);
+    let mut sub = Conn::subscriber(&fx);
+    let mut p = Conn::person(&fx);
+    std::fs::write(fx.root.0.join("recording"), "").unwrap();
+    for _ in 0..2 {
+        let r = p.call(
+            "news_inject",
+            json!({"said": "The auth thread asks which store to use.", "priority": "needs_you",
+                   "subject": "the auth thread", "event": "q1"}),
+        );
+        assert_eq!(r["ok"], json!(true), "{r}");
+    }
+    assert!(
+        sub.wait_event(4, |v| v["kind"] == "news").is_none(),
+        "nothing said during the call"
+    );
+    let state: String = fx
+        .root
+        .one("SELECT state FROM assistant_news WHERE event = 'fake:q1'");
+    assert_eq!(state, "island", "shown on the Island only");
+    std::fs::remove_file(fx.root.0.join("recording")).unwrap();
+    let n = sub
+        .wait_event(8, |v| v["kind"] == "news")
+        .expect("said after the call");
+    assert_eq!(
+        n["say"],
+        "While you were in the call: the auth thread asks which store to use."
+    );
+    assert!(sub.wait_event(4, |v| v["kind"] == "news").is_none(), "once");
+    let rows: i64 = fx.root.one("SELECT COUNT(*) FROM assistant_news");
+    assert_eq!(rows, 1, "the same event twice is one announcement");
+}
+
+/// A18.11: a task survives a restart; the run that settled while the daemon was down is reconciled and announced once
+/// (and T3 delivering the same milestone later doesn't say it again).
+#[test]
+fn a_watch_survives_a_restart_and_what_happened_meanwhile_is_said_once() {
+    let t3 = T3Fake::start("restart", 600.0);
+    let mut fx = start("restart", &t3.config(), STREAMS_SEED);
+    fx.root.tape_match(json!([
+        {"expect": ["Ask the auth thread to add MFA"],
+         "steps": [{"tool": "t3_send", "args": {"thread": "the auth thread", "text": "Add MFA."}, "expect": "action"}],
+         "final": "I'll ask the auth thread to add MFA. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    p.turn(
+        "assistant_turn",
+        json!({"text": "Ask the auth thread to add MFA", "source": "typed", "speak": false}),
+    );
+    p.turn(
+        "assistant_turn",
+        json!({"text": "yes", "source": "typed", "speak": false}),
+    );
+    assert_eq!(t3.count("t3_thread_send"), 1);
+    let active: i64 = fx.root.one(
+        "SELECT COUNT(*) FROM assistant_tasks WHERE kind = 'watch_t3_run' AND state = 'active'",
+    );
+    assert_eq!(active, 1);
+    drop(p);
+    // Down: the run settles meanwhile (T3 keeps the thread's state and the milestone).
+    let _ = fx._daemon.0.kill();
+    let _ = fx._daemon.0.wait();
+    std::fs::write(
+        t3.dir.join("threads.json"),
+        json!({"thr-auth": {"status": "completed", "output": {"said": "MFA is in.", "needs_you": false}}}).to_string(),
+    )
+    .unwrap();
+    t3.event(json!({"id": "ev-settled", "type": "thread.run_settled", "threadId": "thr-auth", "outcome": "completed",
+                    "output": {"said": "MFA is in.", "needs_you": false}}));
+    fx.restart();
+    let mut sub = Conn::subscriber(&fx);
+    let n = sub
+        .wait_event(15, |v| v["kind"] == "news")
+        .expect("announced after the restart");
+    assert!(
+        n["say"]
+            .as_str()
+            .unwrap()
+            .starts_with("The auth thread is done: MFA is in."),
+        "{n}"
+    );
+    assert!(sub.wait_event(5, |v| v["kind"] == "news").is_none(), "once");
+    let rows: i64 = fx.root.one("SELECT COUNT(*) FROM assistant_news");
+    assert_eq!(rows, 1);
+}
+
+/// A18.11: quiet rules keep news back without dropping it; "what did I miss?" says it (no model).
+#[test]
+fn muted_news_is_kept_and_said_when_asked_what_was_missed() {
+    let fx = start("quiet", "", STREAMS_SEED);
+    fx.root.tape_match(json!([
+        {"expect": ["quiet for an hour"],
+         "steps": [{"tool": "quiet_set", "args": {"level": "none", "until": "for an hour"}, "expect": "quiet"}],
+         "final": "I'll keep quiet for an hour."}
+    ]));
+    let mut sub = Conn::subscriber(&fx);
+    let mut p = Conn::person(&fx);
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "quiet for an hour", "source": "typed", "speak": false}),
+    );
+    assert_eq!(last(&ev)["state"]["state"], "done");
+    p.call(
+        "news_inject",
+        json!({"said": "Robin replied: use Redis.", "priority": "done", "subject": "Robin's reply",
+                                 "event": "r1"}),
+    );
+    assert!(
+        sub.wait_event(4, |v| v["kind"] == "news").is_none(),
+        "kept quiet"
+    );
+    let state: String = fx.root.one("SELECT state FROM assistant_news");
+    assert_eq!(state, "muted", "kept, not dropped");
+    let (r, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "what did I miss?", "source": "typed", "speak": false}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(last(&ev)["say"], "Robin replied: use Redis.", "{ev:?}");
+    assert!(
+        fx.root
+            .log()
+            .iter()
+            .all(|l| l.get("claimed") != Some(&json!(1))),
+        "no model for it"
+    );
+}
+
+/// A18.11: a draft of three holds, an edit, a new request said mid-draft (not added), "read it back", "send it" →
+/// one preview with the whole text; nothing reaches T3 before the yes.
+#[test]
+fn a_draft_over_several_holds_becomes_one_preview() {
+    let t3 = T3Fake::start("draft", 600.0);
+    let fx = start("draft", &t3.config(), STREAMS_SEED);
+    fx.root.tape_match(json!([
+        {"expect": ["new prompt for the auth thread"],
+         "steps": [{"tool": "draft_start", "args": {"target": "the auth thread", "kind": "t3"}, "expect": "writing down"}],
+         "final": "Go ahead, I'm writing it down."},
+        {"expect": ["what's on my plate today"], "steps": [], "final": "Nothing due today."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let say = |p: &mut Conn, text: &str| {
+        p.turn(
+            "assistant_turn",
+            json!({"text": text, "source": "voice", "speak": false}),
+        )
+    };
+    say(&mut p, "new prompt for the auth thread");
+    for line in [
+        "Add MFA behind a feature flag.",
+        "Use the existing OTP service.",
+        "Write integration tests.",
+    ] {
+        let (_, ev) = say(&mut p, line);
+        assert_eq!(last(&ev)["say"], "Added.", "{line}: {ev:?}");
+    }
+    let (_, ev) = say(&mut p, "change the last part to write unit tests");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
+    let (_, ev) = say(&mut p, "what's on my plate today?");
+    assert_eq!(
+        last(&ev)["say"],
+        "Nothing due today.",
+        "a new request, not a draft line"
+    );
+    let (_, ev) = say(&mut p, "read it back");
+    let back = last(&ev)["say"].as_str().unwrap().to_string();
+    assert_eq!(
+        back,
+        "So far: Add MFA behind a feature flag. Use the existing OTP service. write unit tests"
+    );
+    let (_, ev) = say(&mut p, "send it");
+    let c = last(&ev);
+    assert_eq!(c["state"]["state"], "confirm", "{c}");
+    let preview = c["proposals"][0]["preview"].as_str().unwrap();
+    assert!(
+        preview.contains(
+            "Add MFA behind a feature flag. Use the existing OTP service. write unit tests"
+        ),
+        "{preview}"
+    );
+    assert!(!preview.contains("plate"), "{preview}");
+    assert_eq!(t3.calls().len(), 0, "nothing sent before the yes");
+    say(&mut p, "yes");
+    assert_eq!(t3.count("t3_thread_send"), 1);
+}
+
+/// V12: every new op of A18, called by her (fake model) through her real tools: each answers with `said`.
+#[test]
+fn every_new_op_is_one_of_her_tools_and_answers_with_said() {
+    let t3 = T3Fake::start("ops", 600.0);
+    let fx = start("ops18", &t3.config(), STREAMS_SEED);
+    let step = |tool: &str, args: Value, save: &str| json!({"tool": tool, "args": args, "save": save, "expect": "said"});
+    fx.root.tape_match(json!([
+        {"expect": ["try everything"],
+         "steps": [
+            step("task_watch", json!({"what": "remind", "text": "check the migration", "at": "in 2 hours"}), "w"),
+            step("task_list", json!({}), "l"),
+            step("task_get", json!({"task": "{{int:w.task}}"}), "g"),
+            step("task_snooze", json!({"task": "{{int:w.task}}", "until": "in an hour"}), "s"),
+            step("task_cancel", json!({"task": "{{int:w.task}}"}), "c"),
+            step("quiet_set", json!({"level": "needs_you", "until": "in an hour"}), "q"),
+            step("missed_list", json!({}), "m"),
+            step("attention_list", json!({}), "a"),
+            step("attention_next", json!({}), "n"),
+            step("draft_start", json!({"target": "Jazer", "kind": "slack", "text": "The build is green."}), "d"),
+            step("draft_change", json!({"task": "{{int:d.task}}", "op": "append", "text": "Ship it."}), "dc"),
+            step("t3_threads", json!({"query": "auth"}), "t"),
+            step("t3_send", json!({"thread": "the auth thread", "text": "Add MFA."}), "ts"),
+            step("draft_send", json!({"task": "{{int:d.task}}"}), "ds"),
+            {"tool": "t3_pr_merge", "args": {"pr": "412"}, "expect": "held"}
+         ],
+         "final": "Done."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = p.turn(
+        "assistant_turn",
+        json!({"text": "try everything", "source": "typed", "speak": false}),
+    );
+    let e = last(&ev);
+    let log = fx.root.log();
+    let mismatch: Vec<&Value> = log.iter().filter(|l| l.get("mismatch").is_some()).collect();
+    assert!(mismatch.is_empty(), "{mismatch:?}");
+    assert_eq!(e["state"]["state"], "confirm", "previews wait: {e}");
+    let errors: Vec<Value> = fx
+        .root
+        .log()
+        .iter()
+        .filter(|l| l["is_error"] == json!(true))
+        .cloned()
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert_eq!(t3.calls().len(), 0, "nothing sent, nothing merged");
 }

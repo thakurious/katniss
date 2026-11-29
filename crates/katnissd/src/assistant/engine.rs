@@ -1558,12 +1558,35 @@ fn take_floor(conv: i64, state: State) {
     };
     match (state, item) {
         (State::Confirm, Some((title, say, false))) => {
+            let title = DAEMON.get().map_or(title.clone(), |d| named(d, &title));
             super::floor::put(Some(conv), super::floor::Kind::Preview, &title, &say);
         }
         (State::Asking, _) => {}
         _ => super::floor::remove_stream(conv),
     }
     attention_changed();
+}
+
+/// A preview's title as a person says it: the Slack ids of people she follows become their first names ("Message
+/// U07ROBIN" → "Message Robin"), so "the Robin one" picks it and the Island reads well.
+fn named(d: &Daemon, title: &str) -> String {
+    let people: Vec<(String, String)> = d
+        .db()
+        .prepare("SELECT ref, COALESCE(label, ref) FROM selections WHERE integration = 'slack' AND kind = 'person'")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default();
+    let mut t = title.to_string();
+    for (id, label) in people {
+        if !id.is_empty() && t.contains(&id) {
+            let first = label
+                .split_whitespace()
+                .next()
+                .unwrap_or(&label)
+                .to_string();
+            t = t.replace(&id, &first);
+        }
+    }
+    t
 }
 
 /// The reply's subject opener, when another stream is in flight (thinking, or its lines playing or waiting).
@@ -2724,6 +2747,10 @@ fn scene(d: &Arc<Daemon>) -> orchestra::Scene {
         head: super::working::head(),
         tasks,
         people: people_of(d),
+        // The tests shorten the floor's 60 s (`KATNISS_FLOOR_SECS`) rather than wait a minute.
+        floor_secs: std::env::var("KATNISS_FLOOR_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok()),
     }
 }
 
@@ -2937,6 +2964,10 @@ fn route_turn(
                 Err(e) => proto::err(Some(id), Code::Internal, e),
             }
         }
+        Route::Nothing => proto::ok(
+            id,
+            json!({"said": "Nothing is waiting for a yes right now."}),
+        ),
         Route::Next => match super::floor::next() {
             Some(i) => {
                 let line = format!("{}: {}", super::tasks::capital(&i.title), i.ask);

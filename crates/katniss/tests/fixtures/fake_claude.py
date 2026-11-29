@@ -16,6 +16,9 @@ FAKE_CLAUDE_TAPE: JSON {"turns": [{"expect": ["text the message must contain", .
   deltas for an unknown block type at once (a stream the reader must keep draining). "final_stream": true streams the
   final reply the same way. Every line written is logged with its time and how long the write took.
 FAKE_CLAUDE_LOG: JSON lines of what happened (argv, each user message, each tool call and its result, mismatches).
+Several streams (A18): with {"match": true, "turns": [...]} every process (one per stream, each with its own MCP server)
+takes, for each message, the first turn not yet claimed by any process whose "expect" all appear in the message; a turn
+is claimed once across processes (a file in <tape>.claims/). Without "match" turns are replayed in order.
 Stdlib only."""
 import json
 import os
@@ -84,8 +87,26 @@ rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientI
 rpc("notifications/initialized", notify=True)
 tools = [t["name"] for t in rpc("tools/list")["result"]["tools"]]
 log(tools=tools)
-tape = json.load(open(os.environ["FAKE_CLAUDE_TAPE"]))["turns"]
+TAPE_PATH = os.environ["FAKE_CLAUDE_TAPE"]
+tape_doc = json.load(open(TAPE_PATH))
+tape = tape_doc["turns"]
+MATCH = bool(tape_doc.get("match"))
 saved = {}
+
+
+def claim(content):
+    """The first unclaimed turn whose expectations the message meets (match mode), claimed across processes."""
+    claims = TAPE_PATH + ".claims"
+    os.makedirs(claims, exist_ok=True)
+    for i, t in enumerate(tape):
+        if all(e in content for e in t.get("expect", [])):
+            try:
+                os.close(os.open(os.path.join(claims, str(i)), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
+                continue
+            log(claimed=i, pid=os.getpid())
+            return t
+    return None
 
 
 def lookup(path):
@@ -118,12 +139,20 @@ for line in sys.stdin:
     if not line.strip():
         continue
     content = json.loads(line)["message"]["content"]
-    log(user=content)
-    if n >= len(tape):
-        out({"type": "result", "subtype": "success", "is_error": True, "result": "TAPE END: no recorded turn left"})
-        continue
-    turn = tape[n]
-    n += 1
+    log(user=content, pid=os.getpid())
+    if MATCH:
+        turn = claim(content)
+        if turn is None:
+            log(mismatch=["no unclaimed turn matches the message"])
+            out({"type": "result", "subtype": "success", "is_error": True, "result": "TAPE END: no turn matches"})
+            continue
+        n += 1
+    else:
+        if n >= len(tape):
+            out({"type": "result", "subtype": "success", "is_error": True, "result": "TAPE END: no recorded turn left"})
+            continue
+        turn = tape[n]
+        n += 1
     problems = [f"the message lacks {e!r}" for e in turn.get("expect", []) if e not in content]
     calls = 1
     if not problems:
