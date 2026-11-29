@@ -239,7 +239,7 @@ Op names: plain for `katnissd` (`todo_status`), `katniss-panel.` for Katniss (`p
 | CLI | (her conversations, kept a week) | `assistant_list`, `assistant_get` | read | — | how many days | "What did I ask you yesterday?" | op-only |
 | CLI | katniss assistant stats: how she has sounded (repetition, acknowledgements, timings, model requests) | `assistant_stats` | read | — | how many days back | "How repetitive have you been this week?" | op-only |
 | Ears | the talk key going up (her timings start there; the key-up sound) | `assistant_released` | — | — | none | — | excluded: the talk key going up, not an action she takes |
-| CLI | katniss assistant eval / judge (D49: the live evaluation and its judge) | — (CLI only: a temporary daemon and `claude -p`) | spend | — | — | — | excluded: a developer's measurement run, opt-in, never by voice |
+| CLI | katniss assistant eval / judge (D49: the live evaluation and its judge) | — (CLI only: a temporary daemon and the model CLI) | spend | — | — | — | excluded: a developer's measurement run, opt-in, never by voice |
 
 ## 2. Katniss
 
