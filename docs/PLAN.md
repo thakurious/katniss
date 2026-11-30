@@ -4050,7 +4050,12 @@ that matter as a short table or points, the rest offered as a next step; the thr
 characters at a line; the tool's words say the reply is hers to summarise (tool list 69 997 bytes). **And (20:58):** a
 click on the work pill didn't open the console (a face kept folded for work in flight never carries the console: now it
 steps aside when the console is opened); its minutes counted from the thread's creation ("199 min" for a follow-up sent a
-minute before): now from the run's start (T3's `recentRuns`), else from when she began following it. A real PR wake has
+minute before): now from the run's start (T3's `recentRuns`), else from when she began following it. **And (21:10):** "Open in T3" only started the app (from outside the desktop
+session); it now opens the thread itself by T3's app link `t3code://threads/<environment>/<thread>` (the environment
+from the thread's `link`), from the session's environment. The card showed raw tool-call JSON as steps (T3's
+`dynamic_tool` items have no title, their text is `{"toolName", "input"}`): steps are now words (`t3::step_of`: thinking,
+checkpoints and failed result submissions left out, a tool named by what it did), for the card and her activity tool;
+a done thread shows how long its run took, not minutes still counting. A real PR wake has
 no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).

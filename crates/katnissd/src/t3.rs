@@ -518,6 +518,8 @@ pub struct Live {
     pub stream: Option<i64>,
     pub state: String,
     pub started: Option<i64>,
+    /// When the run ended (T3's `recentRuns`), for its duration once done.
+    pub ended: Option<i64>,
     pub updated: Option<i64>,
     pub steps: Vec<String>,
     pub branch: Option<String>,
@@ -625,18 +627,14 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
             }
         }
         // T3's page is oldest first: the newest steps are its last items.
-        let steps: Vec<String> = r["items"]
+        let mut steps: Vec<String> = r["items"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|i| {
-                i["title"]
-                    .as_str()
-                    .or_else(|| i["text"].as_str())
-                    .map(|s| crate::assistant::watch::first_sentence(s.trim(), 110))
-            })
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
+            .filter_map(step_of)
+            .collect::<Vec<_>>();
+        steps.dedup();
+        let steps: Vec<String> = steps
             .into_iter()
             .rev()
             .take(4)
@@ -669,6 +667,11 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
                 })
                 .and_then(unix_of)
                 .or(Some(t.created_at)),
+            ended: r["recentRuns"]
+                .as_array()
+                .and_then(|runs| runs.iter().find(|x| x["runId"].as_str() == Some(run_now)))
+                .and_then(|x| x["completedAt"].as_str())
+                .and_then(unix_of),
             updated: th["updatedAt"].as_str().and_then(unix_of),
             steps,
             branch: th["branch"].as_str().map(str::to_string),
@@ -734,7 +737,13 @@ pub fn live_cards(stream: i64) -> Vec<Value> {
     v.into_iter()
         .take(3)
         .map(|l| {
-            let mins = l.started.map(|s| (n - s).max(0) / 60);
+            // Running: how long so far; done: how long it took (it no longer counts up).
+            let end = if l.state == "running" || l.state == "needs you" {
+                n
+            } else {
+                l.ended.unwrap_or(n)
+            };
+            let mins = l.started.map(|s| (end - s).max(0) / 60);
             json!({"type": "thread", "thread": l.thread, "title": l.name, "state": l.state, "minutes": mins,
                    "steps": l.steps, "branch": l.branch, "prs": l.prs,
                    "summary": l.last_reply.as_deref().map(|r| crate::assistant::watch::first_sentence(r, 240))})
@@ -774,6 +783,55 @@ pub fn live_lines() -> Vec<String> {
             s
         })
         .collect()
+}
+
+/// One item of a thread's activity in a few words, or nothing (2026-11-30: a tool call showed as its raw JSON on the
+/// card). Its thinking, checkpoints and the messages sent to it are left out; a tool call is named by what it did.
+pub fn step_of(i: &Value) -> Option<String> {
+    let first = |s: &str| crate::assistant::watch::first_sentence(s.trim(), 110);
+    match i["type"].as_str().unwrap_or("") {
+        "reasoning" | "checkpoint" | "user_message" => return None,
+        "assistant_message" => return i["text"].as_str().map(first).filter(|s| !s.is_empty()),
+        _ => {}
+    }
+    // A title is already a few words: kept as written, at most 110 characters.
+    if let Some(t) = i["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        return Some(if t.chars().count() > 110 {
+            format!("{}…", t.chars().take(109).collect::<String>())
+        } else {
+            t.to_string()
+        });
+    }
+    let text = i["text"].as_str()?.trim();
+    // A tool call as T3 shows it: {"toolName": …, "input": {…}} (often cut, so its name is read by hand).
+    if text.starts_with('{') {
+        let name = text
+            .split("\"toolName\"")
+            .nth(1)
+            .and_then(|r| r.split('"').nth(1))
+            .unwrap_or("");
+        let tool = name.rsplit("__").next().unwrap_or(name);
+        let failed = i["status"] == "failed";
+        let words = match tool {
+            "" => return None,
+            "t3_submit_output" if failed => return None,
+            "t3_submit_output" => "Handed back its result".to_string(),
+            "Bash" | "bash" | "exec_command" | "shell" => "Ran a command".into(),
+            "Read" | "read_file" => "Read a file".into(),
+            "Edit" | "MultiEdit" | "Write" | "apply_patch" | "write_file" => "Edited files".into(),
+            "Grep" | "Glob" | "search" => "Searched the code".into(),
+            "WebFetch" | "WebSearch" | "web_search" => "Looked it up online".into(),
+            "Task" | "Agent" => "Asked a helper".into(),
+            "TodoWrite" => "Updated its plan".into(),
+            t => format!("Used {}", t.trim_start_matches("t3_").replace('_', " ")),
+        };
+        return Some(if failed {
+            format!("{words} (failed)")
+        } else {
+            words
+        });
+    }
+    Some(first(text)).filter(|s| !s.is_empty())
 }
 
 /// The followed threads still in flight (running, or waiting for the person), oldest first: (name, state, started).
@@ -901,6 +959,47 @@ mod milestone_tests {
         .unwrap();
         assert_eq!(ev["id"], "m3");
         assert!(milestone(&json!({"threadId": "t-1"})).is_none());
+    }
+
+    /// T3's activity in a few words: thinking and checkpoints left out, a tool call named by what it did, never its
+    /// JSON (2026-11-30, the analytics thread's card).
+    #[test]
+    fn activity_items_read_as_steps() {
+        let tool = |name: &str, status: &str| {
+            json!({"type": "dynamic_tool", "status": status, "title": null,
+                   "text": format!("{{\n  \"toolName\": \"{name}\",\n  \"input\": {{\n    \"json\": \"{{\\\"said")})
+        };
+        assert_eq!(
+            step_of(&json!({"type": "reasoning", "title": "Thinking", "text": "I need to"})),
+            None
+        );
+        assert_eq!(step_of(&json!({"type": "checkpoint", "text": "[]"})), None);
+        assert_eq!(
+            step_of(&tool("mcp__t3-code__t3_submit_output", "failed")),
+            None
+        );
+        assert_eq!(
+            step_of(&tool("mcp__t3-code__t3_submit_output", "completed")).as_deref(),
+            Some("Handed back its result")
+        );
+        assert_eq!(
+            step_of(&tool("Bash", "completed")).as_deref(),
+            Some("Ran a command")
+        );
+        assert_eq!(
+            step_of(&tool("mcp__github__create_issue", "failed")).as_deref(),
+            Some("Used create issue (failed)")
+        );
+        assert_eq!(
+            step_of(&json!({"type": "tool", "title": "Read webhook.ts", "status": "completed"}))
+                .as_deref(),
+            Some("Read webhook.ts")
+        );
+        let said = step_of(
+            &json!({"type": "assistant_message", "text": "Found the cause in the logs. More."}),
+        )
+        .unwrap();
+        assert!(said.starts_with("Found the cause in the logs"), "{said}");
     }
 
     /// A run's reply reaches her whole when short, cut at a line past 8 000 characters (hers to summarise, not copy).

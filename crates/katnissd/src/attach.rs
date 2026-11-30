@@ -23,7 +23,7 @@ fn dir(d: &Daemon) -> PathBuf {
 
 /// The graphical session's environment as systemd has it now (the daemon may have started before the compositor):
 /// the file chooser and the clipboard need it.
-fn session_env() -> Vec<(String, String)> {
+pub(crate) fn session_env() -> Vec<(String, String)> {
     let out = Command::new("systemctl")
         .args(["--user", "show-environment"])
         .stderr(Stdio::null())

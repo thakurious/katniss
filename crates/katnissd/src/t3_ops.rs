@@ -847,8 +847,11 @@ fn thread_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
                 .into_iter()
                 .flatten()
                 .rev()
-                .map(|i| json!({"type": i["type"], "title": i["title"].as_str().map(clean), "status": i["status"],
-                                "text": i["text"].as_str().map(|s| first_sentence(&clean(s), 160))}))
+                // In words, never a tool call's JSON; its thinking and checkpoints left out (2026-11-30).
+                .filter_map(|i| {
+                    let step = crate::t3::step_of(i)?;
+                    Some(json!({"type": i["type"], "title": step, "status": i["status"]}))
+                })
                 .collect();
             let latest = items
                 .first()
@@ -2158,17 +2161,46 @@ pub fn issue_link(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 pub fn open(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     // Opening the app needs no sign-in; only naming a thread does (2026-11-29: "open T3 code" was refused with "I'm
     // not signed in to T3 yet").
+    let mut link: Option<String> = None;
     let mut out = if str_of(p, "thread").is_some() {
         let t = tools(d)?;
         let th = thread_or_reply!(d, t.as_ref(), p);
         let title = name(th["title"].as_str().unwrap_or(""));
+        let id = th["threadId"].as_str().unwrap_or("");
+        // The thread itself, by T3's own link (`t3code://threads/<environment>/<thread>`; its environment is in the
+        // thread's `link`): 2026-11-30, "Open in T3" only started the app, from outside the desktop session.
+        let shown = match th["link"].as_str() {
+            Some(l) => l.to_string(),
+            None => t
+                .call(
+                    "t3_thread_read",
+                    json!({"threadId": id, "limit": 1, "maxCharsPerItem": 1}),
+                )
+                .ok()
+                .and_then(|r| r["thread"]["link"].as_str().map(str::to_string))
+                .unwrap_or_default(),
+        };
+        link = deep_link(&shown, id);
         json!({"thread": th["threadId"], "title": title, "state": state_word(&th),
-               "said": format!("Opening T3. {title} is {}.", state_word(&th))})
+               "said": format!("Opening {title} in T3. It is {}.", state_word(&th))})
     } else {
         json!({"said": "Opening T3."})
     };
-    let launched = std::process::Command::new("gtk-launch")
-        .arg("com.t3tools.T3Code")
+    // From the desktop session's environment (the daemon may have started before the compositor).
+    let mut cmd = match &link {
+        Some(url) => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(url);
+            c
+        }
+        None => {
+            let mut c = std::process::Command::new("gtk-launch");
+            c.arg("com.t3tools.T3Code");
+            c
+        }
+    };
+    let launched = cmd
+        .envs(crate::attach::session_env())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -2179,6 +2211,26 @@ pub fn open(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         out["said"] = json!("I couldn't open T3's window.");
     }
     Ok(out)
+}
+
+/// T3's app link to one thread, from the thread's own link (`t3-thread://v2/<environment>/<thread>`, Markdown or bare):
+/// `t3code://threads/<environment>/<thread>` (T3's `promptLinkAppPath`, read 2026-11-30).
+pub(crate) fn deep_link(link: &str, thread: &str) -> Option<String> {
+    let at = link.find("t3-thread://v")?;
+    let rest = &link[at + "t3-thread://v".len()..];
+    let rest = rest.split_once('/')?.1;
+    let env = rest.split('/').next().filter(|e| !e.is_empty())?;
+    let enc = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    (!thread.is_empty()).then(|| format!("t3code://threads/{}/{}", enc(env), enc(thread)))
 }
 
 // ---- system (the person's yes, held by the gate) ---------------------------------------------------------------

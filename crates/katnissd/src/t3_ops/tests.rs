@@ -867,3 +867,14 @@ fn a_finished_run_is_read_whole_with_its_output() {
         "{r}"
     );
 }
+
+/// T3's app link to a thread, from the thread's own link (2026-11-30: "Open in T3" only started the app).
+#[test]
+fn a_thread_opens_by_its_app_link() {
+    let link = "[Analytics ETL health check](t3-thread://v2/c710c377-79fd-4ed8-9c4a-1360c24a3965/mcp:launch:3acc)";
+    assert_eq!(
+        deep_link(link, "mcp:launch:3acc").as_deref(),
+        Some("t3code://threads/c710c377-79fd-4ed8-9c4a-1360c24a3965/mcp%3Alaunch%3A3acc")
+    );
+    assert_eq!(deep_link("", "t1"), None);
+}
