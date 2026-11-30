@@ -108,8 +108,10 @@ closed nothing of it stays on screen: the console stays open to type, empty, and
 with tabs but none in front (after a restart), the tab used last comes to the front. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
 (nothing typed) closes the tab in front, Ctrl Tab / Ctrl Shift Tab the next / previous tab.
 
-**Focus:** only when asked (`WlrKeyboardFocus.OnDemand` while the shape is Console); never on an announcement, a new tab or a
-live update. Esc closes the text settings (Aa) when they are open, else folds and gives it back; folded and opened
+**Focus:** only when asked (the shape is Console): opened to type, its window takes the keyboard with a brief
+`Exclusive` prime (75 ms) and then holds it `OnDemand`, and the typing line takes focus (Omarchy's `KeyboardPanel`
+pattern; a layer switched to `OnDemand` alone gets no keyboard until clicked, so keys went to the window under it,
+2026-11-30); never on an announcement or a live update. Esc works from anywhere in the console. Esc closes the text settings (Aa) when they are open, else folds and gives it back; folded and opened
 again, the settings are closed.
 
 **Not yet built (2026-11-30):** Ctrl 1–9 / Ctrl 0 / ↑↓ in the card (`02-keyboard.md` lists them; voice and clicks work), an

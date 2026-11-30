@@ -32,6 +32,19 @@ Item {
   property var sent: []
   // The size, contrast and keys panel.
   property bool prefsOpen: false
+  // The typing line takes the keyboard (the window has just been given it: Island's focus prime).
+  function takeFocus() {
+    if (root.shape === "console")
+      input.forceActiveFocus()
+  }
+  // Esc from anywhere in the console (the typing line handles it first): its text settings, then fold it (2026-11-30:
+  // Esc did nothing once the keyboard was on anything but the typing line).
+  Keys.onEscapePressed: {
+    if (root.prefsOpen)
+      root.prefsOpen = false
+    else
+      root.action("close")
+  }
   // Folded and opened again, it opens as it was left, without its settings panel over it.
   onVisibleChanged: if (!root.visible)
     root.prefsOpen = false

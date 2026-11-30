@@ -60,6 +60,10 @@ Item {
   // The island is still drawn while it shrinks away.
   readonly property bool mapped: root.primary !== null || shrinkTimer.running
   readonly property alias pillItem: pill
+  // Its console's typing line takes the keyboard (Island calls it once its window has the keyboard).
+  function focusConsole() {
+    consoleView.takeFocus()
+  }
   readonly property alias bubbleItem: bubble
 
   readonly property color fill: "#0b0b0d"

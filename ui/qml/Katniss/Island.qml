@@ -72,6 +72,48 @@ Item {
     if (centred && root.fy < root.barHeight + 60)
       root.floating = false
   }
+  // The keyboard's prime (see `win`): Exclusive for a moment each time the console opens to type, then OnDemand.
+  property bool focusPrimed: false
+  Connections {
+    target: view
+    function onConsoleFocusChanged() {
+      if (view.consoleFocus) {
+        root.focusPrimed = false
+        prime.restart()
+        Qt.callLater(view.focusConsole)
+      } else {
+        prime.stop()
+        root.focusPrimed = false
+      }
+    }
+  }
+  Timer {
+    id: prime
+    interval: 75 // ds-allow: how long the keyboard grab lasts before it relaxes to on-demand (Omarchy's), not motion
+    onTriggered: {
+      root.focusPrimed = true
+      view.focusConsole()
+    }
+  }
+  readonly property bool sideWantsKeys: root.docked && !!root.dockBlock && root.dockBlock.focus === true
+  property bool sidePrimed: false
+  onSideWantsKeysChanged: {
+    if (root.sideWantsKeys) {
+      root.sidePrimed = false
+      sidePrime.restart()
+      Qt.callLater(sideConsole.takeFocus)
+    } else {
+      sidePrime.stop()
+    }
+  }
+  Timer {
+    id: sidePrime
+    interval: 75 // ds-allow: the keyboard grab's length before on-demand (Omarchy's), not motion
+    onTriggered: {
+      root.sidePrimed = true
+      sideConsole.takeFocus()
+    }
+  }
   // Where the pointer last rested, so a hand's tremor on the touchpad doesn't keep restarting the wait.
   property point restAt: Qt.point(-1000, -1000)
   readonly property bool canStepAside: view.consoled && !view.consoleFocus && !root.docked
@@ -152,8 +194,11 @@ Item {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "katniss-panel-popup"
     WlrLayershell.layer: WlrLayer.Overlay
-    // Focus only when asked (A21.7): the console with its input line takes it on demand; Esc gives it back.
-    WlrLayershell.keyboardFocus: view.consoleFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    // Focus only when asked (A21.7): opened to type, it takes the keyboard with a brief Exclusive prime, then holds it on
+    // demand (Omarchy's KeyboardPanel pattern: a layer switched to OnDemand is given no focus until clicked, so the
+    // typing line looked ready while keys, Esc too, still went to the window under it; 2026-11-30). Esc gives it back.
+    WlrLayershell.keyboardFocus: view.consoleFocus ? (root.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
+                                                   : WlrKeyboardFocus.None
     anchors.top: true
     anchors.left: root.moved
     anchors.right: root.moved
@@ -242,8 +287,9 @@ Item {
     exclusiveZone: side.implicitWidth
     WlrLayershell.namespace: "katniss-console-dock"
     WlrLayershell.layer: WlrLayer.Top
-    // A click gives it the keyboard (its typing line); it never takes it by itself.
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+    // A click gives it the keyboard (its typing line); asked to type (the talk key's tap, a new tab) it takes it with
+    // the same brief prime as the console under the bar.
+    WlrLayershell.keyboardFocus: root.sideWantsKeys && !root.sidePrimed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
     anchors.right: true
     anchors.top: true
     anchors.bottom: true
@@ -260,6 +306,7 @@ Item {
         color: Tokens.islandTrack
       }
       ConsoleView {
+        id: sideConsole
         anchors.fill: parent
         anchors.bottomMargin: Tokens.px(6)
         fill: true

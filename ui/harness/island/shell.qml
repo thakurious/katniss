@@ -138,6 +138,106 @@ ShellRoot {
       tc.press("add", [shell.timer(false)], 1)
       tc.press("cancel", [shell.timer(false)], 2)
     }
+
+    // ---- her console, used as a person would (2026-11-30: Esc did nothing; "every button" must work) ----
+    // The first visible item under `root` the predicate accepts.
+    function find(root, pred) {
+      if (!root || root.visible === false)
+        return null
+      if (pred(root))
+        return root
+      var kids = root.children || []
+      for (var i = 0; i < kids.length; i++) {
+        var f = tc.find(kids[i], pred)
+        if (f)
+          return f
+      }
+      return null
+    }
+    function byText(t) {
+      return tc.find(view, function (it) {
+        return it.text === t && it.width > 0 && it.hasOwnProperty("font")
+      })
+    }
+    function byIcon(n, after) {
+      return tc.find(view, function (it) {
+        return it.hasOwnProperty("stroke") && it.name === n && it.width > 0 && (!after || it.mapToItem(view, 0, 0).x > after)
+      })
+    }
+    // The rightmost such icon (the header's close sits right of every tab's ×).
+    function rightmostIcon(n) {
+      var best = null
+      var walk = function (it) {
+        if (!it || it.visible === false)
+          return
+        if (it.hasOwnProperty("stroke") && it.name === n && it.width > 0
+            && (!best || it.mapToItem(view, 0, 0).x > best.mapToItem(view, 0, 0).x))
+          best = it
+        var kids = it.children || []
+        for (var i = 0; i < kids.length; i++)
+          walk(kids[i])
+      }
+      walk(view)
+      return best
+    }
+    property var got: []
+    function act(a, b) {
+      if (a === "katniss.voice")
+        tc.got = tc.got.concat([b])
+    }
+    function console1() {
+      return shell.consoleAct({"shape": "console", "width": 720, "visible": 7, "focus": true, "typed_voice": false, "text": 1,
+                               "contrast": "normal", "attachments": [], "pinned": false, "overview": [], "scroll": {"pages": 0, "n": 0},
+                               "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "done", "visible": true}, {"stream": 8, "title": "Jazer", "glyph": "done"}],
+                               "turns": [{"turn": 1, "heard": "check the export thread", "lede": "It's still running.", "state": "done", "step": null,
+                                          "receipts": [{"kind": "local", "title": "Logged 1 h", "undo": true}],
+                                          "blocks": [{"type": "thread", "thread": "thr-1", "title": "Export fix", "state": "running", "minutes": 3,
+                                                      "steps": ["Ran a command"], "branch": "fix/export", "prs": 0, "summary": null},
+                                                     {"type": "preview", "title": "Message Jazer", "text": "On it."},
+                                                     {"type": "suggestions", "items": ["Show its steps"]}],
+                                          "buttons": [], "question": null, "choices": []}]})
+    }
+    function click(what, item) {
+      console.log("HARNESS console-click " + JSON.stringify({"what": what, "found": !!item}))
+      if (item)
+        tc.mouseClick(item)
+      tc.wait(150)
+    }
+    function test_console() {
+      view.reduceMotion = true
+      view.expandedByUser = false
+      view.activities = [tc.console1()]
+      view.action.connect(tc.act)
+      tc.wait(900)
+      tc.click("tab Jazer", tc.byText("Jazer"))
+      tc.click("new tab", tc.byIcon("plus"))
+      tc.click("Open in T3", tc.byText("Open in T3"))
+      tc.click("Stop it", tc.byText("Stop it"))
+      tc.click("Send", tc.byText("Send"))
+      tc.click("Don't send", tc.byText("Don't send"))
+      tc.click("suggestion", tc.byText("Show its steps"))
+      tc.click("receipt Undo", tc.byText("Undo"))
+      tc.click("voice switch", tc.byText("Voice"))
+      tc.click("Aa", tc.byText("Aa"))
+      tc.click("A+", tc.byText("A+"))
+      tc.click("High contrast", tc.byText("High contrast"))
+      // Keys in the typing line, as the person types.
+      view.focusConsole()
+      tc.wait(100)
+      tc.keyClick(Qt.Key_Escape) // the text settings are open: Esc closes them first, the console stays
+      tc.keyClick(Qt.Key_N, Qt.ControlModifier | Qt.ShiftModifier)
+      tc.keyClick(Qt.Key_Tab, Qt.ControlModifier)
+      tc.keyClick(Qt.Key_Delete, Qt.ControlModifier)
+      tc.keyClick(Qt.Key_H)
+      tc.keyClick(Qt.Key_I)
+      tc.keyClick(Qt.Key_Return)
+      tc.keyClick(Qt.Key_Escape)
+      tc.wait(100)
+      tc.click("dock", tc.byIcon("panel-right"))
+      tc.click("close", tc.rightmostIcon("x"))
+      console.log("HARNESS console-actions " + JSON.stringify(tc.got))
+      view.action.disconnect(tc.act)
+    }
   }
 
   // The face's shape as drawn (its child of the pill).

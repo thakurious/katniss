@@ -13,6 +13,8 @@ for line in out.splitlines():
     if m:
         st[m.group(1)] = json.loads(m.group(2))
 actions = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS action (\{.*\})", out)]
+console_clicks = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-click (\{.*\})", out)]
+console_actions = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-actions (\[.*\])", out)), None)
 chips = {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"HARNESS (\S+)-chip (\{.*\})", out)}
 noise = [l for l in out.splitlines() if "HARNESS" not in l and "Totals" not in l and "PASS" not in l and "Start testing" not in l and "Config:" not in l and "tst_" not in l]
 
@@ -45,6 +47,10 @@ checks = [
      lambda s: s["voice-work-one"]["face"] == "folded" and s["voice-work-one"]["h"] == 34 and s["voice-work-one"]["workLine"] == "Analytics ETL health check · 3 min" and centered(s["voice-work-one"])),
     ("work in flight: several are counted, the one that needs you said",
      lambda s: s["voice-work-many"]["face"] == "folded" and s["voice-work-many"]["workLine"] == "2 running · 1 needs you" and s["voice-work-many"]["w"] <= 400),
+    ("console: every control clicked and key pressed sends its action (tabs, thread card, yes/no, suggestion, Undo, voice, text size, contrast, keys, dock, close)",
+     lambda s: console_actions == ["tab:8", "newtab", "t3open:thr-1", "t3stop:thr-1", "send", "cancel", "suggest:Show its steps",
+                                   "undo:7", "typedvoice:1", "text:1", "contrast:high", "newtab", "tab:8", "closetab:7", "say:hi",
+                                   "close", "dock:side", "close"] and all(c["found"] for c in console_clicks)),
     ("done: folds to a 34 px pill with the tick", lambda s: s["voice-done"]["face"] == "folded" and s["voice-done"]["h"] == 34 and s["voice-done"]["w"] < 400 and centered(s["voice-done"])),
     ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
     ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
