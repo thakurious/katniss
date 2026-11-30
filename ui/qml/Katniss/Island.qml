@@ -49,6 +49,11 @@ Item {
   property real fy: 0
   // Moved and open: folded to her pill, it goes back under the bar (and reopens where it was moved to).
   readonly property bool moved: root.floating && view.consoled
+  // Open to type (under the bar): her surface covers the screen and takes every click, so the pointer is always over it
+  // and Hyprland's focus-follows-mouse leaves the keyboard with her (2026-11-30: keys went to the window under the
+  // pointer, Esc too); a click outside the console gives the keyboard back. Omarchy's own keyboard panels do the same.
+  readonly property bool typingModal: view.consoleFocus && !root.docked
+  readonly property bool full: root.moved || root.typingModal
   // The surface has taken the whole screen (after the configure that follows `moved`); until then the view stays
   // where the small surface is.
   readonly property bool fullSurface: !!win.screen && win.width >= win.screen.width - 1 && win.height >= win.screen.height - 1
@@ -211,16 +216,16 @@ Item {
     WlrLayershell.keyboardFocus: view.consoleFocus ? (root.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
                                                    : WlrKeyboardFocus.None
     anchors.top: true
-    anchors.left: root.moved
-    anchors.right: root.moved
-    anchors.bottom: root.moved
-    margins.top: root.moved ? 0 : root.barHeight + 6
+    anchors.left: root.full
+    anchors.right: root.full
+    anchors.bottom: root.full
+    margins.top: root.full ? 0 : root.barHeight + 6
     // A fixed surface the size of the largest state: resizing a layer surface every spring frame
     // costs a configure round trip each time.
     implicitWidth: view.implicitWidth
     implicitHeight: view.implicitHeight
     // Aside, nothing of it takes the pointer: clicks reach the window under it.
-    mask: root.aside ? noInput : pillInput
+    mask: root.aside ? noInput : (root.typingModal && root.fullSurface ? allInput : pillInput)
     Region {
       id: pillInput
       item: view.pillItem
@@ -238,6 +243,18 @@ Item {
     }
     Region {
       id: noInput
+    }
+    // Open to type: all of it takes the pointer (a click outside the console gives the keyboard back).
+    Region {
+      id: allInput
+      item: outside
+    }
+    MouseArea {
+      id: outside
+      anchors.fill: parent
+      enabled: root.typingModal
+      acceptedButtons: Qt.AllButtons
+      onPressed: root.client.islandAction("katniss.voice", "focus:0")
     }
 
     IslandView {
