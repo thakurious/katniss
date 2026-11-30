@@ -313,6 +313,8 @@ pub(super) struct Conv {
     /// A tab the person opened, or one their typed requests used (A23, D58): shown even while empty, and it stays until
     /// they close it (it never leaves by itself).
     pub(super) manual: bool,
+    /// Its earlier turns, oldest first (A24: a tab is a conversation; the console shows them above the current one).
+    pub(super) past: Vec<Turn>,
 }
 
 impl Conv {
@@ -343,9 +345,27 @@ impl Conv {
             session: false,
             topic: false,
             manual: false,
+            past: Vec::new(),
         }
     }
+
+    /// A new turn in this conversation: the one it replaces goes into its history (the newest few kept).
+    pub(super) fn set_turn(&mut self, t: Turn) {
+        if let Some(old) = self.turn.take() {
+            if old.n != t.n && !self.session {
+                self.past.push(old);
+                if self.past.len() > PAST_KEPT {
+                    self.past.remove(0);
+                }
+            }
+        }
+        self.turn = Some(t);
+    }
 }
+
+/// How many earlier turns a tab keeps for the console, and how many it shows.
+pub(super) const PAST_KEPT: usize = 8;
+const PAST_SHOWN: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Engine {
@@ -1302,7 +1322,7 @@ fn start(d: &Arc<Daemon>, id: u64, conv: i64, ask: Ask, tx: &Tx) -> Value {
                     - now_ms
             ),
         );
-        c.turn = Some(t);
+        c.set_turn(t);
         c.n
     };
     // Saved with the engine's lock released: the database is never waited for while it is held.
@@ -4576,10 +4596,26 @@ pub fn console_block() -> Value {
     let mut turns = Vec::new();
     let mut wide = false;
     if let Some(c) = convs.get(&vis) {
+        // The conversation so far (A24): its earlier turns above, each with its own card (its tables fold in the
+        // view); never the card of an earlier answer in place of the current one (2026-11-30: a new message showed
+        // the first answer's table until it was done).
+        for p in c.past.iter().rev().take(PAST_SHOWN).rev() {
+            let step = (!p.tools.is_empty()).then(
+                || json!({"text": format!("Checked {}", tools_words(&p.tools)), "live": false}),
+            );
+            turns.push(json!({"turn": p.n, "heard": p.understood, "lede": p.say, "state": p.state.word(),
+                              "reveal": null, "step": step, "blocks": super::show::public(&p.show), "past": true,
+                              "question": null, "choices": [], "buttons": []}));
+        }
         if let Some(t) = c.turn.as_ref() {
-            // The stream's card is the live one (filtered, sorted, rows changed); a later turn's own words come first.
+            // Its own card: what it showed, the tab's live table when it made it or worked on it (filtered, sorted,
+            // rows changed), else nothing yet.
             let has_table = t.show.iter().any(|b| b["type"] == "results");
-            let mut blocks: Vec<Value> = if t.show.is_empty() || has_table {
+            let worked_card = t.tools.iter().any(|x| {
+                let n = x.rsplit("__").next().unwrap_or(x);
+                n.starts_with("card_")
+            });
+            let mut blocks: Vec<Value> = if has_table || (t.show.is_empty() && worked_card) {
                 super::show::public(&c.card)
             } else {
                 super::show::public(&t.show)

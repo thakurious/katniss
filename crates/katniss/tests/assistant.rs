@@ -4623,3 +4623,50 @@ fn a24_a_thread_she_sends_to_is_followed_live_and_reported_from_its_last_words()
     assert_eq!(spoken, 0, "typed work is reported as text only");
     no_mismatch(&fx.root);
 }
+
+/// A24 (2026-11-30: "when I put a new message it just reverts to showing the output of the first query while it's
+/// loading"): a tab is a conversation. While a second request works, the console shows the first turn above it, as
+/// history, with its own card, and the new turn without the first one's card.
+#[test]
+fn a24_a_tab_is_a_conversation_and_a_new_message_never_shows_the_old_answer() {
+    let fx = start_director("dhistory", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["plan my afternoon"], "steps": [],
+         "final": "topic: Afternoon\n[calm] Here is the plan.\n---\nReview PR 412, then the pacing report."},
+        {"expect": ["and after that?"], "steps": [{"say": "topic: Afternoon"}, {"sleep": 3}],
+         "final": "topic: Afternoon\n[calm] Then the invoice."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed_text(&mut p, "plan my afternoon");
+    let tab = last(&ev)["conversation"].as_i64().unwrap();
+    let mut p2 = Conn::person(&fx);
+    let asking = std::thread::spawn(move || typed_text(&mut p2, "and after that?"));
+    let c = console_when(&fx, |c| {
+        c["visible"] == json!(tab)
+            && c["turns"].as_array().is_some_and(|t| {
+                t.len() == 2 && t[1]["heard"] == "and after that?" && t[1]["state"] == "working"
+            })
+    });
+    let first = &c["turns"][0];
+    assert_eq!(first["past"], json!(true), "{c}");
+    assert_eq!(first["lede"], "Here is the plan.", "{c}");
+    assert!(
+        first["blocks"].to_string().contains("pacing report"),
+        "the first turn keeps its own card: {c}"
+    );
+    assert!(
+        !c["turns"][1]["blocks"]
+            .to_string()
+            .contains("pacing report"),
+        "the new turn never shows the first answer's card: {c}"
+    );
+    let (_, ev) = asking.join().unwrap();
+    assert_eq!(last(&ev)["say"], "Then the invoice.");
+    let c = console_when(&fx, |c| {
+        c["turns"]
+            .as_array()
+            .is_some_and(|t| t.len() == 2 && t[1]["lede"] == "Then the invoice.")
+    });
+    assert_eq!(c["turns"][0]["lede"], "Here is the plan.");
+    no_mismatch(&fx.root);
+}

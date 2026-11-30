@@ -3955,6 +3955,34 @@ the tap); the island harness; **the console on the real GPU** in its own Quicksh
 minute at the live post rate (`spikes/a23-text-mode/gpu`): no crash, rows built once per turn, cards once, shown text never
 going back; then installed, with the human's look.
 
+### A24 Accessibility redesign of the console (the human, 2026-11-30; design signed off)
+
+The human's four asks, designed on the canvas "Katniss console redesign" (Claude Design, signed off: "The design looks
+good though, we can move forward with it"): (1) the Island covers parts of the desktop: dock to the side (windows make
+room) and step aside under the pointer; (2) a new message showed the first answer while loading: a tab is a conversation;
+(3) coding threads she starts aren't followed in real time ("the thread did much more than what she said … threads
+created via text mode should only update me via text … managing multiple such threads without overwhelming the UI"); (4)
+more for text and voice alike: the typing line (history, mentions, text/voice switch), receipts with Undo, size,
+contrast and keys.
+
+**Phase A, built:** reading a thread right (T3 pages oldest first: last reply and newest activity are the page's end;
+"changes" counts the branch's commits and PRs); sends use `message`; every thread she starts or sends to is followed
+(one watch per thread, voice or typed); a follower reads each followed thread every 8 s (her context: one line each, the
+newest five; the starting tab: a live card, at most three); a settled run is reported from its own summary, else its last
+words; news about typed work is told as text only. Test
+`a24_a_thread_she_sends_to_is_followed_live_and_reported_from_its_last_words`; the fake T3 now refuses `text`.
+
+**Phase B, built:** a tab keeps its earlier turns (`Conv::past`, eight; restored from the database after a restart); the
+console shows the last four above the current turn, dimmed, their tables folded to one line; the current turn shows only
+its own card (the tab's live table only on turns that made it or worked on it). Rows and card slots are kept between
+posts (a live thread card updating never rebuilds the table beside it). Test
+`a24_a_tab_is_a_conversation_and_a_new_message_never_shows_the_old_answer`; the real-GPU check
+(`spikes/a23-text-mode/gpu`, now with history and a live thread card): no crash, 8 rows and 8 cards built in a minute.
+
+**Phase C (next):** dock to the side (a right panel reserving its width), fold to a dot on the bar, step aside under the
+pointer. **Phase D:** the typing line (multi-line, ↑ for the last message, @ mentions, text/voice switch), receipts with
+Undo under each answer, console text size, high contrast, the keys overlay.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

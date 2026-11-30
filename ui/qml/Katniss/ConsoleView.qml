@@ -550,6 +550,7 @@ Item {
             // Its cards, swapped only when they changed (each swap builds them again).
             property var blocks: []
             property var buttons: []
+            property int blockCount: 0
             property string cardsJson: ""
             function refresh() {
               const j = JSON.stringify([turn.t.blocks || [], turn.t.buttons || []])
@@ -557,6 +558,8 @@ Item {
                 turn.cardsJson = j
                 turn.buttons = turn.t.buttons || []
                 turn.blocks = turn.t.blocks || []
+                if (turn.blockCount !== turn.blocks.length)
+                  turn.blockCount = turn.blocks.length
               }
             }
             onTChanged: turn.refresh()
@@ -564,9 +567,20 @@ Item {
               root.rowsBuilt++
               turn.refresh()
             }
+            // An earlier turn of the conversation (A24): quieter, its tables folded until opened.
+            readonly property bool past: !!turn.t.past
+            property bool tablesOpen: false
+            required property int index
+            opacity: turn.past ? 0.74 : 1
             x: Tokens.px(18)
             width: root.width - Tokens.px(36)
             spacing: Tokens.px(12)
+            Rectangle {
+              visible: turn.index > 0
+              width: turn.width
+              height: 1
+              color: Tokens.islandTrack
+            }
             // What you said, after your cold white tick.
             Row {
               spacing: Tokens.px(8)
@@ -661,7 +675,7 @@ Item {
               // line when it doesn't fit (as the wrap will put it once it is in).
               property real lastX: 0
               property real lastY: 0
-              property real lineH: Type.body.lineHeight + 6
+              property real lineH: turn.past ? Type.body.lineHeight + 1 : Type.body.lineHeight + 6
               Text {
                 id: solid
                 width: parent.width
@@ -671,7 +685,7 @@ Item {
                 wrapMode: Text.Wrap
                 font.family: Type.sans
                 font.features: Type.features
-                font.pixelSize: Type.body.size + 5
+                font.pixelSize: turn.past ? Type.body.size + 1 : Type.body.size + 5
                 font.weight: Font.Medium
                 lineHeight: lede.lineH
                 lineHeightMode: Text.FixedHeight
@@ -746,21 +760,34 @@ Item {
               }
             }
             Repeater {
-              model: turn.blocks
+              // One slot per card, kept while the count holds: a card's new data is handed to it in place, so a live
+              // thread card updating never rebuilds the table beside it (A24).
+              model: turn.blockCount
               delegate: Loader {
                 id: block
-                required property var modelData
                 required property int index
+                readonly property var data: turn.blocks[block.index] || ({})
+                property string json: ""
                 width: turn.width
-                sourceComponent: block.modelData.type === "results" ? resultsCard
-                                                                     : block.modelData.type === "suggestions" ? suggestionsRow
-                                                                                                             : block.modelData.type === "preview" ? previewFrame
-                                                                                                                                                  : block.modelData.type === "thread" ? threadCard : textBlock
+                sourceComponent: block.data.type === "results" ? (turn.past && !turn.tablesOpen ? foldedResults : resultsCard)
+                                                               : block.data.type === "suggestions" ? suggestionsRow
+                                                                                                  : block.data.type === "preview" ? previewFrame
+                                                                                                                                 : block.data.type === "thread" ? threadCard : textBlock
+                function give() {
+                  const j = JSON.stringify([block.data, turn.buttons])
+                  if (!block.item || j === block.json)
+                    return
+                  block.json = j
+                  root.hand(block.item, "b", block.data)
+                  root.hand(block.item, "buttons", turn.buttons)
+                }
+                onDataChanged: block.give()
                 // Each card declares what it draws; the Loader hands it over.
                 onLoaded: {
-                    root.cardsBuilt++
-                    root.hand(item, "b", block.modelData)
-                    root.hand(item, "buttons", turn.buttons)
+                  root.cardsBuilt++
+                  block.json = ""
+                  root.hand(block.item, "open", () => turn.tablesOpen = true)
+                  block.give()
                 }
               }
             }
@@ -1152,6 +1179,39 @@ Item {
             onClicked: root.action("suggest:" + String(chip.modelData))
           }
         }
+      }
+    }
+  }
+
+  Component {
+    id: foldedResults
+    // An earlier turn's table, folded to one line (A24): a click opens it in place.
+    Rectangle {
+      id: fr
+      property var b: ({})
+      property var buttons: []
+      property var open: null
+      implicitHeight: Tokens.px(30)
+      implicitWidth: frText.implicitWidth + Tokens.px(28)
+      width: implicitWidth
+      radius: height / 2
+      color: frMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+      Text {
+        id: frText
+        anchors.centerIn: parent
+        text: (fr.b.title || "A table") + " · show table"
+        color: Tokens.islandDim
+        font.family: Type.sans
+        font.pixelSize: Type.caption.size
+        font.weight: Font.Medium
+      }
+      MouseArea {
+        id: frMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: if (fr.open)
+          fr.open()
       }
     }
   }

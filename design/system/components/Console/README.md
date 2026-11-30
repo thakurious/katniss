@@ -37,6 +37,17 @@ console keeps its rows and cards between posts and replaces only what changed (a
 speaks must not build them again). Reduce Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
 **preview** framed in her light with Send and Don't send; up to three **suggestions**, each something to say.
 
+**A conversation** (A24): a tab shows its earlier turns above the current one (the last four), each with its own card,
+dimmed (74 %), its lede at body + 1, a hairline (`islandTrack`) between turns, its tables folded to one line ("… · show
+table", a click opens them in place). The current turn shows only its own card; your new message appears at once with her
+live step under it. Rows and cards are kept between posts and updated in place.
+
+**A coding thread** (`{type: "thread", thread, title, state, minutes, steps[], branch, prs, summary}`, A24): a card on
+`islandTrack`: the title, "N min · state" in mono (`islandGlowText` when it needs you, `islandWarning` when it failed),
+her light moving along a 3 px track while it runs, its newest steps (a check for done ones, a dot for the current one),
+its last words when done, the branch and PR in mono, and Open in T3 / Stop it (`t3open:<id>`, `t3stop:<id>`). At most
+three in a tab.
+
 **Results** (`{type: "results", title, columns[], rows[{cells[], entity?, said}], total, matched, where?, sort?, selected?,
 live?}`): drawn from the turn's tool results by the daemon, never retyped. A rounded inset on `islandTrack`; the key in mono;
 the text column widest; a header with the count, "filtered", "by due"; "Showing 50 of 212 · say “show all”". A row ↵ or click

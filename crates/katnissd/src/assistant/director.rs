@@ -337,13 +337,15 @@ type LastTurn = (i64, i64, String, String, String, String, String, String);
 
 /// A topic of today, back in the engine from the database (its number of turns and its last exchange).
 fn restore(d: &Daemon, conv: i64, title: &str) {
-    let last: Option<LastTurn> = d
+    // Its last few turns, oldest first: the console shows the conversation (A24), not only its last answer.
+    let rows: Vec<LastTurn> = d
         .db()
-        .query_row(
+        .prepare(
             "SELECT id, n, source, heard, COALESCE(say, ''), COALESCE(screen, ''), state, show FROM assistant_turns
-             WHERE conversation = ?1 ORDER BY n DESC LIMIT 1",
-            [conv],
-            |r| {
+             WHERE conversation = ?1 ORDER BY n DESC LIMIT 6",
+        )
+        .and_then(|mut st| {
+            st.query_map([conv], |r| {
                 Ok((
                     r.get(0)?,
                     r.get(1)?,
@@ -354,14 +356,15 @@ fn restore(d: &Daemon, conv: i64, title: &str) {
                     r.get(6)?,
                     r.get(7)?,
                 ))
-            },
-        )
-        .ok();
+            })?
+            .collect()
+        })
+        .unwrap_or_default();
     let mut convs = lock(&ENGINE.convs);
     let c = convs.entry(conv).or_insert_with(|| Conv::new(conv, false));
     c.topic = true;
     c.title = Some(title.to_string());
-    if let Some((row, n, source, heard, say, screen, state, show)) = last {
+    for (row, n, source, heard, say, screen, state, show) in rows.into_iter().rev() {
         c.n = n;
         let mut t = Turn::at(n, &source, &heard, false, Instant::now());
         t.row = row;
@@ -376,7 +379,7 @@ fn restore(d: &Daemon, conv: i64, title: &str) {
         if t.show.iter().any(|b| b["type"] == "results") {
             c.card = t.show.clone();
         }
-        c.turn = Some(t);
+        c.set_turn(t);
     }
 }
 
@@ -637,7 +640,7 @@ fn move_turn(d: &Arc<Daemon>, from: i64, to: i64) {
         let old_n = t.n;
         t.n = c.n;
         let (row, n) = (t.row, t.n);
-        c.turn = Some(t);
+        c.set_turn(t);
         c.busy = true;
         if tx.is_some() {
             c.tx = tx;
@@ -1601,7 +1604,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         let mut t = Turn::at(c.n, &req.source, &req.heard, req.speak, t0);
         t.timing
             .insert("request_ms".into(), json!(t0.elapsed().as_millis() as i64));
-        c.turn = Some(t);
+        c.set_turn(t);
         c.n
     };
     {
