@@ -562,7 +562,142 @@ pub fn build_with(
         md.extend(body.into_iter().map(str::to_string));
     }
     flush(&mut md, &mut blocks);
+    if let Some(card) = routine_card(outs) {
+        // Before her suggestions, after her words.
+        let at = blocks
+            .iter()
+            .position(|b| b["type"] == "suggestions")
+            .unwrap_or(blocks.len());
+        blocks.insert(at, card);
+    }
     blocks
+}
+
+/// A routine's card (A26, the canvas's 1A–1D), drawn from the turn's last `routine` call that returned one: what it
+/// watches or when it runs, its rules, what it does alone, asks first and never, its hours and cost, what waits, a
+/// failed check; and the next step as buttons (each a request to her, said in words).
+pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
+    let r = outs
+        .iter()
+        .rev()
+        .find(|o| o.name == "routine" && o.value["card"].is_object())
+        .map(|o| &o.value)?;
+    let c = &r["card"];
+    let words = |k: &str| -> Vec<String> {
+        c[k].as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| {
+                x.as_str().map(str::to_string).or_else(|| {
+                    let t = x["tool"].as_str()?.replace('_', " ");
+                    Some(
+                        match x["when"].as_str().map(str::trim).filter(|w| !w.is_empty()) {
+                            Some(w) => format!("{t}: {w}"),
+                            None => t,
+                        },
+                    )
+                })
+            })
+            .collect()
+    };
+    let name = r["name"].as_str().unwrap_or("Routine").to_string();
+    let state = r["state"].as_str().unwrap_or("draft");
+    let mut rows: Vec<Value> = vec![json!([
+        if c["trigger"]["kind"] == "source" {
+            "Watches"
+        } else {
+            "When"
+        },
+        match c["trigger"]["where"].as_str().filter(|w| !w.is_empty()) {
+            Some(w) => format!("{} · {w}", r["trigger"].as_str().unwrap_or("")),
+            None => r["trigger"].as_str().unwrap_or("").to_string(),
+        }
+    ])];
+    for (label, key) in [
+        ("On its own", "on_its_own"),
+        ("Asks first", "asks_first"),
+        ("Never", "never"),
+    ] {
+        let w = words(key);
+        rows.push(json!([
+            label,
+            if w.is_empty() {
+                "Nothing".to_string()
+            } else {
+                w.join("; ")
+            }
+        ]));
+    }
+    let h = &c["hours"];
+    rows.push(json!([
+        "Runs",
+        if h.is_null() {
+            "Whenever the laptop is awake".to_string()
+        } else {
+            format!(
+                "{} to {}, while the laptop is awake",
+                h["from"].as_str().unwrap_or(""),
+                h["to"].as_str().unwrap_or("")
+            )
+        }
+    ]));
+    let digest = words("digest");
+    rows.push(json!([
+        "Tells you",
+        if digest.is_empty() {
+            "When it needs you".to_string()
+        } else {
+            format!("When it needs you; a digest at {}", digest.join(" and "))
+        }
+    ]));
+    rows.push(json!([
+        "Costs",
+        format!(
+            "At most {} requests a day",
+            c["daily_requests"].as_i64().unwrap_or(50)
+        )
+    ]));
+    let waiting: Vec<String> = r["waiting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["title"].as_str().map(str::to_string))
+        .collect();
+    let problems: Vec<String> =
+        if r["check"]["ok"] == json!(false) && r["check"]["current"] == json!(true) {
+            r["check"]["result"]["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    let (word, buttons): (&str, Vec<Value>) = match state {
+        "live" => (
+            "live",
+            vec![json!({"label": "Show its log", "say": format!("Show me what {name} did")})],
+        ),
+        "checking" => ("checking", Vec::new()),
+        "paused" => (
+            "paused",
+            vec![json!({"label": "Resume it", "say": format!("Resume {name}")})],
+        ),
+        "removed" => ("removed", Vec::new()),
+        _ => ("draft", {
+            let mut b = vec![json!({"label": "Start it", "say": format!("Start {name}")})];
+            if c["trigger"]["kind"] == "source" {
+                b.insert(0, json!({"label": "Try it on yesterday", "say": format!("Try {name} on yesterday first")}));
+            }
+            b
+        }),
+    };
+    Some(
+        json!({"type": "routine", "routine": r["routine"], "name": name, "state": word,
+                "version": r["version"], "rules": c["rules"], "rows": rows, "waiting": waiting,
+                "problems": problems, "buttons": buttons}),
+    )
 }
 
 /// The blocks without what only the host keeps (`base`: the unfiltered rows), for the screen and the database.
@@ -577,6 +712,42 @@ pub fn public(blocks: &[Value]) -> Vec<Value> {
             b
         })
         .collect()
+}
+
+#[cfg(test)]
+mod routine_card_tests {
+    use super::*;
+
+    #[test]
+    fn a_routine_call_draws_its_card_before_her_suggestions() {
+        let out = ToolOut {
+            name: "routine".into(),
+            value: json!({"routine": 3, "name": "Slack desk", "state": "draft", "version": 1, "trigger": "Slack, every 2 min",
+                "card": {"trigger": {"kind": "source", "where": "#artist-support"}, "rules": ["FAQ: reply."],
+                         "on_its_own": [{"tool": "slack_post_message", "when": "rule 1"}], "asks_first": [], "never": ["Promise a date."],
+                         "digest": ["13:00"], "hours": null, "daily_requests": 150},
+                "waiting": [], "check": null}),
+        };
+        let b = build("Drafted.\n```suggestions\nStart it\n```", &[out]);
+        assert_eq!(b[0]["type"], "markdown");
+        assert_eq!(b[1]["type"], "routine");
+        assert_eq!(b[2]["type"], "suggestions");
+        let rows = b[1]["rows"].as_array().unwrap();
+        assert_eq!(
+            rows[0],
+            json!(["Watches", "Slack, every 2 min · #artist-support"])
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r[0] == "On its own" && r[1] == "slack post message: rule 1"),
+            "{rows:?}"
+        );
+        assert!(rows
+            .iter()
+            .any(|r| r[0] == "Tells you" && r[1].as_str().unwrap().contains("13:00")));
+        assert_eq!(b[1]["buttons"][0]["label"], "Try it on yesterday");
+        assert!(build("Hi.", &[]).iter().all(|x| x["type"] != "routine"));
+    }
 }
 
 #[cfg(test)]

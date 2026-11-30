@@ -96,8 +96,8 @@ fill it from their words, then ask what is still open, one question at a time, t
 their rules as short numbered sentences they can point at (\"drop rule 3\"), and look for what the rules leave open: \
 cases they don't cover, rules that disagree, who it may message. The card lists by exact tool name what it does on its \
 own (on_its_own, each with when), what it drafts for them first (asks_first) and what it never does. Name a Slack \
-conversation by its id (find it first). Each change is a new draft of the whole card. Show the card on the screen as a \
-short list: its trigger, rules, on its own, asks first, never, hours, digest times, requests a day.
+conversation by its id (find it first). Each change is a new draft of the whole card. The console draws the card \
+itself after each routine call that returns it: don't list it again; say what is still open.
 - **Be sure it can be done before they rely on it**: its sources and tools must exist and be reachable (read a recent \
 example, find the channel, check that the tools are yours). Offer \"try it on yesterday\" (rehearse) for a routine on a \
 source. When they agree, start it: start checks it on the real data and makes it live only if the check passes; the \

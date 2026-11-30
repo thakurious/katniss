@@ -54,6 +54,15 @@ ShellRoot {
         "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "watch"}, {"stream": 8, "title": "Jazer", "glyph": "needs", "visible": true}],
         "turns": [{"heard": "tell Jazer on Slack I'm on it", "lede": "I'll tell Jazer you're on it.", "step": {"text": "Checked Slack · 0.3 s", "live": false},
                    "blocks": [{"type": "preview", "title": "Message Jazer", "text": "I'm on it."}]}]})], "wait": 900},
+    // A routine's card (A26): drawn by the host from her routine call; the waiting line and a failed check stand out.
+    {"name": "console-routine", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 9,
+        "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "done"}, {"stream": 9, "title": "Slack desk", "glyph": "needs", "visible": true}],
+        "turns": [{"heard": "keep an eye on the support channel and answer payout questions from the FAQ", "lede": "That's a routine. I've drafted it; one thing to settle.",
+                   "blocks": [{"type": "routine", "routine": 3, "name": "Slack desk", "state": "draft", "version": 2,
+                               "rows": [["Watches", "Slack, every 2 min · #artist-support"], ["On its own", "slack post message: rule 1"], ["Asks first", "slack dm: telling Arjun"], ["Never", "Promise a date"], ["Runs", "10:00 to 19:00, while the laptop is awake"], ["Tells you", "When it needs you; a digest at 13:00 and 18:00"], ["Costs", "At most 150 requests a day"]],
+                               "rules": ["A payout question the FAQ answers: reply in the thread.", "Over 50,000 or missing for 30 days: hand it to Arjun."],
+                               "waiting": ["Who answers Kabir's zero payout?"], "problems": [],
+                               "buttons": [{"label": "Try it on yesterday", "say": "Try Slack desk on yesterday first"}, {"label": "Start it", "say": "Start Slack desk"}]}]}]})], "wait": 300},
     {"name": "console-wide", "acts": [shell.consoleAct({"shape": "card", "width": 880, "visible": 7, "tabs": [],
         "turns": [{"heard": "which pull requests are open?", "lede": "Five, one with failing checks.", "blocks": [{"type": "results", "title": "5 open", "columns": ["number", "title", "state", "author", "updated"], "rows": [{"cells": ["412", "MFA behind a flag", "open", "you", "today"]}], "total": 5, "matched": 5}]}]})], "wait": 900},
     {"name": "console-many", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 6, "tabs": [{"stream": 1, "title": "Tab number 1 with a long title", "glyph": "done"},{"stream": 2, "title": "Tab number 2 with a long title", "glyph": "done"},{"stream": 3, "title": "Tab number 3 with a long title", "glyph": "done"},{"stream": 4, "title": "Tab number 4 with a long title", "glyph": "done"},{"stream": 5, "title": "Tab number 5 with a long title", "glyph": "done"},{"stream": 6, "title": "Tab number 6 with a long title", "glyph": "done", "visible": true},{"stream": 7, "title": "Tab number 7 with a long title", "glyph": "done"},{"stream": 8, "title": "Tab number 8 with a long title", "glyph": "done"},{"stream": 9, "title": "Tab number 9 with a long title", "glyph": "done"}],
@@ -188,6 +197,7 @@ ShellRoot {
     function console1() {
       return shell.consoleAct({"shape": "console", "width": 720, "visible": 7, "focus": true, "typed_voice": false, "text": 1,
                                "contrast": "normal", "attachments": [], "pinned": false, "overview": [], "scroll": {"pages": 0, "n": 0},
+                               "subcommands": [{"name": "/routine", "what": "Make something run on its own"}, {"name": "/routines", "what": "Open your routines"}],
                                "tabs": [{"stream": 7, "title": "Jira sprint", "glyph": "done", "visible": true}, {"stream": 8, "title": "Jazer", "glyph": "done"}],
                                "turns": [{"turn": 1, "heard": "check the export thread", "lede": "It's still running.", "state": "done", "step": null,
                                           "receipts": [{"kind": "local", "title": "Logged 1 h", "undo": true}],
@@ -230,6 +240,12 @@ ShellRoot {
       tc.keyClick(Qt.Key_Delete, Qt.ControlModifier)
       tc.keyClick(Qt.Key_H)
       tc.keyClick(Qt.Key_I)
+      tc.keyClick(Qt.Key_Return)
+      // "/" offers her subcommands (A26): Tab takes the first, ↵ sends it.
+      tc.keyClick(Qt.Key_Slash)
+      tc.keyClick(Qt.Key_R)
+      tc.keyClick(Qt.Key_O)
+      tc.keyClick(Qt.Key_Tab)
       tc.keyClick(Qt.Key_Return)
       tc.keyClick(Qt.Key_Escape)
       tc.wait(100)

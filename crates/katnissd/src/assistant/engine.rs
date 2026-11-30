@@ -4865,8 +4865,16 @@ pub fn console_block() -> Value {
     json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
            "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n},
            "dock": if docked { "side" } else { "bar" }, "text": text_scale, "contrast": contrast,
-           "typed_voice": typed_voice, "attachments": attachments})
+           "typed_voice": typed_voice, "attachments": attachments, "subcommands": SUBCOMMANDS
+               .iter().map(|(n, w)| json!({"name": n, "what": w})).collect::<Vec<_>>()})
 }
+
+/// Her subcommands (A26): what "/" offers in the typing line. Each is words she reads like any typed request (D62 (4));
+/// the list is here so the typing line shows what exists.
+pub const SUBCOMMANDS: &[(&str, &str)] = &[
+    ("/routine", "Make something run on its own"),
+    ("/routines", "Open your routines"),
+];
 
 fn cut_words(s: &str, n: usize) -> String {
     if s.chars().count() <= n {

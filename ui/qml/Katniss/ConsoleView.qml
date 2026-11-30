@@ -695,7 +695,7 @@ Item {
           rowSpacing: Tokens.px(6)
           Repeater {
             model: [["Tap the Copilot key", "type"], ["Hold the Copilot key", "talk"], ["Ctrl Shift N", "new tab"], ["Ctrl Delete", "close tab"],
-                    ["Ctrl Tab", "next tab"], ["↑", "your last message"], ["@", "mention a tab or an item"], ["Esc", "fold"]]
+                    ["Ctrl Tab", "next tab"], ["↑", "your last message"], ["@", "mention a tab or an item"], ["/", "her commands, like /routine"], ["Esc", "fold"]]
             delegate: Row {
               id: key
               required property var modelData
@@ -1027,7 +1027,8 @@ Item {
                 sourceComponent: block.cardData.type === "results" ? (turn.past && !turn.tablesOpen ? foldedResults : resultsCard)
                                                                : block.cardData.type === "suggestions" ? suggestionsRow
                                                                                                   : block.cardData.type === "preview" ? previewFrame
-                                                                                                                                 : block.cardData.type === "thread" ? threadCard : textBlock
+                                                                                                                                 : block.cardData.type === "thread" ? threadCard
+                                                                                                                                 : block.cardData.type === "routine" ? routineCard : textBlock
                 function give() {
                   const j = JSON.stringify([block.cardData, turn.buttons])
                   if (!block.item || j === block.json)
@@ -1139,7 +1140,17 @@ Item {
         const m = /(?:^|\s)@([^\s@]*)$/.exec(input.text)
         return m ? m[1].toLowerCase() : "\u0000"
       }
+      // What "/" offers (A26): her subcommands, from the daemon, while the line is one word starting with "/".
+      readonly property string slash: {
+        const m = /^\/(\S*)$/.exec(input.text)
+        return m ? m[1].toLowerCase() : "\u0000"
+      }
       readonly property var offers: {
+        if (inputBox.slash !== "\u0000") {
+          const subs = root.block && root.block.subcommands ? root.block.subcommands : []
+          return subs.filter(s => String(s.name).slice(1).indexOf(inputBox.slash) === 0)
+                     .map(s => ({"label": String(s.name), "kind": String(s.what), "slash": true}))
+        }
         if (inputBox.at === "\u0000")
           return []
         const out = []
@@ -1157,7 +1168,10 @@ Item {
         return out.filter(o => o.label.toLowerCase().indexOf(inputBox.at) >= 0).slice(0, 5)
       }
       function pick(label) {
-        input.text = input.text.replace(/@([^\s@]*)$/, label + " ")
+        if (inputBox.slash !== "\u0000")
+          input.text = label + " "
+        else
+          input.text = input.text.replace(/@([^\s@]*)$/, label + " ")
         input.cursorPosition = input.text.length
       }
       Column {
@@ -1412,7 +1426,7 @@ Item {
         y: field.y + field.height + Tokens.px(6)
         spacing: Tokens.px(14)
         Repeater {
-          model: ["↵ send", "Shift ↵ new line", "↑ last message", "@ mention", "Ctrl V attach", "Esc fold"]
+          model: ["↵ send", "Shift ↵ new line", "↑ last message", "@ mention", "/ commands", "Ctrl V attach", "Esc fold"]
           delegate: Text {
             required property var modelData
             text: modelData
@@ -1926,6 +1940,191 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.action(tbtn.modelData.id + ":" + tc.b.thread)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  Component {
+    id: routineCard
+    // A routine (A26, the canvas "Katniss routines" 1A–1D): its name and state, what it watches or when it runs, what it
+    // does on its own, asks first and never, when it runs, tells and costs, its numbered rules, what waits for the
+    // person and a failed check; the next step as buttons, each a request to her in words. Static: nothing animates.
+    Rectangle {
+      id: rc
+      property var b: ({})
+      property var buttons: []
+      readonly property bool needs: (rc.b.problems || []).length > 0 || (rc.b.waiting || []).length > 0
+      implicitHeight: rcCol.implicitHeight + Tokens.px(28)
+      radius: Tokens.px(14)
+      color: Tokens.islandTrack
+      border.width: rc.needs ? 1 : 0
+      border.color: Tokens.islandWarning
+      Accessible.role: Accessible.Grouping
+      Accessible.name: "Routine " + (rc.b.name || "")
+      Column {
+        id: rcCol
+        x: Tokens.px(16)
+        y: Tokens.px(14)
+        width: parent.width - Tokens.px(32)
+        spacing: Tokens.px(9)
+        Item {
+          width: parent.width
+          height: rcTitle.implicitHeight
+          Icon {
+            id: rcIcon
+            anchors.verticalCenter: parent.verticalCenter
+            name: "refresh-cw"
+            size: Tokens.px(13)
+            color: Tokens.islandGlow
+          }
+          Text {
+            id: rcTitle
+            x: rcIcon.width + Tokens.px(8)
+            width: parent.width - x - rcState.implicitWidth - Tokens.px(12)
+            text: rc.b.name || "Routine"
+            elide: Text.ElideRight
+            color: Tokens.islandInk
+            font.family: Type.sans
+            font.pixelSize: Type.caption.size + 1
+            font.weight: Font.DemiBold
+          }
+          Text {
+            id: rcState
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: (rc.b.state || "") + (rc.b.version ? " · version " + rc.b.version : "")
+            color: rc.b.state === "live" ? Tokens.islandSuccess : Tokens.islandDim
+            font.family: Type.mono
+            font.pixelSize: Type.caption.size
+          }
+        }
+        Repeater {
+          model: rc.b.rows || []
+          delegate: Row {
+            id: rrow
+            required property var modelData
+            spacing: Tokens.px(12)
+            Text {
+              width: Tokens.px(96)
+              text: String(rrow.modelData[0] || "")
+              color: Tokens.islandDim
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+            Text {
+              width: rcCol.width - Tokens.px(108)
+              text: String(rrow.modelData[1] || "")
+              textFormat: Text.PlainText
+              wrapMode: Text.Wrap
+              color: Tokens.islandInk
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+          }
+        }
+        Text {
+          visible: (rc.b.rules || []).length > 0
+          text: "Rules"
+          color: Tokens.islandDim
+          font.family: Type.sans
+          font.pixelSize: Type.caption.size
+          font.weight: Font.DemiBold
+        }
+        Repeater {
+          model: rc.b.rules || []
+          delegate: Row {
+            id: rule
+            required property var modelData
+            required property int index
+            spacing: Tokens.px(8)
+            Text {
+              width: Tokens.px(18)
+              text: String(rule.index + 1)
+              color: Tokens.islandDim
+              font.family: Type.mono
+              font.pixelSize: Type.caption.size
+            }
+            Text {
+              width: rcCol.width - Tokens.px(26)
+              text: String(rule.modelData)
+              textFormat: Text.PlainText
+              wrapMode: Text.Wrap
+              color: Tokens.islandInk
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+          }
+        }
+        Repeater {
+          model: rc.b.waiting || []
+          delegate: Row {
+            id: wait
+            required property var modelData
+            spacing: Tokens.px(8)
+            Rectangle {
+              y: Tokens.px(6)
+              width: Tokens.px(7)
+              height: width
+              radius: width / 2
+              color: Tokens.islandWarning
+            }
+            Text {
+              width: rcCol.width - Tokens.px(15)
+              text: String(wait.modelData)
+              textFormat: Text.PlainText
+              wrapMode: Text.Wrap
+              color: Tokens.islandInk
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+          }
+        }
+        Repeater {
+          model: rc.b.problems || []
+          delegate: Text {
+            required property var modelData
+            width: rcCol.width
+            text: String(modelData)
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Tokens.islandWarning
+            font.family: Type.sans
+            font.pixelSize: Type.caption.size + 1
+          }
+        }
+        Row {
+          spacing: Tokens.px(6)
+          visible: (rc.b.buttons || []).length > 0
+          Repeater {
+            model: rc.b.buttons || []
+            delegate: Rectangle {
+              id: rbtn
+              required property var modelData
+              width: rbtnText.implicitWidth + Tokens.px(28)
+              height: Tokens.px(30)
+              radius: height / 2
+              color: rbtnMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+              Accessible.role: Accessible.Button
+              Accessible.name: rbtn.modelData.label
+              Text {
+                id: rbtnText
+                anchors.centerIn: parent
+                text: rbtn.modelData.label
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+                font.weight: Font.Medium
+              }
+              MouseArea {
+                id: rbtnMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action("suggest:" + rbtn.modelData.say)
               }
             }
           }

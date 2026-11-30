@@ -68,6 +68,16 @@ her light moving along a 3 px track while it runs, its newest steps (a check for
 its last words when done, the branch and PR in mono, and Open in T3 / Stop it (`t3open:<id>`, `t3stop:<id>`). At most
 three in a tab.
 
+**A routine** (A26, D62; the canvas "Katniss routines", a private Claude Design canvas, 1A–1D):
+`{type: "routine", routine, name, state, version, rows[[label, value]], rules[], waiting[], problems[], buttons[{label, say}]}`,
+drawn by the host from the turn's last `routine` call that returned a card (she never retypes it), after her words and
+before her suggestions. A card on `islandTrack`: her loop icon (`refresh-cw`, `islandGlow`) and the name, "state ·
+version" in mono (`islandSuccess` when live); label/value rows (Watches or When, On its own, Asks first, Never, Runs,
+Tells you, Costs), labels `islandDim` 96 wide; "Rules" and the rules numbered in mono; what waits for the person after
+a warning dot; a failed check's problems in `islandWarning`, and then (or while something waits) a 1 px `islandWarning`
+border. The buttons are requests to her in words (`suggest:<say>`): a draft offers "Try it on yesterday" (a source) and
+"Start it", a live one "Show its log", a paused one "Resume it". Static: nothing on it animates.
+
 **What it did** (A24): under each turn, a line for each thing she changed or sent (`receipts[{kind: local|sent|
 dropped|failed, title, detail, undo}]`): a check (`islandSuccess`), an x for dropped, a warning frame for failed; the
 words sent or the outcome in the second line; **Undo** (`undo:<stream>`) while a local change can still be undone.
@@ -76,7 +86,10 @@ Remote sends say what they made; they are not undone from here.
 **The typing line** (A24): wraps to five lines (↵ sends, Shift ↵ a new line); ↑ on an empty line brings back your last
 message; @ offers the tabs and the items on the card in front (Tab or ↵ takes the first, a click any); a **Text | Voice**
 switch on the right says whether typed requests are answered aloud too (`typedvoice:0|1`, kept; Text by default, D58 (5));
-a hint row under it ("↵ send · Shift ↵ new line · ↑ last message · @ mention · Esc fold").
+a hint row under it ("↵ send · Shift ↵ new line · ↑ last message · @ mention · / commands · Ctrl V attach · Esc fold").
+**/** (A26): a line that is one word starting with "/" offers her subcommands (`subcommands[{name, what}]` in the
+console block, from the daemon: `/routine`, `/routines`) in the same list as @; Tab or ↵ takes the first, and what is
+sent is words she reads like any typed request.
 
 **Size, contrast, keys** (A24): an **Aa** button beside the dock toggle opens A− / A+ (the console's text in 10 % steps,
 90–140 %), high contrast (secondary text in `islandInk`, solid borders on controls and receipts, earlier turns not

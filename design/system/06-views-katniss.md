@@ -193,6 +193,31 @@ Write a post, see exactly what LinkedIn will show, and press ↵ to post it. Not
 - **Empty** Waiting "Nothing waiting" · "A post waits here until you press ↵ on its preview. Agents can prepare posts; only you post them." Sent "Nothing posted yet" · "Posts you send appear here with their link." Problems "No problems" · "A post LinkedIn refused, or one that may not have gone out, waits here for you."
 - **Rules** what was previewed is what is posted (the text is frozen and each file is checked again, byte for byte, when ↵ is pressed); a post is never sent twice by itself (an unclear ending asks); every action here is a Katniss op, so the CLI (`katniss post …`) does the same.
 
+## Routines (A26, D62)
+
+Designed on the canvas "Katniss routines" (a private Claude Design canvas, 3A–3D).
+
+- **Layout** `list-detail`. **Scopes** All · Needs you · Running · Paused · Drafts, with counts. Default All. Opened by
+  its command ("Routines", `refresh-cw`), "show my routines", `/routines` or her `panel_show`.
+- **Sections** Needs you (`warn` header: something waits, it holds at its limit), Running, Paused, Drafts.
+- **Row** glyph (a `warning` ring when it needs you, a `success` half ring live, an `info` half ring while checked, an
+  empty ring paused, dashed for a draft) · its name · Acc. (1) "N waiting" (`warn`) or "Holding", (2) its trigger in words
+  ("Weekdays 09:30", "Slack, every 2 min") or its state. The purpose is in `keywords`.
+- **Detail** title = name, tag "version N"; Properties: Status, Watches or When, Next, Holding or Why, Asks / Draft (each
+  thing waiting, `warn`), Today ("7 done · 1 question"), On its own, Asks first, Never, Runs, Costs, Check (problems,
+  `warn`); then its purpose, "Rules" numbered and "Recent" (five lines, times in words).
+- **Actions** ↵ the likeliest: Answer in her console… (something waits), Resume (paused), Start (checks it first) (a
+  draft), else Open the log · Ctrl ↵ Open the log (pushes it) · Shift ↵ Change with Katniss… (a typed request to her) ·
+  Ctrl 1 Pause / Resume · Ctrl 2 Run now (live) · then Check it now · Rehearse on yesterday · Ctrl Delete Remove (undoable
+  from the toast for 30 days; so is Pause). Every action is the daemon's `routine` op.
+- **Its log** (pushed, `list-detail`; scopes All · Waiting · Done · Asked · Let pass · Errors): a row per thing it saw or
+  did (glyph: tick done, ring waiting, dashed let pass, `danger` ring a failure) · its words as the person reads them ·
+  Acc. the time in words or "Waiting". Detail: What, When, Why, Context, Would, About, Rule, You said; what it sent or
+  drafted as text.
+- **Status** "5 routines · 2 need you". **Empty** "No routines yet" · "Ask Katniss to keep doing something for you, like
+  “every weekday at 9:30 tell me what's due”, or type /routine in her console".
+- **Settings → Agents**: "Pause every routine" and "Model requests a day for routines".
+
 ## Island activities (Katniss)
 
 | Activity | Pill | Expanded | Buttons |
