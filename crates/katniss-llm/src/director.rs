@@ -149,10 +149,19 @@ do; nothing is stored or sent. Say plainly that it would happen (\"I'd add that 
 
 /// Her prompt for today: [`DIRECTOR`], the people-and-work reference she wrote (`katniss assistant knowledge`), and what
 /// she was told to remember (`assistant_memory`, given whole: it is short).
-pub fn prompt(knowledge: &str, memory: &[String], styles: bool, dry_run: bool) -> String {
+pub fn prompt(
+    knowledge: &str,
+    memory: &[String],
+    styles: bool,
+    sounds: bool,
+    dry_run: bool,
+) -> String {
     let mut s = DIRECTOR.to_string();
     if styles {
         s.push_str(crate::assistant::STYLES);
+    }
+    if sounds {
+        s.push_str(crate::assistant::SOUNDS);
     }
     if dry_run {
         s.push_str(TRY_OUT);
@@ -391,11 +400,18 @@ mod tests {
             &["alias: Sasha, not Sagar".into()],
             false,
             false,
+            false,
         );
         assert!(p.starts_with("You are Katniss, "));
         assert!(p.contains("- Jazer (heard as Juser)"));
         assert!(p.contains("- alias: Sasha, not Sagar"));
-        let empty = prompt("", &[], false, true);
+        let empty = prompt("", &[], false, false, true);
         assert!(empty.contains("Nothing yet.") && empty.contains("TRY-OUT"));
+        assert!(!p.contains("one small sound") && !p.contains("tone of voice"));
+        let voiced = prompt("", &[], true, true, false);
+        assert!(
+            voiced.contains("tone of voice") && voiced.contains("one small sound"),
+            "a voice with emotion: her moods and sounds are offered (D63)"
+        );
     }
 }

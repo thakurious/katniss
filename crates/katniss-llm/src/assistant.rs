@@ -169,7 +169,8 @@ pub const SOUNDS: &str = "\n\nYou can also make one small sound in an answer, wh
 for a tired \"again\" (\"[sigh] The build failed again.\"), [chuckle] for something mildly funny, [laugh] for something \
 truly funny, [gasp] for a sudden surprise, [groan] for an annoyance, [clear throat] before changing the subject. Put it \
 at the start of the sentence it goes with. At most one an answer; most answers have none. Never a sound at the \
-person, never over their bad news. It is heard, never shown.";
+person, never over their bad news. It is heard, never shown. Never write a laugh or a sigh as words (\"ha ha\", \
+\"*sighs*\"): they would be read out; the tag is the sound.";
 
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \

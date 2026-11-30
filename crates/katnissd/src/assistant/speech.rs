@@ -51,11 +51,12 @@ pub fn strip_tags(text: &str) -> (Option<&'static str>, Option<&'static str>, St
         if tag.len() > 20 || tag.contains(' ') || voices::is_sound(&tag) {
             break;
         }
-        if let Some(m) = voices::MOODS.iter().find(|m| **m == tag) {
-            mood = Some(*m);
-        }
+        // A style is that sentence's alone: a tag that is also a mood ([concerned]) doesn't become a mood that
+        // carries on to the sentences after it (live test 2026-12-01: a sarcastic sentence was said concerned).
         if let Some(st) = voices::STYLES.iter().find(|x| **x == tag) {
             style = Some(*st);
+        } else if let Some(m) = voices::MOODS.iter().find(|m| **m == tag) {
+            mood = Some(*m);
         }
         rest = r[end + 1..].trim_start();
     }
@@ -317,16 +318,22 @@ mod tests {
             }]
         );
         let out = s.feed("ease, version 3.5 is out? [concerned] Your sprint has two left.\n---\n- AD-12\n- AD-13");
+        // [concerned] is a style too (D63 (5)): that sentence's own, the mood before it carries on.
         assert_eq!(
             out.iter()
-                .map(|x| (x.text.as_str(), x.mood))
+                .map(|x| (x.text.as_str(), x.mood, x.style))
                 .collect::<Vec<_>>(),
             vec![
                 (
                     "The first is the release, version 3.5 is out?",
-                    Some("brisk")
+                    Some("brisk"),
+                    None
                 ),
-                ("Your sprint has two left.", Some("concerned")),
+                (
+                    "Your sprint has two left.",
+                    Some("brisk"),
+                    Some("concerned")
+                ),
             ]
         );
         assert!(s.screen);
@@ -379,6 +386,15 @@ mod tests {
             Some("clear throat")
         );
         assert_eq!(first_sound("[shouting] no"), None);
+        let mut sp = Splitter::default();
+        let mut s =
+            sp.feed("[concerned] Three broken builds today. [sarcastic] Consistent, at least. ");
+        s.extend(sp.flush());
+        assert_eq!(
+            s.iter().map(|x| (x.mood, x.style)).collect::<Vec<_>>(),
+            vec![(None, Some("concerned")), (None, Some("sarcastic"))],
+            "a style tag that is also a mood stays with its own sentence"
+        );
     }
 
     #[test]

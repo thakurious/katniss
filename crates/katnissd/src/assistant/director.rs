@@ -386,6 +386,17 @@ fn restore(d: &Daemon, conv: i64, title: &str) {
 }
 
 /// Her prompt for today and her process, for the session's conversation.
+/// What her prompt says her voice can do: styled sentences, sounds (D63). Her voice can change in Settings at any time.
+fn voice_caps(d: &Daemon) -> (bool, bool) {
+    (
+        crate::clips::styles_available(d),
+        crate::clips::sounds_available(d),
+    )
+}
+
+/// The voice abilities her running session's prompt was written with.
+static BRAIN_CAPS: Mutex<Option<(bool, bool)>> = Mutex::new(None);
+
 fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result<Brain, String> {
     let cfg = eng::config(d);
     let dir = d.paths.runtime_dir.join("assistant").join("director");
@@ -395,12 +406,9 @@ fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result
     let knowledge =
         std::fs::read_to_string(d.paths.data_dir.join("knowledge.md")).unwrap_or_default();
     let memory = super::memory::lines(&d.db());
-    let system = dm::prompt(
-        &eng::redacted(&knowledge),
-        &memory,
-        crate::clips::styles_available(d),
-        false,
-    );
+    let caps = voice_caps(d);
+    let system = dm::prompt(&eng::redacted(&knowledge), &memory, caps.0, caps.1, false);
+    *lock(&BRAIN_CAPS) = Some(caps);
     brain::write_private(&system_file, &system)?;
     brain::write_private(
         &mcp_file,
@@ -487,11 +495,17 @@ fn take_brain(d: &Arc<Daemon>) -> Result<(Brain, bool, Option<String>), String> 
             continue;
         }
         let carry = s.carry.take();
+        // A voice chosen since her session started that can do more or less (styles, sounds): her prompt is
+        // written again and the same conversation resumed (live test 2026-12-01: no sounds after a voice change).
+        let stale = *lock(&BRAIN_CAPS) != Some(voice_caps(d));
         if let Some(mut b) = s.brain.take() {
-            if b.alive() {
+            if b.alive() && !stale {
                 return Ok((b, false, carry));
             }
             b.stop();
+            if stale {
+                s.resume = true;
+            }
         }
         let (conv, claude, resume) = (s.conv, s.claude.clone(), s.resume);
         s.resume = false;

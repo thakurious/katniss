@@ -585,17 +585,31 @@ impl Speaker for Real {
         let text = fit(text);
         // A style her voice has a mood voice for is spoken by it, at once (D63 (5)): it goes as the line's mood.
         let instant = style.filter(|st| crate::clips::instant_style(&self.d, st));
-        let (style, mood) = match instant {
-            Some(st) => (None, Some(st)),
-            None => (style, mood),
+        let (style, mood) = match (instant, style) {
+            (Some(st), _) => (None, Some(st)),
+            // A style the style voice doesn't know but that is also a mood ([concerned]): that sentence takes the
+            // mood (a Qwen persona's take), as the tag did before it was a style.
+            (None, Some(st))
+                if !katniss_core::voices::STYLER_TAGS.contains(&st)
+                    && katniss_core::voices::is_mood(st) =>
+            {
+                (None, Some(st))
+            }
+            _ => (style, mood),
         };
         if let Some(st) = instant {
             eprintln!("katnissd: styled line ({st}) spoken by its mood voice");
         }
         // A styled sentence: its render by the style voice if it is ready in time, else said plainly (never slower).
-        let styled = style.and_then(|st| {
-            crate::clips::styled_ready_or_wait(&self.d, &text, st, Duration::from_millis(800))
-        });
+        // A GPU voice takes about a second to start anyway, so a styled render may use that second; a CPU voice
+        // starts at once, so it doesn't wait (live test 2026-12-01: 0.8 s of silence before a plain sentence).
+        let wait = if crate::voice_ops::chosen(&self.d).engine.gpu() {
+            Duration::from_millis(800)
+        } else {
+            Duration::ZERO
+        };
+        let styled =
+            style.and_then(|st| crate::clips::styled_ready_or_wait(&self.d, &text, st, wait));
         if let Some(st) = style {
             // Whether a style made it in time (the live evaluation counts these).
             eprintln!(
