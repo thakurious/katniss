@@ -2587,9 +2587,11 @@ word I know, and ask only if two are equally close.",
                 // A style is kept only when it may be (rarely) and something of hers plays before it: its render starts
                 // now and needs that time (a styled first sentence would be said plainly anyway: measured).
                 let first = held.is_empty() && open_cells.len() == 1 && !spoke_before(conv);
-                // A style spoken by a mood voice is instant, so it may be the first sentence (D63 (5)).
-                let late = first && !s.style.is_some_and(|st| crate::clips::instant_style(d, st));
-                if s.style.is_some() && (late || !claim_style(d, conv)) {
+                // A style spoken by a mood voice is instant and costs nothing: it may be the first sentence and
+                // doesn't use the answer's one styled sentence, which is for the slow style voice (D63 (5); live test
+                // 2026-12-01: an opening [concerned] cost the [sarcastic] after it its style).
+                let instant = s.style.is_some_and(|st| crate::clips::instant_style(d, st));
+                if s.style.is_some() && !instant && (first || !claim_style(d, conv)) {
                     s.style = None;
                 }
                 if s.sound.is_some() && !claim_sound(d, conv) {
