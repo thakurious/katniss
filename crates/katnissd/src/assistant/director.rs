@@ -1612,7 +1612,17 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
 
 // ---- a turn --------------------------------------------------------------------------------------------------------
 
+/// One number per request she works on (A26: a routine isn't started in the request that drafted it). Her turn moves
+/// between conversations (the session's, then its topic's), so their turn numbers can't say which request it is.
+static REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The request she is working on now.
+pub fn request_no() -> u64 {
+    REQUEST.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 fn run_one(d: &Arc<Daemon>, req: Req) {
+    REQUEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let staging = match ensure_session(d) {
         Ok(c) => c,
         Err(e) => {

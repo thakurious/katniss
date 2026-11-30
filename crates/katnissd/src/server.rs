@@ -629,7 +629,15 @@ fn assistant_call(
     }
     // Which of her turns drafts or starts a routine (A26): Start isn't taken in the turn that wrote the card.
     if req.op == "routine" {
-        if let Some(k) = engine::turn_key(conv) {
+        let k = if crate::assistant::director::on(d) {
+            Some(format!(
+                "request:{}",
+                crate::assistant::director::request_no()
+            ))
+        } else {
+            engine::turn_key(conv)
+        };
+        if let Some(k) = k {
             req.params.insert("turn".into(), json!(k));
         }
     }
