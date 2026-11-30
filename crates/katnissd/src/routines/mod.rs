@@ -452,12 +452,17 @@ fn draft(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
     let t = now();
     let conv = p.get("conversation").and_then(Value::as_i64);
     let db = d.db();
+    let name = c["name"].as_str().unwrap_or("Routine").to_string();
+    // A draft that names no routine but has the name of one that exists changes it (live 2026-12-01: a changed card
+    // without `routine` made a second "PR reviews").
     let existing = if p.contains_key("routine") {
         Some(find(&db, p)?)
     } else {
-        None
+        all(&db, false)
+            .into_iter()
+            .rev()
+            .find(|r| norm(&r.name) == norm(&name))
     };
-    let name = c["name"].as_str().unwrap_or("Routine").to_string();
     let card_text = red(&c.to_string());
     let (id, version, state) = match existing {
         Some(r) if r.state == "removed" => {

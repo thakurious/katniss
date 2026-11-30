@@ -5233,6 +5233,12 @@ fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer()
     let mut p = Conn::person(&fx);
     let r = p.call("routine", json!({"action": "draft", "card": card}));
     assert_eq!(r["ok"], json!(true), "{r}");
+    // The same card again, without naming it: it changes the routine of that name, never a twin.
+    let mut twin = card.clone();
+    twin["never"] = json!(["Promise a date.", "DM anyone."]);
+    let r2 = p.call("routine", json!({"action": "draft", "card": twin}));
+    assert_eq!(r2["routine"], r["routine"], "{r2}");
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM routines"), 1);
     let bad = p.call("routine", json!({"action": "draft", "card": {"name": "x", "purpose": "y", "rules": ["z"],
         "trigger": {"kind": "source", "source": "slack"}, "on_its_own": [{"tool": "no_such_tool"}]}}));
     assert!(
@@ -5314,7 +5320,7 @@ fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer()
     });
     let g = p.call("routine", json!({"action": "get", "routine": "Slack desk"}));
     assert_eq!(g["state"], "live");
-    assert_eq!(g["version"], 2);
+    assert_eq!(g["version"], 3, "draft, the same card again, then the answer's rule");
     assert_eq!(g["card"]["rules"].as_array().unwrap().len(), 3, "{g}");
     // Its draft goes out on the person's word. Four earlier ones of the same kind went out as they were: the fifth makes
     // her offer, once, to let it send those on its own (a new card, so a new Start).
