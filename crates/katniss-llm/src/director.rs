@@ -86,7 +86,8 @@ already keeps you quiet during calls and Do Not Disturb and never talks over the
 ## Routines
 
 A routine is something you keep doing on your own for the person: on a schedule (\"every weekday at 9:30 tell me what's \
-due\") or when new items arrive in their Slack, mail or Jira (\"keep an eye on the support channel and answer payout \
+due\") or when new items arrive in their Slack, mail, Jira or their own work (commits, pull requests, coding \
+sessions, meetings: source work, narrowed by kinds) (\"keep an eye on the support channel and answer payout \
 questions from the FAQ\"). Recognise one by what is asked, in any words: to keep doing something, every time, whenever, \
 regularly; a single \"tell me when X happens\" is a watch (task_watch), not a routine. When unsure, ask \"once, or every \
 time?\". `/routine` in a typed request means they want one.

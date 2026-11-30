@@ -24,11 +24,22 @@ BarWidget {
   property bool armed: false      // a first middle click, waiting for the second
   property int elapsed: 0
   property int nextId: 1
+  // Routines (A26, the canvas's 2A): live ones put a thin ring on the microphone while nothing records; read once a
+  // minute, no animation.
+  property int routinesLive: 0
+  property int routinesWaiting: 0
 
   readonly property bool recording: rec !== null
   readonly property string mode: !connected ? "offline" : recording ? "recording" : undo !== null ? "undo" : processing !== null ? "processing" : "idle"
 
   function glyph(code) { return String.fromCodePoint(code) }
+
+  function routinesWords() {
+    if (root.routinesLive === 0)
+      return ""
+    return " · " + root.routinesLive + (root.routinesLive === 1 ? " routine" : " routines") + " live"
+           + (root.routinesWaiting > 0 ? ", " + root.routinesWaiting + " waiting for you" : "")
+  }
 
   function clock(secs) {
     var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60
@@ -58,6 +69,9 @@ BarWidget {
       root.processing = m.processing || null
       root.notice = m.notice && m.notice.text ? String(m.notice.text) : ""
       tick()
+    } else if (m.ok === true && Array.isArray(m.routines)) {
+      root.routinesLive = m.routines.filter(r => r.state === "live").length
+      root.routinesWaiting = Number(m.waiting || 0)
     } else if (m.ok === false && m.error) {
       root.errorText = String(m.error.message || m.error.code || "failed").slice(0, 200)
       errorClear.restart()
@@ -140,6 +154,14 @@ BarWidget {
     onTriggered: { if (!sock.connected) sock.connected = true }
   }
 
+  Timer {
+    interval: 60000
+    running: root.connected
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.send("routine", {action: "list"})
+  }
+
   Timer { id: armTimer; interval: 4000; onTriggered: root.armed = false }
   Timer { id: errorClear; interval: 8000; onTriggered: root.errorText = "" }
   Timer { interval: 1000; running: root.recording; repeat: true; onTriggered: root.tick() }
@@ -173,12 +195,25 @@ BarWidget {
                : root.mode === "undo" ? "Katniss · stopped for silence · click to carry on in the same meeting"
                : root.mode === "processing" ? "Katniss · " + root.stepName() + " · " + (root.processing.title || "a meeting")
                : root.notice !== "" ? "Katniss · " + root.notice
-               : "Katniss · click to record a call"
+               : "Katniss · click to record a call" + root.routinesWords()
     onPressed: function (buttonCode) {
       if (buttonCode === Qt.RightButton) openMeetings.running = true
       else if (buttonCode === Qt.MiddleButton) root.middleClick()
       else if (buttonCode === Qt.LeftButton) root.leftClick()
     }
+  }
+
+  // Routines at work, quietly: a thin ring in her light around the microphone (A26, 2A).
+  Rectangle {
+    visible: root.routinesLive > 0 && root.mode === "idle"
+    anchors.centerIn: parent
+    width: Style.bar.iconSlot - 4
+    height: width
+    radius: width / 2
+    color: "transparent"
+    border.width: 1
+    border.color: Color.accent
+    opacity: 0.6
   }
 
   // The level meters: me, then them, four bars each (10 Hz from the subscription).

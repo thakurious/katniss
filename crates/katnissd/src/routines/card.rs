@@ -7,8 +7,23 @@ use katniss_core::capabilities::{self as caps, Target};
 use katniss_core::day::DayClock;
 use serde_json::{json, Map, Value};
 
-/// What a routine can watch: the stores this laptop already keeps in step.
-pub const SOURCES: &[&str] = &["slack", "mail", "jira"];
+/// What a routine can watch: the stores this laptop already keeps in step. `work` is the person's own work as it is
+/// collected: commits and pushes, pull requests (opened, reviewed, commented, merged, closed), coding-agent sessions,
+/// recorded meetings.
+pub const SOURCES: &[&str] = &["slack", "mail", "jira", "work"];
+/// The kinds of `work` a card may narrow to.
+pub const WORK_KINDS: &[&str] = &[
+    "commit",
+    "push",
+    "branch_create",
+    "pr_open",
+    "pr_review",
+    "pr_comment",
+    "pr_merge",
+    "pr_close",
+    "session",
+    "meeting",
+];
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 fn strs(v: &Value, what: &str, max: usize, each: usize) -> Result<Vec<String>, String> {
@@ -137,14 +152,18 @@ pub fn validate(v: &Value, known: &dyn Fn(&str) -> bool) -> Result<Value, String
             let src = t["source"].as_str().unwrap_or("");
             if !SOURCES.contains(&src) {
                 return Err(format!(
-                    "trigger.source is one of {} (what this laptop keeps in step)",
+                    "trigger.source is one of {} (what this laptop keeps in step; work: commits, pull requests, coding sessions, meetings)",
                     SOURCES.join(", ")
                 ));
             }
             let conv = strs(&t["conversations"], "trigger.conversations", 50, 40)?;
             let check = t["check_minutes"].as_i64().unwrap_or(2).clamp(1, 60);
+            let kinds = strs(&t["kinds"], "trigger.kinds", 10, 20)?;
+            if let Some(k) = kinds.iter().find(|k| !WORK_KINDS.contains(&k.as_str())) {
+                return Err(format!("trigger.kinds: \"{k}\" isn't one of {}", WORK_KINDS.join(", ")));
+            }
             json!({"kind": "source", "source": src, "where": t["where"].as_str().unwrap_or("").trim(),
-                   "conversations": conv, "check_minutes": check})
+                   "conversations": conv, "kinds": kinds, "check_minutes": check})
         }
         _ => {
             return Err(
@@ -303,6 +322,7 @@ pub fn trigger_words(card: &Value) -> String {
             Some("slack") => "Slack",
             Some("mail") => "Mail",
             Some("jira") => "Jira",
+            Some("work") => "Your work",
             _ => "Its source",
         };
         return format!(
@@ -451,6 +471,10 @@ mod tests {
             "can't change routines",
         );
         bad(json!({"name": ""}), "needs its name");
+        bad(
+            json!({"trigger": {"kind": "source", "source": "work", "kinds": ["tweet"]}}),
+            "isn't one of commit",
+        );
         let s = validate(
             &json!({"name": "Desk", "purpose": "p", "rules": ["r"],
                     "trigger": {"kind": "source", "source": "slack", "conversations": ["C1"], "check_minutes": 0}}),

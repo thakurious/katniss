@@ -308,6 +308,42 @@ pub fn new_items(db: &Connection, r: &Routine, rehearsal: bool) -> Vec<Value> {
                 .collect()
             })
             .unwrap_or_default(),
+        Some("work") => {
+            let kinds: Vec<String> = trig["kinds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect();
+            db.prepare(
+                "SELECT e.id, e.ts, e.kind, e.source, p.name, e.payload FROM events e LEFT JOIN projects p ON p.id = e.project_id
+                 WHERE e.ts >= ?1 ORDER BY e.ts, e.id LIMIT 400",
+            )
+            .and_then(|mut s| {
+                s.query_map([since], |x| {
+                    let payload: String = x.get(5)?;
+                    let mut p: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+                    // What a work event carries is redacted like everything else that leaves the store.
+                    if let Some(o) = p.as_object_mut() {
+                        for v in o.values_mut() {
+                            if let Some(s) = v.as_str() {
+                                *v = json!(katniss_core::redact::redact(s).text);
+                            }
+                        }
+                    }
+                    Ok(json!({"key": format!("work:{}", x.get::<_, i64>(0)?), "at": x.get::<_, i64>(1)?,
+                              "kind": x.get::<_, String>(2)?, "from": x.get::<_, String>(3)?,
+                              "project": x.get::<_, Option<String>>(4)?, "what": p}))
+                })?
+                .collect::<Result<Vec<Value>, _>>()
+            })
+            .map(|v| {
+                v.into_iter()
+                    .filter(|x| kinds.is_empty() || kinds.iter().any(|k| x["kind"] == json!(k)))
+                    .collect()
+            })
+            .unwrap_or_default()
+        }
         _ => Vec::new(),
     };
     rows.into_iter()
@@ -894,4 +930,61 @@ fn digest(d: &Daemon, r: &Routine, t: i64) {
         None,
         &format!("routine-digest:{}:{due}", r.id),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routine(card: Value, cursor: i64) -> Routine {
+        Routine {
+            id: 1,
+            name: "Reviews".into(),
+            state: "live".into(),
+            version: 1,
+            card,
+            checked_version: None,
+            check_ok: None,
+            check_result: Value::Null,
+            started_version: Some(1),
+            note: None,
+            hold_until: None,
+            cursor_at: Some(cursor),
+            fired_at: None,
+            digest_at: None,
+            failures: 0,
+            conversation: None,
+            created_at: 0,
+            updated_at: 0,
+            removed_at: None,
+        }
+    }
+
+    #[test]
+    fn a_work_routine_gets_new_events_of_its_kinds_only() {
+        let dir = std::env::temp_dir().join(format!("katniss-rt-work-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = katniss_core::db::open(&dir.join("k.sqlite")).unwrap();
+        db.execute_batch(
+            "INSERT INTO projects(id, key, name, created_at) VALUES(1, 'k', 'katniss', 0);
+             INSERT INTO events(ts, day, kind, source, source_ref, project_id, payload) VALUES
+               (5000, 'd', 'pr_review', 'github', 'a', 1, '{\"title\": \"MFA behind a flag\"}'),
+               (5001, 'd', 'commit', 'git', 'b', 1, '{\"message\": \"tidy\"}'),
+               (10, 'd', 'pr_review', 'github', 'old', 1, '{\"title\": \"long ago\"}');",
+        )
+        .unwrap();
+        let card = json!({"trigger": {"kind": "source", "source": "work", "kinds": ["pr_review"], "conversations": []}});
+        let items = new_items(&db, &routine(card, 4900), false);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["kind"], "pr_review");
+        assert_eq!(items[0]["project"], "katniss");
+        assert_eq!(items[0]["what"]["title"], "MFA behind a flag");
+        let all = json!({"trigger": {"kind": "source", "source": "work", "kinds": [], "conversations": []}});
+        assert_eq!(
+            new_items(&db, &routine(all, 4900), false).len(),
+            2,
+            "no kinds: every new event"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
