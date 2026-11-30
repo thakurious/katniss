@@ -4042,7 +4042,13 @@ it). Now a finished run's reply is all its messages (`t3::run_reply`, for the fo
 {show: reply}`), its output is read with `t3_thread_wait` on every end (stream, follower, reconcile) and given to her
 tool too; Show on her face opens her console on that conversation (`console_open {stream}`). Tests
 `a_finished_run_is_read_whole_with_its_output`, the fake T3 now ends a run as the real one does (no output on the
-milestone; the table then the closing line), the face's unit test. A real PR wake has no head SHA:
+milestone; the table then the closing line), the face's unit test. **Then (the human):** "the llm outputs are big, it
+shouldn't give the complete reply … the description should be a summary … points, tables". Her answer keeps its two
+parts (spoken, then after --- the screen, about 250 words, headed by the result); a rule now says long material a tool
+returns (a thread's reply, a mail, a document, a log) is hers to read and summarise, never to copy out: the few figures
+that matter as a short table or points, the rest offered as a next step; the thread's reply reaches her cut at 8 000
+characters at a line; the tool's words say the reply is hers to summarise (tool list 69 997 bytes). A real PR wake has
+no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).
 
