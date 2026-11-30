@@ -679,3 +679,22 @@ it asks and suggests nothing she offers the next step its result makes obvious, 
 ("Want a PR?" is gone); (4) where no model speaks (the announcer without the director), a question the reply ends with
 is passed on as the offer. A run still sent with a schema keeps its `said`/`next`.
 
+
+## D62. Routines: what she keeps doing on her own, by the card the person agreed (human, 2026-11-30)
+The human asked for the first of Katniss's subcommands: "asking katniss to create a system which does a certain thing
+automatically either in realtime or in a specific interval … katniss should be intelligent enough … to know that I am
+asking for creating a bot", worked out together, "activated instantly", with a manager to see status, details and logs,
+disable or remove; the bot "will have questions … it needs to update me without overwhelming the UI". The design
+(canvas "Katniss routines", a private Claude Design canvas) was signed off ("I am okay with design")
+with four answers, recorded here: (1) **the name is Routines**; (2) **a routine is not bound by the yes/no rules**: "once
+the routine features are fixed, it should follow that": the person's Start is the yes for everything its card lists
+under "on its own", which then runs without a preview each time, as D58 runs a typed request; what the card lists under
+"asks first" is a draft the person sends; anything else is refused by the host. This extends D31 and D51 (7) (an armed
+action confirmed ahead, once) to a standing approval, bounded by the card; changing what a routine may do alone is a new
+version of the card and needs the person's Start again; (3) **routines are general**, not shaped around Slack (Slack was
+the example); (4) **the model understands, the host only keeps the rails**: what a message means, whether a rule applies,
+what to do, what to ask and the card itself are the model's; the host enforces the card's tool lists, its schedule and
+sources, its hours and request limit, redaction and the log; and **before a routine is finalized the model must be sure it
+can do it**: a check run with its real tools (nothing changed) must pass for the card's current version before it can
+start. Proposed by the agent from the human's words: the check runs as part of Start when it hasn't passed yet, and
+the routine starts only if it passes.

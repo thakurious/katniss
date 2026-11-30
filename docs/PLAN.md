@@ -4091,6 +4091,87 @@ the face is still open 2.5 s after; voice on: not silent); the face's unit test
 `an_answer_she_does_not_say_shows_whole_and_stays_to_be_read`; island harness state `voice-silent` (the whole answer at
 once).
 
+### A26 Routines: what she keeps doing on her own (D62; planned and started 2026-11-30)
+
+The first of her subcommands. The human: a request to do something "automatically either in realtime or in a specific
+interval" is recognised by her in any words, worked out together, started at once when agreed; a manager shows each
+routine's status, details and log, pauses or removes it; when a routine has questions it reaches the person "without
+overwhelming the UI". Designed and signed off on the canvas "Katniss routines" (Claude Design,
+a private Claude Design canvas); the answers are D62.
+
+**A26.1 What the person should be able to do (the scenarios this phase is judged by)**
+
+1. Say or type a standing request in any words ("every weekday at 9:30 tell me what's due", "keep an eye on the
+   support channel and answer payout questions from the FAQ"), or `/routine …`: she recognises a routine, opens a draft
+   and asks what is missing, one question at a time, the hardest first.
+2. Agree on the card (what it watches or when it runs; its rules; what it does on its own, what it asks first, what it
+   never does; when it tells you; its hours; its daily request limit), and say "start it": it is checked against the real
+   data with nothing changed, and if the check passes it is live at once; if not, she says why.
+3. "Try it on yesterday" first: the routine runs over the last day of its source with nothing sent, and shows what it
+   would have done.
+4. While it runs it doesn't interrupt for what it may do alone; a question or a draft brings the needs-you pill and one
+   line at a pause; an answer can become a rule ("do the same next time"); the rest waits for a digest at the card's times.
+5. See every routine in the panel (Routines: status, what it watches, waiting, today, cost, recent; its log; its rules),
+   pause, resume, run now, check, rehearse, remove (undoable for 30 days) and change it by talking to her. Everything also
+   by voice and text ("pause the Slack desk", "what did my routines do?").
+
+**A26.2 Who does what (D62 (4))**
+
+The model: recognising a routine; writing the card (its name, purpose, rules and tool lists, in words and tool names);
+the check; on every run, what each item means, whether a rule applies, what to do, what to ask, what to note. The host:
+storing the card and its versions; the schedule and the sources (deterministic: new rows of a synced store, times of
+day); the routine's tool scope (only tools the card names may change anything: "on its own" runs at once, "asks first"
+becomes a draft, the rest is refused); hours, the request limit, redaction, the log, the questions and drafts on the
+floor, the digest. No word lists: nothing in the host reads a message's words.
+
+**A26.3 The card** (`routines.card`, JSON, written by her through `routine {action: draft}`, validated by the host):
+`name`, `purpose`, `trigger` (`{kind: "schedule", times: ["09:30"], days: ["mon", …], every_minutes?}` or
+`{kind: "source", source: slack|mail|jira, where: words, conversations?: [ids], check_minutes?}`), `rules[]`,
+`on_its_own[{tool, when}]`, `asks_first[{tool, when}]`, `never[]`, `digest[]` (times), `hours?` (`{days, from, to}`),
+`daily_requests`. Every tool named must be one of her abilities; a change to the card is a new version (kept in
+`routine_versions`); a version that widens `on_its_own` needs Start again.
+
+**A26.4 Running** (`crates/katnissd/src/routines/`): a thread looks every 10 s at live routines. A schedule fires at its
+times (a time missed while the laptop slept fires once on wake, §1.3); a source fires when its store has rows the routine
+hasn't seen (`routine_seen`, idempotent; at most 30 items a run, the rest next time), and a routine on Slack asks the Slack
+sync to run every `check_minutes` (1–60; live events need a Slack app: not yet). Each run is one `claude -p` process (her
+account, `--no-session-persistence`, no tools but `katniss mcp --scope routine --routine N --run M`), its system prompt
+the routine's own (`katniss_llm::routine`), its message the card, the answers the person gave, and the items (redacted).
+One run per routine at a time; a run is cut at 5 minutes; a failed run's items are tried again, three times at most.
+Outside the card's hours nothing runs (items wait). Over the day's limit the routine holds until tomorrow and says so once.
+
+**A26.5 Its tools** (the routine scope): her abilities minus the console, topics, voice and her own `routine` tool,
+plus `routine_ask {question, context?, would?, choices?, about?}` (a question for the person: needs-you news, the item
+waits), `routine_note {title, did: acted|drafted|handed|passed|note, level: needs_you|worth_knowing|routine, why?, rule?,
+about?, detail?}` (a line of its log) and, in a check, `routine_verdict {ok, verified[], problems[]}`. In a check or a
+rehearsal nothing changes (the MCP server runs in its dry-run mode, and the daemon refuses writes as a second guard).
+
+**A26.6 Her tool** (`routine {action, …}`, one tool for the list's budget): `draft` (local), `get`, `list`, `log`
+(read), `check`, `rehearse`, `run` (spend), `start` (system: the person's yes is the standing approval), `pause`,
+`resume`, `remove`, `restore` (local, each the other's undo), `answer` (local: the person's answer to a question, with
+`remember` to add it as a rule), `send` (system: a routine's draft goes out). Her instructions say how to recognise and
+draft a routine and that the check comes before Start.
+
+**A26.7 Attention**: a question or a draft is news `needs_you` (she says it once at a pause, never over the person, a call
+or Do Not Disturb, D51 (4)), and the pill counts it while it waits (`work_in_flight`); acts the card calls routine are
+only logged; `worth_knowing` lines wait for the card's digest times (one news item for all routines); a stop (the limit,
+a failure three times) is news `failed`.
+
+**A26.8 The manager**: the panel's Routines view (list-detail; scopes All · Needs you · Running · Paused; a row's glyph
+says its state; the detail: status, trigger, waiting, today, on its own, asks first, never, hours, cost, rules, recent),
+its log (a pushed view: every item, what it did and why), and Settings → Agents rows for the global limit and "pause
+every routine". Opened by "show my routines", `/routines`, the panel's search, or Settings.
+
+**A26.9 Tests** (fake `claude`, no model): the card's validation; the routine scope's gate (a tool on "on its own" runs
+with no preview, "asks first" leaves a pending action and news, anything else is refused, a check changes nothing); a
+schedule fires once per time and once after a sleep; a source fires once per new row and never twice (idempotence);
+the limit holds; a question's answer reaches the next run and can become a rule; the manager's rows and preview follow
+the design system; a director test turns "every weekday at 9:30 …" into draft → start with a passing check.
+
+**A26 acceptance**: by text, "every weekday at 9:30 tell me what's due today" becomes a live routine after one answer and
+Start, its check passing on the real data; it fires at its time and its line reaches the console; the manager shows it,
+pauses and resumes it; a question from a source routine is answered by voice and the answer reaches its next run.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
