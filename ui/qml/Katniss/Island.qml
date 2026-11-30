@@ -105,6 +105,11 @@ Item {
       }
     }
   }
+  // Already open to type when the shell starts (a restart): the same prime, or it would stay Exclusive.
+  Component.onCompleted: if (view.consoleFocus) {
+    prime.restart()
+    Qt.callLater(view.focusConsole)
+  }
   Timer {
     id: prime
     interval: 75 // ds-allow: how long the keyboard grab lasts before it relaxes to on-demand (Omarchy's), not motion
