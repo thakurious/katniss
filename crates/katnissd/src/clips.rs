@@ -256,7 +256,8 @@ pub fn news_earcon(d: &Daemon) -> Option<PathBuf> {
     Some(p)
 }
 
-/// The clip her styled sentences are cloned from: her Qwen persona's own reference (none for the Supertonic backup).
+/// The clip her styled sentences are cloned from: her Qwen persona's own reference, or her Phonon voice's own clip
+/// for the voice "with emotion" (none for the plain Phonon voices and the Supertonic backup).
 pub fn style_reference(d: &Daemon) -> Option<PathBuf> {
     let r = voices::style_reference(
         crate::voice_ops::chosen(d),
@@ -265,11 +266,60 @@ pub fn style_reference(d: &Daemon) -> Option<PathBuf> {
     usable(&r).then_some(r)
 }
 
-/// Whether her styled sentences can be spoken now (Chatterbox installed, or the tests' stand-in).
+/// Whether her styled sentences can be spoken now (her voice has a clip to clone and Chatterbox is installed, or
+/// the tests' stand-in).
 pub fn styles_available(d: &Daemon) -> bool {
     std::env::var("KATNISS_FAKE_STYLES").is_ok_and(|v| v == "1")
-        || (crate::voice_ops::chosen(d).engine.gpu()
+        || (style_reference(d).is_some()
             && voices::styles_installed(&voices::tts_dir(&d.paths.data_dir)))
+}
+
+/// The clips of `name` (`voices::SOUNDS`) in her voice's sound bank: `<bank>/<name>-<n>.wav` ("clear throat" is
+/// `clear-throat-1.wav`), or the tests' stand-in folder (`KATNISS_FAKE_SOUNDS`).
+fn sound_clips(d: &Daemon, name: &str) -> Vec<PathBuf> {
+    let bank = std::env::var_os("KATNISS_FAKE_SOUNDS")
+        .map(PathBuf::from)
+        .or_else(|| {
+            voices::sound_bank(
+                crate::voice_ops::chosen(d),
+                &voices::tts_dir(&d.paths.data_dir),
+            )
+        });
+    let Some(bank) = bank else {
+        return Vec::new();
+    };
+    let stem = format!("{}-", name.replace(' ', "-"));
+    let mut out: Vec<PathBuf> = std::fs::read_dir(&bank)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "wav")
+                && p.file_name()
+                    .and_then(|f| f.to_str())
+                    .is_some_and(|f| f.starts_with(&stem))
+                && usable(p)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether her voice plays sounds: it has a sound bank with at least one clip (D63).
+pub fn sounds_available(d: &Daemon) -> bool {
+    voices::SOUNDS.iter().any(|s| !sound_clips(d, s).is_empty())
+}
+
+/// One take of the sound `name` in her voice, a different one each time (a sigh heard twice the same is a recording).
+pub fn sound_clip(d: &Daemon, name: &str) -> Option<PathBuf> {
+    let clips = sound_clips(d, name);
+    if clips.is_empty() {
+        return None;
+    }
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Some(clips[i % clips.len()].clone())
 }
 
 fn styled_path(d: &Daemon, text: &str, style: &str) -> PathBuf {

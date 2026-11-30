@@ -27,6 +27,8 @@ pub struct Spec {
     pub dry_run: bool,
     /// Her styled sentences can be spoken ([sarcastic], [happy], …): her prompt says so.
     pub styles: bool,
+    /// Her voice plays sounds ([sigh], [chuckle], …, D63): her prompt says so.
+    pub sounds: bool,
 }
 
 pub struct Brain {
@@ -74,6 +76,9 @@ impl Brain {
         }
         if s.styles {
             system.push_str(model::STYLES);
+        }
+        if s.sounds {
+            system.push_str(model::SOUNDS);
         }
         write_private(&system_file, &system)?;
         write_private(

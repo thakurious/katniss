@@ -156,10 +156,19 @@ pub fn samples(seed: u64) -> String {
 pub const STYLES: &str = "\n\nYou can say one sentence in a tone of voice when it truly fits, by starting that sentence \
 with one of these tags: [sarcastic] for a dry aside about something annoying that isn't the person's fault (\"[sarcastic] \
 Oh good, Jira's slow again.\"), [happy] for genuinely good news or a light joke, [whispering] for a quiet late-night \
-aside, [surprised] for something truly unexpected. Most answers have none; at most one sentence in an answer, and \
+aside, [surprised] for something truly unexpected, [angry] for real annoyance at something outside the person's \
+control (a force-push over their branch), [fear] for a genuine scare (an odd payment, a security alert), [dramatic] \
+for a playful flourish at the end of something big. Most answers have none; at most one sentence in an answer, and \
 never the first: it is an aside after the facts (\"Two left in the sprint. [sarcastic] Oh good, Jira's slow again.\"; a joke \
 gets a short setup first). Never on bad news about the person's own work, never mocking them. The tag is heard as the \
 tone, never shown.";
+
+/// Added to [`SYSTEM`] when her voice plays sounds (D63, the voice "with emotion"): heard at once, never shown.
+pub const SOUNDS: &str = "\n\nYou can also make one small sound in an answer, where a person naturally would: [sigh] \
+for a tired \"again\" (\"[sigh] The build failed again.\"), [chuckle] for something mildly funny, [laugh] for something \
+truly funny, [gasp] for a sudden surprise, [groan] for an annoyance, [clear throat] before changing the subject. Put it \
+at the start of the sentence it goes with. At most one an answer; most answers have none. Never a sound at the \
+person, never over their bad news. It is heard, never shown.";
 
 /// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
 pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \

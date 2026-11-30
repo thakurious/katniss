@@ -13,6 +13,24 @@ pub struct Sentence {
     pub mood: Option<&'static str>,
     /// The speech style she gave this sentence (`voices::STYLES`), if any: only this sentence.
     pub style: Option<&'static str>,
+    /// The sound she put in this sentence (`voices::SOUNDS`: "[sigh]"), played before it by a voice "with emotion"
+    /// (D63); a sound standing alone goes with the next sentence.
+    pub sound: Option<&'static str>,
+}
+
+/// The first sound tag in a text (`[sigh]`, `[clear throat]`), if any.
+pub fn first_sound(text: &str) -> Option<&'static str> {
+    let mut rest = text;
+    while let Some(i) = rest.find('[') {
+        let after = &rest[i + 1..];
+        let end = after.find(']')?;
+        let tag = after[..end].trim().to_lowercase();
+        if let Some(s) = voices::SOUNDS.iter().find(|s| **s == tag) {
+            return Some(s);
+        }
+        rest = &after[end + 1..];
+    }
+    None
 }
 
 /// Strips leading `[mood]` tags: the last known one wins, unknown ones are dropped (and noted as `None`).
@@ -97,6 +115,8 @@ pub struct Splitter {
     /// The `---` line was seen: the rest is the screen part.
     pub screen: bool,
     mood: Option<&'static str>,
+    /// A sound that stood alone ("[sigh]"): it goes with the next sentence.
+    sound: Option<&'static str>,
 }
 
 fn boundary(s: &str) -> Option<usize> {
@@ -198,12 +218,19 @@ impl Splitter {
         if mood.is_some() {
             self.mood = mood;
         }
-        // Sound effects are never spoken (the human: not worth the speed); styles are per sentence.
+        // A sound is never read out: a voice "with emotion" plays it from its bank before the sentence (D63), every
+        // other voice drops it. Styles are per sentence.
+        let sound = first_sound(raw).or(self.sound.take());
         let text = katniss_llm::assistant::spoken(&plain(&text));
-        (!text.is_empty()).then_some(Sentence {
+        if text.is_empty() {
+            self.sound = sound;
+            return None;
+        }
+        Some(Sentence {
             text,
             mood: self.mood,
             style,
+            sound,
         })
     }
 }
@@ -285,7 +312,8 @@ mod tests {
             vec![Sentence {
                 text: "Robin sent three things today.".into(),
                 mood: Some("brisk"),
-                style: None
+                style: None,
+                sound: None,
             }]
         );
         let out = s.feed("ease, version 3.5 is out? [concerned] Your sprint has two left.\n---\n- AD-12\n- AD-13");
@@ -311,7 +339,8 @@ mod tests {
             vec![Sentence {
                 text: "Done".into(),
                 mood: None,
-                style: None
+                style: None,
+                sound: None,
             }]
         );
     }
@@ -332,11 +361,24 @@ mod tests {
             "only the closed set"
         );
         let mut sp = Splitter::default();
+        let s = sp.feed("[sigh] Not today. ");
+        assert_eq!(s[0].text, "Not today.", "a sound is never read out");
+        assert_eq!(s[0].sound, Some("sigh"), "it goes with its sentence (D63)");
+        let mut sp = Splitter::default();
+        let mut s = sp.feed("Done. [chuckle] ");
+        s.extend(sp.feed("Of course it passed now. "));
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].sound, None);
         assert_eq!(
-            sp.feed("[sigh] Not today. ")[0].text,
-            "Not today.",
-            "no sound effects"
+            s[1].sound,
+            Some("chuckle"),
+            "a sound standing alone goes with the next sentence"
         );
+        assert_eq!(
+            first_sound("A [happy] thing [clear throat] here"),
+            Some("clear throat")
+        );
+        assert_eq!(first_sound("[shouting] no"), None);
     }
 
     #[test]

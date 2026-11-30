@@ -1,5 +1,10 @@
-//! Katniss's voices (PLAN A17.11, D45): the catalog the `assistant.voice` setting chooses from, and how each one is
-//! rendered. All local, all female, all clear (whisper heard the five test lines back at ≥ 89 %):
+//! Katniss's voices (PLAN A17.11, D45, D63): the catalog the `assistant.voice` setting chooses from, and how each one
+//! is rendered. All local and clear (whisper heard the five test lines back at ≥ 89 %):
+//! - Gradium's Phonon voices (D63, the default: Delia): the 31m English model on the CPU through `katniss-phonon`
+//!   (`native/phonon-tts.sh`, `<data>/tts/phonon`; Apache-2.0 model and voices, MIT/Apache runtime), first audio in tens
+//!   of ms and ~12 x faster than real time on two cores, so she starts at once and never runs dry. "Delia, with
+//!   emotion" adds sounds ([sigh], [laugh], … from a bank rendered once) and styled sentences (Chatterbox, cloned from
+//!   a clip of Delia);
 //! - twenty Qwen3-TTS personalities (spike S7): each designed from a description in words with the 1.7B VoiceDesign
 //!   model (never cloned from a real person), spoken live by the 0.6B model in qwen3-tts.cpp on the Arc GPU
 //!   (Apache-2.0 model, MIT runtime; `native/qwen-tts.sh` installs `<data>/tts/qwen`);
@@ -16,6 +21,10 @@ pub enum Engine {
     /// A Qwen3-TTS persona: the reference clip `<tts>/qwen/voices/<id>.wav`, spoken by the warm 0.6B model
     /// (`native/qwen-tts.sh`: qwen3-tts.cpp on the Arc GPU, D45).
     Qwen(&'static str),
+    /// A Phonon voice: `<tts>/phonon/voices/<voice>.safetensors`, spoken by `katniss-phonon` on the CPU (D63). With
+    /// `emotion`, her sounds and styled sentences are spoken too (a sound bank, and Chatterbox cloned from
+    /// `<voice>.wav`).
+    Phonon { voice: &'static str, emotion: bool },
 }
 
 impl Engine {
@@ -23,13 +32,31 @@ impl Engine {
     pub fn gpu(self) -> bool {
         matches!(self, Engine::Qwen(_))
     }
+
+    /// How much longer than real time its warm helper takes to make speech (the cushion a streamed line is given
+    /// before it plays), and the margin on top. Qwen: 1.03-1.05 x on the Arc GPU, 1.2 s (A17.11); Phonon: ~0.08 x
+    /// on two cores, no cushion (D63: a cushion would only be silence before her first word).
+    pub fn pace(self) -> (f64, f64) {
+        match self {
+            Engine::Phonon { .. } => (0.3, 0.0),
+            _ => (1.05, 1.2),
+        }
+    }
 }
 
 /// The speech styles she may give a sentence when it truly fits (Chatterbox Turbo's own style tags, the ones that suit a
 /// calm work assistant; the human, 2026-11-29: "speech styles … when needed, only tastefully"). A styled sentence is
 /// spoken by a Chatterbox clone of her own voice, rendered while the sentences before it play; her chosen voice
 /// speaks everything else, so a style never makes her slower.
-pub const STYLES: &[&str] = &["sarcastic", "happy", "whispering", "surprised"];
+pub const STYLES: &[&str] = &[
+    "sarcastic",
+    "happy",
+    "whispering",
+    "surprised",
+    "angry",
+    "fear",
+    "dramatic",
+];
 
 pub fn is_style(tag: &str) -> bool {
     STYLES.contains(&tag)
@@ -64,17 +91,34 @@ pub fn styler(tts: &Path, reference: &Path) -> Render {
     }
 }
 
-/// The clip a voice's styled sentences are cloned from: a Qwen persona's own reference (styles go with the Qwen
-/// personalities only; the Supertonic backup has none).
+/// The clip a voice's styled sentences are cloned from: a Qwen persona's own reference, or a Phonon voice's own clip
+/// for the voice "with emotion" (D63). The plain Phonon voices and the Supertonic backup have none.
 pub fn style_reference(voice: &Voice, tts: &Path) -> Option<PathBuf> {
     match voice.engine {
         Engine::Qwen(id) => Some(tts.join("qwen/voices").join(format!("{id}.wav"))),
-        Engine::Supertonic(_) => None,
+        Engine::Phonon {
+            voice,
+            emotion: true,
+        } => Some(tts.join("phonon/voices").join(format!("{voice}.wav"))),
+        Engine::Phonon { .. } | Engine::Supertonic(_) => None,
     }
 }
 
-/// Non-verbal sound tags (Chatterbox Turbo's own): never spoken (the human: not worth the speed), always stripped.
-pub const SOUNDS: &[&str] = &["sigh", "chuckle", "laugh", "gasp", "clear throat"];
+/// Non-verbal sound tags (Chatterbox Turbo's own). A voice "with emotion" plays them from its sound bank, at once
+/// (D63); every other voice never says them (the human, D54: not worth the speed), they are stripped.
+pub const SOUNDS: &[&str] = &["sigh", "chuckle", "laugh", "gasp", "groan", "clear throat"];
+
+/// The folder of ready-made sound clips a voice plays (`<sound>-<n>.wav`, made once by `scripts/a27-sound-bank.py`
+/// with Chatterbox cloned from the voice's own clip), for the voices "with emotion" that have one.
+pub fn sound_bank(voice: &Voice, tts: &Path) -> Option<PathBuf> {
+    match voice.engine {
+        Engine::Phonon {
+            voice,
+            emotion: true,
+        } => Some(tts.join("phonon/sounds").join(voice)),
+        _ => None,
+    }
+}
 
 pub fn is_sound(tag: &str) -> bool {
     SOUNDS.contains(&tag)
@@ -112,9 +156,429 @@ const fn v(
     }
 }
 
-/// The catalog: Qwen's twenty personas first (spike S7: designed in words with Qwen3-TTS VoiceDesign, spoken live by
-/// the 0.6B model; first sound ≈ 0.75–1.0 s warm), then the one Supertonic backup (D54).
+/// The catalog: Gradium's English Phonon voices first (D63; measured by `scripts/a27-phonon-voices.py`: first audio
+/// 21-41 ms on two cores, whisper clarity 95-100 %), Delia and Delia "with emotion" leading, then the women, the men and
+/// Gradium's character voices; then Qwen's twenty personas (spike S7: designed in words with Qwen3-TTS VoiceDesign,
+/// spoken live by the 0.6B model on the GPU; first sound ≈ 0.75–1.0 s warm), then the one Supertonic backup (D54).
 pub const VOICES: &[Voice] = &[
+    v(
+        "phonon-delia",
+        "Delia (low, grounded, American)",
+        Engine::Phonon {
+            voice: "delia",
+            emotion: false,
+        },
+        163,
+        100,
+        23,
+    ),
+    v(
+        "phonon-delia-emotion",
+        "Delia, with emotion (sounds and moods)",
+        Engine::Phonon {
+            voice: "delia",
+            emotion: true,
+        },
+        163,
+        100,
+        23,
+    ),
+    v(
+        "phonon-juniper",
+        "Juniper (cheerful, resonant, American)",
+        Engine::Phonon {
+            voice: "juniper",
+            emotion: false,
+        },
+        154,
+        100,
+        25,
+    ),
+    v(
+        "phonon-everly",
+        "Everly (soft, relaxed, American)",
+        Engine::Phonon {
+            voice: "everly",
+            emotion: false,
+        },
+        167,
+        100,
+        28,
+    ),
+    v(
+        "phonon-hadley",
+        "Hadley (even, kind, American)",
+        Engine::Phonon {
+            voice: "hadley",
+            emotion: false,
+        },
+        170,
+        100,
+        23,
+    ),
+    v(
+        "phonon-harper",
+        "Harper (confident, friendly, American)",
+        Engine::Phonon {
+            voice: "harper",
+            emotion: false,
+        },
+        178,
+        98,
+        26,
+    ),
+    v(
+        "phonon-zoey",
+        "Zoey (playful, upbeat, American)",
+        Engine::Phonon {
+            voice: "zoey",
+            emotion: false,
+        },
+        174,
+        95,
+        33,
+    ),
+    v(
+        "phonon-maeve",
+        "Maeve (attentive, to the point, British)",
+        Engine::Phonon {
+            voice: "maeve",
+            emotion: false,
+        },
+        170,
+        95,
+        30,
+    ),
+    v(
+        "phonon-bryony",
+        "Bryony (rich, relaxed, British)",
+        Engine::Phonon {
+            voice: "bryony",
+            emotion: false,
+        },
+        174,
+        97,
+        23,
+    ),
+    v(
+        "phonon-lottie",
+        "Lottie (sparky, forward, British)",
+        Engine::Phonon {
+            voice: "lottie",
+            emotion: false,
+        },
+        195,
+        98,
+        23,
+    ),
+    v(
+        "phonon-pippa",
+        "Pippa (upbeat, energetic, British)",
+        Engine::Phonon {
+            voice: "pippa",
+            emotion: false,
+        },
+        211,
+        97,
+        27,
+    ),
+    v(
+        "phonon-elodie-rose",
+        "Elodie-Rose (young, crisp, British)",
+        Engine::Phonon {
+            voice: "elodie-rose",
+            emotion: false,
+        },
+        182,
+        97,
+        24,
+    ),
+    v(
+        "phonon-freya",
+        "Freya (young, bubbly, British)",
+        Engine::Phonon {
+            voice: "freya",
+            emotion: false,
+        },
+        182,
+        95,
+        25,
+    ),
+    v(
+        "phonon-imogen",
+        "Imogen (bubbly, friendly, British)",
+        Engine::Phonon {
+            voice: "imogen",
+            emotion: false,
+        },
+        178,
+        95,
+        24,
+    ),
+    v(
+        "phonon-preston",
+        "Preston (focused, low, American, male)",
+        Engine::Phonon {
+            voice: "preston",
+            emotion: false,
+        },
+        101,
+        100,
+        26,
+    ),
+    v(
+        "phonon-micah",
+        "Micah (buoyant, playful, American, male)",
+        Engine::Phonon {
+            voice: "micah",
+            emotion: false,
+        },
+        116,
+        100,
+        26,
+    ),
+    v(
+        "phonon-easton",
+        "Easton (punchy, close, American, male)",
+        Engine::Phonon {
+            voice: "easton",
+            emotion: false,
+        },
+        127,
+        98,
+        22,
+    ),
+    v(
+        "phonon-russell",
+        "Russell (high-energy, American, male)",
+        Engine::Phonon {
+            voice: "russell",
+            emotion: false,
+        },
+        110,
+        98,
+        26,
+    ),
+    v(
+        "phonon-trevor",
+        "Trevor (buoyant, mid-low, American, male)",
+        Engine::Phonon {
+            voice: "trevor",
+            emotion: false,
+        },
+        114,
+        95,
+        37,
+    ),
+    v(
+        "phonon-miles",
+        "Miles (resonant, decisive, American, male)",
+        Engine::Phonon {
+            voice: "miles",
+            emotion: false,
+        },
+        129,
+        95,
+        27,
+    ),
+    v(
+        "phonon-hugh",
+        "Hugh (soft, airy, British, male)",
+        Engine::Phonon {
+            voice: "hugh",
+            emotion: false,
+        },
+        119,
+        98,
+        25,
+    ),
+    v(
+        "phonon-spencer",
+        "Spencer (light, patient, British, male)",
+        Engine::Phonon {
+            voice: "spencer",
+            emotion: false,
+        },
+        114,
+        98,
+        23,
+    ),
+    v(
+        "phonon-teddy",
+        "Teddy (sparky, quick, British, male)",
+        Engine::Phonon {
+            voice: "teddy",
+            emotion: false,
+        },
+        140,
+        98,
+        21,
+    ),
+    v(
+        "phonon-alfie",
+        "Alfie (punchy, forward, British, male)",
+        Engine::Phonon {
+            voice: "alfie",
+            emotion: false,
+        },
+        127,
+        97,
+        23,
+    ),
+    v(
+        "phonon-edwin",
+        "Edwin (efficient, firm, British, male)",
+        Engine::Phonon {
+            voice: "edwin",
+            emotion: false,
+        },
+        131,
+        97,
+        21,
+    ),
+    v(
+        "phonon-toby",
+        "Toby (attentive, smiling, British, male)",
+        Engine::Phonon {
+            voice: "toby",
+            emotion: false,
+        },
+        127,
+        97,
+        25,
+    ),
+    v(
+        "phonon-fairy-godmother",
+        "Fairy Godmother (character: warm alto)",
+        Engine::Phonon {
+            voice: "fairy-godmother",
+            emotion: false,
+        },
+        151,
+        98,
+        25,
+    ),
+    v(
+        "phonon-the-snow-queen",
+        "The Snow Queen (character: icy mezzo)",
+        Engine::Phonon {
+            voice: "the-snow-queen",
+            emotion: false,
+        },
+        174,
+        97,
+        27,
+    ),
+    v(
+        "phonon-morwenna-of-the-deep",
+        "Morwenna of the Deep (character: husky alto)",
+        Engine::Phonon {
+            voice: "morwenna-of-the-deep",
+            emotion: false,
+        },
+        140,
+        98,
+        23,
+    ),
+    v(
+        "phonon-master-aldric",
+        "Master Aldric (character: old wizard)",
+        Engine::Phonon {
+            voice: "master-aldric",
+            emotion: false,
+        },
+        127,
+        100,
+        22,
+    ),
+    v(
+        "phonon-fennick-the-young-elf",
+        "Fennick (character: young elf)",
+        Engine::Phonon {
+            voice: "fennick-the-young-elf",
+            emotion: false,
+        },
+        131,
+        100,
+        39,
+    ),
+    v(
+        "phonon-sir-bramwell",
+        "Sir Bramwell (character: pompous knight)",
+        Engine::Phonon {
+            voice: "sir-bramwell",
+            emotion: false,
+        },
+        116,
+        97,
+        23,
+    ),
+    v(
+        "phonon-captain-silas-blackwater",
+        "Captain Silas Blackwater (character: pirate)",
+        Engine::Phonon {
+            voice: "captain-silas-blackwater",
+            emotion: false,
+        },
+        94,
+        95,
+        24,
+    ),
+    v(
+        "phonon-grub-the-ogre",
+        "Grub the Ogre (character: ogre)",
+        Engine::Phonon {
+            voice: "grub-the-ogre",
+            emotion: false,
+        },
+        143,
+        98,
+        22,
+    ),
+    v(
+        "phonon-old-mortlake",
+        "Old Mortlake (character: gravedigger)",
+        Engine::Phonon {
+            voice: "old-mortlake",
+            emotion: false,
+        },
+        82,
+        98,
+        24,
+    ),
+    v(
+        "phonon-the-thing-under-the-stairs",
+        "The Thing Under the Stairs (character: monster)",
+        Engine::Phonon {
+            voice: "the-thing-under-the-stairs",
+            emotion: false,
+        },
+        80,
+        100,
+        26,
+    ),
+    v(
+        "phonon-vyrmathrax-the-ancient",
+        "Vyrmathrax the Ancient (character: dragon)",
+        Engine::Phonon {
+            voice: "vyrmathrax-the-ancient",
+            emotion: false,
+        },
+        87,
+        95,
+        34,
+    ),
+    v(
+        "phonon-azgorath",
+        "Azgorath (character: ancient demon)",
+        Engine::Phonon {
+            voice: "azgorath",
+            emotion: false,
+        },
+        83,
+        100,
+        41,
+    ),
     v(
         "qwen-stoic",
         "Katniss (stoic, steady)",
@@ -287,6 +751,44 @@ pub const VOICES: &[Voice] = &[
 
 /// The ids, in catalog order: the setting's choices (kept equal to [`VOICES`] by a test).
 pub const IDS: &[&str] = &[
+    "phonon-delia",
+    "phonon-delia-emotion",
+    "phonon-juniper",
+    "phonon-everly",
+    "phonon-hadley",
+    "phonon-harper",
+    "phonon-zoey",
+    "phonon-maeve",
+    "phonon-bryony",
+    "phonon-lottie",
+    "phonon-pippa",
+    "phonon-elodie-rose",
+    "phonon-freya",
+    "phonon-imogen",
+    "phonon-preston",
+    "phonon-micah",
+    "phonon-easton",
+    "phonon-russell",
+    "phonon-trevor",
+    "phonon-miles",
+    "phonon-hugh",
+    "phonon-spencer",
+    "phonon-teddy",
+    "phonon-alfie",
+    "phonon-edwin",
+    "phonon-toby",
+    "phonon-fairy-godmother",
+    "phonon-the-snow-queen",
+    "phonon-morwenna-of-the-deep",
+    "phonon-master-aldric",
+    "phonon-fennick-the-young-elf",
+    "phonon-sir-bramwell",
+    "phonon-captain-silas-blackwater",
+    "phonon-grub-the-ogre",
+    "phonon-old-mortlake",
+    "phonon-the-thing-under-the-stairs",
+    "phonon-vyrmathrax-the-ancient",
+    "phonon-azgorath",
     "qwen-stoic",
     "qwen-serious",
     "qwen-determined",
@@ -312,6 +814,44 @@ pub const IDS: &[&str] = &[
 
 /// The labels, in the same order (the setting's choice labels).
 pub const LABELS: &[&str] = &[
+    "Delia (low, grounded, American)",
+    "Delia, with emotion (sounds and moods)",
+    "Juniper (cheerful, resonant, American)",
+    "Everly (soft, relaxed, American)",
+    "Hadley (even, kind, American)",
+    "Harper (confident, friendly, American)",
+    "Zoey (playful, upbeat, American)",
+    "Maeve (attentive, to the point, British)",
+    "Bryony (rich, relaxed, British)",
+    "Lottie (sparky, forward, British)",
+    "Pippa (upbeat, energetic, British)",
+    "Elodie-Rose (young, crisp, British)",
+    "Freya (young, bubbly, British)",
+    "Imogen (bubbly, friendly, British)",
+    "Preston (focused, low, American, male)",
+    "Micah (buoyant, playful, American, male)",
+    "Easton (punchy, close, American, male)",
+    "Russell (high-energy, American, male)",
+    "Trevor (buoyant, mid-low, American, male)",
+    "Miles (resonant, decisive, American, male)",
+    "Hugh (soft, airy, British, male)",
+    "Spencer (light, patient, British, male)",
+    "Teddy (sparky, quick, British, male)",
+    "Alfie (punchy, forward, British, male)",
+    "Edwin (efficient, firm, British, male)",
+    "Toby (attentive, smiling, British, male)",
+    "Fairy Godmother (character: warm alto)",
+    "The Snow Queen (character: icy mezzo)",
+    "Morwenna of the Deep (character: husky alto)",
+    "Master Aldric (character: old wizard)",
+    "Fennick (character: young elf)",
+    "Sir Bramwell (character: pompous knight)",
+    "Captain Silas Blackwater (character: pirate)",
+    "Grub the Ogre (character: ogre)",
+    "Old Mortlake (character: gravedigger)",
+    "The Thing Under the Stairs (character: monster)",
+    "Vyrmathrax the Ancient (character: dragon)",
+    "Azgorath (character: ancient demon)",
     "Katniss (stoic, steady)",
     "Mara (serious)",
     "Freya (determined, fierce)",
@@ -335,10 +875,11 @@ pub const LABELS: &[&str] = &[
     "Supertonic (backup, works without the GPU)",
 ];
 
-/// Katniss herself (D54; was Supertonic under D46).
-pub const DEFAULT: &str = "qwen-stoic";
+/// Her voice unless the person picks another: Delia (D63; was Katniss/`qwen-stoic` under D54, Supertonic under D46).
+pub const DEFAULT: &str = "phonon-delia";
 
-/// The voice that speaks when a Qwen voice can't start (the GPU busy, its files missing): CPU only.
+/// The voice that speaks when her chosen voice can't start (its files missing, its helper failing): CPU only, no
+/// model beyond its own (D54).
 pub const BACKUP: &str = "supertonic-4";
 
 /// The closed set of moods she may put on a spoken part (stage 2 of `docs/research/making-katniss-sound-human`):
@@ -370,7 +911,9 @@ pub fn by_name(said: &str) -> Option<&'static Voice> {
     if s.is_empty() {
         return None;
     }
+    // A Phonon voice by its bare name ("delia") is the plain one, not the one "with emotion" (D63).
     find(&s)
+        .or_else(|| find(&format!("phonon-{}", s.replace(' ', "-"))))
         .or_else(|| VOICES.iter().find(|v| v.label.to_lowercase() == s))
         .or_else(|| {
             let hits: Vec<&Voice> = VOICES
@@ -407,6 +950,11 @@ pub const QWEN_TEMPERATURE: &str = "0.6";
 /// length-prefixed f32 PCM out, a zero length after each line). Qwen personas: `qwen/bin/katniss-tts`; the Supertonic
 /// backup: `bin/katniss-say` (native/katniss-say.c), else `None` (it renders line by line, cold).
 pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
+    if let Engine::Phonon { .. } = voice.engine {
+        let mut r = render(voice, tts, "", Path::new("/"));
+        r.args[2] = "-".into();
+        return Some(r);
+    }
     if let Engine::Qwen(id) = voice.engine {
         let mut r = render(voice, tts, "", Path::new("/"));
         r.args[2] = "-".into();
@@ -423,7 +971,7 @@ pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
     }
     let (engine, dir, v) = match voice.engine {
         Engine::Supertonic(sid) => ("supertonic", tts.join(SUPERTONIC), sid.to_string()),
-        Engine::Qwen(_) => unreachable!("handled above"),
+        Engine::Qwen(_) | Engine::Phonon { .. } => unreachable!("handled above"),
     };
     Some(Render {
         bin: bin.clone(),
@@ -446,6 +994,28 @@ pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
 
 /// How to say `text` in `voice`, writing into `dir`.
 pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
+    if let Engine::Phonon { voice, .. } = voice.engine {
+        let p = tts.join("phonon");
+        let file = p.join("voices").join(format!("{voice}.safetensors"));
+        return Render {
+            bin: p.join("bin/katniss-phonon"),
+            args: vec![
+                p.join("models").display().to_string(),
+                file.display().to_string(),
+                dir.join("preview-").display().to_string(),
+                // Two cores: 20-30 ms to first audio, ~12 x real time; more threads were slower here (D63).
+                "2".into(),
+            ],
+            env: vec![],
+            stdin: Some(format!("{}\nexit\n", text.replace(['\n', '\r'], " "))),
+            out: dir.join("preview-0.wav"),
+            needs: vec![
+                p.join("bin/katniss-phonon"),
+                p.join("models/model.q8.gguf"),
+                file,
+            ],
+        };
+    }
     if let Engine::Qwen(id) = voice.engine {
         let q = tts.join("qwen");
         let models = q.join("models");
@@ -507,7 +1077,7 @@ pub fn render(voice: &Voice, tts: &Path, text: &str, dir: &Path) -> Render {
             ],
             vec!["--lang=en".into(), format!("--sid={sid}")],
         ),
-        Engine::Qwen(_) => unreachable!("handled above"),
+        Engine::Qwen(_) | Engine::Phonon { .. } => unreachable!("handled above"),
     };
     let out = dir.join("preview.wav");
     let mut all: Vec<String> = files
@@ -563,7 +1133,25 @@ mod tests {
     fn a_voice_is_found_by_how_it_is_said() {
         assert_eq!(by_name("katniss").map(|v| v.id), Some("qwen-stoic"));
         assert_eq!(by_name("backup").map(|v| v.id), Some(BACKUP));
-        assert_eq!(DEFAULT, "qwen-stoic", "D54: Katniss is the default");
+        assert_eq!(DEFAULT, "phonon-delia", "D63: Delia is the default");
+        assert_eq!(
+            by_name("delia").map(|v| v.id),
+            Some("phonon-delia"),
+            "the plain one by her name"
+        );
+        assert_eq!(
+            by_name("with emotion").map(|v| v.id),
+            Some("phonon-delia-emotion")
+        );
+        assert_eq!(
+            by_name("Freya").map(|v| v.id),
+            Some("phonon-freya"),
+            "a Phonon name wins over a Qwen label that shares it"
+        );
+        assert_eq!(
+            by_name("the snow queen").map(|v| v.id),
+            Some("phonon-the-snow-queen")
+        );
         assert_eq!(
             by_name("Tess (dry, sarcastic)").map(|v| v.id),
             Some("qwen-dry")
@@ -576,11 +1164,21 @@ mod tests {
             20
         );
         assert_eq!(by_name("supertonic").map(|v| v.id), Some("supertonic-4"));
+        let phonon = VOICES
+            .iter()
+            .filter(|v| matches!(v.engine, Engine::Phonon { .. }))
+            .count();
         assert_eq!(
-            VOICES.len(),
-            21,
-            "twenty Qwen personalities and one Supertonic backup (D54)"
+            (phonon, VOICES.len()),
+            (38, 59),
+            "37 Phonon voices and Delia with emotion (D63), twenty Qwen personalities, one Supertonic backup"
         );
+        let emotion: Vec<&str> = VOICES
+            .iter()
+            .filter(|v| matches!(v.engine, Engine::Phonon { emotion: true, .. }))
+            .map(|v| v.id)
+            .collect();
+        assert_eq!(emotion, ["phonon-delia-emotion"]);
         assert!(by_name("vera").is_none(), "the Pocket voices are gone");
         assert!(by_name("nobody").is_none());
     }
@@ -616,5 +1214,44 @@ mod tests {
             .env
             .iter()
             .any(|(k, v)| k == "LD_LIBRARY_PATH" && v == "/t/qwen/lib"));
+        let r = render(
+            find("phonon-delia").unwrap(),
+            tts,
+            "Hi.\nThere.",
+            Path::new("/o"),
+        );
+        assert_eq!(r.bin, Path::new("/t/phonon/bin/katniss-phonon"));
+        assert_eq!(
+            r.args[..2],
+            ["/t/phonon/models", "/t/phonon/voices/delia.safetensors"]
+        );
+        assert_eq!(r.args[3], "2", "two cores");
+        assert_eq!(r.stdin.as_deref(), Some("Hi. There.\nexit\n"));
+        let w = warm(find("phonon-delia").unwrap(), tts).unwrap();
+        assert_eq!(w.args[2], "-", "the warm helper streams to stdout");
+        assert_eq!(
+            find("phonon-delia").unwrap().engine.pace().1,
+            0.0,
+            "no cushion"
+        );
+    }
+
+    #[test]
+    fn only_the_voice_with_emotion_has_sounds_and_styles() {
+        let tts = Path::new("/t");
+        let plain = find("phonon-delia").unwrap();
+        let emo = find("phonon-delia-emotion").unwrap();
+        assert!(style_reference(plain, tts).is_none());
+        assert!(sound_bank(plain, tts).is_none());
+        assert_eq!(
+            style_reference(emo, tts).unwrap(),
+            Path::new("/t/phonon/voices/delia.wav")
+        );
+        assert_eq!(
+            sound_bank(emo, tts).unwrap(),
+            Path::new("/t/phonon/sounds/delia")
+        );
+        assert!(style_reference(find("qwen-stoic").unwrap(), tts).is_some());
+        assert!(style_reference(find(BACKUP).unwrap(), tts).is_none());
     }
 }

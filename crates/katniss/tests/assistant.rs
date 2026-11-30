@@ -124,6 +124,9 @@ impl Root {
         if self.0.join("fake-styles").exists() {
             c.env("KATNISS_FAKE_STYLES", "1");
         }
+        if self.0.join("fake-sounds").is_dir() {
+            c.env("KATNISS_FAKE_SOUNDS", self.0.join("fake-sounds"));
+        }
         // No Do Not Disturb from the real shell; news from fake event sources; a file stands in for a recorded call.
         c.env(
             "KATNISS_FAKE_DND",
@@ -238,6 +241,14 @@ fn start_caps(
     let root = Root::with_voice(name, extra_config, speaker);
     if !settings.is_empty() {
         std::fs::write(root.0.join("config/katniss/settings.toml"), settings).unwrap();
+    }
+    if settings.contains("#sounds") {
+        // A sound bank's stand-in (KATNISS_FAKE_SOUNDS): one short clip of a sigh.
+        let bank = root.0.join("fake-sounds");
+        std::fs::create_dir_all(&bank).unwrap();
+        let mut wav = b"RIFF\x2c\x0f\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0\x5d\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00data\x08\x0f\x00\x00".to_vec();
+        wav.extend(std::iter::repeat_n(0u8, 0x0f08));
+        std::fs::write(bank.join("sigh-1.wav"), wav).unwrap();
     }
     if settings.contains("#styles") {
         // The style voice's stand-in (KATNISS_FAKE_STYLES): styles are available, the paced speaker says them.
@@ -1559,6 +1570,64 @@ fn her_speech_styles_are_kept_rarely_and_only_when_the_style_voice_is_there() {
         )
         .expect("her system prompt");
         assert_eq!(system.contains("in a tone of voice"), styles);
+    }
+}
+
+/// D63: with a voice that has a sound bank, a sound she puts in a sentence ([sigh]) goes with that sentence to her voice
+/// (played just before it), at most one an answer; her prompt offers sounds. Without a bank it is dropped and not
+/// offered. Sounds never reach the screen or the words said.
+#[test]
+fn her_sounds_go_with_their_sentence_only_when_her_voice_has_them() {
+    let tape = json!([
+        {"steps": [], "final": "[sigh] The build failed again. Same step. [groan] Tuesday, of all days."}
+    ]);
+    for sounds in [true, false] {
+        let fx = start_full(
+            &format!("sounds{sounds}"),
+            "",
+            ONE_TODO,
+            Some("80:10"),
+            if sounds { "#sounds\n" } else { "" },
+        );
+        fx.root.tape(tape.clone());
+        let mut p = Conn::person(&fx);
+        let (conv, events, _) = voiced_turn(&mut p, None, "how's the build?");
+        assert_eq!(
+            last(&events)["say"],
+            "The build failed again. Same step. Tuesday, of all days.",
+            "the screen has no sound tag"
+        );
+        let lines = lines_when_quiet(&mut p, conv);
+        let with_sound: Vec<(&str, &str)> = lines
+            .iter()
+            .filter_map(|l| {
+                l["situation"]["sound"]
+                    .as_str()
+                    .map(|s| (s, l["text"].as_str().unwrap()))
+            })
+            .collect();
+        if sounds {
+            assert_eq!(
+                with_sound,
+                vec![("sigh", "The build failed again.")],
+                "one an answer, with its own sentence: {lines:?}"
+            );
+        } else {
+            assert!(with_sound.is_empty(), "{with_sound:?}");
+        }
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l["text"].as_str().unwrap_or("").contains('[')),
+            "{lines:?}"
+        );
+        let system = std::fs::read_to_string(
+            fx.root
+                .0
+                .join(format!("run/katniss/assistant/{conv}/system.md")),
+        )
+        .expect("her system prompt");
+        assert_eq!(system.contains("one small sound"), sounds);
     }
 }
 

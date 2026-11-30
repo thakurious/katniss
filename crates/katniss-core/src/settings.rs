@@ -338,7 +338,7 @@ pub const KEYS: &[Key] = &[
             "assistant.voice",
             "agents",
             "Katniss's voice",
-            "The voice Katniss answers in. All are local and female: twenty Qwen personalities (on the GPU), and one Supertonic backup that needs no GPU and also speaks whenever a Qwen voice can't start. Ctrl T plays the chosen one; `katniss voice preview <voice>` plays any, and so does asking Katniss.",
+            "The voice Katniss answers in, all local: Delia by default and every Phonon voice (instant, on the CPU), Delia with emotion (sounds like a sigh or a laugh, and moods when they're ready in time), twenty Qwen personalities (on the GPU, slower), and one Supertonic backup that also speaks whenever the chosen voice can't start. Ctrl T plays the chosen one; `katniss voice preview <voice>` plays any, and so does asking Katniss.",
             Ty::Choice,
             Applies::Live,
         )

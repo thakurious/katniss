@@ -16,11 +16,10 @@ use katniss_core::voices::{self, Voice};
 
 /// Measured on the Arc GPU (8 threads, chunk 12, context 12): ~1 s to the first 1 s chunk, then 1.03-1.05 s of work per
 /// second of speech with ~0.25 s of jitter; she speaks 13-15 characters a second. What is ahead of the player when a
-/// line starts (held audio plus a lead-in of silence) covers (RATE - 1) x the rest of the line plus MARGIN_SECS; at most
+/// line starts (held audio plus a lead-in of silence) covers (pace - 1) x the rest of the line plus the margin
+/// (`Engine::pace`: Qwen 1.05 and 1.2 s; Phonon, far faster than real time, none: D63); at most
 /// LEAD_MAX_SECS of silence goes before her first word, past that it waits for another chunk.
-const RATE: f64 = 1.05;
 const CHARS_PER_SEC: f64 = 14.0;
-const MARGIN_SECS: f64 = 1.2;
 const LEAD_MAX_SECS: f64 = 0.6;
 
 /// How long the helper stays loaded without a line.
@@ -32,6 +31,9 @@ struct Helper {
     rate: u32,
     /// How much longer than real time it takes to make speech (the cushion before a line plays is sized from it).
     pace: f64,
+    /// The least it is ever taken to be (its engine's measured pace), and the seconds of audio held on top.
+    floor: f64,
+    margin: f64,
     child: Child,
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -189,8 +191,10 @@ fn spawn(voice: &'static Voice, tts: &Path) -> Result<Helper, String> {
     Ok(Helper {
         voice: voice.id,
         rate,
-        // Chatterbox streamed at 1.1-1.4 x real time here on battery (scripts/a17-chatterbox.py), Qwen at ~1.05.
-        pace: RATE,
+        // Qwen streams at ~1.05 x real time here, Phonon at ~0.08 x (`Engine::pace`).
+        pace: voice.engine.pace().0,
+        floor: voice.engine.pace().0,
+        margin: voice.engine.pace().1,
         child,
         stdin,
         stdout,
@@ -273,7 +277,10 @@ pub fn speak(
     reaper();
     stop();
     preempt_render();
-    crate::gpu::claim();
+    // The GPU's other work (the indexer) waits while a GPU voice speaks; a CPU voice needs no room there (D63).
+    if voice.engine.gpu() {
+        crate::gpu::claim();
+    }
     let asked = Instant::now();
     // Wait for a line still finishing (it was told to stop) to hand the helper back.
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -319,7 +326,7 @@ pub fn speak(
         return Err("the voice stopped; try again".into());
     }
     let rate_arg = helper.rate.to_string();
-    let pace = helper.pace;
+    let (pace, margin) = (helper.pace, helper.margin);
     let rate = f64::from(helper.rate);
     let mut sink: Option<Box<dyn Write + Send>> = if discard() {
         *lock(&PLAYER) = Some(Player::Pace {
@@ -384,7 +391,7 @@ pub fn speak(
             }
             if !streaming {
                 held.extend_from_slice(&buf);
-                let need = (pace - 1.0) * (est_secs - made).max(0.0) + MARGIN_SECS;
+                let need = (pace - 1.0) * (est_secs - made).max(0.0) + margin;
                 if made + LEAD_MAX_SECS < need {
                     continue;
                 }
@@ -449,7 +456,7 @@ pub fn speak(
                 let measured = (t1.elapsed().as_secs_f64() / span).clamp(0.8, 4.0);
                 // Learn quickly when slower (a pause is worse than a moment's wait), slowly when faster.
                 let w = if measured > helper.pace { 0.6 } else { 0.25 };
-                helper.pace = (helper.pace * (1.0 - w) + measured * w).clamp(RATE, 4.0);
+                helper.pace = (helper.pace * (1.0 - w) + measured * w).clamp(helper.floor, 4.0);
                 crate::trace::ev(
                     "voice",
                     "pace",
@@ -697,6 +704,8 @@ fn styler_helper(tts: &Path, reference: &Path) -> Result<Helper, String> {
         voice: "style",
         rate: 24_000,
         pace: 1.3,
+        floor: 1.3,
+        margin: 1.2,
         child,
         stdin,
         stdout,

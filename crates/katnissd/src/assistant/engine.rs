@@ -155,6 +155,8 @@ pub struct Turn {
     pub n_global: i64,
     /// A sentence of this turn has a speech style already.
     pub style_used: bool,
+    /// A sentence of this turn has a sound already (at most one an answer, D63).
+    pub sound_used: bool,
     /// What her tools answered in this turn (for the card's `results` blocks, A21.3).
     pub outs: Vec<super::show::ToolOut>,
     /// The card: her screen part as blocks, `results` resolved from `outs` (kept with the unfiltered rows).
@@ -207,6 +209,7 @@ impl Turn {
             reply_sentences: 0,
             n_global: TURNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
             style_used: false,
+            sound_used: false,
             outs: Vec::new(),
             show: Vec::new(),
             voiced: Vec::new(),
@@ -466,6 +469,7 @@ pub fn say_news(d: &Arc<Daemon>, text: &str, stream: Option<i64>, item: Option<u
         situation: json!({"news": true}),
         mood: None,
         style: None,
+        sound: None,
     });
     if let Some(i) = item {
         line.on_end = Some(Box::new(move || super::floor::refresh(i)));
@@ -652,6 +656,7 @@ fn meta(conv: i64, slot_name: &'static str, situation: Value) -> mouth::Meta {
         situation,
         mood: None,
         style: None,
+        sound: None,
     }
 }
 
@@ -856,6 +861,7 @@ fn spec(d: &Daemon, conv: i64, dry_run: bool) -> brain::Spec {
         conversation: conv,
         dry_run,
         styles: crate::clips::styles_available(d),
+        sounds: crate::clips::sounds_available(d),
     }
 }
 
@@ -1065,6 +1071,7 @@ pub(super) fn journal_earcon(d: &Arc<Daemon>, conv: i64, t: Instant, up: bool) {
         situation: json!({"key": if up { "up" } else { "down" }}),
         mood: None,
         style: None,
+        sound: None,
     };
     if up {
         (journal(d.clone()))(mouth::Record {
@@ -1531,11 +1538,38 @@ pub(super) fn claim_style(d: &Daemon, conv: i64) -> bool {
     let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
         return false;
     };
-    if t.style_used || t.n_global < LAST_STYLE.load(SeqCst) + STYLE_EVERY {
+    // The turns apart hold for the Qwen personas (D54); the voice "with emotion" is the person's own choice to hear
+    // her moods (D63): one styled sentence an answer, any answer.
+    let gap = if matches!(
+        crate::voice_ops::chosen(d).engine,
+        katniss_core::voices::Engine::Phonon { emotion: true, .. }
+    ) {
+        0
+    } else {
+        STYLE_EVERY
+    };
+    if t.style_used || t.n_global < LAST_STYLE.load(SeqCst) + gap {
         return false;
     }
     t.style_used = true;
     LAST_STYLE.store(t.n_global, SeqCst);
+    true
+}
+
+/// Whether a sentence of this turn may keep the sound she gave it: her voice has a sound bank and no sentence of this
+/// turn has one (at most one an answer, D63). Claims it when so.
+pub(super) fn claim_sound(d: &Daemon, conv: i64) -> bool {
+    if !crate::clips::sounds_available(d) {
+        return false;
+    }
+    let mut convs = lock(&ENGINE.convs);
+    let Some(t) = convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) else {
+        return false;
+    };
+    if t.sound_used {
+        return false;
+    }
+    t.sound_used = true;
     true
 }
 
@@ -1570,6 +1604,7 @@ pub(super) fn say_line(
                 mouth(d).prepare(&p.text, mood, None);
             }
             let mut any = false;
+            let mut situation = situation;
             for p in parts {
                 any |= say_line(
                     d,
@@ -1581,6 +1616,10 @@ pub(super) fn say_line(
                     cell.clone(),
                     situation.clone(),
                 );
+                // Its sound goes before the first part only.
+                if let Some(o) = situation.as_object_mut() {
+                    o.remove("sound");
+                }
             }
             return any;
         }
@@ -1647,9 +1686,14 @@ pub(super) fn say_line(
         .as_str()
         .filter(|st| katniss_core::voices::is_style(st))
         .map(str::to_string);
+    let sound = situation["sound"]
+        .as_str()
+        .filter(|s| katniss_core::voices::is_sound(s))
+        .map(str::to_string);
     let mut m = meta(conv, slot_name, situation);
     m.mood = mood.map(str::to_string);
     m.style = style;
+    m.sound = sound;
     m.cell = cell;
     let mut line = mouth::Line::new(kind, &text).of(m);
     if matches!(kind, Kind::Speech | Kind::Reply) {
@@ -2538,6 +2582,9 @@ word I know, and ask only if two are equally close.",
                 if s.style.is_some() && (first || !claim_style(d, conv)) {
                     s.style = None;
                 }
+                if s.sound.is_some() && !claim_sound(d, conv) {
+                    s.sound = None;
+                }
                 mouth(d).prepare(&s.text, s.mood, s.style);
                 held.push_back((s, cell));
             }
@@ -2741,7 +2788,7 @@ word I know, and ask only if two are equally close.",
                         &s.text,
                         s.mood,
                         Some(cell),
-                        json!({"style": s.style}),
+                        json!({"style": s.style, "sound": s.sound}),
                     );
                 } else {
                     held.push_front((s, cell));
@@ -2883,7 +2930,7 @@ word I know, and ask only if two are equally close.",
                 &s.text,
                 s.mood,
                 Some(cell),
-                json!({"style": s.style}),
+                json!({"style": s.style, "sound": s.sound}),
             );
         }
     }

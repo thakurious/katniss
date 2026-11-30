@@ -1920,6 +1920,9 @@ fn stream(
                 if s.style.is_some() && (first || !eng::claim_style(d, conv)) {
                     s.style = None;
                 }
+                if s.sound.is_some() && !eng::claim_sound(d, conv) {
+                    s.sound = None;
+                }
                 eng::mouth(d).prepare(&s.text, s.mood, s.style);
                 held.push_back((s, cell));
             }
@@ -2215,7 +2218,7 @@ fn stream(
                     &s.text,
                     s.mood,
                     Some(cell),
-                    json!({"style": s.style}),
+                    json!({"style": s.style, "sound": s.sound}),
                 );
             }
         }
@@ -2495,7 +2498,7 @@ done if it matters, then do the new request.",
                 &s.text,
                 s.mood,
                 Some(cell),
-                json!({"style": s.style}),
+                json!({"style": s.style, "sound": s.sound}),
             );
         }
     }

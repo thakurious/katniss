@@ -30,6 +30,7 @@ fn row(v: &Voice, current: &str) -> Value {
     let engine = match v.engine {
         voices::Engine::Supertonic(_) => "supertonic",
         voices::Engine::Qwen(_) => "qwen",
+        voices::Engine::Phonon { .. } => "phonon",
     };
     json!({"id": v.id, "label": v.label, "engine": engine, "pitch_hz": v.pitch_hz, "clarity": v.clarity,
            "first_sound_ms": v.first_sound_ms, "current": v.id == current})
@@ -130,20 +131,23 @@ pub fn preview(d: &Daemon, p: &Map<String, Value>) -> OpResult {
                 missing[0].display(),
                 match voice.engine {
                     voices::Engine::Qwen(_) => "native/qwen-tts.sh",
+                    voices::Engine::Phonon { .. } => "native/phonon-tts.sh",
                     _ => "native/tts.sh",
                 }
             ),
         ));
     }
     if voice.engine.gpu() || voices::warm(voice, &tts).is_some() {
-        // A warm voice (a Qwen persona, or a sherpa voice with katniss-say): it answers once the first audio plays.
+        // A warm voice (a Phonon voice, a Qwen persona, or a sherpa voice with katniss-say): it answers once the first
+        // audio plays.
         stop_playing();
         let mood = p.get("mood").and_then(Value::as_str);
         let spoken = crate::voice_warm::speak(voice, &tts, text, mood);
         let (voice, first_ms) = match (spoken, backup) {
             (Ok(ms), _) => (voice, ms),
-            // The GPU voice failed (busy, a driver problem): the backup says it, so she is never silent (D54).
-            (Err(e), Some(b)) if !named && voice.engine.gpu() => {
+            // Her voice failed (the GPU busy, a driver problem, its helper gone): the backup says it, so she is never
+            // silent (D54).
+            (Err(e), Some(b)) if !named => {
                 eprintln!(
                     "katnissd: {} couldn't speak ({e}); the backup voice speaks",
                     voice.id
@@ -343,7 +347,7 @@ mod tests {
         assert!(r["said"]
             .as_str()
             .unwrap()
-            .contains("Katniss (stoic, steady)"));
+            .contains("Delia (low, grounded, American)"));
         // Saved through Settings, read again on the next call: no restart.
         katniss_core::settings::set(&d.paths, "assistant.voice", "supertonic-4").unwrap();
         let r = list(&d).unwrap();

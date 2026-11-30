@@ -30,6 +30,9 @@ pub trait Speaker: Send + Sync {
     fn stop(&self);
     /// Starts making `text` ready ahead (rendering it), so it starts at once when said. Default: nothing.
     fn prepare(&self, _text: &str, _mood: Option<&str>, _style: Option<&str>) {}
+    /// Plays a sound (`voices::SOUNDS`, "sigh") just before a line, and returns once it has been heard. Default:
+    /// nothing (only a voice "with emotion" has sounds, D63).
+    fn sound(&self, _name: &str) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +94,8 @@ pub struct Meta {
     pub mood: Option<String>,
     /// Its speech style (`voices::STYLES`), spoken by the style voice when its render is ready in time.
     pub style: Option<String>,
+    /// The sound played just before it (`voices::SOUNDS`), by a voice "with emotion" (D63).
+    pub sound: Option<String>,
 }
 
 impl Meta {
@@ -112,6 +117,7 @@ impl Default for Meta {
             situation: serde_json::json!({}),
             mood: None,
             style: None,
+            sound: None,
         }
     }
 }
@@ -407,6 +413,8 @@ fn joins(first: &Line, chars: usize, next: &Line) -> bool {
         && first.meta.turn == next.meta.turn
         && first.meta.style.is_none()
         && next.meta.style.is_none()
+        // A sound goes just before its own sentence (D63), so that sentence starts a line.
+        && next.meta.sound.is_none()
         && (next.meta.mood.is_none() || next.meta.mood == first.meta.mood)
         && chars + 1 + next.text.chars().count() <= JOIN_CHARS
 }
@@ -484,12 +492,19 @@ fn run(inner: &Inner) {
             }
         };
         let first = &parts[0];
-        let said = inner.speaker.say(
-            &text,
-            first.meta.mood.as_deref(),
-            first.meta.style.as_deref(),
-            &mut started,
-        );
+        if let Some(s) = &first.meta.sound {
+            inner.speaker.sound(s);
+        }
+        let said = if inner.epoch.load(Ordering::SeqCst) != epoch {
+            Ok(()) // stopped during the sound
+        } else {
+            inner.speaker.say(
+                &text,
+                first.meta.mood.as_deref(),
+                first.meta.style.as_deref(),
+                &mut started,
+            )
+        };
         if let Err(e) = &said {
             // Silent (a recorded call, the voice not installed): the screen still has every word.
             eprintln!("katnissd: not spoken ({e}): {text}");
@@ -617,6 +632,22 @@ impl Speaker for Real {
             None => crate::clips::prepare(&self.d, &fit(text), mood),
         }
     }
+
+    fn sound(&self, name: &str) {
+        if crate::capture::get().recording() {
+            return;
+        }
+        let Some(clip) = crate::clips::sound_clip(&self.d, name) else {
+            return;
+        };
+        if crate::voice_ops::play_file(&clip).is_err() {
+            return;
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while crate::voice_ops::playing() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// A voice with no sound for the end-to-end tests (`KATNISS_FAKE_SPEAKER=<characters a second>[:<ms to first sound>]`):
@@ -718,6 +749,9 @@ pub mod fake {
         fn stop(&self) {
             self.0.stopped.store(true, Ordering::SeqCst);
         }
+        fn sound(&self, name: &str) {
+            lock(&self.0.said).push(format!("[{name}]"));
+        }
     }
 }
 
@@ -750,6 +784,39 @@ mod tests {
         );
         let (start, end) = m.last();
         assert!(start.is_some() && end.is_some() && end >= start);
+    }
+
+    /// D63: a sentence's sound is played just before it, and that sentence starts a line of its own (the sound goes
+    /// before its own words, not before the sentences said with it in one breath).
+    #[test]
+    fn a_sound_plays_just_before_its_own_sentence() {
+        let f = Fake::new(40);
+        let m = Mouth::new(Box::new(Shared(f.clone())));
+        let line = |text: &str, sound: Option<&str>| {
+            let mut l = Line::new(Kind::Speech, text);
+            l.meta.turn = 1;
+            l.meta.sound = sound.map(str::to_string);
+            l
+        };
+        assert!(m.say(line("The build failed.", None)));
+        std::thread::sleep(Duration::from_millis(10));
+        for l in [
+            line("Same step.", None),
+            line("Again.", Some("sigh")),
+            line("I opened a thread.", None),
+        ] {
+            assert!(m.say(l));
+        }
+        m.wait(Duration::from_secs(2));
+        assert_eq!(
+            *f.said.lock().unwrap(),
+            vec![
+                "The build failed.",
+                "Same step.",
+                "[sigh]",
+                "Again. I opened a thread."
+            ]
+        );
     }
 
     /// A22.18 (3): sentences of one turn waiting together are said as one line (a voice that starts each line anew
