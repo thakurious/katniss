@@ -802,6 +802,10 @@ pub fn step_of(i: &Value) -> Option<String> {
     }
     // A title is already a few words: kept as written, at most 110 characters.
     if let Some(t) = i["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        // A command's own line as its title ("$ cd /tmp/… && …", live 2026-11-30) says nothing to the person.
+        if t.starts_with("$ ") || t.starts_with("> ") {
+            return Some("Ran a command".into());
+        }
         return Some(if t.chars().count() > 110 {
             format!("{}…", t.chars().take(109).collect::<String>())
         } else {
@@ -1029,6 +1033,12 @@ mod milestone_tests {
         .unwrap();
         assert!(
             bold.starts_with("The skipped rows were all YouTube"),
+            "{bold}"
+        );
+        assert_eq!(
+            step_of(&json!({"type": "command_execution", "title": "$ cd /tmp/x && grep -c skip run.log"}))
+                .as_deref(),
+            Some("Ran a command"),
             "{bold}"
         );
     }
