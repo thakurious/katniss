@@ -17,6 +17,7 @@ mod panel_ext;
 mod panel_jira;
 mod panel_meetings;
 mod panel_posts;
+mod panel_routines;
 mod panel_settings;
 mod panel_todos;
 mod panel_worklog;

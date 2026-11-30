@@ -87,6 +87,8 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("posts", "send", "text"),
     ("media", "images", "image"),
     ("assistant", "audio-lines", "audio"),
+    ("routines", "refresh-cw", "clipboard"),
+    ("routine_log", "list", "files"),
     ("conversation", "audio-lines", "audio"),
 ];
 
@@ -126,6 +128,8 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
         }
         // Her screen (A17.5): the conversations and one conversation, live.
         views.extend(assistant::views());
+        // Routines (A26.8): the manager and a routine's log.
+        views.extend(crate::panel_routines::views());
         views.push(json!({"id": "change", "title": "Change with AI", "layout": "detail",
             "placeholder": "Say what should change, like log 1h 30m today",
             "empty": {"title": "This todo is gone", "subtitle": "It was finished elsewhere, merged or forgotten."}}));
@@ -133,6 +137,7 @@ pub fn registration_for(v5: bool, ui4: bool) -> Value {
     if v5 {
         if let Some(cmds) = r["commands"].as_array_mut() {
             cmds.insert(0, assistant::command());
+            cmds.push(crate::panel_routines::command());
         }
     }
     for c in r["commands"].as_array_mut().into_iter().flatten() {
@@ -1181,6 +1186,8 @@ enum Undo {
     Post(i64, Value),
     /// Something she remembered was forgotten: undoing remembers it again `(kind, text)`.
     Remembered(String, String),
+    /// A routine was paused or removed: undoing is the inverse action `(routine, action)` (A26.8).
+    Routine(i64, &'static str),
 }
 
 /// The form showing in the Todos or Work log preview, besides a todo's own edit form.
@@ -1401,7 +1408,7 @@ impl Ext {
     }
 
     fn push_view(&self, session: u64, gen: u64, with_hits: bool) {
-        let (view, text, chip, current, review, page, day) = {
+        let (view, text, chip, current, review, page, day, params) = {
             let g = self.views.lock().unwrap_or_else(|e| e.into_inner());
             match g.get(&session) {
                 Some(v) if v.gen == gen => (
@@ -1412,6 +1419,7 @@ impl Ext {
                     v.review.clone(),
                     v.page,
                     v.day.clone(),
+                    v.params.clone(),
                 ),
                 _ => return,
             }
@@ -1456,6 +1464,8 @@ impl Ext {
             "assistant" => self.assistant_rows(&text),
             "todos" => self.todos_view_rows(&text, &chip),
             "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
+            "routines" => self.routines_rows(&text, &chip),
+            "routine_log" => self.routine_log_rows(&params, &text, &chip),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
             "posts" => self.posts_view_rows(&text, &chip),
@@ -1726,6 +1736,18 @@ impl Ext {
             }
         } else if let Some(id) = row_id.strip_prefix("w|") {
             self.entry_preview(id, body["view_session"].as_u64())
+        } else if let Some(id) = row_id.strip_prefix("rt|") {
+            match self.dcall(
+                "routine",
+                json!({"action": "get", "routine": id.parse::<i64>().unwrap_or(0)}),
+            ) {
+                Ok(r) => crate::panel_routines::preview(&r, &crate::panel_routines::when),
+                Err(e) => {
+                    json!({"type": "markdown", "markdown": format!("Can't read this routine: {e}")})
+                }
+            }
+        } else if let Some(rest) = row_id.strip_prefix("rl|") {
+            self.routine_log_preview(rest)
         } else if let Some(id) = row_id.strip_prefix("h|") {
             match self.dcall("ask_history", json!({"limit": 200})) {
                 Ok(v) => match v["items"]
@@ -1917,6 +1939,8 @@ impl Ext {
                 me.settings_action(key, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("w|") {
                 me.entry_action(id, &action, view, &form);
+            } else if let Some(id) = row_id.strip_prefix("rt|") {
+                me.routine_action(id, &action);
             } else if let Some(id) = row_id.strip_prefix("mt|") {
                 me.meeting_action(id, &action, view);
             } else if let Some((kind, id)) = row_id
@@ -3125,6 +3149,113 @@ impl Ext {
         }
     }
 
+    /// Routines (A26.8): every routine, needs-you first.
+    fn routines_rows(&self, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let v = self.dcall("routine", json!({"action": "list", "text": text.trim()}))?;
+        let list: Vec<Value> = v["routines"].as_array().cloned().unwrap_or_default();
+        let (rows, status, counts) = crate::panel_routines::rows(&list, chip);
+        Ok((rows, status, Some(counts)))
+    }
+
+    /// A routine's log (pushed with `{routine}`): its lines, newest first.
+    fn routine_log_rows(&self, params: &Value, text: &str, chip: &str) -> anyhow::Result<ViewOut> {
+        let id = params["routine"].as_i64().unwrap_or(0);
+        let kind = if chip == "all" {
+            Value::Null
+        } else {
+            json!(chip)
+        };
+        let v = self.dcall(
+            "routine",
+            json!({"action": "log", "routine": id, "kind": kind, "limit": 200}),
+        )?;
+        let words = text.trim().to_lowercase();
+        let rows: Vec<Value> = v["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| words.is_empty() || e.to_string().to_lowercase().contains(&words))
+            .map(|e| {
+                let mut r = crate::panel_routines::log_row(e, &crate::panel_routines::when);
+                r["id"] = json!(format!("rl|{id}|{}", e["event"]));
+                r
+            })
+            .collect();
+        let n = rows.len();
+        Ok((
+            rows,
+            format!("{} · {n} lines", v["name"].as_str().unwrap_or("Routine")),
+            None,
+        ))
+    }
+
+    fn routine_log_preview(&self, rest: &str) -> Value {
+        let (routine, event) = rest.split_once('|').unwrap_or(("0", rest));
+        let want = event.parse::<i64>().unwrap_or(-1);
+        match self.dcall(
+            "routine",
+            json!({"action": "log", "routine": routine.parse::<i64>().unwrap_or(0), "limit": 200}),
+        ) {
+            Ok(v) => v["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["event"] == want)
+                .map_or_else(
+                    || json!({"type": "markdown", "markdown": "This line is gone."}),
+                    |e| crate::panel_routines::log_preview(e, &crate::panel_routines::when),
+                ),
+            Err(e) => json!({"type": "markdown", "markdown": format!("Can't read the log: {e}")}),
+        }
+    }
+
+    /// A routine's action (A26.8): each is the daemon's `routine` op; pause and remove can be undone from the toast.
+    fn routine_action(self: &Arc<Self>, id: &str, action: &str) {
+        let Ok(id) = id.parse::<i64>() else {
+            return;
+        };
+        match action {
+            "answer" | "change" => {
+                let r = self
+                    .dcall("routine", json!({"action": "get", "routine": id}))
+                    .unwrap_or_default();
+                let words = crate::panel_routines::console_words(&r, action);
+                let _ = self.dcall("console_open", json!({}));
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    if let Ok(mut c) = crate::client::Client::connect(&me.socket) {
+                        let _ = c.stream(
+                            "assistant_turn",
+                            json!({"text": words, "source": "typed", "mode": "text", "speak": false}),
+                            Duration::from_secs(120),
+                            &mut |ev| {
+                                let s = ev["state"]["state"].as_str().unwrap_or("");
+                                !(matches!(s, "done" | "asking" | "confirm" | "error")
+                                    && (ev["kind"] != "state" || ev.get("say").is_some()))
+                            },
+                        );
+                    }
+                });
+                self.toast("In her console now");
+            }
+            a @ ("pause" | "resume" | "run" | "check" | "rehearse" | "start" | "remove") => {
+                match self.dcall("routine", json!({"action": a, "routine": id})) {
+                    Ok(v) => {
+                        let said = v["said"].as_str().unwrap_or("Done").to_string();
+                        match a {
+                            "pause" => self.toast_undo(&said, Undo::Routine(id, "resume")),
+                            "remove" => self.toast_undo(&said, Undo::Routine(id, "restore")),
+                            _ => self.toast(&said),
+                        }
+                    }
+                    Err(e) => self.toast(&format!("Can't: {e}")),
+                }
+                self.refresh_views_of(&["routines", "routine_log"], None);
+            }
+            _ => {}
+        }
+    }
+
     /// The Work log: entries by day, newest first, with the day's total in the heading.
     fn worklog_view_rows(
         &self,
@@ -3303,6 +3434,11 @@ impl Ext {
                     json!({"project": project, "on": was}),
                 );
                 self.refresh_views_of(&["settings"], None);
+                r
+            }
+            Undo::Routine(id, inverse) => {
+                let r = self.dcall("routine", json!({"action": inverse, "routine": id}));
+                self.refresh_views_of(&["routines", "routine_log"], None);
                 r
             }
             Undo::Post(post, previous) => {

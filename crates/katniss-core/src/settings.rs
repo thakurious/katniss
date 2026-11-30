@@ -422,6 +422,22 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "routines.paused",
+        "agents",
+        "Pause every routine",
+        "Nothing a routine does runs while this is on (a holiday, a demo); what arrives meanwhile waits. Each routine is still paused or resumed on its own in Routines.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
+        "routines.daily_requests",
+        "agents",
+        "Model requests a day for routines",
+        "For all routines together, on your Claude subscription. At the limit they hold until tomorrow and Katniss says so; a routine's own limit is on its card.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
         "assistant.claude_config_dir",
         "agents",
         "Claude account for Katniss",

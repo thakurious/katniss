@@ -3377,3 +3377,141 @@ fn a_post_is_composed_previewed_and_goes_to_linkedin_once_on_enter() {
     assert_eq!(public, 1);
     rows_follow_the_design_system(&panel);
 }
+
+/// A26.8 (the canvas's 3A–3B): the Routines view lists routines needs-you first, its detail says what it watches, what
+/// waits, today and what it may do; Pause is the daemon's op and Undo from its toast resumes it; the log is pushed.
+#[test]
+fn routines_are_listed_detailed_paused_with_undo_and_their_log_is_pushed() {
+    let root = Root::new("e2e-rt");
+    seed(&root);
+    {
+        let c = katniss_core::db::open(&root.db()).unwrap();
+        let card = json!({"name": "Slack desk", "purpose": "Answer payout questions.",
+            "trigger": {"kind": "source", "source": "slack", "where": "#artist-support", "conversations": [], "check_minutes": 2},
+            "rules": ["FAQ answers: reply in the thread.", "Anything else: ask the person."],
+            "on_its_own": [{"tool": "slack_post_message", "when": "rule 1"}], "asks_first": [], "never": ["Promise a date."],
+            "digest": [], "hours": null, "daily_requests": 150});
+        c.execute(
+            "INSERT INTO routines(id, name, state, version, card, started_version, checked_version, check_ok, cursor_at,
+                                  fired_at, created_at, updated_at) VALUES(1, 'Slack desk', 'live', 1, ?1, 1, 1, 1, ?2, ?2, ?2, ?2)",
+            rusqlite::params![card.to_string(), now()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO routines(id, name, state, version, card, created_at, updated_at) VALUES(2, 'Morning brief', 'paused', 1, ?1, ?2, ?2)",
+            rusqlite::params![json!({"name": "Morning brief", "purpose": "Say what is due.", "rules": ["Due first."],
+                "trigger": {"kind": "schedule", "times": ["09:30"], "days": ["mon","tue","wed","thu","fri"], "every_minutes": null},
+                "on_its_own": [], "asks_first": [], "never": [], "digest": [], "hours": null, "daily_requests": 20}).to_string(), now()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO routine_events(routine, kind, level, title, detail, state, at) VALUES
+               (1, 'asked', 'needs_you', 'Who answers Kabir''s zero payout?', '{\"would\": \"Tell him December\"}', 'open', ?1),
+               (1, 'acted', 'routine', 'Answered Mara about the payout date', '{\"why\": \"rule 1\"}', NULL, ?1)",
+            [now()],
+        )
+        .unwrap();
+    }
+    let panel = MockPanel::start(&root.0.join("katniss-panel"));
+    panel.set_capabilities(&["extensions", "ext-ui-2", "ext-ui-3"]);
+    let _daemon = Proc(root.command(&katnissd_bin(), &panel.path).spawn().unwrap());
+    wait_for("katnissd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_katniss")), &panel.path);
+    ext.arg("panel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = panel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    let view = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "routines")
+        .expect("the view")
+        .clone();
+    assert_eq!(view["layout"], "list-detail", "{view}");
+    assert!(reg["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "routines" && c["icon"] == "refresh-cw"));
+
+    panel.push_event(
+        json!({"event": "ext_view_open", "view_session": 41, "view_id": "routines", "params": {}}),
+    );
+    let v = wait_for("the routines", 10, || {
+        rows_for(&panel, "ext_view_rows", "view_session", 41)
+    });
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows[0]["title"], "Slack desk", "needs you first");
+    assert_eq!(rows[0]["group"], "Needs you");
+    assert_eq!(rows[0]["accessories"][0]["text"], "1 waiting");
+    assert_eq!(rows[1]["group"], "Paused");
+    assert!(
+        v["status"]
+            .as_str()
+            .unwrap_or("")
+            .contains("2 routines · 1 need you"),
+        "{v}"
+    );
+    rows_follow_the_design_system(&panel);
+
+    panel.push_event(json!({"event": "ext_preview_request", "request_id": 4101, "row_id": "rt|1", "view_session": 41}));
+    let p = wait_for("its detail", 10, || {
+        rows_for(&panel, "ext_preview", "request_id", 4101)
+    });
+    let labels: Vec<String> = p["preview"]["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["label"].as_str().map(String::from))
+        .collect();
+    for want in ["Status", "Watches", "Asks", "Today", "On its own", "Costs"] {
+        assert!(labels.iter().any(|l| l == want), "{want}: {labels:?}");
+    }
+    assert!(
+        p["preview"]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("1. FAQ answers"),
+        "{p}"
+    );
+
+    panel.push_event(
+        json!({"event": "ext_action", "row_id": "rt|1", "action_id": "pause", "view_session": 41}),
+    );
+    let t = toast_with(&panel, "Slack desk is paused");
+    assert_eq!(t["action"]["id"], "undo", "{t}");
+    let state = || {
+        rusqlite::Connection::open(root.db())
+            .unwrap()
+            .query_row("SELECT state FROM routines WHERE id = 1", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(state(), "paused");
+    panel.push_event(
+        json!({"event": "ext_action", "row_id": "toast", "action_id": "undo", "view_session": 41}),
+    );
+    wait_for("undo resumed it", 10, || (state() == "live").then_some(()));
+
+    panel.push_event(json!({"event": "ext_view_open", "view_session": 42, "view_id": "routine_log", "params": {"routine": 1}}));
+    let log = wait_for("its log", 10, || {
+        rows_for(&panel, "ext_view_rows", "view_session", 42)
+    });
+    let titles: Vec<&str> = log["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["title"].as_str())
+        .collect();
+    assert!(
+        titles.contains(&"Answered Mara about the payout date"),
+        "{titles:?}"
+    );
+    rows_follow_the_design_system(&panel);
+}
