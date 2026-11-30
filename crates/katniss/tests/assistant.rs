@@ -4501,3 +4501,56 @@ fn a23_typed_requests_run_at_once_in_the_tab_in_front_and_tabs_are_the_persons()
         c["shape"] == "console" && c["focus"] == json!(true)
     });
 }
+
+/// A23, D58 (5): what is typed in her console (the typing line's `say:`) is text only: her voice is on, and she says
+/// nothing aloud for it; the answer is on screen.
+#[test]
+fn a23_text_mode_is_text_only() {
+    let fx = start_caps(
+        "dsilent",
+        "",
+        STREAMS_SEED,
+        Some("40:50"),
+        DIRECTOR,
+        &["island", "island-voice", "island-console"],
+    );
+    fx.root.tape(json!([
+        {"expect": ["anything new from Jazer?", "Typed in text mode"], "steps": [],
+         "final": "topic: Jazer\n[calm] Nothing new from Jazer since this morning."}
+    ]));
+    let _p = Conn::person(&fx);
+    // Her face listens to the panel's buttons once it has connected.
+    fx.panel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "subscribe")
+        .expect("the daemon connected to the panel");
+    std::thread::sleep(Duration::from_millis(200));
+    fx.panel.push_event(
+        json!({"event": "island_action", "activity_id": "katniss.voice",
+                                "action": "say:anything new from Jazer?"}),
+    );
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let done: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE heard = 'anything new from Jazer?' AND state = 'done'");
+        if done == 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "the typed request never finished");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A line is journaled when it has been said (at 40 characters a second, about a second): time for it to show.
+    std::thread::sleep(Duration::from_secs(3));
+    let spoken: i64 = fx.root.one(
+        "SELECT COUNT(*) FROM assistant_lines WHERE slot NOT IN ('earcon') AND outcome = 'said'",
+    );
+    assert_eq!(spoken, 0, "nothing said aloud for a typed request");
+    let say: String = fx
+        .root
+        .one("SELECT say FROM assistant_turns WHERE heard = 'anything new from Jazer?'");
+    assert_eq!(
+        say, "Nothing new from Jazer since this morning.",
+        "on screen"
+    );
+    no_mismatch(&fx.root);
+}

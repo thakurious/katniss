@@ -544,8 +544,9 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                     json!(text.chars().take(2000).collect::<String>()),
                 );
                 q.insert("source".into(), json!("typed"));
-                // Typed in her console: text mode (A23, D58).
+                // Typed in her console: text mode (A23, D58), text only: she doesn't speak it.
                 q.insert("mode".into(), json!("text"));
+                q.insert("speak".into(), json!(false));
                 engine::turn(d, 0, &q, &tx);
             }
         }

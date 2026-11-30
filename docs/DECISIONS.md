@@ -641,5 +641,6 @@ request goes to the tab in front (a new tab only when there is none at all), her
 name yet, her tools that open, switch or close tabs are refused in a typed turn; the person opens tabs (+, Ctrl Shift N),
 closes them (×, Ctrl Delete with nothing typed) and moves between them (a click, Ctrl Tab / Ctrl Shift Tab); a tab they
 opened or typed in stays until they close it; (4) a **tap** of the talk key (shorter than 300 ms) opens the console with
-the typing line focused; holding it talks as before. Amends D31 and D56 (3) for text mode only (a misheard sentence can't
+the typing line focused; holding it talks as before; (5) **text mode is silent** ("in text mode i dont want voice output,
+just text output", the human, 2026-11-30): she answers on screen only, her words typed in as she writes them. Amends D31 and D56 (3) for text mode only (a misheard sentence can't
 happen there; a misread one can, and the human accepted that); voice keeps the yes, D57 (2) included.
