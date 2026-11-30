@@ -67,6 +67,7 @@ checks = [
     ("console: a turn she doesn't speak types its text in as it comes", lambda s: s["console-typed"]["revealed"].get("6:1", {}).get("n", -1) == 32),
     ("console: a preview on the visible tab", lambda s: s["console-preview"]["console"] == "card" and s["console-preview"]["h"] > 150),
     ("console: a routine's card is drawn, taller than her face", lambda s: s["console-routine"]["console"] == "card" and s["console-routine"]["h"] > 300),
+    ("console: every routine in a line, what waits standing out", lambda s: s["console-routines"]["console"] == "card" and s["console-routines"]["h"] > 160),
     ("console: a table wider than 720 asks for 880", lambda s: s["console-wide"]["w"] == 880),
     ("console: nine tabs fit the width, the rest counted (+N)", lambda s: s["console-many"]["tabsAll"] == 9 and 1 <= s["console-many"]["tabsShown"] <= 4 and s["console-many"]["w"] == 720),
     ("console: the overview", lambda s: s["console-overview"]["console"] == "overview"),

@@ -562,7 +562,7 @@ pub fn build_with(
         md.extend(body.into_iter().map(str::to_string));
     }
     flush(&mut md, &mut blocks);
-    if let Some(card) = routine_card(outs) {
+    if let Some(card) = routine_card(outs).or_else(|| routines_card(outs)) {
         // Before her suggestions, after her words.
         let at = blocks
             .iter()
@@ -571,6 +571,40 @@ pub fn build_with(
         blocks.insert(at, card);
     }
     blocks
+}
+
+/// Every routine in a line (the canvas's 2D, "what did my routines do?"): drawn from the turn's last `routine list`.
+pub fn routines_card(outs: &[ToolOut]) -> Option<Value> {
+    let v = outs
+        .iter()
+        .rev()
+        .find(|o| o.name == "routine" && o.value["routines"].is_array())
+        .map(|o| &o.value)?;
+    let rows: Vec<Value> = v["routines"]
+        .as_array()?
+        .iter()
+        .map(|r| {
+            let ev = &r["today"]["events"];
+            let n = |k: &str| ev[k].as_i64().unwrap_or(0);
+            let mut did: Vec<String> = Vec::new();
+            for (k, word) in [("acted", "done"), ("drafted", "drafted"), ("asked", "asked"), ("handed", "handed on"), ("passed", "let pass")] {
+                if n(k) > 0 {
+                    did.push(format!("{} {word}", n(k)));
+                }
+            }
+            let waiting = r["waiting"].as_array().map_or(0, Vec::len);
+            json!({"name": r["name"], "state": r["state"], "trigger": r["trigger"],
+                   "today": if did.is_empty() { "Nothing yet today".to_string() } else { did.join(" · ") },
+                   "waiting": waiting})
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"type": "routines", "rows": rows, "requests": v["requests_today"],
+                "buttons": [{"label": "Open Routines", "say": "Show my routines in the panel"}]}),
+    )
 }
 
 /// A routine's card (A26, the canvas's 1A–1D), drawn from the turn's last `routine` call that returned one: what it
@@ -669,11 +703,35 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
             c["daily_requests"].as_i64().unwrap_or(50)
         )
     ]));
-    let waiting: Vec<String> = r["waiting"]
+    // What waits for the person (the canvas's 2B and 2C): a question with what it found, what it would do and its
+    // choices; a draft whole, with Send and Drop. Every button is words to her, who passes them on.
+    let waiting: Vec<Value> = r["waiting"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|w| w["title"].as_str().map(str::to_string))
+        .map(|w| {
+            let d = &w["detail"];
+            let n = w["event"].as_i64().unwrap_or(0);
+            let text = |k: &str| d[k].as_str().filter(|s| !s.trim().is_empty()).map(str::to_string);
+            if w["kind"] == "drafted" {
+                json!({"kind": "draft", "title": w["title"], "text": text("preview"),
+                       "buttons": [{"label": "Send it", "say": format!("Send {name}'s draft {n}")},
+                                   {"label": "Drop it", "say": format!("Drop {name}'s draft {n}")}]})
+            } else {
+                let mut b: Vec<Value> = d["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .take(3)
+                    .map(|c| json!({"label": c, "say": format!("Answer {name}'s question {n}: {c}")}))
+                    .collect();
+                b.push(json!({"label": "And next time too", "say":
+                    format!("Answer {name}'s question {n} as it would, and do the same next time")}));
+                json!({"kind": "question", "title": w["title"], "context": text("context"), "would": text("would"),
+                       "buttons": b})
+            }
+        })
         .collect();
     let problems: Vec<String> =
         if r["check"]["ok"] == json!(false) && r["check"]["current"] == json!(true) {
@@ -759,6 +817,40 @@ mod routine_card_tests {
             .any(|r| r[0] == "Tells you" && r[1].as_str().unwrap().contains("13:00")));
         assert_eq!(b[1]["buttons"][0]["label"], "Try it on yesterday");
         assert!(build("Hi.", &[]).iter().all(|x| x["type"] != "routine"));
+        // What waits: a question with its choices and "next time too", a draft with Send and Drop.
+        let waiting = ToolOut {
+            name: "routine".into(),
+            value: json!({"routine": 3, "name": "Slack desk", "state": "live", "version": 1, "trigger": "Slack",
+                "card": {"trigger": {"kind": "source"}, "rules": ["r"]},
+                "waiting": [{"event": 4, "kind": "asked", "title": "Who answers Kabir?",
+                             "detail": {"context": "late report", "would": "tell him December", "choices": ["Arjun", "Me"]}},
+                            {"event": 5, "kind": "drafted", "title": "Reply to Studio Nine", "detail": {"preview": "Hi team"}}]}),
+        };
+        let c = routine_card(&[waiting]).unwrap();
+        let w = c["waiting"].as_array().unwrap();
+        assert_eq!(w[0]["kind"], "question");
+        assert_eq!(
+            w[0]["buttons"][0]["say"],
+            "Answer Slack desk's question 4: Arjun"
+        );
+        assert!(w[0]["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["label"] == "And next time too"));
+        assert_eq!(w[1]["kind"], "draft");
+        assert_eq!(w[1]["text"], "Hi team");
+        assert_eq!(w[1]["buttons"][1]["say"], "Drop Slack desk's draft 5");
+        // routine list draws every routine in a line.
+        let list = ToolOut {
+            name: "routine".into(),
+            value: json!({"routines": [{"name": "Slack desk", "state": "live", "today": {"events": {"acted": 7}}, "waiting": [{}]}],
+                          "requests_today": 38}),
+        };
+        let b = build("Eleven things.", &[list]);
+        assert_eq!(b[1]["type"], "routines");
+        assert_eq!(b[1]["rows"][0]["today"], "7 done");
+        assert_eq!(b[1]["rows"][0]["waiting"], 1);
     }
 }
 

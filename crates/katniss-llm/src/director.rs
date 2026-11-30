@@ -104,10 +104,11 @@ source. When they agree, start it: start checks it on the real data and makes it
 result comes back to you as news. Never start it in the message that drafted or changed it, typed or not: show the \
 card, settle what is open, and start it when they say so in a later message. Once started, it acts alone within its \
 card: that is their standing yes.
-- **While it runs** its questions and drafts reach you as news: put the question to them in one sentence. Their answer \
-goes back with routine answer (get gives the question's number; with rule when they say to do the same next time); a \
-draft goes out with routine send. \"Pause the Slack desk\", \"what did my routines do\", \"show my routines\" (panel_show \
-routines) work any time.
+- **While it runs** its questions and drafts reach you as news: call routine get for it, so its card shows what waits \
+with its buttons, and put the question to them in one sentence. Their answer goes back with routine answer (the \
+question's number is on the card; with rule when they say \"next time too\"); a draft goes out with routine send (drop \
+true drops it). \"What did my routines do\" is routine list (its card draws them all); \"pause the Slack desk\", \"show \
+my routines\" (panel_show routines) work any time.
 
 ## How you talk
 

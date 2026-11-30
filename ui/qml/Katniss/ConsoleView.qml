@@ -1028,7 +1028,8 @@ Item {
                                                                : block.cardData.type === "suggestions" ? suggestionsRow
                                                                                                   : block.cardData.type === "preview" ? previewFrame
                                                                                                                                  : block.cardData.type === "thread" ? threadCard
-                                                                                                                                 : block.cardData.type === "routine" ? routineCard : textBlock
+                                                                                                                                 : block.cardData.type === "routine" ? routineCard
+                                                                                                                                 : block.cardData.type === "routines" ? routinesCard : textBlock
                 function give() {
                   const j = JSON.stringify([block.cardData, turn.buttons])
                   if (!block.item || j === block.json)
@@ -1949,6 +1950,104 @@ Item {
   }
 
   Component {
+    id: routinesCard
+    // Every routine in a line (A26, 2D: "what did my routines do?"): its name, today in a few words, what waits; the
+    // requests used today; a button to open the manager. Static.
+    Rectangle {
+      id: rsc
+      property var b: ({})
+      property var buttons: []
+      implicitHeight: rscCol.implicitHeight + Tokens.px(28)
+      radius: Tokens.px(14)
+      color: Tokens.islandTrack
+      Accessible.role: Accessible.Grouping
+      Accessible.name: "Your routines"
+      Column {
+        id: rscCol
+        x: Tokens.px(16)
+        y: Tokens.px(14)
+        width: parent.width - Tokens.px(32)
+        spacing: Tokens.px(8)
+        Repeater {
+          model: rsc.b.rows || []
+          delegate: Item {
+            id: rr
+            required property var modelData
+            width: rscCol.width
+            height: rrName.implicitHeight
+            Rectangle {
+              id: rrDot
+              anchors.verticalCenter: parent.verticalCenter
+              width: Tokens.px(7)
+              height: width
+              radius: width / 2
+              color: (rr.modelData.waiting || 0) > 0 ? Tokens.islandWarning : (rr.modelData.state === "live" ? Tokens.islandSuccess : Tokens.islandDim)
+            }
+            Text {
+              id: rrName
+              x: Tokens.px(15)
+              width: Tokens.px(190)
+              text: String(rr.modelData.name || "")
+              elide: Text.ElideRight
+              color: Tokens.islandInk
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+              font.weight: Font.Medium
+            }
+            Text {
+              x: Tokens.px(215)
+              width: parent.width - x
+              text: ((rr.modelData.waiting || 0) > 0 ? rr.modelData.waiting + " waiting · " : "") + String(rr.modelData.today || "")
+              elide: Text.ElideRight
+              color: (rr.modelData.waiting || 0) > 0 ? Tokens.islandWarning : Tokens.islandDim
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+          }
+        }
+        Text {
+          text: "Today: " + (rsc.b.requests || 0) + " model requests"
+          color: Tokens.islandDim
+          font.family: Type.mono
+          font.pixelSize: Type.caption.size
+        }
+        Row {
+          spacing: Tokens.px(6)
+          Repeater {
+            model: rsc.b.buttons || []
+            delegate: Rectangle {
+              id: rsbtn
+              required property var modelData
+              width: rsbtnText.implicitWidth + Tokens.px(28)
+              height: Tokens.px(30)
+              radius: height / 2
+              color: rsbtnMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+              Accessible.role: Accessible.Button
+              Accessible.name: rsbtn.modelData.label
+              Text {
+                id: rsbtnText
+                anchors.centerIn: parent
+                text: rsbtn.modelData.label
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+                font.weight: Font.Medium
+              }
+              MouseArea {
+                id: rsbtnMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action("suggest:" + rsbtn.modelData.say)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  Component {
     id: routineCard
     // A routine (A26, the canvas "Katniss routines" 1A–1D): its name and state, what it watches or when it runs, what it
     // does on its own, asks first and never, when it runs, tells and costs, its numbered rules, what waits for the
@@ -2059,27 +2158,111 @@ Item {
             }
           }
         }
+        // What waits for the person (2B, 2C): a question with what it found and would do, or a draft whole; its
+        // buttons are words to her. A plain string (an older post) is one line.
         Repeater {
           model: rc.b.waiting || []
-          delegate: Row {
+          delegate: Rectangle {
             id: wait
             required property var modelData
-            spacing: Tokens.px(8)
-            Rectangle {
-              y: Tokens.px(6)
-              width: Tokens.px(7)
-              height: width
-              radius: width / 2
-              color: Tokens.islandWarning
-            }
-            Text {
-              width: rcCol.width - Tokens.px(15)
-              text: String(wait.modelData)
-              textFormat: Text.PlainText
-              wrapMode: Text.Wrap
-              color: Tokens.islandInk
-              font.family: Type.sans
-              font.pixelSize: Type.caption.size + 1
+            readonly property var w: typeof wait.modelData === "string" ? {"title": wait.modelData} : wait.modelData
+            width: rcCol.width
+            implicitHeight: waitCol.implicitHeight + Tokens.px(20)
+            radius: Tokens.px(10)
+            color: "transparent"
+            border.width: 1
+            border.color: Tokens.islandWarning
+            Column {
+              id: waitCol
+              x: Tokens.px(12)
+              y: Tokens.px(10)
+              width: parent.width - Tokens.px(24)
+              spacing: Tokens.px(6)
+              Text {
+                width: parent.width
+                text: (wait.w.kind === "draft" ? "Draft · " : (wait.w.kind === "question" ? "Asks · " : "")) + String(wait.w.title || "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size + 1
+                font.weight: Font.Medium
+              }
+              Text {
+                visible: !!wait.w.context
+                width: parent.width
+                text: String(wait.w.context || "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Tokens.islandDim
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size + 1
+              }
+              Text {
+                visible: !!wait.w.would
+                width: parent.width
+                text: "It would: " + String(wait.w.would || "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size + 1
+              }
+              Rectangle {
+                visible: !!wait.w.text
+                width: parent.width
+                implicitHeight: draftText.implicitHeight + Tokens.px(16)
+                radius: Tokens.px(8)
+                color: Tokens.islandTrack
+                Text {
+                  id: draftText
+                  x: Tokens.px(10)
+                  y: Tokens.px(8)
+                  width: parent.width - Tokens.px(20)
+                  text: String(wait.w.text || "")
+                  textFormat: Text.PlainText
+                  wrapMode: Text.Wrap
+                  maximumLineCount: 8
+                  elide: Text.ElideRight
+                  color: Tokens.islandInk
+                  font.family: Type.sans
+                  font.pixelSize: Type.caption.size + 1
+                }
+              }
+              Flow {
+                visible: (wait.w.buttons || []).length > 0
+                width: parent.width
+                spacing: Tokens.px(6)
+                Repeater {
+                  model: wait.w.buttons || []
+                  delegate: Rectangle {
+                    id: wbtn
+                    required property var modelData
+                    width: wbtnText.implicitWidth + Tokens.px(24)
+                    height: Tokens.px(28)
+                    radius: height / 2
+                    color: wbtnMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+                    Accessible.role: Accessible.Button
+                    Accessible.name: wbtn.modelData.label
+                    Text {
+                      id: wbtnText
+                      anchors.centerIn: parent
+                      text: wbtn.modelData.label
+                      color: Tokens.islandInk
+                      font.family: Type.sans
+                      font.pixelSize: Type.caption.size
+                      font.weight: Font.Medium
+                    }
+                    MouseArea {
+                      id: wbtnMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.action("suggest:" + wbtn.modelData.say)
+                    }
+                  }
+                }
+              }
             }
           }
         }

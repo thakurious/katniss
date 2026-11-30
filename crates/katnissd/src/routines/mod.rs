@@ -918,7 +918,13 @@ fn send(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         "UPDATE routine_events SET state = ?2 WHERE id = ?1",
         params![e, if drop { "dropped" } else { "sent" }],
     );
-    let _ = routine;
+    if !drop {
+        offer_alone(
+            d,
+            routine,
+            &serde_json::from_str::<Value>(&detail).unwrap_or_default(),
+        );
+    }
     refresh_flight(&d.db());
     Ok(json!({"draft": e, "result": r, "said": if drop { "Dropped it." } else { "Sent." }}))
 }
@@ -953,6 +959,71 @@ pub fn refresh_flight(db: &Connection) {
         // Its own thread: the attention it sends reads the database, which the caller may be holding.
         std::thread::spawn(crate::assistant::engine::attention_changed);
     }
+}
+
+/// Drafts of one kind sent as they were this many times in a row: she offers to let the routine send them alone.
+const SENT_AS_IS: usize = 5;
+
+/// After the person sent several drafts of one tool in a row as they were (the canvas's 2C), she offers once to move
+/// that tool to "on its own". Only an offer: saying yes is a new card, which needs their Start again (D62 (2)).
+fn offer_alone(d: &Daemon, routine: i64, detail: &Value) {
+    let Some(tool) = detail["tool"].as_str() else {
+        return;
+    };
+    let db = d.db();
+    let Some(r) = get(&db, routine) else {
+        return;
+    };
+    if card::tools_on(&r.card, "on_its_own")
+        .iter()
+        .any(|t| t == tool)
+    {
+        return;
+    }
+    let states: Vec<String> = db
+        .prepare(
+            "SELECT state FROM routine_events WHERE routine = ?1 AND kind = 'drafted' AND state IN ('sent', 'dropped')
+               AND json_extract(detail, '$.tool') = ?2 ORDER BY id DESC LIMIT ?3",
+        )
+        .and_then(|mut st| st.query_map(params![routine, tool, SENT_AS_IS as i64], |x| x.get(0))?.collect())
+        .unwrap_or_default();
+    let offered: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM routine_events WHERE routine = ?1 AND kind = 'offer' AND json_extract(detail, '$.tool') = ?2",
+            params![routine, tool],
+            |x| x.get(0),
+        )
+        .unwrap_or(0);
+    if states.len() < SENT_AS_IS || states.iter().any(|s| s != "sent") || offered > 0 {
+        return;
+    }
+    let what = tool.replace('_', " ");
+    event(
+        &db,
+        routine,
+        None,
+        "offer",
+        "needs_you",
+        &format!("Offered to {what} on its own"),
+        &json!({"tool": tool}),
+        None,
+        false,
+    );
+    crate::assistant::tasks::news(
+        &db,
+        None,
+        "info",
+        "routine",
+        &r.name,
+        &format!(
+            "You sent the last {} {what} drafts of {} as they were. It could do those on its own from now on (a new card, \
+             which needs your Start again).",
+            crate::assistant::tasks::number_word(SENT_AS_IS),
+            r.name
+        ),
+        Some("Let it, or keep asking?"),
+        &format!("routine-offer:{routine}:{tool}"),
+    );
 }
 
 /// Removed routines past their 30 days are deleted with their log; old log lines go after `log_days`.
