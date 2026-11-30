@@ -197,8 +197,12 @@ pub fn run(
         let tail: String = tail.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
         return Err(RunError::Failed(format!("whisper exited {status}: {tail}")));
     }
-    let text = std::fs::read_to_string(&json)
-        .map_err(|e| RunError::Failed(format!("{}: {e}", json.display())))?;
+    // Read as bytes: whisper can cut a multi-byte character between two tokens (Hindi, an emoji), and a call's whole
+    // transcript was refused for one such byte (2026-11-30: "stream did not contain valid UTF-8"). The cut character
+    // becomes U+FFFD; everything else is kept.
+    let bytes =
+        std::fs::read(&json).map_err(|e| RunError::Failed(format!("{}: {e}", json.display())))?;
+    let text = String::from_utf8_lossy(&bytes);
     parse_json(&text).map_err(RunError::Failed)
 }
 
@@ -220,6 +224,13 @@ mod tests {
         assert_eq!(p[0].text, "Hello everyone.");
         assert_eq!(p[1].start_ms, 6000);
         assert!(parse_json("not json").is_err());
+        // A character cut between two tokens doesn't lose the transcript.
+        let cut = SAMPLE.replacen("\"text\"", "\"text\"", 1).into_bytes();
+        let mut bad = cut.clone();
+        if let Some(i) = bad.windows(6).position(|w| w == b"\"text\"") {
+            bad.insert(i + 9, 0xE0);
+        }
+        assert!(parse_json(&String::from_utf8_lossy(&bad)).is_ok());
         assert!(parse_json("{}").is_err());
     }
 
