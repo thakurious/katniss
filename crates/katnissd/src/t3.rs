@@ -812,12 +812,28 @@ pub fn run_reply(read: &Value) -> Option<String> {
         .filter(|i| latest.is_some() && i["runId"].as_str() == latest)
         .filter_map(|i| i["text"].as_str())
         .collect();
-    if of_run.is_empty() {
-        return items
-            .last()
-            .and_then(|i| i["text"].as_str().map(str::to_string));
+    let whole = if of_run.is_empty() {
+        items.last().and_then(|i| i["text"].as_str())?.to_string()
+    } else {
+        of_run.join("\n\n")
+    };
+    Some(capped(&whole))
+}
+
+/// At most this much of a run's reply reaches her: enough to summarise and pick the figures that matter, never so much
+/// that it is copied out whole (2026-11-30: the person wants her summary, not the thread's output).
+const REPLY_MAX: usize = 8000;
+
+fn capped(text: &str) -> String {
+    if text.chars().count() <= REPLY_MAX {
+        return text.to_string();
     }
-    Some(of_run.join("\n\n"))
+    let mut cut: String = text.chars().take(REPLY_MAX).collect();
+    if let Some(i) = cut.rfind('\n') {
+        cut.truncate(i);
+    }
+    cut.push_str("\n… (the rest is in the thread)");
+    cut
 }
 
 /// What a finished run returned against the output schema it was sent with (`said`, `needs_you`, `next`), read with
@@ -874,5 +890,33 @@ mod milestone_tests {
         .unwrap();
         assert_eq!(ev["id"], "m3");
         assert!(milestone(&json!({"threadId": "t-1"})).is_none());
+    }
+
+    /// A run's reply reaches her whole when short, cut at a line past 8 000 characters (hers to summarise, not copy).
+    #[test]
+    fn a_long_reply_is_cut_at_a_line() {
+        let row = "| 11-23 | 6,517,280 | 23,345,379 |\n";
+        let long = row.repeat(600);
+        let read = json!({"thread": {"latestRunId": "r2"}, "items": [
+            {"type": "assistant_message", "runId": "r1", "text": "older"},
+            {"type": "assistant_message", "runId": "r2", "text": long}]});
+        let r = run_reply(&read).unwrap();
+        assert!(r.chars().count() <= REPLY_MAX + 40, "{}", r.len());
+        assert!(
+            r.ends_with("(the rest is in the thread)"),
+            "{}",
+            &r[r.len() - 60..]
+        );
+        assert!(
+            r.lines().rev().nth(1).unwrap().ends_with('|'),
+            "cut at a line"
+        );
+        let short = json!({"thread": {"latestRunId": "r2"}, "items": [
+            {"type": "assistant_message", "runId": "r2", "text": "Done."},
+            {"type": "assistant_message", "runId": "r2", "text": "I've submitted the output."}]});
+        assert_eq!(
+            run_reply(&short).unwrap(),
+            "Done.\n\nI've submitted the output."
+        );
     }
 }

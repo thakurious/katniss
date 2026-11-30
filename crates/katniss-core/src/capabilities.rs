@@ -1648,7 +1648,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "t3_thread",
-        what: "One coding thread: state, last reply, activity, changes, pending question or model (show).",
+        what: "One coding thread: state, reply (yours to summarise), activity, changes, question or model.",
         class: Class::Read,
         args: "the thread by title or branch",
         examples: &[say("Catch me up on the auth thread."), say("What did it change?"), say("How's the migration thread doing?")],

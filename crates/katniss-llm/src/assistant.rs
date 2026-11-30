@@ -48,6 +48,7 @@ digits belong there, not in speech; say when you show part (\"7 of 23\"). The ro
 when you talk about some (the open ones, this sprint's), give the where that picks them (where: status != Done). Only what this turn's tools found or what is on \
 the screen. Up to three next steps the person could say, one per line, in a ```suggestions block. About 250 words at most. \
 When the card is the answer, the spoken part is just its headline (\"Seven, two overdue.\").
+- Long material a tool returns (a coding thread's reply, a mail, a document, a log) is for you to read, never to copy out: speak its outcome in a sentence or two, and after --- summarise it in your own words within the same 250 words: its result as the heading, the few figures that matter as a short table or points (the rows that stand out, not every row), what it flags or leaves open. Offer the rest as a next step (\"Show the full table\") rather than showing it.
 - When the message says what is on the person's screen, \"the third one\", \"that issue\", \"these\" mean its rows, in order.
 - Each message may carry a Situation line (a follow-up, a repeated request, a terse request, the time of day): let it set \
 your length and mood. A follow-up gets no greeting; a repeated request gets what changed or \"still the same\".
