@@ -2956,18 +2956,18 @@ impl Ext {
         } else {
             Vec::new()
         };
-        // Settings → Agents carries the routines (3D): ↵ opens the manager.
+        if chip == "usage" && self.ui4 {
+            rows.extend(crate::panel_settings::usage_rows_ui4(&list, &today));
+        } else {
+            rows.extend(crate::panel_settings::rows(&list, chip, text, &today));
+        }
+        // Settings → Agents ends with the routines (3D): ↵ opens the manager.
         if chip == "agents"
             && (text.trim().is_empty() || "your routines".contains(&text.trim().to_lowercase()))
         {
             if let Ok(l) = self.dcall("routine", json!({"action": "list"})) {
                 rows.push(crate::panel_routines::settings_row(&l));
             }
-        }
-        if chip == "usage" && self.ui4 {
-            rows.extend(crate::panel_settings::usage_rows_ui4(&list, &today));
-        } else {
-            rows.extend(crate::panel_settings::rows(&list, chip, text, &today));
         }
         let n = rows.len();
         let status = match chip {

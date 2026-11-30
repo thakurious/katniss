@@ -5320,7 +5320,10 @@ fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer()
     });
     let g = p.call("routine", json!({"action": "get", "routine": "Slack desk"}));
     assert_eq!(g["state"], "live");
-    assert_eq!(g["version"], 3, "draft, the same card again, then the answer's rule");
+    assert_eq!(
+        g["version"], 3,
+        "draft, the same card again, then the answer's rule"
+    );
     assert_eq!(g["card"]["rules"].as_array().unwrap().len(), 3, "{g}");
     // Its draft goes out on the person's word. Four earlier ones of the same kind went out as they were: the fifth makes
     // her offer, once, to let it send those on its own (a new card, so a new Start).
