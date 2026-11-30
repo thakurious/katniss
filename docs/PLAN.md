@@ -4060,7 +4060,15 @@ news of a run's end carries the end of its reply (`t3::reply_tail`, 1 200 charac
 question is hers to ask and its suggestion hers to offer, else the obvious next step; the announcer passes on a closing
 question (`watch::closing_question`) and no longer guesses "Want a PR?". Tests: the follow test's fake model answers
 only a news message carrying the reply's end, its question and the rule; the a18 acceptance (no model) ends with the
-thread's own question; launches and sends carry no `outputSchema`. A real PR wake has
+thread's own question; launches and sends carry no `outputSchema`. **Esc (21:55):** "esc does not close the console … there is no point in your tests if you can't fix such minor
+things yourself". Found live with a keyboard trace (`katniss-keys` in the shell's log): opened to type, her layer was
+only switched to OnDemand, which Hyprland never focuses unprompted, and with `follow_mouse = 1` focus went back to the
+window under the pointer within 12 ms. Now the console opened to type takes the keyboard with a 75 ms Exclusive prime
+(Omarchy's `KeyboardPanel`), its surface covers the screen and takes every click while typing (focus stays with her
+wherever the pointer is; a click outside gives the keyboard back as `focus:0`), the typing line takes focus, and Esc
+is handled at the console's root. The island harness now uses the console with real clicks and keys (18 actions);
+`scripts/live-console-keys.sh` presses the keys on the live desktop, each only while the trace shows her typing line
+holds the keyboard. A real PR wake has
 no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).
