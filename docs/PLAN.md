@@ -4001,6 +4001,16 @@ image and document parts (checked live: one request, "The image is solid red, an
 Also fixed on the way: a call's transcript was refused for one character whisper cut between two tokens (the 15:19 call,
 retried and done).
 
+**After the Copilot key (2026-11-30, night):** a second tap closed the console and opened it again (the tap path dismissed
+it, then opened it; the listening chime and face came at the press) — a tap on a console open to type now closes it, and
+the chime and "listening" wait until the press is a hold (300 ms); dragging wobbled (the layer surface was moved by its
+margins and the pointer was measured against where it had been) — moved, the surface covers the screen and the console
+moves inside it (checked on the compositor: `spikes/a24/drag`); closing the last tab left its conversation on screen
+until a new tab — a closed tab draws nothing and is never chosen for the next request. Also: tabs keep room for their ×
+(no widening under the pointer), Esc closes the text settings first, the settings close when it folds, and a T3 test
+whose fixed date aged into "yesterday" uses times relative to now. Test `a23_typed_requests_run_at_once_…` (tap closes and
+stays closed; last tab closed leaves nothing).
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

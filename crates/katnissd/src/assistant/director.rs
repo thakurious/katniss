@@ -756,12 +756,12 @@ fn default_topic(d: &Arc<Daemon>) -> i64 {
     let vis = *lock(&eng::VISIBLE);
     let pick = {
         let convs = lock(&ENGINE.convs);
-        if convs.get(&vis).is_some_and(|c| c.topic) {
+        if convs.get(&vis).is_some_and(|c| c.topic) && !eng::tab_closed(vis) {
             Some(vis)
         } else {
             convs
                 .values()
-                .filter(|c| c.topic)
+                .filter(|c| c.topic && !eng::tab_closed(c.id))
                 .max_by_key(|c| c.last_used)
                 .map(|c| c.id)
         }
@@ -1136,9 +1136,6 @@ fn kick(d: &Arc<Daemon>) {
 pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value {
     let _ = p;
     let speak = eng::config(d).assistant.speak;
-    if speak {
-        eng::chime(d, false);
-    }
     if let Some(cut) = eng::stop_voice() {
         lock(&DIR).notes.push(if cut.heard.is_empty() {
             format!(
@@ -1171,13 +1168,28 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         if let Some(c) = convs.get_mut(&conv) {
             c.tx = Some(tx.clone());
             c.last_used = Instant::now();
+        }
+    }
+    // Her chime and listening face only once the key is held (A24): a tap (the console to type) stays silent and
+    // shows nothing in between.
+    let d2 = d.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(crate::ears::TAP);
+        if !crate::ears::holding() {
+            return;
+        }
+        if speak {
+            eng::chime(&d2, false);
+        }
+        let mut convs = lock(&ENGINE.convs);
+        if let Some(c) = convs.get_mut(&conv) {
             if !c.busy {
                 let saved = c.turn.take();
                 eng::emit(c, "listening", json!({}));
                 c.turn = saved;
             }
         }
-    }
+    });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
 

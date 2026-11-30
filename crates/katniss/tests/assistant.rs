@@ -4500,6 +4500,46 @@ fn a23_typed_requests_run_at_once_in_the_tab_in_front_and_tabs_are_the_persons()
     console_when(&fx, |c| {
         c["shape"] == "console" && c["focus"] == json!(true)
     });
+    // Another tap closes it, and it stays closed (live, 2026-11-30: it closed and opened again).
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["closed"], json!(true), "{r}");
+    // Folded: her face posted without the console.
+    fx.panel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "island_post" && v["activity"].get("console").is_none()
+        })
+        .expect("folded");
+    std::thread::sleep(Duration::from_millis(600));
+    let last_post = fx
+        .panel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "island_post")
+        .unwrap();
+    assert!(
+        last_post["activity"].get("console").is_none(),
+        "still closed: {last_post}"
+    );
+
+    // Open to type, every tab closed: nothing of theirs stays on screen (live: the last tab's turns stayed until a
+    // new tab was opened); the console stays, empty, to type in, and the next request opens a tab of its own.
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["tap"], json!(true), "{r}");
+    let c = console_when(&fx, |c| c["shape"] == "console");
+    for t in c["tabs"].as_array().cloned().unwrap_or_default() {
+        let _ = p.call("console_close_tab", json!({"stream": t["stream"]}));
+    }
+    let c = console_when(&fx, |c| c["tabs"].as_array().is_some_and(|t| t.is_empty()));
+    assert_eq!(c["shape"], "console", "open to type: {c}");
+    assert!(
+        c["turns"].as_array().is_none_or(|t| t.is_empty()),
+        "a closed tab's turns are gone: {c}"
+    );
 }
 
 /// A23, D58 (5): what is typed in her console (the typing line's `say:`) is text only: her voice is on, and she says

@@ -41,27 +41,34 @@ Item {
   // fades it to an outline and lets clicks through to the window under it; it comes back when the pointer leaves its
   // area (Hyprland's cursor position, read while it is aside), on the talk key, or when it takes the keyboard.
   property bool aside: false
-  // Moved off the bar by its grip (A24, 1B): where its surface sits; dropped near the bar's centre it docks again.
+  // Moved off the bar by its grip (A24, 1B): where it sits on the screen; dropped near the bar's centre it docks again.
+  // Moved, its surface covers the whole screen (input only where it is drawn) and the view moves inside it: a layer
+  // surface moved by its margins lags the pointer by a configure round trip each step, which made it wobble.
   property bool floating: false
   property real fx: 0
   property real fy: 0
+  // Moved and open: folded to her pill, it goes back under the bar (and reopens where it was moved to).
+  readonly property bool moved: root.floating && view.consoled
+  // The surface has taken the whole screen (after the configure that follows `moved`); until then the view stays
+  // where the small surface is.
+  readonly property bool fullSurface: !!win.screen && win.width >= win.screen.width - 1 && win.height >= win.screen.height - 1
   function moveBy(dx, dy) {
     const sc = win.screen
     if (!sc)
       return
     if (!root.floating) {
-      root.fx = (sc.width - win.width) / 2
+      root.fx = (sc.width - view.implicitWidth) / 2
       root.fy = root.barHeight + 6
       root.floating = true
     }
-    root.fx = Math.max(-win.width / 2, Math.min(sc.width - win.width / 2, root.fx + dx))
+    root.fx = Math.max(-view.implicitWidth / 2, Math.min(sc.width - view.implicitWidth / 2, root.fx + dx))
     root.fy = Math.max(root.barHeight, Math.min(sc.height - 80, root.fy + dy))
   }
   function moveEnd() {
     const sc = win.screen
     if (!sc)
       return
-    const centred = Math.abs(root.fx - (sc.width - win.width) / 2) < 160
+    const centred = Math.abs(root.fx - (sc.width - view.implicitWidth) / 2) < 160
     if (centred && root.fy < root.barHeight + 60)
       root.floating = false
   }
@@ -103,8 +110,8 @@ Item {
         }
         const pill = view.pillItem
         const origin = pill.mapToItem(view, 0, 0)
-        const x0 = sc.x + (root.floating ? root.fx : (sc.width - win.width) / 2) + origin.x
-        const y0 = sc.y + (root.floating ? root.fy : root.barHeight + 6) + origin.y
+        const x0 = sc.x + (root.fullSurface ? 0 : (sc.width - win.width) / 2) + view.x + origin.x
+        const y0 = sc.y + (root.fullSurface ? 0 : root.barHeight + 6) + view.y + origin.y
         const margin = 12
         if (p.x < x0 - margin || p.x > x0 + pill.width + margin || p.y < y0 - margin || p.y > y0 + pill.height + margin)
           root.aside = false
@@ -148,9 +155,10 @@ Item {
     // Focus only when asked (A21.7): the console with its input line takes it on demand; Esc gives it back.
     WlrLayershell.keyboardFocus: view.consoleFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     anchors.top: true
-    anchors.left: root.floating
-    margins.top: root.floating ? root.fy : root.barHeight + 6
-    margins.left: root.floating ? root.fx : 0
+    anchors.left: root.moved
+    anchors.right: root.moved
+    anchors.bottom: root.moved
+    margins.top: root.moved ? 0 : root.barHeight + 6
     // A fixed surface the size of the largest state: resizing a layer surface every spring frame
     // costs a configure round trip each time.
     implicitWidth: view.implicitWidth
@@ -163,6 +171,14 @@ Item {
       Region {
         item: view.bubbleItem
       }
+      // Empty, but it moves with the view: a region follows its item's own geometry, not its parents', so this makes
+      // the mask be worked out again when the console moves inside its surface.
+      Region {
+        x: view.x
+        y: view.y
+        width: 0
+        height: 0
+      }
     }
     Region {
       id: noInput
@@ -170,7 +186,11 @@ Item {
 
     IslandView {
       id: view
-      anchors.fill: parent
+      x: !root.fullSurface ? 0 : root.moved ? root.fx : (win.width - view.implicitWidth) / 2
+      y: !root.fullSurface ? 0 : root.moved ? root.fy : root.barHeight + 6
+      // In the small surface it fills it, as it is configured (its size follows the view's a frame later).
+      width: root.fullSurface ? view.implicitWidth : win.width
+      height: root.fullSurface ? view.implicitHeight : win.height
       docked: root.docked
       opacity: root.aside ? 0.15 : 1
       Behavior on opacity {

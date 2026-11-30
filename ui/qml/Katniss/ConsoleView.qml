@@ -32,6 +32,9 @@ Item {
   property var sent: []
   // The size, contrast and keys panel.
   property bool prefsOpen: false
+  // Folded and opened again, it opens as it was left, without its settings panel over it.
+  onVisibleChanged: if (!root.visible)
+    root.prefsOpen = false
   // Moved by its grip (A24, 1B): how far the pointer went since the last report; ended when let go.
   signal moveBy(real dx, real dy)
   signal moveEnd
@@ -264,10 +267,11 @@ Item {
         else
           root.moveEnd()
       }
-      // The surface moves with the pointer: each report is where the pointer is now, against the surface as it is.
+      // Its surface stays still while it moves inside it: each report is how far the pointer went since the last.
       onCentroidChanged: if (gripDrag.active) {
         const p = gripDrag.centroid.scenePosition
         root.moveBy(p.x - gripDrag.last.x, p.y - gripDrag.last.y)
+        gripDrag.last = p
       }
     }
     Accessible.role: Accessible.Grip
@@ -413,7 +417,8 @@ Item {
                                      && (root.pendingTab >= 0 ? root.pendingTab === tab.modelData.stream : !!tab.modelData.visible)
           readonly property string glyph: String(tab.modelData.glyph || "")
           readonly property bool closable: tab.on || tabMouse.containsMouse || closeTabMouse.containsMouse
-          width: tabBody.implicitWidth + Tokens.px(24) + (tab.closable ? Tokens.px(18) : 0)
+          // Room for its × always, so a tab doesn't widen under the pointer and push the others along.
+          width: tabBody.implicitWidth + Tokens.px(24) + Tokens.px(18)
           height: Tokens.px(30)
           Rectangle {
             anchors.fill: parent
@@ -1266,7 +1271,13 @@ Item {
             root.sent = root.sent.concat([t]).slice(-20)
             input.text = ""
           }
-          Keys.onEscapePressed: root.action("close")
+          // Esc closes what is open over the console first (its text settings), then folds it.
+          Keys.onEscapePressed: {
+            if (root.prefsOpen)
+              root.prefsOpen = false
+            else
+              root.action("close")
+          }
           // ↵ sends, Shift ↵ a new line, ↑ on an empty line brings back the last message, Tab or ↵ takes the first
           // mention offered. The person's tabs from the keyboard (A23; View-pool keys, 02-keyboard): Ctrl Shift N a new
           // tab, Ctrl Delete (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous.

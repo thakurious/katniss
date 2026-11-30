@@ -43,7 +43,10 @@ table", a click opens them in place). The current turn shows only its own card; 
 live step under it. Rows and cards are kept between posts and updated in place.
 
 **Moving it** (A24, 1B): a grip at the top centre (36 × 4, `islandDim`, a move cursor) drags it anywhere; dropped near
-the bar's centre (or with the dock button) it docks under the bar again. An **eye** button beside Aa makes it see-through
+the bar's centre (or with the dock button) it docks under the bar again. While moved, its surface covers the screen (input
+only where it is drawn) and the console moves inside it, step for step with the pointer (a surface moved by its margins
+lagged a configure round trip and wobbled); folded to her pill it goes back under the bar, and opens again where it was
+moved to. An **eye** button beside Aa makes it see-through
 at once (as stepping aside, below). The strip under her thread is always there, so the buttons never sit on the
 conversation.
 
@@ -96,14 +99,17 @@ stills. Only the comet, a tab's mote and a breathing bead loop, as render-thread
 `console_close_tab {stream}`.
 
 **Text mode** (A23, D58): a tap of the talk key, the Copilot key (under 300 ms, nothing said) opens the Console shape with the typing line
-focused ("Type to Katniss, or hold the Copilot key to talk"). What is typed runs without a yes, in the tab in front. The tabs
+focused ("Type to Katniss, or hold the Copilot key to talk"); another tap while it is open to type closes it (nothing
+else opens it again; a hold always talks). What is typed runs without a yes, in the tab in front. The tabs
 are the person's: the strip shows whenever the shape is Console, with a **+** after the tabs (a new, empty tab, in front) and
-a **×** on the tab in front and on a hovered tab (`islandTrackHover` on hover, `islandDim` icon); a tab the person opened or
-typed in stays until closed. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
+a **×** on the tab in front and on a hovered tab (`islandTrackHover` on hover, `islandDim` icon; each tab keeps room for
+it, so a tab never widens under the pointer); a tab the person opened or typed in stays until closed. With the last tab
+closed nothing of it stays on screen: the console stays open to type, empty, and the next request opens a tab of its own. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
 (nothing typed) closes the tab in front, Ctrl Tab / Ctrl Shift Tab the next / previous tab.
 
 **Focus:** only when asked (`WlrKeyboardFocus.OnDemand` while the shape is Console); never on an announcement, a new tab or a
-live update. Esc folds and gives it back.
+live update. Esc closes the text settings (Aa) when they are open, else folds and gives it back; folded and opened
+again, the settings are closed.
 
 **Not yet built (2026-11-30):** Ctrl 1–9 / Ctrl 0 / ↑↓ in the card (`02-keyboard.md` lists them; voice and clicks work), an
 entity's detail opened inside its card, history above the current turn.

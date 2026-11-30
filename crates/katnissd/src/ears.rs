@@ -37,6 +37,8 @@ struct Hold {
     started_unix_ms: i64,
     /// The call being recorded when the key went down, for its spans.
     call_dir: Option<std::path::PathBuf>,
+    /// The console was open to type when the key went down: a tap closes it (A24: a second tap toggles it).
+    console_was_open: bool,
 }
 
 struct Hear {
@@ -315,6 +317,7 @@ pub fn is_noise(text: &str) -> bool {
 
 /// `listen_start {conversation?}`: the talk key went down.
 pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
+    let console_was_open = crate::assistant::engine::console_open_to_type();
     if let Some(h) = lock(&HOLD).as_ref() {
         return proto::ok(
             id,
@@ -446,6 +449,7 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
         started,
         started_unix_ms: unix_ms(),
         call_dir: crate::capture::get().active_dir(),
+        console_was_open,
     });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
@@ -498,7 +502,7 @@ pub fn holding() -> bool {
 
 /// `listen_stop`: the talk key went up. The words go to her as a turn; replies `{conversation, heard, turn?}`.
 /// A press of the talk key shorter than this is a tap: the console opens to type (A23, D58), nothing is heard.
-const TAP: Duration = Duration::from_millis(300);
+pub const TAP: Duration = Duration::from_millis(300);
 
 pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     let Some(mut h) = lock(&HOLD).take() else {
@@ -518,8 +522,16 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
             json!({"held_ms": h.started.elapsed().as_millis() as u64}),
         );
         crate::face::level("mic", 0.0, None);
-        // Her listening face goes; the console comes with the typing line focused.
-        crate::face::dismiss();
+        // A tap with the console open to type closes it; otherwise it opens it, the typing line focused. Her listening
+        // face never showed (it waits for a hold), so nothing is taken down and put back (A24: it flickered).
+        if h.console_was_open {
+            let _ = crate::assistant::engine::console_op(d, "console_close", &Map::new());
+            crate::assistant::engine::attention_changed();
+            return proto::ok(
+                id,
+                json!({"conversation": h.conv, "tap": true, "closed": true, "said": "Okay."}),
+            );
+        }
         let mut q = Map::new();
         q.insert("focus".into(), json!(true));
         let _ = crate::assistant::engine::console_op(d, "console_open", &q);

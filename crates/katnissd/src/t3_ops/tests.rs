@@ -164,10 +164,15 @@ fn thread_json(id: &str) -> Value {
         T_OTP => ("OTP retry backoff", "waiting", 1, 0),
         _ => ("Unknown", "idle", 0, 0),
     };
+    // An hour or two ago, whatever day the tests run (a fixed date aged into "yesterday" on 2026-11-30).
+    let at = |h: i64| {
+        (chrono::Utc::now() - chrono::Duration::hours(h))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
     json!({"threadId": id, "projectId": P_MAD, "title": title, "status": status, "pendingRequestCount": pending,
            "openPullRequestCount": prs, "providerInstanceId": "claudeAgent_team", "model": "claude-opus-5-5",
            "latestRunId": format!("run:{id}:1"), "activeRunId": if status == "running" { json!(format!("run:{id}:1")) } else { Value::Null },
-           "parentThreadId": null, "runCount": 1, "createdAt": "2026-11-29T10:00:00Z", "updatedAt": "2026-11-29T11:00:00Z"})
+           "parentThreadId": null, "runCount": 1, "createdAt": at(2), "updatedAt": at(1)})
 }
 
 fn projects() -> Value {

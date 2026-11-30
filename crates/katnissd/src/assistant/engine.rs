@@ -4494,6 +4494,17 @@ pub fn take_attachments() -> Vec<String> {
         .collect()
 }
 
+/// Whether the person closed this tab (a closed tab never comes back by itself).
+pub(super) fn tab_closed(id: i64) -> bool {
+    lock(&CONSOLE).closed.contains(&id)
+}
+
+/// Whether the console is open to type (focused under the bar, or docked): the talk key's tap then closes it.
+pub fn console_open_to_type() -> bool {
+    let st = lock(&CONSOLE);
+    !st.hidden && (st.focus || st.docked)
+}
+
 /// Whether a request typed in the console is answered aloud (the typing line's switch).
 pub fn typed_voice() -> bool {
     lock(&CONSOLE).typed_voice
@@ -4683,7 +4694,8 @@ pub fn console_block() -> Value {
         .collect();
     let mut turns = Vec::new();
     let mut wide = false;
-    if let Some(c) = convs.get(&vis) {
+    // A closed tab shows nothing (A24: closing the last tab left its conversation on screen until a new one opened).
+    if let Some(c) = convs.get(&vis).filter(|_| !st.closed.contains(&vis)) {
         // The conversation so far (A24): its earlier turns above, each with its own card (its tables fold in the
         // view); never the card of an earlier answer in place of the current one (2026-11-30: a new message showed
         // the first answer's table until it was done).
@@ -5120,9 +5132,18 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                         *lock(&VISIBLE) = next;
                     }
                 }
-                // The last one closed: nothing left to show, the console folds (real use: an empty console stayed).
+                // The last one closed: nothing left in front, and the console folds unless it is open to type (then
+                // it stays, empty, ready for the next request; real use: an empty console stayed, then a closed tab's
+                // conversation stayed on screen).
                 if tab_streams().is_empty() {
-                    console_hide();
+                    *lock(&VISIBLE) = 0;
+                    let typing = {
+                        let st = lock(&CONSOLE);
+                        st.focus || st.docked
+                    };
+                    if !typing {
+                        console_hide();
+                    }
                 }
                 "Closed.".into()
             }
