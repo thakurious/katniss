@@ -74,9 +74,19 @@ Item {
   }
   // The keyboard's prime (see `win`): Exclusive for a moment each time the console opens to type, then OnDemand.
   property bool focusPrimed: false
+  // The keyboard's trace (the shell's log, `katniss-keys`): whether her window has the keyboard and the typing line
+  // holds it, at each step of opening to type (a check the offscreen harness can't make).
+  function keysTrace(kind) {
+    console.log("katniss-keys " + JSON.stringify({"kind": kind, "wanted": view.consoleFocus, "primed": root.focusPrimed,
+                                                   "active": view.Window.active === true, "typing": view.consoleTyping}))
+  }
   Connections {
     target: view
+    function onConsoleTypingChanged() {
+      root.keysTrace("typing")
+    }
     function onConsoleFocusChanged() {
+      root.keysTrace("asked")
       if (view.consoleFocus) {
         root.focusPrimed = false
         prime.restart()
@@ -93,6 +103,7 @@ Item {
     onTriggered: {
       root.focusPrimed = true
       view.focusConsole()
+      root.keysTrace("primed")
     }
   }
   readonly property bool sideWantsKeys: root.docked && !!root.dockBlock && root.dockBlock.focus === true

@@ -37,6 +37,8 @@ Item {
     if (root.shape === "console")
       input.forceActiveFocus()
   }
+  // For the keyboard trace (Island): whether the typing line holds the keyboard.
+  readonly property bool typing: input.activeFocus
   // Esc from anywhere in the console (the typing line handles it first): its text settings, then fold it (2026-11-30:
   // Esc did nothing once the keyboard was on anything but the typing line).
   Keys.onEscapePressed: {

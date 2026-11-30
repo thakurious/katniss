@@ -64,6 +64,7 @@ Item {
   function focusConsole() {
     consoleView.takeFocus()
   }
+  readonly property bool consoleTyping: consoleView.typing
   readonly property alias bubbleItem: bubble
 
   readonly property color fill: "#0b0b0d"
