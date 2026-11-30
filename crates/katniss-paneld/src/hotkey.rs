@@ -42,7 +42,7 @@ fn config_hypr() -> PathBuf {
 }
 
 fn live_conflict(chord: &str) -> Option<String> {
-    let out = std::process::Command::new("hyprctl")
+    let out = crate::session_env::apply(&mut std::process::Command::new("hyprctl"))
         .args(["-j", "binds"])
         .output()
         .ok()?;

@@ -116,7 +116,7 @@ pub fn capture_command(argv: &[String], timeout: Duration) -> Result<String, Str
     use std::io::Read;
     use std::process::{Command, Stdio};
     let (program, args) = argv.split_first().ok_or("empty command")?;
-    let mut child = Command::new(program)
+    let mut child = crate::session_env::apply(&mut Command::new(program))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

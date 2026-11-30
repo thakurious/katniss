@@ -27,7 +27,7 @@ pub fn open(path: &Path, kind: FileKind, loc: Option<f64>, editor: &str) {
 /// Start `cmd` and wait for it on a thread, so a launcher that exits (`xdg-open`, a terminal
 /// that forks) doesn't stay a zombie of katniss-paneld for the life of the daemon.
 pub(crate) fn spawn_reaped(cmd: &mut Command) {
-    if let Ok(mut child) = cmd.spawn() {
+    if let Ok(mut child) = crate::session_env::apply(cmd).spawn() {
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -59,7 +59,8 @@ pub fn copy_as(mime: &str, source: ClipSource) -> io::Result<()> {
         ));
     }
     let mut cmd = Command::new("wl-copy");
-    cmd.args(["--type", mime])
+    crate::session_env::apply(&mut cmd)
+        .args(["--type", mime])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let status = match source {
@@ -179,7 +180,7 @@ pub fn copy(path: &Path) {
         }
         None => {
             let uri = format!("{}\r\n", file_uri(&abs));
-            let Ok(mut child) = Command::new("wl-copy")
+            let Ok(mut child) = crate::session_env::apply(&mut Command::new("wl-copy"))
                 .args(["--type", "text/uri-list"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())

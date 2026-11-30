@@ -26,5 +26,6 @@ pub mod mock_launcher;
 pub mod power;
 pub mod present;
 pub mod previews;
+pub mod session_env;
 pub mod state;
 pub mod watcher;
