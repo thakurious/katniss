@@ -17,7 +17,7 @@ pub const INSTRUCTIONS: &str = "These tools are your own abilities on the person
 timers, files, clipboard and system controls, and their settings. Reads run at once. Changes to their own todos, timers and \
 time run and can be undone. Anything that reaches another person or service, ends the session or a process, deletes, changes \
 a setting or uses the model subscription comes back as a preview or a question that waits for the person's own yes: say \
-what it will do and stop. You can never confirm. A tool marked [undo] runs at once and can be undone, [preview] makes \
+what it will do and stop. You never confirm on your own. A tool marked [undo] runs at once and can be undone, [preview] makes \
 a preview the person confirms, [needs yes] waits for the person's yes. When unsure what they mean, call ask_person.";
 
 /// The tool's name for a capability no agent tool reaches: the op, with the variant for ops that do several things by
@@ -196,6 +196,24 @@ you are doing, never a result you don't have yet. At most one every few seconds;
     }
 }
 
+/// `answer_preview {yes, heard}`: the person's own words, in any wording, answering the preview that waited in front
+/// when they spoke (D57 (2)); the host runs it only within that turn and only for that preview.
+fn answer_preview() -> Tool {
+    Tool {
+        name: "answer_preview",
+        title: "Answer the preview for the person",
+        description: "When the person's own words in this message clearly answer the preview that waits in the topic in \
+front (\"yes good\", \"go ahead\", \"nah, leave it\"): yes runs it, no drops it. Never for a preview you made, nor when unsure."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "yes": {"type": "boolean", "description": "Their answer: yes runs it, no drops it."},
+            "heard": {"type": "string", "description": "Their words that answer it, as heard."}},
+            "required": ["yes", "heard"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("assistant_confirm", Value::Object(args.clone()))),
+    }
+}
+
 /// The ops only the director has (A22.5): the streams' list leaves them out, and the director's leaves out the
 /// streams' own tools.
 const DIRECTOR_OPS: &[&str] = &[
@@ -227,6 +245,7 @@ pub fn director() -> Vec<Tool> {
     let mut out = tools::all();
     out.push(ask_person());
     out.push(say());
+    out.push(answer_preview());
     out.extend(generated_all(true));
     out
 }
@@ -236,7 +255,13 @@ fn generated_all(director: bool) -> Vec<Tool> {
     let taken: Vec<&'static str> = tools::all()
         .iter()
         .map(|t| t.name)
-        .chain(["ask_person", "say", "stream_split", "stream_note"])
+        .chain([
+            "ask_person",
+            "say",
+            "answer_preview",
+            "stream_split",
+            "stream_note",
+        ])
         .collect();
     let mut seen: Vec<(Target, &str, Option<&str>)> = Vec::new();
     for c in caps::CAPABILITIES
@@ -395,6 +420,7 @@ mod tests {
         let d = names(director());
         for want in [
             "say",
+            "answer_preview",
             "ask_person",
             "topic_open",
             "topic_list",
@@ -410,6 +436,10 @@ mod tests {
         assert!(!d.contains(&"stream_split") && !d.contains(&"stream_note"));
         let s = names(all());
         assert!(!s.contains(&"topic_open") && !s.contains(&"say") && s.contains(&"stream_split"));
+        assert!(
+            !s.contains(&"answer_preview"),
+            "only the director answers a preview for the person"
+        );
         let mut u = d.clone();
         u.sort();
         u.dedup();

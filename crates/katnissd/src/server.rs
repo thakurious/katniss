@@ -534,7 +534,7 @@ pub(crate) fn handle(
         "wake_status" => proto::ok(id, crate::wake::status()),
         "voiceprint_enroll" => done(id, tokio::task::block_in_place(|| crate::voiceprint::enroll(d, p))),
         // Her own question: only on her connection (`assistant_call`).
-        "assistant_ask" | "assistant_split" | "assistant_note" | "assistant_say" => {
+        "assistant_ask" | "assistant_split" | "assistant_note" | "assistant_say" | "assistant_confirm" => {
             proto::err(Some(id), Code::Forbidden, "only her own connection works with her streams")
         }
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
@@ -563,6 +563,12 @@ fn assistant_call(
             Code::Forbidden,
             "only the person answers her, confirms or talks to her (D31)",
         );
+    }
+    if req.op == "assistant_confirm" {
+        return match crate::assistant::director::answer_preview(d, &req.params) {
+            Ok(v) => proto::ok(req.id, v),
+            Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
+        };
     }
     if req.op == "assistant_say" {
         return match crate::assistant::director::say(d, conv, &req.params) {

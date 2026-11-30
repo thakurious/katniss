@@ -123,6 +123,20 @@ pub fn speech_start() {
     }
 }
 
+/// The line the player follows now (the last one started), for the mouth to tie her sentences to it.
+pub fn current_line() -> Option<u64> {
+    lock(&SPEECH).lines.last().map(|l| l.id)
+}
+
+/// How many characters of line `id` have been heard so far (out to the end of the word being said), and whether all
+/// of it has; `None` once it is forgotten.
+pub fn heard_of(id: u64) -> Option<(usize, bool)> {
+    let s = lock(&SPEECH);
+    let l = s.lines.iter().find(|l| l.id == id)?;
+    let len = l.text.chars().count();
+    Some((l.heard.min(len), l.heard >= len && len > 0))
+}
+
 /// All of the current line's audio has been handed to the player: its length is known.
 pub fn line_done() {
     if let Some(l) = lock(&SPEECH).lines.last_mut() {

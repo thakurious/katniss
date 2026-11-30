@@ -159,6 +159,16 @@ pub struct Turn {
     pub outs: Vec<super::show::ToolOut>,
     /// The card: her screen part as blocks, `results` resolved from `outs` (kept with the unfiltered rows).
     pub show: Vec<Value>,
+    /// Her sentences queued to be said in this turn, and how far her voice has got with each: the console shows her
+    /// words as they are heard (D57 (1)).
+    pub voiced: Vec<Voiced>,
+}
+
+/// A sentence of hers queued to be said, followed as it is heard.
+#[derive(Debug, Clone)]
+pub struct Voiced {
+    pub text: String,
+    pub track: mouth::Track,
 }
 
 impl Turn {
@@ -199,6 +209,7 @@ impl Turn {
             style_used: false,
             outs: Vec::new(),
             show: Vec::new(),
+            voiced: Vec::new(),
         }
     }
 
@@ -343,6 +354,23 @@ pub(super) static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
 static DAEMON: OnceLock<Arc<Daemon>> = OnceLock::new();
 /// When a tab was last switched to (a correction moments later switches again).
 pub(super) static LAST_SWITCH: Mutex<Option<Instant>> = Mutex::new(None);
+/// When the console was last set by an op (hers or the person's: a tab, its size, hidden): the turn that set it keeps
+/// it as set, so moving into its topic or answering doesn't bring another tab forward or open it again (A22.18 (1):
+/// "bigger" and "hide it" were answered but undone by her turn moving into its tab).
+static CONSOLE_SET: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether the console was set after `t0` (the turn's start).
+pub(super) fn console_set_since(t0: Instant) -> bool {
+    lock(&CONSOLE_SET).is_some_and(|t| t >= t0)
+}
+
+/// Whether the console was set during the turn now in `conv`.
+pub(super) fn console_set_in(conv: i64) -> bool {
+    lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref().map(|t| t.t0))
+        .is_some_and(console_set_since)
+}
 /// The stream the person spoke to last (A18.4): its steps and host lines are said; the others' are shown.
 pub(super) static FOCUS: Mutex<i64> = Mutex::new(0);
 /// When the person last said something (a request routed, the key going up).
@@ -1562,7 +1590,22 @@ pub(super) fn say_line(
     m.mood = mood.map(str::to_string);
     m.style = style;
     m.cell = cell;
-    mouth(d).say(mouth::Line::new(kind, &text).of(m))
+    let mut line = mouth::Line::new(kind, &text).of(m);
+    if matches!(kind, Kind::Speech | Kind::Reply) {
+        // The console follows it: her words show as they are heard (D57 (1)).
+        let track = mouth::Track::default();
+        if let Some(t) = lock(&ENGINE.convs)
+            .get_mut(&conv)
+            .and_then(|c| c.turn.as_mut())
+        {
+            t.voiced.push(Voiced {
+                text: text.clone(),
+                track: track.clone(),
+            });
+        }
+        line.track = Some(track);
+    }
+    mouth(d).say(line)
 }
 
 /// What the host answered a spoken request (a tab shown, the console folded, a filter, a refusal), said aloud: the
@@ -1597,6 +1640,9 @@ fn unsaid(conv: i64, slot_name: &str, text: &str, why: &str) -> bool {
 
 /// Brings the stream she is answering for to the front of her console, unless the person chose a tab in the last 8 s.
 fn front_for_answer(conv: i64) {
+    if console_set_in(conv) {
+        return;
+    }
     let has_tab = lock(&ENGINE.convs)
         .get(&conv)
         .is_some_and(|c| c.turn.is_some() && !c.host_only && !c.session);
@@ -4557,16 +4603,32 @@ pub fn console_block() -> Value {
             } else {
                 Value::Null
             };
-            // Her words as written, whole (D55 (1): shown, not paced to her voice): the answer, or while she writes it,
-            // what she has written so far.
+            // Her words: the answer, or while she writes it, what she has written so far. When the turn speaks, only
+            // as far as her voice has got (D57 (1), amending D55 (1)): `reveal` is how much of it may show (UTF-16
+            // units); without it the panel types the text in as it comes.
             let lede = if t.say.is_empty() {
                 t.draft.clone()
             } else {
                 t.say.clone()
             };
+            let reveal = t.speak.then(|| {
+                let now = Instant::now();
+                let lines: Vec<super::reveal::Heard> = t
+                    .voiced
+                    .iter()
+                    .map(|v| super::reveal::heard(&v.text, &v.track, now))
+                    .collect();
+                let finished = !c.busy
+                    && !matches!(
+                        t.state,
+                        State::Working | State::Heard | State::Listening | State::Speaking
+                    );
+                let n = super::reveal::shown(&lede, &lines, finished || t.stopped);
+                super::reveal::utf16(&lede, n)
+            });
             turns.push(json!({"turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
-                              "step": step, "blocks": blocks, "question": t.question, "choices": t.choices,
-                              "buttons": t.snapshot()["buttons"]}));
+                              "reveal": reveal, "step": step, "blocks": blocks, "question": t.question,
+                              "choices": t.choices, "buttons": t.snapshot()["buttons"]}));
         }
     }
     let has_card = turns
@@ -4681,6 +4743,9 @@ fn tab_streams() -> Vec<i64> {
 /// subject? | overview? | step?}`, `console_close_tab {stream? | done?}`, `console_state` (the panel's report).
 pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops::OpResult {
     let _ = d;
+    if op != "console_state" {
+        *lock(&CONSOLE_SET) = Some(Instant::now());
+    }
     let said = match op {
         "console_open" => {
             if let Some(s) = p.get("stream").and_then(Value::as_i64) {
@@ -4715,13 +4780,23 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                 .unwrap_or(1)
                 .clamp(-2, 2) as i8;
             let vis = visible_stream();
+            // The width it shows now gives where the step starts from (a wide table already shows at the widest).
+            let width = console_block()["width"].as_i64().unwrap_or(720);
+            let at = [560, 720, 880]
+                .iter()
+                .position(|w| *w == width)
+                .unwrap_or(1) as i8;
             let mut st = lock(&CONSOLE);
             let v = st.size.entry(vis).or_insert(0);
-            *v = (*v + step).clamp(-2, 2);
-            if step > 0 {
-                "Bigger.".into()
-            } else {
-                "Smaller.".into()
+            let base = at - *v;
+            let new = (*v + step).clamp(-base, 2 - base);
+            let moved = new != *v;
+            *v = new;
+            match (moved, step > 0) {
+                (true, true) => "Bigger.".into(),
+                (true, false) => "Smaller.".into(),
+                (false, true) => "It's as big as it gets.".into(),
+                (false, false) => "It's as small as it gets.".into(),
             }
         }
         "console_show" => {
@@ -5122,10 +5197,15 @@ pub(super) fn confirm_all(
     }
     // Answered: it no longer holds the floor (the next waiting item is offered at a pause).
     super::floor::remove_stream(conv);
+    Ok(run_answer(d, yes, &proposals))
+}
+
+/// Runs (yes) or drops (no) the previews given: each once (a preview is claimed once, a held call is taken once).
+pub(super) fn run_answer(d: &Arc<Daemon>, yes: bool, proposals: &[Proposal]) -> Confirmed {
     let mut said = Vec::new();
     let mut failed = Vec::new();
     let mut results = Vec::new();
-    for pr in &proposals {
+    for pr in proposals {
         let r = match (pr, yes) {
             (Proposal::Pending { action, .. }, true) => {
                 let r = run_op(
@@ -5194,12 +5274,12 @@ pub(super) fn confirm_all(
     } else {
         format!("That didn't go through: {}.", failed.join("; "))
     };
-    Ok(Confirmed {
+    Confirmed {
         titles,
         results,
         words,
         failed: !failed.is_empty(),
-    })
+    }
 }
 
 /// `assistant_answer {conversation, choice? | text? | confirm? | cancel?}`: the person's answer to her question or

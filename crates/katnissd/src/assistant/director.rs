@@ -83,6 +83,17 @@ struct Req {
     t0: Instant,
     /// The person spoke about the preview in front: if she makes a new one, the one waiting is dropped.
     replace: bool,
+    /// What waited for the person's answer in the topic in front when their words arrived: hers to answer for them
+    /// with `answer_preview` when their words answer it (D57 (2)).
+    gate: Option<(i64, Vec<Proposal>)>,
+}
+
+/// The preview the running turn may answer for the person (D57 (2)): set from the person's own request, used once.
+struct Gate {
+    conv: i64,
+    proposals: Vec<Proposal>,
+    heard: String,
+    used: bool,
 }
 
 #[derive(Default)]
@@ -102,6 +113,8 @@ struct Dir {
     carried: Vec<Proposal>,
     /// Topics the host made because she named none (`PLACEHOLDER`): her next title names them.
     placeholders: Vec<i64>,
+    /// The running turn's: what waited for the person's answer when they spoke.
+    gate: Option<Gate>,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -558,6 +571,10 @@ fn reopen(d: &Daemon, conv: i64) {
 
 /// The topic comes to the front, unless the person chose another tab a moment ago; what it waits for holds the floor.
 fn front(conv: i64) {
+    // She (or the person) set the console in this turn ("bigger", "hide it", another tab): it stays as set.
+    if eng::console_set_in(conv) {
+        return;
+    }
     let chose = lock(&eng::LAST_SWITCH).is_some_and(|t| t.elapsed() < CHOSE);
     if chose && *lock(&eng::VISIBLE) != conv {
         return;
@@ -1106,6 +1123,7 @@ pub fn turn(
     }
     let mut notes = Vec::new();
     let mut replace = false;
+    let mut gate = None;
     match waiting.as_ref().map(|i| &i.kind) {
         Some(floor::Kind::Question { .. }) => {
             let i = waiting.clone().unwrap_or_else(|| unreachable!());
@@ -1119,10 +1137,20 @@ pub fn turn(
             let i = waiting.clone().unwrap_or_else(|| unreachable!());
             replace = true;
             notes.push(format!(
-                "A preview waits in topic {vis} for their yes: {}. If what they said changes it, make the changed preview \
-(the waiting one is then dropped for you); if it's about something else, it keeps waiting.",
+                "A preview waits in topic {vis} for their yes: {}. If their words answer it, call answer_preview; if they \
+change it, make the changed preview (the waiting one is then dropped for you); if it's about something else, it keeps \
+waiting.",
                 i.title
             ));
+            let proposals = lock(&ENGINE.convs)
+                .get(&vis)
+                .and_then(|c| c.turn.as_ref())
+                .filter(|t| t.state == State::Confirm)
+                .map(|t| t.proposals.clone())
+                .unwrap_or_default();
+            if !proposals.is_empty() {
+                gate = Some((vis, proposals));
+            }
         }
         _ => {}
     }
@@ -1138,6 +1166,7 @@ pub fn turn(
             why: Why::Person,
             t0: Instant::now(),
             replace,
+            gate,
         },
     );
     // The turn's events follow on this connection; the topic it lands in is hers to choose.
@@ -1145,6 +1174,42 @@ pub fn turn(
         id,
         json!({"conversation": conv, "turn": 0, "director": true}),
     )
+}
+
+/// What each preview run came to, in words, with what it made (the new key, link, thread).
+fn outcomes(results: &[Value]) -> Vec<String> {
+    results
+        .iter()
+        .map(|r| {
+            if r["ok"] == json!(true) {
+                let said = r["result"]["said"].as_str().unwrap_or("done");
+                let made = ["key", "issue", "url", "ts", "permalink"]
+                    .iter()
+                    .filter_map(|k| {
+                        r["result"]["result"][*k]
+                            .as_str()
+                            .or_else(|| r["result"][*k].as_str())
+                            .map(|v| format!("{k} {v}"))
+                    })
+                    .collect::<Vec<_>>();
+                format!(
+                    "\"{}\": {said}{}",
+                    r["title"].as_str().unwrap_or(""),
+                    if made.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", made.join(", "))
+                    }
+                )
+            } else {
+                format!(
+                    "\"{}\" failed: {}",
+                    r["title"].as_str().unwrap_or(""),
+                    r["message"].as_str().unwrap_or("it failed")
+                )
+            }
+        })
+        .collect()
 }
 
 /// The person's yes or no to the previews of the topic in front (D31): run by the host now; she says what came of it.
@@ -1162,39 +1227,7 @@ pub fn decide(
         Err(e) => return proto::err(Some(id), Code::NotFound, e),
     };
     let note = if yes {
-        let parts: Vec<String> = done
-            .results
-            .iter()
-            .map(|r| {
-                if r["ok"] == json!(true) {
-                    let said = r["result"]["said"].as_str().unwrap_or("done");
-                    let made = ["key", "issue", "url", "ts", "permalink"]
-                        .iter()
-                        .filter_map(|k| {
-                            r["result"]["result"][*k]
-                                .as_str()
-                                .or_else(|| r["result"][*k].as_str())
-                                .map(|v| format!("{k} {v}"))
-                        })
-                        .collect::<Vec<_>>();
-                    format!(
-                        "\"{}\": {said}{}",
-                        r["title"].as_str().unwrap_or(""),
-                        if made.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", made.join(", "))
-                        }
-                    )
-                } else {
-                    format!(
-                        "\"{}\" failed: {}",
-                        r["title"].as_str().unwrap_or(""),
-                        r["message"].as_str().unwrap_or("it failed")
-                    )
-                }
-            })
-            .collect();
+        let parts = outcomes(&done.results);
         format!(
             "The person said yes in topic {conv}; I ran what waited: {}. Say the outcome briefly, with what it made.",
             parts.join("; ")
@@ -1227,6 +1260,7 @@ pub fn decide(
             why: Why::Outcome,
             t0: Instant::now(),
             replace: false,
+            gate: None,
         },
     );
     eng::attention_changed();
@@ -1258,6 +1292,7 @@ reply with the topic line and (quiet).",
             why: Why::News,
             t0: Instant::now(),
             replace: false,
+            gate: None,
         },
     );
 }
@@ -1328,6 +1363,92 @@ pub fn say(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
     Ok(json!({"said": said}))
 }
 
+/// `answer_preview {yes, heard}` from her tool (D57 (2)): the person's own words answered the preview that waited in
+/// the topic in front when they spoke. Run by the host only in the turn those words started, only for what waited then
+/// (never a preview she made in this turn), once; her reading of their words is kept with the turn.
+pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, String> {
+    let yes = p
+        .get("yes")
+        .and_then(Value::as_bool)
+        .ok_or("\"yes\" (true or false) is required")?;
+    let words = p
+        .get("heard")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or("\"heard\" (their words that answer it) is required")?
+        .chars()
+        .take(200)
+        .collect::<String>();
+    let (gate_conv, wanted, person_said, running) = {
+        let mut g = lock(&DIR);
+        let running = g.running.ok_or("there is no turn of theirs to answer in")?;
+        let gate = g.gate.as_mut().ok_or(
+            "Nothing waited for their answer when they spoke: only their own words to a waiting preview can answer it. Ask them.",
+        )?;
+        if gate.used {
+            return Err("You answered it already in this turn.".into());
+        }
+        gate.used = true;
+        (
+            gate.conv,
+            gate.proposals.clone(),
+            gate.heard.clone(),
+            running,
+        )
+    };
+    // Where the waiting previews are now: still in their topic's turn, or carried into hers when she moved there.
+    let found: Vec<Proposal> = {
+        let mut convs = lock(&ENGINE.convs);
+        let mut found = Vec::new();
+        for id in [gate_conv, running] {
+            if let Some(t) = convs.get_mut(&id).and_then(|c| c.turn.as_mut()) {
+                t.proposals.retain(|pr| {
+                    if wanted.contains(pr) && !found.contains(pr) {
+                        found.push(pr.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+        }
+        found
+    };
+    if found.is_empty() {
+        return Err("That preview isn't waiting any more.".into());
+    }
+    lock(&DIR).carried.retain(|pr| !found.contains(pr));
+    floor::remove_stream(gate_conv);
+    let done = eng::run_answer(d, yes, &found);
+    // Her reading of their words, kept with the turn (`assistant_turns.timing`) and traced.
+    let record = json!({"yes": yes, "words": words, "person_said": person_said, "titles": done.titles,
+                        "failed": done.failed});
+    crate::trace::ev("director", "answer_preview", record.clone());
+    if let Some(t) = lock(&ENGINE.convs)
+        .get_mut(&running)
+        .and_then(|c| c.turn.as_mut())
+    {
+        t.timing.insert("answered_preview".into(), record);
+    }
+    // The topic's waiting turn is answered (when it isn't the one she is in).
+    if gate_conv != running {
+        eng::update(gate_conv, "state", json!({}), |t| {
+            if t.state == State::Confirm && t.proposals.is_empty() {
+                t.state = if done.failed {
+                    State::Error
+                } else {
+                    State::Done
+                };
+            }
+        });
+    }
+    eng::attention_changed();
+    Ok(
+        json!({"yes": yes, "outcome": outcomes(&done.results), "results": done.results, "said": done.words}),
+    )
+}
+
 // ---- a turn --------------------------------------------------------------------------------------------------------
 
 fn run_one(d: &Arc<Daemon>, req: Req) {
@@ -1369,6 +1490,17 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.running = Some(staging);
         g.interrupt = false;
         g.carried.clear();
+        // Only the person's own words may answer what waited (not news, not an outcome she reports).
+        g.gate = req
+            .gate
+            .clone()
+            .filter(|_| req.why == Why::Person)
+            .map(|(conv, proposals)| Gate {
+                conv,
+                proposals,
+                heard: req.heard.clone(),
+                used: false,
+            });
     }
     *lock(&eng::FOCUS) = staging;
     let fresh = lock(&ENGINE.convs)
@@ -1415,6 +1547,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.running = None;
         g.interrupt = false;
         g.carried.clear();
+        g.gate = None;
     }
     eng::attention_changed();
 }
@@ -1575,10 +1708,6 @@ fn stream(
     let speak = req.speak;
     let news = req.why == Why::News;
     let started = Instant::now();
-    let t0 = lock(&ENGINE.convs)
-        .get(&staging)
-        .and_then(|c| c.turn.as_ref().map(|t| t.t0))
-        .unwrap_or(started);
     let mut last_line = Instant::now();
     let mut got_any = false;
     let mut texts: Vec<String> = Vec::new();
@@ -1880,38 +2009,26 @@ fn stream(
                 util,
             };
         }
-        // Room to speak? Her own sentences, spaced from the line before.
+        // Her sentences go to her voice as soon as each is complete (A22.18 (3)): the voice says those waiting together
+        // in one breath, and the console shows them as they are heard.
         let conv = running();
         let quiet = lock(&ENGINE.convs)
             .get(&conv)
             .and_then(|c| c.turn.as_ref())
             .is_some_and(|t| t.settled || t.stopped);
-        if speak && !news && !quiet && !eng::mouth(d).busy() {
-            let (ls, le) = eng::mouth(d).last();
-            let since_start = ls
-                .filter(|t| *t >= t0)
-                .map_or(t0.elapsed(), |t| t.elapsed());
-            let gap = le
-                .filter(|t| *t >= t0)
-                .map_or(t0.elapsed(), |t| t.elapsed());
-            if let Some((s, cell)) = held.pop_front() {
-                if since_start >= eng::LINE_SPACING && gap >= Duration::from_millis(350)
-                    || eng::mouth(d).last().0.is_none_or(|t| t < t0)
-                {
-                    let slot_now = *cell.lock().unwrap_or_else(|e| e.into_inner());
-                    eng::say_line(
-                        d,
-                        conv,
-                        Kind::Speech,
-                        slot_now,
-                        &s.text,
-                        s.mood,
-                        Some(cell),
-                        json!({"style": s.style}),
-                    );
-                } else {
-                    held.push_front((s, cell));
-                }
+        if speak && !news && !quiet {
+            while let Some((s, cell)) = held.pop_front() {
+                let slot_now = *cell.lock().unwrap_or_else(|e| e.into_inner());
+                eng::say_line(
+                    d,
+                    conv,
+                    Kind::Speech,
+                    slot_now,
+                    &s.text,
+                    s.mood,
+                    Some(cell),
+                    json!({"style": s.style}),
+                );
             }
         }
     }

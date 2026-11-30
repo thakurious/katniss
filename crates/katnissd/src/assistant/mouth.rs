@@ -63,6 +63,20 @@ pub mod slot {
 /// tool call (a step) or are the answer (the reply).
 pub type SlotCell = Arc<Mutex<&'static str>>;
 
+/// How far a line of hers has gone, for the console to show her words as they are heard (D57 (1)): when its sound
+/// started, whether it ended (said, cut, dropped or silent: either way nothing more of it will be heard), and where its
+/// words are in the line the player follows (`levels`' line id and the character it starts at: sentences waiting
+/// together are said as one line).
+#[derive(Debug, Default, Clone)]
+pub struct Progress {
+    pub queued: Option<Instant>,
+    pub started: Option<Instant>,
+    pub ended: bool,
+    pub heard_line: Option<(u64, usize)>,
+}
+
+pub type Track = Arc<Mutex<Progress>>;
+
 /// Where a line belongs: its turn, its slot, the situation it was chosen in, and the turn's key-up (the clock its
 /// timings are measured on).
 #[derive(Debug, Clone)]
@@ -151,6 +165,8 @@ pub struct Line {
     pub on_start: Option<Hook>,
     /// Runs when it has been said, stopped or dropped.
     pub on_end: Option<Hook>,
+    /// Followed by the console (her own sentences).
+    pub track: Option<Track>,
     pub meta: Meta,
     queued: Instant,
 }
@@ -169,6 +185,7 @@ impl Line {
             kind,
             on_start: None,
             on_end: None,
+            track: None,
             meta: Meta {
                 slot,
                 ..Meta::default()
@@ -185,6 +202,9 @@ impl Line {
 
     /// Ends a line that was never said (dropped by the rules or by `stop`).
     fn end_unsaid(mut self, journal: Option<&Journal>, outcome: Outcome) {
+        if let Some(t) = &self.track {
+            lock(t).ended = true;
+        }
         if let Some(f) = self.on_end.take() {
             f();
         }
@@ -275,6 +295,9 @@ impl Mouth {
     pub fn say(&self, mut line: Line) -> bool {
         let text = katniss_llm::assistant::spoken(&line.text);
         if text.is_empty() {
+            if let Some(t) = &line.track {
+                lock(t).ended = true;
+            }
             if let Some(f) = line.on_end.take() {
                 f();
             }
@@ -282,6 +305,9 @@ impl Mouth {
         }
         line.text = text;
         line.queued = Instant::now();
+        if let Some(t) = &line.track {
+            lock(t).queued = Some(line.queued);
+        }
         let journal = self.0.journal.as_ref();
         let mut q = lock(&self.0.queue);
         match line.kind {
@@ -372,25 +398,72 @@ impl Mouth {
     }
 }
 
+/// Whether `next` can be said in one breath with `first` (sentences of hers waiting together): her own words of the
+/// same turn, no speech style (a style is rendered alone), the same mood (or none given), and short enough for one line.
+fn joins(first: &Line, chars: usize, next: &Line) -> bool {
+    matches!(first.kind, Kind::Speech | Kind::Reply)
+        && matches!(next.kind, Kind::Speech | Kind::Reply)
+        && first.meta.conv == next.meta.conv
+        && first.meta.turn == next.meta.turn
+        && first.meta.style.is_none()
+        && next.meta.style.is_none()
+        && (next.meta.mood.is_none() || next.meta.mood == first.meta.mood)
+        && chars + 1 + next.text.chars().count() <= JOIN_CHARS
+}
+
+/// The most sentences waiting together are joined into (a voice renders at most 400 characters a line).
+const JOIN_CHARS: usize = 360;
+
 fn run(inner: &Inner) {
     loop {
-        let mut line = {
+        // The line to say, and the sentences waiting behind it that go with it: a voice that starts each line anew
+        // (the Qwen persona pays a second or more before its first sound) is heard without a pause between them.
+        let mut parts = {
             let mut q = lock(&inner.queue);
             loop {
                 if let Some(l) = q.pop_front() {
+                    let mut parts = vec![l];
+                    let mut chars = parts[0].text.chars().count();
+                    while q.front().is_some_and(|n| joins(&parts[0], chars, n)) {
+                        let n = q.pop_front().expect("front");
+                        chars += 1 + n.text.chars().count();
+                        parts.push(n);
+                    }
+                    let text = parts
+                        .iter()
+                        .map(|p| p.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     // Marked as playing before the queue lock goes, so `busy` never sees a gap.
                     *lock(&inner.playing) = Some(Playing {
-                        text: l.text.clone(),
-                        conv: l.meta.conv,
+                        text,
+                        conv: parts[0].meta.conv,
                         sound: None,
                     });
-                    break l;
+                    break parts;
                 }
                 q = inner.cv.wait(q).unwrap_or_else(|e| e.into_inner());
             }
         };
+        let text = parts
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        // Where each sentence starts in the line said.
+        let mut offsets = Vec::with_capacity(parts.len());
+        let mut at = 0usize;
+        for p in &parts {
+            offsets.push(at);
+            at += p.text.chars().count() + 1;
+        }
         let epoch = inner.epoch.load(Ordering::SeqCst);
-        let mut on_start = line.on_start.take();
+        let mut on_start: Vec<Hook> = parts.iter_mut().filter_map(|p| p.on_start.take()).collect();
+        let tracks: Vec<(Track, usize)> = parts
+            .iter()
+            .zip(&offsets)
+            .filter_map(|(p, o)| p.track.clone().map(|t| (t, *o)))
+            .collect();
         let mut sound: Option<Instant> = None;
         let mut started = || {
             let t = Instant::now();
@@ -399,49 +472,65 @@ fn run(inner: &Inner) {
             if let Some(p) = lock(&inner.playing).as_mut() {
                 p.sound = Some(t);
             }
-            if let Some(f) = on_start.take() {
+            // The line the player follows is this one now (its audio was handed over just before).
+            let heard = crate::levels::current_line();
+            for (tr, off) in &tracks {
+                let mut g = lock(tr);
+                g.started = Some(t);
+                g.heard_line = heard.map(|id| (id, *off));
+            }
+            for f in on_start.drain(..) {
                 f();
             }
         };
+        let first = &parts[0];
         let said = inner.speaker.say(
-            &line.text,
-            line.meta.mood.as_deref(),
-            line.meta.style.as_deref(),
+            &text,
+            first.meta.mood.as_deref(),
+            first.meta.style.as_deref(),
             &mut started,
         );
         if let Err(e) = &said {
             // Silent (a recorded call, the voice not installed): the screen still has every word.
-            eprintln!("katnissd: not spoken ({e}): {}", line.text);
+            eprintln!("katnissd: not spoken ({e}): {text}");
         }
         let ended = Instant::now();
         if sound.is_some() {
             *lock(&inner.last_end) = Some(ended);
         }
         let cut = inner.epoch.load(Ordering::SeqCst) != epoch;
+        let heard_chars = sound.map_or(0, |s| ((ended - s).as_secs_f64() * CHARS_PER_SEC) as usize);
         if let Some(j) = &inner.journal {
-            let chars = line.text.chars().count();
-            let (outcome, played) = match (&said, cut, sound) {
-                (Err(_), _, _) | (_, _, None) => (Outcome::Silent, 0),
-                (Ok(()), true, Some(s)) => {
-                    let heard = (ended - s).as_secs_f64() * CHARS_PER_SEC;
-                    (Outcome::Stopped, (heard as usize).min(chars))
-                }
-                (Ok(()), false, Some(_)) => (Outcome::Said, chars),
-            };
-            j(Record {
-                meta: line.meta.clone(),
-                text: line.text.clone(),
-                queued: line.queued,
-                started: sound,
-                ended,
-                outcome,
-                played_chars: played,
-            });
+            for (p, off) in parts.iter().zip(&offsets) {
+                let chars = p.text.chars().count();
+                let (outcome, played) = match (&said, cut, sound) {
+                    (Err(_), _, _) | (_, _, None) => (Outcome::Silent, 0),
+                    (Ok(()), true, Some(_)) => (
+                        Outcome::Stopped,
+                        heard_chars.saturating_sub(*off).min(chars),
+                    ),
+                    (Ok(()), false, Some(_)) => (Outcome::Said, chars),
+                };
+                j(Record {
+                    meta: p.meta.clone(),
+                    text: p.text.clone(),
+                    queued: p.queued,
+                    started: sound,
+                    ended,
+                    outcome,
+                    played_chars: played,
+                });
+            }
+        }
+        for (tr, _) in &tracks {
+            lock(tr).ended = true;
         }
         // Only now is she quiet: whoever waits for that finds the line in the journal.
         *lock(&inner.playing) = None;
-        if let Some(f) = line.on_end.take() {
-            f();
+        for p in &mut parts {
+            if let Some(f) = p.on_end.take() {
+                f();
+            }
         }
     }
 }
@@ -651,16 +740,73 @@ mod tests {
             "**No** open task about authentication."
         )));
         m.wait(Duration::from_secs(2));
+        // Her two sentences waited together: said in one breath (A22.18 (3)).
         assert_eq!(
             *f.said.lock().unwrap(),
             vec![
                 "Your todos…",
-                "Let me find that task.",
-                "No open task about authentication."
+                "Let me find that task. No open task about authentication."
             ]
         );
         let (start, end) = m.last();
         assert!(start.is_some() && end.is_some() && end >= start);
+    }
+
+    /// A22.18 (3): sentences of one turn waiting together are said as one line (a voice that starts each line anew
+    /// pays its start-up once), each still journaled as itself and followed by the console; another turn's, a styled
+    /// one or another mood start a line of their own.
+    #[test]
+    fn sentences_waiting_together_are_said_in_one_breath_and_each_is_followed() {
+        let f = Fake::new(80);
+        let records = Arc::new(Mutex::new(Vec::<(String, Outcome)>::new()));
+        let r = records.clone();
+        let m = Mouth::with_journal(
+            Box::new(Shared(f.clone())),
+            Some(Box::new(move |rec: Record| {
+                r.lock().unwrap().push((rec.text, rec.outcome))
+            })),
+        );
+        let line = |text: &str, turn: i64, mood: Option<&str>, style: Option<&str>| {
+            let mut l = Line::new(Kind::Speech, text);
+            l.meta.turn = turn;
+            l.meta.mood = mood.map(str::to_string);
+            l.meta.style = style.map(str::to_string);
+            let t = Track::default();
+            l.track = Some(t.clone());
+            (l, t)
+        };
+        // The first plays while the rest wait.
+        let (a, ta) = line("One.", 1, None, None);
+        assert!(m.say(a));
+        std::thread::sleep(Duration::from_millis(20));
+        let (b, tb) = line("Two.", 1, None, None);
+        let (c, tc) = line("Three.", 1, None, None);
+        let (e, _) = line("Styled.", 1, None, Some("whisper"));
+        let (g, _) = line("Other turn.", 2, None, None);
+        let (h, _) = line("Brisk.", 2, Some("brisk"), None);
+        for l in [b, c, e, g, h] {
+            assert!(m.say(l));
+        }
+        m.wait(Duration::from_secs(3));
+        assert_eq!(
+            *f.said.lock().unwrap(),
+            vec!["One.", "Two. Three.", "Styled.", "Other turn.", "Brisk."]
+        );
+        let recs = records.lock().unwrap().clone();
+        assert_eq!(recs.len(), 6, "each sentence journaled: {recs:?}");
+        assert!(recs.iter().all(|r| r.1 == Outcome::Said));
+        for t in [&ta, &tb, &tc] {
+            let p = t.lock().unwrap().clone();
+            assert!(
+                p.queued.is_some() && p.started.is_some() && p.ended,
+                "{p:?}"
+            );
+        }
+        assert_eq!(
+            tb.lock().unwrap().started,
+            tc.lock().unwrap().started,
+            "one line"
+        );
     }
 
     #[test]
@@ -697,6 +843,8 @@ mod tests {
         let f = Fake::new(150);
         let m = Mouth::new(Box::new(Shared(f.clone())));
         assert!(m.say(Line::new(Kind::Speech, "Checking Slack.")));
+        // Playing: the next ones wait behind it.
+        std::thread::sleep(Duration::from_millis(20));
         assert!(m.say(Line::new(Kind::Ack, "One sec.")));
         assert!(m.say(Line::new(Kind::Reply, "Nothing new from Robin.")));
         m.wait(Duration::from_secs(2));

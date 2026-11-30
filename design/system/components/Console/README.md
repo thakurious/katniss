@@ -14,8 +14,8 @@ nor in front (an answer never seen: an hour); a tab that works, waits for the pe
 closed: a new request or an announcement brings it back (2026-11-29, the human).
 
 **Provide (`console`, ≤ 256 KiB):** `shape` (pill, face, card, console, overview), `width` (560, 720, 880), `tabs[{stream,
-title, glyph: thinking|needs|watch|done|failed, fresh, visible}]`, `visible`, `turns[{heard, lede, step{text, live}, blocks[],
-buttons[]}]`, `overview[{conversation, subject, state, thinking, text}]`, `focus`, `pinned`. Blocks are the renderer's
+title, glyph: thinking|needs|watch|done|failed, fresh, visible}]`, `visible`, `turns[{heard, lede, reveal?, state, step{text, live},
+blocks[], buttons[]}]`, `overview[{conversation, subject, state, thinking, text}]`, `focus`, `pinned`. Blocks are the renderer's
 (`04-content-rendering.md`; the panel turns `markdown` into them) plus `results`, `suggestions` and `preview` below.
 
 | Shape | When | Size | Content |
@@ -27,7 +27,12 @@ buttons[]}]`, `overview[{conversation, subject, state, thinking, text}]`, `focus
 | Overview | "what are you doing?", "show me everything" | as Card | every stream as one line, needs-you first |
 
 **A turn** (newest at the bottom): what you said after your cold white tick (`islandYou`); her **lede** (body + 5, medium),
-her words as heard while she speaks, whole after; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
+her words as heard while she speaks, whole after (D57 (1)): when the turn speaks, `reveal` says how much of the lede her voice
+has reached (UTF-16 units, to the end of the word being said; words her voice won't say come once nothing is left to say)
+and the lede never shows past it; without `reveal` (typed, voice off) it types in as she writes. New characters type in (a
+character a frame at least, quicker when behind) and fade in over the last few (`islandInk` from 15 % to full); how far each
+turn has shown is kept by the view, so a redraw never plays it again, and a tab opened later shows its text at once. Reduce
+Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
 **preview** framed in her light with Send and Don't send; up to three **suggestions**, each something to say.
 
 **Results** (`{type: "results", title, columns[], rows[{cells[], entity?, said}], total, matched, where?, sort?, selected?,
@@ -48,5 +53,4 @@ stills. Only the comet, a tab's mote and a breathing bead loop, as render-thread
 live update. Esc folds and gives it back.
 
 **Not yet built (2026-11-29):** Ctrl 1–9 / Ctrl 0 / Ctrl Tab / ↑↓ in the card (`02-keyboard.md` lists them; voice and clicks
-work), the talk key's tap to type, an entity's detail opened inside its card, history above the current turn, the per-glyph
-lede reveal (the lede shows the words heard, as the face does).
+work), the talk key's tap to type, an entity's detail opened inside its card, history above the current turn.

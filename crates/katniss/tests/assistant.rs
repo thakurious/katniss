@@ -4077,3 +4077,235 @@ fn a22_a_topic_she_didnt_name_takes_the_title_she_gives_next() {
     assert_eq!(titles, vec!["Refund escalation", "Laptop"], "{t}");
     no_mismatch(&fx.root);
 }
+
+/// The console posts seen so far, from index `from` on: (when polled, the visible turn's lede, its reveal).
+fn ledes(fx: &Fx, from: &mut usize, seen: &mut Vec<(Instant, String, Option<u64>, String)>) {
+    let all = fx.panel.received();
+    for v in all.iter().skip(*from) {
+        if v["op"] != "island_post" {
+            continue;
+        }
+        let Some(t) = v["activity"]["console"]["turns"]
+            .as_array()
+            .and_then(|t| t.last())
+        else {
+            continue;
+        };
+        let lede = t["lede"].as_str().unwrap_or("").to_string();
+        if lede.is_empty() {
+            continue;
+        }
+        seen.push((
+            Instant::now(),
+            lede,
+            t["reveal"].as_u64(),
+            t["state"].as_str().unwrap_or("").to_string(),
+        ));
+    }
+    *from = all.len();
+}
+
+/// A22.18 (3), D57 (1): when she speaks, her words show as her voice reaches them, never ahead of it: written in a
+/// moment, they are revealed over the seconds she takes to say them, and all of it shows once said. Her sentences
+/// waiting together are said in one breath.
+#[test]
+fn a22_her_words_show_as_her_voice_says_them() {
+    let fx = start_director("dsync", "", STREAMS_SEED, Some("40:300"));
+    fx.root.tape(json!([
+        {"expect": ["battery?"], "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
+        {"expect": ["what should I know"], "steps": [],
+         "final": "topic: Notes\n[calm] The first thing is the release on Friday. Then Jazer wants the refund note. Nothing else is urgent today.",
+         "final_stream": true}
+    ]));
+    let mut p = Conn::person(&fx);
+    // A second topic, so the console (not only her face) shows.
+    typed(&mut p, "battery?");
+    std::thread::sleep(Duration::from_millis(1500));
+    let skip = fx.panel.received().len();
+    let _ = p.turn(
+        "assistant_turn",
+        json!({"text": "what should I know", "source": "typed", "speak": true}),
+    );
+    let (mut from, mut seen) = (skip, Vec::new());
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        ledes(&fx, &mut from, &mut seen);
+        let whole = seen
+            .last()
+            .is_some_and(|(_, l, r, s)| s == "done" && *r == Some(l.encode_utf16().count() as u64));
+        if whole {
+            break;
+        }
+        assert!(Instant::now() < end, "never shown whole: {seen:#?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let full = seen.last().unwrap().1.clone();
+    assert_eq!(
+        full,
+        "The first thing is the release on Friday. Then Jazer wants the refund note. Nothing else is urgent today."
+    );
+    // Her whole answer was written long before it was said: while she spoke it showed only in part, growing.
+    let partial: Vec<&(Instant, String, Option<u64>, String)> = seen
+        .iter()
+        .filter(|(_, l, r, _)| *l == full && r.is_some_and(|r| r > 0 && r < full.len() as u64))
+        .collect();
+    assert!(partial.len() >= 3, "shown with her voice: {seen:#?}");
+    let mut last = 0;
+    for (_, l, r, _) in &seen {
+        if *l == full {
+            let r = r.expect("a spoken turn always says how much shows");
+            assert!(r >= last, "never taken back: {seen:#?}");
+            last = r;
+        }
+    }
+    assert!(
+        seen.iter().any(|(_, l, r, s)| *l == full
+            && s == "done"
+            && r.is_some_and(|r| r < full.len() as u64)),
+        "the turn was done before her voice was: the text waited for it"
+    );
+    let first = seen
+        .iter()
+        .find(|(_, _, r, _)| r.is_some_and(|r| r > 0))
+        .unwrap()
+        .0;
+    let took = seen.last().unwrap().0 - first;
+    // 104 characters at 40 a second: about 2.6 s of her voice.
+    assert!(took >= Duration::from_millis(1500), "revealed in {took:?}");
+    // Written whole before the first had been said: the rest went in one breath.
+    let starts: Vec<i64> = {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let all: String = fx.root.one(
+                "SELECT COALESCE(group_concat(COALESCE(start_ms, -1), ','), '') FROM \
+                 (SELECT start_ms FROM assistant_lines WHERE slot NOT IN ('ack', 'host', 'earcon') ORDER BY id)",
+            );
+            let v: Vec<i64> = all.split(',').filter_map(|x| x.parse().ok()).collect();
+            if v.len() >= 3 || Instant::now() > end {
+                break v;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert_eq!(starts.len(), 3, "{starts:?}");
+    assert!(
+        starts[1] == starts[2],
+        "the second and third sentences were said together: {starts:?}"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// A22.18 (1): "bigger" and "hide it" stay done though her turn then moves into a topic (her topic line after her
+/// tools, as Sonnet often writes it): the move doesn't bring another tab forward or open the console again.
+#[test]
+fn a22_bigger_and_hidden_stay_done_when_her_turn_moves_into_its_topic() {
+    let fx = start_director("dconsole", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["any mail?"], "steps": [], "final": "topic: Mail\n[calm] Nothing needs you."},
+        {"expect": ["battery?"], "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
+        {"expect": ["make the console bigger"],
+         "steps": [{"tool": "console_size", "args": {"step": 1}, "expect": "Bigger"}],
+         "final": "topic: Mail\n[calm] Bigger."},
+        {"expect": ["make it bigger still"],
+         "steps": [{"tool": "console_size", "args": {"step": 1}, "expect": "Bigger"},
+                   {"tool": "console_size", "args": {"step": 1}, "expect": "as big as it gets"}],
+         "final": "topic: Mail\n[calm] That's as big as it gets."},
+        {"expect": ["hide the console"],
+         "steps": [{"tool": "console_close", "args": {}}],
+         "final": "topic: Mail\n[calm] Hidden."}
+    ]));
+    let mut p = Conn::person(&fx);
+    typed(&mut p, "any mail?");
+    let (_, ev) = typed(&mut p, "battery?");
+    let laptop = last(&ev)["conversation"].as_i64().unwrap();
+    let c = console_when(&fx, |c| {
+        c["visible"] == json!(laptop) && c["tabs"].as_array().is_some_and(|t| t.len() == 2)
+    });
+    assert_eq!(c["width"], 560, "{c}");
+    typed(&mut p, "make the console bigger");
+    std::thread::sleep(Duration::from_millis(800));
+    let c = console_when(&fx, |c| c["shape"] != "hidden");
+    let posted = fx
+        .panel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "island_post" && v["activity"].get("console").is_some())
+        .unwrap();
+    let now = &posted["activity"]["console"];
+    assert_eq!(
+        now["width"], 720,
+        "the console in front got bigger and stayed so: {now}"
+    );
+    assert_eq!(now["visible"], json!(laptop), "{c}");
+    typed(&mut p, "make it bigger still");
+    console_when(&fx, |c| c["width"] == 880);
+    typed(&mut p, "hide the console");
+    std::thread::sleep(Duration::from_millis(1500));
+    let posted = fx
+        .panel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "island_post")
+        .unwrap();
+    let a = &posted["activity"];
+    assert!(
+        a["console"]["shape"] == "hidden"
+            || a.get("console").is_none() && a["voice"]["folded"] == json!(true),
+        "hidden and still hidden after her turn ended: {a:#}"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// A22.18 (4), D57 (2): the person's own words, in any wording, answer the preview in front through her (a misheard
+/// "Yes, go ahead" came as "Yes good"): she runs it once; she can't answer again in that turn, nor answer a preview she
+/// made herself.
+#[test]
+fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
+    let fx = start_director("danswer", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "topic: Jazer\n[calm] I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["Heard (typed): \"yes good\"", "call answer_preview"],
+         "steps": [{"tool": "answer_preview", "args": {"yes": true, "heard": "yes good"}, "expect": "results"},
+                   {"tool": "answer_preview", "args": {"yes": true, "heard": "yes good"}, "expect": "answered it already"}],
+         "final": "topic: Jazer\n[pleased] Sent to Jazer."},
+        {"expect": ["now tell him it's done"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "It's done."}, "expect": "preview"},
+                   {"tool": "answer_preview", "args": {"yes": true, "heard": "now tell him it's done"}, "expect": "Nothing waited"}],
+         "final": "topic: Jazer\n[calm] I'll tell Jazer it's done. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "tell Jazer on Slack I'm on it");
+    assert_eq!(last(&ev)["state"]["state"], "confirm");
+    let (r, ev) = typed(&mut p, "yes good");
+    assert!(
+        r.get("results").is_none(),
+        "not a bare yes: hers to read: {r}"
+    );
+    let e = last(&ev);
+    assert_eq!(e["say"], "Sent to Jazer.", "{e}");
+    assert_eq!(e["state"]["state"], "done", "{e}");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "sent once");
+    let kept: String = fx.root.one(
+        "SELECT timing FROM assistant_turns WHERE timing LIKE '%answered_preview%' ORDER BY id DESC LIMIT 1",
+    );
+    assert!(
+        kept.contains("yes good"),
+        "her reading is kept with the turn: {kept}"
+    );
+    let (_, ev) = typed(&mut p, "now tell him it's done");
+    assert_eq!(
+        last(&ev)["state"]["state"],
+        "confirm",
+        "her own preview still waits for the person"
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "she couldn't send it herself"
+    );
+    no_mismatch(&fx.root);
+}

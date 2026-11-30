@@ -21,6 +21,7 @@ pub mod memory;
 pub mod mouth;
 pub mod narrate;
 pub mod orchestra;
+pub mod reveal;
 pub mod show;
 pub mod speech;
 pub mod stats;

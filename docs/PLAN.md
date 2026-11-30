@@ -3874,10 +3874,33 @@ first word median ≤ 4 s (to be improved by A22.11); no word-list routing left 
   her words, quiet about a backup, quiet during a call and said after it); a forced compaction answered about the evening
   from the carry-over. KAN-301 (a "Katniss test" ticket in the KAN backlog) was created, commented, moved and closed.
 
-### A22.18 After the first voice run (the human, 2026-11-30): to tackle next
+### A22.18 After the first voice run (the human, 2026-11-30): built 2026-11-30 (D57), the human's check by voice pending
+
+**What was built** (D57; tests named, all fake-model):
+1. Her console tools ran before her turn moved into its topic, and the move (`front`) then brought that topic's tab forward
+   and opened the console again (and answering did the same, `front_for_answer`). Reproduced: "bigger" grew the tab in front,
+   then her `topic: Mail` line showed Mail at 560. Now a console op (hers or the person's) during a turn keeps the console as
+   set for the rest of that turn; "bigger" at the widest says "It's as big as it gets." instead of "Bigger."
+   (`a22_bigger_and_hidden_stay_done_when_her_turn_moves_into_its_topic`, which fails without the fix).
+2. Not reproduced: the console is redrawn on every change, and the lede's reveal lived in each redrawn row, so a row could
+   start its text over; the draft becoming her answer changed spaces and markup. Now how far each turn has shown is kept by the
+   view (by stream and turn) and carried across such changes, so text is never typed twice. To confirm by eye.
+3. Measured on the trace (`voice` `line`/`chunk` events): each sentence waited for the one before plus 2.5 s spacing
+   (`LINE_SPACING`, carried from the streams engine), then paid the Qwen voice's own start-up (0.9–2.9 s before its first
+   sound; a cold helper 7.4 s once). Now her sentences go to the voice as each is complete, the voice queue says sentences of
+   one turn waiting together in one breath (up to 360 characters; a style or another mood starts a new line), and the console
+   shows her words only as far as her voice has reached them (the daemon follows the audio handed to the player; `reveal` in
+   the console's turn), typed in and faded (`assistant::reveal`, `mouth` tests, `a22_her_words_show_as_her_voice_says_them`).
+   With the Qwen voice slower than real time, the first sentence still waits for its start-up; the rest of a reply written
+   together is one line.
+4. `answer_preview {yes, heard}`, under D57 (2)'s safeguards
+   (`a22_she_answers_the_preview_in_front_from_the_persons_own_words`).
+
+What was asked, in the human's words:
 
 The human watched and listened to `spikes/a22-director/voice.py` (19 steps, the console on the real panel, her voice
-aloud): "Better than before". What to fix, in their words first:
+aloud): "Better than before". Then: "if voice can't keep up, show text in typing animation faded in properly. The text and
+voice should always be in sync no matter what."
 
 1. **"'Bigger' and 'Hidden' were commands which katniss just said instead of doing it."** Her tools ran
    (`console_size`, `console_close` are in those turns' tools), yet the console didn't visibly change. Suspects: the

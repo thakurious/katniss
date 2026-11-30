@@ -2445,6 +2445,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_split", "her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes"),
     x(Target::Katniss, "assistant_note", "her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes"),
     x(Target::Katniss, "assistant_say", "her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes"),
+    x(Target::Katniss, "assistant_confirm", "her own answer_preview tool: the person's own words answering the preview in front, run by the host only within the turn they started (D57 (2)); the person's own yes is confirm_answer"),
     x(Target::Katniss, "console_state", "the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action"),
     x(Target::Katniss, "news_inject", "test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1"),
     x(Target::Katniss, "listen_start", "the talk key going down: opens the mic for the person; she never opens it herself"),

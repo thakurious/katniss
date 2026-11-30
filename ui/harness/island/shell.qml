@@ -55,6 +55,13 @@ ShellRoot {
         "overview": [{"conversation": 8, "subject": "Jazer", "state": "confirm", "text": "Message ready. Send it?"}, {"conversation": 7, "subject": "Jira sprint", "state": "done", "thinking": true, "text": "Watching AD-2320"}], "turns": []})], "wait": 900},
     {"name": "console-focus", "acts": [shell.consoleAct({"shape": "console", "width": 720, "visible": 7, "focus": true, "tabs": [],
         "turns": [{"heard": "what's on my plate today?", "lede": "Three todos; the pacing report is due.", "blocks": [{"type": "paragraph", "html": "Three open, <b>one due today</b>."}, {"type": "list", "ordered": false, "items": [{"html": "Pacing report for the label", "blocks": []}, {"html": "Invoice for November", "blocks": []}, {"html": "Review PR 412", "blocks": []}]}, {"type": "table", "header": ["Todo", "Due"], "rows": [["Pacing report", "today"], ["Invoice", "Friday"]]}]}]})], "wait": 900},
+    // Her words keep pace with her voice (D57 (1)): the lede never shows past `reveal`, then goes on from where it was.
+    {"name": "console-reveal", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}, {"stream": 6, "title": "Mail", "glyph": "done"}],
+        "turns": [{"turn": 3, "heard": "what's in progress?", "lede": "Three are in progress. The pacing report is late.", "reveal": 22, "state": "done", "blocks": []}]})], "wait": 900},
+    {"name": "console-reveal-more", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}, {"stream": 6, "title": "Mail", "glyph": "done"}],
+        "turns": [{"turn": 3, "heard": "what's in progress?", "lede": "Three are in progress. The **pacing report** is late.", "reveal": 53, "state": "done", "blocks": []}]})], "wait": 900},
+    {"name": "console-typed", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 6, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done"}, {"stream": 6, "title": "Mail", "glyph": "thinking", "visible": true}],
+        "turns": [{"turn": 1, "heard": "any mail?", "lede": "Nothing needs you in mail today.", "state": "working", "blocks": []}]})], "wait": 900},
     {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
     {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
@@ -203,7 +210,8 @@ ShellRoot {
           "console": view.consoled ? String(view.consoleBlock.shape) : "",
           "consoleFocus": view.consoleFocus,
           "tabsShown": view.consoled ? (shell.consoleProp("shownTabs", []) || []).length : 0,
-          "tabsAll": view.consoled ? (shell.consoleProp("tabs", []) || []).length : 0
+          "tabsAll": view.consoled ? (shell.consoleProp("tabs", []) || []).length : 0,
+          "revealed": view.consoled ? (shell.consoleProp("revealed", {}) || {}) : {}
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")
