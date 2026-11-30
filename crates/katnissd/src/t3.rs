@@ -791,7 +791,12 @@ pub fn step_of(i: &Value) -> Option<String> {
     let first = |s: &str| crate::assistant::watch::first_sentence(s.trim(), 110);
     match i["type"].as_str().unwrap_or("") {
         "reasoning" | "checkpoint" | "user_message" => return None,
-        "assistant_message" => return i["text"].as_str().map(first).filter(|s| !s.is_empty()),
+        "assistant_message" => {
+            // Its first sentence, without the Markdown marks a reply opens with (**bold**, # heading, `code`).
+            let plain = i["text"].as_str()?.replace("**", "").replace('`', "");
+            let plain = plain.trim_start().trim_start_matches('#').trim_start();
+            return Some(first(plain)).filter(|s| !s.is_empty());
+        }
         _ => {}
     }
     // A title is already a few words: kept as written, at most 110 characters.
@@ -1000,6 +1005,14 @@ mod milestone_tests {
         )
         .unwrap();
         assert!(said.starts_with("Found the cause in the logs"), "{said}");
+        let bold = step_of(
+            &json!({"type": "assistant_message", "text": "**The skipped rows were all YouTube.** More."}),
+        )
+        .unwrap();
+        assert!(
+            bold.starts_with("The skipped rows were all YouTube"),
+            "{bold}"
+        );
     }
 
     /// A run's reply reaches her whole when short, cut at a line past 8 000 characters (hers to summarise, not copy).
