@@ -730,7 +730,7 @@ fn a_jira_linked_todo_done_proposes_the_jira_move() {
     assert!(
         [
             "All right, I won't.",
-            "Okay, not sending it.",
+            "Okay, I'll leave it.",
             "Fine, left as it is.",
             "Okay, it stays here.",
             "Alright, dropped.",
