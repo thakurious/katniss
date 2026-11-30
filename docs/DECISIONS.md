@@ -698,3 +698,32 @@ sources, its hours and request limit, redaction and the log; and **before a rout
 can do it**: a check run with its real tools (nothing changed) must pass for the card's current version before it can
 start. Proposed by the agent from the human's words: the check runs as part of Start when it hasn't passed yet, and
 the routine starts only if it passes.
+
+## D63. Her voice is Phonon: Delia by default, every Phonon voice to choose, and "Delia, with emotion" (human, 2026-11-30)
+Measured first (PROGRESS 2026-11-30 22:45 and after): the Qwen voice made speech at 1.05 x real time alone on the Arc GPU
+and 1.24-1.39 x (median) in her real turns, 1.8 x beside any other GPU work, ~1 s before each line's first sound; so she
+ran dry mid-line ("cut off for a split second"), paused between sentences, and her words drifted from her voice. Gradium's
+Phonon 31m (Apache-2.0, `ptts` 0.8.0, MIT OR Apache-2.0) on the CPU: 20-30 ms to first audio, ~12 x faster than real
+time on two cores, still 2 x with every core busy; whisper heard the name-heavy test lines word for word. The human,
+after listening: "Phonon voices actually says 'send it' like a question … Promising", then "Lets make delia default
+voice of katniss, with all other phonon voices as options to choose from in settings … give the option to use Dalia
+with emotion also in the select menu", having accepted the trade-off for moods ("fine on paper but i'll need to test it in
+real time"). Recorded as:
+(1) **Phonon is a native dependency** like Qwen (D46): `native/katniss-phonon` (its own Cargo project and lock, outside
+the workspace; the daemon links no TTS crate) speaks the warm-helper line protocol; `native/phonon-tts.sh` builds it
+(AVX2) and installs the model (q8, 64.5 MB) and the English voice catalog (gradium/phonon-voices, Apache-2.0), both at
+pinned revisions, ~100 MB in `<data>/tts/phonon`;
+(2) **the default voice is Delia** (`phonon-delia`, replacing D54's Katniss/`qwen-stoic`); every English Phonon voice that
+passes the clarity bar is in `assistant.voice`; the Qwen personalities stay as choices, the Supertonic backup stays (it
+also speaks when any chosen voice can't start); a voice is never cloned from a real person (Phonon's own stock voices);
+(3) **"Delia, with emotion"** (`phonon-delia-emotion`): Delia's voice plus sounds and styled sentences. Sounds ([sigh],
+[chuckle], [laugh], [gasp], [groan], [clear throat]) play from a bank rendered once per voice by Chatterbox cloned from a
+clip of that voice (`scripts/a27-sound-bank.py`; a take is kept only if whisper hears no words in it), at once, at most
+one an answer, just before the sentence they go with; this reopens D54 (4) for this voice only, since a ready clip costs
+no speed. Styles (D54 (3), now also [angry], [fear], [dramatic]) are rendered by Chatterbox from the moment the sentence
+is written and used only if finished by its turn, else said plainly at once: she never waits. Chatterbox stays ~1.5 x
+slower than real time here, so a mood lands only with ~6-9 s of speech before it. With this voice the four-turn gap
+between styled answers does not apply (one an answer): the person chose it to hear her moods. The plain Phonon voices
+have neither;
+(4) **no cushion for a voice faster than real time**: a Phonon line plays as its first chunk comes, and her words follow
+what is heard (D57 unchanged); the GPU is claimed only for GPU voices.

@@ -4190,6 +4190,19 @@ Inbox); the digest as a card (2D: one news item she phrases); the rules view wit
 the detail; versions are kept); a "Your routines" row in Settings (the panel's search opens it). Sources: schedules,
 Slack, mail and Jira; not yet coding threads, meetings, calendar or GitHub.
 
+### A27 Her voice on Phonon (D63; built 2026-11-30)
+**Why.** The Qwen voice was slower than real time on the shared Arc GPU (PROGRESS 2026-11-30 22:45): cuts, pauses
+between sentences, text out of step. **Built.** `native/katniss-phonon` (+ `native/phonon-tts.sh`), the `Phonon` engine
+in `voices.rs` (catalog measured by `scripts/a27-phonon-voices.py`: first audio, whisper clarity, pitch), the per-engine
+cushion (`Engine::pace`), the sound path (a sentence's sound → `Meta.sound` → `Speaker::sound` plays a bank clip before
+it; at most one an answer; a sentence with a sound starts its own line), styles opened to "Delia, with emotion", the
+prompts (`STYLES` with three more tags, `SOUNDS`), `scripts/a27-sound-bank.py`. **Acceptance.** Delia is the default and
+every catalogued Phonon voice previews; a live spoken answer of three sentences plays with no gap from running dry
+(`voice line_done` `gaps` 0) and the first sound under 0.3 s after the line is sent; with "Delia, with emotion", a
+tagged sound plays before its sentence and a style lands when it is ready, else the sentence is said plainly. **Not
+built:** a voice of her own design in Phonon (its speaker encoder isn't published, D63); moods inside Phonon itself
+(research running, 2026-11-30).
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
