@@ -696,6 +696,17 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
             format!("{each_run}; a digest at {}", digest.join(" and "))
         }
     ]));
+    // When it ends by itself ("for the rest of the day"): the daemon says it in words.
+    if let Some(u) = r["until"].as_str() {
+        rows.push(json!([
+            if state_now == "ended" {
+                "Ended"
+            } else {
+                "Ends"
+            },
+            u
+        ]));
+    }
     rows.push(json!([
         "Costs",
         format!(
@@ -755,6 +766,12 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
             vec![json!({"label": "Resume it", "say": format!("Resume {name}")})],
         ),
         "removed" => ("removed", Vec::new()),
+        "ended" => (
+            "ended",
+            vec![
+                json!({"label": "Run it again", "say": format!("Give {name} a new end time and start it again")}),
+            ],
+        ),
         _ => ("draft", {
             let mut b = vec![json!({"label": "Start it", "say": format!("Start {name}")})];
             if c["trigger"]["kind"] == "source" {
@@ -793,6 +810,7 @@ mod routine_card_tests {
         let out = ToolOut {
             name: "routine".into(),
             value: json!({"routine": 3, "name": "Slack desk", "state": "draft", "version": 1, "trigger": "Slack, every 2 min",
+                "until": "today 20:00",
                 "card": {"trigger": {"kind": "source", "where": "#artist-support"}, "rules": ["FAQ: reply."],
                          "on_its_own": [{"tool": "slack_post_message", "when": "rule 1"}], "asks_first": [], "never": ["Promise a date."],
                          "digest": ["13:00"], "hours": null, "daily_requests": 150},
@@ -816,6 +834,10 @@ mod routine_card_tests {
             .iter()
             .any(|r| r[0] == "Tells you" && r[1].as_str().unwrap().contains("13:00")));
         assert_eq!(b[1]["buttons"][0]["label"], "Try it on yesterday");
+        assert!(
+            rows.iter().any(|r| r[0] == "Ends" && r[1] == "today 20:00"),
+            "{rows:?}"
+        );
         assert!(build("Hi.", &[]).iter().all(|x| x["type"] != "routine"));
         // What waits: a question with its choices and "next time too", a draft with Send and Drop.
         let waiting = ToolOut {

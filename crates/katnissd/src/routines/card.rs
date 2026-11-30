@@ -196,6 +196,21 @@ pub fn validate(v: &Value, known: &dyn Fn(&str) -> bool) -> Result<Value, String
     if !(1..=1000).contains(&limit) {
         return Err("daily_requests: 1 to 1000".into());
     }
+    // When it ends by itself (\"for the rest of the day\", \"until Friday\"): a local time the model works out from
+    // the person's words; the runner ends the routine then.
+    let until = match o.get("until") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(s)) if s.trim().is_empty() => Value::Null,
+        Some(Value::String(s)) => {
+            if local_time(s).is_none() {
+                return Err(format!(
+                    "until: \"{s}\" isn't a local time like \"2026-12-01 20:00\" (work it out from their words: \"for the rest of the day\" is today 23:59)"
+                ));
+            }
+            json!(s.trim())
+        }
+        Some(_) => return Err("until is a local time like \"2026-12-01 20:00\"".into()),
+    };
     Ok(json!({
         "name": name,
         "purpose": purpose,
@@ -207,7 +222,39 @@ pub fn validate(v: &Value, known: &dyn Fn(&str) -> bool) -> Result<Value, String
         "digest": times(o.get("digest").unwrap_or(&Value::Null), "digest")?,
         "hours": hours,
         "daily_requests": limit,
+        "until": until,
     }))
+}
+
+/// "2026-12-01 20:00" (or with seconds, or a T between): a local date and time.
+pub fn local_time(s: &str) -> Option<chrono::NaiveDateTime> {
+    let s = s.trim().replace('T', " ");
+    ["%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"]
+        .iter()
+        .find_map(|f| chrono::NaiveDateTime::parse_from_str(&s, f).ok())
+}
+
+/// When the card's routine ends, if it has an end.
+pub fn until_ts(card: &Value, clock: &DayClock) -> Option<i64> {
+    let t = local_time(card["until"].as_str()?)?;
+    clock
+        .tz
+        .from_local_datetime(&t)
+        .earliest()
+        .map(|x| x.timestamp())
+}
+
+/// Its end in words: "today 20:00", "tomorrow 09:00", "Fri 4 Dec 18:00".
+pub fn until_words(card: &Value, clock: &DayClock, now: i64) -> Option<String> {
+    let ts = until_ts(card, clock)?;
+    let t = local(clock, ts);
+    let days = (t.date() - local(clock, now).date()).num_days();
+    let hm = format!("{:02}:{:02}", t.hour(), t.minute());
+    Some(match days {
+        0 => format!("today {hm}"),
+        1 => format!("tomorrow {hm}"),
+        _ => format!("{} {hm}", t.format("%a %-d %b")),
+    })
 }
 
 /// The tool names on one of the card's lists.
@@ -471,6 +518,7 @@ mod tests {
             "can't change routines",
         );
         bad(json!({"name": ""}), "needs its name");
+        bad(json!({"until": "tonight"}), "isn't a local time");
         bad(
             json!({"trigger": {"kind": "source", "source": "work", "kinds": ["tweet"]}}),
             "isn't one of commit",
@@ -521,6 +569,25 @@ mod tests {
         e["trigger"] = json!({"kind": "schedule", "times": [], "days": DAYS, "every_minutes": 30});
         assert_eq!(next_fire(&e, thu, &k), Some(thu + 1800));
         assert_eq!(trigger_words(&e), "Every day, every 30 min");
+    }
+
+    #[test]
+    fn an_end_time_is_kept_and_said_in_words() {
+        let mut v = good();
+        v["until"] = json!("2026-12-03 20:00");
+        let c = validate(&v, &any).unwrap();
+        let k = clock();
+        let thu =
+            k.tz.with_ymd_and_hms(2026, 12, 3, 9, 0, 0)
+                .unwrap()
+                .timestamp();
+        assert_eq!(until_ts(&c, &k), Some(thu + 11 * 3600));
+        assert_eq!(until_words(&c, &k, thu).as_deref(), Some("today 20:00"));
+        assert_eq!(
+            until_words(&c, &k, thu - 86_400).as_deref(),
+            Some("tomorrow 20:00")
+        );
+        assert_eq!(validate(&good(), &any).unwrap()["until"], Value::Null);
     }
 
     #[test]

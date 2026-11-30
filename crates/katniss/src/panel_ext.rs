@@ -3325,7 +3325,7 @@ impl Ext {
             return;
         };
         match action {
-            "answer" | "change" => {
+            "answer" | "change" | "again" => {
                 let r = self
                     .dcall("routine", json!({"action": "get", "routine": id}))
                     .unwrap_or_default();

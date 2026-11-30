@@ -199,7 +199,9 @@ Designed on the canvas "Katniss routines" (a private Claude Design canvas, 3A–
 
 - **Layout** `list-detail`. **Scopes** All · Needs you · Running · Paused · Drafts, with counts. Default All. Opened by
   its command ("Routines", `refresh-cw`), "show my routines", `/routines` or her `panel_show`.
-- **Sections** Needs you (`warn` header: something waits, it holds at its limit), Running, Paused, Drafts.
+- **Sections** Needs you (`warn` header: something waits, it holds at its limit), Running, Paused, Ended (its end time
+  came: a `success` tick, Acc. "Ended", ↵ "Run it again…" to her console for a new end), Drafts. A live one with an end
+  says "Ends today 20:00" in place of its trigger; the detail has Ends / Ended.
 - **Row** glyph (a `warning` ring when it needs you, a `success` half ring live, an `info` half ring while checked, an
   empty ring paused, dashed for a draft) · its name · Acc. (1) "N waiting" (`warn`) or "Holding", (2) its trigger in words
   ("Weekdays 09:30", "Slack, every 2 min") or its state. The purpose is in `keywords`.

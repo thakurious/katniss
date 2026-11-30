@@ -4128,7 +4128,10 @@ floor, the digest. No word lists: nothing in the host reads a message's words.
 `name`, `purpose`, `trigger` (`{kind: "schedule", times: ["09:30"], days: ["mon", …], every_minutes?}` or
 `{kind: "source", source: slack|mail|jira, where: words, conversations?: [ids], check_minutes?}`), `rules[]`,
 `on_its_own[{tool, when}]`, `asks_first[{tool, when}]`, `never[]`, `digest[]` (times), `hours?` (`{days, from, to}`),
-`daily_requests`. Every tool named must be one of her abilities; a change to the card is a new version (kept in
+`daily_requests`, `until?` (a local "YYYY-MM-DD HH:MM" she works out from the person's words, "for the rest of the day"
+→ today 23:59; added 2026-12-01 at the human's ask, "the end time should be built, its a basic need"): at that time the
+runner ends it (state `ended`, live or paused, even while every routine is paused), she says so once, and it can't be
+started or resumed again without a new end; a draft or Start with an end already past is refused. Every tool named must be one of her abilities; a change to the card is a new version (kept in
 `routine_versions`); a version that widens `on_its_own` needs Start again.
 
 **A26.4 Running** (`crates/katnissd/src/routines/`): a thread looks every 10 s at live routines. A schedule fires at its

@@ -312,6 +312,7 @@ fn sentence(r: &Routine) -> String {
             card::trigger_words(c).to_lowercase()
         ),
         "paused" => format!("{} is paused.", r.name),
+        "ended" => format!("{} ended at its time.", r.name),
         "checking" => format!("{} is being checked.", r.name),
         "removed" => format!("{} was removed.", r.name),
         _ => format!("{} is a draft.", r.name),
@@ -393,6 +394,7 @@ pub fn json_of(d: &Daemon, db: &Connection, r: &Routine, recent: i64) -> Value {
     json!({
         "routine": r.id, "name": r.name, "state": r.state, "version": r.version, "card": r.card,
         "trigger": card::trigger_words(&r.card),
+        "until": card::until_words(&r.card, &d.clock, t),
         "holding": r.hold_until.filter(|h| *h > t).map(|_| r.note.clone()),
         "note": r.note, "next_at": next,
         "check": if r.checked_version.is_some() {
@@ -443,6 +445,12 @@ fn draft(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         .ok_or_else(|| bad("draft needs the whole card"))?;
     let known = known_tools(d);
     let c = card::validate(raw, &|t| known.iter().any(|k| k == t)).map_err(bad)?;
+    if card::until_ts(&c, &d.clock).is_some_and(|u| u <= now()) {
+        return Err(bad(format!(
+            "until has already passed ({}): give a time still to come",
+            c["until"].as_str().unwrap_or("")
+        )));
+    }
     let why = p
         .get("why")
         .and_then(Value::as_str)
@@ -716,6 +724,12 @@ fn spend(d: &Arc<Daemon>, p: &Map<String, Value>, action: &str) -> OpResult {
 /// checked first, and goes live only if the check passes.
 fn start(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
     let r = find(&d.db(), p)?;
+    if card::until_ts(&r.card, &d.clock).is_some_and(|u| u <= now()) {
+        return Err(bad(format!(
+            "{}'s end time has passed: change its until (a draft with a new end), then start it",
+            r.name
+        )));
+    }
     if same_turn(r.id, p.get("turn").and_then(Value::as_str)) {
         return Err(bad(format!(
             "{} was drafted in this same message: show the person the card, settle what is open, and start it only \
@@ -773,6 +787,62 @@ fn start(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         r.name
     ));
     Ok(v)
+}
+
+/// Its end time came (A26: "for the rest of the day"): it stops, says what it did, and stays in the list as ended
+/// (its log and card kept; a new end and Start bring it back).
+pub fn end(d: &Daemon, r: &Routine) {
+    let db = d.db();
+    let words = card::until_words(&r.card, &d.clock, now()).unwrap_or_else(|| "its time".into());
+    let was_live = r.state == "live";
+    set_state(
+        &db,
+        r.id,
+        "ended",
+        Some(&format!(
+            "ended at its time ({})",
+            r.card["until"].as_str().unwrap_or("")
+        )),
+    );
+    event(
+        &db,
+        r.id,
+        None,
+        "ended",
+        "routine",
+        &format!("Ended at its time ({words})"),
+        &json!({}),
+        None,
+        false,
+    );
+    if was_live {
+        let today = counts_today(&db, d, r.id);
+        let ev = &today["events"];
+        let n = |k: &str| ev[k].as_i64().unwrap_or(0);
+        let did = n("acted") + n("drafted") + n("handed") + n("asked") + n("note");
+        crate::assistant::tasks::news(
+            &db,
+            None,
+            "info",
+            "routine",
+            &r.name,
+            &format!(
+                "{} ended at its time, as agreed{}.",
+                r.name,
+                if did > 0 {
+                    format!(
+                        ": it did {} things today",
+                        crate::assistant::tasks::number_word(did as usize)
+                    )
+                } else {
+                    String::new()
+                }
+            ),
+            None,
+            &format!("routine-ended:{}:{}", r.id, r.version),
+        );
+    }
+    refresh_flight(&db);
 }
 
 /// Live from now: its source is read from this moment, its schedule from its next time.
@@ -854,6 +924,12 @@ fn state_change(d: &Arc<Daemon>, p: &Map<String, Value>, action: &str) -> OpResu
             if r.started_version != Some(r.version) {
                 return Err(bad(format!(
                     "{} changed since you started it: start it again",
+                    r.name
+                )));
+            }
+            if card::until_ts(&r.card, &d.clock).is_some_and(|u| u <= now()) {
+                return Err(bad(format!(
+                    "{}'s end time has passed: give it a new end, then start it",
                     r.name
                 )));
             }

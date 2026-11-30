@@ -73,7 +73,7 @@ three in a tab.
 drawn by the host from the turn's last `routine` call that returned a card (she never retypes it), after her words and
 before her suggestions. A card on `islandTrack`: her loop icon (`refresh-cw`, `islandGlow`) and the name, "state ·
 version" in mono (`islandSuccess` when live); label/value rows (Watches or When, On its own, Asks first, Never, Runs,
-Tells you, Costs), labels `islandDim` 96 wide; "Rules" and the rules numbered in mono; what waits for the person after
+Tells you, Ends or Ended when it has an end time, Costs), labels `islandDim` 96 wide; "Rules" and the rules numbered in mono; what waits for the person after
 a warning dot; a failed check's problems in `islandWarning`, and then (or while something waits) a 1 px `islandWarning`
 border. What waits is drawn whole (2B, 2C), each in a 1 px `islandWarning` frame: a question ("Asks ·" its words, what it
 found in `islandDim`, "It would: …", its choices and "And next time too" as buttons), a draft ("Draft ·" its title, its

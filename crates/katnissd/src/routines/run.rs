@@ -79,6 +79,20 @@ fn ready(d: &Daemon) -> bool {
 /// One look at every live routine.
 pub fn tick(d: &Arc<Daemon>) {
     let cfg = config(d);
+    {
+        let t = now();
+        // An end time that came ends it first, live or paused (it never runs past it).
+        // Read first: a guard made in the loop's head would live through the loop, and `end` locks the database.
+        let list = super::all(&d.db(), false);
+        for r in list
+            .into_iter()
+            .filter(|r| matches!(r.state.as_str(), "live" | "paused"))
+        {
+            if card::until_ts(&r.card, &d.clock).is_some_and(|u| u <= t) && !is_running(r.id) {
+                super::end(d, &r);
+            }
+        }
+    }
     if cfg.routines.paused || !ready(d) {
         super::refresh_flight(&d.db());
         return;

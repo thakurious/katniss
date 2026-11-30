@@ -13,7 +13,8 @@ pub fn section(r: &Value) -> &'static str {
     match r["state"].as_str().unwrap_or("") {
         _ if waiting > 0 || holding => "needs",
         "live" | "checking" => "running",
-        "paused" => "paused",
+        // An ended one sits with the paused: nothing runs, its card and log are kept.
+        "paused" | "ended" => "paused",
         _ => "draft",
     }
 }
@@ -24,6 +25,7 @@ fn state_glyph(r: &Value) -> Value {
         (_, "live") => glyph("half", "success"),
         (_, "checking") => glyph("half", "info"),
         (_, "paused") => glyph("ring", ""),
+        (_, "ended") => glyph("tick", "success"),
         _ => glyph("dashed", ""),
     }
 }
@@ -50,12 +52,20 @@ pub fn row(r: &Value) -> Value {
         "live" => json!({"text": r["trigger"].as_str().unwrap_or(""), "tone": "muted"}),
         "checking" => json!({"text": "Checking", "tone": "info"}),
         "paused" => json!({"text": "Paused", "tone": "muted"}),
+        "ended" => json!({"text": "Ended", "tone": "muted"}),
         _ => json!({"text": "Draft", "tone": "muted"}),
     });
-    let group = match section(r) {
-        "needs" => "Needs you",
-        "running" => "Running",
-        "paused" => "Paused",
+    // A live one with an end time says when it ends, in place of its trigger.
+    if r["state"] == "live" {
+        if let (Some(u), Some(last)) = (r["until"].as_str(), acc.last_mut()) {
+            *last = json!({"text": format!("Ends {u}"), "tone": "muted"});
+        }
+    }
+    let group = match (section(r), r["state"].as_str()) {
+        ("needs", _) => "Needs you",
+        ("running", _) => "Running",
+        ("paused", Some("ended")) => "Ended",
+        ("paused", _) => "Paused",
         _ => "Drafts",
     };
     let mut row = json!({
@@ -86,6 +96,7 @@ pub fn actions(r: &Value) -> Vec<Value> {
     } else {
         match state {
             "paused" => json!({"id": "resume", "label": "Resume"}),
+            "ended" => json!({"id": "again", "label": "Run it again…"}),
             "draft" => json!({"id": "start", "label": "Start (checks it first)"}),
             _ => log.clone(),
         }
@@ -199,6 +210,7 @@ pub fn preview(r: &Value, time: &dyn Fn(i64) -> String) -> Value {
         (_, "live") => ("Live", "success"),
         (_, "checking") => ("Checking", "info"),
         (_, "paused") => ("Paused", "muted"),
+        (_, "ended") => ("Ended", "muted"),
         _ => ("Draft", "muted"),
     };
     let mut props = vec![
@@ -211,6 +223,9 @@ pub fn preview(r: &Value, time: &dyn Fn(i64) -> String) -> Value {
     ];
     if let Some(n) = r["next_at"].as_i64() {
         props.push(json!({"label": "Next", "value": time(n)}));
+    }
+    if let Some(u) = r["until"].as_str() {
+        props.push(json!({"label": if state == "ended" { "Ended" } else { "Ends" }, "value": u}));
     }
     if let Some(h) = r["holding"].as_str() {
         props.push(json!({"label": "Holding", "value": h, "tone": "warn"}));
@@ -526,6 +541,7 @@ pub fn console_words(r: &Value, action: &str) -> String {
     let name = r["name"].as_str().unwrap_or("the routine");
     match action {
         "answer" => format!("What is {name} waiting on?"),
+        "again" => format!("My routine {name} ended; I want it running again with a new end time."),
         _ => format!("About my routine {name}: "),
     }
 }
@@ -573,6 +589,20 @@ mod tests {
         assert_eq!(acc[0]["text"], "1 waiting");
         assert_eq!(row["actions"][0]["keys"], "enter");
         assert_eq!(row["actions"][0]["id"], "answer");
+        let ended = super::row(&r("ended", 0));
+        assert_eq!(ended["group"], "Ended");
+        assert_eq!(ended["actions"][0]["id"], "again");
+        assert!(!ended["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "resume"));
+        let mut ends = r("live", 0);
+        ends["until"] = json!("today 20:00");
+        assert_eq!(
+            super::row(&ends)["accessories"][0]["text"],
+            "Ends today 20:00"
+        );
         let quiet = super::row(&r("live", 0));
         assert_eq!(quiet["group"], "Running");
         assert_eq!(quiet["actions"][0]["id"], "log");

@@ -5154,7 +5154,8 @@ fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
         {"expect": ["Its time came", "the laptop was asleep then"],
          "steps": [{"tool": "routine_note", "args": {"title": "Two todos are due today", "did": "note", "level": "tell"}, "expect": "noted"}],
          "final": "Two todos are due today: the pacing report and the invoice."},
-        {"expect": ["Two todos are due today"], "steps": [], "final": "topic: Due today\n[calm] Two todos are due today."}
+        {"expect": ["Two todos are due today"], "steps": [], "final": "topic: Due today\n[calm] Two todos are due today."},
+        {"expect": ["ended at its time"], "steps": [], "final": "topic: Due today\n[calm] The due-today routine has ended."}
     ]));
     let mut p = Conn::person(&fx);
     let (_, ev) = typed_text(&mut p, "every weekday at 9:30 tell me what's due today");
@@ -5196,6 +5197,44 @@ fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
             .one::<i64>("SELECT COUNT(*) FROM routine_runs WHERE mode = 'live'"),
         1,
         "a missed time fires once, not once per missed day"
+    );
+    // An end time ("for the rest of the day"): one in the past is refused; when it comes, the routine ends by itself,
+    // says so once, and can't start again without a new end.
+    let mut past = card.clone();
+    past["until"] = json!("2020-01-01 09:00");
+    let r = p.call(
+        "routine",
+        json!({"action": "draft", "routine": "Due today", "card": past}),
+    );
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("already passed"),
+        "{r}"
+    );
+    exec(
+        &fx.root,
+        "UPDATE routines SET card = json_set(card, '$.until', '2020-01-01 09:00')",
+    );
+    wait_for(30, "it ended at its time", || {
+        fx.root.one::<String>("SELECT state FROM routines") == "ended"
+    });
+    wait_for(30, "it said so", || {
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM assistant_news WHERE said LIKE '%ended at its time%'")
+            == 1
+    });
+    let r = p.call(
+        "routine",
+        json!({"action": "start", "routine": "Due today"}),
+    );
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("end time has passed"),
+        "{r}"
     );
     no_mismatch(&fx.root);
 }
