@@ -312,10 +312,17 @@ pub fn new_items(db: &Connection, r: &Routine, rehearsal: bool) -> Vec<Value> {
     };
     rows.into_iter()
         .filter(|v| {
+            // A conversation is named by its id or its name ("#tech", "tech"): the card is hers to write.
             convs.is_empty()
-                || v["conversation"]
-                    .as_str()
-                    .is_none_or(|c| convs.iter().any(|x| x == c))
+                || v["conversation"].as_str().is_none_or(|c| {
+                    convs.iter().any(|x| {
+                        let x = x.trim().trim_start_matches('#');
+                        x == c
+                            || v["channel"]
+                                .as_str()
+                                .is_some_and(|n| n.eq_ignore_ascii_case(x))
+                    })
+                })
         })
         .filter(|v| {
             rehearsal

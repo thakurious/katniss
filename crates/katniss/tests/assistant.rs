@@ -5208,7 +5208,7 @@ fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
 fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer() {
     let fx = start("rt-src", "", STREAMS_SEED);
     let card = json!({"name": "Slack desk", "purpose": "Answer payout questions in the support channel.",
-        "trigger": {"kind": "source", "source": "slack", "where": "#artist-support", "conversations": ["C07SUPPORT"], "check_minutes": 1},
+        "trigger": {"kind": "source", "source": "slack", "where": "#artist-support", "conversations": ["#artist-support"], "check_minutes": 1},
         "rules": ["A payout question the FAQ answers: reply in the thread.", "Anything else: ask the person."],
         "on_its_own": [{"tool": "slack_post_message", "when": "rule 1"}],
         "asks_first": [{"tool": "slack_dm", "when": "telling Jazer"}],
