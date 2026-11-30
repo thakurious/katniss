@@ -427,6 +427,7 @@ pub fn op(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
             Ok(json_of(d, &db, &r, 8))
         }
         "log" => log(d, p),
+        "versions" => versions(d, p),
         "check" | "rehearse" | "run" => spend(d, p, action),
         "start" => start(d, p),
         "pause" | "resume" | "remove" | "restore" => state_change(d, p, action),
@@ -589,6 +590,90 @@ fn log(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         json!({"routine": r.id, "name": r.name, "events": ev, "count": n,
               "said": if n == 0 { format!("{} hasn't done anything yet.", r.name) }
                       else { format!("Here's what {} did.", r.name) }}),
+    )
+}
+
+/// What changed from one card to the next, a line each ("+ rule: …", "- on its own: slack dm").
+pub fn changes(old: &Value, new: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let texts = |c: &Value, k: &str| -> Vec<String> {
+        c[k].as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| {
+                x.as_str().map(str::to_string).or_else(|| {
+                    let t = x["tool"].as_str()?.replace('_', " ");
+                    Some(match x["when"].as_str().filter(|w| !w.trim().is_empty()) {
+                        Some(w) => format!("{t} ({w})"),
+                        None => t,
+                    })
+                })
+            })
+            .collect()
+    };
+    for (k, word) in [
+        ("rules", "rule"),
+        ("on_its_own", "on its own"),
+        ("asks_first", "asks first"),
+        ("never", "never"),
+    ] {
+        let (a, b) = (texts(old, k), texts(new, k));
+        for x in b.iter().filter(|x| !a.contains(x)) {
+            out.push(format!("+ {word}: {x}"));
+        }
+        for x in a.iter().filter(|x| !b.contains(x)) {
+            out.push(format!("- {word}: {x}"));
+        }
+    }
+    for (k, word) in [
+        ("trigger", "when"),
+        ("hours", "hours"),
+        ("digest", "digest"),
+        ("daily_requests", "requests a day"),
+        ("name", "name"),
+        ("purpose", "purpose"),
+    ] {
+        if old[k] != new[k] {
+            let show = |v: &Value| match k {
+                "trigger" => card::trigger_words(&json!({"trigger": v})),
+                _ => match v {
+                    Value::String(s) => s.clone(),
+                    Value::Null => "none".into(),
+                    v => v.to_string(),
+                },
+            };
+            out.push(format!("~ {word}: {} → {}", show(&old[k]), show(&new[k])));
+        }
+    }
+    out
+}
+
+/// `versions {routine}`: every version of its card, newest first, with why and what changed from the one before.
+fn versions(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
+    let db = d.db();
+    let r = find(&db, p)?;
+    let rows: Vec<(i64, String, Option<String>, i64)> = db
+        .prepare("SELECT version, card, why, at FROM routine_versions WHERE routine = ?1 ORDER BY version")
+        .and_then(|mut s| s.query_map([r.id], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)))?.collect())
+        .map_err(internal)?;
+    let mut out: Vec<Value> = Vec::new();
+    let mut prev = Value::Null;
+    for (v, card, why, at) in rows {
+        let c: Value = serde_json::from_str(&card).unwrap_or(Value::Null);
+        let ch = if prev.is_null() {
+            vec!["first version".to_string()]
+        } else {
+            changes(&prev, &c)
+        };
+        out.push(json!({"version": v, "why": why.filter(|w| !w.trim().is_empty()), "at": at, "changes": ch,
+                        "started": r.started_version == Some(v), "current": r.version == v}));
+        prev = c;
+    }
+    out.reverse();
+    let n = out.len();
+    Ok(
+        json!({"routine": r.id, "name": r.name, "rules": r.card["rules"], "versions": out,
+              "said": format!("{} has {} version{}.", r.name, crate::assistant::tasks::number_word(n), if n == 1 { "" } else { "s" })}),
     )
 }
 

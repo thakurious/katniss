@@ -3404,6 +3404,12 @@ fn routines_are_listed_detailed_paused_with_undo_and_their_log_is_pushed() {
                 "on_its_own": [], "asks_first": [], "never": [], "digest": [], "hours": null, "daily_requests": 20}).to_string(), now()],
         )
         .unwrap();
+        let v1 = json!({"name": "Slack desk", "rules": ["FAQ answers: reply in the thread."], "on_its_own": [], "trigger": {"kind": "source", "source": "slack"}});
+        c.execute(
+            "INSERT INTO routine_versions(routine, version, card, why, at) VALUES(1, 1, ?1, NULL, ?3), (1, 2, ?2, 'a rule from your answer', ?3)",
+            rusqlite::params![v1.to_string(), card.to_string(), now()],
+        )
+        .unwrap();
         c.execute(
             "INSERT INTO routine_events(routine, kind, level, title, detail, state, at) VALUES
                (1, 'asked', 'needs_you', 'Who answers Kabir''s zero payout?', '{\"would\": \"Tell him December\"}', 'open', ?1),
@@ -3499,6 +3505,56 @@ fn routines_are_listed_detailed_paused_with_undo_and_their_log_is_pushed() {
     );
     wait_for("undo resumed it", 10, || (state() == "live").then_some(()));
 
+    // Its rules, numbered, and its history: what each version changed (3C).
+    panel.push_event(json!({"event": "ext_view_open", "view_session": 43, "view_id": "routine_rules", "params": {"routine": 1}}));
+    let rules = wait_for("its rules", 10, || {
+        rows_for(&panel, "ext_view_rows", "view_session", 43)
+    });
+    assert_eq!(
+        rules["rows"][1]["title"], "2. Anything else: ask the person.",
+        "{rules}"
+    );
+    panel.push_event(
+        json!({"event": "ext_view_query", "view_session": 43, "text": "", "filter": "history"}),
+    );
+    let hist = wait_for("its history", 10, || {
+        panel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows" && v["view_session"] == 43 && v["rows"][0]["id"] == "rv|1|2"
+        })
+    });
+    assert!(
+        hist["rows"][0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("a rule from your answer"),
+        "{hist}"
+    );
+    panel.push_event(json!({"event": "ext_preview_request", "request_id": 4301, "row_id": "rv|1|2", "view_session": 43}));
+    let d = wait_for("a version's changes", 10, || {
+        rows_for(&panel, "ext_preview", "request_id", 4301)
+    });
+    let md = d["preview"]["markdown"].as_str().unwrap();
+    assert!(
+        md.contains("+ rule: Anything else: ask the person.")
+            && md.contains("+ on its own: slack post message (rule 1)"),
+        "{md}"
+    );
+    // Settings → Agents carries a row that opens them (3D).
+    panel.push_event(
+        json!({"event": "ext_view_open", "view_session": 44, "view_id": "settings", "params": {}}),
+    );
+    let st = wait_for("settings", 10, || {
+        rows_for(&panel, "ext_view_rows", "view_session", 44)
+    });
+    let row = st["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "rtset")
+        .expect("Your routines")
+        .clone();
+    assert_eq!(row["actions"][0]["push"]["view_id"], "routines");
+    assert_eq!(row["accessories"][0]["text"], "1 need you");
     panel.push_event(json!({"event": "ext_view_open", "view_session": 42, "view_id": "routine_log", "params": {"routine": 1}}));
     let log = wait_for("its log", 10, || {
         rows_for(&panel, "ext_view_rows", "view_session", 42)

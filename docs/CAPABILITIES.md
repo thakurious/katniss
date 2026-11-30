@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 124 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 125 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -469,6 +469,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `routine{list}` | read | — | state (live, paused, draft, needs_you, removed), words of a name | none | "What routines do I have?" | op-only |
 | `routine{get}` | read | — | the routine by name | none | "How's the Slack desk doing?" | op-only |
 | `routine{log}` | read | — | the routine by name; kind (acted, asked, drafted, passed, error) | none | "What did the Slack desk tell people today?" | op-only |
+| `routine{versions}` | read | — | the routine by name | none | "What changed in the Slack desk?" | op-only |
 | `routine{check}` | spend | — | the routine by name | none | "Check the Slack desk again." | op-only |
 | `routine{rehearse}` | spend | — | the routine by name | none | "Try it on yesterday first." | op-only |
 | `routine{run}` | spend | — | the routine by name | none | "Run the morning brief now." | op-only |

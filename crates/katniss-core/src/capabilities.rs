@@ -1338,6 +1338,14 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "routine",
+        variant: Some("versions"),
+        what: "Every version of a routine's card, newest first, with why it changed and what changed",
+        args: "the routine by name",
+        examples: &[say("What changed in the Slack desk?"), say("Show the mail routine's history.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
         variant: Some("check"),
         what: "A run with real tools that changes nothing, to be sure it can be done",
         class: Class::Spend,
@@ -3268,6 +3276,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("routine{list}", "action:enum(list)!, state:enum(all|live|paused|draft|needs_you|removed), text:str"),
     ("routine{get}", "action:enum(get)!, routine:any!"),
     ("routine{log}", "action:enum(log)!, routine:any!, kind:str, limit:int"),
+    ("routine{versions}", "action:enum(versions)!, routine:any!"),
     ("routine{check}", "action:enum(check)!, routine:any!"),
     ("routine{rehearse}", "action:enum(rehearse)!, routine:any!"),
     ("routine{run}", "action:enum(run)!, routine:any!"),

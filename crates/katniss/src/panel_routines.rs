@@ -111,6 +111,8 @@ pub fn actions(r: &Value) -> Vec<Value> {
     }
     numbered.push(json!({"id": "check", "label": "Check it now"}));
     numbered.push(json!({"id": "rehearse", "label": "Rehearse on yesterday"}));
+    numbered.push(json!({"id": "rules", "label": "Rules and history",
+                         "push": {"view_id": "routine_rules", "params": {"routine": id}}}));
     for (i, mut a) in numbered.into_iter().enumerate() {
         a["keys"] = json!(format!("ctrl+{}", i + 1));
         out.push(a);
@@ -381,6 +383,116 @@ pub fn log_preview(e: &Value, time: &dyn Fn(i64) -> String) -> Value {
     json!({"type": "markdown", "title": e["title"].as_str().unwrap_or(""), "properties": props, "markdown": md})
 }
 
+/// Its rules (3C), numbered as she and the person point at them ("drop rule 3").
+pub fn rule_rows(v: &Value) -> Vec<Value> {
+    let id = v["routine"].as_i64().unwrap_or(0);
+    v["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, r)| {
+            json!({"id": format!("rr|{id}|{}", i + 1), "title": format!("{}. {}", i + 1, r.as_str().unwrap_or("")),
+                   "subtitle": "", "icon": "list-checks", "group": "Rules",
+                   "accessories": [], "keywords": [format!("rule {}", i + 1)],
+                   "actions": [{"id": "change", "label": "Change with Katniss…", "keys": "enter"}]})
+        })
+        .collect()
+}
+
+/// When a rule came in: the newest version whose changes added it.
+fn rule_since(v: &Value, text: &str) -> Option<i64> {
+    v["versions"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|x| {
+            x["changes"].as_array().is_some_and(|c| {
+                c.iter()
+                    .any(|l| l.as_str() == Some(&format!("+ rule: {text}")))
+                    || (x["changes"][0] == "first version")
+            })
+        })
+        .and_then(|x| x["version"].as_i64())
+}
+
+pub fn rule_preview(v: &Value, n: usize, time: &dyn Fn(i64) -> String) -> Value {
+    let text = v["rules"][n.saturating_sub(1)].as_str().unwrap_or("");
+    let mut props = vec![json!({"label": "Rule", "value": n.to_string()})];
+    if let Some(ver) = rule_since(v, text) {
+        let at = v["versions"]
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["version"] == ver))
+            .and_then(|x| x["at"].as_i64())
+            .map(time)
+            .unwrap_or_default();
+        props.push(json!({"label": "Since", "value": format!("version {ver} · {at}")}));
+    }
+    json!({"type": "markdown", "title": format!("Rule {n}"), "properties": props,
+           "markdown": format!("{text}\n\n*↵ changes it with Katniss: say what it should say instead.*")})
+}
+
+/// Its versions (3C), newest first, each with why and when; the started one ticked.
+pub fn version_rows(v: &Value, time: &dyn Fn(i64) -> String) -> Vec<Value> {
+    let id = v["routine"].as_i64().unwrap_or(0);
+    v["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            let n = x["version"].as_i64().unwrap_or(0);
+            let why = x["why"].as_str().filter(|w| !w.is_empty()).unwrap_or_else(|| {
+                x["changes"][0].as_str().unwrap_or("")
+            });
+            json!({"id": format!("rv|{id}|{n}"), "title": format!("Version {n} · {why}"), "subtitle": "",
+                   "icon": "list", "group": "History",
+                   "glyph": if x["started"] == json!(true) { glyph("tick", "success") } else { glyph("ring", "") },
+                   "accessories": [{"text": time(x["at"].as_i64().unwrap_or(0)), "tone": "muted"}],
+                   "keywords": x["changes"], "actions": []})
+        })
+        .collect()
+}
+
+pub fn version_preview(v: &Value, n: i64, time: &dyn Fn(i64) -> String) -> Value {
+    let Some(x) = v["versions"]
+        .as_array()
+        .and_then(|a| a.iter().find(|x| x["version"] == n))
+    else {
+        return json!({"type": "markdown", "markdown": "This version is gone."});
+    };
+    let mut props = vec![json!({"label": "When", "value": time(x["at"].as_i64().unwrap_or(0))})];
+    if let Some(w) = x["why"].as_str() {
+        props.push(json!({"label": "Why", "value": w}));
+    }
+    if x["started"] == json!(true) {
+        props.push(
+            json!({"label": "Started", "value": "The version you started", "tone": "success"}),
+        );
+    }
+    let lines: Vec<&str> = x["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    json!({"type": "markdown", "title": format!("Version {n}"), "properties": props,
+           "markdown": format!("## What changed\n\n```diff\n{}\n```\n", lines.join("\n"))})
+}
+
+/// The row Settings → Agents carries for routines (3D): how many, what needs the person; ↵ opens the manager.
+pub fn settings_row(list: &Value) -> Value {
+    let rows: Vec<Value> = list["routines"].as_array().cloned().unwrap_or_default();
+    let needs = rows.iter().filter(|r| section(r) == "needs").count();
+    let mut acc = Vec::new();
+    if needs > 0 {
+        acc.push(json!({"text": format!("{needs} need you"), "tone": "warn"}));
+    }
+    acc.push(json!({"text": rows.len().to_string(), "tone": "muted"}));
+    json!({"id": "rtset", "title": "Your routines", "subtitle": "", "icon": "refresh-cw", "accessories": acc,
+           "keywords": ["routine", "routines", "bots", "automation"],
+           "actions": [{"id": "open", "label": "Open Routines", "keys": "enter", "push": {"view_id": "routines", "params": {}}}]})
+}
+
 /// The command in the panel's search (3A: "routines" opens it).
 pub fn command() -> Value {
     json!({"id": "routines", "name": "Routines", "subtitle": "What Katniss keeps doing on her own: status, log, pause",
@@ -396,6 +508,10 @@ pub fn views() -> Vec<Value> {
                          {"id": "running", "label": "Running"}, {"id": "paused", "label": "Paused"},
                          {"id": "draft", "label": "Drafts"}],
                "empty": {"title": "No routines yet", "subtitle": "Ask Katniss to keep doing something for you, like \u{201c}every weekday at 9:30 tell me what's due\u{201d}, or type /routine in her console"}}),
+        json!({"id": "routine_rules", "title": "Rules", "placeholder": "Filter rules and versions", "layout": "list-preview",
+               "default_chip": "rules",
+               "chips": [{"id": "rules", "label": "Rules"}, {"id": "history", "label": "History"}],
+               "empty": {"title": "No rules yet", "subtitle": "A routine's rules are what you agreed with Katniss; change them by talking to her."}}),
         json!({"id": "routine_log", "title": "Log", "placeholder": "Filter the log", "layout": "list-preview",
                "default_chip": "all",
                "chips": [{"id": "all", "label": "All"}, {"id": "waiting", "label": "Waiting"},

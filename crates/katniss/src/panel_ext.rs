@@ -89,6 +89,7 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("assistant", "audio-lines", "audio"),
     ("routines", "refresh-cw", "clipboard"),
     ("routine_log", "list", "files"),
+    ("routine_rules", "list-checks", "files"),
     ("conversation", "audio-lines", "audio"),
 ];
 
@@ -1466,6 +1467,7 @@ impl Ext {
             "worklog" => self.worklog_view_rows(&text, &chip, day.as_deref()),
             "routines" => self.routines_rows(&text, &chip),
             "routine_log" => self.routine_log_rows(&params, &text, &chip),
+            "routine_rules" => self.routine_rules_rows(&params, &text, &chip),
             "settings" => self.settings_view_rows(&text, &chip),
             "mail" => self.mail_view_rows(&text, &chip),
             "posts" => self.posts_view_rows(&text, &chip),
@@ -1748,6 +1750,14 @@ impl Ext {
             }
         } else if let Some(rest) = row_id.strip_prefix("rl|") {
             self.routine_log_preview(rest)
+        } else if let Some(rest) = row_id
+            .strip_prefix("rr|")
+            .or_else(|| row_id.strip_prefix("rv|"))
+        {
+            self.routine_rules_preview(&row_id[..3], rest)
+        } else if row_id == "rtset" {
+            json!({"type": "markdown", "title": "Your routines",
+                   "markdown": "What Katniss keeps doing on her own. **↵** opens them: status, log, rules, pause and remove."})
         } else if let Some(id) = row_id.strip_prefix("h|") {
             match self.dcall("ask_history", json!({"limit": 200})) {
                 Ok(v) => match v["items"]
@@ -1941,6 +1951,8 @@ impl Ext {
                 me.entry_action(id, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("rt|") {
                 me.routine_action(id, &action);
+            } else if let Some(rest) = row_id.strip_prefix("rr|") {
+                me.routine_rule_action(rest, &action);
             } else if let Some(id) = row_id.strip_prefix("mt|") {
                 me.meeting_action(id, &action, view);
             } else if let Some((kind, id)) = row_id
@@ -2944,6 +2956,14 @@ impl Ext {
         } else {
             Vec::new()
         };
+        // Settings → Agents carries the routines (3D): ↵ opens the manager.
+        if chip == "agents"
+            && (text.trim().is_empty() || "your routines".contains(&text.trim().to_lowercase()))
+        {
+            if let Ok(l) = self.dcall("routine", json!({"action": "list"})) {
+                rows.push(crate::panel_routines::settings_row(&l));
+            }
+        }
         if chip == "usage" && self.ui4 {
             rows.extend(crate::panel_settings::usage_rows_ui4(&list, &today));
         } else {
@@ -3209,6 +3229,96 @@ impl Ext {
         }
     }
 
+    /// A routine's rules or its history (3C), pushed with `{routine}`.
+    fn routine_rules_rows(
+        &self,
+        params: &Value,
+        text: &str,
+        chip: &str,
+    ) -> anyhow::Result<ViewOut> {
+        let id = params["routine"].as_i64().unwrap_or(0);
+        let v = self.dcall("routine", json!({"action": "versions", "routine": id}))?;
+        let words = text.trim().to_lowercase();
+        let rows: Vec<Value> = if chip == "history" {
+            crate::panel_routines::version_rows(&v, &crate::panel_routines::when)
+        } else {
+            crate::panel_routines::rule_rows(&v)
+        }
+        .into_iter()
+        .filter(|r| words.is_empty() || r.to_string().to_lowercase().contains(&words))
+        .collect();
+        let rules = v["rules"].as_array().map_or(0, Vec::len);
+        let versions = v["versions"].as_array().map_or(0, Vec::len);
+        Ok((
+            rows,
+            format!(
+                "{} · {rules} rules · {versions} versions",
+                v["name"].as_str().unwrap_or("Routine")
+            ),
+            Some(json!({"rules": rules, "history": versions})),
+        ))
+    }
+
+    fn routine_rules_preview(&self, kind: &str, rest: &str) -> Value {
+        let (routine, n) = rest.split_once('|').unwrap_or(("0", rest));
+        match self.dcall(
+            "routine",
+            json!({"action": "versions", "routine": routine.parse::<i64>().unwrap_or(0)}),
+        ) {
+            Ok(v) if kind == "rr|" => crate::panel_routines::rule_preview(
+                &v,
+                n.parse().unwrap_or(1),
+                &crate::panel_routines::when,
+            ),
+            Ok(v) => crate::panel_routines::version_preview(
+                &v,
+                n.parse().unwrap_or(0),
+                &crate::panel_routines::when,
+            ),
+            Err(e) => json!({"type": "markdown", "markdown": format!("Can't read its rules: {e}")}),
+        }
+    }
+
+    /// ↵ on a rule: her console, on that rule ("About my routine X, rule 3: ").
+    fn routine_rule_action(self: &Arc<Self>, rest: &str, action: &str) {
+        if action != "change" {
+            return;
+        }
+        let (routine, n) = rest.split_once('|').unwrap_or(("0", rest));
+        let r = self
+            .dcall(
+                "routine",
+                json!({"action": "get", "routine": routine.parse::<i64>().unwrap_or(0)}),
+            )
+            .unwrap_or_default();
+        let words = format!(
+            "I want to change rule {n} of my routine {}.",
+            r["name"].as_str().unwrap_or("")
+        );
+        self.routine_console(words);
+    }
+
+    /// Opens her console and types `words` to her, as the person would.
+    fn routine_console(self: &Arc<Self>, words: String) {
+        let _ = self.dcall("console_open", json!({}));
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if let Ok(mut c) = crate::client::Client::connect(&me.socket) {
+                let _ = c.stream(
+                    "assistant_turn",
+                    json!({"text": words, "source": "typed", "mode": "text", "speak": false}),
+                    Duration::from_secs(120),
+                    &mut |ev| {
+                        let s = ev["state"]["state"].as_str().unwrap_or("");
+                        !(matches!(s, "done" | "asking" | "confirm" | "error")
+                            && (ev["kind"] != "state" || ev.get("say").is_some()))
+                    },
+                );
+            }
+        });
+        self.toast("In her console now");
+    }
+
     /// A routine's action (A26.8): each is the daemon's `routine` op; pause and remove can be undone from the toast.
     fn routine_action(self: &Arc<Self>, id: &str, action: &str) {
         let Ok(id) = id.parse::<i64>() else {
@@ -3219,24 +3329,7 @@ impl Ext {
                 let r = self
                     .dcall("routine", json!({"action": "get", "routine": id}))
                     .unwrap_or_default();
-                let words = crate::panel_routines::console_words(&r, action);
-                let _ = self.dcall("console_open", json!({}));
-                let me = self.clone();
-                std::thread::spawn(move || {
-                    if let Ok(mut c) = crate::client::Client::connect(&me.socket) {
-                        let _ = c.stream(
-                            "assistant_turn",
-                            json!({"text": words, "source": "typed", "mode": "text", "speak": false}),
-                            Duration::from_secs(120),
-                            &mut |ev| {
-                                let s = ev["state"]["state"].as_str().unwrap_or("");
-                                !(matches!(s, "done" | "asking" | "confirm" | "error")
-                                    && (ev["kind"] != "state" || ev.get("say").is_some()))
-                            },
-                        );
-                    }
-                });
-                self.toast("In her console now");
+                self.routine_console(crate::panel_routines::console_words(&r, action));
             }
             a @ ("pause" | "resume" | "run" | "check" | "rehearse" | "start" | "remove") => {
                 match self.dcall("routine", json!({"action": a, "routine": id})) {

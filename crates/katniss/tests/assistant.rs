@@ -5327,7 +5327,9 @@ fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer()
     assert_eq!(s["ok"], json!(true), "{s}");
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
     assert_eq!(
-        fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_news WHERE event LIKE 'routine-offer:1:slack_dm'"),
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM assistant_news WHERE event LIKE 'routine-offer:1:slack_dm'"
+        ),
         1,
         "the offer to send those alone"
     );
