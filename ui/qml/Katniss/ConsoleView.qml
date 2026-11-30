@@ -87,63 +87,6 @@ Item {
     return s
   }
 
-  // ---- her words typed in (D57 (1)) ----
-  // How far each turn's text has shown (`stream:turn` → {text, n}): the console is redrawn on every change, and what
-  // was shown stays shown.
-  property var revealed: ({})
-  function keep(key, text, n) {
-    if (Object.keys(root.revealed).length > 200)
-      root.revealed = ({})
-    root.revealed[key] = {"text": text, "n": n}
-  }
-  // Where a turn's text starts: where it was; else nothing yet for a live turn or one her voice is still saying; else
-  // all of it (a tab opened later).
-  function startAt(key, full, fresh) {
-    const was = root.revealed[key]
-    if (was)
-      return root.carry(was.text, Math.floor(was.n), full)
-    return fresh ? 0 : full.length
-  }
-  // The same words, when the text changed only in spaces and markup (her draft becoming her answer): how much of the
-  // new text the first `n` characters of the old one cover.
-  function carry(old, n, now) {
-    const skip = c => c === " " || c === "\n" || c === "\t" || "*_`#>|".indexOf(c) >= 0
-    let i = 0
-    let j = 0
-    while (i < n && j < now.length) {
-      if (skip(old[i])) {
-        i++
-        continue
-      }
-      if (skip(now[j])) {
-        j++
-        continue
-      }
-      if (old[i].toLowerCase() !== now[j].toLowerCase())
-        break
-      i++
-      j++
-    }
-    return j
-  }
-  function escaped(s) {
-    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")
-  }
-  // The ink at `a` opacity, as StyledText takes it (#AARRGGBB).
-  function inkAt(a) {
-    const c = Tokens.islandInk
-    const hex = x => ("0" + Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16)).slice(-2)
-    return "#" + hex(a) + hex(c.r) + hex(c.g) + hex(c.b)
-  }
-  // The text typed so far: in full up to `solid`, then the newest characters fading in up to `n`.
-  function typed(full, n, solid) {
-    let out = root.escaped(full.slice(0, solid))
-    const tail = full.slice(solid, n)
-    for (let k = 0; k < tail.length; k++)
-      out += "<font color=\"" + root.inkAt(1 - (k + 1) / (tail.length + 1) * 0.85) + "\">" + root.escaped(tail[k]) + "</font>"
-    return out
-  }
-
   // ---- her thread: the console's top edge ----
   Rectangle {
     id: thread
@@ -492,56 +435,41 @@ Item {
                 font.pixelSize: Type.caption.size
               }
             }
-            // Her lede (D57 (1), amending D55 (1)): when the turn speaks, her words show as her voice reaches them
-            // (`reveal`: how much of it is heard), typed in and faded; else her text types in as she writes it. How far
-            // each turn has shown is kept by the console, so a redraw never plays it again (A22.18 (2): the text came
-            // twice); a tab opened later shows its text at once.
+            // Her lede: her answer as she writes it (D55 (1): shown, not paced to her voice). New words are revealed
+            // smoothly and whole (2026-11-29: the karaoke of her spoken lines jumped once a second, dropped the sentences
+            // her voice skipped and glued her acknowledgement on). A tab opened later shows its text at once.
             Text {
               id: lede
               readonly property string full: String(turn.modelData.lede || "")
-              readonly property bool synced: turn.modelData.reveal !== undefined && turn.modelData.reveal !== null
-              readonly property int target: lede.synced ? Math.max(0, Math.min(lede.full.length, Number(turn.modelData.reveal))) : lede.full.length
-              readonly property string key: String(root.block.visible) + ":" + String(turn.modelData.turn)
-              readonly property bool fresh: (lede.synced && lede.target < lede.full.length)
-                                            || ["working", "heard", "listening"].indexOf(String(turn.modelData.state)) >= 0
-              // Typed so far, and (trailing it) the part already fully in: between them the words fade in.
-              property real shown: 0
-              property real solid: 0
+              property int shown: full.length
+              property string was: full
               width: turn.width
-              visible: Math.floor(lede.shown) > 0
-              Component.onCompleted: {
-                lede.shown = root.reduceMotion ? lede.target : Math.min(lede.full.length, root.startAt(lede.key, lede.full, lede.fresh));
-                lede.solid = lede.shown;
-                root.keep(lede.key, lede.full, lede.shown);
-              }
+              visible: text.length > 0
               onFullChanged: {
-                const was = root.revealed[lede.key];
-                if (was && was.text !== lede.full) {
-                  lede.shown = Math.min(lede.shown, root.carry(was.text, Math.floor(lede.shown), lede.full));
-                  lede.solid = Math.min(lede.solid, lede.shown);
-                }
-                root.keep(lede.key, lede.full, lede.shown);
-              }
-              onTargetChanged: if (root.reduceMotion) {
-                lede.shown = lede.target;
-                lede.solid = lede.target;
+                // Keep what is already shown when the new text begins the same way (her final answer after the draft).
+                let k = 0;
+                const n = Math.min(lede.shown, lede.was.length, lede.full.length);
+                while (k < n && lede.was.charCodeAt(k) === lede.full.charCodeAt(k))
+                  k++;
+                lede.shown = root.reduceMotion ? lede.full.length : k;
+                lede.was = lede.full;
               }
               Timer {
-                interval: 16 // ds-allow: one frame of the typing, not a motion duration
+                interval: 16 // ds-allow: one frame of the reveal, not a motion duration
                 repeat: true
-                running: !root.reduceMotion && (lede.shown < lede.target || lede.solid < lede.shown)
+                running: lede.shown < lede.full.length
                 onTriggered: {
-                  // Typing: a character a frame at least, quicker when far behind (her voice moves a word at a time;
-                  // text she won't say comes in at a reading pace).
-                  const behind = lede.target - lede.shown;
-                  if (behind > 0)
-                    lede.shown = Math.min(lede.target, lede.shown + Math.max(1, behind / (lede.synced ? 6 : 20)));
-                  lede.solid = Math.min(lede.shown, lede.solid + Math.max(0.5, (lede.shown - lede.solid) / 7));
-                  root.keep(lede.key, lede.full, lede.shown);
+                  const behind = lede.full.length - lede.shown;
+                  lede.shown = Math.min(lede.full.length, lede.shown + Math.max(1, Math.ceil(behind / 18)));
                 }
               }
-              text: root.typed(lede.full, Math.floor(lede.shown), Math.floor(lede.solid))
-              textFormat: Text.StyledText
+              text: {
+                if (lede.shown >= lede.full.length)
+                  return lede.full;
+                // Never half a word: up to the last space within what is revealed.
+                const cut = lede.full.lastIndexOf(" ", lede.shown);
+                return lede.full.slice(0, cut > 0 ? cut : 0);
+              }
               color: Tokens.islandInk
               wrapMode: Text.Wrap
               font.family: Type.sans
