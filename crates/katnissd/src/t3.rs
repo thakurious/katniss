@@ -206,32 +206,73 @@ pub fn confirmed(d: &Daemon, a: &katniss_core::integrations::Confirmed) -> Resul
         Some("now") => "steer",
         _ => "auto",
     };
+    // T3's send takes the prompt as `message` (2026-11-30: "Unknown argument \"text\"").
     let r = t3.call(
         "t3_thread_send",
-        json!({"threadId": thread, "text": pl["text"], "mode": mode, "outputSchema": client::output_schema()}),
+        json!({"threadId": thread, "message": pl["text"], "mode": mode, "outputSchema": client::output_schema()}),
     )?;
-    let db = d.db();
     let name = pl["name"].as_str().unwrap_or("the thread");
+    follow(
+        d,
+        thread,
+        name,
+        pl["conversation"].as_i64(),
+        a.action.id,
+        r["runId"].as_str().or_else(|| r["turnId"].as_str()),
+    );
+    Ok(
+        json!({"sent": true, "thread": thread, "said": format!("Sent. I'll tell you when {name} is done.")}),
+    )
+}
+
+/// She follows a thread she started or sent to (A18.6, A24): one watch per thread (a second send keeps the first),
+/// remembering whether it was asked for by voice or typed (a typed one reports back as text only, D58 (5)).
+pub fn follow(
+    d: &Daemon,
+    thread: &str,
+    name: &str,
+    conversation: Option<i64>,
+    action: i64,
+    run: Option<&str>,
+) {
+    if thread.is_empty() {
+        return;
+    }
+    let db = d.db();
+    let live = crate::assistant::tasks::list(&db, &["active", "needs_you", "proposed"]);
+    let mode = if crate::assistant::director::text_turn() {
+        "text"
+    } else {
+        "voice"
+    };
+    if let Some(t) = live
+        .iter()
+        .find(|t| t.kind == "watch_t3_run" && t.condition["thread"] == thread)
+    {
+        // Already followed: the newest run is the one to report.
+        let _ = db.execute(
+            "UPDATE assistant_tasks SET condition = json_set(condition, '$.run', ?2), updated_at = ?3 WHERE id = ?1",
+            rusqlite::params![t.id, run, now()],
+        );
+        return;
+    }
     let cfg = config(d);
     let _ = crate::assistant::tasks::create(
         &db,
         &crate::assistant::tasks::New {
             kind: "watch_t3_run",
             subject: json!({"kind": "t3_thread", "id": thread, "name": name}),
-            origin: json!({"conversation": pl["conversation"], "action": a.action.id}),
+            origin: json!({"conversation": conversation, "action": action, "mode": mode}),
             state: "active",
-            condition: json!({"thread": thread, "run": r["runId"].as_str().or_else(|| r["turnId"].as_str())}),
+            condition: json!({"thread": thread, "run": run}),
             then: json!({"mode": "ask"}),
-            stream: pl["conversation"].as_i64(),
+            stream: conversation,
             expires_at: Some(now() + cfg.assistant.watch_hours as i64 * 3600),
         },
         now(),
     );
     drop(db);
     crate::assistant::engine::attention_changed();
-    Ok(
-        json!({"sent": true, "thread": thread, "said": format!("Sent. I'll tell you when {name} is done.")}),
-    )
 }
 
 static STARTED: std::sync::Once = std::sync::Once::new();
@@ -272,6 +313,7 @@ fn poll_loop(d: &Arc<Daemon>) {
                 for ev in &events {
                     crate::assistant::watch::t3_event(d, ev);
                 }
+                follow_tick(d, c);
                 wait = Duration::from_secs(1);
                 std::thread::sleep(every);
             }
@@ -320,6 +362,251 @@ fn reconcile(d: &Arc<Daemon>, c: &T3) {
             let ev = json!({"id": format!("reconcile:{thread}:{run}"), "type": "thread.run_settled",
                             "threadId": thread, "outcome": outcome, "output": r["output"]});
             crate::assistant::watch::t3_event(d, &ev);
+        }
+    }
+}
+
+// ---- following her threads live (A24) -----------------------------------------------------------------------------
+
+/// A thread she follows, as last read: its state, its newest steps (newest last), its branch and PRs, and when done its
+/// final message. Read every few seconds while it is followed; one line of it is in her context, the whole of it is a
+/// card in the tab that started it.
+#[derive(Debug, Clone, Default)]
+pub struct Live {
+    pub thread: String,
+    pub name: String,
+    pub stream: Option<i64>,
+    pub state: String,
+    pub started: Option<i64>,
+    pub updated: Option<i64>,
+    pub steps: Vec<String>,
+    pub branch: Option<String>,
+    pub prs: i64,
+    pub last_reply: Option<String>,
+    pub read_at: Option<std::time::Instant>,
+}
+
+static LIVE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Live>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn live() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Live>> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How often a followed thread is read again.
+const FOLLOW_EVERY: Duration = Duration::from_secs(8);
+
+fn unix_of(s: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.timestamp())
+}
+
+/// Reads each followed thread that is due; what changed is seen by the console and by her next message.
+fn follow_tick(d: &Arc<Daemon>, c: &T3) {
+    let followed: Vec<crate::assistant::tasks::Task> =
+        crate::assistant::tasks::list(&d.db(), &["active", "needs_you", "done"])
+            .into_iter()
+            .filter(|t| t.kind == "watch_t3_run")
+            .filter(|t| t.state != "done" || now() - t.updated_at < 3600)
+            .collect();
+    let keep: Vec<String> = followed
+        .iter()
+        .filter_map(|t| t.condition["thread"].as_str().map(str::to_string))
+        .collect();
+    live().retain(|k, _| keep.contains(k));
+    let mut changed = false;
+    for t in &followed {
+        let Some(thread) = t.condition["thread"].as_str() else {
+            continue;
+        };
+        let due = live()
+            .get(thread)
+            .and_then(|l| l.read_at)
+            .is_none_or(|r| r.elapsed() >= FOLLOW_EVERY);
+        let settled = live()
+            .get(thread)
+            .is_some_and(|l| l.state != "running" && l.last_reply.is_some());
+        if !due || (t.state == "done" && settled) {
+            continue;
+        }
+        let Ok(r) = c.call(
+            "t3_thread_read",
+            json!({"threadId": thread, "view": "activity", "limit": 12, "maxCharsPerItem": 240}),
+        ) else {
+            continue;
+        };
+        let th = &r["thread"];
+        let state = match th["status"].as_str().unwrap_or("") {
+            "running" | "starting" | "queued" => "running",
+            "needs_input" | "waiting" => "needs you",
+            "failed" | "error" => "failed",
+            "" => "unknown",
+            _ => "done",
+        }
+        .to_string();
+        // T3's page is oldest first: the newest steps are its last items.
+        let steps: Vec<String> = r["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| {
+                i["title"]
+                    .as_str()
+                    .or_else(|| i["text"].as_str())
+                    .map(|s| crate::assistant::watch::first_sentence(s.trim(), 110))
+            })
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        // Done: its own last words, the summary she reports (not the first line of the page).
+        let last_reply = if state != "running" {
+            c.call(
+                "t3_thread_read",
+                json!({"threadId": thread, "view": "messages", "limit": 6, "maxCharsPerItem": 1500}),
+            )
+            .ok()
+            .and_then(|m| {
+                m["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|i| {
+                        i["type"] == "assistant_message"
+                            && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+                    })
+                    .and_then(|i| i["text"].as_str().map(str::to_string))
+            })
+        } else {
+            None
+        };
+        let next = Live {
+            thread: thread.to_string(),
+            name: t.name(),
+            stream: t.stream,
+            state,
+            started: th["createdAt"].as_str().and_then(unix_of),
+            updated: th["updatedAt"].as_str().and_then(unix_of),
+            steps,
+            branch: th["branch"].as_str().map(str::to_string),
+            prs: th["openPullRequestCount"].as_i64().unwrap_or(0),
+            last_reply,
+            read_at: Some(std::time::Instant::now()),
+        };
+        let mut g = live();
+        let was = g.get(thread);
+        if was.is_none_or(|w| {
+            w.state != next.state
+                || w.steps != next.steps
+                || w.prs != next.prs
+                || w.last_reply != next.last_reply
+        }) {
+            changed = true;
+        }
+        g.insert(thread.to_string(), next);
+    }
+    if changed {
+        crate::assistant::engine::attention_changed();
+    }
+}
+
+/// The threads followed for a tab, as the console's `thread` cards (newest first).
+pub fn live_cards(stream: i64) -> Vec<Value> {
+    let mut v: Vec<Live> = live()
+        .values()
+        .filter(|l| l.stream == Some(stream))
+        .cloned()
+        .collect();
+    v.sort_by_key(|l| std::cmp::Reverse(l.started.unwrap_or(0)));
+    let n = now();
+    v.into_iter()
+        .take(3)
+        .map(|l| {
+            let mins = l.started.map(|s| (n - s).max(0) / 60);
+            json!({"type": "thread", "thread": l.thread, "title": l.name, "state": l.state, "minutes": mins,
+                   "steps": l.steps, "branch": l.branch, "prs": l.prs,
+                   "summary": l.last_reply.as_deref().map(|r| crate::assistant::watch::first_sentence(r, 240))})
+        })
+        .collect()
+}
+
+/// One line per followed thread, for her context (the newest five).
+pub fn live_lines() -> Vec<String> {
+    let mut v: Vec<Live> = live().values().cloned().collect();
+    v.sort_by_key(|l| std::cmp::Reverse(l.updated.unwrap_or(0)));
+    let n = now();
+    v.into_iter()
+        .take(5)
+        .map(|l| {
+            let mins = l
+                .started
+                .map(|s| format!(", {} min in", (n - s).max(0) / 60))
+                .unwrap_or_default();
+            let mut s = format!("\"{}\" ({}{mins}", l.name, l.state);
+            if let Some(b) = &l.branch {
+                s.push_str(&format!(", branch {b}"));
+            }
+            if l.prs > 0 {
+                s.push_str(&format!(", {} open PR", l.prs));
+            }
+            s.push(')');
+            if let Some(step) = l.steps.last() {
+                s.push_str(&format!("; now: {step}"));
+            }
+            if let Some(r) = &l.last_reply {
+                s.push_str(&format!(
+                    "; its last words: {}",
+                    crate::assistant::watch::first_sentence(r, 300)
+                ));
+            }
+            s
+        })
+        .collect()
+}
+
+/// What she knows of a followed thread (for the end-of-run news).
+pub fn live_of(thread: &str) -> Option<Live> {
+    live().get(thread).cloned()
+}
+
+/// A thread's last words, read now (a run that settled before the follower read its end).
+pub fn last_words(d: &Daemon, thread: &str) -> Option<String> {
+    let c = connect(d).ok()?;
+    let m = c
+        .call(
+            "t3_thread_read",
+            json!({"threadId": thread, "view": "messages", "limit": 6, "maxCharsPerItem": 1500}),
+        )
+        .ok()?;
+    m["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|i| {
+            i["type"] == "assistant_message"
+                && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+        })
+        .and_then(|i| i["text"].as_str().map(str::to_string))
+}
+
+/// A run settled: what she knows of the thread says so at once (not "running" until the next read).
+pub fn settled(thread: &str, outcome: &str, last_reply: Option<String>) {
+    if let Some(l) = live().get_mut(thread) {
+        l.state = if outcome == "completed" {
+            "done".into()
+        } else {
+            outcome.to_string()
+        };
+        if last_reply.is_some() {
+            l.last_reply = last_reply;
         }
     }
 }

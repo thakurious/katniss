@@ -4554,3 +4554,72 @@ fn a23_text_mode_is_text_only() {
     );
     no_mismatch(&fx.root);
 }
+
+/// A24: a thread she sends to (typed, text mode) is followed live: the send reaches T3 as `message`; while it runs she
+/// knows its newest step from her context; when it settles with no summary of its own, the news carries its last words
+/// (not its first message), and being typed, all of it is text only.
+#[test]
+fn a24_a_thread_she_sends_to_is_followed_live_and_reported_from_its_last_words() {
+    let t3 = T3Fake::start("follow", 6.0);
+    std::fs::write(t3.dir.join("output.json"), r#"{"needs_you": false}"#).unwrap();
+    let fx = start_caps(
+        "dfollow",
+        &t3.config(),
+        STREAMS_SEED,
+        Some("40:50"),
+        DIRECTOR,
+        &["island", "island-voice", "island-console"],
+    );
+    fx.root.tape(json!([
+        {"expect": ["ask the auth thread to add MFA", "Typed in text mode"],
+         "steps": [{"tool": "coding_send", "args": {"thread": "the auth thread", "text": "Add MFA."}, "expect": "ran at once"}],
+         "final": "topic: Auth\n[calm] Sent to the auth thread; I'm following it."},
+        {"expect": ["how's the auth thread going?", "Coding threads you follow", "Run the auth tests", "running"],
+         "steps": [], "final": "topic: Auth\n[calm] It's running the auth tests."},
+        {"expect": ["News", "committed the fix", "(done"],
+         "steps": [], "final": "topic: Auth\n[pleased] The auth thread is done: it committed the fix."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed_text(&mut p, "ask the auth thread to add MFA");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    let send = t3
+        .calls()
+        .into_iter()
+        .find(|c| c.starts_with("t3_thread_send "))
+        .expect("sent to T3");
+    assert!(
+        send.contains(r#""message": "Add MFA.""#) && !send.contains(r#""text""#),
+        "{send}"
+    );
+    let origin: String = fx
+        .root
+        .one("SELECT origin FROM assistant_tasks WHERE kind = 'watch_t3_run'");
+    assert!(origin.contains(r#""mode":"text""#), "{origin}");
+    // The follower reads it within a poll or two.
+    std::thread::sleep(Duration::from_millis(2500));
+    let (_, ev) = typed_text(&mut p, "how's the auth thread going?");
+    assert_eq!(
+        last(&ev)["say"],
+        "It's running the auth tests.",
+        "{}",
+        last(&ev)
+    );
+    // It settles (6 s after the send) with no summary of its own: the news, from its last words, as text.
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE say LIKE '%committed the fix%' AND state = 'done'");
+        if n == 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "the news never came");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let spoken: i64 = fx.root.one(
+        "SELECT COUNT(*) FROM assistant_lines WHERE slot NOT IN ('earcon') AND outcome = 'said'",
+    );
+    assert_eq!(spoken, 0, "typed work is reported as text only");
+    no_mismatch(&fx.root);
+}

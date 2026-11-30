@@ -240,7 +240,13 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
             "said",
         );
         super::engine::attention_changed();
-        super::director::news(d, &lines);
+        // Aloud unless every item is about work asked for by typing (D58 (5): text mode is text only).
+        let aloud = now_items.iter().any(|n| {
+            n.task
+                .and_then(|t| tasks::get(&d.db(), t))
+                .is_none_or(|t| t.origin["mode"].as_str() != Some("text"))
+        });
+        super::director::news(d, &lines, aloud);
         return;
     }
     let lines: Vec<(String, Option<String>)> = now_items

@@ -754,7 +754,8 @@ Item {
                 width: turn.width
                 sourceComponent: block.modelData.type === "results" ? resultsCard
                                                                      : block.modelData.type === "suggestions" ? suggestionsRow
-                                                                                                             : block.modelData.type === "preview" ? previewFrame : textBlock
+                                                                                                             : block.modelData.type === "preview" ? previewFrame
+                                                                                                                                                  : block.modelData.type === "thread" ? threadCard : textBlock
                 // Each card declares what it draws; the Loader hands it over.
                 onLoaded: {
                     root.cardsBuilt++
@@ -1149,6 +1150,163 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: root.action("suggest:" + String(chip.modelData))
+          }
+        }
+      }
+    }
+  }
+
+  Component {
+    id: threadCard
+    // A coding thread she follows, live (A24): its state and time, its newest steps (newest last), its branch and PR,
+    // its last words once done; Open in T3 and, while it runs, Stop it.
+    Rectangle {
+      id: tc
+      property var b: ({})
+      property var buttons: []
+      readonly property bool running: tc.b.state === "running"
+      readonly property bool needs: tc.b.state === "needs you"
+      readonly property var steps: tc.b.steps || []
+      implicitHeight: tcCol.implicitHeight + Tokens.px(28)
+      radius: Tokens.px(14)
+      color: Tokens.islandTrack
+      border.width: tc.needs ? 1 : 0
+      border.color: Tokens.islandGlow
+      Column {
+        id: tcCol
+        x: Tokens.px(16)
+        y: Tokens.px(14)
+        width: parent.width - Tokens.px(32)
+        spacing: Tokens.px(9)
+        Item {
+          width: parent.width
+          height: tcTitle.implicitHeight
+          Text {
+            id: tcTitle
+            width: parent.width - tcState.implicitWidth - Tokens.px(12)
+            text: tc.b.title || "Coding thread"
+            elide: Text.ElideRight
+            color: Tokens.islandInk
+            font.family: Type.sans
+            font.pixelSize: Type.caption.size + 1
+            font.weight: Font.DemiBold
+          }
+          Text {
+            id: tcState
+            anchors.right: parent.right
+            text: (tc.b.minutes !== undefined && tc.b.minutes !== null ? tc.b.minutes + " min · " : "") + (tc.b.state || "")
+            color: tc.needs ? Tokens.islandGlowText : (tc.b.state === "failed" ? Tokens.islandWarning : Tokens.islandDim)
+            font.family: Type.mono
+            font.pixelSize: Type.caption.size
+          }
+        }
+        // While it runs, her light moves along a track.
+        Rectangle {
+          id: tcTrack
+          visible: tc.running
+          width: tcCol.width
+          height: 3
+          radius: height / 2
+          color: Tokens.islandTrack
+          clip: true
+          Rectangle {
+            width: tcTrack.width * 0.3
+            height: tcTrack.height
+            radius: height / 2
+            color: Tokens.islandGlow
+            XAnimator on x {
+              from: -tcTrack.width * 0.3
+              to: tcTrack.width
+              duration: Motion.loopEdgeSweep
+              loops: Animation.Infinite
+              running: tc.running && root.animating
+            }
+          }
+        }
+        Repeater {
+          model: tc.steps
+          delegate: Row {
+            id: st
+            required property var modelData
+            required property int index
+            readonly property bool current: tc.running && st.index === tc.steps.length - 1
+            spacing: Tokens.px(8)
+            Item {
+              width: Tokens.px(14)
+              height: Tokens.px(18)
+              Icon {
+                anchors.centerIn: parent
+                visible: !st.current
+                name: "check"
+                size: Tokens.px(12)
+                color: Tokens.islandSuccess
+              }
+              Rectangle {
+                anchors.centerIn: parent
+                visible: st.current
+                width: Tokens.px(7)
+                height: width
+                radius: width / 2
+                color: Tokens.islandGlow
+              }
+            }
+            Text {
+              width: tcCol.width - Tokens.px(22)
+              text: String(st.modelData)
+              elide: Text.ElideRight
+              color: st.current ? Tokens.islandInk : Tokens.islandDim
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+          }
+        }
+        Text {
+          visible: !!tc.b.summary
+          width: parent.width
+          text: String(tc.b.summary || "")
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+          maximumLineCount: 4
+          elide: Text.ElideRight
+          color: Tokens.islandInk
+          font.family: Type.sans
+          font.pixelSize: Type.body.size
+        }
+        Text {
+          visible: !!tc.b.branch || (tc.b.prs || 0) > 0
+          text: (tc.b.branch ? tc.b.branch : "") + ((tc.b.prs || 0) > 0 ? (tc.b.branch ? " · " : "") + tc.b.prs + " open PR" : "")
+          color: Tokens.islandDim
+          font.family: Type.mono
+          font.pixelSize: Type.caption.size
+        }
+        Row {
+          spacing: Tokens.px(6)
+          Repeater {
+            model: tc.running ? [{"id": "t3open", "label": "Open in T3"}, {"id": "t3stop", "label": "Stop it"}] : [{"id": "t3open", "label": "Open in T3"}]
+            delegate: Rectangle {
+              id: tbtn
+              required property var modelData
+              width: tbtnText.implicitWidth + Tokens.px(28)
+              height: Tokens.px(30)
+              radius: height / 2
+              color: tbtnMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+              Text {
+                id: tbtnText
+                anchors.centerIn: parent
+                text: tbtn.modelData.label
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+                font.weight: Font.Medium
+              }
+              MouseArea {
+                id: tbtnMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action(tbtn.modelData.id + ":" + tc.b.thread)
+              }
+            }
           }
         }
       }

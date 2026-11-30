@@ -654,10 +654,97 @@ fn changes_are_read_from_the_threads_folder() {
         &m(json!({"thread": "otp retry", "show": "changes"})),
     )
     .unwrap();
-    assert_eq!(
-        r["said"],
-        "OTP retry backoff changed 2 files: 2 lines added, 1 removed."
+    assert_eq!(r["said"], "OTP retry backoff: 2 uncommitted files (+2 −1).");
+}
+
+/// 2026-11-30: T3 pages the newest items oldest first; the last reply is the page's last, and the activity is told
+/// newest first.
+#[test]
+fn the_last_reply_is_the_newest_and_activity_is_newest_first() {
+    let d = daemon("newest");
+    let f = Fake::new(|tool, a| match tool {
+        "t3_thread_read" if a["view"] == "messages" => Ok(
+            json!({"thread": thread_json(a["threadId"].as_str().unwrap_or("")), "items": [
+            {"type": "assistant_message", "text": "The ticket is thin, so I'll read the webhook code.", "status": "completed"},
+            {"type": "tool", "title": "Edit callback.ts", "status": "completed"},
+            {"type": "assistant_message", "text": "Committed the fix: late delivery failures are now recorded.", "status": "completed"}]}),
+        ),
+        "t3_thread_read" => Ok(
+            json!({"thread": thread_json(a["threadId"].as_str().unwrap_or("")), "items": [
+            {"type": "tool", "title": "Read webhook.ts", "status": "completed"},
+            {"type": "tool", "title": "Run the tests", "status": "completed"}]}),
+        ),
+        _ => t3(tool, a),
+    });
+    let r = thread_with(&d, &f, &m(json!({"thread": "otp retry", "show": "reply"}))).unwrap();
+    assert!(
+        r["reply"]
+            .as_str()
+            .unwrap()
+            .starts_with("Committed the fix"),
+        "{r}"
     );
+    let r = thread_with(
+        &d,
+        &f,
+        &m(json!({"thread": "otp retry", "show": "activity"})),
+    )
+    .unwrap();
+    assert_eq!(r["activity"][0]["title"], "Run the tests", "{r}");
+}
+
+/// 2026-11-30: a thread that committed its work on its branch has changes (it read as "no changes").
+#[test]
+fn a_thread_s_commits_on_its_branch_are_its_changes() {
+    let d = daemon("branch");
+    let repo = std::env::temp_dir().join(format!("katniss-t3-branch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    git(&["checkout", "-qb", "fix/webhooks"]);
+    std::fs::write(repo.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    git(&["commit", "-qam", "Record late delivery failures"]);
+    git(&["checkout", "-q", "main"]);
+    let path = repo.to_string_lossy().into_owned();
+    let f = Fake::new(move |tool, a| match tool {
+        "t3_thread_read" => {
+            let mut t = thread_json(a["threadId"].as_str().unwrap_or(""));
+            t["worktreePath"] = json!(path);
+            t["branch"] = json!("fix/webhooks");
+            Ok(json!({"thread": t}))
+        }
+        _ => t3(tool, a),
+    });
+    let r = thread_with(
+        &d,
+        &f,
+        &m(json!({"thread": "otp retry", "show": "changes"})),
+    )
+    .unwrap();
+    let said = r["said"].as_str().unwrap();
+    assert!(said.contains("1 commit on fix/webhooks"), "{said}");
+    assert_eq!(
+        r["changes"]["committed"]["subjects"][0],
+        "Record late delivery failures"
+    );
+    let _ = std::fs::remove_dir_all(&repo);
 }
 
 #[test]

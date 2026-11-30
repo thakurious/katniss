@@ -243,7 +243,19 @@ fn run_event(d: &Arc<Daemon>, t: &Task, kind: &str, id: &str, ev: &Value) {
         "thread.run_settled" => {
             let outcome = ev["outcome"].as_str().unwrap_or("completed");
             let out = &ev["output"];
-            let gist = out["said"].as_str().map(|s| first_sentence(s, 160));
+            // Its own summary, else its last words as last read (never its first message: 2026-11-30).
+            let thread = t.condition["thread"].as_str().unwrap_or("");
+            let gist = out["said"]
+                .as_str()
+                .map(|s| first_sentence(s, 160))
+                .or_else(|| {
+                    let words = crate::t3::live_of(thread)
+                        .and_then(|l| l.last_reply)
+                        .or_else(|| crate::t3::last_words(d, thread));
+                    crate::t3::settled(thread, outcome, words.clone());
+                    words.map(|r| first_sentence(&r, 240))
+                });
+            crate::t3::settled(thread, outcome, None);
             let (said, offer, priority) = match outcome {
                 "completed" => {
                     let said = match &gist {

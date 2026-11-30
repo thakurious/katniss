@@ -4589,6 +4589,8 @@ pub fn console_block() -> Value {
                     wide = true;
                 }
             }
+            // The coding threads this tab follows, live (A24).
+            blocks.extend(crate::t3::live_cards(c.id));
             for pr in &t.proposals {
                 if let Proposal::Pending { title, preview, .. } = pr {
                     blocks.push(json!({"type": "preview", "title": title, "text": preview}));

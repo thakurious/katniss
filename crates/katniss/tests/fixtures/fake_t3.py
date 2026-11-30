@@ -68,6 +68,11 @@ def call_tool(name, args):
     with open(path("calls.log"), "a") as f:
         f.write(name + " " + json.dumps(args, sort_keys=True) + "\n")
     if name == "t3_thread_send":
+        # As the real T3 (2026-11-30): the prompt is `message`; anything else is refused.
+        allowed = {"environmentId", "threadId", "message", "mode", "freshContext", "outputSchema", "clientRequestId"}
+        extra = [k for k in args if k not in allowed]
+        if extra:
+            raise ValueError(f'Unknown argument "{extra[0]}". Accepted arguments: ' + ", ".join(sorted(allowed)))
         tid = args.get("threadId")
         set_thread(tid, "running")
         if not os.path.exists(path("no-settle")):
@@ -85,8 +90,20 @@ def call_tool(name, args):
         if args.get("view") not in (None, "messages", "activity"):
             raise ValueError("unknown view")
         t = threads().get(args.get("threadId"), {"status": "running"})
-        return {"thread": {"threadId": args.get("threadId"), "status": t["status"],
-                           "latestRunId": "run-last"}, "items": [], "output": t.get("output")}
+        done = t["status"] != "running"
+        # As the real T3: the newest page, oldest first; a branch, its times, its PRs.
+        if args.get("view") == "activity":
+            items = [{"type": "tool", "title": "Read webhook.ts", "status": "completed"},
+                     {"type": "tool", "title": "Run the auth tests", "status": "completed" if done else "running"}]
+        else:
+            items = [{"type": "assistant_message", "text": "The ticket is thin, so I'll read the webhook code.", "status": "completed"}]
+            if done:
+                items.append({"type": "assistant_message", "status": "completed",
+                              "text": "Committed the fix: late delivery failures are now recorded, and 4 tests were added."})
+        return {"thread": {"threadId": args.get("threadId"), "title": "Auth thread", "status": t["status"],
+                           "latestRunId": "run-last", "branch": "fix/auth-mfa", "openPullRequestCount": 0,
+                           "createdAt": "2026-11-30T09:24:01.307Z", "updatedAt": "2026-11-30T09:28:27.479Z"},
+                "items": items, "output": t.get("output")}
     return {"ok": True}
 
 

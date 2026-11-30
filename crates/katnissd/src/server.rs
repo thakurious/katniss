@@ -597,7 +597,11 @@ fn assistant_call(
     }
     // A watch, a draft and a coding prompt belong to the stream that asked for them.
     let mut req = req.clone();
-    if matches!(req.op.as_str(), "task_watch" | "draft_start" | "t3_send") && conv != 0 {
+    if matches!(
+        req.op.as_str(),
+        "task_watch" | "draft_start" | "t3_send" | "t3_start"
+    ) && conv != 0
+    {
         req.params.entry("conversation").or_insert(json!(conv));
     }
     let req = &req;

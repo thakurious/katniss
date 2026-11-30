@@ -556,6 +556,26 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
             let _ = engine::console_op(d, "console_state", &q);
             crate::assistant::engine::attention_changed();
         }
+        // A coding thread's card (A24): open it in T3, or stop it (the person's own click).
+        a if a.starts_with("t3open:") || a.starts_with("t3stop:") => {
+            let (what, thread) = a.split_once(':').unwrap_or(("", ""));
+            if !thread.is_empty() {
+                let mut q = Map::new();
+                q.insert("thread".into(), json!(thread));
+                let d2 = d.clone();
+                let stop = what == "t3stop";
+                std::thread::spawn(move || {
+                    let r = if stop {
+                        crate::t3_ops::stop(&d2, &q)
+                    } else {
+                        crate::t3_ops::open(&d2, &q)
+                    };
+                    if let Err((_, e)) = r {
+                        eprintln!("katnissd: thread card: {e}");
+                    }
+                });
+            }
+        }
         // The person's own tabs (A23): a new one, or one closed.
         "newtab" => {
             let _ = engine::console_op(d, "console_new_tab", &Map::new());

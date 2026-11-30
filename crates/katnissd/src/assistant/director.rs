@@ -1006,7 +1006,17 @@ fn now_block(d: &Arc<Daemon>) -> String {
             .collect();
         parts.push(format!("watching for you: {}", names.join(", ")));
     }
-    format!("Now: {}.\n", parts.join("; "))
+    let mut out = format!("Now: {}.\n", parts.join("; "));
+    // The coding threads she follows, as they are now (A24: answer "how's it going?" from this, read the thread for
+    // more; report what it did from its own last words, never from its first message).
+    let threads = crate::t3::live_lines();
+    if !threads.is_empty() {
+        out.push_str("Coding threads you follow:\n");
+        for l in threads {
+            out.push_str(&format!("- {l}\n"));
+        }
+    }
+    out
 }
 
 fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) -> String {
@@ -1358,11 +1368,12 @@ pub fn decide(
 }
 
 /// News at a pause (the announcer chose the moment, D51 (4)): she decides whether and how to say it (D56 (9)).
-pub fn news(d: &Arc<Daemon>, items: &[String]) {
+pub fn news(d: &Arc<Daemon>, items: &[String], aloud: bool) {
     if items.is_empty() {
         return;
     }
-    let speak = eng::config(d).assistant.speak;
+    // News of work asked for in text mode is told as text (D58 (5)).
+    let speak = eng::config(d).assistant.speak && aloud;
     enqueue(
         d,
         Req {

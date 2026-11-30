@@ -811,8 +811,10 @@ fn thread_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
             out["said"] = json!(s);
         }
         "reply" => {
-            let r = t.call("t3_thread_read", json!({"threadId": id, "view": "messages", "limit": 6, "maxCharsPerItem": 4000})).map_err(failed)?;
-            let last = r["items"].as_array().into_iter().flatten().find(|i| {
+            let r = t.call("t3_thread_read", json!({"threadId": id, "view": "messages", "limit": 10, "maxCharsPerItem": 4000})).map_err(failed)?;
+            // T3 gives the newest page oldest first: the last reply is the last one (2026-11-30: the first of the page
+            // was read as the last, and a finished thread's summary came out as its opening line).
+            let last = r["items"].as_array().into_iter().flatten().rev().find(|i| {
                 i["type"] == "assistant_message"
                     && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
             });
@@ -832,10 +834,12 @@ fn thread_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
                     json!({"threadId": id, "view": "activity", "limit": 8, "maxCharsPerItem": 300}),
                 )
                 .map_err(failed)?;
+            // Newest first (T3's page comes oldest first).
             let items: Vec<Value> = r["items"]
                 .as_array()
                 .into_iter()
                 .flatten()
+                .rev()
                 .map(|i| json!({"type": i["type"], "title": i["title"].as_str().map(clean), "status": i["status"],
                                 "text": i["text"].as_str().map(|s| first_sentence(&clean(s), 160))}))
                 .collect();
@@ -891,14 +895,37 @@ fn thread_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
                 return Ok(out);
             };
             let (files, added, removed, stat) = diff_stat(&path);
-            out["changes"] = json!({"path": path, "files": files, "added": added, "removed": removed, "stat": stat});
-            out["said"] = json!(if files == 0 {
-                format!("{title} has no uncommitted changes.")
-            } else {
-                format!(
-                    "{title} changed {files} file{}: {added} lines added, {removed} removed.",
+            // What it committed on its branch (2026-11-30: a thread that committed its work read as "no changes").
+            let branch = th["branch"].as_str().filter(|b| !b.is_empty());
+            let committed = branch.and_then(|b| branch_stat(&path, b));
+            let prs = th["openPullRequestCount"].as_i64().unwrap_or(0);
+            out["changes"] = json!({"path": path, "files": files, "added": added, "removed": removed, "stat": stat,
+                                    "branch": branch, "committed": committed, "open_prs": prs});
+            let mut parts = Vec::new();
+            if let Some(c) = &committed {
+                let n = c["commits"].as_u64().unwrap_or(0);
+                if n > 0 {
+                    parts.push(format!(
+                        "{n} commit{} on {} ({})",
+                        if n == 1 { "" } else { "s" },
+                        branch.unwrap_or("its branch"),
+                        c["shortstat"].as_str().unwrap_or("").trim()
+                    ));
+                }
+            }
+            if files > 0 {
+                parts.push(format!(
+                    "{files} uncommitted file{} (+{added} −{removed})",
                     if files == 1 { "" } else { "s" }
-                )
+                ));
+            }
+            if prs > 0 {
+                parts.push(format!("{prs} open PR{}", if prs == 1 { "" } else { "s" }));
+            }
+            out["said"] = json!(if parts.is_empty() {
+                format!("{title} has no changes: nothing committed, nothing uncommitted, no PR.")
+            } else {
+                format!("{title}: {}.", parts.join("; "))
             });
         }
         "question" => {
@@ -1318,6 +1345,35 @@ fn expand(d: &Daemon, path: &str) -> String {
 }
 
 /// The default branch of a checkout as `origin/<branch>` (for a new worktree), read locally.
+/// What a branch holds beyond the default branch: its commits and their short stat (`git diff --shortstat base...b`).
+fn branch_stat(path: &str, branch: &str) -> Option<Value> {
+    let base = default_base(path).unwrap_or_else(|| "main".into());
+    if base.ends_with(branch) || branch == base {
+        return None;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let range = format!("{base}..{branch}");
+    let commits: u64 = git(&["rev-list", "--count", &range])?.parse().ok()?;
+    let shortstat =
+        git(&["diff", "--shortstat", &format!("{base}...{branch}")]).unwrap_or_default();
+    let log = git(&["log", "--format=%s", "-n", "5", &range]).unwrap_or_default();
+    Some(
+        json!({"base": base, "commits": commits, "shortstat": shortstat,
+                "subjects": log.lines().collect::<Vec<_>>()}),
+    )
+}
+
 fn default_base(root: &str) -> Option<String> {
     let o = std::process::Command::new("git")
         .args([
@@ -2315,8 +2371,18 @@ fn confirmed_with(t: &dyn Tools, d: &Daemon, a: &integ::Confirmed) -> Result<Val
                 .or_else(|| r["thread"]["threadId"].as_str())
                 .unwrap_or("")
                 .to_string();
+            // She follows what she starts (2026-11-30: a thread she started was never followed).
+            let title = pl["title"].as_str().unwrap_or("the thread");
+            crate::t3::follow(
+                d,
+                &id,
+                title,
+                pl["conversation"].as_i64(),
+                a.action.id,
+                r["runId"].as_str(),
+            );
             Ok(
-                json!({"thread": id, "said": format!("Started {}. I'll tell you when it's done.", pl["title"].as_str().unwrap_or("the thread"))}),
+                json!({"thread": id, "said": format!("Started {title}. I'm following it and will tell you what it finds.")}),
             )
         }
         "answer" => {
