@@ -337,6 +337,14 @@ fn stream_loop(d: &Arc<Daemon>, name: &'static str) {
             }
             if what == "event" {
                 if let Some(mut ev) = milestone(&p["data"]) {
+                    // A run's end carries no output: read what it returned (its own summary and next step).
+                    if ev["type"] == "thread.run_settled" && ev["output"].is_null() {
+                        if let Some(t) = ev["threadId"].as_str() {
+                            if let Some(o) = run_output(&c, t, ev["runId"].as_str()) {
+                                ev["output"] = o;
+                            }
+                        }
+                    }
                     // A PR's wake names no head: read it, so an armed merge still sees a push since the yes (A18.7).
                     if ev["type"] == "pr.watch_wake" && ev["head"].is_null() {
                         if let Some(n) = ev["number"].as_i64() {
@@ -486,8 +494,13 @@ fn reconcile(d: &Arc<Daemon>, c: &T3) {
                 .as_str()
                 .or_else(|| r["runId"].as_str())
                 .unwrap_or("last");
+            let output = if r["output"].is_object() {
+                Some(r["output"].clone())
+            } else {
+                run_output(c, thread, Some(run))
+            };
             let ev = json!({"id": format!("reconcile:{thread}:{run}"), "type": "thread.run_settled",
-                            "threadId": thread, "outcome": outcome, "output": r["output"]});
+                            "threadId": thread, "outcome": outcome, "output": output});
             crate::assistant::watch::t3_event(d, &ev);
         }
     }
@@ -601,7 +614,8 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
         if ours && t.state != "done" {
             if let Some(outcome) = outcome_of(status) {
                 fire.push(json!({"id": format!("reconcile:{thread}:{}", if run_now.is_empty() { "last" } else { run_now }),
-                                 "type": "thread.run_settled", "threadId": thread, "outcome": outcome}));
+                                 "type": "thread.run_settled", "threadId": thread, "outcome": outcome,
+                                 "output": run_output(c, thread, Some(run_now))}));
             } else if state == "needs you"
                 && t.state == "active"
                 && STREAMING.load(std::sync::atomic::Ordering::SeqCst) == 0
@@ -632,23 +646,9 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
             .collect();
         // Done: its own last words, the summary she reports (not the first line of the page).
         let last_reply = if state != "running" {
-            c.call(
-                "t3_thread_read",
-                json!({"threadId": thread, "view": "messages", "limit": 6, "maxCharsPerItem": 1500}),
-            )
-            .ok()
-            .and_then(|m| {
-                m["items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .rev()
-                    .find(|i| {
-                        i["type"] == "assistant_message"
-                            && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
-                    })
-                    .and_then(|i| i["text"].as_str().map(str::to_string))
-            })
+            c.call("t3_thread_read", reply_read(thread))
+                .ok()
+                .and_then(|m| run_reply(&m))
         } else {
             None
         };
@@ -784,22 +784,51 @@ pub fn live_of(thread: &str) -> Option<Live> {
 /// A thread's last words, read now (a run that settled before the follower read its end).
 pub fn last_words(d: &Daemon, thread: &str) -> Option<String> {
     let c = connect(d).ok()?;
-    let m = c
-        .call(
-            "t3_thread_read",
-            json!({"threadId": thread, "view": "messages", "limit": 6, "maxCharsPerItem": 1500}),
-        )
-        .ok()?;
-    m["items"]
+    let m = c.call("t3_thread_read", reply_read(thread)).ok()?;
+    run_reply(&m)
+}
+
+/// The read that holds a finished run's whole reply.
+pub fn reply_read(thread: &str) -> Value {
+    json!({"threadId": thread, "view": "messages", "limit": 12, "maxCharsPerItem": 12000})
+}
+
+/// What the latest run replied, whole: every message it wrote, oldest first (a run that answers with a table and then
+/// "I've submitted the output" said both; 2026-11-30 she read only the last line and thought the numbers were hidden).
+/// A page without run ids: its newest message.
+pub fn run_reply(read: &Value) -> Option<String> {
+    let items: Vec<&Value> = read["items"]
         .as_array()
         .into_iter()
         .flatten()
-        .rev()
-        .find(|i| {
+        .filter(|i| {
             i["type"] == "assistant_message"
                 && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
         })
-        .and_then(|i| i["text"].as_str().map(str::to_string))
+        .collect();
+    let latest = read["thread"]["latestRunId"].as_str();
+    let of_run: Vec<&str> = items
+        .iter()
+        .filter(|i| latest.is_some() && i["runId"].as_str() == latest)
+        .filter_map(|i| i["text"].as_str())
+        .collect();
+    if of_run.is_empty() {
+        return items
+            .last()
+            .and_then(|i| i["text"].as_str().map(str::to_string));
+    }
+    Some(of_run.join("\n\n"))
+}
+
+/// What a finished run returned against the output schema it was sent with (`said`, `needs_you`, `next`), read with
+/// `t3_thread_wait`, which answers at once for a run that has ended (API-NOTES §7); none when it submitted nothing.
+pub fn run_output(c: &T3, thread: &str, run: Option<&str>) -> Option<Value> {
+    let mut args = json!({"threadId": thread, "timeoutMs": 1000});
+    if let Some(r) = run.filter(|r| !r.is_empty() && *r != "last") {
+        args["runId"] = json!(r);
+    }
+    let r = c.call("t3_thread_wait", args).ok()?;
+    r.get("output").filter(|o| o.is_object()).cloned()
 }
 
 /// A run settled: what she knows of the thread says so at once (not "running" until the next read).

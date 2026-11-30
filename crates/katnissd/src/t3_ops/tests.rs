@@ -827,3 +827,43 @@ fn every_t3_capability_is_dispatched_and_every_tool_place_names_a_real_capabilit
         );
     }
 }
+
+/// 2026-11-30 (the analytics thread): a run answers with its table, then, asked for an output, "I've submitted the
+/// output". The reply is the whole run (an earlier run's message left out), and what it submitted is read with
+/// `t3_thread_wait`; she had read only the last line and thought the numbers were hidden.
+#[test]
+fn a_finished_run_is_read_whole_with_its_output() {
+    let d = daemon("whole");
+    let f = Fake::new(|tool, a| match tool {
+        "t3_thread_read" if a["view"] == "messages" => {
+            let id = a["threadId"].as_str().unwrap_or("");
+            let mut th = thread_json(id);
+            th["status"] = json!("completed");
+            let run = th["latestRunId"].as_str().unwrap_or("").to_string();
+            Ok(json!({"thread": th, "items": [
+                {"type": "assistant_message", "runId": "run:older", "text": "All seven runs succeeded.", "status": "completed"},
+                {"type": "user_message", "runId": run, "text": "Give me the numbers.", "status": "completed"},
+                {"type": "assistant_message", "runId": run, "text": "| Run | Read |\n|---|---|\n| 11-23 | 6,517,280 |", "status": "completed"},
+                {"type": "assistant_message", "runId": run, "text": "I've submitted the output.", "status": "completed"}]}))
+        }
+        "t3_thread_wait" => Ok(
+            json!({"threadId": a["threadId"], "status": "completed", "timedOut": false,
+                                      "output": {"said": "Tabulated the rows for Nov 23 to 29.", "needs_you": false}}),
+        ),
+        _ => t3(tool, a),
+    });
+    let r = thread_with(&d, &f, &m(json!({"thread": "otp retry", "show": "reply"}))).unwrap();
+    let reply = r["reply"].as_str().unwrap();
+    assert!(
+        reply.contains("6,517,280") && reply.contains("submitted the output"),
+        "{r}"
+    );
+    assert!(
+        !reply.contains("All seven runs"),
+        "only the latest run: {r}"
+    );
+    assert_eq!(
+        r["output"]["said"], "Tabulated the rows for Nov 23 to 29.",
+        "{r}"
+    );
+}

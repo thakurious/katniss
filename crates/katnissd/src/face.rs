@@ -324,7 +324,8 @@ fn activity(f: &Face, quiet: bool, att: &Value, work: &[Value]) -> Value {
         let (label, opens) = match b.as_str() {
             "stop" => ("Stop", false),
             "send" => ("Send", false),
-            "show" => ("Show", true),
+            // Her console on this conversation (A24; it opened the launcher's retired Assistant view, 2026-11-30).
+            "show" => ("Show", false),
             "cancel" => ("Cancel", false),
             "undo" => ("Undo", false),
             _ => continue,
@@ -523,6 +524,15 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
         }
         "undo" => {
             engine::undo_op(d, 0, &p);
+        }
+        "show" => {
+            let mut q = Map::new();
+            if conv != 0 {
+                q.insert("stream".into(), json!(conv));
+            }
+            q.insert("focus".into(), json!(false));
+            let _ = engine::console_op(d, "console_open", &q);
+            engine::attention_changed();
         }
         // Her console (A21): every click is an op (D40).
         a if a.starts_with("tab:") => {
@@ -976,7 +986,9 @@ mod tests {
         let a = activity(&f, true, &json!({}), &[]);
         assert_eq!(a["title"], "Send to Jazer Ross on Slack");
         assert_eq!(a["voice"]["quiet"], true);
-        assert_eq!(a["actions"][1]["opens"]["view_id"], "assistant");
+        // Show opens her console on the conversation (an op), not a launcher view.
+        assert_eq!(a["actions"][1]["id"], "show");
+        assert!(a["actions"][1].get("opens").is_none(), "{a}");
         assert!(a["voice"]["tools"]
             .as_array()
             .unwrap()

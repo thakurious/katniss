@@ -4034,7 +4034,15 @@ Reduce Motion); it takes its time to live again when all is done. Tests: `a18_ac
 stream, told within 3 s), `a24_without_t3_events_a_finished_run_is_told_within_seconds` (streams down: told within 5 s
 of an end 20 s in; fails on the old poller), `milestones_take_the_watchers_shape`, the face's unit test, island harness
 states `voice-work-one` / `voice-work-many`, `spikes/a24/pill` on the real GPU, and the opt-in
-`katniss-connect/tests/t3_live_events.rs` against the live T3 (90 milestones replayed). A real PR wake has no head SHA:
+`katniss-connect/tests/t3_live_events.rs` against the live T3 (90 milestones replayed). **After the first live run (2026-11-30, 20:30):** she said the analytics thread "put the numbers into a structured output
+I can't read" and prepared a follow-up asking it to write them out; the Island's Show opened the launcher. Read in T3:
+the run had written the whole table as a message, then "I've submitted the output" (the output schema Katniss sends
+makes T3 ask for it); Katniss read only the newest message, and never read the output (only `t3_thread_wait` returns
+it). Now a finished run's reply is all its messages (`t3::run_reply`, for the follower, the news and `t3_thread
+{show: reply}`), its output is read with `t3_thread_wait` on every end (stream, follower, reconcile) and given to her
+tool too; Show on her face opens her console on that conversation (`console_open {stream}`). Tests
+`a_finished_run_is_read_whole_with_its_output`, the fake T3 now ends a run as the real one does (no output on the
+milestone; the table then the closing line), the face's unit test. A real PR wake has no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).
 

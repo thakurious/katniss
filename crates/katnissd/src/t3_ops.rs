@@ -811,20 +811,27 @@ fn thread_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
             out["said"] = json!(s);
         }
         "reply" => {
-            let r = t.call("t3_thread_read", json!({"threadId": id, "view": "messages", "limit": 10, "maxCharsPerItem": 4000})).map_err(failed)?;
-            // T3 gives the newest page oldest first: the last reply is the last one (2026-11-30: the first of the page
-            // was read as the last, and a finished thread's summary came out as its opening line).
-            let last = r["items"].as_array().into_iter().flatten().rev().find(|i| {
-                i["type"] == "assistant_message"
-                    && i["text"].as_str().is_some_and(|s| !s.trim().is_empty())
-            });
-            match last {
-                Some(i) => {
-                    let text = clean(i["text"].as_str().unwrap_or(""));
-                    out["reply"] = json!(text);
+            let r = t
+                .call("t3_thread_read", crate::t3::reply_read(&id))
+                .map_err(failed)?;
+            // The latest run's whole reply, every message of it (2026-11-30: a run answered with a table, then "I've
+            // submitted the output"; only that last line was read, and the numbers looked hidden).
+            match crate::t3::run_reply(&r) {
+                Some(text) => {
+                    let text = clean(&text);
                     out["said"] = json!(format!("{title} said: {}", first_sentence(&text, 200)));
+                    out["reply"] = json!(text);
                 }
                 None => out["said"] = json!(format!("{title} hasn't replied yet.")),
+            }
+            // What the run returned against its output schema, when it has ended (read at once).
+            if state_word(&th) != "running" {
+                if let Ok(w) = t.call("t3_thread_wait", json!({"threadId": id, "timeoutMs": 1000}))
+                {
+                    if w["output"].is_object() {
+                        out["output"] = w["output"].clone();
+                    }
+                }
             }
         }
         "activity" => {

@@ -65,8 +65,9 @@ def settle(tid):
     except FileNotFoundError:
         output = {"said": "MFA is behind a flag and the tests pass.", "needs_you": False}
     set_thread(tid, "completed", output)
+    # As the real T3: the milestone carries no output; it is read with `t3_thread_wait`.
     add_event({"type": "thread.run_settled", "threadId": tid, "runId": "run-last", "outcome": "completed",
-               "output": output, "isSubagentChild": False})
+               "isSubagentChild": False})
 
 
 def call_tool(name, args):
@@ -101,14 +102,27 @@ def call_tool(name, args):
             items = [{"type": "tool", "title": "Read webhook.ts", "status": "completed"},
                      {"type": "tool", "title": "Run the auth tests", "status": "completed" if done else "running"}]
         else:
-            items = [{"type": "assistant_message", "text": "The ticket is thin, so I'll read the webhook code.", "status": "completed"}]
+            # An earlier run's message, then the latest run's: its answer, then (asked for an output) a closing line,
+            # as the real threads write them (2026-11-30).
+            items = [{"type": "assistant_message", "runId": "run-first", "status": "completed",
+                      "text": "The ticket is thin, so I'll read the webhook code."}]
             if done:
-                items.append({"type": "assistant_message", "status": "completed",
+                items.append({"type": "assistant_message", "runId": "run-last", "status": "completed",
                               "text": "Committed the fix: late delivery failures are now recorded, and 4 tests were added."})
+                items.append({"type": "assistant_message", "runId": "run-last", "status": "completed",
+                              "text": "I've submitted the output."})
         return {"thread": {"threadId": args.get("threadId"), "title": "Auth thread", "status": t["status"],
                            "latestRunId": "run-last", "branch": "fix/auth-mfa", "openPullRequestCount": 0,
                            "createdAt": "2026-11-30T09:24:01.307Z", "updatedAt": "2026-11-30T09:28:27.479Z"},
-                "items": items, "output": t.get("output")}
+                "items": items}
+    if name == "t3_thread_wait":
+        # A run that has ended answers at once, with what it returned against its output schema.
+        t = threads().get(args.get("threadId"), {"status": "running"})
+        r = {"threadId": args.get("threadId"), "runId": "run-last", "status": t["status"],
+             "timedOut": t["status"] == "running"}
+        if t.get("output") is not None and t["status"] != "running":
+            r["output"] = t["output"]
+        return r
     return {"ok": True}
 
 
