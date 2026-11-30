@@ -1,0 +1,3 @@
+# AVX2/FMA (x86-64-v3; the Core Ultra 7 258V has them): without it the matrix maths is ~2x slower.
+[build]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
