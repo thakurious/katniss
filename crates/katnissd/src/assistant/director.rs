@@ -394,8 +394,26 @@ fn voice_caps(d: &Daemon) -> (bool, bool) {
     )
 }
 
-/// The voice abilities her running session's prompt was written with.
-static BRAIN_CAPS: Mutex<Option<(bool, bool)>> = Mutex::new(None);
+/// Where a session's voice abilities are kept: written when it starts fresh, since a resumed session keeps the
+/// instructions it started with (live test 2026-12-01: resumed after sounds were added, she said she had no sounds).
+fn caps_file(d: &Daemon, claude: &str) -> std::path::PathBuf {
+    d.paths
+        .data_dir
+        .join("assistant-sessions")
+        .join(format!("{claude}.caps"))
+}
+
+/// The voice abilities session `claude` was started with; `None` when not known (a session from before D63).
+fn session_caps(d: &Daemon, claude: &str) -> Option<(bool, bool)> {
+    let t = std::fs::read_to_string(caps_file(d, claude)).ok()?;
+    match t.trim() {
+        "styles=1 sounds=1" => Some((true, true)),
+        "styles=1 sounds=0" => Some((true, false)),
+        "styles=0 sounds=1" => Some((false, true)),
+        "styles=0 sounds=0" => Some((false, false)),
+        _ => None,
+    }
+}
 
 fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result<Brain, String> {
     let cfg = eng::config(d);
@@ -408,7 +426,16 @@ fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result
     let memory = super::memory::lines(&d.db());
     let caps = voice_caps(d);
     let system = dm::prompt(&eng::redacted(&knowledge), &memory, caps.0, caps.1, false);
-    *lock(&BRAIN_CAPS) = Some(caps);
+    if !resume {
+        let f = caps_file(d, claude);
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(
+            &f,
+            format!("styles={} sounds={}", u8::from(caps.0), u8::from(caps.1)),
+        );
+    }
     brain::write_private(&system_file, &system)?;
     brain::write_private(
         &mcp_file,
@@ -495,17 +522,11 @@ fn take_brain(d: &Arc<Daemon>) -> Result<(Brain, bool, Option<String>), String> 
             continue;
         }
         let carry = s.carry.take();
-        // A voice chosen since her session started that can do more or less (styles, sounds): her prompt is
-        // written again and the same conversation resumed (live test 2026-12-01: no sounds after a voice change).
-        let stale = *lock(&BRAIN_CAPS) != Some(voice_caps(d));
         if let Some(mut b) = s.brain.take() {
-            if b.alive() && !stale {
+            if b.alive() {
                 return Ok((b, false, carry));
             }
             b.stop();
-            if stale {
-                s.resume = true;
-            }
         }
         let (conv, claude, resume) = (s.conv, s.claude.clone(), s.resume);
         s.resume = false;
@@ -2546,11 +2567,16 @@ done if it matters, then do the new request.",
 /// the carry-over, and a fresh session starts from it (with the day's topics, the last exchanges verbatim).
 fn maybe_compact(d: &Arc<Daemon>) {
     let limit = eng::config(d).assistant.compact_tokens as i64;
-    let over = lock(&DIR)
+    let (over, claude) = lock(&DIR)
         .sess
         .as_ref()
-        .is_some_and(|s| s.context > limit && limit > 0);
-    if !over {
+        .map_or((false, String::new()), |s| {
+            (s.context > limit && limit > 0, s.claude.clone())
+        });
+    // Her voice can do more or less than her session's instructions say (another voice was chosen, D63): a resumed
+    // session keeps its instructions, so she carries over into a fresh one that has the right ones.
+    let stale = !claude.is_empty() && session_caps(d, &claude) != Some(voice_caps(d));
+    if !over && !stale {
         return;
     }
     let Ok((mut brain, _, _)) = take_brain(d) else {
@@ -2603,7 +2629,11 @@ they like things.";
     let carry_all = format!("{carry}\n\nThe last exchanges, as said:\n{recent}");
     match new_session(d, &today, Some(carry_all)) {
         Ok(s) => {
-            crate::trace::ev("director", "compacted", json!({"from": row, "to": s.row}));
+            crate::trace::ev(
+                "director",
+                "compacted",
+                json!({"from": row, "to": s.row, "why": if stale { "voice" } else { "long" }}),
+            );
             lock(&DIR).sess = Some(s);
             prewarm(d);
         }
