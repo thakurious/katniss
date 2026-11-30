@@ -627,6 +627,12 @@ fn assistant_call(
     {
         req.params.entry("conversation").or_insert(json!(conv));
     }
+    // Which of her turns drafts or starts a routine (A26): Start isn't taken in the turn that wrote the card.
+    if req.op == "routine" {
+        if let Some(k) = engine::turn_key(conv) {
+            req.params.insert("turn".into(), json!(k));
+        }
+    }
     let req = &req;
     let (target, op, params) = if req.op == "panel_call" {
         let op = req

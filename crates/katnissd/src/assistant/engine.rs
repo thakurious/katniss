@@ -587,6 +587,14 @@ pub fn attention() -> Value {
            "news": news, "missed": missed})
 }
 
+/// The turn now running in `conv`, as "conv:n" (A26: a routine can't be started in the turn that drafted it).
+pub fn turn_key(conv: i64) -> Option<String> {
+    lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.as_ref())
+        .map(|t| format!("{conv}:{}", t.n))
+}
+
 /// Tells the Island and the Assistant view that what waits or is watched changed.
 pub fn attention_changed() {
     let v = json!({"event": "assistant", "conversation": 0, "turn": 0, "kind": "attention", "attention": attention()});

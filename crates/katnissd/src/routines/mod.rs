@@ -18,6 +18,27 @@ use serde_json::{json, Map, Value};
 use crate::ops::OpResult;
 use crate::state::{now, Daemon};
 
+/// The turn of hers that last drafted each routine (A26, the human's agreement): Start from that same turn is refused.
+static DRAFTED_IN: std::sync::Mutex<Vec<(i64, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn drafted_in(id: i64, turn: Option<&str>) {
+    let mut g = DRAFTED_IN.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(r, _)| *r != id);
+    if let Some(t) = turn {
+        g.push((id, t.to_string()));
+    }
+}
+
+fn same_turn(id: i64, turn: Option<&str>) -> bool {
+    turn.is_some_and(|t| {
+        DRAFTED_IN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(r, x)| *r == id && x == t)
+    })
+}
+
 /// A removed routine can be brought back this long; then it is deleted with its log.
 pub const KEEP_REMOVED_SECS: i64 = 30 * 86_400;
 
@@ -426,6 +447,7 @@ fn draft(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         "INSERT OR REPLACE INTO routine_versions(routine, version, card, why, at) VALUES(?1, ?2, ?3, ?4, ?5)",
         params![id, version, card_text, red(&why), t],
     );
+    drafted_in(id, p.get("turn").and_then(Value::as_str));
     let r = get(&db, id).ok_or_else(|| internal("it vanished"))?;
     let mut v = json_of(d, &db, &r, 0);
     v["said"] = json!(match state.as_str() {
@@ -553,6 +575,13 @@ fn spend(d: &Arc<Daemon>, p: &Map<String, Value>, action: &str) -> OpResult {
 /// checked first, and goes live only if the check passes.
 fn start(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
     let r = find(&d.db(), p)?;
+    if same_turn(r.id, p.get("turn").and_then(Value::as_str)) {
+        return Err(bad(format!(
+            "{} was drafted in this same message: show the person the card, settle what is open, and start it only \
+             when they agree, in a later message",
+            r.name
+        )));
+    }
     match r.state.as_str() {
         "removed" => return Err(bad(format!("{} was removed: restore it first", r.name))),
         "live" if r.started_version == Some(r.version) => {
@@ -568,9 +597,15 @@ fn start(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
     }
     if r.checked_version == Some(r.version) && r.check_ok == Some(true) {
         go_live(d, r.id);
-        let r = get(&d.db(), r.id).ok_or_else(|| internal("it vanished"))?;
-        return Ok(json!({"routine": r.id, "state": "live",
-                         "said": format!("{} is live: {}.", r.name, card::trigger_words(&r.card).to_lowercase())}));
+        let db = d.db();
+        let r = get(&db, r.id).ok_or_else(|| internal("it vanished"))?;
+        let mut v = json_of(d, &db, &r, 0);
+        v["said"] = json!(format!(
+            "{} is live: {}.",
+            r.name,
+            card::trigger_words(&r.card).to_lowercase()
+        ));
+        return Ok(v);
     }
     set_state(
         &d.db(),
@@ -589,8 +624,14 @@ fn start(d: &Arc<Daemon>, p: &Map<String, Value>) -> OpResult {
         set_state(&d.db(), r.id, "draft", None);
         bad(e)
     })?;
-    Ok(json!({"routine": r.id, "state": "checking",
-              "said": format!("Checking {} on your real data first; it goes live if everything works.", r.name)}))
+    let db = d.db();
+    let r = get(&db, r.id).ok_or_else(|| internal("it vanished"))?;
+    let mut v = json_of(d, &db, &r, 0);
+    v["said"] = json!(format!(
+        "Checking {} on your real data first; it goes live if everything works.",
+        r.name
+    ));
+    Ok(v)
 }
 
 /// Live from now: its source is read from this moment, its schedule from its next time.

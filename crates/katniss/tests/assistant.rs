@@ -5139,7 +5139,8 @@ fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
         "never": ["Change a todo."]});
     fx.root.tape_match(json!([
         {"expect": ["every weekday at 9:30 tell me what's due"],
-         "steps": [{"tool": "routine", "args": {"action": "draft", "card": card}, "expect": "is drafted"}],
+         "steps": [{"tool": "routine", "args": {"action": "draft", "card": card}, "expect": "is drafted"},
+                   {"tool": "routine", "args": {"action": "start", "routine": "Due today"}, "expect": "drafted in this same message"}],
          "final": "topic: Due today\n[calm] Drafted: every weekday at half past nine I'll tell you what's due. Start it?"},
         {"expect": ["start it", "Typed in text mode"],
          "steps": [{"tool": "routine", "args": {"action": "start", "routine": "Due today"}, "expect": "Checking"}],

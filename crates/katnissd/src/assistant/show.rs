@@ -582,6 +582,13 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
         .rev()
         .find(|o| o.name == "routine" && o.value["card"].is_object())
         .map(|o| &o.value)?;
+    // Its state as the turn left it: a later call (start, pause) may have changed it.
+    let state_now = outs
+        .iter()
+        .rev()
+        .filter(|o| o.name == "routine" && o.value["routine"] == r["routine"])
+        .find_map(|o| o.value["state"].as_str())
+        .unwrap_or_else(|| r["state"].as_str().unwrap_or("draft"));
     let c = &r["card"];
     let words = |k: &str| -> Vec<String> {
         c[k].as_array()
@@ -601,7 +608,7 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
             .collect()
     };
     let name = r["name"].as_str().unwrap_or("Routine").to_string();
-    let state = r["state"].as_str().unwrap_or("draft");
+    let state = state_now;
     let mut rows: Vec<Value> = vec![json!([
         if c["trigger"]["kind"] == "source" {
             "Watches"
@@ -642,12 +649,17 @@ pub fn routine_card(outs: &[ToolOut]) -> Option<Value> {
         }
     ]));
     let digest = words("digest");
+    let each_run = if c["trigger"]["kind"] == "schedule" {
+        "Each time it runs, and when it needs you"
+    } else {
+        "When it needs you"
+    };
     rows.push(json!([
         "Tells you",
         if digest.is_empty() {
-            "When it needs you".to_string()
+            each_run.to_string()
         } else {
-            format!("When it needs you; a digest at {}", digest.join(" and "))
+            format!("{each_run}; a digest at {}", digest.join(" and "))
         }
     ]));
     rows.push(json!([
