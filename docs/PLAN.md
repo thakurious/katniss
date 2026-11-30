@@ -4055,7 +4055,12 @@ session); it now opens the thread itself by T3's app link `t3code://threads/<env
 from the thread's `link`), from the session's environment. The card showed raw tool-call JSON as steps (T3's
 `dynamic_tool` items have no title, their text is `{"toolName", "input"}`): steps are now words (`t3::step_of`: thinking,
 checkpoints and failed result submissions left out, a tool named by what it did), for the card and her activity tool;
-a done thread shows how long its run took, not minutes still counting. A real PR wake has
+a done thread shows how long its run took, not minutes still counting. **D61 (21:30):** no output schema is sent; her
+news of a run's end carries the end of its reply (`t3::reply_tail`, 1 200 characters, redacted) with the rule that its
+question is hers to ask and its suggestion hers to offer, else the obvious next step; the announcer passes on a closing
+question (`watch::closing_question`) and no longer guesses "Want a PR?". Tests: the follow test's fake model answers
+only a news message carrying the reply's end, its question and the rule; the a18 acceptance (no model) ends with the
+thread's own question; launches and sends carry no `outputSchema`. A real PR wake has
 no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).

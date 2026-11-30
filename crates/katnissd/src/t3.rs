@@ -1,7 +1,7 @@
 //! T3 Code from the daemon (PLAN A19, the part A18's acceptance needs): find a thread by its title (the collector's
 //! copy, no call), send it a prompt (a preview the person confirms), merge a PR through T3, and follow T3's events for
 //! the tasks that watch a run or a PR (`assistant::watch`). Every send from Katniss is watched without being asked
-//! (A18.6, D51 (2)) and asks the run to end with its own spoken summary (`outputSchema`, D51 (9)).
+//! (A18.6, D51 (2)); its reply is read whole when it ends (D61: no output schema, so the thread writes for the person).
 //!
 //! T3's milestones come live on its event stream (`events/stream`, one per milestone, the stateless 2026-07-28 protocol:
 //! API-NOTES §7) and go to the watchers as they happen. Beside it, each thread she follows is read every 2 s while it
@@ -212,7 +212,8 @@ pub fn confirmed(d: &Daemon, a: &katniss_core::integrations::Confirmed) -> Resul
     // T3's send takes the prompt as `message` (2026-11-30: "Unknown argument \"text\"").
     let r = t3.call(
         "t3_thread_send",
-        json!({"threadId": thread, "message": pl["text"], "mode": mode, "outputSchema": client::output_schema()}),
+        // No output schema (D61): the thread answers you as it would, and she reads its reply.
+        json!({"threadId": thread, "message": pl["text"], "mode": mode}),
     )?;
     let name = pl["name"].as_str().unwrap_or("the thread");
     follow(
@@ -837,6 +838,23 @@ pub fn step_of(i: &Value) -> Option<String> {
         });
     }
     Some(first(text)).filter(|s| !s.is_empty())
+}
+
+/// The end of a thread's reply, as her news carries it: where a run asks its question or suggests what next (D61), at
+/// most `max` characters, cut at a sentence or line, redacted like everything she reads (§1.6).
+pub fn reply_tail(reply: &str, max: usize) -> String {
+    let text = katniss_core::redact::redact(reply.trim()).text;
+    let n = text.chars().count();
+    if n <= max {
+        return text;
+    }
+    let tail: String = text.chars().skip(n - max).collect();
+    let start = tail
+        .find(['\n', '.'])
+        .map(|i| i + 1)
+        .filter(|i| *i < tail.len() / 2)
+        .unwrap_or(0);
+    format!("…{}", tail[start..].trim_start())
 }
 
 /// The followed threads still in flight (running, or waiting for the person), oldest first: (name, state, started).

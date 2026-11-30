@@ -2045,7 +2045,8 @@ fn acceptance(name: &str, settle: f64) {
     assert_eq!(r["ok"], json!(true), "{r}");
     assert_eq!(last(&ev)["state"]["state"], "done", "{ev:?}");
     assert_eq!(t3.count("t3_thread_send"), 1, "{:?}", t3.calls());
-    assert!(t3.calls()[0].contains("thr-auth") && t3.calls()[0].contains("outputSchema"));
+    // No output schema (D61): the thread writes for the person; she reads its reply.
+    assert!(t3.calls()[0].contains("thr-auth") && !t3.calls()[0].contains("outputSchema"));
     let sent_at = Instant::now();
 
     // Five seconds after the first request, the Slack message: its own stream, its own preview, its own yes.
@@ -2092,11 +2093,12 @@ fn acceptance(name: &str, settle: f64) {
         .duration_since(settled_at)
         .unwrap_or_default();
     let say = news["say"].as_str().unwrap();
+    // From its own reply (D61): its first sentence, and the question it ends with, passed on (no guessed offer).
     assert!(
-        say.starts_with("The auth thread is done: MFA is behind a flag and the tests pass."),
+        say.starts_with("The auth thread is done: committed the fix"),
         "{say}"
     );
-    assert!(say.ends_with("Want a PR?"), "{say}");
+    assert!(say.ends_with("Should I open a PR for it?"), "{say}");
     assert!(
         late <= Duration::from_secs(3),
         "said {late:?} after the run settled"
@@ -4702,7 +4704,8 @@ fn a24_a_thread_she_sends_to_is_followed_live_and_reported_from_its_last_words()
          "final": "topic: Auth\n[calm] Sent to the auth thread; I'm following it."},
         {"expect": ["how's the auth thread going?", "Coding threads you follow", "Run the auth tests", "running"],
          "steps": [], "final": "topic: Auth\n[calm] It's running the auth tests."},
-        {"expect": ["News", "committed the fix", "(done"],
+        {"expect": ["News", "committed the fix", "(done", "its reply ends", "Should I open a PR for it?",
+                    "its question is yours to put to the person"],
          "steps": [], "final": "topic: Auth\n[pleased] The auth thread is done: it committed the fix."}
     ]));
     let mut p = Conn::person(&fx);

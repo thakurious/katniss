@@ -240,6 +240,51 @@ pub fn t3_event(d: &Arc<Daemon>, ev: &Value) {
     }
 }
 
+/// The question a reply ends with, if it ends with one: its last line's last sentence, Markdown marks dropped (a thread
+/// that asks "Should I open a PR?" is asking the person, D61).
+pub(crate) fn closing_question(reply: &str) -> Option<String> {
+    let last = reply.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let plain = last.replace("**", "").replace('`', "");
+    let plain = plain.trim_start_matches(['-', '*', '#', ' ']).trim();
+    if !plain.ends_with('?') {
+        return None;
+    }
+    let start = plain[..plain.len() - 1]
+        .rfind(['.', '!', '?'])
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let q = plain[start..].trim();
+    (q.len() > 3 && q.chars().count() <= 240).then(|| q.to_string())
+}
+
+#[cfg(test)]
+mod question_tests {
+    /// What a thread asks at the end of its reply is what she asks (D61); a reply that ends with a statement asks nothing.
+    #[test]
+    fn a_reply_ending_with_a_question_asks_it() {
+        assert_eq!(
+            super::closing_question(
+                "Committed the fix.\n\nThe tests pass. Should I open a PR for it?"
+            )
+            .as_deref(),
+            Some("Should I open a PR for it?")
+        );
+        assert_eq!(
+            super::closing_question("- **Next:** want me to rerun it tonight?").as_deref(),
+            Some("Next: want me to rerun it tonight?")
+        );
+        assert_eq!(super::closing_question("All seven runs succeeded."), None);
+        let tail = crate::t3::reply_tail(
+            &format!("{}\nShould I open a PR?", "word ".repeat(600)),
+            200,
+        );
+        assert!(
+            tail.starts_with('…') && tail.ends_with("Should I open a PR?"),
+            "{tail}"
+        );
+    }
+}
+
 fn run_event(d: &Arc<Daemon>, t: &Task, kind: &str, id: &str, ev: &Value) {
     let name = capital(&t.name());
     match kind {
@@ -248,16 +293,16 @@ fn run_event(d: &Arc<Daemon>, t: &Task, kind: &str, id: &str, ev: &Value) {
             let out = &ev["output"];
             // Its own summary, else its last words as last read (never its first message: 2026-11-30).
             let thread = t.condition["thread"].as_str().unwrap_or("");
+            let words = crate::t3::live_of(thread)
+                .and_then(|l| l.last_reply)
+                .or_else(|| crate::t3::last_words(d, thread));
+            crate::t3::settled(thread, outcome, words.clone());
             let gist = out["said"]
                 .as_str()
                 .map(|s| first_sentence(s, 160))
-                .or_else(|| {
-                    let words = crate::t3::live_of(thread)
-                        .and_then(|l| l.last_reply)
-                        .or_else(|| crate::t3::last_words(d, thread));
-                    crate::t3::settled(thread, outcome, words.clone());
-                    words.map(|r| first_sentence(&r, 240))
-                });
+                .or_else(|| words.as_deref().map(|r| first_sentence(r, 240)));
+            // A question the reply ends with is what the thread wants next (D61).
+            let asks = words.as_deref().and_then(closing_question);
             crate::t3::settled(thread, outcome, None);
             let (said, offer, priority) = match outcome {
                 "completed" => {
@@ -265,16 +310,22 @@ fn run_event(d: &Arc<Daemon>, t: &Task, kind: &str, id: &str, ev: &Value) {
                         Some(g) => format!("{name} is done: {}", lower_first(g)),
                         None => format!("{name} is done."),
                     };
+                    // What next is hers to say from the thread's own reply (D61: what it asks or suggests); a run
+                    // still sent with an output schema may name it. Never a guess here ("Want a PR?" after a read-only
+                    // check, 2026-11-30).
                     let offer = if out["needs_you"] == json!(true) {
                         Some("It wants you to look at it.".to_string())
                     } else {
-                        Some(match out["next"].as_str() {
-                            Some(n) if !n.trim().is_empty() => format!(
-                                "Want me to {}?",
-                                lower_first(n.trim_end_matches(['.', '?']))
-                            ),
-                            _ => "Want a PR?".to_string(),
-                        })
+                        out["next"]
+                            .as_str()
+                            .filter(|n| !n.trim().is_empty())
+                            .map(|n| {
+                                format!(
+                                    "Want me to {}?",
+                                    lower_first(n.trim_end_matches(['.', '?']))
+                                )
+                            })
+                            .or(asks)
                     };
                     (
                         said,

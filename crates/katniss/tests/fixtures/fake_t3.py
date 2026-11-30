@@ -60,10 +60,11 @@ def set_thread(tid, status, output=None):
 
 
 def settle(tid):
+    # Katniss asks for no output schema (D61): a run hands back nothing but its reply, unless a test says otherwise.
     try:
         output = json.load(open(path("output.json")))
     except FileNotFoundError:
-        output = {"said": "MFA is behind a flag and the tests pass.", "needs_you": False}
+        output = None
     set_thread(tid, "completed", output)
     # As the real T3: the milestone carries no output; it is read with `t3_thread_wait`.
     add_event({"type": "thread.run_settled", "threadId": tid, "runId": "run-last", "outcome": "completed",
@@ -110,7 +111,7 @@ def call_tool(name, args):
                 items.append({"type": "assistant_message", "runId": "run-last", "status": "completed",
                               "text": "Committed the fix: late delivery failures are now recorded, and 4 tests were added."})
                 items.append({"type": "assistant_message", "runId": "run-last", "status": "completed",
-                              "text": "I've submitted the output."})
+                              "text": "The tests pass on the branch. Should I open a PR for it?"})
         return {"thread": {"threadId": args.get("threadId"), "title": "Auth thread", "status": t["status"],
                            "latestRunId": "run-last", "branch": "fix/auth-mfa", "openPullRequestCount": 0,
                            "createdAt": "2026-11-30T09:24:01.307Z", "updatedAt": "2026-11-30T09:28:27.479Z"},

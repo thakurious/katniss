@@ -331,7 +331,8 @@ the live server's own tool schemas and replies (read-only calls: `t3_thread_list
   (completed|failed|cancelled|updated|unknown), summary, watchEnded` for a PR wake (no head SHA). Live: a run that
   settled at 17:40:57 was told by Katniss at 17:41:48 (its old poll, never answered, made it wait for a reconnect);
   Katniss's own stream replayed 90 kept milestones and stayed open with heartbeats.
-- **A run's result (read 2026-11-30, source `packages/contracts/src/orchestratorMcp.ts` and live):** a launch or send
+- **A run's result (read 2026-11-30, source `packages/contracts/src/orchestratorMcp.ts` and live; Katniss sends no
+  `outputSchema` since D61, and reads the reply):** a launch or send
   with `outputSchema` makes T3 append "A program reads the result of this turn, not a person … call `t3_submit_output`"
   to the prompt; the submitted value is read back **only** as `output` from `t3_thread_wait {threadId, runId?,
   timeoutMs}` (a run that has ended answers at once; the thread read and the milestone carry no output). The run still

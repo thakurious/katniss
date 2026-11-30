@@ -1422,7 +1422,9 @@ pub fn news(d: &Arc<Daemon>, items: &[String], aloud: bool) {
             doubt: Vec::new(),
             notes: vec![format!(
                 "News, at a pause in the conversation (nobody asked): {}. Decide whether it's worth saying now; if not, \
-reply with the topic line and (quiet).",
+reply with the topic line and (quiet). When a coding thread's reply is given, end with what it asks or suggests, in your \
+words: its question is yours to put to the person, its suggestion yours to offer; if it asks and suggests nothing, offer \
+the next step its result makes obvious.",
                 items.join(" | ")
             )],
             tx: None,

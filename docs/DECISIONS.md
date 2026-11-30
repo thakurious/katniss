@@ -504,7 +504,8 @@ applies). Such requests come as ordinary speech; she says them back in one sente
 she started or sent, and what she was asked to watch), unless the person widens it; (9) a run's spoken summary is written by the
 coding agent itself (`outputSchema`). **Amended by D56 (2026-11-29):** (1) and (6) become topics inside one session the model
 directs, with long work (tasks, coding runs, watches) still running beside it and reporting back; the host no longer routes
-requests between streams; (2), (3) (now the visible topic's), (4), (5), (7), (8), (9) stand.
+requests between streams; (2), (3) (now the visible topic's), (4), (5), (7), (8), (9) stand. **(9) superseded by D61
+(2026-11-30).**
 
 ## D52. Screenshots and images may go to a coding-agent thread when the person asks (human, 2026-11-29)
 Asked whether a screenshot or a copied image may be attached to a T3 thread, the human: "Allowed." Recorded as: the screenshot, image
@@ -665,3 +666,16 @@ only, and her voice model, her pre-rendered acknowledgements and the style voice
 won't say shows whole at once and stays on the Island as long as it takes to read; (3) the key's tones still play (they
 say the mic opened and closed, and need no model). No earlier decision changes: the switch
 was already the person's own. Proposed by the agent with the request built (PLAN A25), stated to the human for a veto.
+
+## D61. A thread writes for the person; she reads it and says what next (human, 2026-11-30)
+The human, on whether threads should still hand back a structured note: "yes [drop it] but i want katniss to be
+intelligent enough to know the next step based on thread's output, it should not be completely blank. If the thread
+asks a question or suggests something, katniss should too." Recorded as: (1) threads Katniss starts or messages are sent
+no `outputSchema` (D51 (9) superseded): T3 no longer tells them "a program reads the result, not a person", and they
+no longer end with a submission step, its retries and "I've submitted the output"; (2) when a run ends she reads its
+whole reply (all of the run's messages) and her news carries the end of it, where a thread asks or suggests what next;
+(3) what next is hers: the thread's question becomes hers to put to the person, its suggestion hers to offer, and when
+it asks and suggests nothing she offers the next step its result makes obvious, never blank and never a fixed guess
+("Want a PR?" is gone); (4) where no model speaks (the announcer without the director), a question the reply ends with
+is passed on as the offer. A run still sent with a schema keeps its `said`/`next`.
+

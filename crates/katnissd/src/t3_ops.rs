@@ -1488,7 +1488,7 @@ fn start_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
     );
     let mut launch = json!({"projectId": pid, "title": title, "message": text, "runtimeMode": runtime,
                             "interactionMode": if plan { "plan" } else { "default" },
-                            "workspaceStrategy": workspace, "outputSchema": client::output_schema()});
+                            "workspaceStrategy": workspace});
     if let Some(m) = &model {
         launch["modelSelection"] = selection(m);
     }

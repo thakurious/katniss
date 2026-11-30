@@ -399,7 +399,8 @@ fn a_start_is_a_preview_and_starts_once_on_the_yes() {
         l["modelSelection"]["options"],
         json!([{"id": "effort", "value": "high"}])
     );
-    assert_eq!(l["outputSchema"]["required"], json!(["said", "needs_you"]));
+    // No output schema (D61): the thread writes for the person.
+    assert!(l.get("outputSchema").is_none(), "{l}");
     // Twice confirmed sends once.
     assert!(integ::confirm(&d.db(), id).is_err());
 }

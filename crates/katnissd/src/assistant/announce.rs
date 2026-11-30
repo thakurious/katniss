@@ -123,6 +123,19 @@ fn inner(s: &str) -> String {
     }
 }
 
+/// The end of the reply of the coding thread a task followed, for her news (D61); none for other tasks.
+fn thread_reply_tail(d: &Arc<Daemon>, task: i64) -> Option<String> {
+    let t = tasks::get(&d.db(), task)?;
+    if t.kind != "watch_t3_run" {
+        return None;
+    }
+    let thread = t.condition["thread"].as_str()?;
+    let reply = crate::t3::live_of(thread)
+        .and_then(|l| l.last_reply)
+        .or_else(|| crate::t3::last_words(d, thread))?;
+    Some(crate::t3::reply_tail(&reply, 1200))
+}
+
 /// The sentence for some items: one is said as it is, several together, needs-you first.
 pub fn compose(items: &[(String, Option<String>)], lead: Option<&str>) -> String {
     let body = match items {
@@ -224,6 +237,10 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
                 let mut l = format!("[{}] {}", n.priority.replace('_', " "), n.said);
                 if let Some(o) = &n.offer {
                     l.push_str(&format!(" (you could offer: {o})"));
+                }
+                // A coding thread's end: the end of its own reply, where it asks or suggests what next (D61).
+                if let Some(tail) = n.task.and_then(|t| thread_reply_tail(d, t)) {
+                    l.push_str(&format!(" (its reply ends: \"{tail}\")"));
                 }
                 if let Some(t) = n.task {
                     l.push_str(&format!(" (task {t})"));
