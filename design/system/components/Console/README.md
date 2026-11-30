@@ -58,8 +58,8 @@ name, ×); they go with the next message and the field starts empty again.
 that reserves its width (Hyprland lays the windows out beside it; layer Top, keyboard on demand), always the Console
 shape with its typing line at the bottom, never folding by itself; the Island under the bar keeps her face. A toggle
 beside the close button (`panel-right` / `panel-top`) sends `dock:side` / `dock:bar` (`console_open {dock}`; by voice
-"dock the console to the side"). Under the bar it **steps aside**: the pointer resting on it 1.5 s (moving under 8 px) while nothing is
-typed fades it to 15 % and lets clicks through to the window under it; it comes back when the pointer leaves its area
+"dock the console to the side"). Under the bar it **steps aside** only from its see-through (eye) button, which fades it to
+15 % and lets clicks through to the window under it (resting the pointer on it no longer does: the human, 2026-12-01); it comes back when the pointer leaves its area
 (Hyprland's cursor position, read every 150 ms while aside), on the talk key, or when it takes the keyboard.
 
 **A coding thread** (`{type: "thread", thread, title, state, minutes, steps[], branch, prs, summary}`, A24): a card on

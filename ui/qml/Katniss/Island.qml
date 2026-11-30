@@ -37,9 +37,10 @@ Item {
   readonly property bool docked: !!root.dockBlock && root.dockBlock.dock === "side"
                                  && ["card", "console", "overview"].indexOf(String(root.dockBlock.shape)) >= 0
 
-  // Steps aside (A24, 1A): the pointer resting on the console under the bar for a moment (and nothing being typed)
-  // fades it to an outline and lets clicks through to the window under it; it comes back when the pointer leaves its
-  // area (Hyprland's cursor position, read while it is aside), on the talk key, or when it takes the keyboard.
+  // Steps aside (A24, 1A): its see-through button fades it to an outline and lets clicks through to the window under it;
+  // it comes back when the pointer leaves its area (Hyprland's cursor position, read while it is aside), on the talk
+  // key, or when it takes the keyboard. Resting the pointer on it no longer does this (the human, 2026-12-01: "I have a
+  // button for that on top which i can use when needed").
   property bool aside: false
   // Moved off the bar by its grip (A24, 1B): where it sits on the screen; dropped near the bar's centre it docks again.
   // Moved, its surface covers the whole screen (input only where it is drawn) and the view moves inside it: a layer
@@ -138,17 +139,9 @@ Item {
       sideConsole.takeFocus()
     }
   }
-  // Where the pointer last rested, so a hand's tremor on the touchpad doesn't keep restarting the wait.
-  property point restAt: Qt.point(-1000, -1000)
   readonly property bool canStepAside: view.consoled && !view.consoleFocus && !root.docked
   onCanStepAsideChanged: if (!root.canStepAside)
     root.aside = false
-  Timer {
-    id: dwell
-    interval: 1500 // ds-allow: how long the pointer rests before it steps aside, not a motion duration
-    onTriggered: if (rest.hovered && root.canStepAside)
-      root.aside = true
-  }
   // Back on the talk key (a new turn listening) or when she starts answering something new.
   Connections {
     target: view
@@ -278,19 +271,6 @@ Item {
         NumberAnimation {
           duration: Motion.voiceStepMs
           easing.type: Easing.OutCubic
-        }
-      }
-      HoverHandler {
-        id: rest
-        enabled: root.canStepAside
-        onHoveredChanged: rest.hovered ? dwell.restart() : dwell.stop()
-        // Moving more than a few pixels starts the wait again; a touchpad's tremor doesn't.
-        onPointChanged: if (rest.hovered && !root.aside) {
-          const p = rest.point.position
-          if (Math.abs(p.x - root.restAt.x) > 8 || Math.abs(p.y - root.restAt.y) > 8) {
-            root.restAt = p
-            dwell.restart()
-          }
         }
       }
       onConsoleMoveBy: (dx, dy) => root.moveBy(dx, dy)
