@@ -3,9 +3,13 @@
 127.0.0.1, the way T3 serves `/mcp`. `fake_t3.py <dir>` writes the port it took to <dir>/port and keeps its state in
 <dir>:
 - calls.log: one line per tool call, "<tool> <arguments json>" (a test checks nothing was written before the yes);
-- events.jsonl: the events `events/poll` serves (a test may append; a send schedules a run_settled after
-  FAKE_T3_SETTLE_SECS, default 120, with <dir>/output.json as the run's output when present);
+- events.jsonl: the milestones `events/stream` serves (a test may append; a send schedules a run_settled after
+  FAKE_T3_SETTLE_SECS, default 120, with <dir>/output.json as the run's output when present). As the real T3
+  (API-NOTES §7): events only on the stateless 2026-07-28 protocol (headers and `_meta`), one milestone `name` per
+  stream, `notifications/events/active`, then `…/event` as each is written and a heartbeat every second; a
+  2025-06-18 session's `events/*` is "Method not found";
 - threads.json: a thread's status, read by `t3_thread_read` (reconcile after a restart).
+With FAKE_T3_NO_EVENTS=1 it offers no event stream at all (the follower's own reads must do).
 Requests need `Authorization: Bearer test-token` (else 401). Answers are plain JSON, or SSE with FAKE_T3_SSE=1.
 Stdlib only."""
 import json
@@ -18,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DIR = sys.argv[1]
 SETTLE = float(os.environ.get("FAKE_T3_SETTLE_SECS", "120"))
 SSE = os.environ.get("FAKE_T3_SSE") == "1"
+NO_EVENTS = os.environ.get("FAKE_T3_NO_EVENTS") == "1"
 lock = threading.Lock()
 
 
@@ -60,8 +65,8 @@ def settle(tid):
     except FileNotFoundError:
         output = {"said": "MFA is behind a flag and the tests pass.", "needs_you": False}
     set_thread(tid, "completed", output)
-    add_event({"type": "thread.run_settled", "threadId": tid, "outcome": "completed", "output": output,
-               "isSubagentChild": False})
+    add_event({"type": "thread.run_settled", "threadId": tid, "runId": "run-last", "outcome": "completed",
+               "output": output, "isSubagentChild": False})
 
 
 def call_tool(name, args):
@@ -124,11 +129,61 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def stream(self, rid, name, cursor):
+        """`events/stream`: active, then each new milestone called `name`, a heartbeat every second; ends after a minute."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def send(m):
+            self.wfile.write(("event: message\ndata: " + json.dumps(m) + "\n\n").encode())
+            self.wfile.flush()
+
+        at = int(cursor) if cursor not in (None, "") else len(events())
+        meta = {"io.modelcontextprotocol/subscriptionId": rid}
+        try:
+            send({"jsonrpc": "2.0", "method": "notifications/events/active",
+                  "params": {"truncated": False, "heartbeatMs": 1000, "_meta": meta}})
+            beat = time.time()
+            end = time.time() + 60
+            while time.time() < end:
+                evs = events()
+                while at < len(evs):
+                    ev = evs[at]
+                    at += 1
+                    if ev.get("type") == name:
+                        send({"jsonrpc": "2.0", "method": "notifications/events/event",
+                              "params": {"eventId": "evt_" + str(ev.get("id")), "name": name,
+                                         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                         "data": ev, "cursor": str(at), "_meta": meta}})
+                if time.time() - beat >= 1:
+                    send({"jsonrpc": "2.0", "method": "notifications/events/heartbeat",
+                          "params": {"cursor": str(at), "_meta": meta}})
+                    beat = time.time()
+                time.sleep(0.05)
+            send({"jsonrpc": "2.0", "id": rid, "result": {"cursor": str(at)}})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         if self.headers.get("Authorization") != "Bearer test-token":
             return self.answer(401, {"error": "unauthorized"})
         rid, method, params = body.get("id"), body.get("method"), body.get("params") or {}
+        if self.headers.get("MCP-Protocol-Version") == "2026-07-28":
+            meta = params.get("_meta") or {}
+            if meta.get("io.modelcontextprotocol/protocolVersion") != "2026-07-28" \
+                    or self.headers.get("Mcp-Method") != method:
+                return self.answer(400, {"jsonrpc": "2.0", "id": rid,
+                                         "error": {"code": -32602, "message": "Required request metadata is missing"}})
+            if method == "events/stream" and not NO_EVENTS:
+                if self.headers.get("Mcp-Name") != params.get("name"):
+                    return self.answer(400, {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "mcp-name"}})
+                with open(path("streams.log"), "a") as f:
+                    f.write(params.get("name", "") + "\n")
+                return self.stream(rid, params.get("name"), params.get("cursor"))
+            return self.answer(200, {"jsonrpc": "2.0", "id": rid,
+                                     "error": {"code": -32601, "message": f"Method not found: {method}"}})
         if method == "initialize":
             return self.answer(200, {"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
@@ -139,12 +194,9 @@ class H(BaseHTTPRequestHandler):
             out = call_tool(params.get("name"), params.get("arguments") or {})
             return self.answer(200, {"jsonrpc": "2.0", "id": rid, "result": {
                 "content": [{"type": "text", "text": json.dumps(out)}], "structuredContent": out}})
-        if method == "events/poll":
-            evs = events()
-            start = int(params.get("cursor") or 0)
-            return self.answer(200, {"jsonrpc": "2.0", "id": rid,
-                                     "result": {"events": evs[start:], "cursor": str(len(evs))}})
-        return self.answer(200, {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "no such method"}})
+        # As the real T3: a 2025-06-18 session has no events (`events/*`: Method not found).
+        return self.answer(200, {"jsonrpc": "2.0", "id": rid,
+                                 "error": {"code": -32601, "message": f"Method not found: {method}"}})
 
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), H)

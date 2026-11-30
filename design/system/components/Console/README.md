@@ -20,7 +20,7 @@ blocks[], buttons[]}]`, `overview[{conversation, subject, state, thinking, text}
 
 | Shape | When | Size | Content |
 | --- | --- | --- | --- |
-| Pill | rest; folded with work in flight | as VoiceIsland | her light, the count, the worst state |
+| Pill | rest; folded with work in flight (her requests working, the threads she follows running or waiting) | as VoiceIsland's "Done, work in flight" | her light, the count, the worst state; stays until all is done |
 | Face | a turn with nothing to show | VoiceIsland's | unchanged (A17.12) |
 | Card | an answer with something to show, or more than one tab | 560 → 720 → 880 by content (a table of 5+ columns asks for 880); height fits, up to 70 % of the screen, then scrolls | tabs, the turn, the card, its actions |
 | Console | a click, a tap of the talk key, "let me type", or pinned | as Card, plus the input line | the same, with keyboard focus |

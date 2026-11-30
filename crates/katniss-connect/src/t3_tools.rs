@@ -36,7 +36,7 @@ pub const PLACES: &[(&str, Place)] = &[
     ("t3_thread_read", used(&["t3_thread", "reconcile"], &["threadId", "view", "limit", "maxCharsPerItem", "environmentId"])),
     ("t3_thread_launch", used(&["t3_start"], &["projectId", "title", "message", "modelSelection", "runtimeMode", "interactionMode", "workspaceStrategy", "outputSchema", "attachments", "clientRequestId", "environmentId"])),
     ("t3_thread_send", used(&["t3_send"], &["threadId", "message", "mode", "freshContext", "outputSchema", "clientRequestId", "environmentId"])),
-    ("t3_thread_wait", Place::Excluded("Katniss follows runs through the events stream, never by blocking a call (A19.2)")),
+    ("t3_thread_wait", Place::Excluded("Katniss follows runs through T3's live event stream (API-NOTES §7), never by blocking a call (A19.2)")),
     ("t3_thread_interrupt", used(&["t3_stop"], &["threadId", "reason", "clientRequestId", "environmentId"])),
     ("t3_thread_update", used(&["t3_rename"], &["threadId", "action", "title", "clientRequestId", "environmentId"])),
     ("t3_thread_organize", used(&["t3_organize"], &["threadId", "action", "snoozedUntil", "environmentId"])),

@@ -3,9 +3,12 @@
 //! the tasks that watch a run or a PR (`assistant::watch`). Every send from Katniss is watched without being asked
 //! (A18.6, D51 (2)) and asks the run to end with its own spoken summary (`outputSchema`, D51 (9)).
 //!
-//! The poller reads `events/poll` every `t3.poll_secs`; on its first read after a (re)start it reconciles: each thread
-//! a live task watches is read (`t3_thread_read`) and a run that settled while Katniss was away becomes the event it
-//! implies, once (A19.2). The sign-in and the rest of T3 by voice are `t3_ops` (A19).
+//! T3's milestones come live on its event stream (`events/stream`, one per milestone, the stateless 2026-07-28 protocol:
+//! API-NOTES §7) and go to the watchers as they happen. Beside it, each thread she follows is read every 2 s while it
+//! runs (its steps for the console; its end, should the stream be down). On its first read after a (re)start it
+//! reconciles: each thread a live task watches is read
+//! (`t3_thread_read`) and a run that settled while Katniss was away becomes the event it implies, once (A19.2). The
+//! sign-in and the rest of T3 by voice are `t3_ops` (A19).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -254,6 +257,7 @@ pub fn follow(
             "UPDATE assistant_tasks SET condition = json_set(condition, '$.run', ?2), updated_at = ?3 WHERE id = ?1",
             rusqlite::params![t.id, run, now()],
         );
+        KICK.store(true, std::sync::atomic::Ordering::SeqCst);
         return;
     }
     let cfg = config(d);
@@ -272,58 +276,181 @@ pub fn follow(
         now(),
     );
     drop(db);
+    // Read at once, not at the follower's next pass.
+    KICK.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::assistant::engine::attention_changed();
 }
 
+/// Set when she starts following a thread: the follower reads it now.
+static KICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 static STARTED: std::sync::Once = std::sync::Once::new();
 
-/// Starts the poller when T3 is switched on.
+/// Starts the poller and the event streams when T3 is switched on.
 pub fn spawn(d: Arc<Daemon>) {
-    // Always: the loop waits quietly until T3 runs and a sign-in is valid (the sign-in turns it on, A19.1).
+    // Always: the loops wait quietly until T3 runs and a sign-in is valid (the sign-in turns it on, A19.1).
     STARTED.call_once(|| {
+        let d2 = d.clone();
         std::thread::Builder::new()
-            .name("t3-events".into())
-            .spawn(move || poll_loop(&d))
+            .name("t3-follow".into())
+            .spawn(move || poll_loop(&d2))
             .expect("t3 thread");
+        for name in client::EVENTS {
+            let d = d.clone();
+            std::thread::Builder::new()
+                .name(format!("t3-{name}"))
+                .spawn(move || stream_loop(&d, name))
+                .expect("t3 stream thread");
+        }
     });
 }
 
-fn poll_loop(d: &Arc<Daemon>) {
+/// How many of the event streams are open now (the follower raises a question itself only when none is).
+static STREAMING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How long one stream request lasts before it is opened again from its cursor (nothing is lost in between).
+const STREAM_FOR: Duration = Duration::from_secs(300);
+
+/// One milestone, live: T3's event stream, read on from its cursor whenever it ends; each event goes to the watchers
+/// the moment it happens (A19.2; 2026-11-30: the poll this replaced was never answered, so a run's end waited for a
+/// reconnect, up to a minute).
+fn stream_loop(d: &Arc<Daemon>, name: &'static str) {
+    use std::sync::atomic::Ordering;
     let mut cursor: Option<String> = None;
+    let mut wait = Duration::from_secs(1);
+    let mut said: Option<String> = None;
+    let mut live_said = false;
+    loop {
+        let c = match connect(d) {
+            Ok(c) => c,
+            Err(_) => {
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            }
+        };
+        STREAMING.fetch_add(1, Ordering::SeqCst);
+        let opened = std::time::Instant::now();
+        let r = c.stream_events(name, cursor.as_deref(), STREAM_FOR, &mut |what, p| {
+            if what == "active" && !live_said {
+                eprintln!("katnissd: t3 events: {name} live");
+                live_said = true;
+            }
+            if what == "event" {
+                if let Some(mut ev) = milestone(&p["data"]) {
+                    // A PR's wake names no head: read it, so an armed merge still sees a push since the yes (A18.7).
+                    if ev["type"] == "pr.watch_wake" && ev["head"].is_null() {
+                        if let Some(n) = ev["number"].as_i64() {
+                            let mut args = json!({"number": n});
+                            if let Some(t) = ev["threadId"].as_str() {
+                                args["threadId"] = json!(t);
+                            }
+                            if let Ok(r) = c.call("pull_request_read", args) {
+                                ev["head"] = r["headSha"]
+                                    .as_str()
+                                    .or_else(|| r["pullRequest"]["headSha"].as_str())
+                                    .map_or(Value::Null, |h| json!(h));
+                            }
+                        }
+                    }
+                    crate::assistant::watch::t3_event(d, &ev);
+                }
+            }
+        });
+        STREAMING.fetch_sub(1, Ordering::SeqCst);
+        match r {
+            Ok(next) => {
+                if said.take().is_some() {
+                    eprintln!("katnissd: t3 events: {name} streaming again");
+                }
+                cursor = next.or(cursor);
+                wait = Duration::from_secs(1);
+                // A stream that ended at once is not opened again at once.
+                if opened.elapsed() < Duration::from_secs(2) {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+            Err(e) => {
+                if said.as_deref() != Some(e.as_str()) {
+                    eprintln!("katnissd: t3 events: {name}: {e}");
+                    said = Some(e);
+                }
+                live_said = false;
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_secs(60));
+            }
+        }
+    }
+}
+
+/// A milestone from T3's stream in the shape the watchers read (`assistant::watch::t3_event`). A run's end takes the
+/// same id a reconcile or the follower gives it, so it is told once whoever sees it first; a pull request's wake names
+/// its number and what its checks did.
+pub fn milestone(data: &Value) -> Option<Value> {
+    let kind = data["type"].as_str()?;
+    let thread = data["threadId"].as_str().unwrap_or("");
+    let mut ev = data.clone();
+    match kind {
+        "thread.run_settled" => {
+            let run = data["runId"].as_str().unwrap_or("last");
+            ev["id"] = json!(format!("reconcile:{thread}:{run}"));
+        }
+        "pr.watch_wake" if data["pullRequests"].is_array() => {
+            ev["number"] = data["pullRequests"][0]["number"].clone();
+            ev["ci"] = json!(match data["outcome"].as_str().unwrap_or("") {
+                "completed" => "passed",
+                "failed" => "failed",
+                _ => "",
+            });
+            let summary = data["summary"].as_str().unwrap_or("").to_lowercase();
+            if data["watchEnded"] == json!(true) && summary.contains("merged") {
+                ev["state"] = json!("merged");
+            } else if data["watchEnded"] == json!(true) && summary.contains("closed") {
+                ev["state"] = json!("closed");
+            }
+        }
+        _ => {}
+    }
+    Some(ev)
+}
+
+fn poll_loop(d: &Arc<Daemon>) {
     let mut reconciled = false;
     let mut client: Option<T3> = None;
     let mut wait = Duration::from_secs(1);
     loop {
-        let every = Duration::from_secs(config(d).t3.poll_secs.max(1));
         if client.is_none() {
             client = connect(d).ok();
             reconciled = false;
         }
         let Some(c) = client.as_ref() else {
-            std::thread::sleep(every.max(Duration::from_secs(30)));
+            std::thread::sleep(Duration::from_secs(30));
             continue;
         };
         if !reconciled {
             reconcile(d, c);
             reconciled = true;
         }
-        match c.poll(cursor.as_deref()) {
-            Ok((events, next)) => {
-                cursor = next;
-                for ev in &events {
-                    crate::assistant::watch::t3_event(d, ev);
-                }
-                follow_tick(d, c);
-                wait = Duration::from_secs(1);
-                std::thread::sleep(every);
-            }
-            Err(e) => {
-                eprintln!("katnissd: t3 events: {e}");
-                // The server restarted or the session ended: connect again and reconcile (A19.2).
-                client = None;
-                std::thread::sleep(wait);
-                wait = (wait * 2).min(Duration::from_secs(60));
-            }
+        let tick = follow_tick(d, c);
+        if tick.unreachable {
+            // The server restarted or the session ended: connect again and reconcile (A19.2).
+            client = None;
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(60));
+            continue;
+        }
+        wait = Duration::from_secs(1);
+        // A thread running: read again in a moment (its steps for the console); nothing followed: now and then; a new
+        // one followed: at once.
+        let until = std::time::Instant::now()
+            + if tick.running {
+                FOLLOW_EVERY
+            } else {
+                Duration::from_secs(5)
+            };
+        while std::time::Instant::now() < until
+            && !KICK.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
@@ -393,8 +520,17 @@ fn live() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Li
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// How often a followed thread is read again.
-const FOLLOW_EVERY: Duration = Duration::from_secs(8);
+/// How often a followed thread is read again while it runs (a local call: what she says follows within seconds).
+const FOLLOW_EVERY: Duration = Duration::from_secs(2);
+
+/// What a pass of the follower saw.
+#[derive(Debug, Default, Clone, Copy)]
+struct Tick {
+    /// A followed thread still runs or waits (read again soon).
+    running: bool,
+    /// Every read failed: T3 went away or the session ended.
+    unreachable: bool,
+}
 
 fn unix_of(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(s)
@@ -402,8 +538,10 @@ fn unix_of(s: &str) -> Option<i64> {
         .map(|t| t.timestamp())
 }
 
-/// Reads each followed thread that is due; what changed is seen by the console and by her next message.
-fn follow_tick(d: &Arc<Daemon>, c: &T3) {
+/// Reads each followed thread that is due; what changed is seen by the console and by her next message. A run that
+/// ended (or a question it asks) becomes the event T3's stream would have sent, at once (the same event id a reconcile
+/// uses, so it is told once).
+fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
     let followed: Vec<crate::assistant::tasks::Task> =
         crate::assistant::tasks::list(&d.db(), &["active", "needs_you", "done"])
             .into_iter()
@@ -416,6 +554,9 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) {
         .collect();
     live().retain(|k, _| keep.contains(k));
     let mut changed = false;
+    let mut tick = Tick::default();
+    let (mut reads, mut failed) = (0, 0);
+    let mut fire: Vec<Value> = Vec::new();
     for t in &followed {
         let Some(thread) = t.condition["thread"].as_str() else {
             continue;
@@ -427,24 +568,48 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) {
         let settled = live()
             .get(thread)
             .is_some_and(|l| l.state != "running" && l.last_reply.is_some());
+        if t.state != "done" {
+            tick.running = true;
+        }
         if !due || (t.state == "done" && settled) {
             continue;
         }
+        reads += 1;
         let Ok(r) = c.call(
             "t3_thread_read",
             json!({"threadId": thread, "view": "activity", "limit": 12, "maxCharsPerItem": 240}),
         ) else {
+            failed += 1;
             continue;
         };
         let th = &r["thread"];
-        let state = match th["status"].as_str().unwrap_or("") {
-            "running" | "starting" | "queued" => "running",
-            "needs_input" | "waiting" => "needs you",
-            "failed" | "error" => "failed",
-            "" => "unknown",
-            _ => "done",
+        let status = th["status"].as_str().unwrap_or("");
+        let state = state_of(status).to_string();
+        // Ended or asking, and it is the run she follows: told now, not at the next reconnect.
+        let was_running = live().get(thread).is_some_and(|l| l.state == "running");
+        let run_now = th["latestRunId"].as_str().unwrap_or("");
+        let ours = match t.condition["run"].as_str() {
+            Some(w) if !w.is_empty() => run_now == w || was_running,
+            _ => {
+                was_running
+                    || th["updatedAt"]
+                        .as_str()
+                        .and_then(unix_of)
+                        .is_some_and(|u| u > t.created_at + 2)
+            }
+        };
+        if ours && t.state != "done" {
+            if let Some(outcome) = outcome_of(status) {
+                fire.push(json!({"id": format!("reconcile:{thread}:{}", if run_now.is_empty() { "last" } else { run_now }),
+                                 "type": "thread.run_settled", "threadId": thread, "outcome": outcome}));
+            } else if state == "needs you"
+                && t.state == "active"
+                && STREAMING.load(std::sync::atomic::Ordering::SeqCst) == 0
+            {
+                fire.push(json!({"id": format!("follow:{thread}:{run_now}:asks"), "type": "thread.needs_input",
+                                 "threadId": thread, "kind": "user_input"}));
+            }
         }
-        .to_string();
         // T3's page is oldest first: the newest steps are its last items.
         let steps: Vec<String> = r["items"]
             .as_array()
@@ -512,8 +677,37 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) {
         }
         g.insert(thread.to_string(), next);
     }
-    if changed {
+    // After what was read is kept (the news reads its last words from it).
+    for ev in &fire {
+        crate::assistant::watch::t3_event(d, ev);
+    }
+    if changed || !fire.is_empty() {
         crate::assistant::engine::attention_changed();
+    }
+    tick.unreachable = reads > 0 && failed == reads;
+    tick
+}
+
+/// A T3 status in her words: running, needs you, failed, done.
+fn state_of(status: &str) -> &'static str {
+    match status {
+        "running" | "starting" | "queued" | "preparing" => "running",
+        "needs_input" | "waiting" => "needs you",
+        "failed" | "error" => "failed",
+        "interrupted" | "cancelled" | "rolled_back" => "stopped",
+        "" => "unknown",
+        _ => "done",
+    }
+}
+
+/// How a run ended, for a status that says it did (none while it runs or waits).
+fn outcome_of(status: &str) -> Option<&'static str> {
+    match status {
+        "completed" | "idle" | "settled" => Some("completed"),
+        "failed" | "error" => Some("failed"),
+        "interrupted" | "rolled_back" => Some("interrupted"),
+        "cancelled" => Some("cancelled"),
+        _ => None,
     }
 }
 
@@ -571,6 +765,17 @@ pub fn live_lines() -> Vec<String> {
         .collect()
 }
 
+/// The followed threads still in flight (running, or waiting for the person), oldest first: (name, state, started).
+pub fn in_flight() -> Vec<(String, String, Option<i64>)> {
+    let mut v: Vec<(String, String, Option<i64>)> = live()
+        .values()
+        .filter(|l| l.state == "running" || l.state == "needs you")
+        .map(|l| (l.name.clone(), l.state.clone(), l.started))
+        .collect();
+    v.sort_by_key(|x| x.2.unwrap_or(0));
+    v
+}
+
 /// What she knows of a followed thread (for the end-of-run news).
 pub fn live_of(thread: &str) -> Option<Live> {
     live().get(thread).cloned()
@@ -608,5 +813,37 @@ pub fn settled(thread: &str, outcome: &str, last_reply: Option<String>) {
         if last_reply.is_some() {
             l.last_reply = last_reply;
         }
+    }
+}
+
+#[cfg(test)]
+mod milestone_tests {
+    use super::*;
+
+    /// T3's milestones (as its stream sends them, API-NOTES §7) in the watchers' shape: a run's end takes the id a
+    /// reconcile gives it (told once, whoever sees it first); a pull request's wake names its number and checks.
+    #[test]
+    fn milestones_take_the_watchers_shape() {
+        let ev = milestone(
+            &json!({"id": "m1", "type": "thread.run_settled", "threadId": "t-1", "runId": "run-9",
+                                   "outcome": "completed", "isSubagentChild": false}),
+        )
+        .unwrap();
+        assert_eq!(ev["id"], "reconcile:t-1:run-9");
+        assert_eq!(ev["outcome"], "completed");
+        let ev = milestone(&json!({"id": "m2", "type": "pr.watch_wake", "threadId": "t-1", "isSubagentChild": false,
+                                   "pullRequests": [{"host": "github.com", "repository": "o/r", "number": 412}],
+                                   "outcome": "completed", "summary": "Checks passed and it was merged.", "watchEnded": true}))
+        .unwrap();
+        assert_eq!(ev["number"], 412);
+        assert_eq!(ev["ci"], "passed");
+        assert_eq!(ev["state"], "merged");
+        let ev = milestone(
+            &json!({"id": "m3", "type": "thread.needs_input", "threadId": "t-1", "requestId": "r1",
+                                   "kind": "user_input", "isSubagentChild": false}),
+        )
+        .unwrap();
+        assert_eq!(ev["id"], "m3");
+        assert!(milestone(&json!({"threadId": "t-1"})).is_none());
     }
 }

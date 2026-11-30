@@ -308,6 +308,29 @@ the live server's own tool schemas and replies (read-only calls: `t3_thread_list
   deletedAt, defaultModelSelection}], nextCursor}`. `orchestrator_capabilities` → `{providers[{providerInstanceId,
   driverKind, displayName, models[{id, label, options[{id, values, default}]}], constraints[]}]}`; a non-empty
   `constraints` means the provider can't run (signed out, disabled, unpaid).
+- **Events (checked against the source at the running tag `v0.1.14-nightly.20261127.5332` and at `main` af4208eb,
+  and live, 2026-11-30):** milestones are MCP events (SEP-3415, `apps/server/src/milestones/MilestoneEvents.ts`,
+  registered in `McpHttpServer.layerMilestoneEvents` for outside clients). They are served **only on the stateless
+  protocol `2026-07-28`**: every request carries the headers `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: <method>`,
+  `Mcp-Name: <event name>` and `params._meta` with `io.modelcontextprotocol/protocolVersion`,
+  `io.modelcontextprotocol/clientCapabilities {extensions: {"io.modelcontextprotocol/events": {}}}` and
+  `io.modelcontextprotocol/clientInfo` (no `initialize`, no session). On a `2025-06-18` session every `events/*` is
+  `-32601 Method not found` (what Katniss saw until 2026-11-30); without `_meta` it is 400 "Required request metadata
+  is missing". `events/list` → the thread events `thread.run_settled`, `thread.needs_input`, `thread.input_resolved`,
+  `thread.guest_request`, `thread.guest_request_resolved`, `pr.watch_wake`, each with delivery `poll`, `push`,
+  `webhook` (workflow events only with Labs → Workflows). **One event name per call:** `events/poll {name, cursor,
+  maxAgeMs?, maxEvents?, arguments?: {projectIds, threadIds, workflowRunIds, includeSubagentChildren}}` →
+  `{events[{eventId, timestamp, data}], cursor, truncated, hasMore, nextPollMs: 30000}`; `events/stream {name, cursor,
+  heartbeatMs?}` → SSE: `notifications/events/active {truncated, heartbeatMs}`, then `notifications/events/event
+  {eventId, name, timestamp, data, cursor}` as each happens, `notifications/events/heartbeat {cursor}`, and
+  `notifications/events/terminated {error}` when the sign-in is revoked. Cursors are `<boot epoch>.<seq>`: `null`
+  starts from now; a cursor from another boot replays the oldest kept (the hub keeps the last 1 000, in memory only).
+  `data` is the milestone: `{id, type, occurredAt, projectId, threadId, parentThreadId, actor, isSubagentChild, …}` plus
+  `runId, outcome (completed|failed|interrupted|cancelled)` for a run's end, `requestId, kind (user_input|approval)` for
+  a question (no question text), `pullRequests[{host, repository, number}], outcome
+  (completed|failed|cancelled|updated|unknown), summary, watchEnded` for a PR wake (no head SHA). Live: a run that
+  settled at 17:40:57 was told by Katniss at 17:41:48 (its old poll, never answered, made it wait for a reconnect);
+  Katniss's own stream replayed 90 kept milestones and stayed open with heartbeats.
 - **Writes used:** `t3_thread_launch {projectId, title, message, modelSelection{instanceId, provider, model, options[{id,
   value}]}, runtimeMode, interactionMode, workspaceStrategy{type: root|worktree, baseRef, branch, startFromOrigin},
   outputSchema, clientRequestId}` (retry with the same `clientRequestId`); `t3_pending_request respond {threadId,

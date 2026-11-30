@@ -195,6 +195,9 @@ fn pr_store(d: &Arc<Daemon>, t: &Task) {
 
 /// A T3 milestone (`thread.run_settled`, `thread.needs_input`, `pr.watch_wake`) for the tasks that watch it.
 pub fn t3_event(d: &Arc<Daemon>, ev: &Value) {
+    // One at a time: the stream, the follower and a reconcile may see the same end together, and each is told once.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let kind = ev["type"]
         .as_str()
         .or_else(|| ev["name"].as_str())
@@ -314,8 +317,14 @@ fn run_event(d: &Arc<Daemon>, t: &Task, kind: &str, id: &str, ev: &Value) {
                     Some("Open it?".to_string()),
                 )
             } else {
-                let q = ev["question"].as_str().unwrap_or("it has a question");
-                (format!("{name} asks: {}", first_sentence(q, 160)), None)
+                // T3's milestone names the request, not its words.
+                match ev["question"].as_str() {
+                    Some(q) => (format!("{name} asks: {}", first_sentence(q, 160)), None),
+                    None => (
+                        format!("{name} is waiting for your answer."),
+                        Some("Open it?".to_string()),
+                    ),
+                }
             };
             tasks::set_state(&d.db(), t.id, "needs_you", Some(&said));
             tasks::news(

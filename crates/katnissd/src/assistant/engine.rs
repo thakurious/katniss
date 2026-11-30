@@ -480,6 +480,38 @@ pub fn emit_news(text: &str, items: Value) {
 }
 
 /// What the person's attention is wanted for, now: live streams, what waits, what is watched (A18.9).
+/// Work in flight while her console is folded (the Console spec's Pill, A24 follow-up): her own requests still working
+/// and the coding threads she follows that run or wait for the person, oldest first. Her folded pill stays on the
+/// Island and shows it until it is done.
+pub fn work_in_flight() -> Vec<Value> {
+    let mut v: Vec<Value> = {
+        let convs = lock(&ENGINE.convs);
+        let mut busy: Vec<&Conv> = convs.values().filter(|c| c.busy && !c.session).collect();
+        busy.sort_by_key(|c| c.id);
+        busy.iter()
+            .map(|c| {
+                let title = c
+                    .title
+                    .clone()
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| c.subject.clone())
+                    .unwrap_or_else(|| "Your request".into());
+                json!({"kind": "request", "title": title, "state": "working"})
+            })
+            .collect()
+    };
+    let n = crate::state::now();
+    for (name, state, started) in crate::t3::in_flight() {
+        let mut t = super::tasks::capital(&name);
+        if t.is_empty() {
+            t = "A coding thread".into();
+        }
+        v.push(json!({"kind": "thread", "title": t, "state": if state == "needs you" { "needs you" } else { "running" },
+                      "minutes": started.map(|s| (n - s).max(0) / 60)}));
+    }
+    v
+}
+
 pub fn attention() -> Value {
     let streams: Vec<Value> = {
         let convs = lock(&ENGINE.convs);

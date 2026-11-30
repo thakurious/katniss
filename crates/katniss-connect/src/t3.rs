@@ -1,10 +1,11 @@
 //! T3 Code through its outside-agents MCP endpoint (PLAN A19.1, D50): the part A18 needs. JSON-RPC over HTTP with
 //! `reqwest` (no new dependency): `initialize` once (the `Mcp-Session-Id` header it returns goes on every later
-//! request), `tools/call`, and `events/poll` for the milestones a watch follows (`thread.run_settled`,
-//! `thread.needs_input`, `pr.watch_wake`). A response may be plain JSON or an SSE stream of `data:` lines; both are read.
+//! request), `tools/call`, and T3's live event stream for the milestones a watch follows (`thread.run_settled`,
+//! `thread.needs_input`, `pr.watch_wake`; `events/stream` on the stateless 2026-07-28 protocol, the only one T3 serves
+//! events on). A response may be plain JSON or an SSE stream of `data:` lines; both are read.
 //!
 //! Not built here (A19): the OAuth sign-in (the token is read from the secret store, `t3-token`), `tools/list`
-//! coverage, the event stream (polling only), reconnect backoff beyond the poller's own retry.
+//! coverage, reconnect backoff beyond the daemon's own retry.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -181,23 +182,108 @@ impl T3 {
         Ok(json!({"tools": tools}))
     }
 
-    /// New events after `cursor`: (events, the cursor to ask from next).
-    pub fn poll(&self, cursor: Option<&str>) -> Result<(Vec<Value>, Option<String>), String> {
-        self.ready()?;
-        let mut p = json!({"limit": 100});
-        if let Some(c) = cursor {
-            p["cursor"] = json!(c);
+    /// Follows one milestone (`thread.run_settled`, …) on T3's live event stream (`events/stream`, MCP events SEP-3415)
+    /// for at most `max`, calling `on` with each notice as it comes: `("active", …)` once the stream is open, then
+    /// `("event", params)` for each event (`{eventId, name, timestamp, data, cursor}`) as it happens. T3 serves events only on its stateless protocol ([`EVENTS_PROTOCOL`]: each request carries `_meta`), never
+    /// to a 2025-06-18 session (there `events/*` is "Method not found"; API-NOTES §7). `cursor` reads on from an earlier
+    /// stream (`None`: from now). Returns the cursor to go on from when the stream ends (its time is up, or T3 closed it).
+    pub fn stream_events(
+        &self,
+        name: &str,
+        cursor: Option<&str>,
+        max: Duration,
+        on: &mut dyn FnMut(&str, &Value),
+    ) -> Result<Option<String>, String> {
+        use std::io::BufRead;
+        let http = reqwest::blocking::Client::builder()
+            .timeout(max)
+            .user_agent("katniss")
+            .build()
+            .map_err(|e| e.to_string())?;
+        let params = json!({"name": name, "cursor": cursor, "heartbeatMs": HEARTBEAT_MS, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": EVENTS_PROTOCOL,
+            "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/events": {}}},
+            "io.modelcontextprotocol/clientInfo": {"name": "katniss", "version": env!("CARGO_PKG_VERSION")}}});
+        let resp = http
+            .post(&self.url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", EVENTS_PROTOCOL)
+            .header("Mcp-Method", "events/stream")
+            .header("Mcp-Name", name)
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "events/stream", "params": params}))
+            .send()
+            .map_err(|e| format!("T3 isn't answering ({e})"))?;
+        let status = resp.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err("T3 refused the sign-in: sign in to T3 again".into());
         }
-        let r = self.post("events/poll", p)?;
-        let events = r["events"].as_array().cloned().unwrap_or_default();
-        let next = r["cursor"]
-            .as_str()
-            .or_else(|| r["nextCursor"].as_str())
-            .map(str::to_string)
-            .or_else(|| cursor.map(str::to_string));
-        Ok((events, next))
+        let sse = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.contains("text/event-stream"));
+        if !sse {
+            let text = resp.text().unwrap_or_default();
+            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            let msg = v["error"]["message"].as_str().unwrap_or(text.trim());
+            return Err(format!(
+                "T3 has no event stream: {}",
+                msg.chars().take(200).collect::<String>()
+            ));
+        }
+        let mut last = cursor.map(str::to_string);
+        for line in std::io::BufReader::new(resp).lines() {
+            // A read that fails is the stream's time running out (or T3 going away): read on from `last`.
+            let Ok(line) = line else { break };
+            let Some(d) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let Ok(m) = serde_json::from_str::<Value>(d.trim()) else {
+                continue;
+            };
+            if let Some(c) = m["params"]["cursor"].as_str() {
+                last = Some(c.to_string());
+            }
+            match m["method"].as_str().unwrap_or("") {
+                "notifications/events/event" => on("event", &m["params"]),
+                "notifications/events/active" => on("active", &m["params"]),
+                "notifications/events/terminated" => {
+                    return Err(format!(
+                        "T3 ended the event stream: {}",
+                        m["params"]["error"]["message"]
+                            .as_str()
+                            .unwrap_or("no reason given")
+                    ))
+                }
+                // The request's own answer: the stream is over (or was refused).
+                "" if m.get("error").is_some() => {
+                    return Err(format!(
+                        "T3 has no event stream: {}",
+                        m["error"]["message"].as_str().unwrap_or("refused")
+                    ))
+                }
+                "" if m.get("result").is_some() => break,
+                _ => {}
+            }
+        }
+        Ok(last)
     }
 }
+
+/// The protocol version T3 serves its events on (stateless; checked live 2026-11-30, API-NOTES §7).
+pub const EVENTS_PROTOCOL: &str = "2026-07-28";
+
+/// The milestones Katniss follows, one stream each.
+pub const EVENTS: [&str; 4] = [
+    "thread.run_settled",
+    "thread.needs_input",
+    "thread.input_resolved",
+    "pr.watch_wake",
+];
+
+/// How often T3 says an idle stream is still there.
+const HEARTBEAT_MS: u64 = 15_000;
 
 /// The schema T3's `outputSchema` asks a run to end with (A19.5): its own spoken summary, so watching costs no call.
 pub fn output_schema() -> Value {

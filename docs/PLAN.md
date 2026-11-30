@@ -3095,7 +3095,10 @@ A18; this phase is what is specific to T3.
   VPS"). Off until the human links one.
 
 ### A19.2 Events and the mirror
-- One `events/stream` per daemon (fallback `events/poll` every 5 s), reconnected with backoff. Webhooks are not used (they need
+- One `events/stream` per milestone (T3 streams one event name per request), reconnected with backoff and read on from its
+  cursor. **Real data (2026-11-30):** T3 serves events only on the stateless 2026-07-28 protocol; the `events/poll` Katniss
+  sent on its 2025-06-18 session was always "Method not found" (API-NOTES §7). Beside the streams, the threads a task
+  follows are read every 2 s while they run (their steps; their end should the streams be down). Webhooks are not used (they need
   `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS` and a listener).
 - **On every (re)connect: reconcile.** List the threads in `running`, `waiting`, `queued`, `starting` across all projects and the
   ones a task watches; compare with the mirror; turn each difference into the event it implies, once (A18.6's restart rule). This
@@ -4011,6 +4014,29 @@ until a new tab — a closed tab draws nothing and is never chosen for the next 
 whose fixed date aged into "yesterday" uses times relative to now; opened with tabs but none in front (after a restart),
 the tab used last comes to the front, where a typed request goes anyway. Tests `a23_typed_requests_run_at_once_…` (tap
 closes and stays closed; last tab closed leaves nothing), `a22_the_day_holds_across_a_restart_…` (the tab in front).
+
+**Threads in real time and the pill (the human, 2026-11-30, night):** "it takes at least half a minute after a thread is
+done for katniss to give me an update … no indicator which shows the working threads once I close the console … any
+running or real time tasks shown in the island pill contracted until it is done". Found (T3's source at the running tag
+and at main, and live; API-NOTES §7): T3 has live events, but only on its stateless 2026-07-28 protocol; Katniss polled
+`events/poll` on its 2025-06-18 session, which is always "Method not found", treated that as a dropped connection, backed
+off to a minute and found a run's end only at its next reconnect (live: settled 17:40:57, told 17:41:48); the follower
+ran only after a successful poll, so never. Built: one live `events/stream` per milestone (`thread.run_settled`,
+`thread.needs_input`, `thread.input_resolved`, `pr.watch_wake`), read on from its cursor every 5 minutes, translated to
+the watchers' shape (a run's end takes the reconcile's id, so it is told once; a PR wake's `pullRequests`/`outcome`/
+`summary` become number/checks/state; a question without its words says "is waiting for your answer"); the watchers
+take one event at a time. The follower reads each followed thread every 2 s while it runs (its steps for the console;
+its end too, should the streams be down), at once when a thread is newly followed. The **Pill** of the Console spec,
+built: with the console folded, her pill stays on the Island while anything is in flight (her own requests still
+working, the threads she follows running or waiting for the person) and says what (one: its name and minutes; several:
+the count and how many need you), with a quarter of her light turning (the warning colour when one waits; still under
+Reduce Motion); it takes its time to live again when all is done. Tests: `a18_acceptance_two_previews_…` (now over the
+stream, told within 3 s), `a24_without_t3_events_a_finished_run_is_told_within_seconds` (streams down: told within 5 s
+of an end 20 s in; fails on the old poller), `milestones_take_the_watchers_shape`, the face's unit test, island harness
+states `voice-work-one` / `voice-work-many`, `spikes/a24/pill` on the real GPU, and the opt-in
+`katniss-connect/tests/t3_live_events.rs` against the live T3 (90 milestones replayed). A real PR wake has no head SHA:
+the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
+handled yet: a question's words (they need a read of the pending request).
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

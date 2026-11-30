@@ -298,6 +298,10 @@ struct T3Fake {
 
 impl T3Fake {
     fn start(name: &str, settle: f64) -> Self {
+        Self::start_with(name, settle, false)
+    }
+    /// `no_events`: it offers no events, as the real T3 of 2026-11-30.
+    fn start_with(name: &str, settle: f64, no_events: bool) -> Self {
         let dir = PathBuf::from(format!("/tmp/alma-t3-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -305,6 +309,7 @@ impl T3Fake {
             Command::new(FAKE_T3)
                 .arg(&dir)
                 .env("FAKE_T3_SETTLE_SECS", settle.to_string())
+                .env("FAKE_T3_NO_EVENTS", if no_events { "1" } else { "0" })
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -2363,6 +2368,7 @@ fn an_armed_merge_runs_once_asks_again_after_a_new_commit_and_is_disarmed_by_voi
         arm(412),
         arm(413),
         arm(414),
+        arm(415),
         {"expect": ["don't merge PR 414 after all"],
          "steps": [{"tool": "task_list", "args": {"subject": "PR 414"}, "save": "r1"},
                    {"tool": "task_cancel", "args": {"task": "{{int:r1.tasks.0.task}}"}, "expect": "won't"}],
@@ -2443,6 +2449,29 @@ fn an_armed_merge_runs_once_asks_again_after_a_new_commit_and_is_disarmed_by_voi
         1,
         "disarmed: {:?}",
         t3.calls()
+    );
+    // PR 415, as T3 really sends a wake (API-NOTES §7: `pullRequests`, `outcome`, no head): the head is read from T3
+    // (abc123) before the watchers see it, so the yes is tied to it; the checks pass on it → merged.
+    let real_wake = |id: &str, outcome: &str| {
+        t3.event(json!({"id": id, "type": "pr.watch_wake", "threadId": "thr-auth", "isSubagentChild": false,
+                        "pullRequests": [{"host": "github.com", "repository": "o/r", "number": 415}],
+                        "outcome": outcome, "summary": "Checks changed.", "watchEnded": false}));
+    };
+    say(&mut p, "merge PR 415 once CI is green");
+    real_wake("w7", "updated");
+    std::thread::sleep(Duration::from_millis(1800));
+    say(&mut p, "yes");
+    real_wake("w8", "completed");
+    let end = Instant::now() + Duration::from_secs(10);
+    while t3.count("pull_request_merge") < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(t3.count("pull_request_merge"), 2, "{:?}", t3.calls());
+    assert!(
+        t3.calls()
+            .iter()
+            .any(|c| c.starts_with("pull_request_read ") && c.contains("415")),
+        "the head was read"
     );
 }
 
@@ -4674,6 +4703,91 @@ fn a24_a_thread_she_sends_to_is_followed_live_and_reported_from_its_last_words()
         "SELECT COUNT(*) FROM assistant_lines WHERE slot NOT IN ('earcon') AND outcome = 'said'",
     );
     assert_eq!(spoken, 0, "typed work is reported as text only");
+    no_mismatch(&fx.root);
+}
+
+/// A24 (the human, 2026-11-30: "it takes at least half a minute after a thread is done for katniss to give me an
+/// update"): with T3's event stream down, she still reads the threads she follows; a run that ends is told within
+/// seconds of its end (the old poller found it only at its next reconnect, up to a minute later), once.
+#[test]
+fn a24_without_t3_events_a_finished_run_is_told_within_seconds() {
+    // It ends 20 s in: by then the old way had backed off to reconnecting every 16 s (live: every minute).
+    let t3 = T3Fake::start_with("noevents", 20.0, true);
+    std::fs::write(t3.dir.join("output.json"), r#"{"needs_you": false}"#).unwrap();
+    let fx = start_caps(
+        "dnoevents",
+        &t3.config(),
+        STREAMS_SEED,
+        Some("40:50"),
+        DIRECTOR,
+        &["island", "island-voice", "island-console"],
+    );
+    fx.root.tape(json!([
+        {"expect": ["ask the auth thread to add MFA"],
+         "steps": [{"tool": "coding_send", "args": {"thread": "the auth thread", "text": "Add MFA."}, "expect": "ran at once"}],
+         "final": "topic: Auth\n[calm] Sent to the auth thread; I'm following it."},
+        {"expect": ["News", "committed the fix"],
+         "steps": [], "final": "topic: Auth\n[pleased] The auth thread is done: it committed the fix."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let sent = Instant::now();
+    let (_, ev) = typed_text(&mut p, "ask the auth thread to add MFA");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    // The console closed, her folded pill stays on the Island and says what runs (no time to live) until it is done.
+    let _ = p.call("console_close", json!({}));
+    let pill = fx
+        .panel
+        .wait_for(Duration::from_secs(8), |v| {
+            v["op"] == "island_post"
+                && v["activity"]["voice"]["folded"] == json!(true)
+                && v["activity"]["voice"]["work"][0]["kind"] == "thread"
+        })
+        .expect("the pill shows the running thread");
+    let a = &pill["activity"];
+    assert_eq!(a["voice"]["work"][0]["state"], "running", "{a}");
+    assert!(a.get("ttl").is_none(), "it stays while it runs: {a}");
+    assert!(a.get("console").is_none(), "folded: {a}");
+    // It settles 20 s after the send; told within 5 s of that.
+    let end = sent + Duration::from_secs(25);
+    loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE say LIKE '%committed the fix%' AND state = 'done'");
+        if n == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "not told within 5 s of the end; the daemon said: {:?}",
+            fx.root.log().iter().rev().take(5).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let news: i64 = fx.root.one("SELECT COUNT(*) FROM assistant_news");
+    assert_eq!(news, 1, "told once");
+    let last_post = fx
+        .panel
+        .received()
+        .into_iter()
+        .rev()
+        .find(|v| v["op"] == "island_post")
+        .unwrap();
+    assert_eq!(
+        last_post["activity"]["voice"]["working"],
+        json!(0),
+        "nothing in flight once it is done: {last_post}"
+    );
+    // Posted when what runs changes, not on every pass of the face (every 200 ms over the 20 s run).
+    let pills = fx
+        .panel
+        .received()
+        .iter()
+        .filter(|v| {
+            v["op"] == "island_post" && v["activity"]["voice"]["working"].as_u64().unwrap_or(0) > 0
+        })
+        .count();
+    assert!(pills < 12, "{pills} posts of the pill");
     no_mismatch(&fx.root);
 }
 

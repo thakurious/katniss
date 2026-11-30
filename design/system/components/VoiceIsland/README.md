@@ -11,7 +11,8 @@ prototype; the code is `ui/qml/Katniss/VoiceIsland.qml`, two shaders (`shaders/r
 **Provide (the activity's `voice` block, `island-voice`):** `state` (summoned/listening/heard/working/speaking/asking/
 confirm/done/error), `text`, `heard`, `fixes[{heard, meant}]`, `steps[]` (≤ 6), `tools[{name, icon, done}]` (≤ 3 shown),
 `choices[]` (≤ 3), `buttons[]` (stop, send, show, cancel, undo: each an op), `tone`, `quiet`, `folded`, `conversation`,
-`proposal`. Levels arrive on the `voice_level` topic: `{source: mic|speech, level 0…1, t}` at ≤ 30 a second, her speech
+`proposal`, `work[{kind: request|thread, title, state: working|running|needs you, minutes?}]` (≤ 3) and `working` (the
+count). Levels arrive on the `voice_level` topic: `{source: mic|speech, level 0…1, t}` at ≤ 30 a second, her speech
 stamped with when it is heard.
 
 | State | Size (logical px) | Light | Content |
@@ -24,6 +25,7 @@ stamped with when it is heard.
 | Asking | 580 × ≥ 96 | calm; each choice glows once (staggered 140 ms) | question · 1–3 choices · "↵ · 1–3 · or say it" |
 | Confirm | 600 × fit | still accent edge | what will be sent, whole · Send (glow fill) · Show · Cancel |
 | Done | 200–380 × 34 | the ring drains into a tick | outcome · Undo (30 s) |
+| Done, work in flight | 200–380 × 34 | a quarter of her light turning (`islandGlow`; `islandWarning` when one needs you; still under Reduce Motion) | one: its name · minutes ("needs you" when it waits); several: "2 running · 1 needs you", or the count and the first name; stays (no time to live) until all is done |
 | Can't | 520 × fit | still warning edge, one shake (380 ms, 7 px) | the reason and what to do |
 
 - **Radius** min(height / 2, 22). The layer surface stays one fixed size and the mask follows the pill (as before).

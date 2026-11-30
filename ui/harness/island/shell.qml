@@ -36,6 +36,12 @@ ShellRoot {
     {"name": "voice-stream-long", "acts": [shell.voice({"state": "done", "text": "x", "spoken": "…the app search again. I couldn't open DataGrip at first. My app search kept failing on my side, so I couldn't see whether it was installed. It works now: DataGrip is open on your second workspace, with the analytics database connected.", "buttons": []})], "wait": 700, "speech": true},
     {"name": "voice-asking", "acts": [shell.voice({"state": "asking", "text": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "spoken": "Today's Daybook is still a draft. Send the draft, or yesterday's?", "choices": ["The draft", "Yesterday's", "Write today's now"], "buttons": []})], "wait": 1300},
     {"name": "voice-confirm", "acts": [shell.voice({"state": "confirm", "text": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "spoken": "Today: priced the SSO vendors, fixed AD-2320, reviewed Robin's pull request.", "proposal": "Send this to Jazer on Slack?", "buttons": ["send", "show", "cancel"], "tone": "accent"}, [{"id": "send", "label": "Send"}, {"id": "show", "label": "Show"}, {"id": "cancel", "label": "Cancel"}])]},
+    // Folded with work in flight (A24 follow-up): the pill stays and says what runs, the worst state first.
+    {"name": "voice-work-one", "acts": [shell.voice({"state": "done", "text": "", "buttons": [], "folded": true, "tone": "calm", "working": 1,
+        "work": [{"kind": "thread", "title": "Analytics ETL health check", "state": "running", "minutes": 3}]}, [], "Katniss")], "wait": 900},
+    {"name": "voice-work-many", "acts": [shell.voice({"state": "done", "text": "", "buttons": [], "folded": true, "tone": "calm", "working": 3,
+        "work": [{"kind": "thread", "title": "Review PR 1558", "state": "running", "minutes": 1}, {"kind": "thread", "title": "Review PR 1559", "state": "needs you", "minutes": 4},
+                 {"kind": "request", "title": "Sprint report", "state": "working"}]}, [], "Katniss")], "wait": 900},
     {"name": "voice-done", "acts": [shell.voice({"state": "done", "text": "Timer 25:00 tea", "buttons": ["undo"], "folded": true, "tone": "success"}, [{"id": "undo", "label": "Undo"}], "Timer 25:00 tea")], "wait": 1300},
     // Her console (A21): a card with a table and three tabs, a preview on the visible tab, the overview, the console.
     {"name": "console-card", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 7,
@@ -205,6 +211,7 @@ ShellRoot {
           "face": view.voiced ? faceShape() : "",
           "shown": view.voiced ? String(shell.faceProp("shownText", "")).length : 0,
           "words": view.voiced ? String(shell.faceProp("shownText", "")) : "",
+          "workLine": view.voiced ? String(shell.faceProp("workLine", "")) : "",
           "newest": view.voiced ? shell.faceProp("newestInView", false) : false,
           "scrolled": view.voiced ? shell.faceProp("olderScrolled", false) : false,
           "console": view.consoled ? String(view.consoleBlock.shape) : "",

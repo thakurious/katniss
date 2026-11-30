@@ -313,7 +313,7 @@ fn stack(f: &Face, att: &Value) -> Value {
 }
 
 /// The Island activity for `f`; `quiet` keeps it to text (Do Not Disturb, a recorded call).
-fn activity(f: &Face, quiet: bool, att: &Value) -> Value {
+fn activity(f: &Face, quiet: bool, att: &Value, work: &[Value]) -> Value {
     let state = if f.folded && f.state == "done" {
         "done"
     } else {
@@ -375,6 +375,9 @@ fn activity(f: &Face, quiet: bool, att: &Value) -> Value {
         "proposal": f.proposal.as_deref().map(|p| cut(p, 300)),
         "spoken": spoken_text(&f.said),
         "stack": stack(f, att),
+        // In flight while it is folded (A24 follow-up): the pill stays and says what runs, until it is done.
+        "work": work.iter().take(3).cloned().collect::<Vec<_>>(),
+        "working": work.len(),
     });
     let mut a = json!({
         "id": ACTIVITY,
@@ -395,7 +398,8 @@ fn activity(f: &Face, quiet: bool, att: &Value) -> Value {
             200
         ));
     }
-    if state == "done" && f.folded {
+    // Work in flight keeps the folded pill on the Island (no time to live) until it is done.
+    if state == "done" && f.folded && work.is_empty() {
         a["ttl"] = json!(if f.buttons.iter().any(|b| b == "undo") {
             UNDO_TTL
         } else {
@@ -800,6 +804,20 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
         // Docked to the side, it stays until folded on purpose (A24: it can stay open all day).
         let docked = cb.as_ref().is_some_and(|c| c["dock"] == "side") && card;
         // A tab shown or a card changed after her face folded: the console comes back (it needs no turn to show).
+        // Work in flight with nothing on the Island: her folded pill comes to say so (A24 follow-up: "no indicator
+        // which shows the working threads once I close the console").
+        let work = crate::assistant::engine::work_in_flight();
+        if face.is_none() && !work.is_empty() && !card {
+            face = Some(Face {
+                conv: 0,
+                turn: -1,
+                state: "done".into(),
+                tone: "calm".into(),
+                settled: Some(Instant::now()),
+                folded: true,
+                ..Face::default()
+            });
+        }
         if face.is_none() && card {
             face = Some(Face {
                 conv: cb.as_ref().and_then(|c| c["visible"].as_i64()).unwrap_or(0),
@@ -847,7 +865,7 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
         }
         let Some(f) = face.as_ref() else { continue };
-        let mut a = activity(f, quiet(&mut dnd), &att);
+        let mut a = activity(f, quiet(&mut dnd), &att, &work);
         if card && (!f.folded || docked) {
             if let Some(c) = &cb {
                 a["console"] = c.clone();
@@ -882,8 +900,9 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
             posted = Some(a);
         }
-        if f.folded {
-            // The panel drops it after its TTL; nothing more to send for this turn.
+        if f.folded && work.is_empty() {
+            // The panel drops it after its TTL; nothing more to send for this turn. (With work in flight it stays, and
+            // is posted again only when what runs changes.)
             face = None;
             posted = None;
         }
@@ -910,7 +929,7 @@ mod tests {
             json!({"state": "listening", "text": "Listening…", "buttons": ["stop"]}),
             json!({}),
         ));
-        let a = activity(&f, false, &json!({}));
+        let a = activity(&f, false, &json!({}), &[]);
         assert_eq!(a["id"], ACTIVITY);
         assert_eq!(a["voice"]["state"], "listening");
         assert_eq!(a["actions"][0]["id"], "stop");
@@ -920,7 +939,7 @@ mod tests {
             json!({"state": "heard", "text": "", "buttons": ["stop"]}),
             json!({"heard": "send Jazair a message", "understood": "send Jazer a message"}),
         ));
-        let a = activity(&f, false, &json!({}));
+        let a = activity(&f, false, &json!({}), &[]);
         assert_eq!(
             a["voice"]["fixes"][0],
             json!({"heard": "Jazair", "meant": "Jazer"})
@@ -937,7 +956,7 @@ mod tests {
             json!({"state": "working", "text": "Writing it.", "steps": ["Reading today's Daybook.", "Writing it."], "buttons": ["stop"]}),
             json!({"tools": ["mcp__katniss__slack_dm"]}),
         ));
-        let a = activity(&f, false, &json!({}));
+        let a = activity(&f, false, &json!({}), &[]);
         let tools = a["voice"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 3);
         assert_eq!(
@@ -954,7 +973,7 @@ mod tests {
             json!({"state": "confirm", "text": "Here's the note.", "buttons": ["send", "show", "cancel"], "tone": "accent"}),
             json!({"title": "Send to Jazer Ross on Slack"}),
         ));
-        let a = activity(&f, true, &json!({}));
+        let a = activity(&f, true, &json!({}), &[]);
         assert_eq!(a["title"], "Send to Jazer Ross on Slack");
         assert_eq!(a["voice"]["quiet"], true);
         assert_eq!(a["actions"][1]["opens"]["view_id"], "assistant");
@@ -971,11 +990,19 @@ mod tests {
         ));
         assert!(f.settled.is_some());
         assert!(
-            activity(&f, false, &json!({})).get("ttl").is_none(),
+            activity(&f, false, &json!({}), &[]).get("ttl").is_none(),
             "no TTL until it folds"
         );
         f.folded = true;
-        assert_eq!(activity(&f, false, &json!({}))["ttl"], UNDO_TTL);
+        assert_eq!(activity(&f, false, &json!({}), &[])["ttl"], UNDO_TTL);
+        // Work in flight: the folded pill stays (no TTL) and says what runs.
+        let work = [
+            json!({"kind": "thread", "title": "Analytics ETL health check", "state": "running", "minutes": 3}),
+        ];
+        let a = activity(&f, false, &json!({}), &work);
+        assert!(a.get("ttl").is_none(), "{a}");
+        assert_eq!(a["voice"]["working"], 1);
+        assert_eq!(a["voice"]["work"][0]["title"], "Analytics ETL health check");
     }
 
     #[test]

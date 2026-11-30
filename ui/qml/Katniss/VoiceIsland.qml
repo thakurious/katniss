@@ -34,6 +34,29 @@ Item {
   readonly property var choices: root.voice && root.voice.choices ? root.voice.choices : []
   readonly property var fixes: root.voice && root.voice.fixes ? root.voice.fixes : []
   readonly property var buttons: root.actions || []
+  // In flight while it is folded (the Console spec's Pill, A24 follow-up): her requests still working and the coding
+  // threads she follows, each {kind, title, state: working|running|needs you, minutes}; the pill stays until done.
+  readonly property var work: root.voice && root.voice.work ? root.voice.work : []
+  readonly property int working: root.voice && root.voice.working ? root.voice.working : 0
+  readonly property bool workWaits: root.work.some(function (w) {
+    return w.state === "needs you"
+  })
+  readonly property string workLine: {
+    var w = root.work.length ? root.work[0] : null
+    if (root.working === 0 || !w)
+      return ""
+    if (root.working === 1) {
+      var how = w.state === "needs you" ? "needs you" : (w.minutes > 0 ? w.minutes + " min" : (w.state === "working" ? "working" : "running"))
+      return w.title + " · " + how
+    }
+    var waits = root.work.filter(function (x) {
+      return x.state === "needs you"
+    }).length
+    if (waits === 0)
+      return root.working + " running · " + w.title
+    var running = root.working - waits
+    return (running > 0 ? running + " running · " : "") + waits + " need" + (waits === 1 ? "s" : "") + " you"
+  }
 
   // Clock for the shader and the levels' envelope; runs only while something moves.
   property real now: Date.now()
@@ -700,10 +723,40 @@ Item {
       }
       Icon {
         id: tick
+        visible: root.working === 0
         anchors.centerIn: parent
         name: "check"
         size: Tokens.px(13)
         color: Tokens.islandSuccess
+      }
+      // Work in flight: a quarter of her light turning (still under Reduce Motion); waiting for the person, the
+      // warning colour.
+      Shape {
+        id: turning
+        anchors.fill: parent
+        visible: root.working > 0
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+          strokeColor: root.workWaits ? Tokens.islandWarning : Tokens.islandGlow
+          strokeWidth: 1.8
+          fillColor: "transparent"
+          capStyle: ShapePath.RoundCap
+          PathAngleArc {
+            centerX: Tokens.px(11)
+            centerY: Tokens.px(11)
+            radiusX: Tokens.px(8)
+            radiusY: Tokens.px(8)
+            startAngle: -90
+            sweepAngle: 100
+          }
+        }
+        RotationAnimation on rotation {
+          running: turning.visible && root.visible && !root.reduceMotion && !root.quiet
+          from: 0
+          to: 360
+          duration: Motion.loopThinking
+          loops: Animation.Infinite
+        }
       }
       SequentialAnimation {
         id: drain
@@ -748,7 +801,7 @@ Item {
     }
     Text {
       anchors.verticalCenter: parent.verticalCenter
-      text: root.title || root.text
+      text: root.working > 0 ? root.workLine : (root.title || root.text)
       color: Tokens.islandInk
       elide: Text.ElideRight
       width: Math.min(implicitWidth, Tokens.px(240))
