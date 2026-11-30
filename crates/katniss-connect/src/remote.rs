@@ -594,6 +594,55 @@ pub fn op_read(
     c.read(tool, &args).map_err(|e| e.to_string())
 }
 
+/// Arguments in the form the server takes, so the preview shows what will be sent: a Jira worklog's `started` is
+/// `2026-11-30T11:02:00.000+0530`; a time without milliseconds or an offset (as the model writes it, read in the
+/// person's timezone) failed at Jira (2026-11-30: "Invalid date format").
+fn normalize(r: Remote, tool: &str, args: &mut Map<String, Value>, tz: chrono_tz::Tz) {
+    if r != Remote::Jira || !matches!(tool, "jira_add_worklog" | "jira_update_worklog") {
+        return;
+    }
+    let Some(raw) = args.get("started").and_then(Value::as_str) else {
+        return;
+    };
+    if let Some(fixed) = jira_time(raw, tz) {
+        args.insert("started".into(), json!(fixed));
+    }
+}
+
+/// A time as Jira's worklogs take it (`%Y-%m-%dT%H:%M:%S.000%z`): from one with an offset, or a local one in `tz`.
+fn jira_time(raw: &str, tz: chrono_tz::Tz) -> Option<String> {
+    use chrono::{DateTime, NaiveDateTime, TimeZone};
+    const OUT: &str = "%Y-%m-%dT%H:%M:%S%.3f%z";
+    let t = raw.trim();
+    for f in [
+        "%Y-%m-%dT%H:%M:%S%.f%z",
+        "%Y-%m-%dT%H:%M:%S%z",
+        "%Y-%m-%dT%H:%M%z",
+    ] {
+        if let Ok(d) = DateTime::parse_from_str(t, f) {
+            return Some(d.format(OUT).to_string());
+        }
+    }
+    if let Ok(d) = DateTime::parse_from_rfc3339(t) {
+        return Some(d.format(OUT).to_string());
+    }
+    for f in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+    ] {
+        if let Ok(n) = NaiveDateTime::parse_from_str(t, f) {
+            return tz
+                .from_local_datetime(&n)
+                .earliest()
+                .map(|d| d.format(OUT).to_string());
+        }
+    }
+    None
+}
+
 /// `remote_propose {server, tool, args, created_by?, dry_run?}`: a write becomes a pending action that waits for the
 /// person's yes; with `dry_run` (or no database) only the preview is returned and nothing is stored.
 pub fn op_propose(
@@ -620,6 +669,10 @@ pub fn op_propose(
         ));
     }
     check_files(r, &args)?;
+    let mut args = args;
+    if let Ok(tz) = cfg.timezone() {
+        normalize(r, tool, &mut args, tz);
+    }
     let (title, body) = preview(r, tool, &args);
     let dry = p.get("dry_run").and_then(Value::as_bool) == Some(true);
     let Some(conn) = conn.filter(|_| !dry) else {
@@ -672,6 +725,36 @@ pub fn op_propose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worklog_s_start_is_sent_as_jira_takes_it() {
+        let tz: chrono_tz::Tz = "Asia/Kolkata".parse().unwrap();
+        for (given, want) in [
+            ("2026-11-30T11:02:00", "2026-11-30T11:02:00.000+0530"),
+            ("2026-11-30T11:02", "2026-11-30T11:02:00.000+0530"),
+            ("2026-11-30 11:02", "2026-11-30T11:02:00.000+0530"),
+            (
+                "2026-11-30T11:02:00.000+0530",
+                "2026-11-30T11:02:00.000+0530",
+            ),
+            ("2026-11-30T05:32:00Z", "2026-11-30T05:32:00.000+0000"),
+            ("2026-11-30T11:02:00+05:30", "2026-11-30T11:02:00.000+0530"),
+        ] {
+            assert_eq!(jira_time(given, tz).as_deref(), Some(want), "{given}");
+        }
+        assert_eq!(
+            jira_time("this morning", tz),
+            None,
+            "left for the server to refuse"
+        );
+        let mut a =
+            obj(json!({"issue_key": "AD-1", "time_spent": "1h", "started": "2026-11-30T11:02:00"}));
+        normalize(Remote::Jira, "jira_add_worklog", &mut a, tz);
+        assert_eq!(a["started"], "2026-11-30T11:02:00.000+0530");
+        let mut b = obj(json!({"text": "2026-11-30T11:02:00", "started": "2026-11-30T11:02:00"}));
+        normalize(Remote::Slack, "slack_post_message", &mut b, tz);
+        assert_eq!(b["started"], "2026-11-30T11:02:00", "only Jira's worklogs");
+    }
 
     fn obj(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()

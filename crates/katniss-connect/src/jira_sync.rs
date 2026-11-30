@@ -526,6 +526,110 @@ fn propose_worklogs(
     Ok(made)
 }
 
+/// Seconds in a Jira duration as said (`1h 1m`, `45m`, `2d`; a day is 8 hours, a week 5 days).
+fn duration_secs(s: &str) -> Option<i64> {
+    let mut total = 0i64;
+    let mut any = false;
+    for tok in s.split_whitespace() {
+        let (n, unit) = tok.split_at(tok.find(|c: char| c.is_ascii_alphabetic())?);
+        let n: f64 = n.parse().ok()?;
+        let per = match unit {
+            "w" => 5 * 8 * 3600,
+            "d" => 8 * 3600,
+            "h" => 3600,
+            "m" => 60,
+            "s" => 1,
+            _ => return None,
+        };
+        total += (n * per as f64).round() as i64;
+        any = true;
+    }
+    any.then_some(total)
+}
+
+/// A worklog sent to Jira directly (her `jira_add_worklog`, confirmed by the person) stands for the local time entries
+/// it covers: the entries of todos linked to that issue, on that day, of about the same length, take its id, and a
+/// waiting sync proposal holding any of them is dropped, so the same time is never sent twice (2026-11-30: her own
+/// worklog and the sync's proposal for her time entry waited side by side). Returns the entries linked.
+pub fn claim_entries(
+    conn: &Connection,
+    args: &Value,
+    result: &Value,
+    now: i64,
+) -> Result<Vec<i64>, Error> {
+    let key = args["issue_key"].as_str().or_else(|| args["key"].as_str());
+    let started = args["started"].as_str();
+    let secs = args["time_spent"]
+        .as_str()
+        .and_then(duration_secs)
+        .or_else(|| args["time_spent_seconds"].as_i64());
+    let (Some(key), Some(started), Some(secs)) = (key, started, secs) else {
+        return Ok(Vec::new());
+    };
+    let day = started.get(..10).unwrap_or("");
+    // The worklog's own id: the import of Jira's worklogs then knows this entry as that worklog (never a second one).
+    let Some(id) = result["id"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| result["id"].as_i64().map(|n| n.to_string()))
+    else {
+        return Ok(Vec::new());
+    };
+    let entries: Vec<i64> = {
+        let mut st = conn
+            .prepare(
+                "SELECT e.id FROM time_entries e JOIN todos t ON t.id = e.todo_id
+                 WHERE t.jira = ?1 AND e.day = ?2 AND e.external_id IS NULL AND abs(e.seconds - ?3) <= 120",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![key, day, secs], |r| r.get(0))
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)?
+    };
+    for e in &entries {
+        conn.execute(
+            "UPDATE time_entries SET external_id = ?2 WHERE id = ?1",
+            params![e, id],
+        )
+        .map_err(db)?;
+    }
+    if !entries.is_empty() {
+        let waiting: Vec<(i64, String)> = {
+            let mut st = conn
+                .prepare("SELECT id, payload FROM pending_actions WHERE integration = 'jira' AND kind = 'worklog' AND state = 'pending'")
+                .map_err(db)?;
+            let rows = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(db)?;
+            rows.collect::<Result<_, _>>().map_err(db)?
+        };
+        for (pid, payload) in waiting {
+            let holds = serde_json::from_str::<Value>(&payload)
+                .ok()
+                .and_then(|v| v["items"].as_array().cloned())
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|i| i["entry"].as_i64().is_some_and(|e| entries.contains(&e)))
+                });
+            if holds {
+                conn.execute(
+                    "UPDATE pending_actions SET state = 'discarded', resolved_at = ?2 WHERE id = ?1",
+                    params![pid, now],
+                )
+                .map_err(db)?;
+                conn.execute(
+                    "UPDATE inbox SET state = 'dismissed', resolved_at = ?2 WHERE key = ?1",
+                    params![format!("action:{pid}"), now],
+                )
+                .map_err(db)?;
+            }
+        }
+    }
+    Ok(entries)
+}
+
 /// Seconds of a day's work already in Jira (for the daily limit).
 pub fn sent_on(conn: &Connection, day: &str) -> Result<i64, Error> {
     conn.query_row(
@@ -749,5 +853,70 @@ pub fn send(conn: &Connection, jira: &Jira, c: &Confirmed, now: i64) -> Result<V
             Ok(json!({"todo": todo}))
         }
         other => Err(format!("Jira doesn't know the action {other:?}")),
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    #[test]
+    fn a_worklog_sent_directly_stands_for_her_time_entry_and_its_sync_proposal_goes() {
+        let c = katniss_core::db::open_in_memory().unwrap();
+        c.execute_batch(
+            "INSERT INTO todos(id, text, owner, status, source_kind, source_id, jira, created_at, updated_at)
+               VALUES(1, 'Meetings and Discussions', 'me', 'open', 'jira', 'AD-2556', 'AD-2556', 0, 0);
+             INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, note, source, created_at, updated_at)
+               VALUES(7, 1, '2026-11-30', 1796016720, 1796020380, 3660, 'call', 'manual', 0, 0);
+             INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, note, source, created_at, updated_at)
+               VALUES(8, 1, '2026-11-29', 1795930320, 1795933980, 3660, 'yesterday', 'manual', 0, 0);",
+        )
+        .unwrap();
+        let (pid, _) = integ::propose(
+            &c,
+            &NewPending {
+                integration: "jira",
+                kind: "worklog",
+                title: "Log 1 h 1 m to Jira for 2026-11-30",
+                preview: "p",
+                payload: json!({"day": "2026-11-30", "items": [{"entry": 7, "key": "AD-2556", "seconds": 3660}]}),
+                created_by: "katniss",
+                todo_id: None,
+                dedupe: Some("jira-wl:2026-11-30:x"),
+            },
+            10,
+        )
+        .unwrap();
+        let args = json!({"issue_key": "AD-2556", "time_spent": "1h 1m", "started": "2026-11-30T11:02:00.000+0530"});
+        let linked = claim_entries(&c, &args, &json!({"id": "23689"}), 20).unwrap();
+        assert_eq!(
+            linked,
+            vec![7],
+            "only that day's entry of about that length"
+        );
+        let ext: Option<String> = c
+            .query_row(
+                "SELECT external_id FROM time_entries WHERE id = 7",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            ext.as_deref(),
+            Some("23689"),
+            "known by the worklog's own id"
+        );
+        assert_eq!(
+            integ::get(&c, pid).unwrap().state,
+            "discarded",
+            "the sync's proposal for it is dropped"
+        );
+        // Sent again (a retry): nothing left to link.
+        assert!(claim_entries(&c, &args, &json!({"id": "23689"}), 30)
+            .unwrap()
+            .is_empty());
+        assert_eq!(duration_secs("1h 1m"), Some(3660));
+        assert_eq!(duration_secs("2d"), Some(57600));
+        assert_eq!(duration_secs("soon"), None);
     }
 }

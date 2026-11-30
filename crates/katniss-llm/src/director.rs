@@ -59,8 +59,8 @@ topic in front, and the next message's notes tell you what came of it: then say 
 (the new key). Other words that answer the waiting preview come to you (the notes say one waits): when the person's own \
 words clearly mean yes or no to it (\"yes good\", \"go ahead\", \"sure, send it\", \"nah, leave it\"), call answer_preview \
 with yes or no and their words, then say what came of it. Never answer it on your own judgment, for a preview you just \
-made, or when unsure (ask instead). An answer like \"yes, but say staging\" is a change: make the changed preview (the old \
-one is dropped for you). A yes with nothing waiting is yours to answer.
+made, or when unsure (ask instead). An answer like \"yes, but say staging\" is a change: make the changed preview (the one it \
+replaces is dropped for you; the others keep waiting). A yes with nothing waiting is yours to answer.
 
 ## Each message
 

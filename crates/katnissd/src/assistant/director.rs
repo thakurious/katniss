@@ -1136,18 +1136,27 @@ pub fn turn(
         Some(floor::Kind::Preview) => {
             let i = waiting.clone().unwrap_or_else(|| unreachable!());
             replace = true;
-            notes.push(format!(
-                "A preview waits in topic {vis} for their yes: {}. If their words answer it, call answer_preview; if they \
-change it, make the changed preview (the waiting one is then dropped for you); if it's about something else, it keeps \
-waiting.",
-                i.title
-            ));
             let proposals = lock(&ENGINE.convs)
                 .get(&vis)
                 .and_then(|c| c.turn.as_ref())
                 .filter(|t| t.state == State::Confirm)
                 .map(|t| t.proposals.clone())
                 .unwrap_or_default();
+            let listed = if proposals.len() > 1 {
+                proposals
+                    .iter()
+                    .enumerate()
+                    .map(|(n, p)| format!("{}) {}", n + 1, p.title()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            } else {
+                i.title.clone()
+            };
+            notes.push(format!(
+                "Waiting in topic {vis} for their yes: {listed}. If their words answer it, call answer_preview (with \
+`which` for only some of them); if they change one, make the changed preview (the one it replaces is dropped for you; the \
+others keep waiting); if it's about something else, they keep waiting."
+            ));
             if !proposals.is_empty() {
                 gate = Some((vis, proposals));
             }
@@ -1380,6 +1389,13 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
         .chars()
         .take(200)
         .collect::<String>();
+    // `which`: only some of what waited (1-based, in the order her note listed them).
+    let which: Option<Vec<usize>> = p.get("which").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(Value::as_u64)
+            .map(|n| n as usize)
+            .collect()
+    });
     let (gate_conv, wanted, person_said, running) = {
         let mut g = lock(&DIR);
         let running = g.running.ok_or("there is no turn of theirs to answer in")?;
@@ -1389,13 +1405,26 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
         if gate.used {
             return Err("You answered it already in this turn.".into());
         }
-        gate.used = true;
-        (
-            gate.conv,
-            gate.proposals.clone(),
-            gate.heard.clone(),
-            running,
-        )
+        let wanted: Vec<Proposal> = match &which {
+            Some(w) if !w.is_empty() => gate
+                .proposals
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| w.contains(&(n + 1)))
+                .map(|(_, p)| p.clone())
+                .collect(),
+            _ => gate.proposals.clone(),
+        };
+        if wanted.is_empty() {
+            return Err(format!(
+                "\"which\" names none of the {n} waiting (1 to {n}).",
+                n = gate.proposals.len()
+            ));
+        }
+        // Each answered once: what is left keeps waiting and may still be answered in this turn.
+        gate.proposals.retain(|p| !wanted.contains(p));
+        gate.used = gate.proposals.is_empty();
+        (gate.conv, wanted, gate.heard.clone(), running)
     };
     // Where the waiting previews are now: still in their topic's turn, or carried into hers when she moved there.
     let found: Vec<Proposal> = {
@@ -2048,6 +2077,25 @@ fn finish_topic(d: &Arc<Daemon>, staging: i64) -> i64 {
 /// Her topic line for a news turn (read before the end; applied only if she speaks).
 static NEWS_TOPIC: Mutex<Option<String>> = Mutex::new(None);
 
+/// What a preview does, to tell a replacement from another preview: its tool (a Slack or Jira call), its op (a held
+/// call), or the watch it arms.
+fn kind_of(d: &Arc<Daemon>, p: &Proposal) -> String {
+    match p {
+        Proposal::Pending { action, .. } => d
+            .db()
+            .query_row(
+                "SELECT COALESCE(json_extract(payload, '$.tool'), kind) FROM pending_actions WHERE id = ?1",
+                [action],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| format!("action {action}")),
+        Proposal::Held { held, .. } => {
+            super::held_op(*held).unwrap_or_else(|| format!("held {held}"))
+        }
+        Proposal::Arm { .. } => "arm".into(),
+    }
+}
+
 fn end_turn(d: &Arc<Daemon>, staging: i64, req: &Req, brain: Brain, out: Streamed) -> Option<i64> {
     let Streamed::End {
         end,
@@ -2186,20 +2234,39 @@ done if it matters, then do the new request.",
     }
     // Previews that waited in the topic: replaced by her new one when the person spoke about them, else kept.
     let carried = std::mem::take(&mut lock(&DIR).carried);
+    // Only what a new one replaces goes: a preview of the same kind (the changed message, the worklog moved), never
+    // the others the person spoke about (2026-11-30: "…and still delete the Sprint 9 worklog" was dropped with the rest).
     let drop_old = {
-        let mut convs = lock(&ENGINE.convs);
-        match convs.get_mut(&conv).and_then(|c| c.turn.as_mut()) {
-            Some(t) => {
-                let fresh = t.proposals.iter().any(|p| !carried.contains(p));
-                if req.replace && fresh {
-                    t.proposals.retain(|p| !carried.contains(p));
-                    carried.clone()
-                } else {
-                    Vec::new()
-                }
-            }
-            None => Vec::new(),
+        let fresh_kinds: Vec<String> = {
+            let fresh: Vec<Proposal> = lock(&ENGINE.convs)
+                .get(&conv)
+                .and_then(|c| c.turn.as_ref())
+                .map(|t| {
+                    t.proposals
+                        .iter()
+                        .filter(|p| !carried.contains(p))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            fresh.iter().map(|p| kind_of(d, p)).collect()
+        };
+        let replaced: Vec<Proposal> = if req.replace {
+            carried
+                .iter()
+                .filter(|p| fresh_kinds.contains(&kind_of(d, p)))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(t) = lock(&ENGINE.convs)
+            .get_mut(&conv)
+            .and_then(|c| c.turn.as_mut())
+        {
+            t.proposals.retain(|p| !replaced.contains(p));
         }
+        replaced
     };
     for old in drop_old {
         match old {

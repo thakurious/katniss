@@ -284,6 +284,12 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
         other => Err(format!("{other} has no write-back")),
     };
     let error = outcome.as_ref().err().cloned();
+    // A worklog sent directly covers her local time entries for it: the sync never sends them again.
+    if let (Ok(v), "remote_call") = (&outcome, kind.as_str()) {
+        if claimed.action.payload["tool"] == "jira_add_worklog" {
+            let _ = jira_sync::claim_entries(&conn, &claimed.action.payload["args"], v, now());
+        }
+    }
     integ::finish(&conn, claimed, outcome, now()).map_err(internal)?;
     let state = integ::get(&conn, id).map_err(internal)?;
     if error.is_none() {

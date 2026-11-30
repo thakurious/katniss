@@ -207,7 +207,8 @@ front (\"yes good\", \"go ahead\", \"nah, leave it\"): yes runs it, no drops it.
             .into(),
         schema: json!({"type": "object", "properties": {
             "yes": {"type": "boolean", "description": "Their answer: yes runs it, no drops it."},
-            "heard": {"type": "string", "description": "Their words that answer it, as heard."}},
+            "heard": {"type": "string", "description": "Their words that answer it, as heard."},
+            "which": {"type": "array", "items": {"type": "integer"}, "description": "Only these (as numbered in the note); all when left out."}},
             "required": ["yes", "heard"], "additionalProperties": false}),
         class: Class::Read,
         run: Box::new(|b, args| b.call("assistant_confirm", Value::Object(args.clone()))),

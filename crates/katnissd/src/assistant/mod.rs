@@ -166,6 +166,12 @@ pub fn list() -> Value {
 }
 
 /// Takes a held call off the list (once: a second answer finds nothing, V7).
+/// The op a held call would run, without taking it.
+pub fn held_op(id: u64) -> Option<String> {
+    let h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    h.1.iter().find(|x| x.id == id).map(|x| x.op.clone())
+}
+
 pub fn take(id: u64) -> Option<Held> {
     let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
     h.1.retain(|x| x.at.elapsed() < HOLD);

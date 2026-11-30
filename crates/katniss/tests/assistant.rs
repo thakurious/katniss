@@ -3749,7 +3749,7 @@ fn a22_yes_but_changes_the_preview_and_only_the_new_one_is_sent() {
         {"expect": ["tell Jazer the deploy is done"],
          "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done."}, "expect": "preview"}],
          "final": "topic: Deploy\n[calm] I'll tell Jazer the deploy is done. Send it?"},
-        {"expect": ["yes but say it's on staging", "A preview waits in topic"],
+        {"expect": ["yes but say it's on staging", "Waiting in topic"],
          "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done on staging."}, "expect": "preview"}],
          "final": "topic: Deploy\n[calm] Changed to staging. Send it?"},
         {"expect": ["The person said yes"], "steps": [], "final": "topic: Deploy\n[pleased] Sent."}
@@ -4306,6 +4306,86 @@ fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
         slack_sent(&fx.root, "U07JAZER"),
         1,
         "she couldn't send it herself"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// Two previews wait; the person changes one and keeps the other ("…and still delete the Sprint 9 worklog", 2026-11-30):
+/// only the one replaced (the same kind of preview) is dropped; then their words send only one of those waiting.
+#[test]
+fn a22_a_changed_preview_replaces_only_its_own_and_some_can_be_answered() {
+    let fx = start_director("dkeep", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["tell Jazer I'm on it and post in general that the deploy is done"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"},
+                   {"tool": "slack_post_message", "args": {"channel": "C0GENERAL", "text": "The deploy is done."}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] A message to Jazer and a post in general. Send them?"},
+        {"expect": ["make the Jazer one say I'm on it now, and keep the post", "Waiting in topic", "1) ", "2) "],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it now."}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] Changed the message to Jazer; the post still waits. Send them?"},
+        {"expect": ["send only the post for now", "Waiting in topic"],
+         "steps": [{"tool": "answer_preview", "args": {"yes": true, "heard": "send only the post for now", "which": [1]}, "expect": "results"}],
+         "final": "topic: Deploy\n[pleased] Posted in general; the message to Jazer still waits."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(
+        &mut p,
+        "tell Jazer I'm on it and post in general that the deploy is done",
+    );
+    assert_eq!(
+        last(&ev)["proposals"].as_array().map(Vec::len),
+        Some(2),
+        "{}",
+        last(&ev)
+    );
+    let (_, ev) = typed(
+        &mut p,
+        "make the Jazer one say I'm on it now, and keep the post",
+    );
+    let e = last(&ev);
+    let titles: Vec<String> = e["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["title"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(
+        titles.len(),
+        2,
+        "the post kept, the old message replaced: {e}"
+    );
+    assert_eq!(
+        titles.iter().filter(|t| t.starts_with("Post in")).count(),
+        1,
+        "{titles:?}"
+    );
+    assert_eq!(
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM pending_actions WHERE state = 'discarded' AND title LIKE 'Message%'"
+        ),
+        1,
+        "only the old message was dropped"
+    );
+    let (_, ev) = typed(&mut p, "send only the post for now");
+    let e = last(&ev);
+    let posts = fx
+        .root
+        .slack_calls()
+        .into_iter()
+        .filter(|c| c.starts_with("slack_post_message "))
+        .count();
+    let dms = fx
+        .root
+        .slack_calls()
+        .into_iter()
+        .filter(|c| c.starts_with("slack_dm "))
+        .count();
+    assert_eq!((posts, dms), (1, 0), "only the post went: {e}");
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending' AND title LIKE 'Message%'"),
+        1,
+        "the message still waits"
     );
     no_mismatch(&fx.root);
 }
