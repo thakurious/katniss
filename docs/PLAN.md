@@ -4047,7 +4047,10 @@ shouldn't give the complete reply … the description should be a summary … po
 parts (spoken, then after --- the screen, about 250 words, headed by the result); a rule now says long material a tool
 returns (a thread's reply, a mail, a document, a log) is hers to read and summarise, never to copy out: the few figures
 that matter as a short table or points, the rest offered as a next step; the thread's reply reaches her cut at 8 000
-characters at a line; the tool's words say the reply is hers to summarise (tool list 69 997 bytes). A real PR wake has
+characters at a line; the tool's words say the reply is hers to summarise (tool list 69 997 bytes). **And (20:58):** a
+click on the work pill didn't open the console (a face kept folded for work in flight never carries the console: now it
+steps aside when the console is opened); its minutes counted from the thread's creation ("199 min" for a follow-up sent a
+minute before): now from the run's start (T3's `recentRuns`), else from when she began following it. A real PR wake has
 no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).

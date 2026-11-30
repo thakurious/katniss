@@ -4747,6 +4747,29 @@ fn a24_without_t3_events_a_finished_run_is_told_within_seconds() {
     assert_eq!(a["voice"]["work"][0]["state"], "running", "{a}");
     assert!(a.get("ttl").is_none(), "it stays while it runs: {a}");
     assert!(a.get("console").is_none(), "folded: {a}");
+    // Minutes from when she began following it (the fake's runs have no start), not from the thread's birth.
+    assert!(
+        a["voice"]["work"][0]["minutes"].as_i64().unwrap_or(99) < 2,
+        "{a}"
+    );
+    // A click on the pill brings the console back while it still runs (2026-11-30: it stayed folded).
+    let n = fx.panel.received().len();
+    fx.panel.push_event(
+        json!({"event": "island_action", "activity_id": "katniss.voice", "action": "open"}),
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let back = fx.panel.received().into_iter().skip(n).any(|v| {
+            v["op"] == "island_post" && v["activity"]["console"]["shape"] == "card"
+                || v["activity"]["console"]["shape"] == "console"
+        });
+        if back {
+            break;
+        }
+        assert!(Instant::now() < end, "the console never came back");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = p.call("console_close", json!({}));
     // It settles 20 s after the send; told within 5 s of that.
     let end = sent + Duration::from_secs(25);
     loop {
@@ -4784,10 +4807,12 @@ fn a24_without_t3_events_a_finished_run_is_told_within_seconds() {
         .received()
         .iter()
         .filter(|v| {
-            v["op"] == "island_post" && v["activity"]["voice"]["working"].as_u64().unwrap_or(0) > 0
+            v["op"] == "island_post"
+                && v["activity"]["voice"]["folded"] == json!(true)
+                && v["activity"]["voice"]["working"].as_u64().unwrap_or(0) > 0
         })
         .count();
-    assert!(pills < 12, "{pills} posts of the pill");
+    assert!(pills < 12, "{pills} posts of the folded pill");
     no_mismatch(&fx.root);
 }
 

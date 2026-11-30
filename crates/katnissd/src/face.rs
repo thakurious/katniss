@@ -828,6 +828,12 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                 ..Face::default()
             });
         }
+        // Opened again (a click on her folded pill, "show me"): a face kept folded for work in flight steps aside for
+        // the console (2026-11-30: a click on the pill opened the console unseen, as only an unfolded face shows it).
+        if card && face.as_ref().is_some_and(|f| f.folded) {
+            face = None;
+            posted = None;
+        }
         if face.is_none() && card {
             face = Some(Face {
                 conv: cb.as_ref().and_then(|c| c["visible"].as_i64()).unwrap_or(0),

@@ -657,7 +657,18 @@ fn follow_tick(d: &Arc<Daemon>, c: &T3) -> Tick {
             name: t.name(),
             stream: t.stream,
             state,
-            started: th["createdAt"].as_str().and_then(unix_of),
+            // When this run started (T3's `recentRuns`), else when she began following it: a thread made hours ago
+            // and sent a follow-up showed "199 min" (2026-11-30).
+            started: r["recentRuns"]
+                .as_array()
+                .and_then(|runs| runs.iter().find(|x| x["runId"].as_str() == Some(run_now)))
+                .and_then(|x| {
+                    x["startedAt"]
+                        .as_str()
+                        .or_else(|| x["requestedAt"].as_str())
+                })
+                .and_then(unix_of)
+                .or(Some(t.created_at)),
             updated: th["updatedAt"].as_str().and_then(unix_of),
             steps,
             branch: th["branch"].as_str().map(str::to_string),
