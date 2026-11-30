@@ -474,7 +474,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `draft_change` | local | draft_change set puts the old text back | the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last) | none | "Change the last part to use Redis." | op-only |
 | `draft_send` | outside | — | the draft (task_list kind draft) | none | "Send it." | op-only |
 | `console_show` | local | console_show the tab that was in front | subject in words (the Slack one, the auth thread); step 1 or -1; index; overview true | none | "Show me what happened with the Slack task." | op-only |
-| `console_open` | local | console_close | the stream's tab, from console_show | none | "Let me type." | op-only |
+| `console_open` | local | console_close | the stream's tab, from console_show; where to dock it | none | "Let me type." | op-only |
 | `console_close` | local | console_open | none | none | "Hide it." | op-only |
 | `console_pin` | local | console_pin the other way | on true or false | none | "Pin it." | op-only |
 | `console_size` | local | console_size the other way | step 1 (bigger) or -1 (smaller) | none | "Bigger." | op-only |

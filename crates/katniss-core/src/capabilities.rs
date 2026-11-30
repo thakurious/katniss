@@ -1375,11 +1375,11 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "console_open",
-        what: "Open the console with keyboard focus and an input line, optionally on one tab.",
+        what: "Open the console with keyboard focus and an input line, optionally on one tab; dock: side (windows make room) or bar.",
         class: Class::Local,
         undo: Some("console_close"),
-        args: "the stream's tab, from console_show",
-        examples: &[say("Let me type."), say("Bring it back.")],
+        args: "the stream's tab, from console_show; where to dock it",
+        examples: &[say("Let me type."), say("Bring it back."), say("Dock the console to the side.")],
         ..BASE
     },
     Capability {
@@ -3138,7 +3138,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("forget", "memory:int, text:str"),
     ("memories", ""),
     ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
-    ("console_open", "stream:int"),
+    ("console_open", "stream:int, dock:enum(side|bar)"),
     ("console_close", ""),
     ("console_pin", "on:bool"),
     ("console_size", "step:int"),

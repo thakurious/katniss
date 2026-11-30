@@ -4670,3 +4670,28 @@ fn a24_a_tab_is_a_conversation_and_a_new_message_never_shows_the_old_answer() {
     assert_eq!(c["turns"][0]["lede"], "Here is the plan.");
     no_mismatch(&fx.root);
 }
+
+/// A24 (1C): docked to the side, the console is always the console with its typing line, and it stays (it never
+/// folds by itself); docked back, it is under the bar again. The same op by voice, click or CLI (D40).
+#[test]
+fn a24_the_console_docks_to_the_side_and_back() {
+    let fx = start_director("ddock", "", STREAMS_SEED, None);
+    let mut p = Conn::person(&fx);
+    let r = p.call("console_open", json!({"dock": "side", "focus": false}));
+    assert_eq!(r["said"], "Docked to the side.", "{r}");
+    let c = console_when(&fx, |c| c["dock"] == "side");
+    assert_eq!(
+        c["shape"], "console",
+        "docked, it is the console with its typing line: {c}"
+    );
+    let r = p.call("console_open", json!({"dock": "bar", "focus": false}));
+    assert_eq!(r["said"], "Back under the bar.", "{r}");
+    let r = p.call("console_state", json!({}));
+    assert_eq!(r["ok"], json!(true));
+    fx.panel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "island_post" && v["activity"]["console"]["dock"] == "bar"
+                || v["op"] == "island_post" && v["activity"].get("console").is_none()
+        })
+        .expect("back under the bar");
+}

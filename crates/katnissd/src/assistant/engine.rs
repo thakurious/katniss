@@ -4451,6 +4451,8 @@ pub(super) struct ConsoleState {
     pub(super) hidden: bool,
     /// When each tab was last in front (a finished tab closes by itself once it is neither used nor looked at).
     pub(super) shown_at: HashMap<i64, Instant>,
+    /// Docked to the right edge, its width reserved so windows make room (A24, 1C); else under the bar.
+    pub(super) docked: bool,
 }
 
 /// A finished tab closes by itself after this long unused and not looked at (the human, 2026-11-29: "finished tabs
@@ -4679,7 +4681,8 @@ pub fn console_block() -> Value {
         .any(|t| t["blocks"].as_array().is_some_and(|b| !b.is_empty()));
     let shape = if st.overview {
         "overview"
-    } else if st.focus || st.pinned {
+    } else if st.focus || st.pinned || st.docked {
+        // Docked, it is always the console with its typing line (A24).
         "console"
     } else if has_card || tabs.len() > 1 {
         "card"
@@ -4695,8 +4698,14 @@ pub fn console_block() -> Value {
         0
     };
     let width = [560, 720, 880][(base + step as i32).clamp(0, 2) as usize];
-    let (overview_on, pinned, focus, scroll, scroll_n) =
-        (st.overview, st.pinned, st.focus, st.scroll, st.scroll_n);
+    let (overview_on, pinned, focus, scroll, scroll_n, docked) = (
+        st.overview,
+        st.pinned,
+        st.focus,
+        st.scroll,
+        st.scroll_n,
+        st.docked,
+    );
     // `attention` takes the streams' lock itself: both are let go first (it deadlocked while the overview was on).
     drop(convs);
     drop(st);
@@ -4709,7 +4718,8 @@ pub fn console_block() -> Value {
         Vec::new()
     };
     json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
-           "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n}})
+           "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n},
+           "dock": if docked { "side" } else { "bar" }})
 }
 
 fn cut_words(s: &str, n: usize) -> String {
@@ -4798,7 +4808,18 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
             let mut st = lock(&CONSOLE);
             st.hidden = false;
             st.focus = p.get("focus").and_then(Value::as_bool).unwrap_or(true);
-            "Here.".to_string()
+            // Docked to the side (windows make room) or back under the bar (A24).
+            match p.get("dock").and_then(Value::as_str) {
+                Some("side") => {
+                    st.docked = true;
+                    "Docked to the side.".to_string()
+                }
+                Some("bar") => {
+                    st.docked = false;
+                    "Back under the bar.".to_string()
+                }
+                _ => "Here.".to_string(),
+            }
         }
         "console_close" => {
             let mut st = lock(&CONSOLE);

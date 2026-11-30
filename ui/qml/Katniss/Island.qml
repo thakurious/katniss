@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import Quickshell.Io
 
 // The Island's surface (P-D29): a layer of the panel plugin just below the bar, centered on the
 // monitor Hyprland had focused when it appeared. Not a bar widget (D25). The input mask is the
@@ -27,6 +28,69 @@ Item {
           return b[j]
     }
     return null
+  }
+
+  // Her console docked to the side (A24, 1C): its own panel on the right edge that reserves its width, so Hyprland
+  // lays the windows out beside it and nothing is covered; the Island under the bar keeps her face.
+  readonly property var firstActivity: (root.client.island || []).length ? root.client.island[0] : null
+  readonly property var dockBlock: root.firstActivity && root.firstActivity.console ? root.firstActivity.console : null
+  readonly property bool docked: !!root.dockBlock && root.dockBlock.dock === "side"
+                                 && ["card", "console", "overview"].indexOf(String(root.dockBlock.shape)) >= 0
+
+  // Steps aside (A24, 1A): the pointer resting on the console under the bar for a moment (and nothing being typed)
+  // fades it to an outline and lets clicks through to the window under it; it comes back when the pointer leaves its
+  // area (Hyprland's cursor position, read while it is aside), on the talk key, or when it takes the keyboard.
+  property bool aside: false
+  readonly property bool canStepAside: view.consoled && !view.consoleFocus && !root.docked
+  onCanStepAsideChanged: if (!root.canStepAside)
+    root.aside = false
+  Timer {
+    id: dwell
+    interval: 1500 // ds-allow: how long the pointer rests before it steps aside, not a motion duration
+    onTriggered: if (rest.hovered && root.canStepAside)
+      root.aside = true
+  }
+  // Back on the talk key (a new turn listening) or when she starts answering something new.
+  Connections {
+    target: view
+    function onVoiceChanged() {
+      if (view.voice && ["listening", "heard"].indexOf(String(view.voice.state)) >= 0)
+        root.aside = false
+    }
+  }
+  Process {
+    id: cursor
+    command: ["hyprctl", "cursorpos", "-j"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        let p = null
+        try {
+          p = JSON.parse(this.text)
+        } catch (e) {
+          root.aside = false
+          return
+        }
+        const sc = win.screen
+        if (!sc) {
+          root.aside = false
+          return
+        }
+        const pill = view.pillItem
+        const origin = pill.mapToItem(view, 0, 0)
+        const x0 = sc.x + (sc.width - win.width) / 2 + origin.x
+        const y0 = sc.y + root.barHeight + 6 + origin.y
+        const margin = 12
+        if (p.x < x0 - margin || p.x > x0 + pill.width + margin || p.y < y0 - margin || p.y > y0 + pill.height + margin)
+          root.aside = false
+      }
+    }
+  }
+  Timer {
+    interval: 150 // ds-allow: how often the cursor is read while aside, not a motion duration
+    repeat: true
+    running: root.aside
+    onTriggered: if (!cursor.running)
+      cursor.running = true
   }
 
   function focusedScreen() {
@@ -63,16 +127,37 @@ Item {
     // costs a configure round trip each time.
     implicitWidth: view.implicitWidth
     implicitHeight: view.implicitHeight
-    mask: Region {
+    // Aside, nothing of it takes the pointer: clicks reach the window under it.
+    mask: root.aside ? noInput : pillInput
+    Region {
+      id: pillInput
       item: view.pillItem
       Region {
         item: view.bubbleItem
       }
     }
+    Region {
+      id: noInput
+    }
 
     IslandView {
       id: view
       anchors.fill: parent
+      docked: root.docked
+      opacity: root.aside ? 0.15 : 1
+      Behavior on opacity {
+        NumberAnimation {
+          duration: Motion.voiceStepMs
+          easing.type: Easing.OutCubic
+        }
+      }
+      HoverHandler {
+        id: rest
+        enabled: root.canStepAside
+        onHoveredChanged: rest.hovered ? dwell.restart() : dwell.stop()
+        onPointChanged: if (rest.hovered && !root.aside)
+          dwell.restart()
+      }
       activities: root.client.island || []
       micLevel: root.client.micLevel
       speechLevel: root.client.speechLevel
@@ -85,6 +170,46 @@ Item {
           root.openView(b.opens)
         // A click on her face ("open") reopens her console where it was: the daemon handles it (A21; the Assistant
         // view it used to open is retired).
+      }
+    }
+  }
+
+  PanelWindow {
+    id: side
+    visible: root.docked
+    screen: root.targetScreen || root.focusedScreen()
+    color: "transparent"
+    exclusionMode: ExclusionMode.Normal
+    exclusiveZone: side.implicitWidth
+    WlrLayershell.namespace: "katniss-console-dock"
+    WlrLayershell.layer: WlrLayer.Top
+    // A click gives it the keyboard (its typing line); it never takes it by itself.
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+    anchors.right: true
+    anchors.top: true
+    anchors.bottom: true
+    implicitWidth: Tokens.px(440)
+
+    Rectangle {
+      anchors.fill: parent
+      color: Tokens.islandFill
+      Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 1
+        color: Tokens.islandTrack
+      }
+      ConsoleView {
+        anchors.fill: parent
+        anchors.bottomMargin: Tokens.px(6)
+        fill: true
+        maxHeight: side.height
+        block: root.dockBlock || ({})
+        voice: root.firstActivity && root.firstActivity.voice ? root.firstActivity.voice : ({})
+        onAction: function (id) {
+          root.client.islandAction(root.firstActivity ? root.firstActivity.id : "katniss.voice", id)
+        }
       }
     }
   }

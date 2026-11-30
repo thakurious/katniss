@@ -42,6 +42,14 @@ dimmed (74 %), its lede at body + 1, a hairline (`islandTrack`) between turns, i
 table", a click opens them in place). The current turn shows only its own card; your new message appears at once with her
 live step under it. Rows and cards are kept between posts and updated in place.
 
+**Where it sits** (A24): under the bar, or **docked to the side**: a panel on the right edge, full height, 440 wide,
+that reserves its width (Hyprland lays the windows out beside it; layer Top, keyboard on demand), always the Console
+shape with its typing line at the bottom, never folding by itself; the Island under the bar keeps her face. A toggle
+beside the close button (`panel-right` / `panel-top`) sends `dock:side` / `dock:bar` (`console_open {dock}`; by voice
+"dock the console to the side"). Under the bar it **steps aside**: the pointer resting on it 1.5 s while nothing is
+typed fades it to 15 % and lets clicks through to the window under it; it comes back when the pointer leaves its area
+(Hyprland's cursor position, read every 150 ms while aside), on the talk key, or when it takes the keyboard.
+
 **A coding thread** (`{type: "thread", thread, title, state, minutes, steps[], branch, prs, summary}`, A24): a card on
 `islandTrack`: the title, "N min · state" in mono (`islandGlowText` when it needs you, `islandWarning` when it failed),
 her light moving along a 3 px track while it runs, its newest steps (a check for done ones, a dot for the current one),

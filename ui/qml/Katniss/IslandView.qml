@@ -39,8 +39,10 @@ Item {
   readonly property bool voiced: root.voice !== null
   // Her console (`island-console`, A21): a card, the console with focus, or the overview; the face otherwise.
   readonly property var consoleBlock: root.primary && root.primary.console ? root.primary.console : null
+  // Docked to the side (A24): the console is drawn in its own panel there, and the Island keeps her face.
+  property bool docked: false
   readonly property bool consoled: root.consoleBlock !== null && ["card", "console", "overview"].indexOf(String(root.consoleBlock.shape)) >= 0
-                                   && !(root.voice && root.voice.folded)
+                                   && !(root.voice && root.voice.folded) && !root.docked
   readonly property bool consoleFocus: root.consoled && root.consoleBlock.shape === "console"
   readonly property int more: Math.max(0, activities.length - 2)
   readonly property bool expanded: root.primary !== null && !root.voiced && (root.expandedByUser || root.hoverExpanded || root.alertId.length > 0)

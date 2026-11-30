@@ -18,6 +18,9 @@ Item {
   property bool reduceMotion: Motion.reduceMotion
   // The most it may grow, the screen's 70 % (A21.7); the surface is sized for it.
   property int maxHeight: Tokens.px(672)
+  // Docked to the side (A24, 1C): it fills its panel, the typing line at the bottom.
+  property bool fill: false
+  readonly property bool docked: !!(root.block && root.block.dock === "side")
   signal action(string id)
 
   // A clicked tab shows as chosen at once; the daemon's answer confirms it (a click felt laggy waiting for it).
@@ -214,6 +217,34 @@ Item {
     }
   }
 
+  // Dock it to the side (windows make room) or back under the bar (A24).
+  Rectangle {
+    id: dockButton
+    z: 2
+    anchors.right: closeButton.left
+    anchors.rightMargin: Tokens.px(4)
+    y: Tokens.px(12)
+    width: Tokens.px(28)
+    height: width
+    radius: width / 2
+    color: dockMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+    Icon {
+      anchors.centerIn: parent
+      name: root.docked ? "panel-top" : "panel-right"
+      size: Tokens.px(14)
+      color: Tokens.islandDim
+    }
+    MouseArea {
+      id: dockMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.action(root.docked ? "dock:bar" : "dock:side")
+    }
+    Accessible.role: Accessible.Button
+    Accessible.name: root.docked ? "Dock under the bar" : "Dock to the side"
+  }
+
   // Close: it folds and remembers where it was ("bring it back", the talk key or a click opens it there again).
   Rectangle {
     id: closeButton
@@ -250,7 +281,7 @@ Item {
       id: tabRow
       // The person's tabs (A23): always there while typing, with a new-tab button.
       visible: root.tabs.length > 1 || root.shape === "overview" || root.shape === "console"
-      width: root.width - Tokens.px(64)
+      width: root.width - Tokens.px(100)
       clip: true
       x: Tokens.px(16)
       topPadding: Tokens.px(14)
@@ -521,7 +552,8 @@ Item {
       id: scroller
       visible: root.shape !== "overview"
       width: parent.width
-      height: Math.min(turnCol.implicitHeight, root.maxHeight - tabRow.height - inputBox.height - Tokens.px(8))
+      height: root.fill ? Math.max(0, root.height - tabRow.height - inputBox.height - Tokens.px(8))
+                        : Math.min(turnCol.implicitHeight, root.maxHeight - tabRow.height - inputBox.height - Tokens.px(8))
       contentHeight: turnCol.implicitHeight
       clip: true
       boundsBehavior: Flickable.StopAtBounds

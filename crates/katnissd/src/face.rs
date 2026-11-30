@@ -576,6 +576,14 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                 });
             }
         }
+        // Docked to the side or back under the bar (A24): `console_open {dock}`.
+        a if a.starts_with("dock:") => {
+            let mut q = Map::new();
+            q.insert("dock".into(), json!(&a["dock:".len()..]));
+            q.insert("focus".into(), json!(false));
+            let _ = engine::console_op(d, "console_open", &q);
+            crate::assistant::engine::attention_changed();
+        }
         // The person's own tabs (A23): a new one, or one closed.
         "newtab" => {
             let _ = engine::console_op(d, "console_new_tab", &Map::new());
@@ -734,6 +742,8 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             .and_then(|c| c["shape"].as_str().map(str::to_string))
             .unwrap_or_default();
         let card = matches!(shape.as_str(), "card" | "console" | "overview");
+        // Docked to the side, it stays until folded on purpose (A24: it can stay open all day).
+        let docked = cb.as_ref().is_some_and(|c| c["dock"] == "side") && card;
         // A tab shown or a card changed after her face folded: the console comes back (it needs no turn to show).
         if face.is_none() && card {
             face = Some(Face {
@@ -757,9 +767,10 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
         }
         // Done or can't: fold once her voice has ended; a card after 45 s unused, unless pinned or typing.
         if let Some(f) = face.as_mut() {
-            let pinned = cb
-                .as_ref()
-                .is_some_and(|c| c["pinned"] == json!(true) || c["focus"] == json!(true));
+            let pinned = docked
+                || cb
+                    .as_ref()
+                    .is_some_and(|c| c["pinned"] == json!(true) || c["focus"] == json!(true));
             let wait = if card { CARD_FOLD } else { FOLD_AFTER };
             let hidden = shape == "hidden";
             if (hidden && !f.folded)
@@ -782,7 +793,7 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
         }
         let Some(f) = face.as_ref() else { continue };
         let mut a = activity(f, quiet(&mut dnd), &att);
-        if card && !f.folded {
+        if card && (!f.folded || docked) {
             if let Some(c) = &cb {
                 a["console"] = c.clone();
             }
