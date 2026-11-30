@@ -56,7 +56,10 @@ Item {
   readonly property bool full: root.moved || root.typingModal
   // The surface has taken the whole screen (after the configure that follows `moved`); until then the view stays
   // where the small surface is.
-  readonly property bool fullSurface: !!win.screen && win.width >= win.screen.width - 1 && win.height >= win.screen.height - 1
+  // (Full width and taller than the view: Hyprland may start it under the bar, 32 px down, live 2026-11-30.)
+  readonly property bool fullSurface: !!win.screen && win.width >= win.screen.width - 1 && win.height > view.implicitHeight + 1
+  // Where the full surface starts on the screen (it is anchored to the bottom): the view is placed against that.
+  readonly property real surfaceTop: root.fullSurface && win.screen ? win.screen.height - win.height : 0
   function moveBy(dx, dy) {
     const sc = win.screen
     if (!sc)
@@ -169,7 +172,7 @@ Item {
         const pill = view.pillItem
         const origin = pill.mapToItem(view, 0, 0)
         const x0 = sc.x + (root.fullSurface ? 0 : (sc.width - win.width) / 2) + view.x + origin.x
-        const y0 = sc.y + (root.fullSurface ? 0 : root.barHeight + 6) + view.y + origin.y
+        const y0 = sc.y + (root.fullSurface ? root.surfaceTop : root.barHeight + 6) + view.y + origin.y
         const margin = 12
         if (p.x < x0 - margin || p.x > x0 + pill.width + margin || p.y < y0 - margin || p.y > y0 + pill.height + margin)
           root.aside = false
@@ -260,7 +263,7 @@ Item {
     IslandView {
       id: view
       x: !root.fullSurface ? 0 : root.moved ? root.fx : (win.width - view.implicitWidth) / 2
-      y: !root.fullSurface ? 0 : root.moved ? root.fy : root.barHeight + 6
+      y: !root.fullSurface ? 0 : (root.moved ? root.fy : root.barHeight + 6) - root.surfaceTop
       // In the small surface it fills it, as it is configured (its size follows the view's a frame later).
       width: root.fullSurface ? view.implicitWidth : win.width
       height: root.fullSurface ? view.implicitHeight : win.height
