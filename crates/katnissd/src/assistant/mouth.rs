@@ -583,6 +583,15 @@ impl Speaker for Real {
             return Err("a call is being recorded".into());
         }
         let text = fit(text);
+        // A style her voice has a mood voice for is spoken by it, at once (D63 (5)): it goes as the line's mood.
+        let instant = style.filter(|st| crate::clips::instant_style(&self.d, st));
+        let (style, mood) = match instant {
+            Some(st) => (None, Some(st)),
+            None => (style, mood),
+        };
+        if let Some(st) = instant {
+            eprintln!("katnissd: styled line ({st}) spoken by its mood voice");
+        }
         // A styled sentence: its render by the style voice if it is ready in time, else said plainly (never slower).
         let styled = style.and_then(|st| {
             crate::clips::styled_ready_or_wait(&self.d, &text, st, Duration::from_millis(800))
@@ -602,8 +611,10 @@ impl Speaker for Real {
         crate::levels::line_text(&text);
         if let Some(clip) = styled {
             crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
-        } else if let Some(clip) =
-            crate::clips::ready_or_wait(&self.d, &text, mood, Duration::from_secs(4))
+        } else if let Some(clip) = instant
+            .is_none()
+            .then(|| crate::clips::ready_or_wait(&self.d, &text, mood, Duration::from_secs(4)))
+            .flatten()
         {
             crate::voice_ops::play_file(&clip).map_err(|(_, m)| m)?;
         } else {

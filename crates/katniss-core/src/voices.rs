@@ -56,7 +56,37 @@ pub const STYLES: &[&str] = &[
     "angry",
     "fear",
     "dramatic",
+    "concerned",
 ];
+
+/// The styles the Chatterbox style voice knows (its own tags); `concerned` is spoken only by a mood voice (D63 (5)).
+pub const STYLER_TAGS: &[&str] = &[
+    "sarcastic",
+    "happy",
+    "whispering",
+    "surprised",
+    "angry",
+    "fear",
+    "dramatic",
+];
+
+/// The folder of a voice's mood voices (`<mood>.safetensors`, D63 (5)): the same person in a mood, made once from a
+/// clip the person approved, spoken by the warm helper at once. For the voices "with emotion".
+pub fn mood_dir(voice: &Voice, tts: &Path) -> Option<PathBuf> {
+    match voice.engine {
+        Engine::Phonon {
+            voice,
+            emotion: true,
+        } => Some(tts.join("phonon/moods").join(voice)),
+        _ => None,
+    }
+}
+
+/// Whether `style` is spoken at once by a mood voice of `voice` (no rendering ahead, any sentence).
+pub fn instant_style(voice: &Voice, tts: &Path, style: &str) -> bool {
+    is_style(style)
+        && mood_dir(voice, tts).is_some_and(|d| d.join(format!("{style}.safetensors")).is_file())
+}
 
 pub fn is_style(tag: &str) -> bool {
     STYLES.contains(&tag)
@@ -953,6 +983,11 @@ pub fn warm(voice: &Voice, tts: &Path) -> Option<Render> {
     if let Engine::Phonon { .. } = voice.engine {
         let mut r = render(voice, tts, "", Path::new("/"));
         r.args[2] = "-".into();
+        // Its mood voices, when it has some: `@<mood>\t<text>` speaks a line in one (D63 (5)).
+        if let Some(d) = mood_dir(voice, tts).filter(|d| d.is_dir()) {
+            r.args.push("-".into());
+            r.args.push(d.display().to_string());
+        }
         return Some(r);
     }
     if let Engine::Qwen(id) = voice.engine {
@@ -1237,6 +1272,38 @@ mod tests {
     }
 
     #[test]
+    fn a_mood_voice_makes_its_style_instant_and_the_helper_loads_it() {
+        let tts = std::env::temp_dir().join(format!("katniss-moods-{}", std::process::id()));
+        let moods = tts.join("phonon/moods/delia");
+        std::fs::create_dir_all(&moods).unwrap();
+        std::fs::write(moods.join("happy.safetensors"), b"x").unwrap();
+        let emo = find("phonon-delia-emotion").unwrap();
+        assert!(instant_style(emo, &tts, "happy"));
+        assert!(
+            !instant_style(emo, &tts, "sarcastic"),
+            "no file, not instant"
+        );
+        assert!(
+            !instant_style(find("phonon-delia").unwrap(), &tts, "happy"),
+            "the plain voice has no moods"
+        );
+        let w = warm(emo, &tts).unwrap();
+        assert_eq!(
+            w.args[4..],
+            ["-".to_string(), moods.display().to_string()],
+            "default temperature, then the moods"
+        );
+        assert_eq!(
+            warm(find("phonon-delia").unwrap(), &tts)
+                .unwrap()
+                .args
+                .len(),
+            4
+        );
+        let _ = std::fs::remove_dir_all(&tts);
+    }
+
+    #[test]
     fn only_the_voice_with_emotion_has_sounds_and_styles() {
         let tts = Path::new("/t");
         let plain = find("phonon-delia").unwrap();
@@ -1252,6 +1319,16 @@ mod tests {
             Path::new("/t/phonon/sounds/delia")
         );
         assert!(style_reference(find("qwen-stoic").unwrap(), tts).is_some());
+        assert_eq!(
+            mood_dir(emo, tts).unwrap(),
+            Path::new("/t/phonon/moods/delia")
+        );
+        assert!(mood_dir(plain, tts).is_none());
+        assert!(
+            !instant_style(emo, tts, "happy"),
+            "no mood voice installed here"
+        );
+        assert!(STYLES.contains(&"concerned") && !STYLER_TAGS.contains(&"concerned"));
         assert!(style_reference(find(BACKUP).unwrap(), tts).is_none());
     }
 }

@@ -1927,7 +1927,9 @@ fn stream(
             open_cells.push(cell.clone());
             if speak && !news {
                 let first = held.is_empty() && open_cells.len() == 1 && !eng::spoke_before(conv);
-                if s.style.is_some() && (first || !eng::claim_style(d, conv)) {
+                // A style spoken by a mood voice is instant, so it may be the first sentence (D63 (5)).
+                let late = first && !s.style.is_some_and(|st| crate::clips::instant_style(d, st));
+                if s.style.is_some() && (late || !eng::claim_style(d, conv)) {
                     s.style = None;
                 }
                 if s.sound.is_some() && !eng::claim_sound(d, conv) {

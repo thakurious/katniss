@@ -727,3 +727,13 @@ between styled answers does not apply (one an answer): the person chose it to he
 have neither;
 (4) **no cushion for a voice faster than real time**: a Phonon line plays as its first chunk comes, and her words follow
 what is heard (D57 unchanged); the GPU is claimed only for GPU voices.
+(5) **mood voices** (human, 2026-12-01: "The A section of all three works, ask me for the API and lets build this",
+after approving Gradium's cloning with "Yes"): Delia "with emotion" also has instant moods: Delia in a mood is a Phonon
+voice of its own, made once by Gradium's cloning API (the only step off the machine; the human's own accounts and keys,
+never printed) from a synthetic clip of Delia the person approved by ear (Chatterbox `[happy]`, `[sarcastic]`, a
+`[fear]`-tagged concerned read, and a hushed `[whispering]` clone), kept in `<data>/tts/phonon/moods/delia` and loaded
+by the warm helper beside the base voice; `[happy]`, `[sarcastic]`, `[concerned]` (new, mood voices only) and
+`[whispering]` are spoken by them at once, may be the first sentence, and need no rendering ahead; the other styles stay
+with Chatterbox. Measured (12-01): first audio 24-41 ms in every mood; against base Delia (175 Hz, range 3.6 st) happy
+195 Hz / 4.9 st, sarcastic 4.8 st, concerned lower and slower, hushed 145 Hz / 2.2 st; CAM++ similarity to stock Delia
+0.64-0.71 (stock 0.81).

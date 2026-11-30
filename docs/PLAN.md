@@ -4210,7 +4210,9 @@ it; at most one an answer; a sentence with a sound starts its own line), styles 
 prompts (`STYLES` with three more tags, `SOUNDS`), `scripts/a27-sound-bank.py`. **Acceptance.** Delia is the default and
 every catalogued Phonon voice previews; a live spoken answer of three sentences plays with no gap from running dry
 (`voice line_done` `gaps` 0) and the first sound under 0.3 s after the line is sent; with "Delia, with emotion", a
-tagged sound plays before its sentence and a style lands when it is ready, else the sentence is said plainly. **Not
+tagged sound plays before its sentence and a style lands when it is ready, else the sentence is said plainly. **Mood voices (D63 (5), 12-01):** the helper loads `<mood_dir>/<mood>.safetensors` and speaks `@<mood>\t<text>` in
+one; `voices::instant_style`, `take_for` picks the mood; `Real::say` sends such a style as the line's mood (no
+Chatterbox); `scripts/a27-gradium-clone.sh` makes a mood voice from an approved clip. **Not
 built:** a voice of her own design in Phonon (its speaker encoder isn't published, D63); moods inside Phonon itself
 (research running, 2026-11-30).
 

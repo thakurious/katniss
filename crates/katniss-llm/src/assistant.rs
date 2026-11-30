@@ -158,7 +158,8 @@ with one of these tags: [sarcastic] for a dry aside about something annoying tha
 Oh good, Jira's slow again.\"), [happy] for genuinely good news or a light joke, [whispering] for a quiet late-night \
 aside, [surprised] for something truly unexpected, [angry] for real annoyance at something outside the person's \
 control (a force-push over their branch), [fear] for a genuine scare (an odd payment, a security alert), [dramatic] \
-for a playful flourish at the end of something big. Most answers have none; at most one sentence in an answer, and \
+for a playful flourish at the end of something big, [concerned] for news that worries (a failed backup, an odd \
+charge). Most answers have none; at most one sentence in an answer, and \
 never the first: it is an aside after the facts (\"Two left in the sprint. [sarcastic] Oh good, Jira's slow again.\"; a joke \
 gets a short setup first). Never on bad news about the person's own work, never mocking them. The tag is heard as the \
 tone, never shown.";

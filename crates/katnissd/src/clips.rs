@@ -306,6 +306,15 @@ fn sound_clips(d: &Daemon, name: &str) -> Vec<PathBuf> {
     out
 }
 
+/// Whether `style` is spoken at once by a mood voice of her chosen voice (D63 (5)).
+pub fn instant_style(d: &Daemon, style: &str) -> bool {
+    voices::instant_style(
+        crate::voice_ops::chosen(d),
+        &voices::tts_dir(&d.paths.data_dir),
+        style,
+    )
+}
+
 /// Whether her voice plays sounds: it has a sound bank with at least one clip (D63).
 pub fn sounds_available(d: &Daemon) -> bool {
     voices::SOUNDS.iter().any(|s| !sound_clips(d, s).is_empty())
@@ -354,7 +363,8 @@ pub fn styled_ready_or_wait(
 /// Starts rendering `text` in `style` with the style voice (its own helper on the GPU: her chosen voice keeps
 /// speaking meanwhile), unless it is ready or on its way.
 pub fn prepare_styled(d: &Arc<Daemon>, text: &str, style: &str) {
-    if !voices::is_style(style) || !styles_available(d) {
+    // A mood voice says it at once (nothing to render), and the style voice knows only its own tags (D63 (5)).
+    if !voices::STYLER_TAGS.contains(&style) || !styles_available(d) || instant_style(d, style) {
         return;
     }
     let p = styled_path(d, text, style);

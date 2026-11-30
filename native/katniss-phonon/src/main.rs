@@ -6,10 +6,12 @@
 //!   DONE <ms> <audio_s>      when the line is finished
 //! With <out> "-", audio goes to stdout as it is made: chunks of 24 kHz mono f32le, each after its length in bytes
 //! (u32 LE), and a zero length after every line; else each line is written to <out><n>.wav. SIGUSR1 stops the line
-//! being spoken (its stream is dropped, which stops the model). A line "@<take>\t<text>" is spoken as <text> (moods are
-//! the daemon's business). Measured here (2026-11-30): first audio 30–60 ms, 6.6 x faster than real time on one core.
+//! being spoken (its stream is dropped, which stops the model). With [mood_dir], every `<mood>.safetensors` in it is a
+//! mood voice of the same person (D63 (5): made once from an approved clip), primed at start like the base voice, and a
+//! line "@<mood>\t<text>" is spoken in it at once; an unknown mood is the base voice. Measured here (2026-11-30): first
+//! audio 20-30 ms, ~12 x faster than real time on two cores.
 //!
-//!   katniss-phonon <model_dir> <voice.safetensors> <out|-> [threads] [temperature]
+//!   katniss-phonon <model_dir> <voice.safetensors> <out|-> [threads] [temperature|-] [mood_dir]
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +39,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 {
         eprintln!(
-            "usage: {} <model_dir> <voice.safetensors> <out|-> [threads] [temperature]",
+            "usage: {} <model_dir> <voice.safetensors> <out|-> [threads] [temperature|-] [mood_dir]",
             args[0]
         );
         std::process::exit(2);
@@ -48,7 +50,7 @@ fn main() {
     }
     let t0 = Instant::now();
     let threads: usize = args.get(4).and_then(|t| t.parse().ok()).unwrap_or(2);
-    let temperature: Option<f32> = args.get(5).and_then(|t| t.parse().ok());
+    let temperature: Option<f32> = args.get(5).filter(|t| *t != "-").and_then(|t| t.parse().ok());
     xn::set_num_threads(threads);
     let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
         eprintln!("ERROR {what}: {e}");
@@ -67,6 +69,25 @@ fn main() {
         .device(DeviceKind::Cpu)
         .add_voice("katniss", &args[2])
         .voice("katniss");
+    // The mood voices: `<mood_dir>/<mood>.safetensors`, a mood's name in lower-case letters only.
+    let mut moods: Vec<String> = Vec::new();
+    if let Some(dir) = args.get(6) {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        for f in files {
+            let name = f.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            if f.extension().is_some_and(|x| x == "safetensors")
+                && !name.is_empty()
+                && name.len() <= 32
+                && name.chars().all(|c| c.is_ascii_lowercase())
+            {
+                builder = builder.add_voice(format!("mood-{name}"), &f);
+                moods.push(name);
+            }
+        }
+    }
     if let Some(t) = temperature {
         builder = builder.temperature(t);
     }
@@ -82,6 +103,15 @@ fn main() {
         .unwrap_or_else(|e| fail("can't prime the voice", &e));
     // Warm the graphs once so the first real line pays no first-run cost.
     let _ = session.stream("Ready.").map(|s| s.for_each(drop));
+    let mut mood_sessions = std::collections::HashMap::new();
+    for m in &moods {
+        match tts.session_default(&SpeechOptions::default().voice(format!("mood-{m}"))) {
+            Ok(s) => {
+                mood_sessions.insert(m.clone(), s);
+            }
+            Err(e) => eprintln!("katniss-phonon: mood {m} skipped: {e}"),
+        }
+    }
     eprintln!("READY {} {rate}", t0.elapsed().as_millis());
     let pcm = args[3] == "-";
     let stdout = std::io::stdout();
@@ -97,10 +127,11 @@ fn main() {
         if line == "exit" {
             break;
         }
-        let text = match line.strip_prefix('@').and_then(|r| r.split_once('\t')) {
-            Some((_, t)) => t,
-            None => line,
+        let (take, text) = match line.strip_prefix('@').and_then(|r| r.split_once('\t')) {
+            Some((m, t)) => (m, t),
+            None => ("", line),
         };
+        let session = mood_sessions.get(take).unwrap_or(&session);
         STOP.store(false, Ordering::SeqCst);
         n_lines += 1;
         let t = Instant::now();

@@ -616,6 +616,10 @@ pub fn take_for(voice: &Voice, tts: &Path, mood: Option<&str>) -> String {
                 "base".into()
             }
         }
+        // A Phonon voice with emotion: a style that has a mood voice is that take (D63 (5)).
+        (voices::Engine::Phonon { .. }, Some(m)) if voices::instant_style(voice, tts, m) => {
+            m.to_string()
+        }
         _ => "base".into(),
     }
 }
