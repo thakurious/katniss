@@ -48,7 +48,7 @@ pub fn katniss_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("katniss"))
 }
 
-pub(super) fn write_private(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
         .write(true)

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 110 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 124 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -442,7 +442,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `jira_move` | outside | — | the key; the status by the name Jira shows | `move_jira_issue` | "Move AD-12 to in progress." | voice-ready |
 | `jira_comment` | outside | — | the key; the comment | `comment_on_jira` | "Comment on AD-12 that the fix is on staging." | voice-ready |
 | `remote_tools` | read | — | which server: slack or jira | none | "What can you do in Jira?" | op-only |
-| `remote_read` | read | — | the server; the tool by name; its arguments (names, channels, sprints and dates as the server takes them) | none | "Which sprints does AD have?" | op-only |
+| `remote_read` | read | — | the server; the tool by name; its arguments | none | "Which sprints does AD have?" | op-only |
 | `remote_propose` | outside | — | the server; the tool by name; its arguments | none | "Create a Jira task in AD Sprint 10 for the SKU fix." | op-only |
 | `post_create` | local | pending_discard of the waiting post, by the person | the text; files by name (social_media); who sees it (connections only) | none | "Draft a LinkedIn post saying I shipped the meeting recorder." | op-only |
 | `post_edit` | local | post_edit with the reply's previous values | which post, by its words (post_list text); the new text; a file by name; who sees it | none | "Add the recorder demo video to the post." | op-only |
@@ -465,6 +465,20 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `task_get` | read | — | the task, from task_list (found by what it is about) | none | "How's the watch on PR 412?" | op-only |
 | `task_watch` | local | task_cancel drops the watch | the thread, PR, person or Jira key by name; status (merged, ci_passed, Done); at in words (at four, in 20 minutes); text of a reminder | none | "Tell me when Robin replies." | op-only |
 | `task_cancel` | local | task_cancel with restore puts it back | the task, from task_list (found by what it is about) | none | "Stop watching that." | op-only |
+| `routine{draft}` | local | a draft with the previous card; routine log shows the versions | the card; the routine by name to change one | none | "Every weekday at 9:30 tell me what's due today." | op-only |
+| `routine{list}` | read | — | state (live, paused, draft, needs_you, removed), words of a name | none | "What routines do I have?" | op-only |
+| `routine{get}` | read | — | the routine by name | none | "How's the Slack desk doing?" | op-only |
+| `routine{log}` | read | — | the routine by name; kind (acted, asked, drafted, passed, error) | none | "What did the Slack desk tell people today?" | op-only |
+| `routine{check}` | spend | — | the routine by name | none | "Check the Slack desk again." | op-only |
+| `routine{rehearse}` | spend | — | the routine by name | none | "Try it on yesterday first." | op-only |
+| `routine{run}` | spend | — | the routine by name | none | "Run the morning brief now." | op-only |
+| `routine{start}` | system | — | the routine by name | none | "Start it." | op-only |
+| `routine{pause}` | local | routine resume | the routine by name; why | none | "Pause the Slack desk." | op-only |
+| `routine{resume}` | local | routine pause | the routine by name | none | "Resume the Slack desk." | op-only |
+| `routine{remove}` | local | routine restore | the routine by name | none | "Delete the Slack desk." | op-only |
+| `routine{restore}` | local | routine remove | the routine by name | none | "Bring back the Slack desk." | op-only |
+| `routine{answer}` | local | answer again before the routine acts on it | the question; the answer in their words; rule in a sentence | none | "Tell it Kabir's money comes in December." | op-only |
+| `routine{send}` | system | — | the draft; drop | none | "Send the Slack desk's draft." | op-only |
 | `task_snooze` | local | task_snooze until now lifts it | the task, from task_list; until in words (till lunch, at five, tomorrow) | none | "Nothing about the SSO thread till lunch." | op-only |
 | `quiet_set` | local | quiet_set with clear removes the rule | level (all, needs_you, none) or mute (t3, slack, jira, prs, or words of a subject); until in words (until five, for an hour, till lunch, now) | none | "Quiet until five." | op-only |
 | `missed_list` | read | — | how many | none | "What did I miss?" | op-only |

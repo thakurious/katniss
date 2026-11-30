@@ -42,6 +42,7 @@ pub struct Config {
     pub gmail: Gmail,
     pub mcp: Mcp,
     pub assistant: Assistant,
+    pub routines: Routines,
     pub social: Social,
     pub t3: T3,
 }
@@ -506,6 +507,39 @@ impl Default for Assistant {
             watch_hours: 24,
             mode: "director".into(),
             compact_tokens: 120_000,
+        }
+    }
+}
+
+/// Routines (A26, D62): what she keeps doing on her own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Routines {
+    /// Every routine holds (a holiday, a demo); nothing runs until it is off again.
+    pub paused: bool,
+    /// Model requests a day for all routines together; at the limit they hold until tomorrow.
+    pub daily_requests: u32,
+    /// The model a routine runs on, and how hard it thinks.
+    pub model: String,
+    pub effort: String,
+    /// Routines running at the same time.
+    pub max_running: u32,
+    /// A run is cut after this long.
+    pub run_secs: u64,
+    /// The log is kept this many days.
+    pub log_days: u32,
+}
+
+impl Default for Routines {
+    fn default() -> Self {
+        Self {
+            paused: false,
+            daily_requests: 150,
+            model: "sonnet".into(),
+            effort: "medium".into(),
+            max_running: 2,
+            run_secs: 300,
+            log_days: 30,
         }
     }
 }

@@ -1102,7 +1102,7 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "remote_read",
         what: "Run a read tool of slack-mcp or jira-mcp live (search, list sprints, read a channel or issue). Refuses a write tool.",
-        args: "the server; the tool by name; its arguments (names, channels, sprints and dates as the server takes them)",
+        args: "the server; the tool by name; its arguments",
         examples: &[say("Which sprints does AD have?"), say("Read the last messages in #priority-tech-fixes.")],
         ..BASE
     },
@@ -1261,7 +1261,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- several things at once (A18, D51): watches, reminders, the floor, quiet rules, drafts -------------------------
     Capability {
         op: "task_list",
-        what: "What you are watching, reminding and drafting for the person (a coding run, a pull request, a reply, a Jira issue, a reminder, a draft), with a count. Filter by state, kind or what it is about.",
+        what: "What you are watching, reminding and drafting for the person, with a count. Filter by state, kind or what it is about.",
         args: "the state (live, needs you, done, all); the kind (t3_run, pr, slack_reply, jira, remind, draft); what it is about in words",
         examples: &[say("What are you watching?"), say("Are you still keeping an eye on the auth thread?")],
         ..BASE
@@ -1297,6 +1297,146 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "routine",
+        variant: Some("draft"),
+        what: "Write or change its card (the whole card each time)",
+        class: Class::Local,
+        undo: Some("a draft with the previous card; routine log shows the versions"),
+        args: "the card; the routine by name to change one",
+        examples: &[say("Every weekday at 9:30 tell me what's due today."), say("Keep an eye on the support channel and answer payout questions from the FAQ.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("list"),
+        what: "The routines, their state and what waits",
+        class: Class::Read,
+        undo: None,
+        args: "state (live, paused, draft, needs_you, removed), words of a name",
+        examples: &[say("What routines do I have?"), say("Which routines need me?")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("get"),
+        what: "One routine: card, check, waiting questions and drafts (numbered), recent work",
+        class: Class::Read,
+        undo: None,
+        args: "the routine by name",
+        examples: &[say("How's the Slack desk doing?"), say("What is the morning brief waiting on?")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("log"),
+        what: "What it saw, did, asked and why",
+        class: Class::Read,
+        undo: None,
+        args: "the routine by name; kind (acted, asked, drafted, passed, error)",
+        examples: &[say("What did the Slack desk tell people today?"), say("Show me the morning brief's log.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("check"),
+        what: "A run with real tools that changes nothing, to be sure it can be done",
+        class: Class::Spend,
+        undo: None,
+        args: "the routine by name",
+        examples: &[say("Check the Slack desk again."), say("Can that routine actually work?")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("rehearse"),
+        what: "Try it on the last day's items with nothing sent",
+        class: Class::Spend,
+        undo: None,
+        args: "the routine by name",
+        examples: &[say("Try it on yesterday first."), say("Rehearse the Slack desk.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("run"),
+        what: "Run a live routine once now",
+        class: Class::Spend,
+        undo: None,
+        args: "the routine by name",
+        examples: &[say("Run the morning brief now.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("start"),
+        what: "The person's standing yes for its card; checked first, live if it passes",
+        class: Class::System,
+        undo: None,
+        args: "the routine by name",
+        examples: &[say("Start it."), say("Turn on the Slack desk.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("pause"),
+        what: "Pause a routine: nothing runs, its source waits",
+        class: Class::Local,
+        undo: Some("routine resume"),
+        args: "the routine by name; why",
+        examples: &[say("Pause the Slack desk."), say("Stop the morning brief for now.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("resume"),
+        what: "Resume a paused routine",
+        class: Class::Local,
+        undo: Some("routine pause"),
+        args: "the routine by name",
+        examples: &[say("Resume the Slack desk.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("remove"),
+        what: "Remove a routine (restorable for 30 days)",
+        class: Class::Local,
+        undo: Some("routine restore"),
+        args: "the routine by name",
+        examples: &[say("Delete the Slack desk."), say("Get rid of that routine.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("restore"),
+        what: "Bring back a removed routine",
+        class: Class::Local,
+        undo: Some("routine remove"),
+        args: "the routine by name",
+        examples: &[say("Bring back the Slack desk.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("answer"),
+        what: "The person's answer to its question; with rule, the same next time",
+        class: Class::Local,
+        undo: Some("answer again before the routine acts on it"),
+        args: "the question; the answer in their words; rule in a sentence",
+        examples: &[say("Tell it Kabir's money comes in December."), say("Yes, and do that every time.")],
+        ..BASE
+    },
+    Capability {
+        op: "routine",
+        variant: Some("send"),
+        what: "Send its draft, or drop it",
+        class: Class::System,
+        undo: None,
+        args: "the draft; drop",
+        examples: &[say("Send the Slack desk's draft."), say("Drop that draft.")],
+        ..BASE
+    },
+    Capability {
         op: "task_snooze",
         what: "No news about one watched thing until a time (it is still watched; news waits).",
         class: Class::Local,
@@ -1307,7 +1447,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "quiet_set",
-        what: "When you may speak up unasked, until a time: none (quiet), needs_you (only what needs the person), all; or mute one kind (t3, slack, jira, prs) or subject. Muted news is kept and said when they ask what they missed.",
+        what: "When you may speak up unasked, until a time: none (quiet), needs_you (only what needs the person), all; or mute one kind or subject. Muted news is kept and said when they ask what they missed.",
         class: Class::Local,
         undo: Some("quiet_set with clear removes the rule"),
         args: "level (all, needs_you, none) or mute (t3, slack, jira, prs, or words of a subject); until in words (until five, for an hour, till lunch, now)",
@@ -1366,7 +1506,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- her console (A21.5, A21.7): tabs, overview, focus ------------------------------------------------------------
     Capability {
         op: "console_show",
-        what: "Show one of your tabs on the person's screen (each stream is a tab): by its subject in words, its place, next or previous, or the overview of everything. The tab shown holds the floor: a bare yes answers only it.",
+        what: "Show one of your tabs on the person's screen: by its subject in words, its place, next or previous, or the overview of everything. The tab shown holds the floor: a bare yes answers only it.",
         class: Class::Local,
         undo: Some("console_show the tab that was in front"),
         args: "subject in words (the Slack one, the auth thread); step 1 or -1; index; overview true",
@@ -2345,7 +2485,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // ---- Katniss `scriptable` ops (Katniss branch scriptable-ops) ------------------------------------------------
     Capability {
         op: "panel_show",
-        what: "Show the panel on a view (clipboard, timers, processes, snippets, settings, Omarchy menu, themes) or a work view (Todos, Jira sprint, Meetings, Inbox, …), with words typed in.",
+        what: "Show the panel on a view (clipboard, timers, Todos, Jira sprint, Inbox, …), with words typed in.",
         class: Class::Local,
         undo: Some("none needed: Esc closes it"),
         args: "the view by name; what to type in",
@@ -3124,6 +3264,20 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("task_watch", "what:enum(t3_run|pr|slack_reply|jira|remind)!, subject:str, thread:str, pr:str, person:str, key:str, status:str, at:str, text:str, then:enum(say|ask), action:obj, conversation:int"),
     ("task_cancel", "task:int!, restore:bool"),
     ("task_snooze", "task:int!, until:str!"),
+    ("routine{draft}", "action:enum(draft)!, routine:any, card:obj!, why:str"),
+    ("routine{list}", "action:enum(list)!, state:enum(all|live|paused|draft|needs_you|removed), text:str"),
+    ("routine{get}", "action:enum(get)!, routine:any!"),
+    ("routine{log}", "action:enum(log)!, routine:any!, kind:str, limit:int"),
+    ("routine{check}", "action:enum(check)!, routine:any!"),
+    ("routine{rehearse}", "action:enum(rehearse)!, routine:any!"),
+    ("routine{run}", "action:enum(run)!, routine:any!"),
+    ("routine{start}", "action:enum(start)!, routine:any!"),
+    ("routine{pause}", "action:enum(pause)!, routine:any!, why:str"),
+    ("routine{resume}", "action:enum(resume)!, routine:any!"),
+    ("routine{remove}", "action:enum(remove)!, routine:any!"),
+    ("routine{restore}", "action:enum(restore)!, routine:any!"),
+    ("routine{answer}", "action:enum(answer)!, question:int!, answer:str!, rule:str"),
+    ("routine{send}", "action:enum(send)!, draft:int!, drop:bool"),
     ("quiet_set", "level:enum(all|needs_you|none), mute:str, until:str, clear:int"),
     ("missed_list", "limit:int"),
     ("attention_list", ""),

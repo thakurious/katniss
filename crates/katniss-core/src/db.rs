@@ -93,6 +93,11 @@ const MIGRATIONS: &[(u32, &str, &str)] = &[
         "director",
         include_str!("../migrations/022_director.sql"),
     ),
+    (
+        23,
+        "routines",
+        include_str!("../migrations/023_routines.sql"),
+    ),
 ];
 
 pub const LATEST: u32 = MIGRATIONS[MIGRATIONS.len() - 1].0;

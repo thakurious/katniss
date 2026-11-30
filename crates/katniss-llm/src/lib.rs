@@ -14,6 +14,7 @@ pub mod meeting;
 pub mod opencode;
 pub mod proc;
 pub mod report;
+pub mod routine;
 pub mod schema;
 pub mod summarize;
 pub mod usage;

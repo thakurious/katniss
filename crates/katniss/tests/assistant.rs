@@ -5040,3 +5040,261 @@ fn a24_attachments_go_with_the_next_typed_request() {
     });
     no_mismatch(&fx.root);
 }
+
+// ---- A26: routines (D62) ------------------------------------------------------------------------------------------
+
+fn exec(root: &Root, sql: &str) {
+    rusqlite::Connection::open(root.db())
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
+}
+
+fn wait_for(secs: u64, what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < end, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A26.1 scenarios 1, 2 and 4 with a schedule, typed (D58): she drafts the routine from the request, "start it" checks it
+/// on the real tools (nothing changed) and makes it live only because the check passed; a time missed while the laptop
+/// slept fires once, late; what the routine tells reaches her as news, and she says it.
+#[test]
+fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
+    let fx = start_director("rt-sched", "", STREAMS_SEED, None);
+    let card = json!({"name": "Due today", "purpose": "Every weekday morning, tell the person what is due today.",
+        "trigger": {"kind": "schedule", "times": ["09:30"], "days": ["mon", "tue", "wed", "thu", "fri"]},
+        "rules": ["Say what is due today, overdue first, in one sentence."], "on_its_own": [], "asks_first": [],
+        "never": ["Change a todo."]});
+    fx.root.tape_match(json!([
+        {"expect": ["every weekday at 9:30 tell me what's due"],
+         "steps": [{"tool": "routine", "args": {"action": "draft", "card": card}, "expect": "is drafted"}],
+         "final": "topic: Due today\n[calm] Drafted: every weekday at half past nine I'll tell you what's due. Start it?"},
+        {"expect": ["start it", "Typed in text mode"],
+         "steps": [{"tool": "routine", "args": {"action": "start", "routine": "Due today"}, "expect": "Checking"}],
+         "final": "topic: Due today\n[calm] Checking it on your real todos first."},
+        {"expect": ["A check before the person relies on it", "\"Due today\""],
+         "steps": [{"tool": "list_todos", "args": {}},
+                   {"tool": "add_todo", "args": {"text": "a check never adds this"}, "expect": "dry run"},
+                   {"tool": "routine_verdict", "args": {"ok": true, "verified": ["I can read your todos."]}, "expect": "recorded"}],
+         "final": "It can be done."},
+        {"expect": ["passed its check", "(routine"], "steps": [], "final": "topic: Due today\n(quiet)"},
+        {"expect": ["Its time came", "the laptop was asleep then"],
+         "steps": [{"tool": "routine_note", "args": {"title": "Two todos are due today", "did": "note", "level": "tell"}, "expect": "noted"}],
+         "final": "Told them two todos are due."},
+        {"expect": ["Two todos are due today"], "steps": [], "final": "topic: Due today\n[calm] Two todos are due today."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed_text(&mut p, "every weekday at 9:30 tell me what's due today");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    assert_eq!(fx.root.one::<String>("SELECT state FROM routines"), "draft");
+    let (_, ev) = typed_text(&mut p, "start it");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    wait_for(30, "the check passed and it went live", || {
+        fx.root.one::<String>("SELECT state FROM routines") == "live"
+    });
+    assert_eq!(fx.root.one::<i64>("SELECT check_ok FROM routines"), 1);
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM todos WHERE text LIKE '%check never%'"),
+        0,
+        "a check changes nothing"
+    );
+    let r = p.call("routine", json!({"action": "get", "routine": "due today"}));
+    assert_eq!(r["state"], "live", "{r}");
+    assert_eq!(r["trigger"], "Weekdays 09:30");
+    // The laptop slept through its time: it fires once, late, within a look of the runner.
+    exec(
+        &fx.root,
+        "UPDATE routines SET fired_at = fired_at - 8 * 86400",
+    );
+    wait_for(30, "the late run ended", || {
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM routine_runs WHERE mode = 'live' AND state = 'done'")
+            == 1
+    });
+    wait_for(30, "its line was told", || {
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM assistant_news WHERE kind = 'routine' AND said LIKE '%Two todos are due today%'",
+        ) == 1
+    });
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM routine_runs WHERE mode = 'live'"),
+        1,
+        "a missed time fires once, not once per missed day"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// A26.1 scenario 4 and A26.5 on a source (D62 (2)): a new Slack message in the routine's conversation starts one run;
+/// what its card lists on its own is sent with no preview, what it asks first becomes a draft that waits (news, the
+/// pill), anything else is refused; its question is answered and becomes a rule (no new Start: it does no more alone);
+/// the answer reaches the next run; the same message is never given twice; a paused routine runs nothing.
+#[test]
+fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer() {
+    let fx = start("rt-src", "", STREAMS_SEED);
+    let card = json!({"name": "Slack desk", "purpose": "Answer payout questions in the support channel.",
+        "trigger": {"kind": "source", "source": "slack", "where": "#artist-support", "conversations": ["C07SUPPORT"], "check_minutes": 1},
+        "rules": ["A payout question the FAQ answers: reply in the thread.", "Anything else: ask the person."],
+        "on_its_own": [{"tool": "slack_post_message", "when": "rule 1"}],
+        "asks_first": [{"tool": "slack_dm", "when": "telling Jazer"}],
+        "never": ["Promise a date."]});
+    fx.root.tape_match(json!([
+        {"expect": ["A check before the person relies on it", "Slack desk"],
+         "steps": [{"tool": "slack_post_message", "args": {"channel": "C07SUPPORT", "text": "test"}, "expect": "nothing was stored or sent"},
+                   {"tool": "routine_verdict", "args": {"ok": true, "verified": ["I can read #artist-support."]}, "expect": "recorded"}],
+         "final": "It can be done."},
+        {"expect": ["new item(s) in its source", "slack:C07SUPPORT:1700000100.000100", "when does the Nov payout come"],
+         "steps": [
+            {"tool": "slack_post_message", "args": {"channel": "C07SUPPORT", "text": "November's run is on 15 Dec.", "thread_ts": "1700000100.000100"}, "expect": "ran at once"},
+            {"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "Mara asked about November."}, "expect": "Drafted"},
+            {"tool": "add_todo", "args": {"text": "not on its card"}, "expect": "isn't on this routine's card"},
+            {"tool": "routine_ask", "args": {"question": "Who answers Kabir's zero payout?", "choices": ["Arjun", "Me"], "about": "slack:C07SUPPORT:1700000100.000100"}, "expect": "Asked"},
+            {"tool": "routine_note", "args": {"title": "Answered Mara about the payout date", "did": "acted", "level": "routine", "rule": 1}, "expect": "noted"}],
+         "final": "Answered one, drafted one, asked one."},
+        {"expect": ["They said: Arjun takes payouts", "now a rule"],
+         "steps": [{"tool": "routine_note", "args": {"title": "Handed Kabir to Arjun", "did": "handed", "level": "worth_knowing"}, "expect": "noted"}],
+         "final": "Handed it to Arjun."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let r = p.call("routine", json!({"action": "draft", "card": card}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let bad = p.call("routine", json!({"action": "draft", "card": {"name": "x", "purpose": "y", "rules": ["z"],
+        "trigger": {"kind": "source", "source": "slack"}, "on_its_own": [{"tool": "no_such_tool"}]}}));
+    assert!(
+        bad["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("isn't one of your abilities"),
+        "{bad}"
+    );
+    let r = p.call(
+        "routine",
+        json!({"action": "start", "routine": "slack desk"}),
+    );
+    assert_eq!(r["state"], "checking", "{r}");
+    wait_for(30, "live after its check", || {
+        fx.root.one::<String>("SELECT state FROM routines") == "live"
+    });
+    assert!(
+        slack_sent(&fx.root, "C07SUPPORT") == 0,
+        "a check sends nothing"
+    );
+    // A message in another conversation is not its business; one in its own starts a run.
+    let t = now();
+    exec(&fx.root, &format!(
+        "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, user_name, text, created_at) VALUES
+           ('C07OTHER', '1700000099.000100', {t}, 'random', 'Pia', 'lunch?', {t}),
+           ('C07SUPPORT', '1700000100.000100', {t}, 'artist-support', 'Mara', 'when does the Nov payout come?', {t})"
+    ));
+    wait_for(40, "the run ended", || {
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM routine_runs WHERE mode = 'live' AND state = 'done'")
+            == 1
+    });
+    assert_eq!(
+        slack_sent(&fx.root, "C07SUPPORT"),
+        1,
+        "on its own: sent once, no preview"
+    );
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0, "asks first: not sent");
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'"),
+        1
+    );
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM todos WHERE text = 'not on its card'"),
+        0
+    );
+    let g = p.call("routine", json!({"action": "get", "routine": "Slack desk"}));
+    let waiting = g["waiting"].as_array().cloned().unwrap_or_default();
+    assert_eq!(waiting.len(), 2, "a draft and a question wait: {g}");
+    assert_eq!(
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM assistant_news WHERE kind = 'routine' AND priority = 'needs_you'"
+        ),
+        2
+    );
+    let q = waiting.iter().find(|w| w["kind"] == "asked").unwrap()["event"]
+        .as_i64()
+        .unwrap();
+    let dr = waiting.iter().find(|w| w["kind"] == "drafted").unwrap()["event"]
+        .as_i64()
+        .unwrap();
+    // The answer becomes a rule: a new version that does no more alone, so it stays live.
+    let a = p.call(
+        "routine",
+        json!({"action": "answer", "question": q, "answer": "Arjun takes payouts over 50,000",
+                                     "rule": "Payouts over 50,000 go to Arjun."}),
+    );
+    assert_eq!(a["ok"], json!(true), "{a}");
+    wait_for(30, "the answer reached a run", || {
+        fx.root
+            .one::<i64>("SELECT answer_used FROM routine_events WHERE kind = 'asked'")
+            == 1
+            && fx.root.one::<i64>(
+                "SELECT COUNT(*) FROM routine_runs WHERE mode = 'live' AND state = 'done'",
+            ) == 2
+    });
+    let g = p.call("routine", json!({"action": "get", "routine": "Slack desk"}));
+    assert_eq!(g["state"], "live");
+    assert_eq!(g["version"], 2);
+    assert_eq!(g["card"]["rules"].as_array().unwrap().len(), 3, "{g}");
+    // Its draft goes out on the person's word.
+    let s = p.call("routine", json!({"action": "send", "draft": dr}));
+    assert_eq!(s["ok"], json!(true), "{s}");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+    // Idempotent: the message went to one run only; paused, nothing runs.
+    let r = p.call(
+        "routine",
+        json!({"action": "pause", "routine": "Slack desk"}),
+    );
+    assert_eq!(r["state"], "paused", "{r}");
+    let t = now();
+    exec(&fx.root, &format!(
+        "INSERT INTO slack_messages(channel_id, ts, ts_s, channel_name, user_name, text, created_at) VALUES
+           ('C07SUPPORT', '1700000200.000100', {t}, 'artist-support', 'Neha', 'and December?', {t})"
+    ));
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM routine_runs WHERE mode = 'live'"),
+        2
+    );
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM routine_seen WHERE key = 'slack:C07SUPPORT:1700000100.000100' AND state = 'done'"),
+        1
+    );
+    let log = p.call("routine", json!({"action": "log", "routine": "Slack desk"}));
+    let kinds: Vec<&str> = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["kind"].as_str())
+        .collect();
+    for k in [
+        "acted", "drafted", "asked", "handed", "paused", "started", "check",
+    ] {
+        assert!(kinds.contains(&k), "{k} in the log: {kinds:?}");
+    }
+    let r = p.call(
+        "routine",
+        json!({"action": "remove", "routine": "Slack desk"}),
+    );
+    assert_eq!(r["state"], "removed");
+    let r = p.call(
+        "routine",
+        json!({"action": "restore", "routine": "Slack desk"}),
+    );
+    assert_eq!(
+        r["state"], "paused",
+        "back as it was, waiting for a resume: {r}"
+    );
+    no_mismatch(&fx.root);
+}

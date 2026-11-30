@@ -245,6 +245,10 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
                 if let Some(t) = n.task {
                     l.push_str(&format!(" (task {t})"));
                 }
+                // A routine's news (A26.7): which one, so its numbered questions and drafts can be read.
+                if n.kind == "routine" {
+                    l.push_str(&format!(" (routine \"{}\")", n.subject));
+                }
                 if let Some(lead) = lead {
                     l = format!("{lead} {l}");
                 }

@@ -34,6 +34,8 @@ pub struct Daemon {
     conn: Option<crate::client::Client>,
     /// `Some(conversation)`: the voice assistant's connection (A17.3), tagged with its conversation.
     assistant: Option<i64>,
+    /// `Some((routine, run))`: a routine's run (A26.5): what it may change is its card's.
+    routine: Option<(i64, i64)>,
 }
 
 impl Daemon {
@@ -43,6 +45,15 @@ impl Daemon {
             client_name: "agent".into(),
             conn: None,
             assistant: None,
+            routine: None,
+        }
+    }
+
+    /// A routine's run (A26.5).
+    pub fn routine(socket: PathBuf, routine: i64, run: i64) -> Self {
+        Self {
+            routine: Some((routine, run)),
+            ..Self::new(socket)
         }
     }
 
@@ -55,6 +66,9 @@ impl Daemon {
     }
 
     fn hello(&self) -> Value {
+        if let Some((routine, run)) = self.routine {
+            return json!({"scope": "routine", "client": "routine", "routine": routine, "run": run});
+        }
         match self.assistant {
             Some(n) => json!({"scope": "assistant", "client": "assistant", "conversation": n}),
             None => json!({"scope": "agent", "client": self.client_name}),
@@ -179,6 +193,27 @@ impl Server {
         self.tools = assistant::director();
         self.instructions = assistant::INSTRUCTIONS;
         self.compact = true;
+        self
+    }
+
+    /// A routine's tools (A26.5).
+    pub fn routine(mut self) -> Self {
+        self.tools = assistant::routine();
+        self.instructions = assistant::ROUTINE_INSTRUCTIONS;
+        self.compact = true;
+        self
+    }
+
+    /// In a routine's run, a Slack or Jira write runs by the card, not as a preview the person confirms: its words say
+    /// so instead of "nothing is sent".
+    fn for_routine(mut self) -> Self {
+        for t in &mut self.tools {
+            if let Some((head, _)) = t.description.split_once(" NOTHING IS SENT") {
+                t.description = format!(
+                    "{head} Runs only if this routine's card lists it: on its own, at once; asks first, as a draft."
+                );
+            }
+        }
         self
     }
 
@@ -388,9 +423,23 @@ pub fn run(
     dry_run: bool,
     assistant: Option<i64>,
     director: bool,
+    routine: Option<(i64, i64)>,
 ) -> anyhow::Result<std::process::ExitCode> {
     let config = katniss_core::settings::load(paths)?;
     let mut server = Server::new(config.mcp.max_result_bytes as usize);
+    if let Some((r, run)) = routine {
+        // A check or a rehearsal changes nothing: her own writes answer what they would do here, and the daemon makes
+        // Slack and Jira previews it doesn't keep (it checks them against the card first).
+        let mut daemon = Daemon::routine(paths.socket(), r, run);
+        let mut server = server.routine().with_remote(&mut daemon).for_routine();
+        if dry_run {
+            server = server.dry_run();
+        }
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
     if assistant.is_some() {
         server = if director {
             server.director()

@@ -52,6 +52,8 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
     // `scope: "assistant"` (A17.2, D41): every capability, with `system`/`spend` calls held for the person; the number
     // is her conversation (A17.3), 0 when the connection names none.
     let mut assistant: Option<i64> = None;
+    // `scope: "routine"` (A26.5, D62): a routine's run; what it may change is its card's.
+    let mut routine: Option<crate::routines::scope::Ctx> = None;
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -88,6 +90,9 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                     _ if assistant.is_some() && req.op != "hello" => {
                         assistant_call(&d, &req, &tx, assistant.unwrap_or(0))
                     }
+                    _ if routine.is_some() && req.op != "hello" => {
+                        crate::routines::scope::call(&d, &req, &tx, routine.as_ref().expect("set"))
+                    }
                     _ => handle(&d, &req, &tx),
                 };
                 // V8: every successful reply says what happened in a sentence (an op that knows better sets its own).
@@ -123,6 +128,17 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                             .and_then(Value::as_i64)
                             .unwrap_or(0),
                     );
+                }
+                if said_hello && req.params.get("scope").and_then(Value::as_str) == Some("routine")
+                {
+                    routine = Some(crate::routines::scope::Ctx {
+                        routine: req
+                            .params
+                            .get("routine")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
+                        run: req.params.get("run").and_then(Value::as_i64).unwrap_or(0),
+                    });
                 }
                 if said_hello
                     && agent.is_none()
@@ -490,6 +506,7 @@ pub(crate) fn handle(
         "task_list" => done(id, crate::assistant::tasks::task_list(d, p)),
         "task_get" => done(id, crate::assistant::tasks::task_get(d, p)),
         "task_watch" => done(id, crate::assistant::tasks::task_watch(d, p)),
+        "routine" => done(id, crate::routines::op(d, p)),
         "task_cancel" => done(id, crate::assistant::tasks::task_cancel(d, p)),
         "task_snooze" => done(id, crate::assistant::tasks::task_snooze(d, p)),
         "quiet_set" => done(id, crate::assistant::tasks::quiet_set(d, p)),
@@ -605,7 +622,7 @@ fn assistant_call(
     let mut req = req.clone();
     if matches!(
         req.op.as_str(),
-        "task_watch" | "draft_start" | "t3_send" | "t3_start"
+        "task_watch" | "draft_start" | "t3_send" | "t3_start" | "routine"
     ) && conv != 0
     {
         req.params.entry("conversation").or_insert(json!(conv));

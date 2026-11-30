@@ -190,11 +190,11 @@ pub fn all() -> Vec<Tool> {
     vec![
         // ---- what the person worked on -------------------------------------------------------------------------
         op("find_by_name", "Find what the person named",
-            "Turn a name or a description the person said (\"the authentication task\", \"Jazer\", \"AD 12\", \"the design channel\", \"yesterday's planning call\") into the things already known, best first, each with its kind, the id other tools take, its state and why it matched. Covers todos of every state (suggested included), Jira issues, people from meetings, followed Slack channels and people, projects, features and meetings. Names also match by sound, so a misheard name still finds the person. When two candidates are close, ask the person which one.",
+            "Turn a name or a description the person said (\"the authentication task\", \"Jazer\", \"AD 12\") into the things already known, best first, each with its kind, the id other tools take, its state and why it matched. Covers todos of every state (suggested included), Jira issues, people from meetings, followed Slack channels and people, projects, features and meetings. Names also match by sound, so a misheard name still finds the person. When two candidates are close, ask the person which one.",
             object(vec![("text", text("What the person said, as they said it.")), ("kinds", json!({"type": "array", "items": {"type": "string", "enum": ["todo", "jira", "person", "slack", "project", "feature", "meeting"]}, "description": "Only these kinds of thing."})), ("limit", limit(50))], &["text"]),
             Read, "resolve", &[]),
         op("search_memory", "Search the person's work history",
-            "Search everything remembered about the person's work: coding-agent sessions (Claude Code, Codex, opencode, Cursor), commits, pull requests, meeting notes and todos. Matches by keywords and meaning. Use it to answer \"what did I decide about X\", \"when did I change Y\" or \"who asked for Z\". Each hit has a kind and id: pass them to get_entity for the full text.",
+            "Search everything remembered about the person's work: coding-agent sessions, commits, pull requests, meeting notes and todos. Matches by keywords and meaning. Use it to answer \"what did I decide about X\", \"when did I change Y\" or \"who asked for Z\". Each hit has a kind and id: pass them to get_entity for the full text.",
             object(vec![
                 ("query", text("What to look for, in plain words.")),
                 ("project", text("Only this project (name, key or id); see list_projects.")),
@@ -204,7 +204,7 @@ pub fn all() -> Vec<Tool> {
                 ("limit", limit(50)),
             ], &["query"]), Read, "search", &[]),
         op("get_session_turns", "Read what was said in a coding-agent session",
-            "The prompts and answers of one session (Claude Code, Codex, opencode, Cursor) in order, as stored. Long sessions come in pages: use offset and limit. Use get_entity first for the summary; read the turns only when you need the detail.",
+            "The prompts and answers of one session in order, as stored. Long sessions come in pages: use offset and limit. Use get_entity first for the summary; read the turns only when you need the detail.",
             object(vec![("session", text("The session id, e.g. claude:abc, from search_memory or project_context.")), ("role", pick(&["user", "assistant"], "Only the person's prompts, or only the agent's answers.")), ("offset", int("Skip this many turns.")), ("limit", limit(200))], &["session"]),
             Read, "session_turns", &[]),
         op("list_commits", "List commits",
@@ -241,11 +241,11 @@ pub fn all() -> Vec<Tool> {
             "Recent days with their state and standup text.",
             object(vec![("limit", limit(60))], &[]), Read, "days_list", &[]),
         op("activity_summary", "Where the time went",
-            "Per project, minutes in the foreground (not idle) and the sessions and commits of a day or a range of days. Window titles are never stored, so this is only project and app level.",
+            "Per project, minutes in the foreground (not idle) and the sessions and commits of a day or a range of days. Project and app level only.",
             object(vec![("since", text(DAY)), ("until", text(DAY))], &[]), Read, "activity", &[]),
         // ---- todos ----------------------------------------------------------------------------------------------
         op("list_todos", "List the person's todos",
-            "The person's task list: open and waiting by default. Todos also arrive from meetings, Jira issues assigned to them, and Slack or email requests (status suggested = waiting for their yes).",
+            "The person's task list: open and waiting by default. Suggested todos (from meetings, Jira, Slack, mail) wait for their yes.",
             object(vec![("status", pick(&["open", "waiting", "done", "suggested", "all"], "Default: open and waiting.")), ("project", text("Name, key or id.")), ("text", text("Only todos containing this.")), ("limit", limit(200))], &[]),
             Read, "todo_list", &[]),
         op("get_todo", "Read one todo",
@@ -284,7 +284,7 @@ pub fn all() -> Vec<Tool> {
             "Stop the running timer, optionally saying what was done. Under 30 seconds is discarded.",
             object(vec![("note", text("What was done."))], &[]), Write, "time_stop", &[]),
         op("add_time", "Log time on a todo",
-            "Add a finished stretch of work to a todo. When the todo has a Jira key and the person turned on Jira write-back, the day's entries are proposed as a Jira worklog for them to confirm.",
+            "Add a finished stretch of work to a todo. With a Jira key and write-back on, the day's entries become a worklog preview.",
             object(vec![("todo", int("The todo's id.")), ("duration", text("1h 30m, 45m or seconds.")), ("day", text(DAY)), ("note", text("What was done."))], &["todo", "duration"]),
             Write, "time_add", &[]),
         op("update_time_entry", "Change a time entry",
@@ -324,7 +324,7 @@ pub fn all() -> Vec<Tool> {
             "The channels and people the person chose to follow, with how many messages are stored and the time span. Only these are ever read; if what you need isn't here, say so.",
             none(), Read, "slack_followed", &[]),
         op("search_slack", "Search the person's followed Slack conversations",
-            "Messages stored from the Slack channels and DMs the person follows, newest first, with links. Use conversation (a channel name or id) or person (a name) to narrow. This reads the local copy: it works offline and can't see anything not followed.",
+            "Messages stored from the Slack channels and DMs the person follows, newest first, with links. Use conversation (a channel name or id) or person (a name) to narrow. A local copy: only what is followed.",
             object(vec![("query", text("Words in the message.")), ("conversation", text("A channel name or id.")), ("person", text("A person's name: their messages, or your DM with them.")), ("mine", flag("Only the person's own messages.")), ("mentions_me", flag("Only messages that mention the person.")), ("since", text(DAY)), ("until", text(DAY)), ("limit", limit(100))], &[]),
             Read, "slack_search", &[]),
         op("get_slack_thread", "Read a Slack thread",
@@ -342,7 +342,7 @@ pub fn all() -> Vec<Tool> {
             "The latest non-automated mail received, and the people the person has mail from, to pick whom to answer. Use the mail's id as reply_to in compose_mail.",
             object(vec![("limit", limit(100))], &[]), Read, "mail_list", &[]),
         custom("compose_mail", "Prepare an email for the person to send",
-            "Write an email. NOTHING IS SENT: this creates a preview that waits on the person's screen (Compose mail, or the Inbox) until they press ↵. Give the full message; they see it exactly as written. Use reply_to to answer a stored mail in its thread. draft saves it in their Gmail drafts instead of sending. Refused if the person hasn't turned on composing.",
+            "Write an email. NOTHING IS SENT: this creates a preview that waits on the person's screen until they press ↵. Give the full message; they see it exactly as written. Use reply_to to answer a stored mail in its thread. draft saves it in their Gmail drafts instead of sending. Refused if the person hasn't turned on composing.",
             object(vec![("to", text("Recipients, separated by commas.")), ("cc", text("Cc, separated by commas.")), ("subject", text("The subject line.")), ("body", text("The whole message, plain text.")), ("reply_to", text("A mail id from search_mail or recent_mail_to_answer to answer in its thread.")), ("draft", flag("Only save it as a Gmail draft when confirmed."))], &["to", "subject", "body"]),
             Write, |b, a| {
                 let mut p = a.clone();
@@ -352,7 +352,7 @@ pub fn all() -> Vec<Tool> {
                 Ok(ran_or(r, |r| json!({"status": "waiting for the person's confirmation: nothing has been sent", "preview_id": r["action"], "preview": r["preview"]})))
             }),
         op("list_jira_issues", "List the person's Jira tasks in the active sprints",
-            "The Jira issues assigned to the person in an active sprint (nothing else is synced), with every field Jira holds: status, sprint with dates, story points, original and remaining estimate, time spent, priority, labels, due date, epic, and how many changes are waiting for their confirmation. Sorted by sprint. all also lists issues that left the sprint. This is the local copy of Jira.",
+            "The Jira issues assigned to the person in an active sprint (nothing else is synced), with every field Jira holds (status, sprint, points, estimates, time spent, priority, labels, due, epic) and changes waiting for their confirmation. Sorted by sprint. all also lists issues that left the sprint. This is the local copy of Jira.",
             object(vec![("query", text("Words in the key, summary, labels, status or sprint name.")), ("status", text("A status name as Jira shows it (In Progress, Done) or a category (new, indeterminate, done).")), ("sprint", text("Part of a sprint name.")), ("label", text("An exact label.")), ("priority", pick(&["Highest", "High", "Medium", "Low", "Lowest"], "Priority.")), ("type", text("Issue type, e.g. Bug, Task, Story.")), ("project", text("A Jira project key such as AD.")), ("all", flag("Also issues that left the active sprint.")), ("limit", limit(200))], &[]),
             Read, "jira_issues", &[]),
         op("get_jira_issue", "Read one Jira task with everything on it",
@@ -364,14 +364,14 @@ pub fn all() -> Vec<Tool> {
             object(vec![("key", text("The issue key."))], &["key"]),
             Read, "jira_options", &[]),
         custom("edit_jira_issue", "Prepare changes to a Jira task for the person to send",
-            "Change any editable field of a Jira task: summary, description, priority, labels, story points, original or remaining estimate, due date. NOTHING IS CHANGED IN JIRA: this makes a before/after preview that waits for the person's confirmation; several edits to one issue merge into one preview. Estimates are lengths like 2h 30m. Refused if Jira write-back is off, or if Jira changed the same field meanwhile when they confirm. To log time use add_time on the todo; to change status use move_jira_issue.",
+            "Change any editable field of a Jira task: summary, description, priority, labels, story points, original or remaining estimate, due date. NOTHING IS CHANGED IN JIRA: this makes a before/after preview that waits for the person's confirmation; several edits to one issue merge into one preview. Refused if write-back is off or Jira changed the field meanwhile. To log time use add_time on the todo; to change status use move_jira_issue.",
             object(vec![("key", text("The issue key, e.g. AD-12.")), ("summary", text("New one-line summary.")), ("description", text("New description (plain text).")), ("priority", pick(&["Highest", "High", "Medium", "Low", "Lowest"], "New priority.")), ("labels", json!({"type": "array", "items": {"type": "string"}, "description": "The whole new list of labels (single words)."})), ("story_points", json!({"type": ["number", "null"], "description": "New story points, or null to clear."})), ("original_estimate", text("New original estimate, e.g. 2h 30m.")), ("remaining_estimate", text("New remaining estimate, e.g. 45m.")), ("due", text("New due date YYYY-MM-DD, or empty to clear."))], &["key"]),
             Write, |b, a| {
                 let r = b.call("jira_issue_edit", Value::Object(a.clone()))?;
                 Ok(ran_or(r, |r| json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]})))
             }),
         custom("move_jira_issue", "Prepare moving a Jira task to another status",
-            "Move a task to a status by the name Jira shows (To Do, In Progress, Done...). NOTHING IS CHANGED IN JIRA: it becomes a preview that waits for the person's confirmation; whether Jira allows the move from where the task is now is checked when they confirm (see list_jira_transitions).",
+            "Move a task to a status by the name Jira shows (To Do, In Progress, Done...). NOTHING IS CHANGED IN JIRA: it becomes a preview that waits for the person's confirmation; allowed moves: list_jira_transitions.",
             object(vec![("key", text("The issue key.")), ("to", text("The status name."))], &["key", "to"]),
             Write, |b, a| {
                 let r = b.call("jira_move", Value::Object(a.clone()))?;

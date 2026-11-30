@@ -199,8 +199,13 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
         /// `assistant`: the voice assistant's tools (katnissd starts this for each conversation).
-        #[arg(long, value_parser = ["agent", "assistant"], default_value = "agent", hide = true)]
+        #[arg(long, value_parser = ["agent", "assistant", "routine"], default_value = "agent", hide = true)]
         scope: String,
+        /// The routine and its run (with `--scope routine`, A26.5).
+        #[arg(long, hide = true)]
+        routine: Option<i64>,
+        #[arg(long, hide = true)]
+        run: Option<i64>,
         /// The assistant's conversation (with `--scope assistant`).
         #[arg(long, hide = true)]
         conversation: Option<i64>,
@@ -695,9 +700,12 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             scope,
             conversation,
             director,
+            routine,
+            run,
         } => {
             let assistant = (scope == "assistant").then(|| conversation.unwrap_or(0));
-            return mcp::run(paths, *dry_run, assistant, *director);
+            let routine = (scope == "routine").then(|| (routine.unwrap_or(0), run.unwrap_or(0)));
+            return mcp::run(paths, *dry_run, assistant, *director, routine);
         }
         Cmd::Mcp {
             cmd: Some(McpCmd::Tools),

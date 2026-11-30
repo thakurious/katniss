@@ -215,6 +215,135 @@ front (\"yes good\", \"go ahead\", \"nah, leave it\"): yes runs it, no drops it.
     }
 }
 
+/// `routine {action, …}` (PLAN A26.6): one tool for every routine action; how to use it is in her instructions
+/// ("Routines"), so the list stays within its budget. Each action's class is the registry's and the daemon's gate holds.
+fn routine_tool() -> Tool {
+    let mut by: Vec<(&str, Vec<&str>)> = Vec::new();
+    for c in caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Katniss && c.op == "routine")
+    {
+        let tag = match c.class {
+            CapClass::Read => "reads",
+            CapClass::Local => "[undo]",
+            _ => "[needs yes]",
+        };
+        match by.iter_mut().find(|(t, _)| *t == tag) {
+            Some((_, v)) => v.push(c.variant.unwrap_or("")),
+            None => by.push((tag, vec![c.variant.unwrap_or("")])),
+        }
+    }
+    let mut description =
+        "Your routines: what you keep doing on your own (see Routines in your instructions)."
+            .to_string();
+    let mut actions: Vec<&str> = Vec::new();
+    for (tag, v) in &by {
+        description.push_str(&format!(" {} {tag}.", v.join(", ")));
+        actions.extend(v.iter());
+    }
+    let schema = json!({"type": "object", "properties": {
+        "action": {"type": "string", "enum": actions},
+        "routine": {"description": "Name or number."},
+        "card": {"type": "object"},
+        "why": {"type": "string"},
+        "state": {"type": "string"},
+        "text": {"type": "string"},
+        "kind": {"type": "string"},
+        "limit": {"type": "integer"},
+        "question": {"type": "integer"},
+        "answer": {"type": "string"},
+        "rule": {"type": "string"},
+        "draft": {"type": "integer"},
+        "drop": {"type": "boolean"}},
+        "required": ["action"], "additionalProperties": false});
+    Tool {
+        name: "routine",
+        title: "routine",
+        description,
+        schema,
+        class: Class::Write,
+        run: Box::new(|b, args| b.call("routine", Value::Object(args.clone()))),
+    }
+}
+
+/// The tools a routine's run has (A26.5): hers, without her console, voice, memory, settings or routines; plus its own
+/// three.
+pub fn routine() -> Vec<Tool> {
+    let closed = |n: &str| {
+        matches!(
+            n,
+            "say"
+                | "ask_person"
+                | "answer_preview"
+                | "routine"
+                | "remember"
+                | "forget"
+                | "memories"
+        ) || [
+            "topic_",
+            "console_",
+            "card_",
+            "settings_",
+            "listen_",
+            "voice_",
+        ]
+        .iter()
+        .any(|p| n.starts_with(p))
+    };
+    let mut out: Vec<Tool> = director().into_iter().filter(|t| !closed(t.name)).collect();
+    out.push(Tool {
+        name: "routine_ask",
+        title: "Ask the person",
+        description: "Ask the person when the card doesn't settle what to do. The item waits for their answer, which \
+comes with a later run; carry on with the others."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "question": {"type": "string", "description": "The question, short, as you would ask it."},
+            "context": {"type": "string", "description": "What the item is and what you found, in a sentence or two."},
+            "would": {"type": "string", "description": "What you would do, if they agree."},
+            "choices": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+            "about": {"type": "string", "description": "The item's key, so its answer finds it."}},
+            "required": ["question"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("routine_ask", Value::Object(args.clone()))),
+    });
+    out.push(Tool {
+        name: "routine_note",
+        title: "Note it in the log",
+        description: "One line of this routine's log for each item: what you did and why.".into(),
+        schema: json!({"type": "object", "properties": {
+            "title": {"type": "string", "description": "The line, as the person reads it."},
+            "did": {"type": "string", "enum": ["acted", "drafted", "handed", "passed", "note"]},
+            "level": {"type": "string", "enum": ["tell", "needs_you", "worth_knowing", "routine"], "description": "tell: say it to them now (they asked to hear it); needs_you: they must act now; worth_knowing: their digest; routine: the log only."},
+            "why": {"type": "string"},
+            "rule": {"description": "The rule's number or words."},
+            "about": {"type": "string", "description": "The item's key."},
+            "detail": {"type": "string", "description": "What was sent, word for word, if anything."}},
+            "required": ["title", "did", "level"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("routine_note", Value::Object(args.clone()))),
+    });
+    out.push(Tool {
+        name: "routine_verdict",
+        title: "Give the check's verdict",
+        description: "Only in a check: whether every part of the routine can be done.".into(),
+        schema: json!({"type": "object", "properties": {
+            "ok": {"type": "boolean"},
+            "verified": {"type": "array", "items": {"type": "string"}, "description": "What you confirmed, each in a sentence."},
+            "problems": {"type": "array", "items": {"type": "string"}, "description": "What can't be done, each in a sentence the person can act on."}},
+            "required": ["ok"], "additionalProperties": false}),
+        class: Class::Read,
+        run: Box::new(|b, args| b.call("routine_verdict", Value::Object(args.clone()))),
+    });
+    out
+}
+
+/// What a routine's server tells its model.
+pub const ROUTINE_INSTRUCTIONS: &str = "These tools are your own abilities on the person's laptop, used for one of their \
+routines. Reads run at once. A tool that changes something runs only if the routine's card lists it: under on its own \
+it runs at once (even where its description speaks of a preview), under asks first it becomes a draft the person sends, \
+and anything else is refused. Ask the person with routine_ask; note every item with routine_note.";
+
 /// The ops only the director has (A22.5): the streams' list leaves them out, and the director's leaves out the
 /// streams' own tools.
 const DIRECTOR_OPS: &[&str] = &[
@@ -270,15 +399,20 @@ fn generated_all(director: bool) -> Vec<Tool> {
         .filter(|c| c.tools.is_empty())
         .filter(|c| director || !(c.target == Target::Katniss && DIRECTOR_OPS.contains(&c.op)))
     {
-        // The panel's system_run is one tool for its kinds; Katniss's variants are each their own.
-        let key = match c.target {
-            Target::Panel => (c.target, c.op, None),
-            Target::Katniss => (c.target, c.op, c.variant),
+        // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
+        // Katniss's other variants are each their own.
+        let key = match (c.target, c.op) {
+            (Target::Panel, _) | (Target::Katniss, "routine") => (c.target, c.op, None),
+            (Target::Katniss, _) => (c.target, c.op, c.variant),
         };
         if seen.contains(&key) {
             continue;
         }
         seen.push(key);
+        if (c.target, c.op) == (Target::Katniss, "routine") {
+            out.push(routine_tool());
+            continue;
+        }
         let siblings: Vec<&'static Capability> = if c.target == Target::Panel {
             caps::CAPABILITIES
                 .iter()

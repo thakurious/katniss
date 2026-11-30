@@ -503,6 +503,8 @@ pub fn work_in_flight() -> Vec<Value> {
             .collect()
     };
     let n = crate::state::now();
+    // Routines (A26.7): one waiting for the person, or one running a check or a rehearsal she was asked for.
+    v.extend(crate::routines::in_flight());
     for (name, state, started) in crate::t3::in_flight() {
         let mut t = super::tasks::capital(&name);
         if t.is_empty() {

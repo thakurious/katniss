@@ -23,6 +23,7 @@ mod levels;
 mod machine;
 mod meetings;
 mod ops;
+mod routines;
 mod runner;
 mod said;
 mod server;
@@ -135,6 +136,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     social::spawn(d.clone());
     t3_ops::spawn(d.clone());
     face::spawn(d.clone());
+    routines::run::spawn(d.clone());
     assistant::engine::init(&d);
     wake::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
