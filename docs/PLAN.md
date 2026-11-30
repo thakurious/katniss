@@ -4172,6 +4172,24 @@ the design system; a director test turns "every weekday at 9:30 …" into draft 
 Start, its check passing on the real data; it fires at its time and its line reaches the console; the manager shows it,
 pauses and resumes it; a question from a source routine is answered by voice and the answer reaches its next run.
 
+**A26.10 As built (2026-11-30, branch `a26-routines`; not merged or installed)**: the store (`023_routines.sql`), the
+card's check, the runner, the routine scope and its three tools, the `routine` op (14 capabilities, one tool on her list:
+her list is 69 910 bytes of its 70 000, made room for by cutting repeated words in eleven other tools), her
+instructions ("Routines"), the routine's own prompt (`katniss_llm::routine`; a `tell` level was added for what a
+scheduled routine is asked to say), news and the pill, the Routines view and its log in the panel, two settings, the
+routine card and "/" in her console. Tests: `a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule` and
+`a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer` (fake `claude`, real daemon and MCP),
+`routines_are_listed_detailed_paused_with_undo_and_their_log_is_pushed` (panel), unit tests of the card, the door, the
+prompt, the console card and the view; island harness state `console-routine` and a "/" keystroke.
+**Not built yet** (against the canvas): Slack in real time (a routine asks the existing sync to read every 1–60
+minutes; live events need a Slack app); the bar dot's ring while routines work quietly (2A); the dedicated question card
+with the message, what it found and "do the same next time" as a tick box (2B: questions reach her as news and she asks
+in words; `routine answer` with `rule` learns); drafts as a queue in the console and the offer to move a kind of draft to
+"on its own" after it was sent unchanged (2C: drafts wait as pending actions, sent with `routine send` or from the
+Inbox); the digest as a card (2D: one news item she phrases); the rules view with versions and a diff (3C: rules are in
+the detail; versions are kept); a "Your routines" row in Settings (the panel's search opens it). Sources: schedules,
+Slack, mail and Jira; not yet coding threads, meetings, calendar or GitHub.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
