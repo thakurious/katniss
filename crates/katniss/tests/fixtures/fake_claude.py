@@ -255,6 +255,16 @@ n = 0
 for msg in iter(INBOX.get, None):
     CUT.clear()
     content = msg["message"]["content"]
+    if isinstance(content, list):
+        # A message with parts (what the person attached): its text, then a marker for each part.
+        texts, marks = [], []
+        for c in content:
+            if c.get("type") == "text":
+                texts.append(c.get("text", ""))
+            else:
+                marks.append(f"[{c.get('type')} {c.get('source', {}).get('media_type', '')}]".replace(" ]", "]"))
+        log(parts=[c.get("type") for c in content], pid=os.getpid())
+        content = "\n".join(texts + marks)
     log(user=content, pid=os.getpid())
     if MATCH:
         turn = claim(content)

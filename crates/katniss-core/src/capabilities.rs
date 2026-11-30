@@ -2445,6 +2445,8 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "assistant_split", "her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes"),
     x(Target::Katniss, "assistant_note", "her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes"),
     x(Target::Katniss, "assistant_say", "her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes"),
+    x(Target::Katniss, "console_attach", "the person's own attachments for their next typed request (the paperclip, Ctrl V; D59): attaching is the person's act, never hers"),
+    x(Target::Katniss, "console_detach", "takes off one of the person's own attachments (the chip's ×)"),
     x(Target::Katniss, "console_new_tab", "the person's own new-tab button and key in her console (A23); by voice a new tab is her topic_open"),
     x(Target::Katniss, "assistant_confirm", "her own answer_preview tool: the person's own words answering the preview in front, run by the host only within the turn they started (D57 (2)); the person's own yes is confirm_answer"),
     x(Target::Katniss, "console_state", "the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action"),

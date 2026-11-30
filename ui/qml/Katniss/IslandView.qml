@@ -41,6 +41,10 @@ Item {
   readonly property var consoleBlock: root.primary && root.primary.console ? root.primary.console : null
   // Docked to the side (A24): the console is drawn in its own panel there, and the Island keeps her face.
   property bool docked: false
+  // The console's grip and see-through button (A24): the window that holds it moves, or steps aside.
+  signal consoleMoveBy(real dx, real dy)
+  signal consoleMoveEnd
+  signal consoleSeeThrough
   readonly property bool consoled: root.consoleBlock !== null && ["card", "console", "overview"].indexOf(String(root.consoleBlock.shape)) >= 0
                                    && !(root.voice && root.voice.folded) && !root.docked
   readonly property bool consoleFocus: root.consoled && root.consoleBlock.shape === "console"
@@ -358,6 +362,9 @@ Item {
       block: root.consoleBlock || ({})
       voice: root.voice || ({})
       reduceMotion: root.reduceMotion
+      onMoveBy: (dx, dy) => root.consoleMoveBy(dx, dy)
+      onMoveEnd: root.consoleMoveEnd()
+      onSeeThrough: root.consoleSeeThrough()
       onAction: function (id) {
         root.action(root.primary.id, id)
       }

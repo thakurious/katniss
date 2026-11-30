@@ -146,6 +146,13 @@ impl Brain {
             .map_err(|_| self.why_gone())
     }
 
+    /// Sends one user message with parts (what the person attached, A24).
+    pub fn send_parts(&mut self, text: &str, parts: &[serde_json::Value]) -> Result<(), String> {
+        writeln!(self.stdin, "{}", model::user_message_parts(text, parts))
+            .and_then(|_| self.stdin.flush())
+            .map_err(|_| self.why_gone())
+    }
+
     /// Sends one raw line (a control request: the interrupt, A22.8).
     pub fn send_line(&mut self, line: &str) -> Result<(), String> {
         writeln!(self.stdin, "{line}")

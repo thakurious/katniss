@@ -644,3 +644,14 @@ opened or typed in stays until they close it; (4) a **tap** of the talk key (sho
 the typing line focused; holding it talks as before; (5) **text mode is silent** ("in text mode i dont want voice output,
 just text output", the human, 2026-11-30): she answers on screen only, her words typed in as she writes them. Amends D31 and D56 (3) for text mode only (a misheard sentence can't
 happen there; a misread one can, and the human accepted that); voice keeps the yes, D57 (2) included.
+
+## D59. What the person attaches goes to her as it is (human, 2026-11-30)
+The human: "I need an option to upload images and docs also. It should support clipboard and upload via file system."
+Recorded as: (1) the person attaches files to their next typed request (the typing line's paperclip, the GTK file chooser;
+Ctrl V for an image or copied files on the clipboard; `console_attach`), at most six; (2) they reach her as parts of her
+message: an image (png, jpeg, gif, webp, up to 4.5 MB) and a PDF (up to 20 MB) **as they are**, since neither can be
+redacted, a text or code file inlined **redacted** like everything else, anything else named only; her message says what
+came and what couldn't; (3) this is the person's own act for the item they chose (as D38 lets a clipboard entry leave
+only when the person asks about it), never hers: attaching isn't among her tools; (4) clipboard images are kept a day in
+the cache. Amends §1.6's "redaction runs before every LLM call" for images and PDFs the person attaches themselves.
+Proposed by the agent with the request built, stated to the human for a veto.

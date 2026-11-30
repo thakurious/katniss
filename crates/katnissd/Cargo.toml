@@ -12,6 +12,7 @@ katniss-collect = { workspace = true }
 katniss-audio = { workspace = true }
 katniss-vault = { workspace = true }
 katniss-panel-link = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 katniss-llm = { workspace = true }
 katniss-connect = { workspace = true }

@@ -41,6 +41,32 @@ Item {
   // fades it to an outline and lets clicks through to the window under it; it comes back when the pointer leaves its
   // area (Hyprland's cursor position, read while it is aside), on the talk key, or when it takes the keyboard.
   property bool aside: false
+  // Moved off the bar by its grip (A24, 1B): where its surface sits; dropped near the bar's centre it docks again.
+  property bool floating: false
+  property real fx: 0
+  property real fy: 0
+  function moveBy(dx, dy) {
+    const sc = win.screen
+    if (!sc)
+      return
+    if (!root.floating) {
+      root.fx = (sc.width - win.width) / 2
+      root.fy = root.barHeight + 6
+      root.floating = true
+    }
+    root.fx = Math.max(-win.width / 2, Math.min(sc.width - win.width / 2, root.fx + dx))
+    root.fy = Math.max(root.barHeight, Math.min(sc.height - 80, root.fy + dy))
+  }
+  function moveEnd() {
+    const sc = win.screen
+    if (!sc)
+      return
+    const centred = Math.abs(root.fx - (sc.width - win.width) / 2) < 160
+    if (centred && root.fy < root.barHeight + 60)
+      root.floating = false
+  }
+  // Where the pointer last rested, so a hand's tremor on the touchpad doesn't keep restarting the wait.
+  property point restAt: Qt.point(-1000, -1000)
   readonly property bool canStepAside: view.consoled && !view.consoleFocus && !root.docked
   onCanStepAsideChanged: if (!root.canStepAside)
     root.aside = false
@@ -77,8 +103,8 @@ Item {
         }
         const pill = view.pillItem
         const origin = pill.mapToItem(view, 0, 0)
-        const x0 = sc.x + (sc.width - win.width) / 2 + origin.x
-        const y0 = sc.y + root.barHeight + 6 + origin.y
+        const x0 = sc.x + (root.floating ? root.fx : (sc.width - win.width) / 2) + origin.x
+        const y0 = sc.y + (root.floating ? root.fy : root.barHeight + 6) + origin.y
         const margin = 12
         if (p.x < x0 - margin || p.x > x0 + pill.width + margin || p.y < y0 - margin || p.y > y0 + pill.height + margin)
           root.aside = false
@@ -122,7 +148,9 @@ Item {
     // Focus only when asked (A21.7): the console with its input line takes it on demand; Esc gives it back.
     WlrLayershell.keyboardFocus: view.consoleFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     anchors.top: true
-    margins.top: root.barHeight + 6
+    anchors.left: root.floating
+    margins.top: root.floating ? root.fy : root.barHeight + 6
+    margins.left: root.floating ? root.fx : 0
     // A fixed surface the size of the largest state: resizing a layer surface every spring frame
     // costs a configure round trip each time.
     implicitWidth: view.implicitWidth
@@ -155,15 +183,26 @@ Item {
         id: rest
         enabled: root.canStepAside
         onHoveredChanged: rest.hovered ? dwell.restart() : dwell.stop()
-        onPointChanged: if (rest.hovered && !root.aside)
-          dwell.restart()
+        // Moving more than a few pixels starts the wait again; a touchpad's tremor doesn't.
+        onPointChanged: if (rest.hovered && !root.aside) {
+          const p = rest.point.position
+          if (Math.abs(p.x - root.restAt.x) > 8 || Math.abs(p.y - root.restAt.y) > 8) {
+            root.restAt = p
+            dwell.restart()
+          }
+        }
       }
+      onConsoleMoveBy: (dx, dy) => root.moveBy(dx, dy)
+      onConsoleMoveEnd: root.moveEnd()
+      onConsoleSeeThrough: root.aside = true
       activities: root.client.island || []
       micLevel: root.client.micLevel
       speechLevel: root.client.speechLevel
       micAt: root.client.micAt
       speechAt: root.client.speechAt
       onAction: function (activityId, actionId) {
+        if (actionId === "dock:bar" || actionId === "dock:side")
+          root.floating = false
         var b = root.buttonOf(activityId, actionId)
         root.client.islandAction(activityId, actionId)
         if (b && b.opens && b.opens.ext && b.opens.view_id)

@@ -88,6 +88,8 @@ struct Req {
     gate: Option<(i64, Vec<Proposal>)>,
     /// Typed in the console (A23, D58): it stays in the tab in front, and what it asks runs without a yes.
     text: bool,
+    /// What the person attached to it (A24, D59): file paths.
+    attachments: Vec<String>,
 }
 
 /// The preview the running turn may answer for the person (D57 (2)): set from the person's own request, used once.
@@ -1266,6 +1268,16 @@ others keep waiting); if it's about something else, they keep waiting."
             replace,
             gate,
             text: text_mode,
+            attachments: p
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
         },
     );
     // The turn's events follow on this connection; the topic it lands in is hers to choose.
@@ -1373,6 +1385,7 @@ pub fn decide(
             replace: false,
             gate: None,
             text: false,
+            attachments: Vec::new(),
         },
     );
     eng::attention_changed();
@@ -1407,6 +1420,7 @@ reply with the topic line and (quiet).",
             replace: false,
             gate: None,
             text: false,
+            attachments: Vec::new(),
         },
     );
 }
@@ -1739,8 +1753,20 @@ fn turn_body(d: &Arc<Daemon>, staging: i64, req: &Req) -> Option<i64> {
     };
     let mut msg = message(d, req, &notes, carry.as_deref());
     let mut retried = false;
+    // What the person attached goes with her message as its parts (A24, D59).
+    let (parts, attached) = crate::attach::parts(&req.attachments);
     loop {
-        if let Err(e) = brain.send(&msg) {
+        let text = if attached.is_empty() {
+            msg.clone()
+        } else {
+            format!("{msg}{attached}\n")
+        };
+        let sent = if parts.is_empty() {
+            brain.send(&text)
+        } else {
+            brain.send_parts(&text, &parts)
+        };
+        if let Err(e) = sent {
             brain.stop();
             if resumed && !retried {
                 // Today's session couldn't be resumed: a fresh one, with what the day held (A22.3).

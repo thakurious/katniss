@@ -42,11 +42,20 @@ dimmed (74 %), its lede at body + 1, a hairline (`islandTrack`) between turns, i
 table", a click opens them in place). The current turn shows only its own card; your new message appears at once with her
 live step under it. Rows and cards are kept between posts and updated in place.
 
+**Moving it** (A24, 1B): a grip at the top centre (36 × 4, `islandDim`, a move cursor) drags it anywhere; dropped near
+the bar's centre (or with the dock button) it docks under the bar again. An **eye** button beside Aa makes it see-through
+at once (as stepping aside, below). The strip under her thread is always there, so the buttons never sit on the
+conversation.
+
+**Attachments** (A24, D59): a paperclip in the typing line opens the file chooser; Ctrl V attaches an image or copied
+files from the clipboard (text still pastes); each attachment is a chip above the field (an image or paperclip icon, the
+name, ×); they go with the next message and the field starts empty again.
+
 **Where it sits** (A24): under the bar, or **docked to the side**: a panel on the right edge, full height, 440 wide,
 that reserves its width (Hyprland lays the windows out beside it; layer Top, keyboard on demand), always the Console
 shape with its typing line at the bottom, never folding by itself; the Island under the bar keeps her face. A toggle
 beside the close button (`panel-right` / `panel-top`) sends `dock:side` / `dock:bar` (`console_open {dock}`; by voice
-"dock the console to the side"). Under the bar it **steps aside**: the pointer resting on it 1.5 s while nothing is
+"dock the console to the side"). Under the bar it **steps aside**: the pointer resting on it 1.5 s (moving under 8 px) while nothing is
 typed fades it to 15 % and lets clicks through to the window under it; it comes back when the pointer leaves its area
 (Hyprland's cursor position, read every 150 ms while aside), on the talk key, or when it takes the keyboard.
 

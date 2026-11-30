@@ -227,6 +227,13 @@ pub fn user_message(text: &str) -> String {
     json!({"type": "user", "message": {"role": "user", "content": text}}).to_string()
 }
 
+/// One user message with parts after its text (what the person attached: images, documents, files' text).
+pub fn user_message_parts(text: &str, parts: &[Value]) -> String {
+    let mut content = vec![json!({"type": "text", "text": text})];
+    content.extend(parts.iter().cloned());
+    json!({"type": "user", "message": {"role": "user", "content": content}}).to_string()
+}
+
 /// A tool call the model made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolUse {

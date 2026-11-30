@@ -4735,3 +4735,69 @@ fn a24_receipts_text_size_contrast_and_the_typed_voice_switch() {
     assert_eq!(c["typed_voice"], json!(true), "{c}");
     no_mismatch(&fx.root);
 }
+
+/// A24, D59: files the person attaches go with their next typed request: an image as an image part, a text file
+/// inlined (redacted), each named in her message; then the typing line starts empty again.
+#[test]
+fn a24_attachments_go_with_the_next_typed_request() {
+    let fx = start_director("dattach", "", STREAMS_SEED, None);
+    let png = fx.root.0.join("shot.png");
+    std::fs::write(
+        &png,
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3],
+    )
+    .unwrap();
+    let txt = fx.root.0.join("notes.md");
+    std::fs::write(&txt, "the deploy key is AKIAIOSFODNN7EXAMPLE").unwrap();
+    fx.root.tape(json!([
+        {"expect": ["what's in these?", "The person attached: shot.png (an image), notes.md (a text file)",
+                    "[image image/png]", "File notes.md:"],
+         "steps": [], "final": "topic: Files\n[calm] A screenshot and your deploy notes."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let r = p.call(
+        "console_attach",
+        json!({"paths": [png.display().to_string(), txt.display().to_string()]}),
+    );
+    assert_eq!(r["count"], json!(2), "{r}");
+    let _ = p.call("console_open", json!({"focus": true}));
+    let c = console_when(&fx, |c| {
+        c["attachments"].as_array().is_some_and(|a| a.len() == 2)
+    });
+    assert_eq!(c["attachments"][0]["kind"], "image", "{c}");
+    fx.panel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "subscribe")
+        .expect("connected to the panel");
+    fx.panel.push_event(
+        json!({"event": "island_action", "activity_id": "katniss.voice",
+                                "action": "say:what's in these?"}),
+    );
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE heard = 'what''s in these?' AND state = 'done'");
+        if n == 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "the request never finished");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let log = fx.root.log();
+    assert!(
+        log.iter()
+            .any(|l| l["parts"] == json!(["text", "image", "text"])),
+        "her message had the image and the file's text as parts: {log:?}"
+    );
+    let msg = log
+        .iter()
+        .filter_map(|l| l["user"].as_str())
+        .find(|u| u.contains("what's in these?"))
+        .unwrap()
+        .to_string();
+    assert!(!msg.contains("AKIAIOSFODNN7EXAMPLE"), "redacted: {msg}");
+    console_when(&fx, |c| {
+        c["attachments"].as_array().is_some_and(|a| a.is_empty())
+    });
+    no_mismatch(&fx.root);
+}

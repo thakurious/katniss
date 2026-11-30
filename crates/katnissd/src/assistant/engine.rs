@@ -4458,6 +4458,40 @@ pub(super) struct ConsoleState {
     pub(super) high_contrast: bool,
     /// What is typed in the console is answered aloud too (the typing line's switch; off: text only, D58 (5)).
     pub(super) typed_voice: bool,
+    /// What the person attached for their next typed request (A24, D59): `{path, name, kind, bytes}`.
+    pub(super) attachments: Vec<Value>,
+}
+
+/// Adds attachments for the next typed request (at most `attach::MAX_FILES`); how many there are now.
+pub fn attach(found: Vec<Value>) -> usize {
+    let mut st = lock(&CONSOLE);
+    for a in found {
+        if !st.attachments.iter().any(|x| x["path"] == a["path"]) {
+            st.attachments.push(a);
+        }
+    }
+    st.attachments.truncate(crate::attach::MAX_FILES);
+    st.attachments.len()
+}
+
+/// Removes one attachment (by its place), or all.
+pub fn detach(index: Option<usize>) {
+    let mut st = lock(&CONSOLE);
+    match index {
+        Some(i) if i < st.attachments.len() => {
+            st.attachments.remove(i);
+        }
+        Some(_) => {}
+        None => st.attachments.clear(),
+    }
+}
+
+/// The attachments for the request being sent now (taken: the next one starts empty).
+pub fn take_attachments() -> Vec<String> {
+    std::mem::take(&mut lock(&CONSOLE).attachments)
+        .into_iter()
+        .filter_map(|a| a["path"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// Whether a request typed in the console is answered aloud (the typing line's switch).
@@ -4763,6 +4797,11 @@ pub fn console_block() -> Value {
         if st.high_contrast { "high" } else { "normal" },
         st.typed_voice,
     );
+    let attachments: Vec<Value> = st
+        .attachments
+        .iter()
+        .map(|a| json!({"name": a["name"], "kind": a["kind"]}))
+        .collect();
     // `attention` takes the streams' lock itself: both are let go first (it deadlocked while the overview was on).
     drop(convs);
     drop(st);
@@ -4777,7 +4816,7 @@ pub fn console_block() -> Value {
     json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
            "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n},
            "dock": if docked { "side" } else { "bar" }, "text": text_scale, "contrast": contrast,
-           "typed_voice": typed_voice})
+           "typed_voice": typed_voice, "attachments": attachments})
 }
 
 fn cut_words(s: &str, n: usize) -> String {

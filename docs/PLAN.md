@@ -3992,6 +3992,12 @@ keys. Test `a24_receipts_text_size_contrast_and_the_typed_voice_switch`; the GPU
 change and high contrast. Her tool list: 69,996 bytes (three descriptions tightened to make room; the next tool needs
 room made first).
 
+**After the human's first look (2026-11-30, evening):** the buttons sat on the first line with one tab (the strip under
+the thread is now always there); the drag grip (1B) is built; stepping aside now tolerates a touchpad's tremor and has a
+button (eye); attachments (D59): the paperclip (file chooser) and Ctrl V (clipboard image or copied files), chips, sent as
+image and document parts (checked live: one request, "The image is solid red, and the PDF says …"). Test
+`a24_attachments_go_with_the_next_typed_request`.
+
 Also fixed on the way: a call's transcript was refused for one character whisper cut between two tokens (the 15:19 call,
 retried and done).
 

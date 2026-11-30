@@ -509,6 +509,12 @@ pub(crate) fn handle(
         "console_state" => done(id, crate::assistant::engine::console_op(d, "console_state", p)),
         "console_scroll" => done(id, crate::assistant::engine::console_op(d, "console_scroll", p)),
         "console_new_tab" => done(id, crate::assistant::engine::console_op(d, "console_new_tab", p)),
+        "console_attach" => done(id, tokio::task::block_in_place(|| crate::attach::op_attach(d, p))),
+        "console_detach" => {
+            crate::assistant::engine::detach(p.get("index").and_then(Value::as_u64).map(|n| n as usize));
+            crate::assistant::engine::attention_changed();
+            proto::ok(id, json!({"said": "Taken off."}))
+        }
         // Her console (A21.6): operations on the card in view, no model.
         // The director's (A22.5): her topics, the machine, her memory.
         "topic_open" | "topic_rename" | "topic_list" => {

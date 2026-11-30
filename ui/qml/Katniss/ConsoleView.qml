@@ -32,6 +32,11 @@ Item {
   property var sent: []
   // The size, contrast and keys panel.
   property bool prefsOpen: false
+  // Moved by its grip (A24, 1B): how far the pointer went since the last report; ended when let go.
+  signal moveBy(real dx, real dy)
+  signal moveEnd
+  // See-through now (A24, 1A), by its button.
+  signal seeThrough
   signal action(string id)
 
   // A clicked tab shows as chosen at once; the daemon's answer confirms it (a click felt laggy waiting for it).
@@ -228,6 +233,76 @@ Item {
     }
   }
 
+  // Its grip (A24, 1B): drag it anywhere; dropped near the bar's centre, or the dock button, docks it again.
+  Item {
+    id: grip
+    z: 3
+    visible: !root.fill
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: 0
+    width: Tokens.px(72)
+    height: Tokens.px(16)
+    Rectangle {
+      anchors.centerIn: parent
+      width: Tokens.px(36)
+      height: Tokens.px(4)
+      radius: height / 2
+      color: gripDrag.active || gripHover.hovered ? Tokens.islandInk : Tokens.islandDim
+      opacity: gripDrag.active || gripHover.hovered ? 1 : 0.6
+    }
+    HoverHandler {
+      id: gripHover
+      cursorShape: Qt.SizeAllCursor
+    }
+    DragHandler {
+      id: gripDrag
+      target: null
+      property point last: Qt.point(0, 0)
+      onActiveChanged: {
+        if (gripDrag.active)
+          gripDrag.last = gripDrag.centroid.scenePressPosition
+        else
+          root.moveEnd()
+      }
+      // The surface moves with the pointer: each report is where the pointer is now, against the surface as it is.
+      onCentroidChanged: if (gripDrag.active) {
+        const p = gripDrag.centroid.scenePosition
+        root.moveBy(p.x - gripDrag.last.x, p.y - gripDrag.last.y)
+      }
+    }
+    Accessible.role: Accessible.Grip
+    Accessible.name: "Move the console"
+  }
+
+  // See through it now (A24, 1A): it fades and lets clicks through until the pointer leaves it.
+  Rectangle {
+    id: seeButton
+    z: 2
+    visible: !root.fill
+    anchors.right: prefsButton.left
+    anchors.rightMargin: Tokens.px(4)
+    y: Tokens.px(12)
+    width: Tokens.px(28)
+    height: width
+    radius: width / 2
+    color: seeMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+    Icon {
+      anchors.centerIn: parent
+      name: "eye"
+      size: Tokens.px(14)
+      color: root.secondaryInk
+    }
+    MouseArea {
+      id: seeMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.seeThrough()
+    }
+    Accessible.role: Accessible.Button
+    Accessible.name: "See through the console"
+  }
+
   // Text size, contrast and the keys (A24).
   Rectangle {
     id: prefsButton
@@ -321,8 +396,10 @@ Item {
     Row {
       id: tabRow
       // The person's tabs (A23): always there while typing, with a new-tab button.
-      visible: root.tabs.length > 1 || root.shape === "overview" || root.shape === "console"
-      width: root.width - Tokens.px(136)
+      // Always there, so the buttons on the right never sit on the conversation (A24).
+      visible: true
+      height: Tokens.px(44)
+      width: root.width - Tokens.px(172)
       clip: true
       x: Tokens.px(16)
       topPadding: Tokens.px(14)
@@ -1034,7 +1111,9 @@ Item {
       id: inputBox
       visible: root.shape === "console"
       width: parent.width
-      height: visible ? field.height + hints.height + (mentions.visible ? mentions.height + Tokens.px(6) : 0) + Tokens.px(20) : 0
+      height: visible ? field.height + hints.height + (mentions.visible ? mentions.height + Tokens.px(6) : 0)
+                        + (chips.visible ? chips.height + Tokens.px(6) : 0) + Tokens.px(20) : 0
+      readonly property var attached: root.block && root.block.attachments ? root.block.attachments : []
       // What @ offers: the tabs, and the items on the card in front.
       readonly property string at: {
         const m = /(?:^|\s)@([^\s@]*)$/.exec(input.text)
@@ -1097,10 +1176,68 @@ Item {
           }
         }
       }
+      // What goes with the next message (A24, D59): a att each, × takes it off.
+      Flow {
+        id: chips
+        visible: inputBox.attached.length > 0
+        x: Tokens.px(18)
+        y: mentions.visible ? mentions.y + mentions.height + Tokens.px(6) : Tokens.px(4)
+        width: parent.width - Tokens.px(36)
+        spacing: Tokens.px(6)
+        Repeater {
+          model: inputBox.attached
+          delegate: Rectangle {
+            id: att
+            required property var modelData
+            required property int index
+            width: attRow.implicitWidth + Tokens.px(16)
+            height: Tokens.px(28)
+            radius: height / 2
+            color: Tokens.islandTrack
+            border.width: root.highContrast ? 1 : 0
+            border.color: Tokens.islandInk
+            Row {
+              id: attRow
+              anchors.centerIn: parent
+              spacing: Tokens.px(6)
+              Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: att.modelData.kind === "image" ? "image" : "paperclip"
+                size: Tokens.px(12)
+                color: root.secondaryInk
+              }
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: String(att.modelData.name || "")
+                width: Math.min(implicitWidth, Tokens.px(180))
+                elide: Text.ElideMiddle
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+              }
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "×"
+                color: attX.containsMouse ? Tokens.islandInk : root.secondaryInk
+                font.family: Type.sans
+                font.pixelSize: Type.body.size
+                MouseArea {
+                  id: attX
+                  anchors.fill: parent
+                  anchors.margins: -Tokens.px(4)
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.action("detach:" + att.index)
+                }
+              }
+            }
+          }
+        }
+      }
       Rectangle {
         id: field
         x: Tokens.px(18)
-        y: mentions.visible ? mentions.y + mentions.height + Tokens.px(6) : Tokens.px(4)
+        y: chips.visible ? chips.y + chips.height + Tokens.px(6) : (mentions.visible ? mentions.y + mentions.height + Tokens.px(6) : Tokens.px(4))
         width: parent.width - Tokens.px(36)
         height: Math.max(Tokens.px(40), Math.min(input.contentHeight, root.sized(Type.body.size) * 5) + Tokens.px(20))
         radius: Tokens.px(20)
@@ -1111,7 +1248,7 @@ Item {
           id: input
           x: Tokens.px(16)
           y: Tokens.px(10)
-          width: parent.width - Tokens.px(32) - voiceSwitch.width - Tokens.px(10)
+          width: parent.width - Tokens.px(32) - voiceSwitch.width - attachButton.width - Tokens.px(16)
           height: parent.height - Tokens.px(20)
           clip: true
           wrapMode: TextEdit.Wrap
@@ -1149,6 +1286,9 @@ Item {
               input.text = root.sent[root.sent.length - 1]
               input.cursorPosition = input.text.length
               event.accepted = true
+            } else if (ctrl && event.key === Qt.Key_V) {
+              // An image or copied files on the clipboard are attached (A24); text still pastes here as usual.
+              root.action("attach:clipboard")
             } else if (ctrl && shift && event.key === Qt.Key_N) {
               root.action("newtab")
               event.accepted = true
@@ -1175,6 +1315,32 @@ Item {
           color: root.secondaryInk
           font.family: Type.sans
           font.pixelSize: root.sized(Type.body.size)
+        }
+        // Attach files (the file chooser) (A24, D59).
+        Rectangle {
+          id: attachButton
+          anchors.right: voiceSwitch.left
+          anchors.rightMargin: Tokens.px(6)
+          anchors.verticalCenter: parent.verticalCenter
+          width: Tokens.px(28)
+          height: width
+          radius: width / 2
+          color: clipMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+          Icon {
+            anchors.centerIn: parent
+            name: "paperclip"
+            size: Tokens.px(14)
+            color: root.secondaryInk
+          }
+          MouseArea {
+            id: clipMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.action("attach:files")
+          }
+          Accessible.role: Accessible.Button
+          Accessible.name: "Attach files"
         }
         // Text only, or answered aloud too (typed requests; D58 (5) by default text only).
         Row {
@@ -1220,7 +1386,7 @@ Item {
         y: field.y + field.height + Tokens.px(6)
         spacing: Tokens.px(14)
         Repeater {
-          model: ["↵ send", "Shift ↵ new line", "↑ last message", "@ mention", "Esc fold"]
+          model: ["↵ send", "Shift ↵ new line", "↑ last message", "@ mention", "Ctrl V attach", "Esc fold"]
           delegate: Text {
             required property var modelData
             text: modelData

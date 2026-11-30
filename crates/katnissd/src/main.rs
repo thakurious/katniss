@@ -7,6 +7,7 @@ mod agent;
 mod agent_ops;
 mod ask;
 mod assistant;
+mod attach;
 mod capture;
 mod clips;
 mod connectors;

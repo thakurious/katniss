@@ -547,6 +547,10 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                 // Typed in her console: text mode (A23, D58), text only unless the typing line's switch says to speak.
                 q.insert("mode".into(), json!("text"));
                 q.insert("speak".into(), json!(engine::typed_voice()));
+                let attached = engine::take_attachments();
+                if !attached.is_empty() {
+                    q.insert("attachments".into(), json!(attached));
+                }
                 engine::turn(d, 0, &q, &tx);
             }
         }
@@ -575,6 +579,30 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                     }
                 });
             }
+        }
+        // Attachments for the next typed request (A24, D59): the file chooser, the clipboard (an image, copied files).
+        "attach:files" | "attach:clipboard" => {
+            let d2 = d.clone();
+            let files = action == "attach:files";
+            std::thread::spawn(move || {
+                let found = if files {
+                    crate::attach::pick_files()
+                } else {
+                    crate::attach::from_clipboard(&d2)
+                };
+                match found {
+                    Ok(v) if !v.is_empty() => {
+                        engine::attach(v);
+                        engine::attention_changed();
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("katnissd: attach: {e}"),
+                }
+            });
+        }
+        a if a.starts_with("detach:") => {
+            engine::detach(a["detach:".len()..].parse::<usize>().ok());
+            engine::attention_changed();
         }
         // A receipt's Undo (A24): the newest undoable change of that conversation.
         a if a.starts_with("undo:") => {
