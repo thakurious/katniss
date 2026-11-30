@@ -4453,6 +4453,58 @@ pub(super) struct ConsoleState {
     pub(super) shown_at: HashMap<i64, Instant>,
     /// Docked to the right edge, its width reserved so windows make room (A24, 1C); else under the bar.
     pub(super) docked: bool,
+    /// The console's own text size, in steps of 10 % (A24: "bigger text"), and high contrast.
+    pub(super) text_step: i8,
+    pub(super) high_contrast: bool,
+    /// What is typed in the console is answered aloud too (the typing line's switch; off: text only, D58 (5)).
+    pub(super) typed_voice: bool,
+}
+
+/// Whether a request typed in the console is answered aloud (the typing line's switch).
+pub fn typed_voice() -> bool {
+    lock(&CONSOLE).typed_voice
+}
+
+/// What a turn did, as lines under its answer (A24): her local changes (with Undo while it can be undone), what ran
+/// without a yes in text mode, what she answered for the person, and what the person's own yes ran.
+fn receipts(t: &Turn) -> Vec<Value> {
+    let mut out = Vec::new();
+    let open = t.undoable();
+    for d in &t.did {
+        out.push(json!({"kind": "local", "title": d.said, "undo": open && d.undo.is_some()}));
+    }
+    for key in ["ran_typed", "confirmed"] {
+        for r in t
+            .timing
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let titles: Vec<&str> = r["titles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            out.push(
+                json!({"kind": if r["failed"] == json!(true) { "failed" } else { "sent" },
+                            "title": titles.join("; "), "detail": r["said"], "undo": false}),
+            );
+        }
+    }
+    if let Some(a) = t.timing.get("answered_preview") {
+        let titles: Vec<&str> = a["titles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        out.push(json!({"kind": if a["yes"] == json!(true) { "sent" } else { "dropped" },
+                        "title": titles.join("; "), "detail": format!("You said: \"{}\"", a["words"].as_str().unwrap_or("")),
+                        "undo": false}));
+    }
+    out
 }
 
 /// A finished tab closes by itself after this long unused and not looked at (the human, 2026-11-29: "finished tabs
@@ -4607,7 +4659,7 @@ pub fn console_block() -> Value {
             );
             turns.push(json!({"turn": p.n, "heard": p.understood, "lede": p.say, "state": p.state.word(),
                               "reveal": null, "step": step, "blocks": super::show::public(&p.show), "past": true,
-                              "question": null, "choices": [], "buttons": []}));
+                              "question": null, "choices": [], "buttons": [], "receipts": receipts(p)}));
         }
         if let Some(t) = c.turn.as_ref() {
             // Its own card: what it showed, the tab's live table when it made it or worked on it (filtered, sorted,
@@ -4673,7 +4725,7 @@ pub fn console_block() -> Value {
             });
             turns.push(json!({"turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
                               "reveal": reveal, "step": step, "blocks": blocks, "question": t.question,
-                              "choices": t.choices, "buttons": t.snapshot()["buttons"]}));
+                              "choices": t.choices, "buttons": t.snapshot()["buttons"], "receipts": receipts(t)}));
         }
     }
     let has_card = turns
@@ -4706,6 +4758,11 @@ pub fn console_block() -> Value {
         st.scroll_n,
         st.docked,
     );
+    let (text_scale, contrast, typed_voice) = (
+        1.0 + f64::from(st.text_step) * 0.1,
+        if st.high_contrast { "high" } else { "normal" },
+        st.typed_voice,
+    );
     // `attention` takes the streams' lock itself: both are let go first (it deadlocked while the overview was on).
     drop(convs);
     drop(st);
@@ -4719,7 +4776,8 @@ pub fn console_block() -> Value {
     };
     json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
            "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n},
-           "dock": if docked { "side" } else { "bar" }})
+           "dock": if docked { "side" } else { "bar" }, "text": text_scale, "contrast": contrast,
+           "typed_voice": typed_voice})
 }
 
 fn cut_words(s: &str, n: usize) -> String {
@@ -4836,6 +4894,30 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
             } else {
                 "Unpinned.".into()
             }
+        }
+        "console_size" if p.get("text").is_some() || p.get("contrast").is_some() => {
+            // Her console's own text size and contrast (A24): readable from across the desk, in any light.
+            let mut st = lock(&CONSOLE);
+            let mut said = Vec::new();
+            if let Some(n) = p.get("text").and_then(Value::as_i64) {
+                let was = st.text_step;
+                st.text_step = (st.text_step + n.clamp(-3, 3) as i8).clamp(-2, 4);
+                said.push(match (st.text_step == was, n > 0) {
+                    (true, true) => "The text is as big as it gets.",
+                    (true, false) => "The text is as small as it gets.",
+                    (false, true) => "Bigger text.",
+                    (false, false) => "Smaller text.",
+                });
+            }
+            if let Some(c) = p.get("contrast").and_then(Value::as_str) {
+                st.high_contrast = c == "high";
+                said.push(if st.high_contrast {
+                    "High contrast."
+                } else {
+                    "Normal contrast."
+                });
+            }
+            said.join(" ")
         }
         "console_size" => {
             let step = p
@@ -5034,6 +5116,9 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
             }
             if let Some(f) = p.get("focus").and_then(Value::as_bool) {
                 lock(&CONSOLE).focus = f;
+            }
+            if let Some(v) = p.get("typed_voice").and_then(Value::as_bool) {
+                lock(&CONSOLE).typed_voice = v;
             }
             return Ok(json!({}));
         }

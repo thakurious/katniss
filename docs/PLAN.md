@@ -3979,9 +3979,21 @@ posts (a live thread card updating never rebuilds the table beside it). Test
 `a24_a_tab_is_a_conversation_and_a_new_message_never_shows_the_old_answer`; the real-GPU check
 (`spikes/a23-text-mode/gpu`, now with history and a live thread card): no crash, 8 rows and 8 cards built in a minute.
 
-**Phase C (next):** dock to the side (a right panel reserving its width), fold to a dot on the bar, step aside under the
-pointer. **Phase D:** the typing line (multi-line, ↑ for the last message, @ mentions, text/voice switch), receipts with
-Undo under each answer, console text size, high contrast, the keys overlay.
+**Phase C, built:** `console_open {dock: side|bar}`: a right-edge panel (440, full height) reserving its width
+(windows make room), always the console with its typing line, never folding by itself; a dock toggle beside the close
+button; under the bar it steps aside (the pointer resting 1.5 s fades it to 15 % and lets clicks through; it comes back
+when the pointer leaves its area, read from Hyprland every 150 ms while aside, on the talk key or when it takes the
+keyboard). Test `a24_the_console_docks_to_the_side_and_back`; the real Island loads in a separate Quickshell instance.
+
+**Phase D, built:** receipts under each turn (local changes with Undo, what ran in text mode, what she answered for the
+person, what the person's yes ran); the typing line (five lines, ↑ last message, @ tabs and card items, a Text | Voice
+switch for typed requests, hints); an Aa panel: text size (`console_size {text}`), high contrast (`{contrast}`), the
+keys. Test `a24_receipts_text_size_contrast_and_the_typed_voice_switch`; the GPU check now has receipts, a text-size
+change and high contrast. Her tool list: 69,996 bytes (three descriptions tightened to make room; the next tool needs
+room made first).
+
+Also fixed on the way: a call's transcript was refused for one character whisper cut between two tokens (the 15:19 call,
+retried and done).
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

@@ -544,9 +544,9 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                     json!(text.chars().take(2000).collect::<String>()),
                 );
                 q.insert("source".into(), json!("typed"));
-                // Typed in her console: text mode (A23, D58), text only: she doesn't speak it.
+                // Typed in her console: text mode (A23, D58), text only unless the typing line's switch says to speak.
                 q.insert("mode".into(), json!("text"));
-                q.insert("speak".into(), json!(false));
+                q.insert("speak".into(), json!(engine::typed_voice()));
                 engine::turn(d, 0, &q, &tx);
             }
         }
@@ -575,6 +575,33 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                     }
                 });
             }
+        }
+        // A receipt's Undo (A24): the newest undoable change of that conversation.
+        a if a.starts_with("undo:") => {
+            if let Ok(n) = a["undo:".len()..].parse::<i64>() {
+                let mut q = Map::new();
+                q.insert("conversation".into(), json!(n));
+                engine::undo_op(d, 0, &q);
+            }
+        }
+        // The typing line's switch: typed requests answered as text only, or aloud too (A24).
+        a if a.starts_with("typedvoice:") => {
+            let mut q = Map::new();
+            q.insert("typed_voice".into(), json!(a.ends_with('1')));
+            let _ = engine::console_op(d, "console_state", &q);
+            crate::assistant::engine::attention_changed();
+        }
+        // Text size and contrast from the console's own controls (A24): `console_size {text | contrast}`.
+        a if a.starts_with("text:") || a.starts_with("contrast:") => {
+            let (k, v) = a.split_once(':').unwrap_or(("", ""));
+            let mut q = Map::new();
+            if k == "text" {
+                q.insert("text".into(), json!(v.parse::<i64>().unwrap_or(0)));
+            } else {
+                q.insert("contrast".into(), json!(v));
+            }
+            let _ = engine::console_op(d, "console_size", &q);
+            crate::assistant::engine::attention_changed();
         }
         // Docked to the side or back under the bar (A24): `console_open {dock}`.
         a if a.starts_with("dock:") => {

@@ -4695,3 +4695,43 @@ fn a24_the_console_docks_to_the_side_and_back() {
         })
         .expect("back under the bar");
 }
+
+/// A24 (4): what a turn did shows under its answer (a typed request's message, sent without a yes); the console's own
+/// text size and contrast, by voice or its controls; the typing line's text or voice switch.
+#[test]
+fn a24_receipts_text_size_contrast_and_the_typed_voice_switch() {
+    let fx = start_director("dreceipts", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["battery?"], "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
+        {"expect": ["tell Jazer on Slack I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "ran at once"}],
+         "final": "topic: Jazer\n[calm] Sent to Jazer."}
+    ]));
+    let mut p = Conn::person(&fx);
+    typed(&mut p, "battery?");
+    // The console open to type (a tap of the talk key).
+    let _ = p.call("console_open", json!({"focus": true}));
+    let (_, ev) = typed_text(&mut p, "tell Jazer on Slack I'm on it");
+    let tab = last(&ev)["conversation"].as_i64().unwrap();
+    let c = console_when(&fx, |c| {
+        c["visible"] == json!(tab)
+            && c["turns"]
+                .as_array()
+                .and_then(|t| t.last())
+                .is_some_and(|t| t["receipts"].as_array().is_some_and(|r| !r.is_empty()))
+    });
+    let r = &c["turns"].as_array().unwrap().last().unwrap()["receipts"][0];
+    assert_eq!(r["kind"], "sent", "{c}");
+    assert!(r["title"].as_str().unwrap().contains("U07JAZER"), "{r}");
+    let r = p.call("console_size", json!({"text": 1}));
+    assert_eq!(r["said"], "Bigger text.", "{r}");
+    let r = p.call("console_size", json!({"contrast": "high"}));
+    assert_eq!(r["said"], "High contrast.", "{r}");
+    let _ = p.call("console_state", json!({"typed_voice": true}));
+    let c = console_when(&fx, |c| {
+        c["contrast"] == "high" && c["typed_voice"] == json!(true)
+    });
+    assert!((c["text"].as_f64().unwrap() - 1.1).abs() < 1e-9, "{c}");
+    assert_eq!(c["typed_voice"], json!(true), "{c}");
+    no_mismatch(&fx.root);
+}

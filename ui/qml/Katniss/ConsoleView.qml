@@ -21,6 +21,17 @@ Item {
   // Docked to the side (A24, 1C): it fills its panel, the typing line at the bottom.
   property bool fill: false
   readonly property bool docked: !!(root.block && root.block.dock === "side")
+  // Her console's own text size and contrast (A24; `console_size {text | contrast}`).
+  readonly property real textScale: root.block && root.block.text ? Number(root.block.text) : 1
+  readonly property bool highContrast: !!(root.block && root.block.contrast === "high")
+  readonly property color secondaryInk: root.highContrast ? Tokens.islandInk : Tokens.islandDim
+  function sized(px) {
+    return Math.round(px * root.textScale)
+  }
+  // What was sent from the typing line (↑ on an empty line brings the last back).
+  property var sent: []
+  // The size, contrast and keys panel.
+  property bool prefsOpen: false
   signal action(string id)
 
   // A clicked tab shows as chosen at once; the daemon's answer confirms it (a click felt laggy waiting for it).
@@ -217,6 +228,36 @@ Item {
     }
   }
 
+  // Text size, contrast and the keys (A24).
+  Rectangle {
+    id: prefsButton
+    z: 2
+    anchors.right: dockButton.left
+    anchors.rightMargin: Tokens.px(4)
+    y: Tokens.px(12)
+    width: Tokens.px(28)
+    height: width
+    radius: width / 2
+    color: prefsMouse.containsMouse || root.prefsOpen ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+    Text {
+      anchors.centerIn: parent
+      text: "Aa"
+      color: root.secondaryInk
+      font.family: Type.sans
+      font.pixelSize: Type.caption.size
+      font.weight: Font.DemiBold
+    }
+    MouseArea {
+      id: prefsMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.prefsOpen = !root.prefsOpen
+    }
+    Accessible.role: Accessible.Button
+    Accessible.name: "Text size, contrast and keys"
+  }
+
   // Dock it to the side (windows make room) or back under the bar (A24).
   Rectangle {
     id: dockButton
@@ -281,7 +322,7 @@ Item {
       id: tabRow
       // The person's tabs (A23): always there while typing, with a new-tab button.
       visible: root.tabs.length > 1 || root.shape === "overview" || root.shape === "console"
-      width: root.width - Tokens.px(100)
+      width: root.width - Tokens.px(136)
       clip: true
       x: Tokens.px(16)
       topPadding: Tokens.px(14)
@@ -495,6 +536,91 @@ Item {
       }
     }
 
+    // ---- text size, contrast and the keys (A24) ----
+    Rectangle {
+      visible: root.prefsOpen
+      x: Tokens.px(16)
+      width: root.width - Tokens.px(32)
+      height: visible ? prefsCol.implicitHeight + Tokens.px(24) : 0
+      radius: Tokens.px(12)
+      color: Tokens.islandTrack
+      Column {
+        id: prefsCol
+        x: Tokens.px(14)
+        y: Tokens.px(12)
+        width: parent.width - Tokens.px(28)
+        spacing: Tokens.px(10)
+        Row {
+          spacing: Tokens.px(8)
+          Repeater {
+            model: [{"id": "text:-1", "label": "A−", "name": "Smaller text"}, {"id": "text:1", "label": "A+", "name": "Larger text"},
+                    {"id": root.highContrast ? "contrast:normal" : "contrast:high", "label": root.highContrast ? "Normal contrast" : "High contrast", "name": "Contrast"}]
+            delegate: Rectangle {
+              id: pb
+              required property var modelData
+              width: pbText.implicitWidth + Tokens.px(24)
+              height: Tokens.px(30)
+              radius: height / 2
+              color: pbMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+              border.width: root.highContrast ? 1 : 0
+              border.color: Tokens.islandInk
+              Text {
+                id: pbText
+                anchors.centerIn: parent
+                text: pb.modelData.label
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+                font.weight: Font.Medium
+              }
+              MouseArea {
+                id: pbMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action(pb.modelData.id)
+              }
+              Accessible.role: Accessible.Button
+              Accessible.name: pb.modelData.name
+            }
+          }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: Math.round(root.textScale * 100) + " %"
+            color: root.secondaryInk
+            font.family: Type.mono
+            font.pixelSize: Type.caption.size
+          }
+        }
+        Grid {
+          columns: 2
+          columnSpacing: Tokens.px(18)
+          rowSpacing: Tokens.px(6)
+          Repeater {
+            model: [["Tap Super Alt A", "type"], ["Hold Super Alt A", "talk"], ["Ctrl Shift N", "new tab"], ["Ctrl Delete", "close tab"],
+                    ["Ctrl Tab", "next tab"], ["↑", "your last message"], ["@", "mention a tab or an item"], ["Esc", "fold"]]
+            delegate: Row {
+              id: key
+              required property var modelData
+              spacing: Tokens.px(8)
+              Text {
+                text: key.modelData[0]
+                color: Tokens.islandGlowText
+                font.family: Type.mono
+                font.pixelSize: Type.caption.size
+              }
+              Text {
+                text: key.modelData[1]
+                color: Tokens.islandInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+              }
+            }
+          }
+        }
+      }
+    }
+
     // ---- the overview: every stream as one line ----
     Column {
       visible: root.shape === "overview"
@@ -603,7 +729,7 @@ Item {
             readonly property bool past: !!turn.t.past
             property bool tablesOpen: false
             required property int index
-            opacity: turn.past ? 0.74 : 1
+            opacity: turn.past && !root.highContrast ? 0.74 : 1
             x: Tokens.px(18)
             width: root.width - Tokens.px(36)
             spacing: Tokens.px(12)
@@ -628,7 +754,7 @@ Item {
               Text {
                 width: turn.width - Tokens.px(22)
                 text: turn.t.heard || ""
-                color: Tokens.islandDim
+                color: root.secondaryInk
                 wrapMode: Text.Wrap
                 font.family: Type.sans
                 font.features: Type.features
@@ -707,7 +833,7 @@ Item {
               // line when it doesn't fit (as the wrap will put it once it is in).
               property real lastX: 0
               property real lastY: 0
-              property real lineH: turn.past ? Type.body.lineHeight + 1 : Type.body.lineHeight + 6
+              property real lineH: root.sized(turn.past ? Type.body.lineHeight + 1 : Type.body.lineHeight + 6)
               Text {
                 id: solid
                 width: parent.width
@@ -717,7 +843,7 @@ Item {
                 wrapMode: Text.Wrap
                 font.family: Type.sans
                 font.features: Type.features
-                font.pixelSize: turn.past ? Type.body.size + 1 : Type.body.size + 5
+                font.pixelSize: root.sized(turn.past ? Type.body.size + 1 : Type.body.size + 5)
                 font.weight: Font.Medium
                 lineHeight: lede.lineH
                 lineHeightMode: Text.FixedHeight
@@ -798,22 +924,22 @@ Item {
               delegate: Loader {
                 id: block
                 required property int index
-                readonly property var data: turn.blocks[block.index] || ({})
+                readonly property var cardData: turn.blocks[block.index] || ({})
                 property string json: ""
                 width: turn.width
-                sourceComponent: block.data.type === "results" ? (turn.past && !turn.tablesOpen ? foldedResults : resultsCard)
-                                                               : block.data.type === "suggestions" ? suggestionsRow
-                                                                                                  : block.data.type === "preview" ? previewFrame
-                                                                                                                                 : block.data.type === "thread" ? threadCard : textBlock
+                sourceComponent: block.cardData.type === "results" ? (turn.past && !turn.tablesOpen ? foldedResults : resultsCard)
+                                                               : block.cardData.type === "suggestions" ? suggestionsRow
+                                                                                                  : block.cardData.type === "preview" ? previewFrame
+                                                                                                                                 : block.cardData.type === "thread" ? threadCard : textBlock
                 function give() {
-                  const j = JSON.stringify([block.data, turn.buttons])
+                  const j = JSON.stringify([block.cardData, turn.buttons])
                   if (!block.item || j === block.json)
                     return
                   block.json = j
-                  root.hand(block.item, "b", block.data)
+                  root.hand(block.item, "b", block.cardData)
                   root.hand(block.item, "buttons", turn.buttons)
                 }
-                onDataChanged: block.give()
+                onCardDataChanged: block.give()
                 // Each card declares what it draws; the Loader hands it over.
                 onLoaded: {
                   root.cardsBuilt++
@@ -823,51 +949,207 @@ Item {
                 }
               }
             }
+            // What it did (A24): each thing she changed or sent, with Undo where it can be undone.
+            Repeater {
+              model: turn.t.receipts || []
+              delegate: Rectangle {
+                id: rcpt
+                required property var modelData
+                width: turn.width
+                height: rcRow.implicitHeight + Tokens.px(16)
+                radius: Tokens.px(10)
+                color: Tokens.islandTrack
+                border.width: rcpt.modelData.kind === "failed" || root.highContrast ? 1 : 0
+                border.color: rcpt.modelData.kind === "failed" ? Tokens.islandWarning : Tokens.islandInk
+                Row {
+                  id: rcRow
+                  x: Tokens.px(12)
+                  y: Tokens.px(8)
+                  width: parent.width - Tokens.px(24)
+                  spacing: Tokens.px(10)
+                  Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: rcpt.modelData.kind === "failed" ? "triangle-alert" : (rcpt.modelData.kind === "dropped" ? "x" : "check")
+                    size: Tokens.px(14)
+                    color: rcpt.modelData.kind === "failed" ? Tokens.islandWarning : (rcpt.modelData.kind === "dropped" ? root.secondaryInk : Tokens.islandSuccess)
+                  }
+                  Column {
+                    width: rcRow.width - Tokens.px(24) - (undoBtn.visible ? undoBtn.width + Tokens.px(10) : 0)
+                    spacing: Tokens.px(2)
+                    Text {
+                      width: parent.width
+                      text: String(rcpt.modelData.title || "")
+                      elide: Text.ElideRight
+                      color: Tokens.islandInk
+                      font.family: Type.sans
+                      font.pixelSize: root.sized(Type.caption.size + 1)
+                    }
+                    Text {
+                      visible: !!rcpt.modelData.detail
+                      width: parent.width
+                      text: String(rcpt.modelData.detail || "")
+                      elide: Text.ElideRight
+                      color: root.secondaryInk
+                      font.family: Type.sans
+                      font.pixelSize: root.sized(Type.caption.size)
+                    }
+                  }
+                  Rectangle {
+                    id: undoBtn
+                    visible: !!rcpt.modelData.undo && !turn.past
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: undoText.implicitWidth + Tokens.px(22)
+                    height: Tokens.px(26)
+                    radius: height / 2
+                    color: undoMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+                    Text {
+                      id: undoText
+                      anchors.centerIn: parent
+                      text: "Undo"
+                      color: Tokens.islandInk
+                      font.family: Type.sans
+                      font.pixelSize: Type.caption.size
+                      font.weight: Font.Medium
+                    }
+                    MouseArea {
+                      id: undoMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.action("undo:" + root.block.visible)
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Undo " + String(rcpt.modelData.title || "")
+                  }
+                }
+              }
+            }
           }
         }
       }
     }
 
-    // ---- the input line: the console with focus (a tap of the key, a click, "let me type") ----
+    // ---- the typing line (A24): several lines, ↑ for the last message, @ to mention, text or voice ----
     Item {
       id: inputBox
       visible: root.shape === "console"
       width: parent.width
-      height: visible ? Tokens.px(56) : 0
-      Rectangle {
+      height: visible ? field.height + hints.height + (mentions.visible ? mentions.height + Tokens.px(6) : 0) + Tokens.px(20) : 0
+      // What @ offers: the tabs, and the items on the card in front.
+      readonly property string at: {
+        const m = /(?:^|\s)@([^\s@]*)$/.exec(input.text)
+        return m ? m[1].toLowerCase() : "\u0000"
+      }
+      readonly property var offers: {
+        if (inputBox.at === "\u0000")
+          return []
+        const out = []
+        for (const t of root.tabs)
+          out.push({"label": String(t.title || ""), "kind": "Tab"})
+        const turns = root.block && root.block.turns ? root.block.turns : []
+        for (const tn of turns)
+          for (const b of (tn.blocks || []))
+            if (b.type === "results")
+              for (const r of (b.rows || []).slice(0, 40)) {
+                const cells = r.cells || []
+                if (cells.length)
+                  out.push({"label": String(cells[0]) + (cells.length > 1 ? " " + String(cells[1]) : ""), "kind": "Item"})
+              }
+        return out.filter(o => o.label.toLowerCase().indexOf(inputBox.at) >= 0).slice(0, 5)
+      }
+      function pick(label) {
+        input.text = input.text.replace(/@([^\s@]*)$/, label + " ")
+        input.cursorPosition = input.text.length
+      }
+      Column {
+        id: mentions
+        visible: inputBox.offers.length > 0
         x: Tokens.px(18)
         y: Tokens.px(4)
         width: parent.width - Tokens.px(36)
-        height: Tokens.px(40)
-        radius: height / 2
+        spacing: Tokens.px(2)
+        Repeater {
+          model: inputBox.offers
+          delegate: Rectangle {
+            id: mo
+            required property var modelData
+            width: mentions.width
+            height: Tokens.px(28)
+            radius: Tokens.px(8)
+            color: moMouse.containsMouse ? Tokens.islandTrackHover : Tokens.islandTrack
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              x: Tokens.px(10)
+              width: parent.width - Tokens.px(20)
+              text: mo.modelData.label + "  · " + mo.modelData.kind
+              elide: Text.ElideRight
+              color: Tokens.islandInk
+              font.family: Type.sans
+              font.pixelSize: Type.caption.size + 1
+            }
+            MouseArea {
+              id: moMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: inputBox.pick(mo.modelData.label)
+            }
+          }
+        }
+      }
+      Rectangle {
+        id: field
+        x: Tokens.px(18)
+        y: mentions.visible ? mentions.y + mentions.height + Tokens.px(6) : Tokens.px(4)
+        width: parent.width - Tokens.px(36)
+        height: Math.max(Tokens.px(40), Math.min(input.contentHeight, root.sized(Type.body.size) * 5) + Tokens.px(20))
+        radius: Tokens.px(20)
         color: Tokens.islandTrack
         border.width: 1.5
         border.color: Tokens.islandGlow
-        TextInput {
+        TextEdit {
           id: input
-          anchors.fill: parent
-          anchors.leftMargin: Tokens.px(16)
-          anchors.rightMargin: Tokens.px(16)
-          verticalAlignment: TextInput.AlignVCenter
+          x: Tokens.px(16)
+          y: Tokens.px(10)
+          width: parent.width - Tokens.px(32) - voiceSwitch.width - Tokens.px(10)
+          height: parent.height - Tokens.px(20)
+          clip: true
+          wrapMode: TextEdit.Wrap
           color: Tokens.islandInk
           selectionColor: Tokens.islandGlowSoft
           font.family: Type.sans
           font.features: Type.features
-          font.pixelSize: Type.body.size
+          font.pixelSize: root.sized(Type.body.size)
           focus: root.shape === "console"
-          onAccepted: {
-            if (text.trim().length) {
-              root.action("say:" + text.trim().slice(0, 2000))
-              text = ""
-            }
+          function send() {
+            const t = input.text.trim()
+            if (!t.length)
+              return
+            root.action("say:" + t.slice(0, 2000))
+            root.sent = root.sent.concat([t]).slice(-20)
+            input.text = ""
           }
           Keys.onEscapePressed: root.action("close")
-          // The person's tabs from the keyboard (A23; View-pool keys, 02-keyboard): Ctrl Shift N a new tab, Ctrl Delete
-          // (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous.
+          // ↵ sends, Shift ↵ a new line, ↑ on an empty line brings back the last message, Tab or ↵ takes the first
+          // mention offered. The person's tabs from the keyboard (A23; View-pool keys, 02-keyboard): Ctrl Shift N a new
+          // tab, Ctrl Delete (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous.
           Keys.onPressed: event => {
             const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
             const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-            if (ctrl && shift && event.key === Qt.Key_N) {
+            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !shift) {
+              if (inputBox.offers.length)
+                inputBox.pick(inputBox.offers[0].label)
+              else
+                input.send()
+              event.accepted = true
+            } else if (event.key === Qt.Key_Tab && !ctrl && inputBox.offers.length) {
+              inputBox.pick(inputBox.offers[0].label)
+              event.accepted = true
+            } else if (event.key === Qt.Key_Up && input.text.length === 0 && root.sent.length) {
+              input.text = root.sent[root.sent.length - 1]
+              input.cursorPosition = input.text.length
+              event.accepted = true
+            } else if (ctrl && shift && event.key === Qt.Key_N) {
               root.action("newtab")
               event.accepted = true
             } else if (ctrl && event.key === Qt.Key_Delete && input.text.length === 0 && root.block && root.block.visible) {
@@ -882,15 +1164,70 @@ Item {
               event.accepted = true
             }
           }
+          Accessible.role: Accessible.EditableText
+          Accessible.name: "Type to Katniss"
         }
         Text {
           visible: input.text.length === 0
-          anchors.verticalCenter: parent.verticalCenter
           x: Tokens.px(16)
+          y: Tokens.px(10)
           text: "Type to Katniss, or hold Super Alt A to talk"
-          color: Tokens.islandDim
+          color: root.secondaryInk
           font.family: Type.sans
-          font.pixelSize: Type.body.size
+          font.pixelSize: root.sized(Type.body.size)
+        }
+        // Text only, or answered aloud too (typed requests; D58 (5) by default text only).
+        Row {
+          id: voiceSwitch
+          anchors.right: parent.right
+          anchors.rightMargin: Tokens.px(8)
+          anchors.verticalCenter: parent.verticalCenter
+          readonly property bool aloud: !!(root.block && root.block.typed_voice)
+          spacing: 0
+          Repeater {
+            model: [{"id": "typedvoice:0", "label": "Text", "on": !voiceSwitch.aloud}, {"id": "typedvoice:1", "label": "Voice", "on": voiceSwitch.aloud}]
+            delegate: Rectangle {
+              id: vs
+              required property var modelData
+              width: vsText.implicitWidth + Tokens.px(18)
+              height: Tokens.px(26)
+              radius: height / 2
+              color: vs.modelData.on ? Tokens.islandInk : "transparent" // ds-allow: an unselected segment has no fill
+              Text {
+                id: vsText
+                anchors.centerIn: parent
+                text: vs.modelData.label
+                color: vs.modelData.on ? Tokens.islandFill : root.secondaryInk
+                font.family: Type.sans
+                font.pixelSize: Type.caption.size
+                font.weight: vs.modelData.on ? Font.DemiBold : Font.Normal
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action(vs.modelData.id)
+              }
+              Accessible.role: Accessible.RadioButton
+              Accessible.name: vs.modelData.label === "Text" ? "Answer typed requests as text only" : "Answer typed requests aloud too"
+              Accessible.checked: vs.modelData.on
+            }
+          }
+        }
+      }
+      Row {
+        id: hints
+        x: Tokens.px(26)
+        y: field.y + field.height + Tokens.px(6)
+        spacing: Tokens.px(14)
+        Repeater {
+          model: ["↵ send", "Shift ↵ new line", "↑ last message", "@ mention", "Esc fold"]
+          delegate: Text {
+            required property var modelData
+            text: modelData
+            color: root.secondaryInk
+            font.family: Type.sans
+            font.pixelSize: Type.caption.size - 1
+          }
         }
       }
     }

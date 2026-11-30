@@ -1252,7 +1252,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "assistant_stats",
-        what: "How you have sounded lately, measured from what you said: how often your openings repeat, how often you acknowledged, how soon you spoke, your longest silence while working, and your model requests and seconds per turn.",
+        what: "How you have sounded lately: openings repeated, acknowledgements, how soon you spoke, your longest silence while working, model requests and seconds per turn.",
         args: "how many days back",
         cli: true,
         examples: &[say("How repetitive have you been this week?"), say("How fast have you been answering me?")],
@@ -1275,7 +1275,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "task_watch",
-        what: "Watch something; tell the person when it happens: a coding run done (t3_run), a PR's CI or merge (pr), a Slack reply (slack_reply), a Jira move (jira), a reminder (remind). Code checks it. then: say, or ask (offer the next step). With action {tool, args, what} it is armed: runs once when it happens; the person's yes arms it. Sent prompts are watched already.",
+        what: "Watch something; tell the person when it happens: a coding run done (t3_run), a PR's CI or merge (pr), a Slack reply (slack_reply), a Jira move (jira), a reminder (remind). Code checks it. then: say, or ask (offer the next step). With action {tool, args, what} it is armed: runs once when it happens; the person's yes arms it. Threads you start or send to are followed already.",
         class: Class::Local,
         undo: Some("task_cancel drops the watch"),
         args: "the thread, PR, person or Jira key by name; status (merged, ci_passed, Done); at in words (at four, in 20 minutes); text of a reminder",
@@ -1401,11 +1401,11 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "console_size",
-        what: "Make the console wider or narrower (560, 720, 880), kept for the tab.",
+        what: "Console wider or narrower (560, 720, 880), kept per tab; text ±1: text size; contrast: high or normal.",
         class: Class::Local,
         undo: Some("console_size the other way"),
         args: "step 1 (bigger) or -1 (smaller)",
-        examples: &[say("Bigger."), say("Make it smaller.")],
+        examples: &[say("Bigger."), say("Make it smaller."), say("Bigger text."), say("High contrast.")],
         ..BASE
     },
     Capability {
@@ -1550,7 +1550,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "t3_send",
-        what: "A prompt for a coding-agent thread, as a preview with its whole text that the person confirms; once sent, its run is watched and the person hears when it is done (no need to ask). The prompt is what the person said, cleaned; add nothing.",
+        what: "A prompt for a coding-agent thread, as a preview with its whole text the person confirms; once sent it is followed live and reported when done. The prompt is what the person said, cleaned; add nothing.",
         class: Class::Outside,
         args: "thread by its title (\"the auth thread\"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer)",
         examples: &[say("Ask the auth thread to add MFA."), say("After it finishes, tell it to write tests too.")],
@@ -3141,7 +3141,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("console_open", "stream:int, dock:enum(side|bar)"),
     ("console_close", ""),
     ("console_pin", "on:bool"),
-    ("console_size", "step:int"),
+    ("console_size", "step:int, text:int, contrast:enum(high|normal)"),
     ("console_close_tab", "stream:int, done:bool"),
     ("console_scroll", "step:int, to:enum(top|bottom)"),
     ("card_filter", "text:str, where:str, stream:int"),

@@ -1337,13 +1337,25 @@ pub fn decide(
             done.titles.join("; ")
         )
     };
-    // The topic's waiting turn is answered.
+    // The topic's waiting turn is answered; what the yes ran is kept with it (its receipts, A24).
+    let record =
+        json!({"titles": done.titles, "said": done.words, "failed": done.failed, "yes": yes});
     eng::update(conv, "state", json!({}), |t| {
         t.state = if done.failed {
             State::Error
         } else {
             State::Done
         };
+        if yes {
+            let mut v = t
+                .timing
+                .get("confirmed")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            v.push(record.clone());
+            t.timing.insert("confirmed".into(), json!(v));
+        }
     });
     let mut q = Map::new();
     q.insert("speak".into(), json!(true));

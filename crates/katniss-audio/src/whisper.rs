@@ -225,11 +225,13 @@ mod tests {
         assert_eq!(p[1].start_ms, 6000);
         assert!(parse_json("not json").is_err());
         // A character cut between two tokens doesn't lose the transcript.
-        let cut = SAMPLE.replacen("\"text\"", "\"text\"", 1).into_bytes();
-        let mut bad = cut.clone();
-        if let Some(i) = bad.windows(6).position(|w| w == b"\"text\"") {
-            bad.insert(i + 9, 0xE0);
-        }
+        let mut bad = SAMPLE.as_bytes().to_vec();
+        let i = bad
+            .windows(6)
+            .position(|w| w == b"\"text\"")
+            .expect("a text field");
+        bad.insert(i + 9, 0xE0);
+        assert!(std::str::from_utf8(&bad).is_err(), "the sample is cut");
         assert!(parse_json(&String::from_utf8_lossy(&bad)).is_ok());
         assert!(parse_json("{}").is_err());
     }

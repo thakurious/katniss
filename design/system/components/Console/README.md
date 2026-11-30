@@ -56,6 +56,21 @@ her light moving along a 3 px track while it runs, its newest steps (a check for
 its last words when done, the branch and PR in mono, and Open in T3 / Stop it (`t3open:<id>`, `t3stop:<id>`). At most
 three in a tab.
 
+**What it did** (A24): under each turn, a line for each thing she changed or sent (`receipts[{kind: local|sent|
+dropped|failed, title, detail, undo}]`): a check (`islandSuccess`), an x for dropped, a warning frame for failed; the
+words sent or the outcome in the second line; **Undo** (`undo:<stream>`) while a local change can still be undone.
+Remote sends say what they made; they are not undone from here.
+
+**The typing line** (A24): wraps to five lines (↵ sends, Shift ↵ a new line); ↑ on an empty line brings back your last
+message; @ offers the tabs and the items on the card in front (Tab or ↵ takes the first, a click any); a **Text | Voice**
+switch on the right says whether typed requests are answered aloud too (`typedvoice:0|1`, kept; Text by default, D58 (5));
+a hint row under it ("↵ send · Shift ↵ new line · ↑ last message · @ mention · Esc fold").
+
+**Size, contrast, keys** (A24): an **Aa** button beside the dock toggle opens A− / A+ (the console's text in 10 % steps,
+90–140 %), high contrast (secondary text in `islandInk`, solid borders on controls and receipts, earlier turns not
+dimmed), and every key. By voice: "bigger text", "high contrast" (`console_size {text | contrast}`). Every control has an
+accessible name; Reduce Motion stops the typing and fades.
+
 **Results** (`{type: "results", title, columns[], rows[{cells[], entity?, said}], total, matched, where?, sort?, selected?,
 live?}`): drawn from the turn's tool results by the daemon, never retyped. A rounded inset on `islandTrack`; the key in mono;
 the text column widest; a header with the count, "filtered", "by due"; "Showing 50 of 212 · say “show all”". A row ↵ or click
