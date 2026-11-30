@@ -158,11 +158,13 @@ fn handle(d: &Arc<Daemon>, req: &Request, tx: &Tx, ctx: &Ctx) -> Result<Value, (
                 None,
                 rehearsal,
             );
-            if matches!(level, "needs_you" | "tell") && mode == "live" {
+            // What it tells reaches her at the run's end, as the run's whole answer (a title alone lost the standup's
+            // five lines, live 2026-11-30); what needs the person goes now.
+            if level == "needs_you" && mode == "live" {
                 crate::assistant::tasks::news(
                     &db,
                     None,
-                    if level == "tell" { "info" } else { "needs_you" },
+                    "needs_you",
                     "routine",
                     &r.name,
                     &format!("{}: {title}", r.name),

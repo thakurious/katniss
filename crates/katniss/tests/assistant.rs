@@ -5153,7 +5153,7 @@ fn a26_a_routine_is_drafted_checked_started_and_runs_on_its_schedule() {
         {"expect": ["passed its check", "(routine"], "steps": [], "final": "topic: Due today\n(quiet)"},
         {"expect": ["Its time came", "the laptop was asleep then"],
          "steps": [{"tool": "routine_note", "args": {"title": "Two todos are due today", "did": "note", "level": "tell"}, "expect": "noted"}],
-         "final": "Told them two todos are due."},
+         "final": "Two todos are due today: the pacing report and the invoice."},
         {"expect": ["Two todos are due today"], "steps": [], "final": "topic: Due today\n[calm] Two todos are due today."}
     ]));
     let mut p = Conn::person(&fx);

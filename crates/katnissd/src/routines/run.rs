@@ -583,20 +583,16 @@ fn finish(
                     "UPDATE routines SET failures = 0, cursor_at = MAX(COALESCE(cursor_at, 0), ?2 - 600) WHERE id = ?1",
                     params![r.id, t],
                 );
-                // A run on a schedule with nothing noted still says what it did: its last words, for the digest.
-                let noted: i64 = db
-                    .query_row(
-                        "SELECT COUNT(*) FROM routine_events WHERE run = ?1",
-                        [run],
-                        |x| x.get(0),
-                    )
-                    .unwrap_or(0);
+                // What the run tells the person (a `tell` line, or a schedule's run that noted nothing) reaches her as its
+                // whole answer, once: the lines' titles alone lose what was to be said.
+                let count =
+                    |sql: &str| -> i64 { db.query_row(sql, [run], |x| x.get(0)).unwrap_or(0) };
+                let noted = count("SELECT COUNT(*) FROM routine_events WHERE run = ?1");
+                let tells =
+                    count("SELECT COUNT(*) FROM routine_events WHERE run = ?1 AND level = 'tell'");
+                let schedule = trigger["kind"] == "schedule";
                 if noted == 0 && !summary.is_empty() {
-                    let level = if trigger["kind"] == "schedule" {
-                        "worth_knowing"
-                    } else {
-                        "routine"
-                    };
+                    let level = if schedule { "worth_knowing" } else { "routine" };
                     event(
                         &db,
                         r.id,
@@ -608,19 +604,18 @@ fn finish(
                         None,
                         false,
                     );
-                    if trigger["kind"] == "schedule" {
-                        // A scheduled routine's whole job is often to tell the person something: its words reach her.
-                        crate::assistant::tasks::news(
-                            &db,
-                            None,
-                            "info",
-                            "routine",
-                            &r.name,
-                            &format!("{}: {}", r.name, summary),
-                            None,
-                            &format!("routine-run:{run}"),
-                        );
-                    }
+                }
+                if !summary.is_empty() && (tells > 0 || (schedule && noted == 0)) {
+                    crate::assistant::tasks::news(
+                        &db,
+                        None,
+                        "info",
+                        "routine",
+                        &r.name,
+                        &format!("{}: {}", r.name, summary),
+                        None,
+                        &format!("routine-run:{run}"),
+                    );
                 }
             } else {
                 for k in keys {
