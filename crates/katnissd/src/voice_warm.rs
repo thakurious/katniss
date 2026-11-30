@@ -452,7 +452,9 @@ pub fn speak(
         let took = started.elapsed().as_secs_f64();
         if let Some((t1, m1)) = first_chunk {
             let span = made - m1;
-            if span > 1.5 {
+            // A voice far faster than real time is held back by the player (its pipe fills), so what it seems to take
+            // is the playing time, not its speed: nothing to learn (D63, measured 0.88 x on a 12 x voice).
+            if span > 1.5 && helper.floor >= 1.0 {
                 let measured = (t1.elapsed().as_secs_f64() / span).clamp(0.8, 4.0);
                 // Learn quickly when slower (a pause is worse than a moment's wait), slowly when faster.
                 let w = if measured > helper.pace { 0.6 } else { 0.25 };
