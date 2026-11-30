@@ -49,6 +49,7 @@ checks = [
     ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
     ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
     ("nothing of her answer shows before her voice says it", lambda s: s["voice-before"]["shown"] == 0 and s["voice-before"]["face"] == "done"),
+    ("her voice off: the answer shows whole at once, not after a wait", lambda s: s["voice-silent"]["shown"] == len("Three are in progress: meetings and discussions, the pacing report, and the export timeout.") and s["voice-silent"]["face"] == "done"),
     ("her words stream exactly as heard", lambda s: s["voice-stream-a"]["words"] == "Three are in progress:" and s["voice-stream-a"]["face"] == "speaking"),
     ("many lines of her words: the newest stay in view, the oldest scroll up", lambda s: s["voice-stream-long"]["newest"] is True and s["voice-stream-long"]["scrolled"] is True and s["voice-stream-long"]["face"] == "speaking"),
     ("a pause keeps what was said and the speaking shape", lambda s: s["voice-stream-b"]["words"].endswith("the pacing") and s["voice-stream-b"]["face"] == "speaking"),

@@ -29,6 +29,9 @@ stamped with when it is heard.
 | Can't | 520 × fit | still warning edge, one shake (380 ms, 7 px) | the reason and what to do |
 
 - **Radius** min(height / 2, 22). The layer surface stays one fixed size and the mask follows the pill (as before).
+- **Her voice off** (`voice.silent`, A25, D60: she answers on screen only, the talk key still listens): the answer
+  shows whole at once (no pacing to a voice) and the face stays open as long as it takes to read (≈ 15 chars/s, 4–30 s)
+  before it folds; the key's tones still play.
 - **Quiet** (Do Not Disturb, a recorded call): text only, no light, no sound. **Reduce Motion**: the ribbon is a still
   line whose brightness steps with the level; the comet is a still edge; no shake, no motes.
 - **Rest costs nothing**: the shaders draw only while visible; the `FrameAnimation` runs only while something moves.

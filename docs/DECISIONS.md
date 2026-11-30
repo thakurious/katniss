@@ -655,3 +655,13 @@ came and what couldn't; (3) this is the person's own act for the item they chose
 only when the person asks about it), never hers: attaching isn't among her tools; (4) clipboard images are kept a day in
 the cache. Amends §1.6's "redaction runs before every LLM call" for images and PDFs the person attaches themselves.
 Proposed by the agent with the request built, stated to the human for a veto.
+
+## D60. Voice in, text out (human, 2026-11-30)
+The human: "in the voice mode, i also want to have another settings option wherein its output remains text but input can
+be voice. This should be toggleable in settings. The current voice output model is a little heavy so i would use this
+mode to save resources while still having voice input." Recorded as: (1) the mode is `assistant.speak` off (Settings →
+Agents, "Katniss speaks her replies", or asking her): the talk key and the wake word still listen, she answers on screen
+only, and her voice model, her pre-rendered acknowledgements and the style voice are never loaded; (2) an answer she
+won't say shows whole at once and stays on the Island as long as it takes to read; (3) the key's tones still play (they
+say the mic opened and closed, and need no model). No earlier decision changes: the switch
+was already the person's own. Proposed by the agent with the request built (PLAN A25), stated to the human for a veto.

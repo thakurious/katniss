@@ -347,7 +347,7 @@ pub const KEYS: &[Key] = &[
         "assistant.speak",
         "agents",
         "Katniss speaks her replies",
-        "Off: she answers on screen only. She never speaks during a recorded call.",
+        "Off: you still talk to her with the Copilot key, and she answers on screen only. Her voice model is never loaded, which saves memory and the GPU. She never speaks during a recorded call.",
         Ty::Bool,
         Applies::Live,
     ),

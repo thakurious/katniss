@@ -261,9 +261,11 @@ impl Turn {
             _ => "calm",
         };
         let n = self.steps.len();
+        // `silent`: this turn is answered on screen only (her voice off, or a typed request), so its words show
+        // whole at once and stay long enough to read.
         json!({"state": self.state.word(), "text": text, "steps": self.steps[n.saturating_sub(6)..],
                "choices": if self.state == State::Asking { self.choices.clone() } else { vec![] },
-               "buttons": buttons, "tone": tone})
+               "buttons": buttons, "tone": tone, "silent": !self.speak})
     }
 }
 
@@ -942,7 +944,8 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
     }
     let t = Instant::now();
     // A short rising sound at once: she heard the key (stage 1: ≤ 150 ms).
-    let chimed = config(d).assistant.speak && chime(d, false);
+    // Also with her voice off: the sound is the mic opening, not her reply (A25).
+    let chimed = chime(d, false);
     // Holding the key while she speaks stops her at once (barge-in, A17.5); she keeps only what was heard.
     let cut = MOUTH.get().and_then(Mouth::stop);
     let source = p.get("source").and_then(Value::as_str).unwrap_or("voice");
@@ -1033,8 +1036,8 @@ pub fn released(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     c.released = Some(t);
     c.last_used = t;
     drop(convs);
-    // A short falling sound at once: she has it and is thinking.
-    if config(d).assistant.speak && chime(d, true) {
+    // A short falling sound at once: she has it and is thinking (with her voice off too: it is the mic closing).
+    if chime(d, true) {
         journal_earcon(d, conv, t, true);
     }
     proto::ok(id, json!({"conversation": conv, "said": "Got it."}))

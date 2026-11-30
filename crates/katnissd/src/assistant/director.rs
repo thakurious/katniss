@@ -1178,9 +1178,8 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         if !crate::ears::holding() {
             return;
         }
-        if speak {
-            eng::chime(&d2, false);
-        }
+        // The key's sound plays with her voice off too: it is the mic opening, not her reply (A25).
+        eng::chime(&d2, false);
         let mut convs = lock(&ENGINE.convs);
         if let Some(c) = convs.get_mut(&conv) {
             if !c.busy {

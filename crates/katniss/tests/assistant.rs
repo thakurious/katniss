@@ -4159,6 +4159,50 @@ fn ledes(fx: &Fx, from: &mut usize, seen: &mut Vec<(Instant, String, Option<u64>
     *from = all.len();
 }
 
+/// A25: her voice off (`assistant.speak = false`), a spoken request is still heard and answered, on screen only: the
+/// turn says it is silent, her face gets the whole answer at once with `silent` (so the Island neither waits for a voice
+/// nor folds before it can be read), and her voice with it says "silent: false".
+#[test]
+fn a25_voice_off_a_spoken_request_is_answered_on_screen() {
+    for (name, speaker, silent) in [("a25off", None, true), ("a25on", Some("40:0"), false)] {
+        let fx = start_director(name, "", STREAMS_SEED, speaker);
+        fx.root.tape(json!([
+            {"expect": ["battery?"], "steps": [], "final": "topic: Laptop\n[brisk] Plugged in, at eighty percent."}
+        ]));
+        let mut p = Conn::person(&fx);
+        let (_, ev) = p.turn(
+            "assistant_turn",
+            json!({"text": "battery?", "source": "voice"}),
+        );
+        let e = last(&ev);
+        assert_eq!(e["state"]["state"], "done", "{e}");
+        assert_eq!(e["say"], "Plugged in, at eighty percent.");
+        assert_eq!(e["state"]["silent"], json!(silent), "{name}: {e}");
+        let post = fx
+            .panel
+            .wait_for(Duration::from_secs(10), |v| {
+                v["op"] == "island_post"
+                    && v["activity"]["voice"]["state"] == "done"
+                    && v["activity"]["voice"]["text"] == "Plugged in, at eighty percent."
+            })
+            .unwrap_or_else(|| panic!("{name}: her face never showed the answer"));
+        assert_eq!(
+            post["activity"]["voice"]["silent"],
+            json!(silent),
+            "{name}: {post}"
+        );
+        if silent {
+            // Answered on screen only: her face stays up to be read (a spoken answer folds 1.2 s after her voice).
+            std::thread::sleep(Duration::from_millis(2500));
+            let folded = fx.panel.received().iter().rev().find_map(|v| {
+                (v["op"] == "island_post" && v["activity"]["id"] == "katniss.voice")
+                    .then(|| v["activity"]["voice"]["folded"].clone())
+            });
+            assert_eq!(folded, Some(json!(false)), "{name}: still open to read");
+        }
+    }
+}
+
 /// A22.18 (3), D57 (1): when she speaks, her words show as her voice reaches them, never ahead of it: written in a
 /// moment, they are revealed over the seconds she takes to say them, and all of it shows once said. Her sentences
 /// waiting together are said in one breath.

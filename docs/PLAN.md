@@ -4060,6 +4060,24 @@ no head SHA:
 the stream reads the PR's head before the watchers see it, so an armed merge still asks again after a push (A18.7). Not
 handled yet: a question's words (they need a read of the pending request).
 
+### A25 Voice in, text out: her voice off, the talk key still works (D60)
+
+The human (2026-11-30): "in the voice mode, i also want to have another settings option wherein its output remains text
+but input can be voice … the current voice output model is a little heavy so i would use this mode to save resources".
+The switch already existed (`assistant.speak`, Settings → Agents, "Katniss speaks her replies"; `settings_set` by voice),
+and with it off her voice model is never loaded (`voice_warm::warm_up`, her acknowledgements and the style voice are all
+behind it). It wasn't usable: a spoken request's answer reached the Island with nothing said, the Island held text it
+won't say back for 8 s, and her face folded 1.2 s after the turn ended, so the answer was never seen. Built: (1) every
+turn says whether it is answered on screen only (`state.silent`, from the turn's `speak`); (2) her face sends `silent` and
+the Island shows such an answer whole at once; (3) it stays open as long as it takes to read (about 15 characters a
+second, her own pace, 4–30 s) instead of folding 1.2 s after; (4) the key's two tones still play with her voice off (they
+are the mic opening and closing, synthesized, no model); (5) the setting's help says what the mode is for.
+
+**Acceptance:** `a25_voice_off_a_spoken_request_is_answered_on_screen` (voice off: the turn and her face say silent and
+the face is still open 2.5 s after; voice on: not silent); the face's unit test
+`an_answer_she_does_not_say_shows_whole_and_stays_to_be_read`; island harness state `voice-silent` (the whole answer at
+once).
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

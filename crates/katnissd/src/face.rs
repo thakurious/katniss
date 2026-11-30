@@ -126,6 +126,8 @@ struct Face {
     /// When the turn's state became final (done, error) and when her voice was last heard.
     settled: Option<Instant>,
     folded: bool,
+    /// The turn is answered on screen only (her voice off, or typed): its words show whole and stay to be read.
+    silent: bool,
 }
 
 impl Face {
@@ -185,6 +187,7 @@ impl Face {
         self.choices = strings(&s["choices"]);
         self.buttons = strings(&s["buttons"]);
         self.tone = s["tone"].as_str().unwrap_or("calm").to_string();
+        self.silent = s["silent"] == json!(true);
         if v.get("stopped") == Some(&json!(true)) {
             self.folded = true;
         }
@@ -312,6 +315,13 @@ fn stack(f: &Face, att: &Value) -> Value {
            "news": att["news"].as_u64().unwrap_or(0) + att["missed"].as_u64().unwrap_or(0)})
 }
 
+/// How long an answer shown but not said takes to read: about 15 characters a second (her own speaking pace, so a
+/// reply stays as long as it would have taken her to say it), at least 4 s, at most 30 s.
+fn reading_time(text: &str) -> Duration {
+    let chars = text.chars().count() as u64;
+    Duration::from_millis((chars * 1000 / 15).clamp(4_000, 30_000))
+}
+
 /// The Island activity for `f`; `quiet` keeps it to text (Do Not Disturb, a recorded call).
 fn activity(f: &Face, quiet: bool, att: &Value, work: &[Value]) -> Value {
     let state = if f.folded && f.state == "done" {
@@ -375,6 +385,7 @@ fn activity(f: &Face, quiet: bool, att: &Value, work: &[Value]) -> Value {
         "conversation": f.conv,
         "proposal": f.proposal.as_deref().map(|p| cut(p, 300)),
         "spoken": spoken_text(&f.said),
+        "silent": f.silent,
         "stack": stack(f, att),
         // In flight while it is folded (A24 follow-up): the pill stays and says what runs, until it is done.
         "work": work.iter().take(3).cloned().collect::<Vec<_>>(),
@@ -860,7 +871,14 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                 || cb
                     .as_ref()
                     .is_some_and(|c| c["pinned"] == json!(true) || c["focus"] == json!(true));
-            let wait = if card { CARD_FOLD } else { FOLD_AFTER };
+            let wait = if card {
+                CARD_FOLD
+            } else if f.silent {
+                // Nothing is said, so nothing else holds it open: long enough to read (her voice off, A25).
+                FOLD_AFTER + reading_time(&f.text)
+            } else {
+                FOLD_AFTER
+            };
             let hidden = shape == "hidden";
             if (hidden && !f.folded)
                 || (!pinned
@@ -1021,6 +1039,44 @@ mod tests {
         assert!(a.get("ttl").is_none(), "{a}");
         assert_eq!(a["voice"]["working"], 1);
         assert_eq!(a["voice"]["work"][0]["title"], "Analytics ETL health check");
+    }
+
+    #[test]
+    fn an_answer_she_does_not_say_shows_whole_and_stays_to_be_read() {
+        // Her voice off (A25): a spoken request answered on screen only.
+        let mut f = Face::default();
+        let text = "You have two meetings left today, and Robin is waiting on your review of the pricing page.";
+        f.take(&ev(
+            "done",
+            json!({"state": "done", "text": text, "buttons": [], "tone": "success", "silent": true}),
+            json!({}),
+        ));
+        assert!(f.silent);
+        let a = activity(&f, false, &json!({}), &[]);
+        assert_eq!(
+            a["voice"]["silent"], true,
+            "the Island shows it whole at once"
+        );
+        // ~90 characters: six seconds to read, where a spoken answer folds 1.2 s after her voice ends.
+        let read = reading_time(&f.text);
+        assert!(
+            read >= Duration::from_secs(5) && read <= Duration::from_secs(7),
+            "{read:?}"
+        );
+        assert_eq!(reading_time("Done."), Duration::from_secs(4));
+        assert_eq!(reading_time(&"x".repeat(2000)), Duration::from_secs(30));
+        // A spoken turn isn't silent.
+        let mut g = Face::default();
+        g.take(&ev(
+            "done",
+            json!({"state": "done", "text": text, "buttons": [], "tone": "success", "silent": false}),
+            json!({}),
+        ));
+        assert!(!g.silent);
+        assert_eq!(
+            activity(&g, false, &json!({}), &[])["voice"]["silent"],
+            false
+        );
     }
 
     #[test]

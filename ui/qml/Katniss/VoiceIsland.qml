@@ -70,8 +70,10 @@ Item {
   // Her voice is being heard right now (levels arrive 30 a second while it plays).
   readonly property bool audible: root.now - root.speechAt < 300 && !root.quiet
   property real textAt: Date.now()
-  // Text she won't say (quiet, her voice off or failing) shows whole after a while instead of never.
-  readonly property bool silentText: root.quiet || (root.now - root.textAt > 8000 && root.now - root.speechAt > 3000)
+  // Text she won't say shows whole: at once when quiet or the turn is answered on screen only (`voice.silent`: her
+  // voice off, A25), after a while when her voice is failing, instead of never.
+  readonly property bool silentText: root.quiet || !!(root.voice && root.voice.silent)
+                                     || (root.now - root.textAt > 8000 && root.now - root.speechAt > 3000)
   // What the words area shows: what she has said, or the text when she isn't going to say it.
   readonly property string shownText: root.silentText ? root.text : root.spoken
   // For the harness: the end of her words is in view, and older lines have scrolled up.
