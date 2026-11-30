@@ -201,7 +201,8 @@ impl Supervisor {
             loop {
                 let started = Instant::now();
                 let mut cmd = Command::new(&spec.exec[0]);
-                cmd.args(&spec.exec[1..])
+                crate::session_env::apply(&mut cmd)
+                    .args(&spec.exec[1..])
                     .env("KATNISS_PANEL_SOCKET", &socket)
                     .env("KATNISS_PANEL_EXTENSION", &spec.id)
                     .stdin(Stdio::null())

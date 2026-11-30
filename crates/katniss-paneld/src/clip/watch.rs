@@ -122,7 +122,8 @@ impl Watcher {
 
     fn command(&self, env: &CaptureEnv) -> Command {
         let mut cmd = Command::new("wl-paste");
-        cmd.arg("--watch")
+        crate::session_env::apply(&mut cmd)
+            .arg("--watch")
             .arg(crate::helper::locate_panel())
             .arg("clip-capture")
             .env(ENV_SOCKET, &self.socket)
