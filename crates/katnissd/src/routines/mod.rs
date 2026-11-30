@@ -247,6 +247,57 @@ pub fn known_tools(d: &Daemon) -> Vec<String> {
     out
 }
 
+/// What can't work on a card, known without the model (A26.2): a Slack or Jira tool that writes, on its lists, while
+/// that integration's write switch is off (live 2026-11-30: a routine's drafts failed on "writing to Slack is off").
+pub fn host_problems(d: &Daemon, c: &Value) -> Vec<String> {
+    let listed: Vec<String> = card::tools_on(c, "on_its_own")
+        .into_iter()
+        .chain(card::tools_on(c, "asks_first"))
+        .collect();
+    let mut out = Vec::new();
+    for (server, label) in [("slack", "Slack"), ("jira", "Jira")] {
+        let mine: Vec<&String> = listed
+            .iter()
+            .filter(|t| t.starts_with(&format!("{server}_")))
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let mut p = Map::new();
+        p.insert("server".into(), json!(server));
+        let Ok(v) = crate::connectors::remote_tools(d, &p) else {
+            out.push(format!(
+                "{label} isn't reachable now, so {} can't be checked.",
+                mine.iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            continue;
+        };
+        if v["write_back"] == json!(false) {
+            let writes: Vec<&str> = mine
+                .iter()
+                .filter(|t| {
+                    v["tools"].as_array().into_iter().flatten().any(|x| {
+                        x["name"].as_str() == Some(t.as_str())
+                            && !matches!(x["class"].as_str(), Some("read" | "local"))
+                    })
+                })
+                .map(|s| s.as_str())
+                .collect();
+            if !writes.is_empty() {
+                out.push(format!(
+                    "Writing to {label} is switched off, so {} can't be used (not even as a draft): switch it on in \
+                     Agents and integrations, or take it off the card.",
+                    writes.join(", ")
+                ));
+            }
+        }
+    }
+    out
+}
+
 fn sentence(r: &Routine) -> String {
     let c = &r.card;
     match r.state.as_str() {

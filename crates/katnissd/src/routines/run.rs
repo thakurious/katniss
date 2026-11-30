@@ -469,7 +469,15 @@ fn execute(
                 format!("A rehearsal on the last day's {} item(s).", items.len())
             }
         }
-        _ => "The person asked for a run now.".into(),
+        // Run now: a schedule does its job as if its time were now; a source looks only at what is new (live: with
+        // nothing new it went back over the day by itself).
+        _ if r.card["trigger"]["kind"] == "schedule" => {
+            "The person asked for a run now: do what it does at its time, as if that were now.".into()
+        }
+        _ if items.is_empty() => "The person asked for a run now, and nothing new has arrived since its last run: say so \
+            in one sentence and stop; don't go back over older items."
+            .into(),
+        _ => format!("The person asked for a run now: {} new item(s) in its source.", items.len()),
     };
     let message = rm::message(
         &card::now_words(now(), &d.clock),
@@ -689,6 +697,22 @@ fn finish(
                     );
                     (false, res)
                 }
+            };
+            // What the laptop knows without the model: a Slack or Jira write tool on the card while its write switch is off.
+            let host = super::host_problems(d, &r.card);
+            let (passed, result) = if host.is_empty() {
+                (passed, result)
+            } else {
+                let mut res = result.clone();
+                let mut ps = res["problems"].as_array().cloned().unwrap_or_default();
+                ps.extend(host.iter().map(|x| json!(x)));
+                res["problems"] = json!(ps);
+                res["ok"] = json!(false);
+                let _ = db.execute(
+                    "UPDATE routines SET checked_version = ?2, check_ok = 0, check_result = ?3 WHERE id = ?1",
+                    params![r.id, r.version, res.to_string()],
+                );
+                (false, res)
             };
             let problems: Vec<String> = result["problems"]
                 .as_array()
