@@ -86,6 +86,8 @@ struct Req {
     /// What waited for the person's answer in the topic in front when their words arrived: hers to answer for them
     /// with `answer_preview` when their words answer it (D57 (2)).
     gate: Option<(i64, Vec<Proposal>)>,
+    /// Typed in the console (A23, D58): it stays in the tab in front, and what it asks runs without a yes.
+    text: bool,
 }
 
 /// The preview the running turn may answer for the person (D57 (2)): set from the person's own request, used once.
@@ -115,6 +117,8 @@ struct Dir {
     placeholders: Vec<i64>,
     /// The running turn's: what waited for the person's answer when they spoke.
     gate: Option<Gate>,
+    /// The running turn was typed in text mode (A23, D58).
+    text: bool,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -680,6 +684,69 @@ fn move_turn(d: &Arc<Daemon>, from: i64, to: i64) {
 }
 
 /// The topic a turn without a `topic:` line belongs to: the one in front, else the last one used, else a new one.
+/// A new topic, even when one with that title is open (the person's own new tab).
+fn fresh_topic(d: &Arc<Daemon>, title: &str) -> Result<i64, String> {
+    let today = d.clock.day_key(now());
+    let id = eng::new_conversation(d, "voice", false)?;
+    d.db()
+        .execute(
+            "INSERT INTO assistant_topics(conversation, day, title, opened_at) VALUES(?1, ?2, ?3, ?4)",
+            params![id, today, title, now()],
+        )
+        .map_err(|e| e.to_string())?;
+    let mut convs = lock(&ENGINE.convs);
+    let c = convs.entry(id).or_insert_with(|| Conv::new(id, false));
+    c.topic = true;
+    c.title = Some(title.chars().take(60).collect());
+    crate::trace::ev(
+        "director",
+        "topic_new",
+        json!({"topic": id, "title": title}),
+    );
+    Ok(id)
+}
+
+/// The person's new tab (`console_new_tab`, A23): an empty topic they opened, kept until they close it; named by the
+/// title given, else by her first title in it.
+pub fn new_tab(d: &Arc<Daemon>, title: Option<&str>) -> Result<i64, String> {
+    if !on(d) {
+        return Err("New tabs are the director's topics: switch \"How Katniss understands you\" to the director.".into());
+    }
+    let id = fresh_topic(d, title.unwrap_or(NEW_TAB))?;
+    if title.is_none() {
+        lock(&DIR).placeholders.push(id);
+    }
+    if let Some(c) = lock(&ENGINE.convs).get_mut(&id) {
+        c.manual = true;
+    }
+    Ok(id)
+}
+
+/// The running turn was typed in text mode (A23, D58).
+pub fn text_turn() -> bool {
+    let g = lock(&DIR);
+    g.running.is_some() && g.text
+}
+
+/// A tab not named yet (a new tab, the host's "Conversation") takes `title`.
+fn name_placeholder(d: &Arc<Daemon>, id: i64, title: &str) {
+    let key = norm(title);
+    if key.is_empty() || key == norm(PLACEHOLDER) || key == norm(NEW_TAB) {
+        return;
+    }
+    if !lock(&DIR).placeholders.contains(&id) {
+        return;
+    }
+    lock(&DIR).placeholders.retain(|p| *p != id);
+    let mut q = Map::new();
+    q.insert("topic".into(), json!(id));
+    q.insert("title".into(), json!(title));
+    let _ = topic_op(d, "topic_rename", &q);
+}
+
+/// What a new tab is called until her first title names it.
+const NEW_TAB: &str = "New tab";
+
 fn default_topic(d: &Arc<Daemon>) -> i64 {
     let vis = *lock(&eng::VISIBLE);
     let pick = {
@@ -715,7 +782,7 @@ fn topic_for(d: &Arc<Daemon>, title: &str) -> Result<i64, String> {
         .any(|c| c.topic && c.title.as_deref().map(norm).as_deref() == Some(key.as_str()));
     let vis = *lock(&eng::VISIBLE);
     let placeholder = lock(&DIR).placeholders.contains(&vis);
-    if !exists && placeholder && key != norm(PLACEHOLDER) {
+    if !exists && placeholder && key != norm(PLACEHOLDER) && key != norm(NEW_TAB) {
         lock(&DIR).placeholders.retain(|p| *p != vis);
         let mut q = Map::new();
         q.insert("topic".into(), json!(vis));
@@ -1124,6 +1191,15 @@ pub fn turn(
     let mut notes = Vec::new();
     let mut replace = false;
     let mut gate = None;
+    let text_mode = p.get("mode").and_then(Value::as_str) == Some("text");
+    if text_mode {
+        notes.push(
+            "Typed in text mode: work in the tab in front (your topic line only names it); never open, switch or close \
+topics or tabs, the person does that. What they ask runs at once without a preview to confirm (their typing is their \
+yes): do it, then say what you did; don't ask \"Send it?\". Ask only when you can't tell what they mean."
+                .into(),
+        );
+    }
     match waiting.as_ref().map(|i| &i.kind) {
         Some(floor::Kind::Question { .. }) => {
             let i = waiting.clone().unwrap_or_else(|| unreachable!());
@@ -1176,6 +1252,7 @@ others keep waiting); if it's about something else, they keep waiting."
             t0: Instant::now(),
             replace,
             gate,
+            text: text_mode,
         },
     );
     // The turn's events follow on this connection; the topic it lands in is hers to choose.
@@ -1270,6 +1347,7 @@ pub fn decide(
             t0: Instant::now(),
             replace: false,
             gate: None,
+            text: false,
         },
     );
     eng::attention_changed();
@@ -1302,6 +1380,7 @@ reply with the topic line and (quiet).",
             t0: Instant::now(),
             replace: false,
             gate: None,
+            text: false,
         },
     );
 }
@@ -1520,6 +1599,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.interrupt = false;
         g.carried.clear();
         // Only the person's own words may answer what waited (not news, not an outcome she reports).
+        g.text = req.text;
         g.gate = req
             .gate
             .clone()
@@ -1553,6 +1633,14 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         |t| t.state = State::Working,
     );
     eng::attention_changed();
+    // Typed in text mode: the tab in front, now (her topic line only names it); the tab becomes the person's.
+    if req.text {
+        let to = default_topic(d);
+        if let Some(c) = lock(&ENGINE.convs).get_mut(&to) {
+            c.manual = true;
+        }
+        move_turn(d, staging, to);
+    }
     let conv = turn_body(d, staging, &req);
     let conv = conv.unwrap_or_else(|| lock(&DIR).running.unwrap_or(staging));
     // Done: the conversation it ended in is free, and kept.
@@ -1577,6 +1665,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.interrupt = false;
         g.carried.clear();
         g.gate = None;
+        g.text = false;
     }
     eng::attention_changed();
 }
@@ -1736,6 +1825,7 @@ fn stream(
 ) -> Streamed {
     let speak = req.speak;
     let news = req.why == Why::News;
+    let text = req.text;
     let started = Instant::now();
     let mut last_line = Instant::now();
     let mut got_any = false;
@@ -1785,7 +1875,11 @@ fn stream(
             return;
         }
         if running() != staging {
-            // Her topic_open moved it already.
+            // Her topic_open moved it already, or it was typed in the tab in front (text mode): a tab not named yet
+            // takes her title.
+            if text {
+                name_placeholder(d, running(), &title);
+            }
             return;
         }
         let to = topic_for(d, &title).unwrap_or_else(|_| default_topic(d));

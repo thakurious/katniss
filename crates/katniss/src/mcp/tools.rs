@@ -165,13 +165,22 @@ pub fn remote(backend: &mut dyn Backend, taken: &[&str]) -> Vec<Tool> {
                     if reads {
                         return Ok(r);
                     }
-                    Ok(json!({"status": r["status"], "preview_id": r["action"], "title": r["title"],
-                              "preview": r["preview"], "class": r["class"], "dry_run": r["dry_run"]}))
+                    Ok(ran_or(r, |r| json!({"status": r["status"], "preview_id": r["action"], "title": r["title"],
+                              "preview": r["preview"], "class": r["class"], "dry_run": r["dry_run"]})))
                 }),
             });
         }
     }
     out
+}
+
+/// A preview's reply as she reads it, unless it already ran (typed in text mode, D58): then what came of it.
+fn ran_or(r: Value, preview: impl FnOnce(&Value) -> Value) -> Value {
+    if r.get("done").is_some() && r.get("results").is_some() {
+        r
+    } else {
+        preview(&r)
+    }
 }
 
 /// Every tool, in the order a client lists them.
@@ -340,7 +349,7 @@ pub fn all() -> Vec<Tool> {
                 let draft = p.remove("draft").and_then(|d| d.as_bool()).unwrap_or(false);
                 p.insert("mode".into(), json!(if draft { "draft" } else { "send" }));
                 let r = b.call("mail_compose", Value::Object(p))?;
-                Ok(json!({"status": "waiting for the person's confirmation: nothing has been sent", "preview_id": r["action"], "preview": r["preview"]}))
+                Ok(ran_or(r, |r| json!({"status": "waiting for the person's confirmation: nothing has been sent", "preview_id": r["action"], "preview": r["preview"]})))
             }),
         op("list_jira_issues", "List the person's Jira tasks in the active sprints",
             "The Jira issues assigned to the person in an active sprint (nothing else is synced), with every field Jira holds: status, sprint with dates, story points, original and remaining estimate, time spent, priority, labels, due date, epic, and how many changes are waiting for their confirmation. Sorted by sprint. all also lists issues that left the sprint. This is the local copy of Jira.",
@@ -359,14 +368,14 @@ pub fn all() -> Vec<Tool> {
             object(vec![("key", text("The issue key, e.g. AD-12.")), ("summary", text("New one-line summary.")), ("description", text("New description (plain text).")), ("priority", pick(&["Highest", "High", "Medium", "Low", "Lowest"], "New priority.")), ("labels", json!({"type": "array", "items": {"type": "string"}, "description": "The whole new list of labels (single words)."})), ("story_points", json!({"type": ["number", "null"], "description": "New story points, or null to clear."})), ("original_estimate", text("New original estimate, e.g. 2h 30m.")), ("remaining_estimate", text("New remaining estimate, e.g. 45m.")), ("due", text("New due date YYYY-MM-DD, or empty to clear."))], &["key"]),
             Write, |b, a| {
                 let r = b.call("jira_issue_edit", Value::Object(a.clone()))?;
-                Ok(json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]}))
+                Ok(ran_or(r, |r| json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]})))
             }),
         custom("move_jira_issue", "Prepare moving a Jira task to another status",
             "Move a task to a status by the name Jira shows (To Do, In Progress, Done...). NOTHING IS CHANGED IN JIRA: it becomes a preview that waits for the person's confirmation; whether Jira allows the move from where the task is now is checked when they confirm (see list_jira_transitions).",
             object(vec![("key", text("The issue key.")), ("to", text("The status name."))], &["key", "to"]),
             Write, |b, a| {
                 let r = b.call("jira_move", Value::Object(a.clone()))?;
-                Ok(json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]}))
+                Ok(ran_or(r, |r| json!({"status": "waiting for the person's confirmation: nothing has been changed in Jira", "preview_id": r["action"], "preview": r["preview"]})))
             }),
         custom("comment_on_jira", "Prepare a Jira comment for the person to post",
             "Write a comment on an issue. NOTHING IS POSTED: it becomes a preview that waits for the person's ↵. Refused if Jira write-back is off.",

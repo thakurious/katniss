@@ -497,17 +497,48 @@ pub fn holding() -> bool {
 }
 
 /// `listen_stop`: the talk key went up. The words go to her as a turn; replies `{conversation, heard, turn?}`.
+/// A press of the talk key shorter than this is a tap: the console opens to type (A23, D58), nothing is heard.
+const TAP: Duration = Duration::from_millis(300);
+
 pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     let Some(mut h) = lock(&HOLD).take() else {
         return proto::err(Some(id), Code::NotFound, "I wasn't listening.");
     };
+    // A tap: short, and nothing said in it (a recording that already holds speech is a request).
+    let tapped = h.started.elapsed() < TAP;
+    let early = tapped.then(|| end_hold(&mut h, false));
+    let quiet = early.as_ref().is_some_and(|s| {
+        let f: Vec<f32> = s.iter().map(|x| f32::from(*x) / 32768.0).collect();
+        crate::levels::level_of(&f) < 0.2
+    });
+    if tapped && quiet {
+        crate::trace::ev(
+            "ears",
+            "tap",
+            json!({"held_ms": h.started.elapsed().as_millis() as u64}),
+        );
+        crate::face::level("mic", 0.0, None);
+        // Her listening face goes; the console comes with the typing line focused.
+        crate::face::dismiss();
+        let mut q = Map::new();
+        q.insert("focus".into(), json!(true));
+        let _ = crate::assistant::engine::console_op(d, "console_open", &q);
+        crate::assistant::engine::attention_changed();
+        return proto::ok(
+            id,
+            json!({"conversation": h.conv, "tap": true, "said": "Type to me."}),
+        );
+    }
     let tail = h.started.elapsed() < MAX_HOLD;
     crate::trace::ev(
         "ears",
         "key_up",
         json!({"held_ms": h.started.elapsed().as_millis() as u64}),
     );
-    let samples = end_hold(&mut h, tail);
+    let samples = match early {
+        Some(s) => s,
+        None => end_hold(&mut h, tail),
+    };
     let conv = h.conv;
     if let Some(dir) = &h.call_dir {
         let _ = crate::meetings::add_spoken_request(dir, h.started_unix_ms, unix_ms());

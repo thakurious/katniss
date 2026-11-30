@@ -29,10 +29,12 @@ blocks[], buttons[]}]`, `overview[{conversation, subject, state, thinking, text}
 **A turn** (newest at the bottom): what you said after your cold white tick (`islandYou`); her **lede** (body + 5, medium),
 her words as heard while she speaks, whole after (D57 (1)): when the turn speaks, `reveal` says how much of the lede her voice
 has reached (UTF-16 units, to the end of the word being said; words her voice won't say come once nothing is left to say)
-and the lede never shows past it; without `reveal` (typed, voice off) it types in as she writes. New characters type in (a
-character a frame at least, quicker when behind) and fade in over the last few (`islandInk` from 15 % to full); how far each
-turn has shown is kept by the view, so a redraw never plays it again, and a tab opened later shows its text at once. Reduce
-Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
+and the lede never shows past it; without `reveal` (typed, voice off) it types in as she writes. It types in a word at a time
+(45 ms a word, quicker when far behind), the newest word fading in over `voiceStepMs` as its own plain-text item placed where
+the wrap will put it; nothing is drawn as rich text per frame (A23: per-character colours crashed the live shell). Shown text
+is never taken back; how far each turn has shown is kept by the view, and a tab opened later shows its text at once. The
+console keeps its rows and cards between posts and replaces only what changed (a post several times a second while she
+speaks must not build them again). Reduce Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
 **preview** framed in her light with Send and Don't send; up to three **suggestions**, each something to say.
 
 **Results** (`{type: "results", title, columns[], rows[{cells[], entity?, said}], total, matched, where?, sort?, selected?,
@@ -46,11 +48,19 @@ arrive in one short stagger (≤ 8); a tab's bead widens when shown; a backgroun
 stills. Only the comet, a tab's mote and a breathing bead loop, as render-thread animators: 0 % at rest.
 
 **Every gesture is an op** (D40), sent as an island action the daemon maps: `tab:N` → `console_show`, `row:N` →
-`card_select`, `say:<text>` / `suggest:<text>` → a typed turn, `send` / `cancel` → `assistant_answer`, `focus:1` →
-`console_state`, `close` (Esc) → `console_close`.
+`card_select`, `say:<text>` / `suggest:<text>` → a typed turn in text mode, `send` / `cancel` → `assistant_answer`,
+`focus:1` → `console_state`, `close` (Esc) → `console_close`, `newtab` → `console_new_tab`, `closetab:N` →
+`console_close_tab {stream}`.
+
+**Text mode** (A23, D58): a tap of the talk key (under 300 ms, nothing said) opens the Console shape with the typing line
+focused ("Type to Katniss, or hold Super Alt A to talk"). What is typed runs without a yes, in the tab in front. The tabs
+are the person's: the strip shows whenever the shape is Console, with a **+** after the tabs (a new, empty tab, in front) and
+a **×** on the tab in front and on a hovered tab (`islandTrackHover` on hover, `islandDim` icon); a tab the person opened or
+typed in stays until closed. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
+(nothing typed) closes the tab in front, Ctrl Tab / Ctrl Shift Tab the next / previous tab.
 
 **Focus:** only when asked (`WlrKeyboardFocus.OnDemand` while the shape is Console); never on an announcement, a new tab or a
 live update. Esc folds and gives it back.
 
-**Not yet built (2026-11-29):** Ctrl 1–9 / Ctrl 0 / Ctrl Tab / ↑↓ in the card (`02-keyboard.md` lists them; voice and clicks
-work), the talk key's tap to type, an entity's detail opened inside its card, history above the current turn.
+**Not yet built (2026-11-30):** Ctrl 1–9 / Ctrl 0 / ↑↓ in the card (`02-keyboard.md` lists them; voice and clicks work), an
+entity's detail opened inside its card, history above the current turn.

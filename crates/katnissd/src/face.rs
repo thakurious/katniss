@@ -544,6 +544,8 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
                     json!(text.chars().take(2000).collect::<String>()),
                 );
                 q.insert("source".into(), json!("typed"));
+                // Typed in her console: text mode (A23, D58).
+                q.insert("mode".into(), json!("text"));
                 engine::turn(d, 0, &q, &tx);
             }
         }
@@ -552,6 +554,17 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
             q.insert("focus".into(), json!(a.ends_with('1')));
             let _ = engine::console_op(d, "console_state", &q);
             crate::assistant::engine::attention_changed();
+        }
+        // The person's own tabs (A23): a new one, or one closed.
+        "newtab" => {
+            let _ = engine::console_op(d, "console_new_tab", &Map::new());
+        }
+        a if a.starts_with("closetab:") => {
+            if let Ok(n) = a["closetab:".len()..].parse::<i64>() {
+                let mut q = Map::new();
+                q.insert("stream".into(), json!(n));
+                let _ = engine::console_op(d, "console_close_tab", &q);
+            }
         }
         "close" => {
             let _ = engine::console_op(d, "console_close", &Map::new());

@@ -22,8 +22,52 @@ Item {
 
   // A clicked tab shows as chosen at once; the daemon's answer confirms it (a click felt laggy waiting for it).
   property int pendingTab: -1
-  onBlockChanged: if (root.pendingTab >= 0 && root.block && root.block.visible === root.pendingTab)
-    root.pendingTab = -1
+  onBlockChanged: {
+    if (root.pendingTab >= 0 && root.block && root.block.visible === root.pendingTab)
+      root.pendingTab = -1
+    root.sync()
+  }
+  Component.onCompleted: root.sync()
+
+  // The console is sent again several times a second while she speaks. What didn't change keeps the very same object,
+  // so nothing in the view is built again (A23: a fresh array every time rebuilt every tab and turn, and her text
+  // started over, "the console flickers every second").
+  // How many turn rows and cards were built (the harness checks a live update builds none).
+  property int rowsBuilt: 0
+  property int cardsBuilt: 0
+  property var stableTabs: []
+  property var stableOverview: []
+  property var turnKeys: []
+  property var turnBy: ({})
+  function same(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b)
+  }
+  function sync() {
+    const b = root.block || {}
+    const tabs = b.tabs || []
+    if (!root.same(tabs, root.stableTabs))
+      root.stableTabs = tabs
+    const ov = b.overview || []
+    if (!root.same(ov, root.stableOverview))
+      root.stableOverview = ov
+    const turns = b.turns || []
+    const keys = turns.map(t => String(b.visible) + ":" + String(t.turn))
+    const next = {}
+    let changed = false
+    for (let i = 0; i < turns.length; i++) {
+      const old = root.turnBy[keys[i]]
+      if (old && root.same(old, turns[i]))
+        next[keys[i]] = old
+      else {
+        next[keys[i]] = turns[i]
+        changed = true
+      }
+    }
+    if (changed || Object.keys(root.turnBy).length !== keys.length)
+      root.turnBy = next
+    if (keys.join("|") !== root.turnKeys.join("|"))
+      root.turnKeys = keys
+  }
   // Cards already shown: redrawn without their arrival (a tab switch or a filter must not replay it).
   property var seen: ({})
   function firstTime(key) {
@@ -47,9 +91,8 @@ Item {
   }
 
   readonly property string shape: root.block && root.block.shape ? String(root.block.shape) : "card"
-  readonly property var tabs: root.block && root.block.tabs ? root.block.tabs : []
-  readonly property var turns: root.block && root.block.turns ? root.block.turns : []
-  readonly property var overview: root.block && root.block.overview ? root.block.overview : []
+  readonly property var tabs: root.stableTabs
+  readonly property var overview: root.stableOverview
   readonly property bool working: {
     for (let i = 0; i < root.tabs.length; i++)
       if (root.tabs[i].visible && root.tabs[i].glyph === "thinking")
@@ -85,6 +128,49 @@ Item {
     s = s.replace(/`([^`]+)`/g, "<font face=\"" + Type.mono + "\">$1</font>")
     s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "<a href=\"$2\">$1</a>")
     return s
+  }
+
+  // ---- her words typed in (D57 (1), A23) ----
+  // How far each turn's text has shown (`stream:turn` → {text, n}): a turn's row can be built again (a tab shown
+  // again), and what was shown stays shown.
+  property var revealed: ({})
+  function keep(key, text, n) {
+    if (Object.keys(root.revealed).length > 200)
+      root.revealed = ({})
+    root.revealed[key] = {"text": text, "n": n}
+  }
+  // The same words, when the text changed only in spaces and markup (her draft becoming her answer): how much of the
+  // new text the first `n` characters of the old one cover.
+  function carry(old, n, now) {
+    const skip = c => c === " " || c === "\n" || c === "\t" || "*_`#>|".indexOf(c) >= 0
+    let i = 0
+    let j = 0
+    while (i < n && j < now.length) {
+      if (skip(old[i])) {
+        i++
+        continue
+      }
+      if (skip(now[j])) {
+        j++
+        continue
+      }
+      if (old[i].toLowerCase() !== now[j].toLowerCase())
+        break
+      i++
+      j++
+    }
+    return j
+  }
+  // The end of the word after `from` (with the spaces after it), at most `limit`.
+  function wordEnd(text, from, limit) {
+    let i = from
+    while (i < limit && /\s/.test(text[i]))
+      i++
+    while (i < limit && !/\s/.test(text[i]))
+      i++
+    while (i < limit && /\s/.test(text[i]))
+      i++
+    return Math.max(i, Math.min(from + 1, limit))
   }
 
   // ---- her thread: the console's top edge ----
@@ -162,7 +248,8 @@ Item {
     // ---- tabs on the thread ----
     Row {
       id: tabRow
-      visible: root.tabs.length > 1 || root.shape === "overview"
+      // The person's tabs (A23): always there while typing, with a new-tab button.
+      visible: root.tabs.length > 1 || root.shape === "overview" || root.shape === "console"
       width: root.width - Tokens.px(64)
       clip: true
       x: Tokens.px(16)
@@ -176,7 +263,8 @@ Item {
           readonly property bool on: root.shape !== "overview"
                                      && (root.pendingTab >= 0 ? root.pendingTab === tab.modelData.stream : !!tab.modelData.visible)
           readonly property string glyph: String(tab.modelData.glyph || "")
-          width: tabBody.implicitWidth + Tokens.px(24)
+          readonly property bool closable: tab.on || tabMouse.containsMouse || closeTabMouse.containsMouse
+          width: tabBody.implicitWidth + Tokens.px(24) + (tab.closable ? Tokens.px(18) : 0)
           height: Tokens.px(30)
           Rectangle {
             anchors.fill: parent
@@ -218,7 +306,8 @@ Item {
           }
           Row {
             id: tabBody
-            anchors.centerIn: parent
+            x: Tokens.px(12)
+            anchors.verticalCenter: parent.verticalCenter
             spacing: Tokens.px(7)
             Item {
               visible: tab.glyph === "thinking"
@@ -305,6 +394,52 @@ Item {
               root.action("tab:" + tab.modelData.stream)
             }
           }
+          // Close it (A23): the person's tabs go only when they close them.
+          Rectangle {
+            visible: tab.closable
+            z: 1
+            anchors.right: parent.right
+            anchors.rightMargin: Tokens.px(6)
+            anchors.verticalCenter: parent.verticalCenter
+            width: Tokens.px(18)
+            height: width
+            radius: width / 2
+            color: closeTabMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+            Icon {
+              anchors.centerIn: parent
+              name: "x"
+              size: Tokens.px(11)
+              color: Tokens.islandDim
+            }
+            MouseArea {
+              id: closeTabMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.action("closetab:" + tab.modelData.stream)
+            }
+          }
+        }
+      }
+      // A new tab of the person's own (A23).
+      Rectangle {
+        visible: root.shape === "console"
+        width: Tokens.px(30)
+        height: width
+        radius: width / 2
+        color: newTabMouse.containsMouse ? Tokens.islandTrackHover : "transparent" // ds-allow: no fill at rest
+        Icon {
+          anchors.centerIn: parent
+          name: "plus"
+          size: Tokens.px(14)
+          color: Tokens.islandDim
+        }
+        MouseArea {
+          id: newTabMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.action("newtab")
         }
       }
       // The tabs that don't fit: a click (or "show me everything") opens the overview of all of them.
@@ -406,17 +541,36 @@ Item {
         bottomPadding: Tokens.px(16)
         spacing: Tokens.px(12)
         Repeater {
-          model: root.turns
+          model: root.turnKeys
           delegate: Column {
             id: turn
+            // Its key (`stream:turn`); what it shows is looked up, so the row stays while its content changes.
             required property var modelData
+            readonly property var t: root.turnBy[turn.modelData] || ({})
+            // Its cards, swapped only when they changed (each swap builds them again).
+            property var blocks: []
+            property var buttons: []
+            property string cardsJson: ""
+            function refresh() {
+              const j = JSON.stringify([turn.t.blocks || [], turn.t.buttons || []])
+              if (j !== turn.cardsJson) {
+                turn.cardsJson = j
+                turn.buttons = turn.t.buttons || []
+                turn.blocks = turn.t.blocks || []
+              }
+            }
+            onTChanged: turn.refresh()
+            Component.onCompleted: {
+              root.rowsBuilt++
+              turn.refresh()
+            }
             x: Tokens.px(18)
             width: root.width - Tokens.px(36)
             spacing: Tokens.px(12)
             // What you said, after your cold white tick.
             Row {
               spacing: Tokens.px(8)
-              visible: !!turn.modelData.heard
+              visible: !!turn.t.heard
               Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Tokens.px(14)
@@ -427,7 +581,7 @@ Item {
               }
               Text {
                 width: turn.width - Tokens.px(22)
-                text: turn.modelData.heard || ""
+                text: turn.t.heard || ""
                 color: Tokens.islandDim
                 wrapMode: Text.Wrap
                 font.family: Type.sans
@@ -435,63 +589,156 @@ Item {
                 font.pixelSize: Type.caption.size
               }
             }
-            // Her lede: her answer as she writes it (D55 (1): shown, not paced to her voice). New words are revealed
-            // smoothly and whole (2026-11-29: the karaoke of her spoken lines jumped once a second, dropped the sentences
-            // her voice skipped and glued her acknowledgement on). A tab opened later shows its text at once.
-            Text {
+            // Her lede, typed in a word at a time, each new word fading in (D57 (1), A23). When the turn speaks, only as
+            // far as her voice has got (`reveal`); else as she writes it. Plain text in three pieces: what is in, the word
+            // coming in (its own item, its opacity animated), and an invisible copy of both that places that word where
+            // the text will wrap. No rich text is rebuilt per frame (2026-11-30: per-character colours every frame crashed
+            // the shell's renderer).
+            Item {
               id: lede
-              readonly property string full: String(turn.modelData.lede || "")
-              property int shown: full.length
-              property string was: full
+              readonly property string full: String(turn.t.lede || "")
+              readonly property bool synced: turn.t.reveal !== undefined && turn.t.reveal !== null
+              readonly property int target: lede.synced ? Math.max(0, Math.min(lede.full.length, Number(turn.t.reveal))) : lede.full.length
+              readonly property bool live: ["working", "heard", "listening"].indexOf(String(turn.t.state)) >= 0
+              // In (solid) up to `from`; the word from `from` to `to` is coming in.
+              property int from: 0
+              property int to: 0
+              property string was: ""
+              // Set once it has taken over what was shown (a change before that is its own creation, not new text).
+              property bool ready: false
               width: turn.width
-              visible: text.length > 0
+              height: Math.max(solid.implicitHeight, lede.to > lede.from ? coming.y + lede.lineH : 0)
+              visible: lede.to > 0
+              function start() {
+                const was = root.revealed[turn.modelData]
+                let n
+                if (root.reduceMotion)
+                  n = lede.target
+                else if (was)
+                  // What was shown stays shown (never taken back).
+                  n = Math.min(lede.full.length, root.carry(was.text, was.n, lede.full))
+                else
+                  // A turn met for the first time while it is still being written or said types in; one opened later shows.
+                  n = (lede.live || (lede.synced && lede.target < lede.full.length)) ? 0 : lede.target
+                lede.from = n
+                lede.to = n
+                lede.was = lede.full
+                root.keep(turn.modelData, lede.full, n)
+                lede.ready = true
+              }
+              Component.onCompleted: lede.start()
               onFullChanged: {
-                // Keep what is already shown when the new text begins the same way (her final answer after the draft).
-                let k = 0;
-                const n = Math.min(lede.shown, lede.was.length, lede.full.length);
-                while (k < n && lede.was.charCodeAt(k) === lede.full.charCodeAt(k))
-                  k++;
-                lede.shown = root.reduceMotion ? lede.full.length : k;
-                lede.was = lede.full;
+                // A row going away (its tab switched off) sees no text for a moment: what it showed stays recorded.
+                if (!lede.ready || !root.turnBy[turn.modelData])
+                  return
+                if (lede.was !== lede.full) {
+                  const n = Math.min(lede.to, root.carry(lede.was, lede.to, lede.full))
+                  lede.from = Math.min(lede.from, n)
+                  lede.to = n
+                  lede.was = lede.full
+                }
+                root.keep(turn.modelData, lede.full, lede.to)
+              }
+              onTargetChanged: if (root.reduceMotion) {
+                lede.from = lede.target
+                lede.to = lede.target
               }
               Timer {
-                interval: 16 // ds-allow: one frame of the reveal, not a motion duration
+                id: typing
+                // A word a step: quicker when far behind (a tab shown again, her text written ahead of her voice).
+                interval: lede.target - lede.to > 80 ? 16 : 45 // ds-allow: typing pace, not a motion duration
                 repeat: true
-                running: lede.shown < lede.full.length
+                running: !root.reduceMotion && lede.to < lede.target
                 onTriggered: {
-                  const behind = lede.full.length - lede.shown;
-                  lede.shown = Math.min(lede.full.length, lede.shown + Math.max(1, Math.ceil(behind / 18)));
+                  lede.from = lede.to
+                  lede.to = root.wordEnd(lede.full, lede.to, lede.target)
+                  coming.opacity = 0
+                  fadeIn.restart()
+                  root.keep(turn.modelData, lede.full, lede.to)
                 }
               }
-              text: {
-                if (lede.shown >= lede.full.length)
-                  return lede.full;
-                // Never half a word: up to the last space within what is revealed.
-                const cut = lede.full.lastIndexOf(" ", lede.shown);
-                return lede.full.slice(0, cut > 0 ? cut : 0);
+              // Where the solid text's last line ends (its lines as laid out): the coming word starts there, or on the next
+              // line when it doesn't fit (as the wrap will put it once it is in).
+              property real lastX: 0
+              property real lastY: 0
+              property real lineH: Type.body.lineHeight + 6
+              Text {
+                id: solid
+                width: parent.width
+                text: lede.full.slice(0, lede.from)
+                textFormat: Text.PlainText
+                color: Tokens.islandInk
+                wrapMode: Text.Wrap
+                font.family: Type.sans
+                font.features: Type.features
+                font.pixelSize: Type.body.size + 5
+                font.weight: Font.Medium
+                lineHeight: lede.lineH
+                lineHeightMode: Text.FixedHeight
+                onLineLaidOut: line => {
+                  lede.lastX = line.implicitWidth
+                  lede.lastY = line.y
+                }
+                onTextChanged: if (solid.text.length === 0) {
+                  lede.lastX = 0
+                  lede.lastY = 0
+                }
               }
-              color: Tokens.islandInk
-              wrapMode: Text.Wrap
-              font.family: Type.sans
-              font.features: Type.features
-              font.pixelSize: Type.body.size + 5
-              font.weight: Font.Medium
-              lineHeight: Type.body.lineHeight + 6
-              lineHeightMode: Text.FixedHeight
+              TextMetrics {
+                id: wordWidth
+                font: solid.font
+                text: lede.full.slice(lede.from, lede.to).trim()
+              }
+              TextMetrics {
+                id: spaceWidth
+                font: solid.font
+                text: "x x"
+              }
+              TextMetrics {
+                id: xWidth
+                font: solid.font
+                text: "xx"
+              }
+              Text {
+                id: coming
+                // After a space the word starts one space on; a word that doesn't fit goes to the next line.
+                readonly property real gap: lede.from > 0 && /[ \t]/.test(lede.full[lede.from - 1]) ? spaceWidth.advanceWidth - xWidth.advanceWidth : 0
+                readonly property bool wraps: lede.from > 0 && lede.lastX + coming.gap + wordWidth.advanceWidth > lede.width
+                x: lede.from === 0 || coming.wraps ? 0 : lede.lastX + coming.gap
+                y: lede.from === 0 ? 0 : (coming.wraps ? lede.lastY + lede.lineH : lede.lastY)
+                text: lede.full.slice(lede.from, lede.to).trim()
+                textFormat: Text.PlainText
+                color: Tokens.islandInk
+                font: solid.font
+                lineHeight: lede.lineH
+                lineHeightMode: Text.FixedHeight
+                NumberAnimation {
+                  id: fadeIn
+                  target: coming
+                  property: "opacity"
+                  from: 0
+                  to: 1
+                  duration: Motion.voiceStepMs
+                  easing.type: Easing.OutCubic
+                  // All in: the word joins the text.
+                  onFinished: if (lede.to >= lede.target)
+                    lede.from = lede.to
+                }
+              }
             }
             // One step line: live while she works, then what she checked and how long it took.
             Row {
-              visible: !!turn.modelData.step
+              visible: !!turn.t.step
               spacing: Tokens.px(8)
               Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: !!turn.modelData.step && !turn.modelData.step.live
+                visible: !!turn.t.step && !turn.t.step.live
                 name: "check"
                 size: Tokens.px(13)
                 color: Tokens.islandSuccess
               }
               Text {
-                text: turn.modelData.step ? turn.modelData.step.text : ""
+                text: turn.t.step ? turn.t.step.text : ""
                 color: Tokens.islandDim
                 font.family: Type.sans
                 font.features: Type.features
@@ -499,7 +746,7 @@ Item {
               }
             }
             Repeater {
-              model: turn.modelData.blocks || []
+              model: turn.blocks
               delegate: Loader {
                 id: block
                 required property var modelData
@@ -510,8 +757,9 @@ Item {
                                                                                                              : block.modelData.type === "preview" ? previewFrame : textBlock
                 // Each card declares what it draws; the Loader hands it over.
                 onLoaded: {
+                    root.cardsBuilt++
                     root.hand(item, "b", block.modelData)
-                    root.hand(item, "buttons", turn.modelData.buttons || [])
+                    root.hand(item, "buttons", turn.buttons)
                 }
               }
             }
@@ -554,12 +802,32 @@ Item {
             }
           }
           Keys.onEscapePressed: root.action("close")
+          // The person's tabs from the keyboard (A23; View-pool keys, 02-keyboard): Ctrl Shift N a new tab, Ctrl Delete
+          // (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous.
+          Keys.onPressed: event => {
+            const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+            const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+            if (ctrl && shift && event.key === Qt.Key_N) {
+              root.action("newtab")
+              event.accepted = true
+            } else if (ctrl && event.key === Qt.Key_Delete && input.text.length === 0 && root.block && root.block.visible) {
+              root.action("closetab:" + root.block.visible)
+              event.accepted = true
+            } else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && root.tabs.length > 1) {
+              const back = shift || event.key === Qt.Key_Backtab
+              let i = root.tabs.findIndex(t => t.visible)
+              i = (i + (back ? root.tabs.length - 1 : 1)) % root.tabs.length
+              root.pendingTab = root.tabs[i].stream
+              root.action("tab:" + root.tabs[i].stream)
+              event.accepted = true
+            }
+          }
         }
         Text {
           visible: input.text.length === 0
           anchors.verticalCenter: parent.verticalCenter
           x: Tokens.px(16)
-          text: "Ask, or hold Super Alt A to talk"
+          text: "Type to Katniss, or hold Super Alt A to talk"
           color: Tokens.islandDim
           font.family: Type.sans
           font.pixelSize: Type.body.size

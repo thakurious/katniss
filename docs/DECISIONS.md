@@ -626,3 +626,20 @@ reading of their words is kept with the turn (`assistant_turns.timing.answered_p
 gate stays (instant, no model); a button or ↵ is unchanged; social posts stay ↵ (D26). Amends D31 and D56 (3) ("the model
 never confirms") for the director only: she still never confirms on her own judgment; agents on the MCP keep D25. Proposed
 by the agent as the first of the two options written in A22.18 (4); the human asked to build it.
+
+## D58. Text mode: what the person types runs, in the tab in front, in tabs they open and close (human, 2026-11-30)
+The human: "since katniss is taking a lot of time to develop, i want to develop a text mode there. Where I can type the query
+and it does the same thing. I should also be able to open and close tabs manually. In typing mode it should NOT
+automatically create new tabs and it should NOT ask for explicit yes/no, it should just do what I said." Asked the scope,
+they chose: **everything** runs without a yes (deletes included), text mode opens with **a tap of the talk key**, tabs are
+**strictly manual**, and the typed-in text is redone without the flicker in the same piece of work. Recorded as PLAN A23:
+(1) a request typed in her console (its typing line, a suggestion chip) is **text mode**; voice is unchanged; (2) in text
+mode **nothing waits for a yes**: a call that would make a preview or be held for the person runs at once, as the
+person's own yes would run it (the same path, journaled with the turn as `ran_typed` and traced `text_mode_ran`), and she
+is told it ran; she still asks a question when she can't tell what they mean; (3) **the tabs are the person's**: a typed
+request goes to the tab in front (a new tab only when there is none at all), her topic line only names a tab that has no
+name yet, her tools that open, switch or close tabs are refused in a typed turn; the person opens tabs (+, Ctrl Shift N),
+closes them (×, Ctrl Delete with nothing typed) and moves between them (a click, Ctrl Tab / Ctrl Shift Tab); a tab they
+opened or typed in stays until they close it; (4) a **tap** of the talk key (shorter than 300 ms) opens the console with
+the typing line focused; holding it talks as before. Amends D31 and D56 (3) for text mode only (a misheard sentence can't
+happen there; a misread one can, and the human accepted that); voice keeps the yes, D57 (2) included.

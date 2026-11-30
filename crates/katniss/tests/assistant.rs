@@ -1621,6 +1621,7 @@ while True:
         "the mic's level reaches the Island"
     );
     let t0 = Instant::now();
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["ok"], json!(true), "{r}");
     assert_eq!(r["heard"], "Set a 25 minute timer for tea.");
@@ -1685,6 +1686,7 @@ while True:
         .count();
     p.call("listen_start", json!({"conversation": conv}));
     std::thread::sleep(Duration::from_millis(100));
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["said"], "I didn't catch that.", "{r}");
     assert!(
@@ -1826,6 +1828,7 @@ for line in sys.stdin:
     let conv = p.call("listen_start", json!({}))["conversation"]
         .as_i64()
         .unwrap();
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["said"], "That didn't sound like you.", "{r}");
     assert!(fx.panel.received().iter().all(|v| v["op"] != "timer_start"));
@@ -1833,6 +1836,7 @@ for line in sys.stdin:
     // The person asks: the preview waits for a yes.
     say("tell Jazer the build is ready", json!([0.98, 0.2, 0.0]));
     p.call("listen_start", json!({"conversation": conv}));
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["ok"], json!(true), "{r}");
     let end = Instant::now() + Duration::from_secs(20);
@@ -1848,6 +1852,7 @@ for line in sys.stdin:
     // Someone else says yes: nothing is sent.
     say("yes", json!([0.3, 0.95, 0.0]));
     p.call("listen_start", json!({"conversation": conv}));
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(
         r["said"], "That didn't sound like you, so nothing was sent.",
@@ -1859,6 +1864,7 @@ for line in sys.stdin:
     // The person's own short yes (judged at the middle zone) sends it, once.
     say("yes", json!([0.55, 0.835, 0.0]));
     p.call("listen_start", json!({"conversation": conv}));
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["ok"], json!(true), "{r}");
     let end = Instant::now() + Duration::from_secs(10);
@@ -3366,6 +3372,11 @@ while True:
 }
 
 /// Holds the talk key for one request: the ears hear `text`.
+/// The talk key held as a person holds it (a press under 300 ms with nothing heard is a tap: the console to type).
+fn held() {
+    std::thread::sleep(Duration::from_millis(350));
+}
+
 fn speak(p: &mut Conn, fx: &Fx, n: usize, text: &str) -> Value {
     let path = fx.root.0.join("heard.txt");
     let mut lines: Vec<String> = std::fs::read_to_string(&path)
@@ -3378,7 +3389,8 @@ fn speak(p: &mut Conn, fx: &Fx, n: usize, text: &str) -> Value {
     std::fs::write(&path, lines.join("\n")).unwrap();
     let r = p.call("listen_start", json!({}));
     assert_eq!(r["ok"], json!(true), "{r}");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(400));
+    held();
     let r = p.call("listen_stop", json!({}));
     assert_eq!(r["heard"], text, "{r}");
     r
@@ -4289,9 +4301,19 @@ fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
     assert_eq!(e["say"], "Sent to Jazer.", "{e}");
     assert_eq!(e["state"]["state"], "done", "{e}");
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "sent once");
-    let kept: String = fx.root.one(
-        "SELECT timing FROM assistant_turns WHERE timing LIKE '%answered_preview%' ORDER BY id DESC LIMIT 1",
-    );
+    // The turn is saved just after its last event.
+    let end = Instant::now() + Duration::from_secs(5);
+    let kept: String = loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE timing LIKE '%answered_preview%'");
+        if n > 0 || Instant::now() > end {
+            break fx.root.one(
+                "SELECT timing FROM assistant_turns WHERE timing LIKE '%answered_preview%' ORDER BY id DESC LIMIT 1",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(
         kept.contains("yes good"),
         "her reading is kept with the turn: {kept}"
@@ -4388,4 +4410,94 @@ fn a22_a_changed_preview_replaces_only_its_own_and_some_can_be_answered() {
         "the message still waits"
     );
     no_mismatch(&fx.root);
+}
+
+fn typed_text(p: &mut Conn, text: &str) -> (Value, Vec<Value>) {
+    p.turn(
+        "assistant_turn",
+        json!({"text": text, "source": "typed", "speak": false, "mode": "text"}),
+    )
+}
+
+/// A23, D58: typed in text mode, what she does runs at once (no preview waits for a yes), in the tab in front (her topic
+/// line names another, she tries to open a topic: refused); the person's own new tab takes the next request and her
+/// title; a tap of the talk key opens the console to type.
+#[test]
+fn a23_typed_requests_run_at_once_in_the_tab_in_front_and_tabs_are_the_persons() {
+    let fx = start_director("dtext", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["battery?"], "steps": [], "final": "topic: Laptop\n[brisk] Plugged in."},
+        {"expect": ["Heard (typed): \"tell Jazer on Slack I'm on it\"", "Typed in text mode"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "ran at once"},
+                   {"tool": "topic_open", "args": {"title": "Jazer"}, "expect": "In text mode"}],
+         "final": "topic: Jazer\n[calm] Sent to Jazer."},
+        {"expect": ["what's the time", "Typed in text mode"], "steps": [], "final": "topic: Time\n[brisk] Ten past one."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "battery?");
+    let laptop = last(&ev)["conversation"].as_i64().unwrap();
+    let (_, ev) = typed_text(&mut p, "tell Jazer on Slack I'm on it");
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "done", "nothing waits for a yes: {e}");
+    assert_eq!(e["say"], "Sent to Jazer.");
+    assert_eq!(
+        e["conversation"],
+        json!(laptop),
+        "the tab in front, not a new one: {e}"
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        1,
+        "sent, once, without a yes"
+    );
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'"),
+        0
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    let ran: String = loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE timing LIKE '%ran_typed%'");
+        if n > 0 || Instant::now() > end {
+            break fx.root.one(
+                "SELECT timing FROM assistant_turns WHERE timing LIKE '%ran_typed%' ORDER BY id DESC LIMIT 1",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        ran.contains("Message U07JAZER"),
+        "kept with the turn: {ran}"
+    );
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_topics"),
+        1,
+        "no topic of hers was opened"
+    );
+    // The person's own new tab: in front, empty, and the next typed request goes there and names it.
+    let r = p.call("console_new_tab", json!({}));
+    let tab = r["stream"].as_i64().expect("a new tab");
+    console_when(&fx, |c| {
+        c["visible"] == json!(tab)
+            && c["shape"] == "console"
+            && c["tabs"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|x| x["stream"] == json!(tab)))
+    });
+    let (_, ev) = typed_text(&mut p, "what's the time");
+    assert_eq!(last(&ev)["conversation"], json!(tab), "{}", last(&ev));
+    let c = console_when(&fx, |c| titles(c).contains(&"Time".to_string()));
+    assert!(titles(&c).contains(&"Laptop".to_string()), "{c}");
+    no_mismatch(&fx.root);
+    // A tap of the talk key: the console, focused to type; nothing heard, no turn.
+    let _ = p.call("console_close", json!({}));
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["tap"], json!(true), "{r}");
+    console_when(&fx, |c| {
+        c["shape"] == "console" && c["focus"] == json!(true)
+    });
 }

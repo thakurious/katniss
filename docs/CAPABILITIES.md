@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 110 op-only, 35 excluded
+### Katniss (`katnissd`): 54 voice-ready, 110 op-only, 36 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -559,6 +559,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_split` | — | — | — | none | — | excluded: her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes |
 | `assistant_note` | — | — | — | none | — | excluded: her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes |
 | `assistant_say` | — | — | — | none | — | excluded: her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes |
+| `console_new_tab` | — | — | — | none | — | excluded: the person's own new-tab button and key in her console (A23); by voice a new tab is her topic_open |
 | `assistant_confirm` | — | — | — | none | — | excluded: her own answer_preview tool: the person's own words answering the preview in front, run by the host only within the turn they started (D57 (2)); the person's own yes is confirm_answer |
 | `console_state` | — | — | — | none | — | excluded: the console's own report of what it shows (A21.6): the view's plumbing, given to her as context, never an action |
 | `news_inject` | — | — | — | none | — | excluded: test plumbing: news from a fake event source for spike P3 and the tests, refused unless the daemon runs with KATNISS_FAKE_EVENTS=1 |

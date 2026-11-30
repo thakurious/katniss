@@ -211,7 +211,8 @@ ShellRoot {
           "consoleFocus": view.consoleFocus,
           "tabsShown": view.consoled ? (shell.consoleProp("shownTabs", []) || []).length : 0,
           "tabsAll": view.consoled ? (shell.consoleProp("tabs", []) || []).length : 0,
-          "revealed": view.consoled ? (shell.consoleProp("revealed", {}) || {}) : {}
+          "revealed": view.consoled ? (shell.consoleProp("revealed", {}) || {}) : {},
+          "rowsBuilt": view.consoled ? shell.consoleProp("rowsBuilt", -1) : -1
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

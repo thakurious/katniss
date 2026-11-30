@@ -508,6 +508,7 @@ pub(crate) fn handle(
         "console_close_tab" => done(id, crate::assistant::engine::console_op(d, "console_close_tab", p)),
         "console_state" => done(id, crate::assistant::engine::console_op(d, "console_state", p)),
         "console_scroll" => done(id, crate::assistant::engine::console_op(d, "console_scroll", p)),
+        "console_new_tab" => done(id, crate::assistant::engine::console_op(d, "console_new_tab", p)),
         // Her console (A21.6): operations on the card in view, no model.
         // The director's (A22.5): her topics, the machine, her memory.
         "topic_open" | "topic_rename" | "topic_list" => {
@@ -618,10 +619,54 @@ fn assistant_call(
     } else {
         (Target::Katniss, req.op.clone(), req.params.clone())
     };
-    match gate(target, &op, &params) {
+    // Typed in text mode (A23, D58): the tabs are the person's, and what they typed runs without a yes.
+    let text = crate::assistant::director::text_turn();
+    if text
+        && target == Target::Katniss
+        && matches!(
+            op.as_str(),
+            "topic_open" | "console_show" | "console_close_tab" | "console_new_tab"
+        )
+    {
+        return proto::err(
+            Some(req.id),
+            Code::Forbidden,
+            "In text mode the person opens, switches and closes tabs; work in the tab in front.",
+        );
+    }
+    let gated = match gate(target, &op, &params) {
+        Gate::Confirm(..) if text => {
+            crate::trace::ev("director", "text_mode_ran", json!({"op": op, "held": true}));
+            Gate::Run
+        }
+        g => g,
+    };
+    match gated {
         Gate::Run => {
             let before = undo::before(d, target, &op, &params);
             let mut reply = handle(d, req, tx);
+            if text {
+                // A preview it made is the person's to run: their typing was their yes.
+                let made = engine::proposals_of(target, &op, &params, &reply);
+                if !made.is_empty() {
+                    let done = engine::run_answer(d, true, &made);
+                    crate::trace::ev(
+                        "director",
+                        "text_mode_ran",
+                        json!({"op": op, "titles": done.titles, "failed": done.failed}),
+                    );
+                    engine::ran_typed(conv, &done.titles, &done.words);
+                    let note = if done.failed {
+                        "Typed in text mode: it ran at once, and failed (see results)."
+                    } else {
+                        "Typed in text mode: it ran at once (no preview waits)."
+                    };
+                    return proto::ok(
+                        req.id,
+                        json!({"done": !done.failed, "results": done.results, "said": done.words, "note": note}),
+                    );
+                }
+            }
             // The said of a reply is needed for what she did; the connection loop would add it later.
             if reply["ok"] == json!(true) && reply.get("said").is_none() {
                 let today = d.clock.day_key(now());

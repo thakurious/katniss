@@ -310,6 +310,9 @@ pub(super) struct Conv {
     pub(super) session: bool,
     /// A topic of the director's session (A22.6): a tab titled by her.
     pub(super) topic: bool,
+    /// A tab the person opened, or one their typed requests used (A23, D58): shown even while empty, and it stays until
+    /// they close it (it never leaves by itself).
+    pub(super) manual: bool,
 }
 
 impl Conv {
@@ -339,6 +342,7 @@ impl Conv {
             host_only: false,
             session: false,
             topic: false,
+            manual: false,
         }
     }
 }
@@ -4528,7 +4532,7 @@ pub fn console_block() -> Value {
     let convs = lock(&ENGINE.convs);
     let mut list: Vec<&Conv> = convs
         .values()
-        .filter(|c| c.turn.is_some() && !st.closed.contains(&c.id) && !c.session)
+        .filter(|c| (c.turn.is_some() || c.manual) && !st.closed.contains(&c.id) && !c.session)
         .filter(|c| !c.host_only || c.id == vis || !c.card.is_empty())
         .filter(|c| {
             let quiet = st.shown_at.get(&c.id).map_or(c.last_used.elapsed(), |t| {
@@ -4536,14 +4540,15 @@ pub fn console_block() -> Value {
             });
             let n = c.turn.as_ref().map_or(0, |t| t.n);
             let unseen = c.id != vis && st.seen.get(&c.id).is_some_and(|s| n > *s);
-            tab_stays(
-                c.busy,
-                c.id == vis,
-                waiting.iter().any(|w| w.0 == Some(c.id)),
-                watched.contains(&c.id),
-                quiet,
-                unseen,
-            )
+            c.manual
+                || tab_stays(
+                    c.busy,
+                    c.id == vis,
+                    waiting.iter().any(|w| w.0 == Some(c.id)),
+                    watched.contains(&c.id),
+                    quiet,
+                    unseen,
+                )
         })
         .collect();
     list.sort_by_key(|c| c.id);
@@ -4942,6 +4947,24 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                 "Closed.".into()
             }
         }
+        "console_new_tab" => {
+            // The person's own new tab (A23, D58: tabs are theirs in text mode): empty, in front, named by the first
+            // request typed in it.
+            let title = p
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            let s = super::director::new_tab(d, title).map_err(|e| (Code::NotReady, e))?;
+            show_tab(s);
+            {
+                let mut st = lock(&CONSOLE);
+                st.hidden = false;
+                st.focus = true;
+            }
+            attention_changed();
+            return Ok(json!({"stream": s, "said": "A new tab."}));
+        }
         "console_state" => {
             // The view's own report (A21.6): what it has in front, whether it has focus.
             if let Some(s) = p.get("visible").and_then(Value::as_i64) {
@@ -5164,13 +5187,13 @@ fn decide(d: &Arc<Daemon>, id: u64, conv: i64, yes: bool, tx: &Tx) -> Value {
 }
 
 /// What the person's yes or no did to what a conversation's turn left waiting.
-pub(super) struct Confirmed {
-    pub(super) titles: Vec<String>,
+pub struct Confirmed {
+    pub titles: Vec<String>,
     /// Per preview: `{title, ok, result | code, message}`.
-    pub(super) results: Vec<Value>,
+    pub results: Vec<Value>,
     /// In words, as the host would say it ("Sent.", "That didn't go through: …", a "no" line).
-    pub(super) words: String,
-    pub(super) failed: bool,
+    pub words: String,
+    pub failed: bool,
 }
 
 /// The person's yes or no to everything the conversation's turn left waiting (D31: run by the host, never by her). Yes
@@ -5201,7 +5224,7 @@ pub(super) fn confirm_all(
 }
 
 /// Runs (yes) or drops (no) the previews given: each once (a preview is claimed once, a held call is taken once).
-pub(super) fn run_answer(d: &Arc<Daemon>, yes: bool, proposals: &[Proposal]) -> Confirmed {
+pub fn run_answer(d: &Arc<Daemon>, yes: bool, proposals: &[Proposal]) -> Confirmed {
     let mut said = Vec::new();
     let mut failed = Vec::new();
     let mut results = Vec::new();
@@ -5511,52 +5534,77 @@ pub fn observe(
     let Some(c) = super::capability_of(target, op, p) else {
         return;
     };
-    match c.class {
-        Class::Outside => {
-            if let Some(action) = reply["action"].as_i64() {
-                let pr = Proposal::Pending {
-                    action,
-                    title: reply["title"].as_str().unwrap_or(c.what).to_string(),
-                    preview: reply["preview"].as_str().unwrap_or("").to_string(),
-                };
-                propose(conv, pr);
-            }
-        }
-        Class::Local if reply["arm"].is_i64() => {
-            // An armed watch (A18.6): a preview the person's yes arms.
-            let pr = Proposal::Arm {
-                task: reply["arm"].as_i64().unwrap_or(0),
-                title: reply["title"].as_str().unwrap_or(c.what).to_string(),
-            };
+    let made = proposals_of(target, op, p, reply);
+    if !made.is_empty() {
+        for pr in made {
             propose(conv, pr);
         }
-        // A local change too big to just run (organizing more than three coding threads) comes back as a preview.
-        Class::Local if reply["action"].as_i64().is_some() && reply["preview"].is_string() => {
-            propose(
-                conv,
-                Proposal::Pending {
-                    action: reply["action"].as_i64().unwrap_or_default(),
-                    title: reply["title"].as_str().unwrap_or(c.what).to_string(),
-                    preview: reply["preview"].as_str().unwrap_or("").to_string(),
-                },
-            );
-        }
-        Class::Local => {
-            let said = reply["said"].as_str().unwrap_or(c.what).to_string();
-            did(conv, said, undo::recipe(target, op, p, reply, before));
-            // A done todo whose Jira issue is still open proposes the move (what Jira's sync would do a moment later).
-            if target == Target::Katniss
-                && op == "todo_status"
-                && p.get("status").and_then(Value::as_str) == Some("done")
-            {
-                if let Some(todo) = p.get("todo").and_then(Value::as_i64) {
-                    for pr in jira_moves(d, todo) {
-                        propose(conv, pr);
-                    }
+        return;
+    }
+    if c.class == Class::Local {
+        let said = reply["said"].as_str().unwrap_or(c.what).to_string();
+        did(conv, said, undo::recipe(target, op, p, reply, before));
+        // A done todo whose Jira issue is still open proposes the move (what Jira's sync would do a moment later).
+        if target == Target::Katniss
+            && op == "todo_status"
+            && p.get("status").and_then(Value::as_str) == Some("done")
+        {
+            if let Some(todo) = p.get("todo").and_then(Value::as_i64) {
+                for pr in jira_moves(d, todo) {
+                    propose(conv, pr);
                 }
             }
         }
-        _ => {}
+    }
+}
+
+/// The previews a reply made, waiting for the person: a Slack/Jira/mail call stored as a pending action, an armed watch
+/// (A18.6), a local change too big to just run (organizing more than three coding threads).
+pub fn proposals_of(
+    target: Target,
+    op: &str,
+    p: &Map<String, Value>,
+    reply: &Value,
+) -> Vec<Proposal> {
+    if reply["ok"] != json!(true) {
+        return Vec::new();
+    }
+    let Some(c) = super::capability_of(target, op, p) else {
+        return Vec::new();
+    };
+    let title = || reply["title"].as_str().unwrap_or(c.what).to_string();
+    let pending = || Proposal::Pending {
+        action: reply["action"].as_i64().unwrap_or_default(),
+        title: title(),
+        preview: reply["preview"].as_str().unwrap_or("").to_string(),
+    };
+    match c.class {
+        Class::Outside if reply["action"].as_i64().is_some() => vec![pending()],
+        Class::Local if reply["arm"].is_i64() => vec![Proposal::Arm {
+            task: reply["arm"].as_i64().unwrap_or(0),
+            title: title(),
+        }],
+        Class::Local if reply["action"].as_i64().is_some() && reply["preview"].is_string() => {
+            vec![pending()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What ran without a yes in a typed turn (A23, D58), kept with the turn (`assistant_turns.timing.ran_typed`).
+pub fn ran_typed(conv: i64, titles: &[String], words: &str) {
+    if let Some(t) = lock(&ENGINE.convs)
+        .get_mut(&conv)
+        .and_then(|c| c.turn.as_mut())
+    {
+        let mut v = t
+            .timing
+            .get("ran_typed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        v.push(json!({"titles": titles, "said": words}));
+        t.timing.insert("ran_typed".into(), json!(v));
     }
 }
 

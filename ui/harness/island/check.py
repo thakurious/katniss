@@ -52,6 +52,7 @@ checks = [
     ("console: a card 720 wide with its table, taller than her face, centered", lambda s: s["console-card"]["console"] == "card" and s["console-card"]["w"] == 720 and s["console-card"]["h"] > 300 and centered(s["console-card"])),
     ("console: her words show only as far as her voice has said them", lambda s: 20 <= s["console-reveal"]["revealed"].get("5:3", {}).get("n", -1) <= 22),
     ("console: then go on from there to the end, markup and all", lambda s: s["console-reveal-more"]["revealed"].get("5:3", {}).get("n", -1) == 53),
+    ("console: a live update of the same turn builds nothing again (no flicker)", lambda s: s["console-reveal-more"]["rowsBuilt"] == s["console-reveal"]["rowsBuilt"] >= 1),
     ("console: a turn she doesn't speak types its text in as it comes", lambda s: s["console-typed"]["revealed"].get("6:1", {}).get("n", -1) == 32),
     ("console: a preview on the visible tab", lambda s: s["console-preview"]["console"] == "card" and s["console-preview"]["h"] > 150),
     ("console: a table wider than 720 asks for 880", lambda s: s["console-wide"]["w"] == 880),

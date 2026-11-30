@@ -3931,6 +3931,30 @@ Also from the same run: the first word heard after the key went up had a median 
 target (tool chains of 2–4 requests, then whisper and her voice): A22.11's speed work; "only the ones in progress" searched
 Jira again instead of filtering the card on screen (10.4 s): her prompt or the card's tools.
 
+### A23 Text mode (D58), and her typed-in text without the flicker
+
+**Goal:** the console works as a typed assistant while voice matures: what the person types runs, in the tab in front, in
+tabs they open and close; and her words type in smoothly (redone after D57 (1)'s first try crashed the live shell).
+
+**Built (2026-11-30):**
+1. *Text mode in the daemon:* `mode: "text"` on a turn typed in the console (`face::press` `say:`/`suggest:`); the director
+   places it in the tab in front before her stream starts (`default_topic`, marked `manual`), her topic line names only a
+   tab with no name (`name_placeholder`); in the call gate (`server::assistant_call`) a held call runs and a preview it made
+   runs at once through `engine::run_answer` (`proposals_of`), journaled (`ran_typed`, `text_mode_ran`); `topic_open`,
+   `console_show`, `console_close_tab`, `console_new_tab` refused to her in a typed turn; her message says so.
+2. *Tabs:* `console_new_tab {title?}` (the person's; EXCLUDED from her tools: by voice it is `topic_open`), `manual` tabs
+   show while empty and never leave by themselves; island actions `newtab`, `closetab:N`.
+3. *Tap to type:* `listen_stop` under 300 ms after `listen_start` opens the console focused (`ears::TAP`).
+4. *The console view:* turns and tabs are kept between posts and only what changed is replaced (`sync`, `turnKeys`/`turnBy`,
+   cards swapped only when their JSON changed); her text types in a word at a time, the newest word fading in as its own
+   plain item placed from the laid-out lines (no rich text per frame); + and × on the tabs; Ctrl Shift N, Ctrl Delete,
+   Ctrl Tab / Ctrl Shift Tab in the typing line; `rowsBuilt` / `cardsBuilt` counters for the checks.
+
+**Acceptance:** fake-model tests for text mode (no preview waits, the tab in front kept, her tab tools refused, a new tab,
+the tap); the island harness; **the console on the real GPU** in its own Quickshell instance on a hidden workspace for a
+minute at the live post rate (`spikes/a23-text-mode/gpu`): no crash, rows built once per turn, cards once, shown text never
+going back; then installed, with the human's look.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
