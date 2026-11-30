@@ -247,7 +247,13 @@ fn tick(d: &Arc<Daemon>, st: &mut St) {
                 }
                 // A routine's news (A26.7): which one, so its numbered questions and drafts can be read.
                 if n.kind == "routine" {
-                    l.push_str(&format!(" (routine \"{}\")", n.subject));
+                    // What a routine tells is what the person asked to hear (live 2026-11-30: she kept quiet about it).
+                    let say = if matches!(n.priority.as_str(), "info" | "done") {
+                        "; the person asked this routine to tell them: say it"
+                    } else {
+                        ""
+                    };
+                    l.push_str(&format!(" (routine \"{}\"{say})", n.subject));
                 }
                 if let Some(lead) = lead {
                     l = format!("{lead} {l}");

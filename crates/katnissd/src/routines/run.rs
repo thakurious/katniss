@@ -751,7 +751,7 @@ fn finish(
                     set_state(&d.db(), r.id, "draft", Some("its check found problems"));
                 }
                 format!(
-                    "{}'s check found a problem: {}",
+                    "The check of {} found a problem: {}",
                     r.name,
                     problems.first().cloned().unwrap_or_default()
                 )

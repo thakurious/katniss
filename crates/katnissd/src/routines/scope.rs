@@ -284,7 +284,18 @@ fn tool(
         ));
     }
     let made = crate::assistant::engine::proposals_of(target, &op, &params, &reply);
-    let title = reply["title"].as_str().unwrap_or(c.what).to_string();
+    // The log line: what the op said it did, else its title, else the tool's name (not the tool's description).
+    let title = reply["said"]
+        .as_str()
+        .or_else(|| reply["title"].as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            names
+                .first()
+                .cloned()
+                .unwrap_or(op.clone())
+                .replace('_', " ")
+        });
     if made.is_empty() {
         // A local change, or a system one on its card: done.
         event(
