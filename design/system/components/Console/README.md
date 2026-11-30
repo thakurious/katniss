@@ -104,7 +104,8 @@ else opens it again; a hold always talks). What is typed runs without a yes, in 
 are the person's: the strip shows whenever the shape is Console, with a **+** after the tabs (a new, empty tab, in front) and
 a **×** on the tab in front and on a hovered tab (`islandTrackHover` on hover, `islandDim` icon; each tab keeps room for
 it, so a tab never widens under the pointer); a tab the person opened or typed in stays until closed. With the last tab
-closed nothing of it stays on screen: the console stays open to type, empty, and the next request opens a tab of its own. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
+closed nothing of it stays on screen: the console stays open to type, empty, and the next request opens a tab of its own. Opened
+with tabs but none in front (after a restart), the tab used last comes to the front. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
 (nothing typed) closes the tab in front, Ctrl Tab / Ctrl Shift Tab the next / previous tab.
 
 **Focus:** only when asked (`WlrKeyboardFocus.OnDemand` while the shape is Console); never on an announcement, a new tab or a

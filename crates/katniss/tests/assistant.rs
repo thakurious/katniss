@@ -3867,6 +3867,19 @@ fn a22_the_day_holds_across_a_restart_resumed_or_carried_over() {
     let session = first[first.iter().position(|a| a == "--session-id").unwrap() + 1].clone();
     fx.restart();
     let mut p = Conn::person(&fx);
+    // Opened after the restart, the tab used last is in front with its conversation (live, 2026-11-30: its tabs and an
+    // empty page, while a typed request went to that tab).
+    let _ = p.call("listen_start", json!({}));
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["tap"], json!(true), "{r}");
+    let c = console_when(&fx, |c| {
+        c["shape"] == "console" && c["focus"] == json!(true) && c["visible"] == json!(refund)
+    });
+    assert!(
+        c["turns"].as_array().is_some_and(|t| !t.is_empty()),
+        "its conversation: {c}"
+    );
+    let _ = p.call("console_close", json!({}));
     let (_, ev) = typed(&mut p, "what was the refund ticket?");
     assert_eq!(
         last(&ev)["conversation"],

@@ -4008,8 +4008,9 @@ margins and the pointer was measured against where it had been) — moved, the s
 moves inside it (checked on the compositor: `spikes/a24/drag`); closing the last tab left its conversation on screen
 until a new tab — a closed tab draws nothing and is never chosen for the next request. Also: tabs keep room for their ×
 (no widening under the pointer), Esc closes the text settings first, the settings close when it folds, and a T3 test
-whose fixed date aged into "yesterday" uses times relative to now. Test `a23_typed_requests_run_at_once_…` (tap closes and
-stays closed; last tab closed leaves nothing).
+whose fixed date aged into "yesterday" uses times relative to now; opened with tabs but none in front (after a restart),
+the tab used last comes to the front, where a typed request goes anyway. Tests `a23_typed_requests_run_at_once_…` (tap
+closes and stays closed; last tab closed leaves nothing), `a22_the_day_holds_across_a_restart_…` (the tab in front).
 
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 

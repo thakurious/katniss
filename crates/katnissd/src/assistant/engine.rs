@@ -4914,21 +4914,39 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
                 show_tab(s);
             }
             // Back where it was (the tab, its filter, the scroll): only the fold is undone.
-            let mut st = lock(&CONSOLE);
-            st.hidden = false;
-            st.focus = p.get("focus").and_then(Value::as_bool).unwrap_or(true);
-            // Docked to the side (windows make room) or back under the bar (A24).
-            match p.get("dock").and_then(Value::as_str) {
-                Some("side") => {
-                    st.docked = true;
-                    "Docked to the side.".to_string()
+            let said = {
+                let mut st = lock(&CONSOLE);
+                st.hidden = false;
+                st.focus = p.get("focus").and_then(Value::as_bool).unwrap_or(true);
+                // Docked to the side (windows make room) or back under the bar (A24).
+                match p.get("dock").and_then(Value::as_str) {
+                    Some("side") => {
+                        st.docked = true;
+                        "Docked to the side.".to_string()
+                    }
+                    Some("bar") => {
+                        st.docked = false;
+                        "Back under the bar.".to_string()
+                    }
+                    _ => "Here.".to_string(),
                 }
-                Some("bar") => {
-                    st.docked = false;
-                    "Back under the bar.".to_string()
+            };
+            // Tabs but none of them in front (after a restart, or her session's stream was the last spoken to): the
+            // one used last comes to the front, where a typed request goes anyway (live, 2026-11-30: it opened with its
+            // tabs and an empty page).
+            let tabs = tab_streams();
+            if p.get("stream").is_none() && !tabs.is_empty() && !tabs.contains(&visible_stream()) {
+                let last = {
+                    let convs = lock(&ENGINE.convs);
+                    tabs.iter()
+                        .copied()
+                        .max_by_key(|t| convs.get(t).map(|c| c.last_used))
+                };
+                if let Some(t) = last {
+                    show_tab(t);
                 }
-                _ => "Here.".to_string(),
             }
+            said
         }
         "console_close" => {
             let mut st = lock(&CONSOLE);
