@@ -674,7 +674,7 @@ Item {
           columnSpacing: Tokens.px(18)
           rowSpacing: Tokens.px(6)
           Repeater {
-            model: [["Tap Super Alt A", "type"], ["Hold Super Alt A", "talk"], ["Ctrl Shift N", "new tab"], ["Ctrl Delete", "close tab"],
+            model: [["Tap the Copilot key", "type"], ["Hold the Copilot key", "talk"], ["Ctrl Shift N", "new tab"], ["Ctrl Delete", "close tab"],
                     ["Ctrl Tab", "next tab"], ["↑", "your last message"], ["@", "mention a tab or an item"], ["Esc", "fold"]]
             delegate: Row {
               id: key
@@ -1311,7 +1311,7 @@ Item {
           visible: input.text.length === 0
           x: Tokens.px(16)
           y: Tokens.px(10)
-          text: "Type to Katniss, or hold Super Alt A to talk"
+          text: "Type to Katniss, or hold the Copilot key to talk"
           color: root.secondaryInk
           font.family: Type.sans
           font.pixelSize: root.sized(Type.body.size)

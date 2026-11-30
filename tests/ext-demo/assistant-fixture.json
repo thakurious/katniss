@@ -13,7 +13,7 @@
     ],
     "name": "Talk to Katniss",
     "opens_view": "assistant",
-    "subtitle": "Ask her anything by typing, or hold Super+Alt+A and say it"
+    "subtitle": "Ask her anything by typing, or hold the Copilot key and say it"
   },
   "pages": {
     "asking": {
@@ -358,13 +358,13 @@
   "views": [
     {
       "empty": {
-        "subtitle": "Type a request and press ↵, or hold Super+Alt+A and say it. What you asked this week is listed here.",
+        "subtitle": "Type a request and press ↵, or hold the Copilot key and say it. What you asked this week is listed here.",
         "title": "Ask her anything"
       },
       "icon": "audio-lines",
       "id": "assistant",
       "layout": "list-preview",
-      "placeholder": "Ask Katniss, or hold Super+Alt+A and talk",
+      "placeholder": "Ask Katniss, or hold the Copilot key and talk",
       "presence": "voice",
       "title": "Katniss"
     },

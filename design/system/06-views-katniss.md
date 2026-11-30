@@ -31,7 +31,7 @@ Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
 - **Command** "Talk to Katniss" (audio-lines). **Views** `assistant` (`list-preview`) and `conversation` (`detail`), both
   with `presence: "voice"`: the search bar's hairline is her filament (the Island's light: your voice as a ribbon in
   `textSecondary`, a comet of `accent` while she works, her `accent` ribbon while she speaks, a still `accent` line while
-  she waits for an answer or a yes). Placeholder "Ask Katniss, or hold Super+Alt+A and talk" / "Say or type a follow-up".
+  she waits for an answer or a yes). Placeholder "Ask Katniss, or hold the Copilot key and talk" / "Say or type a follow-up".
 - **List** Typing makes the first row, group "Ask Katniss": sparkles · the request; ↵ pushes the conversation and sends
   it. Below, this week's conversations: mic (spoken) or message-square (typed) · her first request · Acc. "2 turns" ·
   the day in words; groups Today / This week. Preview: the conversation whole.
@@ -44,7 +44,7 @@ Ask Katniss (sparkles), Todos (circle-check), Jira sprint (ticket), Work log (ti
   by the choice); done Ctrl Z Undo; working Stop her; always Ctrl C Copy what she said. Every one is the op the Island,
   the keys and her voice use (D40).
 - **Status** "Katniss · waiting for your yes · 4.1 s · 3 model requests" (the state in words, then the turn's time and requests).
-- **Empty** "Ask her anything" · "Type a request and press ↵, or hold Super+Alt+A and say it."
+- **Empty** "Ask her anything" · "Type a request and press ↵, or hold the Copilot key and say it."
 - **Live** it redraws as she works, whoever started the turn (the talk key, her name, the Island, the CLI).
 
 ## Todos

@@ -237,7 +237,7 @@ pub fn show(
     let recs = records(paths);
     let conv = conversation.or_else(|| recs.iter().rev().find_map(|v| v["conv"].as_i64()));
     let Some(conv) = conv else {
-        println!("No trace yet: talk to her (hold Super+Alt+A), then run this again.");
+        println!("No trace yet: talk to her (hold the Copilot key), then run this again.");
         return Ok(ExitCode::SUCCESS);
     };
     let mine: Vec<&Value> = recs

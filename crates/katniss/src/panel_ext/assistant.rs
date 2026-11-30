@@ -60,8 +60,8 @@ pub fn remember(ev: &Value) -> Option<i64> {
 pub fn views() -> Vec<Value> {
     vec![
         json!({"id": LIST, "title": "Katniss", "layout": "list-preview", "presence": "voice", "icon": "audio-lines",
-               "placeholder": "Ask Katniss, or hold Super+Alt+A and talk",
-               "empty": {"title": "Ask her anything", "subtitle": "Type a request and press ↵, or hold Super+Alt+A and say it. What you asked this week is listed here."}}),
+               "placeholder": "Ask Katniss, or hold the Copilot key and talk",
+               "empty": {"title": "Ask her anything", "subtitle": "Type a request and press ↵, or hold the Copilot key and say it. What you asked this week is listed here."}}),
         json!({"id": CONV, "title": "Katniss", "layout": "detail", "presence": "voice", "icon": "audio-lines",
                "placeholder": "Say or type a follow-up",
                "empty": {"title": "This conversation is gone", "subtitle": "Conversations are kept for a week."}}),
@@ -69,7 +69,7 @@ pub fn views() -> Vec<Value> {
 }
 
 pub fn command() -> Value {
-    json!({"id": LIST, "name": "Talk to Katniss", "subtitle": "Ask her anything by typing, or hold Super+Alt+A and say it",
+    json!({"id": LIST, "name": "Talk to Katniss", "subtitle": "Ask her anything by typing, or hold the Copilot key and say it",
            "keywords": ["assistant", "katniss", "voice", "talk", "ask her", "conversation", "speak"],
            "opens_view": LIST, "icon": "audio-lines"})
 }
@@ -513,7 +513,7 @@ impl Ext {
             {
                 Some(c) => c,
                 None => {
-                    let preview = json!({"type": "markdown", "markdown": "We haven't talked this week. Type a request below, or hold Super+Alt+A and say it."});
+                    let preview = json!({"type": "markdown", "markdown": "We haven't talked this week. Type a request below, or hold the Copilot key and say it."});
                     self.send_detail(session, preview, vec![], "Katniss", false);
                     return;
                 }

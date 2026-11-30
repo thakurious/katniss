@@ -95,8 +95,8 @@ stills. Only the comet, a tab's mote and a breathing bead loop, as render-thread
 `focus:1` → `console_state`, `close` (Esc) → `console_close`, `newtab` → `console_new_tab`, `closetab:N` →
 `console_close_tab {stream}`.
 
-**Text mode** (A23, D58): a tap of the talk key (under 300 ms, nothing said) opens the Console shape with the typing line
-focused ("Type to Katniss, or hold Super Alt A to talk"). What is typed runs without a yes, in the tab in front. The tabs
+**Text mode** (A23, D58): a tap of the talk key, the Copilot key (under 300 ms, nothing said) opens the Console shape with the typing line
+focused ("Type to Katniss, or hold the Copilot key to talk"). What is typed runs without a yes, in the tab in front. The tabs
 are the person's: the strip shows whenever the shape is Console, with a **+** after the tabs (a new, empty tab, in front) and
 a **×** on the tab in front and on a hovered tab (`islandTrackHover` on hover, `islandDim` icon); a tab the person opened or
 typed in stays until closed. Keys in the typing line (View-pool, `02-keyboard.md`): Ctrl Shift N a new tab, Ctrl Delete
