@@ -280,7 +280,8 @@ A17.7). Hindi and Hinglish must work, which Parakeet v3 alone cannot do.
 ## D31. Who confirms: the person, by ↵, a click, or a spoken yes (human, 2026-11-27)
 The model never confirms. The person confirms a preview with ↵, a click on the Island, or a spoken yes ("yes", "send it", "haan") that
 the host matches itself while the preview is on screen. A spoken yes counts for local, system and outside actions (Slack, mail, Jira);
-social posts (D26) stay ↵ in Katniss only.
+social posts (D26) stay ↵ in Katniss only. **Amended by D57 (2) (2026-11-30)** for the director: she may answer the preview in
+front from the person's own words in any wording, only within the turn those words started.
 
 ## D32. Katniss gets full access to Slack (human, 2026-11-27)
 The human: "Give katniss full access to slack." Recorded as: the assistant may read any conversation live (not only the followed ones),
@@ -565,7 +566,8 @@ depends on the response"); (9) the sizes (up to 70 % of the height, widths 560/7
 for now"; (10) a finished background stream only glows ("I can switch to it via voice"); (11) "only console, with same
 animated personality". **Amended by D56 (2026-11-29):** tabs are the model's topics, and the model drives the console (switch,
 close, overview, filter, sort, read, scroll) through its tools; the host's word lists for the console and cards are retired; (1),
-(2), (3), (5) with its amendment, (7)–(11) stand.
+(2), (3), (5) with its amendment, (7)–(11) stand. **Amended by D57 (1) (2026-11-30):** her words in the console keep pace
+with her voice when she speaks; the card still shows at once.
 
 ## D56. The model directs; Katniss is the middle-man (human, 2026-11-29)
 After a night of real use by voice (PLAN A21's real-use rounds, the voice runs) and spike S1, the human: "do you think we can
@@ -601,3 +603,26 @@ announcer's manners stay (never over the person, during a call or Do Not Disturb
 says and when within them is hers, in her own words, and the host's canned line lists (acknowledgements, "still working",
 decline lines) give way to her lines as A22.11 allows.
 
+
+## D57. Her words keep pace with her voice; she reads a yes in any words (human, 2026-11-30)
+After the first voice run of the director (PLAN A22.18), the human: "There is major pauses between sentences which are already
+printed as texts … If it is a limitation of system resources then text should stream with voice. Right now, all the text is
+written first and then she starts speaking"; "if voice can't keep up, show text in typing animation faded in properly. The
+text and voice should always be in sync no matter what"; "I am thinking of also moving the confirmation check to agent so that
+generic terms can be accepted instead of hardcoded 'yes'"; then "Lets build the A22.18 featureset". Recorded as: (1) **her
+text keeps pace with her voice**: when a turn speaks, the console shows her words only as far as her voice has reached them,
+typed in and faded, never ahead (the daemon follows the audio handed to the player, word by word); words her voice won't say
+(past the spoken part, a sentence it skipped) type in once nothing is left to say; a turn that doesn't speak types its text in
+as she writes it. The only exception is a stuck voice: a sentence whose sound hasn't started 12 s after it was queued shows
+anyway, so her answer is never hidden. Her sentences go to her voice as each is complete, and those waiting together are said
+in one breath (a voice that starts each line anew pays its start-up once). Amends D55 (1) ("not paced to her voice") for her
+words; the card's blocks still show at once. (2) **She may answer a waiting preview for the person, from their own words**:
+when the person's words answer the preview of the topic in front in any wording ("yes good", "go ahead", "nah, leave it"),
+she calls `answer_preview {yes, heard}`; the host runs it only (a) in a turn the person's own words started (not news, not an
+outcome she reports), (b) for the previews that waited in the topic in front when those words arrived (never one she made in
+that turn, nor one made later), (c) once per turn, and (d) for words that reached her, which by voice passed the voice check
+(a request that doesn't sound like the person never reaches her; that check is at least as strict as a bare yes's); her
+reading of their words is kept with the turn (`assistant_turns.timing.answered_preview`) and traced. The host's bare yes/no
+gate stays (instant, no model); a button or ↵ is unchanged; social posts stay ↵ (D26). Amends D31 and D56 (3) ("the model
+never confirms") for the director only: she still never confirms on her own judgment; agents on the MCP keep D25. Proposed
+by the agent as the first of the two options written in A22.18 (4); the human asked to build it.
