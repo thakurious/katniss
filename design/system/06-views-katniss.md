@@ -216,7 +216,14 @@ Designed on the canvas "Katniss routines" (a private Claude Design canvas, 3A–
   drafted as text.
 - **Status** "5 routines · 2 need you". **Empty** "No routines yet" · "Ask Katniss to keep doing something for you, like
   “every weekday at 9:30 tell me what's due”, or type /routine in her console".
-- **Settings → Agents**: "Pause every routine" and "Model requests a day for routines".
+- **Its rules** (pushed, `list-detail`; scopes Rules · History): a rule a row, numbered ("2. Anything else: ask the
+  person."), ↵ changes it with Katniss (a typed request to her); History: a version a row ("Version 4 · a rule from your
+  answer", a `success` tick on the one started, the time), its detail "What changed" as a `diff` block of + / - / ~ lines
+  from the daemon (`routine versions`). Opened by the last numbered action, "Rules and history".
+- **Settings → Agents**: "Pause every routine", "Model requests a day for routines", and last, **Your routines** (Acc.
+  "N need you" `warn`, the count; ↵ opens the manager).
+- **The bar widget**: while any routine is live and nothing records, a 1 px `accent` ring at 60 % around its microphone;
+  its tooltip adds "· N routines live, M waiting for you". Read once a minute; nothing animates.
 
 ## Island activities (Katniss)
 

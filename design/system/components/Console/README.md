@@ -75,7 +75,12 @@ before her suggestions. A card on `islandTrack`: her loop icon (`refresh-cw`, `i
 version" in mono (`islandSuccess` when live); label/value rows (Watches or When, On its own, Asks first, Never, Runs,
 Tells you, Costs), labels `islandDim` 96 wide; "Rules" and the rules numbered in mono; what waits for the person after
 a warning dot; a failed check's problems in `islandWarning`, and then (or while something waits) a 1 px `islandWarning`
-border. The buttons are requests to her in words (`suggest:<say>`): a draft offers "Try it on yesterday" (a source) and
+border. What waits is drawn whole (2B, 2C), each in a 1 px `islandWarning` frame: a question ("Asks ·" its words, what it
+found in `islandDim`, "It would: …", its choices and "And next time too" as buttons), a draft ("Draft ·" its title, its
+text on `islandTrack`, Send it and Drop it). **All routines** (`{type: "routines", rows[{name, state, today, waiting}],
+requests, buttons}`, from `routine list`, 2D): a line each (a dot: `islandWarning` when something waits, `islandSuccess`
+live, `islandDim` otherwise; the name; "N waiting · today's counts"), the requests used today in mono, "Open Routines".
+The buttons are requests to her in words (`suggest:<say>`): a draft offers "Try it on yesterday" (a source) and
 "Start it", a live one "Show its log", a paused one "Resume it". Static: nothing on it animates.
 
 **What it did** (A24): under each turn, a line for each thing she changed or sent (`receipts[{kind: local|sent|

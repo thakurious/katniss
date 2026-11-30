@@ -4181,14 +4181,25 @@ routine card and "/" in her console. Tests: `a26_a_routine_is_drafted_checked_st
 `a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer` (fake `claude`, real daemon and MCP),
 `routines_are_listed_detailed_paused_with_undo_and_their_log_is_pushed` (panel), unit tests of the card, the door, the
 prompt, the console card and the view; island harness state `console-routine` and a "/" keystroke.
-**Not built yet** (against the canvas): Slack in real time (a routine asks the existing sync to read every 1–60
-minutes; live events need a Slack app); the bar dot's ring while routines work quietly (2A); the dedicated question card
-with the message, what it found and "do the same next time" as a tick box (2B: questions reach her as news and she asks
-in words; `routine answer` with `rule` learns); drafts as a queue in the console and the offer to move a kind of draft to
-"on its own" after it was sent unchanged (2C: drafts wait as pending actions, sent with `routine send` or from the
-Inbox); the digest as a card (2D: one news item she phrases); the rules view with versions and a diff (3C: rules are in
-the detail; versions are kept); a "Your routines" row in Settings (the panel's search opens it). Sources: schedules,
-Slack, mail and Jira; not yet coding threads, meetings, calendar or GitHub.
+**Built after the first install (2026-12-01)**: what waits shown whole in the routine card (a question with what it
+found, what it would do, its choices and "And next time too"; a draft whole with Send it and Drop it); a card for all
+routines (`routine list`); the offer, after five drafts of one kind were sent as they were, to let it send those alone
+(a new card, so a new Start); the panel's Rules view with History (each version's why and changes, from the new
+read-only `routine versions`); Settings → Agents → Your routines; the bar widget's ring while routines are live; your
+work as a source (`work`: commits, pushes, pull requests, coding sessions, meetings, narrowed by `kinds`).
+**Still not built**: Slack in real time (needs a Slack app with an app-level token: the human's decision); reviews and
+comments other people leave on your pull requests (the GitHub collector reads your own activity only); the calendar
+(removed in 012).
+
+**A26.11 What the first live routines taught (2026-11-30/12-01, five routines typed as the person would)**: she
+started a routine in the turn that drafted it (now refused by the daemon for that request, and her instructions say
+so); her turn moves between conversations, so the rule keys on the director's request number; she named Slack channels
+where ids were expected (the runner matches either); a check passed a card whose Slack drafts couldn't be made with
+Slack writing switched off (the daemon now adds that problem itself); a scheduled routine's tell line reached her as a
+title only (the run's whole answer now goes); she kept quiet about what a routine was asked to tell (the news line now
+says to say it); Run now on a source with nothing new went back over the day (it now stops); a changed card without
+its name made a twin (a draft with an existing name changes it). Two separate worktrees building into one cargo target
+overwrite each other's crates (each session needs its own).
 
 ### A27 Her voice on Phonon (D63; built 2026-11-30)
 **Why.** The Qwen voice was slower than real time on the shared Arc GPU (PROGRESS 2026-11-30 22:45): cuts, pauses
