@@ -7,6 +7,7 @@
 
 pub mod events;
 mod view;
+mod voice;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -575,7 +576,7 @@ pub fn call(d: &Arc<Daemon>, req: &Request, tx: &Tx, device: &str) -> Value {
     if !PHONE
         .limiter
         .hit(&dev.id, "ops", core::OPS_PER_MINUTE, t_ms)
-        || (req.op == "assistant_turn"
+        || ((req.op == "assistant_turn" || voice::is_final(&req))
             && !PHONE
                 .limiter
                 .hit(&dev.id, "turns", core::TURNS_PER_MINUTE, t_ms))
@@ -656,6 +657,7 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
     }
     match req.op.as_str() {
         "assistant_turn" => turn(d, req, tx, dev),
+        "phone_voice" => voice::handle(d, req, tx, dev),
         "assistant_stop" => {
             let r = assistant::engine::stop(d, &Map::new());
             proto::ok(
@@ -843,6 +845,10 @@ fn turn(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Value {
     p.insert("phone_turn".into(), json!(tag));
     if cfg.phone.text_runs {
         p.insert("mode".into(), json!("text"));
+    }
+    // What whisper was least sure of (a spoken request only): the model is told, as for the talk key (A17.11).
+    if let Some(doubt) = req.params.get("doubt").filter(|_| source == "phone_voice") {
+        p.insert("doubt".into(), doubt.clone());
     }
     // Events of this turn go to the phone's stream (the subscription), not to this connection.
     let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
