@@ -790,7 +790,7 @@ plus the named actions with a one-time helper, and the preview for what can't be
 movable to `run`); backups and rollback for everything; branch only; nothing merged, installed or enabled until he says so.
 Built as docs/SELF-CARE.md §11.
 
-## D67. Katniss on the iPhone, and what the Apple Watch can be (**proposed** by the agent 2026-12-01; the human has not decided; PLAN A33)
+## D67. Katniss on the iPhone, and what the Apple Watch can be (proposed by the agent 2026-12-01; **approved by the human the same day**: "i think yes to all, and you can start building the phone UI"; PLAN A33)
 The human asked to "control Katniss via my iPhone … give commands via both voice and text … its UI will also need to be built
 (use Claude Design)" and whether Katniss can be reached "via Apple Watch"; preferred shape: a gateway over the tailnet, a Home
 Screen web app, a Siri Shortcut; not wanted: Telegram/Slack bots or any third-party relay, iMessage. Proposed, for the human's
