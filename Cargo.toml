@@ -59,6 +59,9 @@ sha2 = "0.10"
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
+# Web Push (A33.7, RFC 8291/8292): ECDH P-256, HKDF, AES-128-GCM and the VAPID ES256 signature. Already in Cargo.lock (rustls's); the human
+# approved making it a direct dependency with D67 (7).
+ring = "0.17"
 half = "2"
 base64 = "0.22"
 # Blocking client: LLM jobs run on plain threads (A3.1).

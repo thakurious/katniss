@@ -582,6 +582,18 @@ pub struct Phone {
     pub text_runs: bool,
     /// A device token is replaced on use once it is this many days old (the old one lives five minutes more).
     pub token_days: u32,
+    /// Web Push (A33.7): who the push service may write to about this server (VAPID's `sub`, RFC 8292: `mailto:` or `https:`).
+    /// It is sent to Apple with every push, so the default names nobody; put a real contact here only if you want one.
+    pub push_subject: String,
+    /// Push services a subscription may name besides Apple's, Google's, Mozilla's and Microsoft's (a host or a host suffix).
+    /// A subscription is the phone's word, so the daemon posts only to these (and never follows a redirect). `127.0.0.1` here
+    /// is how the tests reach their fake push service over plain http.
+    pub push_hosts: Vec<String>,
+    /// `classic` (a payload the service worker shows: iOS 16.4 and later) or `declarative` (Declarative Web Push, iOS 18.4 and
+    /// later: the phone shows it itself, and the service worker's handler is a fallback). Not verified on a real iPhone.
+    pub push_format: String,
+    /// How long an item waits on the laptop, unanswered, before a push may go out (she says it at a pause first, A33.7).
+    pub push_wait_secs: u32,
 }
 
 impl Default for Phone {
@@ -594,6 +606,10 @@ impl Default for Phone {
             login_header: "optional".into(),
             text_runs: false,
             token_days: 7,
+            push_subject: "mailto:katniss@example.com".into(),
+            push_hosts: Vec::new(),
+            push_format: "classic".into(),
+            push_wait_secs: 20,
         }
     }
 }
@@ -908,6 +924,22 @@ impl Config {
                 "phone.login_header",
                 "expected required, optional or off".into(),
             ));
+        }
+        if !["classic", "declarative"].contains(&self.phone.push_format.as_str()) {
+            return Err(bad(
+                "phone.push_format",
+                "expected classic or declarative".into(),
+            ));
+        }
+        let subject = self.phone.push_subject.as_str();
+        if !(subject.starts_with("mailto:") || subject.starts_with("https://")) {
+            return Err(bad(
+                "phone.push_subject",
+                "expected a mailto: or https: address".into(),
+            ));
+        }
+        if !(1..=3600).contains(&self.phone.push_wait_secs) {
+            return Err(bad("phone.push_wait_secs", "expected 1 to 3600 seconds".into()));
         }
         if !(1..=365).contains(&self.phone.token_days) {
             return Err(bad("phone.token_days", "expected 1 to 365 days".into()));
