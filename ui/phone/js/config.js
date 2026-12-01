@@ -13,6 +13,7 @@ export const VOICE = {
   cancelDrag: 80, // px of sliding left that cancels
   levelMs: 50, // her light follows the level this often
   tickMs: 1000, // the listening timer
+  warmMs: 120_000, // the microphone stays open (muted) this long after a recording, so iOS asks for it once, not at every tap
 };
 
 // Slide to confirm (A33.4): the thumb has to get this far along the track (0..1), or it springs back.

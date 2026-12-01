@@ -4639,6 +4639,12 @@ build, and the default for anything new that is `person-only`, `hands`, `heal`, 
 
 ### A33.8 Voice in on the phone
 
+> **Changed 2026-12-01 after the first test on the human's iPhone: tap to talk, not hold to talk.** A Home Screen app asks for the microphone
+> at every `getUserMedia` (the press was spent on the question and the release lost), a long press selected a caption, and the hold,
+> slide-to-cancel and release-to-send gestures were confusing. A tap starts her listening, a button sends, another cancels; the stream is
+> kept muted for two minutes so iOS asks once, and let go when the page is hidden. The wire contract of `/v1/voice` is unchanged.
+> `design/system/08-views-phone.md` "Voice in" has the details; the hold wording below is superseded.
+
 - **Recommendation: record on the phone, understand on the laptop.** The audio goes (over the tailnet) to her own ears: whisper
   turbo `-l en` + the cleanup + the knowledge vocabulary (D39, D44), because the human's names, Jira keys and projects are what
   mishearing breaks (A17.4's measurements), and because the Web Speech API is unreliable in Home Screen apps (above) and would

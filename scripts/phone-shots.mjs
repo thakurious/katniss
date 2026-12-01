@@ -165,7 +165,7 @@ const BOARDS = [
     permissions: ["microphone"],
     run: async (p, t) => {
       await open(p, t);
-      const box = await p.locator(".composer .round").boundingBox();
+      const box = await p.locator(".composer .mic").boundingBox();
       await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await p.mouse.down();
       await p.waitForTimeout(1300);

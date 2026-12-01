@@ -4,7 +4,7 @@ import { VOICE } from "./config.js";
 import { cls, h } from "./dom.js";
 import { icon, mark } from "./icons.js";
 import { createSheets } from "./sheets.js";
-import { attachHold, consoleBar, createComposer, deck, guard, pageBar, statusGlyph, tabbar, toastView, topicChips } from "./ui.js";
+import { consoleBar, createComposer, deck, guard, pageBar, statusGlyph, tabbar, talk, toastView, topicChips } from "./ui.js";
 import * as util from "./util.js";
 import { groupsForDisplay, MODE_LABEL } from "./verdict.js";
 
@@ -264,8 +264,7 @@ function itemScreen(ctl) {
   if (it.error) return h("div", { class: "screen" }, pageBar("Inbox", null, back), h("div", { class: "bigcard" }, h("p", { class: "t-answer", text: it.error }), h("button", { class: "btn btn-lg t-btn-lg", type: "button", onclick: () => ctl.closeItem() }, "Back to Inbox")));
   const x = it.item;
   const now = ctl.now();
-  const hold = h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "button", "aria-label": "Hold to say something else" }, icon("mic", "icon-lg"), "Hold to say something else");
-  if (x.say) attachHold(hold, ctl, { after: () => ctl.go("console") });
+  const hold = h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "button", "aria-label": "Say something else", onclick: talk(ctl, { after: () => ctl.go("console") }) }, icon("mic", "icon-lg"), "Say something else");
   return h(
     "div",
     { class: "screen" },
@@ -646,6 +645,7 @@ export function createApp(ctl, { root, overlay, live, env }) {
       ticker = setInterval(() => {
         const t = main.querySelector(".card .t-mono");
         if (t) t.textContent = `${util.timer(ctl.voice.elapsed())} · up to 60 s`;
+        composer.setTime(util.timer(ctl.voice.elapsed()));
       }, VOICE.tickMs);
     }
     // what a screen reader should hear: her finished line, and a toast

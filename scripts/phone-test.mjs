@@ -27,6 +27,7 @@ const V = await js("verdict.js");
 const { createController } = await js("controller.js");
 const { createComposer } = await js("composer.js");
 const { createVoice, micError, WORDS } = await js("voice.js");
+const { VOICE } = await js("config.js");
 const { enablePush, pushState, urlBase64ToUint8Array } = await js("push.js");
 const util = await js("util.js");
 
@@ -1100,7 +1101,8 @@ await test("voice: pressing with a blocked microphone toasts the words at once, 
 });
 
 function fakeAudio({ worklet = true, recorder = false } = {}) {
-  const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+  const tracks = [{ stopped: false, enabled: true, readyState: "live", stop() { this.stopped = true; this.readyState = "ended"; } }];
+  let asked = 0;
   const stream = { getTracks: () => tracks };
   let node;
   class Node {
@@ -1121,7 +1123,7 @@ function fakeAudio({ worklet = true, recorder = false } = {}) {
     createGain() { return { gain: {}, connect() {} }; }
     close() { this.state = "closed"; }
   }
-  const env = { mediaDevices: { getUserMedia: async () => stream }, workletUrl: "/js/pcm-worklet.js" };
+  const env = { mediaDevices: { getUserMedia: async () => (asked++, stream) }, workletUrl: "/js/pcm-worklet.js" };
   if (worklet) Object.assign(env, { AudioContext: AC, AudioWorkletNode: Node });
   if (recorder) {
     env.MediaRecorder = class {
@@ -1131,10 +1133,10 @@ function fakeAudio({ worklet = true, recorder = false } = {}) {
       stop() { setTimeout(() => this.onstop && this.onstop(), 1); }
     };
   }
-  return { env, tracks, push: (samples) => node.port.onmessage({ data: { pcm: new Int16Array(samples).fill(1000).buffer, level: 0.1 } }) };
+  return { env, tracks, asked: () => asked, push: (samples) => node.port.onmessage({ data: { pcm: new Int16Array(samples).fill(1000).buffer, level: 0.1 } }) };
 }
 
-await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in order, the mic is stopped, a turn comes back", async () => {
+await test("voice: tap, speak, tap: 16 kHz PCM chunks reach the laptop in order, the mic is muted and kept warm, a turn comes back", async () => {
   const a = fakeAudio();
   const { g, ctl, close } = await rig({ env: a.env });
   await ctl.boot();
@@ -1147,7 +1149,8 @@ await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in o
   await sleep(310);
   const r = await ctl.holdEnd();
   assert.ok(r.turn >= 1000, JSON.stringify(r));
-  assert.ok(a.tracks[0].stopped, "the microphone is stopped on release");
+  assert.equal(a.tracks[0].enabled, false, "muted after the recording: nothing is captured");
+  assert.equal(a.tracks[0].stopped, false, "but kept, so the next tap does not ask iOS again");
   const st = await mockState(g);
   assert.equal(st.voices.length, 1);
   assert.equal(st.voices[0].mime, "audio/L16;rate=16000;channels=1");
@@ -1160,7 +1163,7 @@ await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in o
   await close();
 });
 
-await test("voice: slide to cancel throws it away and tells the laptop; a too-short press says so", async () => {
+await test("voice: cancel throws it away and tells the laptop; a too-short tap says so", async () => {
   const a = fakeAudio();
   const { g, ctl, close } = await rig({ env: a.env });
   await ctl.boot();
@@ -1169,7 +1172,7 @@ await test("voice: slide to cancel throws it away and tells the laptop; a too-sh
   await sleep(20);
   await ctl.holdCancel();
   assert.equal(ctl.ui.voice.state, "idle");
-  assert.ok(a.tracks[0].stopped);
+  assert.equal(a.tracks[0].enabled, false, "muted, kept warm");
   assert.equal((await mockState(g)).voices.length, 0, "the laptop dropped what it had");
   const b = fakeAudio();
   const c2 = await rig({ env: b.env });
@@ -1180,6 +1183,45 @@ await test("voice: slide to cancel throws it away and tells the laptop; a too-sh
   assert.equal(c2.ctl.ui.toast.text, WORDS.short);
   await c2.close();
   await close();
+});
+
+await test("voice: iOS is asked once, not at every tap: the stream is kept muted, reused, and let go when the page is hidden", async () => {
+  const a = fakeAudio();
+  const { ctl, close } = await rig({ env: a.env });
+  await ctl.boot();
+  await ctl.holdStart();
+  assert.equal(a.asked(), 1);
+  assert.equal(a.tracks[0].enabled, true, "capturing while she listens");
+  a.push(4000);
+  await sleep(350);
+  await ctl.holdEnd();
+  assert.equal(a.tracks[0].enabled, false);
+  await ctl.holdStart();
+  assert.equal(a.asked(), 1, "the second tap did not ask again");
+  assert.equal(a.tracks[0].enabled, true, "capturing again");
+  await ctl.holdCancel();
+  assert.equal(a.tracks[0].stopped, false, "still warm after a cancel");
+  ctl.releaseMic();
+  assert.equal(a.tracks[0].stopped, true, "hidden page: the microphone is let go");
+  await ctl.holdStart();
+  assert.equal(a.asked(), 2, "after being let go the next tap asks again");
+  await ctl.holdCancel();
+  ctl.releaseMic();
+  await close();
+});
+
+await test("voice: the warm microphone is let go on its own after the idle time", async () => {
+  const a = fakeAudio();
+  const timers = [];
+  const v = createVoice({ api: { voice: async () => ({ ok: true, turn: 1 }) }, env: a.env, makeId: () => "t1", setTimer: (fn, ms) => (timers.push({ fn, ms }), timers.length), clearTimer: () => {} });
+  await v.start();
+  await v.cancel();
+  const warm = timers.filter((t) => t.ms === VOICE.warmMs);
+  assert.equal(warm.length, 1, "a release is scheduled");
+  assert.equal(a.tracks[0].stopped, false);
+  warm[0].fn();
+  assert.equal(a.tracks[0].stopped, true, "let go when the time is up");
+  assert.equal(v.warm, false);
 });
 
 await test("voice: when the worklet can't run it falls back to MediaRecorder (audio/mp4)", async () => {
