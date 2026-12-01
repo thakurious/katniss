@@ -90,7 +90,9 @@ pub fn ev(src: &str, kind: &str, fields: Value) {
         .append(true)
         .open(dir.join(format!("{day}.jsonl")))
     {
-        let _ = writeln!(f, "{v}");
+        // One write a line: `writeln!` writes its pieces separately, and events from two threads interleaved into
+        // garbled lines (seen 2026-12-01).
+        let _ = f.write_all(format!("{v}\n").as_bytes());
     }
 }
 

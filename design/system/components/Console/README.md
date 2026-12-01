@@ -30,8 +30,13 @@ blocks[], buttons[]}]`, `overview[{conversation, subject, state, thinking, text}
 her words as heard while she speaks, whole after (D57 (1)): when the turn speaks, `reveal` says how much of the lede her voice
 has reached (UTF-16 units, to the end of the word being said; words her voice won't say come once nothing is left to say)
 and the lede never shows past it; without `reveal` (typed, voice off) it types in as she writes. It types in a word at a time
-(45 ms a word, quicker when far behind), the newest word fading in over `voiceStepMs` as its own plain-text item placed where
-the wrap will put it; nothing is drawn as rich text per frame (A23: per-character colours crashed the live shell). Shown text
+at her pace (A29: at least 18 characters a second, fast enough that what her voice has already said is in within about a
+quarter of a second; a typed answer at 70 a second), the first word of a burst at once, the newest word fading in over
+`voiceStepMs` or the time until the next word, whichever is shorter, so no fade is cut short, as its own plain-text item
+placed where the wrap will put it; nothing is drawn as rich text per frame (A23: per-character colours crashed the live
+shell). `reveal` follows only her voiced audio (silence and pauses move nothing on), the output's real latency
+(Bluetooth earbuds ≈ 170 ms, from PipeWire) and her pace learned from finished lines; every sentence of her spoken part
+is said, so the words shown are the words heard. Shown text
 is never taken back; how far each turn has shown is kept by the view, and a tab opened later shows its text at once. The
 console keeps its rows and cards between posts and replaces only what changed (a post several times a second while she
 speaks must not build them again). Reduce Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a

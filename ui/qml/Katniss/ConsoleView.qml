@@ -912,16 +912,38 @@ Item {
                 lede.from = lede.target
                 lede.to = lede.target
               }
+              // Her pace (A29, the human, 2026-12-01: "the animation of text streaming is not fluid"): a word at a
+              // time, at least 18 characters a second and quick enough that what her voice has already said is in within
+              // about a quarter of a second (typed answers: 70 a second); the first word of a burst at once; each word's
+              // fade finishes before the next begins (a fixed 45 ms step cut every fade short and typed in bursts between
+              // posts). The check runs only while words wait; far behind, several words go in at a tick.
+              property real lastAt: 0
+              property int wait: 0
+              readonly property int behind: lede.target - lede.to
+              readonly property real rate: lede.synced ? Math.max(18, lede.behind / 0.25) : Math.max(70, lede.behind / 0.5) // ds-allow: typing pace, not a motion duration
               Timer {
                 id: typing
-                // A word a step: quicker when far behind (a tab shown again, her text written ahead of her voice).
-                interval: lede.target - lede.to > 80 ? 16 : 45 // ds-allow: typing pace, not a motion duration
+                interval: 33 // ds-allow: a check tick, not a motion duration
                 repeat: true
+                triggeredOnStart: true
                 running: !root.reduceMotion && lede.to < lede.target
                 onTriggered: {
+                  const now = Date.now()
+                  if (now - lede.lastAt < lede.wait)
+                    return
+                  // As many characters as her pace gives a tick, at least a word.
+                  let end = root.wordEnd(lede.full, lede.to, lede.target)
+                  const budget = lede.rate * 0.033
+                  while (end < lede.target && end - lede.to < budget)
+                    end = root.wordEnd(lede.full, end, lede.target)
+                  // How long these words take at her pace: the next waits that long, and their fade fits in it.
+                  const gap = Math.max(16, Math.min(420, Math.round((end - lede.to) * 1000 / lede.rate))) // ds-allow: typing pace, not a motion duration
+                  lede.lastAt = now
+                  lede.wait = gap
                   lede.from = lede.to
-                  lede.to = root.wordEnd(lede.full, lede.to, lede.target)
+                  lede.to = end
                   coming.opacity = 0
+                  fadeIn.duration = Math.min(Motion.voiceStepMs, gap)
                   fadeIn.restart()
                   root.keep(turn.modelData, lede.full, lede.to)
                 }
@@ -988,7 +1010,7 @@ Item {
                   from: 0
                   to: 1
                   duration: Motion.voiceStepMs
-                  easing.type: Easing.OutCubic
+                  easing.type: Easing.OutQuad
                   // All in: the word joins the text.
                   onFinished: if (lede.to >= lede.target)
                     lede.from = lede.to

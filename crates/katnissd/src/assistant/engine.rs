@@ -1666,7 +1666,9 @@ pub(super) fn say_line(
         if slot_name == slot::ERROR && situation["early"] == json!(true) {
             t.refused.push(text.clone());
         }
-        // An answer is heard in at most three sentences; the rest is on the screen (her prompt asks for that too).
+        // Every sentence of her spoken part is said: what shows as her words is what is heard (A29, the human,
+        // 2026-12-01: "the text has words which voice does not speak"; a cap at three dropped her closing question).
+        // Her prompt keeps it to one to three short sentences; the rest of an answer is the screen's.
         if matches!(slot_name, slot::REPLY | slot::CONFIRM) && cell.is_none()
             || cell.as_ref().is_some_and(|c| {
                 matches!(
@@ -1675,9 +1677,6 @@ pub(super) fn say_line(
                 )
             })
         {
-            if t.reply_sentences >= 3 {
-                return unsaid(conv, slot_name, &text, "past three sentences");
-            }
             t.reply_sentences += 1;
         }
         t.said.push(words);

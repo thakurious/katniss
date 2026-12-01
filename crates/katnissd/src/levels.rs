@@ -9,8 +9,79 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// One level frame: 33 ms of audio (30 a second).
 pub const FRAME: Duration = Duration::from_millis(33);
-/// `pw-play`'s start-up and buffer, measured at ≈ 85 ms p50 (A17.13); the speech light waits that long.
+/// `pw-play`'s start-up and buffer, measured at ≈ 85 ms p50 (A17.13); the speech light waits that long, plus what
+/// the output device adds ([`output_latency`]).
 pub const PLAYER_LATENCY: Duration = Duration::from_millis(90);
+
+/// A frame at least this loud is her voice; below it, silence (a lead-in, a pause between sentences, the tail). Her
+/// words follow only the voiced frames, so silence never moves the text on (A29: the text ran ahead at a line's start
+/// and at every pause).
+pub const VOICED: f64 = 0.1;
+
+/// What the output device adds after the player, from PipeWire (Bluetooth earbuds: ≈ 170 ms with SBC, measured
+/// 2026-12-01), read again at most every 30 s, off the voice's path; 0 until first read or when it can't be read.
+static OUTPUT: Mutex<(Option<Instant>, Duration)> = Mutex::new((None, Duration::ZERO));
+
+/// The latency of the default output after the player.
+pub fn output_latency() -> Duration {
+    let mut o = lock(&OUTPUT);
+    if o.0.is_none_or(|at| at.elapsed() > Duration::from_secs(30)) {
+        o.0 = Some(Instant::now());
+        std::thread::spawn(|| {
+            let d = read_output_latency().unwrap_or(Duration::ZERO);
+            lock(&OUTPUT).1 = d;
+        });
+    }
+    o.1
+}
+
+fn read_output_latency() -> Option<Duration> {
+    if cfg!(test) {
+        return None;
+    }
+    let out = std::process::Command::new("pw-dump").output().ok()?;
+    let all: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    sink_latency(&all)
+}
+
+/// The default sink's own latency in a `pw-dump`: its `Latency` params (the largest, capped at half a second).
+fn sink_latency(all: &serde_json::Value) -> Option<Duration> {
+    let objs = all.as_array()?;
+    let name = objs.iter().find_map(|o| {
+        o["metadata"].as_array()?.iter().find_map(|m| {
+            (m["key"] == "default.audio.sink")
+                .then(|| m["value"]["name"].as_str().map(str::to_string))
+                .flatten()
+        })
+    })?;
+    let node = objs
+        .iter()
+        .find(|o| o["info"]["props"]["node.name"].as_str() == Some(name.as_str()))?;
+    let ns = node["info"]["params"]["Latency"]
+        .as_array()?
+        .iter()
+        .filter_map(|l| l["minNs"].as_f64())
+        .fold(0.0f64, f64::max);
+    Some(Duration::from_nanos(ns.min(5e8) as u64))
+}
+
+/// Her pace in characters a second of voiced audio (pauses left out), learned from the lines she finishes: a line
+/// still being made is followed by it until its length is known (a fixed 14 a second of all audio ran ahead or behind
+/// by seconds on long lines, 2026-12-01).
+static PACE: Mutex<f64> = Mutex::new(17.0);
+
+fn pace() -> f64 {
+    *lock(&PACE)
+}
+
+fn learn_pace(chars: usize, voiced_s: f64) {
+    if voiced_s < 1.5 {
+        return;
+    }
+    let x = (chars as f64 / voiced_s).clamp(6.0, 30.0);
+    let mut p = lock(&PACE);
+    *p = *p * 0.7 + x * 0.3;
+}
 
 /// A level from 0 to 1 for a block of samples in −1…1: −50 dBFS and below is 0, −10 dBFS and above is 1.
 pub fn level_of(samples: &[f32]) -> f64 {
@@ -33,13 +104,14 @@ pub fn frames(samples: &[f32], rate: u32) -> Vec<f64> {
     samples.chunks(n).map(level_of).collect()
 }
 
-/// One frame of her audio waiting to be heard: when, how loud, and which line it belongs to and how far into it
-/// (seconds of the line's audio at the end of this frame), so the words heard can follow the sound exactly.
+/// One frame of her audio waiting to be heard: when, how loud, and which line it belongs to and how far into its voice
+/// it is, so the words heard can follow the sound exactly.
 struct Frame {
     at: Instant,
     level: f64,
     line: u64,
-    end_s: f64,
+    /// Seconds of the line's voiced audio (silence left out) at the end of this frame.
+    voiced_end: f64,
 }
 
 /// A line of hers being played: its words, how much of its audio has been handed to the player, and whether all of
@@ -48,6 +120,8 @@ struct Line {
     id: u64,
     text: String,
     given_s: f64,
+    /// Of `given_s`, the voiced seconds (silence left out).
+    voiced_s: f64,
     done: bool,
     /// Stopped before its end (barge-in, Stop): never reported whole.
     cut: bool,
@@ -77,9 +151,6 @@ static SPEECH: LazyLock<Mutex<Speech>> = LazyLock::new(|| {
 });
 static TICKER: Once = Once::new();
 
-/// Her pace when a streamed line's length isn't known yet (characters a second, A17.13).
-const CHARS_PER_SEC: f64 = 14.0;
-
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -105,7 +176,7 @@ pub fn line_text(text: &str) {
 /// A new line of hers starts playing: its blocks are heard from now plus the player's latency.
 pub fn speech_start() {
     let mut s = lock(&SPEECH);
-    s.next = Some(Instant::now() + PLAYER_LATENCY);
+    s.next = Some(Instant::now() + PLAYER_LATENCY + output_latency());
     s.seq += 1;
     let id = s.seq;
     let text = s.next_text.take().unwrap_or_default();
@@ -113,6 +184,7 @@ pub fn speech_start() {
         id,
         text,
         given_s: 0.0,
+        voiced_s: 0.0,
         done: false,
         cut: false,
         heard: 0,
@@ -147,27 +219,39 @@ pub fn line_done() {
 /// A block of her audio (f32 samples at `rate`) was handed to the player: its levels are queued for when it is heard.
 pub fn speech_block(samples: &[f32], rate: u32) {
     ticker();
-    let mut s = lock(&SPEECH);
-    let now = Instant::now();
+    let lag = PLAYER_LATENCY + output_latency();
+    push_block(&mut lock(&SPEECH), samples, rate, Instant::now(), lag);
+}
+
+fn push_block(s: &mut Speech, samples: &[f32], rate: u32, now: Instant, lag: Duration) {
     let mut at = match s.next {
         // The player can't play ahead of real time, nor behind what was already handed to it.
         Some(t) if t > now => t,
-        _ => now + PLAYER_LATENCY,
+        _ => now + lag,
     };
-    let (line, mut given) = s.lines.last().map_or((0, 0.0), |l| (l.id, l.given_s));
+    let (line, mut given, mut voiced) = s
+        .lines
+        .last()
+        .map_or((0, 0.0, 0.0), |l| (l.id, l.given_s, l.voiced_s));
     let n = (rate as usize * FRAME.as_millis() as usize / 1000).max(1);
     for chunk in samples.chunks(n) {
-        given += chunk.len() as f64 / f64::from(rate);
+        let secs = chunk.len() as f64 / f64::from(rate);
+        let level = level_of(chunk);
+        given += secs;
+        if level >= VOICED {
+            voiced += secs;
+        }
         s.queue.push_back(Frame {
             at,
-            level: level_of(chunk),
+            level,
             line,
-            end_s: given,
+            voiced_end: voiced,
         });
         at += FRAME;
     }
     if let Some(l) = s.lines.last_mut() {
         l.given_s = given;
+        l.voiced_s = voiced;
     }
     s.next = Some(at);
     // Never more than a minute ahead.
@@ -229,12 +313,13 @@ pub fn chars_heard(text: &str, heard_s: f64, total_s: f64) -> usize {
 /// when it was marked finished after its last frame played.
 fn heard_now(s: &mut Speech, now: Instant) -> (Option<Frame>, Vec<(u64, String, usize)>) {
     let mut last = None;
+    // How far into each line's voiced audio the player has got.
     let mut ends: Vec<(u64, f64)> = Vec::new();
     while s.queue.front().is_some_and(|f| f.at <= now) {
         let f = s.queue.pop_front().expect("front");
         match ends.iter_mut().find(|e| e.0 == f.line) {
-            Some(e) => e.1 = e.1.max(f.end_s),
-            None => ends.push((f.line, f.end_s)),
+            Some(e) => e.1 = e.1.max(f.voiced_end),
+            None => ends.push((f.line, f.voiced_end)),
         }
         last = Some(f);
     }
@@ -247,15 +332,20 @@ fn heard_now(s: &mut Speech, now: Instant) -> (Option<Frame>, Vec<(u64, String, 
         let n = if whole {
             len
         } else if let Some(end) = end {
+            // Her words follow her voiced audio: silence moves nothing on. Until a line is all made, its length is
+            // her learned pace's guess, never shorter than what was made.
             let total = if l.done {
-                l.given_s
+                l.voiced_s
             } else {
-                l.given_s.max(len as f64 / CHARS_PER_SEC)
+                l.voiced_s.max(len as f64 / pace())
             };
             chars_heard(&l.text, end, total)
         } else {
             continue;
         };
+        if whole && l.heard < len && l.done {
+            learn_pace(len, l.voiced_s);
+        }
         if n > l.heard {
             l.heard = n;
             words.push((l.id, l.text.clone(), n));
@@ -363,6 +453,7 @@ mod tests {
             id,
             text: text.into(),
             given_s: frames.last().map_or(0.0, |f| f.1),
+            voiced_s: frames.last().map_or(0.0, |f| f.1),
             done,
             cut: false,
             heard: 0,
@@ -372,7 +463,7 @@ mod tests {
                 at,
                 level: 0.5,
                 line: id,
-                end_s,
+                voiced_end: end_s,
             });
         }
     }
@@ -436,6 +527,36 @@ mod tests {
     }
 
     #[test]
+    fn silence_never_moves_her_words_on() {
+        // Half a second of lead-in silence, then a second of voice: at the end of the silence nothing shows yet;
+        // halfway through the voice, half of the words.
+        let mut s = speech();
+        line(&mut s, 1, "Seven are open in this sprint.", &[], true);
+        let mut all = vec![0.0f32; 12_000];
+        all.extend(vec![0.2f32; 24_000]);
+        let t0 = Instant::now();
+        push_block(&mut s, &all, 24_000, t0, Duration::ZERO);
+        let (_, w) = heard_now(&mut s, t0 + Duration::from_millis(480));
+        assert!(w.is_empty(), "silence heard, no words: {w:?}");
+        let (_, w) = heard_now(&mut s, t0 + Duration::from_millis(1000));
+        let n = w[0].2;
+        assert!((12..=22).contains(&n), "about half: {n} {w:?}");
+    }
+
+    #[test]
+    fn the_default_sinks_latency_is_read_from_pipewire() {
+        let dump = serde_json::json!([
+            {"type": "PipeWire:Interface:Metadata", "metadata": [
+                {"subject": 0, "key": "default.audio.sink", "type": "Spa:String:JSON", "value": {"name": "bluez_output.x.1"}}]},
+            {"info": {"props": {"node.name": "alsa_output.speaker"}, "params": {"Latency": [{"minNs": 1000000}]}}},
+            {"info": {"props": {"node.name": "bluez_output.x.1"},
+                      "params": {"Latency": [{"direction": "Input", "minNs": 171972788.0, "maxNs": 171972788.0}]}}}
+        ]);
+        assert_eq!(sink_latency(&dump), Some(Duration::from_nanos(171_972_788)));
+        assert_eq!(sink_latency(&serde_json::json!([])), None);
+    }
+
+    #[test]
     fn a_word_shows_as_she_starts_saying_it_and_the_line_ends_whole() {
         let t = "Nothing from Jazer today.";
         assert_eq!(chars_heard(t, 0.0, 2.0), 0);
@@ -459,6 +580,12 @@ mod tests {
         let first = s.queue.front().unwrap().at;
         let last = s.queue.back().unwrap().at;
         assert!(first >= t + PLAYER_LATENCY - Duration::from_millis(5));
+        assert!(
+            s.lines
+                .last()
+                .is_some_and(|l| (l.voiced_s - 1.0).abs() < 0.05),
+            "a second of voice is a second voiced"
+        );
         assert!(
             last - first >= Duration::from_millis(900),
             "a second of audio spans a second"
