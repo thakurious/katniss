@@ -892,6 +892,6 @@ is unchanged. During a turn that came from the phone, any call of hers whose ver
 refused with "That needs your laptop." even if she was asked to make it.
 (8) **A new transitive crate.** The approved direct dependencies (`hyper`, `hyper-util`, `http-body-util`) were believed to add nothing
 to `Cargo.lock`; hyper's `server` feature needs `httpdate` 1.0.3 (a tiny crate that formats the HTTP `Date` header). It is the only
-addition, it is hyper's own, and nothing else changed. **The human's yes on it is still needed before this branch merges**; the
-alternative is a hand-written HTTP/1.1 server (A33.14 rejected it).
+addition, it is hyper's own, and nothing else changed. **The human approved it on 2026-12-01** ("Yes, approve httpdate and
+merge") and the branch was merged into main; the alternative was a hand-written HTTP/1.1 server (A33.14 rejected it).
 (9) The daemon's own limit on a request to her is 2000 characters (the phone's A33.3 "text 8 kB" is therefore 2000 in practice).
