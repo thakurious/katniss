@@ -18,10 +18,10 @@ pub mod publish;
 pub mod remote;
 pub mod secrets;
 pub mod slack;
+pub mod slack_footer;
 pub mod t3;
 pub mod t3_signin;
 pub mod t3_tools;
-pub mod slack_footer;
 pub mod triage;
 
 pub use http::Error;

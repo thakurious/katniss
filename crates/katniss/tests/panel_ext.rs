@@ -104,14 +104,35 @@ fn katnissd_bin() -> PathBuf {
     Path::new(env!("CARGO_BIN_EXE_katniss")).with_file_name("katnissd")
 }
 
-fn wait_for<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(secs);
+fn wait_for<T>(what: &str, secs: u64, f: impl FnMut() -> Option<T>) -> T {
+    wait_for_every(
+        what,
+        Duration::from_secs(secs),
+        Duration::from_millis(25),
+        f,
+    )
+}
+
+/// For the waits that depend on the daemon's own work (the first index, a file watcher's tick): a loaded
+/// machine can take far longer than the usual budget, so wait up to 90 s, polling every 100 ms, which
+/// still returns the moment the condition holds.
+fn wait_for_loaded<T>(what: &str, f: impl FnMut() -> Option<T>) -> T {
+    wait_for_every(what, Duration::from_secs(90), Duration::from_millis(100), f)
+}
+
+fn wait_for_every<T>(
+    what: &str,
+    budget: Duration,
+    poll: Duration,
+    mut f: impl FnMut() -> Option<T>,
+) -> T {
+    let end = Instant::now() + budget;
     loop {
         if let Some(v) = f() {
             return v;
         }
         assert!(Instant::now() < end, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(poll);
     }
 }
 
@@ -216,7 +237,7 @@ fn katniss_in_panel_registers_answers_asks_and_leaves_with_panel() {
         root.socket().exists().then_some(())
     });
     // The index job turns the summarised session into chunks within a moment.
-    wait_for("the index", 20, || {
+    wait_for_loaded("the index", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
             .ok()?
@@ -525,7 +546,7 @@ fn katniss_in_panel_registers_answers_asks_and_leaves_with_panel() {
         .unwrap()
         .replace("- [ ] call the accountant", "- [x] call the accountant");
     std::fs::write(&todos_md, ticked).unwrap();
-    wait_for("the tick to reach the database", 4, || {
+    wait_for_loaded("the tick to reach the database", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         let s: String = c
             .query_row("SELECT status FROM todos WHERE id=?1", [todo_id], |r| {
@@ -1205,7 +1226,7 @@ fn settings_change_the_agents_and_the_next_job_follows_without_a_restart() {
     wait_for("katnissd's socket", 15, || {
         root.socket().exists().then_some(())
     });
-    wait_for("the index", 20, || {
+    wait_for_loaded("the index", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
             .ok()?
@@ -1619,7 +1640,7 @@ fn any_agent_can_read_everything_through_the_mcp_and_can_only_ask_for_what_needs
     wait_for("katnissd's socket", 15, || {
         root.socket().exists().then_some(())
     });
-    wait_for("the index", 20, || {
+    wait_for_loaded("the index", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
             .ok()?
@@ -2264,7 +2285,7 @@ fn with_protocol_v5_answers_meetings_and_memory_are_reading_views() {
     wait_for("katnissd's socket", 15, || {
         root.socket().exists().then_some(())
     });
-    wait_for("the index", 20, || {
+    wait_for_loaded("the index", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
             .ok()?
@@ -2617,7 +2638,7 @@ fn with_ext_ui_4_days_suggestions_metrics_and_timelines() {
     wait_for("katnissd's socket", 15, || {
         root.socket().exists().then_some(())
     });
-    wait_for("the index", 20, || {
+    wait_for_loaded("the index", || {
         let c = rusqlite::Connection::open(root.db()).ok()?;
         (c.query_row("SELECT count(*) FROM chunks", [], |r| r.get::<_, i64>(0))
             .ok()?
