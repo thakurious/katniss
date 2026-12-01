@@ -238,10 +238,114 @@ fn known(d: &Daemon) -> Vec<Known> {
     .unwrap_or_default()
 }
 
-fn looks_like_id(s: &str) -> bool {
-    s.len() == 36
+/// T3's thread ids come in three shapes: a UUID, `thread:subagent:<hex>` (a subagent's) and `mcp:launch:<hex>` (one an
+/// agent started); the link T3 writes for a thread (`t3-thread://v2/<environment>/<id>`) carries one too. Returns the id.
+fn thread_id_of(s: &str) -> Option<String> {
+    let s = s.trim();
+    // The link T3 writes for a thread, bare or inside a markdown link.
+    let s = match s.find("t3-thread://") {
+        Some(at) => {
+            let link = s[at..]
+                .split(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"'))
+                .next()?;
+            link.strip_prefix("t3-thread://")?
+                .split_once('/')?
+                .1
+                .split_once('/')?
+                .1
+        }
+        None => s.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '<' | '>')),
+    };
+    let uuid = s.len() == 36
         && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-        && s.matches('-').count() == 4
+        && s.matches('-').count() == 4;
+    let prefixed = {
+        let parts: Vec<&str> = s.split(':').collect();
+        parts.len() >= 3
+            && parts[..parts.len() - 1].iter().all(|p| {
+                !p.is_empty()
+                    && p.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
+                    })
+            })
+            && parts.last().is_some_and(|l| {
+                l.len() >= 8
+                    && l.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            })
+    };
+    (uuid || prefixed).then(|| s.to_string())
+}
+
+/// What the person answered to "Which one?": the nth choice, the last, or all of them.
+#[derive(Debug, PartialEq)]
+enum Pick {
+    Nth(usize),
+    Last,
+    All,
+}
+
+fn answer_of(said: &str) -> Option<Pick> {
+    let lower = said.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    *w,
+                    "the"
+                        | "that"
+                        | "this"
+                        | "one"
+                        | "ones"
+                        | "thread"
+                        | "number"
+                        | "no"
+                        | "num"
+                        | "of"
+                        | "them"
+                        | "please"
+                        | "yes"
+                        | "yeah"
+                        | "go"
+                        | "with"
+                        | "i"
+                        | "mean"
+                )
+        })
+        .collect();
+    if words.len() != 1 {
+        return None;
+    }
+    const ORD: [(&[&str], usize); 6] = [
+        (&["1", "1st", "first", "one"], 1),
+        (&["2", "2nd", "second", "two"], 2),
+        (&["3", "3rd", "third", "three"], 3),
+        (&["4", "4th", "fourth", "four"], 4),
+        (&["5", "5th", "fifth", "five"], 5),
+        (&["6", "6th", "sixth", "six"], 6),
+    ];
+    match words[0] {
+        "last" | "final" | "latter" => Some(Pick::Last),
+        "both" | "all" | "every" | "each" | "everything" => Some(Pick::All),
+        w => ORD
+            .iter()
+            .find(|(ws, _)| ws.contains(&w))
+            .map(|(_, n)| Pick::Nth(*n)),
+    }
+}
+
+/// The question just asked ("Which one?") and what it offered, so "the first one" answers it. She asks one question at
+/// a time, and an answer after ten minutes is a new request.
+fn remember_asked(d: &Daemon, choices: Vec<(String, String)>) {
+    *d.asked.lock().unwrap_or_else(|e| e.into_inner()) = Some((now(), choices));
+}
+
+fn asked(d: &Daemon) -> Vec<(String, String)> {
+    match &*d.asked.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((at, c)) if now() - at <= 600 => c.clone(),
+        _ => Vec::new(),
+    }
 }
 
 /// What a name found.
@@ -249,6 +353,8 @@ pub enum Found {
     One(Value),
     /// Close candidates: the question to ask, and the reply that carries it.
     Many(Value),
+    /// Every close match, because the person asked for all of them ("both", `all`).
+    Several(Vec<Value>),
     None(String),
 }
 
@@ -295,51 +401,114 @@ fn rank_known(d: &Daemon, said: &str, project: Option<&str>) -> Vec<(f64, Known,
     out
 }
 
-/// A thread by what the person called it (`thread`: a title, words of it, a branch, or an id), within `project` if
-/// named. One clear match → that thread, read live; several close → a question; none → T3's message search.
+/// A thread by what the person called it (`thread`: a title, words of it, a branch, an id, or the answer to the question
+/// just asked: "the first one"), within `project` if named. One clear match → that thread, read live; several close → a
+/// question; none → T3's own search.
 pub fn find_thread(
     d: &Daemon,
     t: &dyn Tools,
     said: &str,
     project: Option<&str>,
 ) -> Result<Found, String> {
+    find_threads(d, t, said, project, false)
+}
+
+/// A thread by its id, read live; an id T3 doesn't know is said, not an error.
+fn thread_by_id(t: &dyn Tools, id: &str) -> Result<Found, String> {
+    match read_thread(t, id) {
+        Ok(v) if v.is_object() => Ok(Found::One(v)),
+        Ok(_) | Err(_) => Ok(Found::None(format!(
+            "I don't see a coding thread with the id {id}."
+        ))),
+    }
+}
+
+/// [`find_thread`], and with `all` every thread the name matches closely (duplicates by title: "archive both").
+pub fn find_threads(
+    d: &Daemon,
+    t: &dyn Tools,
+    said: &str,
+    project: Option<&str>,
+    all: bool,
+) -> Result<Found, String> {
     let said = said.trim();
-    if looks_like_id(said) {
-        return Ok(Found::One(read_thread(t, said)?));
+    if let Some(id) = thread_id_of(said) {
+        return thread_by_id(t, &id);
+    }
+    // The answer to "Which one?": "the first one", "2", "both".
+    if let Some(answer) = answer_of(said) {
+        let offered = asked(d);
+        if !offered.is_empty() {
+            return match answer {
+                Pick::Nth(n) if n <= offered.len() => thread_by_id(t, &offered[n - 1].0),
+                Pick::Nth(n) => Ok(Found::None(format!(
+                    "There are only {} to choose from, not {n}.",
+                    count_words(offered.len())
+                ))),
+                Pick::Last => thread_by_id(t, &offered[offered.len() - 1].0),
+                Pick::All => {
+                    let live: Vec<Value> = offered
+                        .iter()
+                        .filter_map(|(id, _)| read_thread(t, id).ok())
+                        .filter(Value::is_object)
+                        .collect();
+                    Ok(Found::Several(live))
+                }
+            };
+        }
     }
     let ranked = rank_known(d, said, project);
     let mut ids: Vec<(String, String)> = Vec::new();
     if let Some((best, _, _)) = ranked.first() {
-        // Close: within 0.1 of the best (the resolve scores of A17.2).
+        // Close: within 0.1 of the best (the resolve scores of A17.2). The same thread twice is one thread.
         for (s, k, _) in &ranked {
-            if *s + 0.1 >= *best && ids.len() < 6 {
+            if *s + 0.1 >= *best && ids.len() < 6 && !ids.iter().any(|(id, _)| *id == k.id) {
                 ids.push((k.id.clone(), k.title.clone()));
             }
         }
     } else {
         let mut args = json!({"query": said, "limit": 5});
-        if let Some(p) = project.and_then(|p| match find_project(t, p) {
+        let project_id = project.and_then(|p| match find_project(t, p) {
             Ok(ProjectFound::One(v)) => v["id"].as_str().map(str::to_string),
             _ => None,
-        }) {
+        });
+        if let Some(p) = &project_id {
             args["projectId"] = json!(p);
         }
         let r = t.call("t3_thread_search", args)?;
+        fn add(ids: &mut Vec<(String, String)>, th: &Value) {
+            let id = th["threadId"]
+                .as_str()
+                .or_else(|| th["id"].as_str())
+                .unwrap_or("");
+            if !id.is_empty() && ids.len() < 6 && !ids.iter().any(|(i, _)| i == id) {
+                ids.push((
+                    id.to_string(),
+                    th["title"].as_str().unwrap_or("").to_string(),
+                ));
+            }
+        }
         for th in r["threads"]
             .as_array()
             .or_else(|| r["results"].as_array())
             .into_iter()
             .flatten()
         {
-            let id = th["threadId"]
-                .as_str()
-                .or_else(|| th["id"].as_str())
-                .unwrap_or("");
-            if !id.is_empty() && ids.len() < 3 {
-                ids.push((
-                    id.to_string(),
-                    th["title"].as_str().unwrap_or("").to_string(),
-                ));
+            if ids.len() < 3 {
+                add(&mut ids, th);
+            }
+        }
+        // Search skips subagent threads, and the collector's copy may not have them yet: the list sees both.
+        if ids.is_empty() {
+            let mut args = json!({"limit": 20, "titleContains": said, "includeSubagents": true});
+            match &project_id {
+                Some(p) => args["projectId"] = json!(p),
+                None => args["allProjects"] = json!(true),
+            }
+            if let Ok(r) = t.call("t3_thread_list", args) {
+                for th in r["threads"].as_array().into_iter().flatten() {
+                    add(&mut ids, th);
+                }
             }
         }
     }
@@ -358,43 +527,67 @@ pub fn find_thread(
             if live.len() == 1 {
                 return Ok(Found::One(live.remove(0)));
             }
+            if all {
+                return Ok(Found::Several(live));
+            }
             live.truncate(3);
-            let now = now();
-            let choices: Vec<String> = live
-                .iter()
-                .map(|v| {
-                    let mut s = format!(
-                        "{}, {}",
-                        name(v["title"].as_str().unwrap_or("")),
-                        state_word(v)
-                    );
-                    if v["openPullRequestCount"].as_i64().unwrap_or(0) > 0 {
-                        s.push_str(", PR open");
-                    }
-                    let w = when_of(v, now);
-                    if !w.is_empty() {
-                        s.push_str(&format!(", {w}"));
-                    }
-                    s
-                })
-                .collect();
-            let said = format!(
-                "Which one? {}",
-                choices
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| format!("{}. {c}", i + 1))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
-            Ok(Found::Many(json!({
-                "ambiguous": true,
-                "choices": choices,
-                "threads": live.iter().map(|v| json!({"thread": v["threadId"], "title": v["title"], "state": state_word(v)})).collect::<Vec<_>>(),
-                "said": said,
-            })))
+            Ok(Found::Many(which_one(d, &live)))
         }
     }
+}
+
+/// "Which one?", with each choice's id so it can be answered by id, by place ("the first one") or with "both".
+fn which_one(d: &Daemon, live: &[Value]) -> Value {
+    let now = now();
+    let ids: Vec<String> = live
+        .iter()
+        .map(|v| v["threadId"].as_str().unwrap_or("").to_string())
+        .collect();
+    let titles: Vec<&str> = live
+        .iter()
+        .map(|v| v["title"].as_str().unwrap_or(""))
+        .collect();
+    let choices: Vec<String> = live
+        .iter()
+        .map(|v| {
+            let mut s = format!(
+                "{}, {}",
+                name(v["title"].as_str().unwrap_or("")),
+                state_word(v)
+            );
+            if v["openPullRequestCount"].as_i64().unwrap_or(0) > 0 {
+                s.push_str(", PR open");
+            }
+            let w = when_of(v, now);
+            if !w.is_empty() {
+                s.push_str(&format!(", {w}"));
+            }
+            s
+        })
+        .collect();
+    remember_asked(
+        d,
+        ids.iter()
+            .cloned()
+            .zip(titles.iter().map(|t| t.to_string()))
+            .collect(),
+    );
+    let said = format!(
+        "Which one? {}",
+        choices
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("{}. {c}", i + 1))
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    json!({
+        "ambiguous": true,
+        "choices": choices,
+        "threads": live.iter().map(|v| json!({"thread": v["threadId"], "title": v["title"], "state": state_word(v)})).collect::<Vec<_>>(),
+        "answer_with": "pass one choice's id (or \"the first one\", \"2\") as \"thread\"; to act on all of them, \"both\" or all: true",
+        "said": said,
+    })
 }
 
 /// One thread or the reply to give instead (a question, or "I don't see …").
@@ -411,6 +604,7 @@ fn one_thread(
             json!({"found": false, "said": format!("I can't read the thread \u{201c}{said}\u{201d}.")}),
         )),
         Found::Many(q) => Ok(Err(q)),
+        Found::Several(v) => Ok(Err(which_one(d, &v))),
         Found::None(s) => Ok(Err(json!({"found": false, "said": s}))),
     }
 }
@@ -1824,25 +2018,30 @@ fn organize_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult 
     } else {
         None
     };
+    let all = p.get("all").and_then(Value::as_bool).unwrap_or(false);
     // Which threads: one by name, several by names, or a filter.
     let mut targets: Vec<(String, String)> = Vec::new();
     if let Some(names) = p.get("threads").and_then(Value::as_array) {
         for n in names.iter().filter_map(Value::as_str) {
-            match find_thread(d, t, n, str_of(p, "project")).map_err(failed)? {
-                Found::One(v) => targets.push((
-                    v["threadId"].as_str().unwrap_or("").into(),
-                    v["title"].as_str().unwrap_or("").into(),
-                )),
+            match find_threads(d, t, n, str_of(p, "project"), all).map_err(failed)? {
+                Found::One(v) => targets.push(target_of(&v)),
+                Found::Several(vs) => targets.extend(vs.iter().map(target_of)),
                 Found::Many(q) => return Ok(q),
                 Found::None(s) => return Ok(json!({"found": false, "said": s})),
             }
         }
-    } else if str_of(p, "thread").is_some() {
-        let v = thread_or_reply!(d, t, p);
-        targets.push((
-            v["threadId"].as_str().unwrap_or("").into(),
-            v["title"].as_str().unwrap_or("").into(),
-        ));
+    } else if let Some(said) = str_of(p, "thread") {
+        match find_threads(d, t, said, str_of(p, "project"), all).map_err(failed)? {
+            Found::One(v) if v.is_object() => targets.push(target_of(&v)),
+            Found::One(_) => {
+                return Ok(
+                    json!({"found": false, "said": format!("I can't read the thread \u{201c}{said}\u{201d}.")}),
+                )
+            }
+            Found::Several(vs) => targets.extend(vs.iter().map(target_of)),
+            Found::Many(q) => return Ok(q),
+            Found::None(s) => return Ok(json!({"found": false, "said": s})),
+        }
     } else if str_of(p, "status").is_some() || str_of(p, "project").is_some() {
         let pid = match str_of(p, "project") {
             Some(s) => Some(
@@ -1887,6 +2086,9 @@ fn organize_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult 
     } else {
         return Err(bad("say which thread (\"thread\"), which threads (\"threads\"), or a filter (\"project\", \"status\", \"older_days\")"));
     }
+    // The same thread named twice is one thread.
+    let mut seen = std::collections::HashSet::new();
+    targets.retain(|(id, _)| seen.insert(id.clone()));
     if targets.is_empty() {
         return Ok(json!({"count": 0, "said": "No threads match that."}));
     }
@@ -1946,6 +2148,13 @@ fn organize_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult 
         );
     }
     Ok(out)
+}
+
+fn target_of(v: &Value) -> (String, String) {
+    (
+        v["threadId"].as_str().unwrap_or("").into(),
+        v["title"].as_str().unwrap_or("").into(),
+    )
 }
 
 fn past(action: &str) -> String {

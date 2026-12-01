@@ -213,9 +213,17 @@ fn t3(tool: &str, a: &Value) -> Result<Value, String> {
                 .iter()
                 .map(|id| thread_json(id))
                 .collect();
+            let contains = a["titleContains"].as_str().unwrap_or("").to_lowercase();
             let threads: Vec<Value> = all
                 .into_iter()
                 .filter(|t| want.is_empty() || want.contains(&t["status"].as_str().unwrap_or("")))
+                .filter(|t| {
+                    t["title"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&contains)
+                })
                 .collect();
             json!({"total": threads.len(), "threads": threads, "nextCursor": null})
         }
@@ -878,4 +886,236 @@ fn a_thread_opens_by_its_app_link() {
         Some("t3code://threads/c710c377-79fd-4ed8-9c4a-1360c24a3965/mcp%3Alaunch%3A3acc")
     );
     assert_eq!(deep_link("", "t1"), None);
+}
+
+// ---- duplicates, ids and "the first one" ----------------------------------------------------------------------
+
+const SUB_A: &str = "thread:subagent:c9f03587f6633a38";
+const SUB_B: &str = "thread:subagent:91a447332526b20b";
+const LAUNCH: &str = "mcp:launch:9d0bc97211bcb6e632bac7f2e11ed1ff481644e68fed87f04862ee8ba9e5aff0";
+
+/// Two threads with one title (the ones T3's subagents leave), and the collector holding the first one twice.
+fn twins(name: &str) -> Daemon {
+    let d = daemon(name);
+    for (row, id, at) in [("a", SUB_A, 200), ("a2", SUB_A, 200), ("b", SUB_B, 190)] {
+        d.db()
+            .execute(
+                "INSERT INTO sessions(id, tool, title, branch, last_at, meta) VALUES(?1, 'claude', ?2, '', ?3, ?4)",
+                rusqlite::params![
+                    format!("claude:{row}"),
+                    "Pixel-compare Settings UI to Figma",
+                    at,
+                    json!({"t3": {"thread_id": id, "title": "Pixel-compare Settings UI to Figma", "project": "acme-platform", "deleted": false}}).to_string()
+                ],
+            )
+            .unwrap();
+    }
+    d
+}
+
+fn twin_t3(tool: &str, a: &Value) -> Result<Value, String> {
+    let sub = |id: &str, h: i64| {
+        let at = (chrono::Utc::now() - chrono::Duration::hours(h))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        json!({"threadId": id, "projectId": P_MAD, "title": "Pixel-compare Settings UI to Figma", "status": "idle",
+               "openPullRequestCount": 0, "parentThreadId": "2dd85f9b-4827-42f0-b488-06e907d0d539", "updatedAt": at})
+    };
+    Ok(match tool {
+        "t3_thread_read" => match a["threadId"].as_str() {
+            Some(SUB_A) => json!({"thread": sub(SUB_A, 1), "items": []}),
+            Some(SUB_B) => json!({"thread": sub(SUB_B, 2), "items": []}),
+            _ => json!({"thread": null, "items": []}),
+        },
+        "t3_thread_list"
+            if a["titleContains"]
+                .as_str()
+                .is_some_and(|c| c.to_lowercase().contains("pixel")) =>
+        {
+            json!({"threads": [sub(SUB_A, 1), sub(SUB_B, 2)], "nextCursor": null})
+        }
+        _ => t3(tool, a)?,
+    })
+}
+
+fn archived(f: &Fake) -> Vec<String> {
+    f.calls("t3_thread_organize")
+        .iter()
+        .filter(|a| a["action"] == "archive")
+        .filter_map(|a| a["threadId"].as_str().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn every_shape_of_thread_id_is_an_id() {
+    for id in [T_WEB, SUB_A, LAUNCH] {
+        assert_eq!(thread_id_of(id).as_deref(), Some(id), "{id}");
+    }
+    // The link T3 writes, with or without the markdown around it.
+    let link = format!("t3-thread://v2/c710c377-79fd-4ed8-9c4a-1360c24a3965/{SUB_A}");
+    assert_eq!(thread_id_of(&link).as_deref(), Some(SUB_A));
+    assert_eq!(
+        thread_id_of(&format!("[x]({link})")).as_deref(),
+        Some(SUB_A)
+    );
+    for not in [
+        "Keycloak web login",
+        "feat/keycloak-web",
+        "the first one",
+        "1",
+        "thread:subagent",
+    ] {
+        assert_eq!(thread_id_of(not), None, "{not}");
+    }
+}
+
+#[test]
+fn answers_to_which_one_are_places_or_all() {
+    for (said, want) in [
+        ("the first one", Pick::Nth(1)),
+        ("First", Pick::Nth(1)),
+        ("2", Pick::Nth(2)),
+        ("number two", Pick::Nth(2)),
+        ("the 3rd one", Pick::Nth(3)),
+        ("the last one", Pick::Last),
+        ("both", Pick::All),
+        ("both of them", Pick::All),
+        ("all of them", Pick::All),
+    ] {
+        assert_eq!(answer_of(said), Some(want), "{said}");
+    }
+    for not in [
+        "Keycloak web login",
+        "one",
+        "archive the first",
+        "the OTP one",
+    ] {
+        assert_eq!(answer_of(not), None, "{not}");
+    }
+}
+
+#[test]
+fn a_thread_id_names_a_thread_even_a_subagents() {
+    let d = twins("by-id");
+    let f = local(Fake::new(twin_t3));
+    let r = organize_with(&d, &f, &m(json!({"thread": SUB_B, "action": "archive"}))).unwrap();
+    assert_eq!(archived(&f), vec![SUB_B.to_string()], "{r}");
+    assert_eq!(r["said"], "Archived Pixel-compare Settings UI to Figma.");
+    // An id T3 doesn't know is said, and nothing is archived.
+    let f = local(Fake::new(twin_t3));
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "thread:subagent:00000000deadbeef", "action": "archive"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], false, "{r}");
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .contains("I don't see a coding thread with the id"),
+        "{r}"
+    );
+    assert!(archived(&f).is_empty());
+}
+
+#[test]
+fn the_same_thread_twice_is_one_and_two_with_one_title_are_asked_by_id() {
+    let d = twins("same-title");
+    let f = local(Fake::new(twin_t3));
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "Pixel-compare Settings UI to Figma", "action": "archive"})),
+    )
+    .unwrap();
+    // The collector's duplicate row of SUB_A doesn't make a third choice.
+    assert_eq!(r["ambiguous"], true, "{r}");
+    assert_eq!(r["threads"].as_array().unwrap().len(), 2, "{r}");
+    let ids: Vec<&str> = r["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["thread"].as_str())
+        .collect();
+    assert_eq!(ids, vec![SUB_A, SUB_B]);
+    assert!(r["answer_with"].as_str().unwrap().contains("id"));
+    assert!(archived(&f).is_empty());
+}
+
+#[test]
+fn the_first_one_answers_which_one() {
+    let d = twins("first-one");
+    let f = local(Fake::new(twin_t3));
+    let ask = m(json!({"thread": "Pixel-compare Settings UI to Figma", "action": "archive"}));
+    organize_with(&d, &f, &ask).unwrap();
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "the second one", "action": "archive"})),
+    )
+    .unwrap();
+    assert_eq!(archived(&f), vec![SUB_B.to_string()], "{r}");
+    assert_eq!(r["undo"]["params"]["threads"], json!([SUB_B]));
+    // Asked again, answered "both": the two, each once.
+    let f = local(Fake::new(twin_t3));
+    organize_with(&d, &f, &ask).unwrap();
+    organize_with(&d, &f, &m(json!({"thread": "both", "action": "archive"}))).unwrap();
+    assert_eq!(archived(&f), vec![SUB_A.to_string(), SUB_B.to_string()]);
+    // A place she wasn't offered is said.
+    let f = local(Fake::new(twin_t3));
+    organize_with(&d, &f, &ask).unwrap();
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "the fifth one", "action": "archive"})),
+    )
+    .unwrap();
+    assert!(r["said"].as_str().unwrap().contains("only two"), "{r}");
+    assert!(archived(&f).is_empty());
+}
+
+#[test]
+fn all_archives_every_match_and_a_stale_answer_is_nothing() {
+    let d = twins("all");
+    let f = local(Fake::new(twin_t3));
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "Pixel-compare Settings UI to Figma", "all": true, "action": "archive"})),
+    )
+    .unwrap();
+    assert_eq!(
+        archived(&f),
+        vec![SUB_A.to_string(), SUB_B.to_string()],
+        "{r}"
+    );
+    assert_eq!(r["said"], "Archived 2 threads.");
+    // No question was asked, so "the first one" names nothing.
+    let d = twins("stale");
+    let f = local(Fake::new(twin_t3));
+    let r = organize_with(
+        &d,
+        &f,
+        &m(json!({"thread": "the first one", "action": "archive"})),
+    )
+    .unwrap();
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .contains("I don't see a coding thread"),
+        "{r}"
+    );
+    assert!(archived(&f).is_empty());
+}
+
+#[test]
+fn a_subagent_thread_the_collector_hasnt_seen_is_found_by_title() {
+    // Search skips subagents; the list sees them.
+    let d = daemon("subagent-list");
+    let f = Fake::new(twin_t3);
+    let r = thread_with(&d, &f, &m(json!({"thread": "pixel compare lyrics"}))).unwrap();
+    assert_eq!(r["ambiguous"], true, "{r}");
+    assert_eq!(f.calls("t3_thread_list").len(), 1);
 }

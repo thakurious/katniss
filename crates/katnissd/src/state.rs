@@ -62,7 +62,12 @@ pub struct Daemon {
     pub sys: Mutex<System>,
     pub events: broadcast::Sender<SysEvent>,
     pub idle: Mutex<Idle>,
+    /// The coding threads her last "Which one?" offered (time, (id, title)), so "the first one" answers it.
+    pub asked: Mutex<Option<Asked>>,
 }
+
+/// A question and what it offered: when, and (thread id, title) of each choice.
+pub type Asked = (i64, Vec<(String, String)>);
 
 pub fn now() -> i64 {
     std::time::SystemTime::now()
@@ -86,6 +91,7 @@ impl Daemon {
             }),
             events: broadcast::channel(64).0,
             idle: Mutex::new(Idle::new(idle_after_secs)),
+            asked: Mutex::new(None),
         }
     }
 

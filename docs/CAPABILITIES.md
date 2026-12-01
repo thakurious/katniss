@@ -533,7 +533,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `t3_project_add` | outside | — | a folder (~/Work/foo) or a repository (owner/name) | none | "Add ~/Work/foo as a project." | op-only |
 | `t3_pr_reply` | outside | — | the thread by title or branch; what to say | none | "Reply on the PR that the naming is fixed." | op-only |
 | `t3_ci_rerun` | outside | — | the thread by title or branch; optionally the check | none | "Re-run CI on the auth thread." | op-only |
-| `t3_organize` | local | the inverse action (unpin, unsnooze, unsettle, unarchive) | threads by name, or a project and state; a day in words for until | none | "Settle it." | op-only |
+| `t3_organize` | local | the inverse action (unpin, unsnooze, unsettle, unarchive) | threads by name, id, or the answer to a which-one question ("the first one", "both"; all: true for every match); or a project and state; a day in words for until | none | "Settle it." | op-only |
 | `t3_rename` | local | rename it back to the old title | the thread by title or branch; the new title | none | "Rename it to OTP retry backoff." | op-only |
 | `t3_configure` | local | switch back to the model it had | the thread by title or branch; model and effort in words | none | "Switch it to Sonnet." | op-only |
 | `t3_project_change` | local | the old title or model | project by name; the new title or model | none | "Rename the playground project to sandbox." | op-only |

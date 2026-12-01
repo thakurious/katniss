@@ -1887,7 +1887,7 @@ pub const CAPABILITIES: &[Capability] = &[
         what: "Pin, snooze, settle, archive or mark unread coding threads (or the inverse), by name or filter; more than three is a preview.",
         class: Class::Local,
         undo: Some("the inverse action (unpin, unsnooze, unsettle, unarchive)"),
-        args: "threads by name, or a project and state; a day in words for until",
+        args: "threads by name, id, or the answer to a which-one question (\"the first one\", \"both\"; all: true for every match); or a project and state; a day in words for until",
         examples: &[say("Settle it."), say("Archive everything done in katniss older than a week."), say("Snooze the SSO thread till Monday.")],
         ..BASE
     },
@@ -3350,7 +3350,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("t3_project_add", "path:str, repo:str, title:str, model:str"),
     ("t3_pr_reply", "thread:str!, body:str!, review_thread:str, resolved:bool, project:str"),
     ("t3_ci_rerun", "thread:str!, check:str, project:str"),
-    ("t3_organize", "action:enum(pin|unpin|snooze|unsnooze|settle|unsettle|archive|unarchive|mark_unread)!, thread:str, threads:list, project:str, status:enum(done|failed|stopped|any), older_days:int, until:day"),
+    ("t3_organize", "action:enum(pin|unpin|snooze|unsnooze|settle|unsettle|archive|unarchive|mark_unread)!, thread:str, threads:list, all:bool, project:str, status:enum(done|failed|stopped|any), older_days:int, until:day"),
     ("t3_rename", "thread:str!, title:str, project:str"),
     ("t3_configure", "thread:str!, model:str, effort:str, selection:obj, project:str"),
     ("t3_project_change", "project:str!, title:str, model:str, effort:str, selection:obj"),
