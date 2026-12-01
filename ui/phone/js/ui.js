@@ -38,7 +38,7 @@ const CONN = {
 
 export function connPill(ctl) {
   const c = CONN[ctl.ui.conn] || CONN.connecting;
-  return h("span", { class: "pill", role: "status" }, c.dot ? h("span", { class: "dot ok" }) : c.icon ? icon(c.icon, cls("icon-sm", "warn")) : null, h("span", { class: "t-label", text: c.text }));
+  return h("span", { class: "pill", role: "status" }, c.dot ? h("span", { class: "dot ok" }) : c.icon ? icon(c.icon, cls("icon-sm", "warn")) : null, h("span", { class: "t-pill", text: c.text }));
 }
 
 export function consoleBar(ctl) {
@@ -147,8 +147,8 @@ function stepLines(turn) {
   const done = turn.steps.filter((x) => x.done);
   const secs = (ms) => (ms ? ` · ${(ms / 1000).toFixed(1)} s` : "");
   return [
-    ...done.map((x) => h("span", { class: "stepline t-cap" }, icon("check", cls("icon-sm", "ok")), `${x.text}${secs(x.ms)}`)),
     live && turn.phase !== "done" ? h("span", { class: "live t-label" }, h("span", { class: "dot working" }), live.text, live.ms ? h("span", { class: "t-cap-mono muted", text: `${(live.ms / 1000).toFixed(1)} s` }) : null) : null,
+    ...done.map((x) => h("span", { class: "stepline t-cap" }, icon("check", cls("icon-sm", "ok")), `${x.text}${secs(x.ms)}`)),
   ];
 }
 
@@ -243,7 +243,7 @@ export function deck(ctl) {
     );
   } else if (front) {
     if (BUSY.has(front.phase)) card.append(h("div", { class: "progress", "aria-hidden": "true" }));
-    card.append(...turnBody(front, ctl));
+    card.append(...turnBody(front, ctl).flat(Infinity).filter(Boolean));
     attachSwipe(card, ctl, d);
   }
   root.append(card);

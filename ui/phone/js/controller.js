@@ -198,8 +198,18 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     return s;
   }
 
+  // What iOS already knows about the microphone, where it will say (the Permissions API); otherwise it stays unknown
+  // until the person taps Allow or holds the mic.
+  async function refreshMic() {
+    try {
+      const q = env.permissions && (await env.permissions.query({ name: "microphone" }));
+      if (q && (q.state === "granted" || q.state === "denied")) ui.mic = q.state;
+    } catch {}
+  }
+
   async function boot() {
     refreshPush();
+    refreshMic();
     ui.lastSeen = (await store.get("lastSeen")) || null;
     try {
       const hello = await api.hello();

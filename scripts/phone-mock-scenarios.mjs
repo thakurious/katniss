@@ -181,8 +181,8 @@ const today = {
     { value: "2", label: "routines running" },
   ],
   next: [
-    { title: "Standup", at: at(16, 30), icon: "calendar" },
-    { title: "Orbit royalty sync", at: at(18, 0), icon: "calendar" },
+    { title: "Standup", at: at(16, 30), icon: "clock" },
+    { title: "Orbit royalty sync", at: at(18, 0), icon: "clock" },
   ],
   due: [
     { title: "SSO login redirect drops the return URL", key: "AD-2320", status: "overdue" },

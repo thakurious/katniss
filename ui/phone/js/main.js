@@ -15,6 +15,7 @@ const env = {
   hasPushManager: "PushManager" in window,
   registration: () => navigator.serviceWorker.ready,
   mediaDevices: navigator.mediaDevices,
+  permissions: navigator.permissions,
   AudioContext: window.AudioContext || window.webkitAudioContext,
   AudioWorkletNode: window.AudioWorkletNode,
   MediaRecorder: window.MediaRecorder,

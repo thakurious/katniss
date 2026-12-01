@@ -8,13 +8,13 @@ import { attachHold, connPill, consoleBar, createComposer, deck, guard, pageBar,
 import * as util from "./util.js";
 import { groupsForDisplay, MODE_LABEL } from "./verdict.js";
 
-const VERDICT_ICON = { allow: ["check", "ok"], tap: ["check", "info"], slide: ["chevrons-right", "warn"], laptop: ["lock", "bad"] };
+const VERDICT_ICON = { allow: ["check", "ok"], tap: ["check-circle", "info"], slide: ["chevrons-right", "warn"], laptop: ["lock", "bad"] };
 
 // ---- first run ----------------------------------------------------------------------------------------------------
 
 function installScreen(ctl, local) {
   const step = (n, lead, bold, tail, cap, ic) =>
-    h("div", { class: "step" }, h("span", { class: "num-badge t-label", text: String(n) }), h("span", { class: "grow t-body" }, `${lead} `, h("strong", { text: bold }), tail ? ` ${tail}` : "", h("span", { class: "t-cap muted", text: cap })), icon(ic, "icon-xl"));
+    h("div", { class: "step" }, h("span", { class: "num-badge t-label", text: String(n) }), h("span", { class: "grow" }, h("span", { class: "t-body" }, `${lead} `, h("strong", { text: bold }), tail ? ` ${tail}` : ""), h("span", { class: "t-cap muted", text: cap })), icon(ic, "icon-xl"));
   return h(
     "div",
     { class: "screen scroll" },
@@ -26,8 +26,7 @@ function installScreen(ctl, local) {
       step(2, "Choose", "Add to Home Screen", "", "Keep the name “Katniss”", "square-plus"),
       step(3, "Open", "Katniss", "from the Home Screen", "It asks for the code from your laptop", "phone"),
     ),
-    h("div", { class: "padx stack" }, h("p", { class: "t-small muted status" }, icon("lock", "icon-md"), "Only your own devices on your tailnet can open this address. Nothing about it is public."), h("button", { class: "btn btn-plain btn-block t-btn", type: "button", onclick: () => { local.skipInstall = true; ctl.change(); } }, "Pair in this browser anyway")),
-    h("div", { class: "bottomgap" }),
+    h("div", { class: "bottom" }, h("p", { class: "t-small muted status" }, icon("lock", "icon-md"), "Only your own devices on your tailnet can open this address. Nothing about it is public."), h("button", { class: "btn btn-plain btn-block t-btn", type: "button", onclick: () => { local.skipInstall = true; ctl.change(); } }, "Pair in this browser anyway")),
   );
 }
 
@@ -40,7 +39,7 @@ function pairScreen(ctl, local) {
     if (i === 4) row.push(h("span", { class: "sep", "aria-hidden": "true" }));
     row.push(c);
   });
-  const go = h("button", { class: "btn btn-lg btn-primary btn-block t-btn-lg", type: "submit", disabled: busy || local.code.length < 8 }, busy ? "Waiting for your laptop…" : "Pair");
+  const go = h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "submit", disabled: busy || local.code.length < 8 }, busy ? "Waiting for your laptop…" : "Pair");
   const paint = () => {
     const code = local.code;
     const focused = document.activeElement === input;
@@ -50,6 +49,7 @@ function pairScreen(ctl, local) {
       if (focused && i === Math.min(code.length, 7) && !code[i]) c.replaceChildren(h("i"));
     });
     go.disabled = busy || code.length < 8;
+    go.classList.toggle("btn-primary", !go.disabled);
   };
   input.addEventListener("input", () => {
     local.code = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
@@ -61,12 +61,13 @@ function pairScreen(ctl, local) {
   input.addEventListener("blur", paint);
   const form = h("form", { class: "screen scroll" }, h("div", { class: "hero" }, h("h1", { class: "t-display", text: "Pair with your laptop" }), h("p", { class: "t-body" }, "Your laptop shows an 8-character code. Ask her to “pair my phone”, or run ", h("span", { class: "t-code ink", text: "katniss phone pair" }), ".")));
   form.append(
+    ...[
     ctl.ui.notice ? h("div", { class: "notice notice-bad", role: "status" }, icon("ban", cls("icon-lg", "bad")), h("span", { class: "grow t-text", text: ctl.ui.notice })) : null,
-    h("div", { class: "padx stack" }, h("label", { for: "code", class: "t-cap muted", text: "Code" }), h("div", { class: "cells" }, row, input), h("div", { class: "item-head", id: "code-help" }, h("span", { class: "t-cap muted", text: "Valid for 5 minutes · one use" }), h("span", { class: "t-cap muted", text: "5 tries, then it stops" })), ctl.ui.pair.error ? h("p", { class: "t-small errline", role: "alert", text: ctl.ui.pair.error }) : null),
-    h("div", { class: "padx" }, go),
+    h("div", { class: "padx stack block-gap" }, h("label", { for: "code", class: "t-cap muted", text: "Code" }), h("div", { class: "cells" }, row, input), h("div", { class: "item-head", id: "code-help" }, h("span", { class: "t-cap muted", text: "Valid for 5 minutes · one use" }), h("span", { class: "t-cap muted", text: "5 tries, then it stops" })), ctl.ui.pair.error ? h("p", { class: "t-small errline", role: "alert", text: ctl.ui.pair.error }) : null),
+    h("div", { class: "padx btn-gap" }, go),
     h(
       "div",
-      { class: "cardbox stack-lg" },
+      { class: "cardbox stack-lg block-gap" },
       h("span", { class: "t-cap-strong", text: "What happens next" }),
       next("The code is checked on your laptop", busy ? "ok" : "todo"),
       next("Your laptop asks you to allow this phone", busy ? "now" : "todo"),
@@ -74,6 +75,7 @@ function pairScreen(ctl, local) {
     ),
     h("p", { class: "padx t-cap muted foot", text: "The code alone is not enough: nothing pairs until you say yes on the laptop." }),
     h("div", { class: "bottomgap" }),
+    ].filter(Boolean),
   );
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -89,7 +91,7 @@ function next(text, state) {
 }
 
 function allowScreen(ctl, local) {
-  const name = h("input", { id: "nm", class: "field t-input", type: "text", value: local.name ?? (ctl.ui.device ? ctl.ui.device.name : "iPhone"), "aria-label": "Name this phone", maxlength: "40", autocapitalize: "words", autocomplete: "off", onchange: (e) => (local.name = e.target.value), oninput: (e) => (local.name = e.target.value) });
+  const name = h("input", { id: "nm", class: "field field-name t-input", type: "text", value: local.name ?? (ctl.ui.device ? ctl.ui.device.name : "iPhone"), "aria-label": "Name this phone", maxlength: "40", autocapitalize: "words", autocomplete: "off", onchange: (e) => (local.name = e.target.value), oninput: (e) => (local.name = e.target.value) });
   const ps = ctl.ui.push.state;
   const notif =
     ps === "granted"
@@ -109,9 +111,9 @@ function allowScreen(ctl, local) {
     "div",
     { class: "screen scroll" },
     h("div", { class: "hero" }, h("h1", { class: "t-display", text: "Almost done" }), h("p", { class: "t-body", text: "Your laptop said yes. Two taps and she can reach you here." })),
-    h("div", { class: "padx stack" }, h("label", { for: "nm", class: "t-cap muted", text: "Name this phone" }), name),
-    h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("bell", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Notifications" }), ps === "granted" ? notif : null), ps === "granted" ? null : notif, h("span", { class: "t-cap muted", text: "Her questions, finished threads and yes-or-no asks. Only a short line leaves your laptop; the rest is fetched when you open it." })),
-    h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("mic", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Microphone" }), mic === "granted" ? micBox : null), mic === "granted" ? null : micBox, h("span", { class: "t-cap muted", text: "Hold the mic to talk. The audio goes to your laptop over the tailnet and nowhere else." })),
+    h("div", { class: "padx stack block-gap-sm" }, h("label", { for: "nm", class: "t-cap muted", text: "Name this phone" }), name),
+    h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("bell", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Notifications" }), ps === "granted" ? notif : null), h("span", { class: "t-cap muted", text: "Her questions, finished threads and yes-or-no asks. Only a short line leaves your laptop; the rest is fetched when you open it." }), ps === "granted" ? null : notif),
+    h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("mic", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Microphone" }), mic === "granted" ? micBox : null), h("span", { class: "t-cap muted", text: "Hold the mic to talk. The audio goes to your laptop over the tailnet and nowhere else." }), mic === "granted" ? null : micBox),
     h(
       "div",
       { class: "bottom" },
@@ -130,9 +132,9 @@ function awayBanners(ctl) {
   const d = ctl.composer.state;
   const out = [];
   if (c === "gateway_down") {
-    out.push(h("div", { class: "notice notice-warn" }, icon("ban", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body", text: "The phone gateway is stopped." }), h("span", { class: "t-text", text: "Your laptop is on, but the part that talks to phones isn't running. Start it at the laptop. Nothing you type is sent until it is back." }))));
+    out.push(h("div", { class: "notice notice-warn" }, icon("ban", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: "The phone gateway is stopped." }), h("span", { class: "t-text", text: "Your laptop is on, but the part that talks to phones isn't running. Start it at the laptop. Nothing you type is sent until it is back." }))));
   } else {
-    out.push(h("div", { class: "notice notice-warn" }, icon("moon", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body", text: "Your laptop is asleep." }), h("span", { class: "t-text", text: `${seen.trim()} I can't wake it from here. Nothing you type is sent until it is back.`.trim() }))));
+    out.push(h("div", { class: "notice notice-warn" }, icon("moon", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: "Your laptop is asleep." }), h("span", { class: "t-text", text: `${seen.trim()} I can't wake it from here. Nothing you type is sent until it is back.`.trim() }))));
   }
   if (d.draft) {
     out.push(
@@ -160,7 +162,7 @@ function awayBanners(ctl) {
           "div",
           { class: "notice notice-bad" },
           icon("ban", cls("icon-lg", "bad")),
-          h("span", { class: "grow" }, h("strong", { class: "t-body", text: "Can't reach your laptop." }), h("span", { class: "t-text", text: "Open Tailscale and turn it on. Her pushes still arrive without it." }), h("button", { class: "btn btn-sm t-btn", type: "button", onclick: () => ctl.onVisible() }, "Try again")),
+          h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: "Can't reach your laptop." }), h("span", { class: "t-text", text: "Open Tailscale and turn it on. Her pushes still arrive without it." }), h("button", { class: "btn btn-sm t-btn", type: "button", onclick: () => ctl.onVisible() }, "Try again")),
         ),
       ),
     );
@@ -185,7 +187,7 @@ function consoleScreen(ctl, ctx) {
   const kids = [];
   if (ctl.ui.refusal) {
     kids.push(
-      h("div", { class: "notice notice-warn", role: "status" }, icon("lock", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body", text: ctl.ui.refusal.title }), h("span", { class: "t-text", text: ctl.ui.refusal.detail })), h("button", { class: "back", type: "button", "aria-label": "Dismiss", onclick: () => ctl.dismissRefusal() }, icon("x", "icon-md"))),
+      h("div", { class: "notice notice-warn", role: "status" }, icon("lock", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: ctl.ui.refusal.title }), h("span", { class: "t-text", text: ctl.ui.refusal.detail })), h("button", { class: "back", type: "button", "aria-label": "Dismiss", onclick: () => ctl.dismissRefusal() }, icon("x", "icon-md"))),
     );
   }
   if (away) return h("div", { class: "screen scroll" }, ...kids, ...awayBanners(ctl), h("div", { class: "bottomgap" }));
@@ -193,7 +195,8 @@ function consoleScreen(ctl, ctx) {
   ctx.meter = d.meter;
   const front = ctl.model.deck().cards[ctl.model.deck().index];
   const refused = front && front.phase === "error" && front.error && front.error.reason === "needs_laptop" && ctl.ui.voice.state === "idle";
-  return h("div", { class: "screen" }, ...kids, topicChips(ctl), d.el, refused ? h("div", { class: "bottomgap" }) : null, refused ? laptopPanel(ctl) : null);
+  if (refused) return h("div", { class: "screen" }, ...kids, topicChips(ctl), h("div", { class: "scroll lead" }, d.el, h("div", { class: "bottomgap" }), laptopPanel(ctl), h("div", { class: "bottomgap" })));
+  return h("div", { class: "screen" }, ...kids, topicChips(ctl), d.el);
 }
 
 // ---- Inbox --------------------------------------------------------------------------------------------------------
@@ -284,7 +287,7 @@ function todayScreen(ctl) {
     h("div", { class: "tile" }, h("span", { class: "num t-num" }, x.value, x.note ? h("span", { class: cls("t-cap", x.note.tone === "warning" && "warn"), text: x.note.text }) : null), h("span", { class: "t-cap", text: x.label }));
   const when = (at) => {
     const ahead = (at - now) / 1000;
-    return ahead > 0 && ahead < 86_400 ? `${util.clock(at)} · in ${util.duration(ahead)}` : `${util.day(at, now)} ${util.clock(at)}`.replace("Today ", "");
+    return ahead > 0 && ahead < 3600 ? `${util.clock(at)} · in ${util.duration(ahead)}` : `${util.day(at, now)} ${util.clock(at)}`.replace("Today ", "");
   };
   return h(
     "div",
@@ -455,7 +458,7 @@ function siriScreen(ctl) {
       ),
       st(3, h("strong", { class: "t-body", text: "Get Dictionary Value" }), h("span", { class: "t-cap muted" }, "Key ", h("span", { class: "mono", text: "said" }))),
       st(4, h("strong", { class: "t-body", text: "Speak Text" }), h("span", { class: "t-cap muted", text: "Or Show Result. Her own voice is a later step." })),
-      h("div", { class: "recipe notice-warn" }, icon("lock", cls("icon-lg", "warn")), h("span", { class: "grow t-text" }, h("strong", { text: "A shortcut can be shared with its token inside. " }), "This one may read, change your own todos and notes, and make previews. Anything that leaves your laptop waits here for your tap.")),
+      h("div", { class: "recipe notice-warn" }, icon("shield", cls("icon-lg", "warn")), h("span", { class: "grow t-text" }, h("strong", { text: "A shortcut can be shared with its token inside. " }), "This one may read, change your own todos and notes, and make previews. Anything that leaves your laptop waits here for your tap.")),
       h("div", { class: "section t-section", text: "What Siri shows" }),
       h("div", { class: "bigcard" }, h("span", { class: "t-cap-strong status" }, mark({ still: false }), "Ask Katniss"), h("span", { class: "t-small you", text: "— when is my standup" }), h("p", { class: "t-answer-sm", text: "At 4:30, in twenty minutes. Jazer moved it from four." }), h("span", { class: "t-cap muted status" }, icon("volume", "icon-sm"), "Spoken · 3.1 s")),
       h("div", { class: "bigcard" }, h("span", { class: "t-small you", text: "— tell Jazer I'll send it tonight" }), h("p", { class: "t-answer-sm", text: "I've put it in Katniss for you to confirm." }), h("span", { class: "t-cap muted status" }, icon("bell", "icon-sm"), "A notification is on its way. Tap it to review.")),
@@ -554,6 +557,7 @@ export function createApp(ctl, { root, overlay, live, env }) {
       if (scrolls.has(name)) sc.scrollTop = scrolls.get(name);
     }
     meter = ctx.meter;
+    if (meter) meter.bars.forEach((b, i) => b.style.setProperty("--level", String(Math.max(0.12, hist[i]))));
     const isConsole = name === "console";
     const front = ctl.model.deck().cards[ctl.model.deck().index];
     const listening = ctl.ui.voice.state === "listening" || ctl.ui.voice.state === "starting";
@@ -561,7 +565,8 @@ export function createApp(ctl, { root, overlay, live, env }) {
     composer.el.hidden = !isConsole || (busyPhase(front) && !listening && !away);
     stopRow.hidden = !(isConsole && busyPhase(front) && !listening && !away);
     composer.sync();
-    tabs.replaceChildren(tabbar(ctl));
+    const pushed = ["item", "may", "siri", "activity"].includes(name);
+    tabs.replaceChildren(...(pushed ? [] : [tabbar(ctl)]));
     sheets.sync();
     toasts.replaceChildren(toastView(ctl));
 
