@@ -138,7 +138,9 @@ fn samples_of(mime: &str, bytes: &[u8]) -> Result<Vec<i16>, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "I can't decode that recording here. Type your request instead.".to_string())?;
+        .map_err(|_| {
+            "I can't decode that recording here. Type your request instead.".to_string()
+        })?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let data = bytes.to_vec();
     // Written from a thread: ffmpeg reads and writes at once and a big recording would fill the pipe.

@@ -88,7 +88,9 @@ fn holds() -> std::sync::MutexGuard<'static, Holds> {
 
 enum Took {
     /// Kept; `first` when this piece opened the hold.
-    Kept { first: bool },
+    Kept {
+        first: bool,
+    },
     TooLong,
     Busy,
     Fast,
@@ -113,12 +115,11 @@ fn take_piece(device: &str, turn: &str, seq: u32, mime: Mime, body: Vec<u8>) -> 
     let first = !h.by.contains_key(&key);
     if first {
         // A new hold from the same phone ends an old one it never finished (the phone started over).
-        let mine: Vec<_> = h
-            .by
-            .iter()
-            .filter(|((d, _), _)| d == device)
-            .map(|(k, r)| (k.clone(), r.last))
-            .collect();
+        let mine: Vec<_> =
+            h.by.iter()
+                .filter(|((d, _), _)| d == device)
+                .map(|(k, r)| (k.clone(), r.last))
+                .collect();
         if mine.len() >= PER_DEVICE {
             if let Some((old, _)) = mine.into_iter().min_by_key(|(_, t)| *t) {
                 h.by.remove(&old);
