@@ -395,12 +395,10 @@ async fn route(gw: Arc<Gateway>, req: Request<Incoming>) -> Resp {
     match (method.clone(), path.as_str()) {
         (Method::GET, "/v1/hello") => hello(&gw, &host).await,
         (Method::POST, "/v1/pair") => pair(&gw, req).await,
-        (_, "/v1/state" | "/v1/events" | "/v1/op" | "/v1/voice" | "/v1/shortcut" | "/v1/push")
-        | (_, _)
-            if path.starts_with("/v1/item/") =>
-        {
+        (_, "/v1/state" | "/v1/events" | "/v1/op" | "/v1/voice" | "/v1/shortcut" | "/v1/push") => {
             authed(gw, req, &path).await
         }
+        (_, p) if p.starts_with("/v1/item/") => authed(gw, req, &path).await,
         _ => err(404, "unknown_op", "", "There's nothing at that address."),
     }
 }

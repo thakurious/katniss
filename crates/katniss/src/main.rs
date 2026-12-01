@@ -26,6 +26,7 @@ mod panel_worklog;
 mod search;
 mod settings;
 mod setup;
+mod phone;
 mod skills;
 mod social;
 mod time;
@@ -382,6 +383,11 @@ enum Cmd {
     Settings {
         #[command(subcommand)]
         cmd: settings::SettingsCmd,
+    },
+    /// Your phone (A33): pair it, see it, remove it. Needs `phone.enabled` and the gateway service (docs/PHONE.md).
+    Phone {
+        #[command(subcommand)]
+        cmd: phone::PhoneCmd,
     },
     /// Her skills: the ways you do things that she loads when a request is about one.
     Skills {
@@ -740,6 +746,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Skills { cmd } => return skills::run(cli, paths, cmd),
+        Cmd::Phone { cmd } => return phone::run(cli, paths, cmd),
         Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),
         Cmd::Actions { cmd, limit, of } => {
             return hands_cli::run(cli, paths, cmd.as_ref(), *limit, of.as_deref())

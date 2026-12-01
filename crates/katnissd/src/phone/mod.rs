@@ -701,29 +701,32 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
         }
         v @ (Verdict::Tap | Verdict::Slide) => {
             let mut r = req.clone();
-            r.params
-                .insert("created_by".into(), json!(format!("phone:{}", dev.id)));
-            let reply = crate::server::handle(d, &r, tx);
-            if reply["ok"] != json!(true) {
-                return reply;
-            }
-            // An op that makes its own preview (mail, Slack, Jira) already waits; any other is held for the person.
-            let (pid, title, text) = if let Some(a) = reply["action"].as_i64() {
-                (
-                    format!("p{a}"),
-                    reply["title"].as_str().unwrap_or("Confirm").to_string(),
-                    reply["preview"].as_str().unwrap_or("").to_string(),
-                )
+            r.params.insert("created_by".into(), json!(format!("phone:{}", dev.id)));
+            // An op that makes its own preview (mail, Slack, Jira: class `outside`) is run to make it, and the preview
+            // waits; any other (a recording, a merge) is not run at all: it is held, and runs only with the person's answer.
+            let makes_preview = op == "remote_propose"
+                || assistant::capability_of(Target::Katniss, op, &req.params)
+                    .is_some_and(|c| c.class == katniss_core::capabilities::Class::Outside);
+            let (pid, title, text) = if makes_preview {
+                let reply = crate::server::handle(d, &r, tx);
+                if reply["ok"] != json!(true) {
+                    return reply;
+                }
+                match reply["action"].as_i64() {
+                    Some(a) => (
+                        format!("p{a}"),
+                        reply["title"].as_str().unwrap_or("Confirm").to_string(),
+                        reply["preview"].as_str().unwrap_or("").to_string(),
+                    ),
+                    // It answered without a preview (nothing to confirm): its answer stands.
+                    None => return reply,
+                }
             } else {
                 let q = format!("{} Go ahead?", op.replace('_', " "));
-                let mut params = r.params.clone();
+                let mut params = req.params.clone();
                 params.remove("created_by");
                 let held = assistant::hold(0, Target::Katniss, op, params, q.clone());
-                (
-                    format!("h{}", held["held"].as_u64().unwrap_or(0)),
-                    q.clone(),
-                    q,
-                )
+                (format!("h{}", held["held"].as_u64().unwrap_or(0)), q.clone(), q)
             };
             let slide = v == Verdict::Slide || core::irreversible(op);
             let preview = view::preview(
@@ -732,12 +735,9 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
                 if slide { Verdict::Slide } else { Verdict::Tap },
                 &title,
                 &text,
-                None,
+                Some("Leaves your laptop"),
             );
-            broadcast(
-                "assistant",
-                json!({"kind": "preview", "preview": preview.clone()}),
-            );
+            broadcast("assistant", json!({"kind": "preview", "preview": preview.clone()}));
             proto::ok(
                 id,
                 json!({"preview": preview, "said": if slide { "That can't be taken back, so I need your slide." } else { "I wrote it. Look it over, then tap Yes." }}),

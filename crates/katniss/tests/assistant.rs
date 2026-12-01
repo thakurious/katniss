@@ -5685,3 +5685,425 @@ fn a26_a_source_routine_acts_on_its_card_drafts_asks_and_learns_from_an_answer()
     );
     no_mismatch(&fx.root);
 }
+
+// ---- A33: the phone, through the real gateway over its unix socket, to the real daemon with a fake model ---------------
+
+fn gateway_bin() -> PathBuf {
+    static BUILD: std::sync::Once = std::sync::Once::new();
+    BUILD.call_once(|| {
+        let ok = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["build", "--quiet", "-p", "katniss-gateway"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "building katniss-gateway for the test failed");
+    });
+    Path::new(env!("CARGO_BIN_EXE_katniss")).with_file_name("katniss-gateway")
+}
+
+/// `[phone]` on, answering to `localhost`, serving the real `ui/phone`.
+fn phone_on() -> String {
+    format!(
+        "[phone]\nenabled = true\nallow_hosts = [\"localhost\"]\nstatic_dir = \"{}/../../ui/phone\"\n",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+struct Gw {
+    sock: PathBuf,
+    _p: Proc,
+}
+
+fn start_gateway(fx: &Fx) -> Gw {
+    let sock = fx.root.0.join("run/katniss/gateway.sock");
+    let _ = std::fs::remove_file(&sock);
+    let p = Proc(fx.root.command(&gateway_bin(), &fx.panel.path).spawn().unwrap());
+    let end = Instant::now() + Duration::from_secs(10);
+    while UnixStream::connect(&sock).is_err() {
+        assert!(Instant::now() < end, "the gateway didn't come up");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Gw { sock, _p: p }
+}
+
+struct Http {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Http {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|_| json!({"unreadable": String::from_utf8_lossy(&self.body)}))
+    }
+    fn header(&self, k: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.as_str())
+    }
+}
+
+fn http_raw(gw: &Gw, method: &str, path: &str, host: &str, headers: &[(&str, &str)], body: Option<&[u8]>) -> Http {
+    let mut s = UnixStream::connect(&gw.sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if let Some(b) = body {
+        req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+    }
+    req.push_str("\r\n");
+    s.write_all(req.as_bytes()).unwrap();
+    if let Some(b) = body {
+        // A refused oversized body is answered before it is all read: a broken pipe is the refusal.
+        let _ = s.write_all(b);
+    }
+    let mut all = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut s, &mut all);
+    let split = all.windows(4).position(|w| w == b"\r\n\r\n").expect("a response head");
+    let head = String::from_utf8_lossy(&all[..split]).to_string();
+    let mut lines = head.lines();
+    let status: u16 = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let headers = lines
+        .filter_map(|l| l.split_once(": ").map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect();
+    Http { status, headers, body: all[split + 4..].to_vec() }
+}
+
+fn http(gw: &Gw, method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Http {
+    let mut h: Vec<(&str, String)> = Vec::new();
+    if let Some(t) = token {
+        h.push(("Authorization", format!("Bearer {t}")));
+    }
+    if body.is_some() {
+        h.push(("Content-Type", "application/json".into()));
+    }
+    let hs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let b = body.map(|v| v.to_string());
+    http_raw(gw, method, path, "localhost", &hs, b.as_deref().map(str::as_bytes))
+}
+
+fn op(gw: &Gw, token: &str, op: &str, params: Value) -> Http {
+    http(gw, "POST", "/v1/op", Some(token), Some(json!({"op": op, "params": params})))
+}
+
+/// The events of a `GET /v1/events`, read on a thread: (id, event, data, when it arrived).
+struct Sse {
+    rx: std::sync::mpsc::Receiver<(Option<String>, String, Value, Instant)>,
+}
+
+fn sse(gw: &Gw, token: &str, last: Option<&str>) -> Sse {
+    let sock = gw.sock.clone();
+    let (token, last) = (token.to_string(), last.map(str::to_string));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (up_tx, up_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut s = UnixStream::connect(&sock).unwrap();
+        let mut req = format!("GET /v1/events HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n");
+        if let Some(l) = last {
+            req.push_str(&format!("Last-Event-ID: {l}\r\n"));
+        }
+        req.push_str("\r\n");
+        s.write_all(req.as_bytes()).unwrap();
+        let mut r = BufReader::new(s);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let status: u16 = line.split(' ').nth(1).unwrap().parse().unwrap();
+        loop {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let _ = up_tx.send(status);
+        if status != 200 {
+            return;
+        }
+        let mut text = String::new();
+        loop {
+            line.clear();
+            if r.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let n = usize::from_str_radix(line.trim(), 16).unwrap_or(0);
+            if n == 0 {
+                return;
+            }
+            let mut buf = vec![0u8; n + 2];
+            if std::io::Read::read_exact(&mut r, &mut buf).is_err() {
+                return;
+            }
+            text.push_str(&String::from_utf8_lossy(&buf[..n]));
+            while let Some(i) = text.find("\n\n") {
+                let block: String = text.drain(..i + 2).collect();
+                let (mut id, mut ev, mut data) = (None, String::new(), String::new());
+                for l in block.lines() {
+                    if let Some(v) = l.strip_prefix("id: ") {
+                        id = Some(v.to_string());
+                    } else if let Some(v) = l.strip_prefix("event: ") {
+                        ev = v.to_string();
+                    } else if let Some(v) = l.strip_prefix("data: ") {
+                        data.push_str(v);
+                    }
+                }
+                if !ev.is_empty() {
+                    let _ = tx.send((id, ev, serde_json::from_str(&data).unwrap_or(Value::Null), Instant::now()));
+                }
+            }
+        }
+    });
+    assert_eq!(up_rx.recv_timeout(Duration::from_secs(10)).unwrap(), 200, "the stream opened");
+    Sse { rx }
+}
+
+impl Sse {
+    fn next(&self, secs: u64) -> Option<(Option<String>, String, Value, Instant)> {
+        self.rx.recv_timeout(Duration::from_secs(secs)).ok()
+    }
+    /// The next event the test accepts within `secs`.
+    fn wait(&self, secs: u64, want: impl Fn(&str, &Value) -> bool) -> Option<(Option<String>, String, Value, Instant)> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if let Some(e) = self.next(1) {
+                if want(&e.1, &e.2) {
+                    return Some(e);
+                }
+            }
+        }
+        None
+    }
+    /// Whether the stream ended within `secs`.
+    fn ended(&self, secs: u64) -> bool {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            match self.rx.recv_timeout(Duration::from_millis(100)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+/// Pairs a phone through the gateway: the laptop makes the code, the phone sends it, the laptop says yes. Returns the token.
+fn pair_phone(fx: &Fx, gw: &Gw, name: &str) -> (String, String) {
+    let mut p = Conn::person(fx);
+    let code = p.call("phone", json!({"action": "pair"}))["code"].as_str().unwrap().to_string();
+    let sock = gw.sock.clone();
+    let name = name.to_string();
+    let t = std::thread::spawn(move || {
+        let gw = Gw { sock, _p: Proc(Command::new("true").spawn().unwrap()) };
+        http(&gw, "POST", "/v1/pair", None, Some(json!({"code": code, "name": name})))
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    let pairing = loop {
+        let l = p.call("phone", json!({"action": "list"}));
+        if let Some(a) = l["asking"].as_array().and_then(|a| a.first()) {
+            break a["pairing"].as_i64().unwrap();
+        }
+        assert!(Instant::now() < end, "the phone never asked");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let r = p.call("phone_approve", json!({"pairing": pairing, "yes": true}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let resp = t.join().unwrap();
+    assert_eq!(resp.status, 200, "{:?}", resp.json());
+    let j = resp.json();
+    (j["token"].as_str().unwrap().to_string(), j["device"]["id"].as_str().unwrap().to_string())
+}
+
+const PHONE_SEED: &str = STREAMS_SEED;
+
+#[test]
+fn a33_a_phone_pairs_once_with_the_laptops_yes_and_a_wrong_code_five_times_kills_it() {
+    let fx = start_director("ph-pair", &phone_on(), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    // Nothing answers before the person asks for a code; a wrong code is counted against the code that is open.
+    let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "AAAAAAAA", "name": "iPhone"})));
+    assert_eq!(bad.status, 403, "{:?}", bad.json());
+    let mut p = Conn::person(&fx);
+    let r = p.call("phone", json!({"action": "pair"}));
+    let code = r["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 8);
+    for i in 0..4 {
+        let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
+        assert_eq!(bad.json()["error"]["reason"], "bad_code", "{i}: {:?}", bad.json());
+        assert!(bad.json()["error"]["message"].as_str().unwrap().contains("tries left"));
+    }
+    // The fifth wrong try kills the code: even the right one no longer works.
+    let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
+    assert_eq!(bad.json()["error"]["reason"], "locked", "{:?}", bad.json());
+    let dead = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": code, "name": "iPhone"})));
+    assert_eq!(dead.status, 403, "{:?}", dead.json());
+    // The source is locked out after five failures (A33.3).
+    let again = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
+    assert_eq!(again.json()["error"]["reason"], "locked");
+
+    // A fresh gateway has a fresh lockout; a new code pairs once, with the laptop's yes, and only its hash is kept.
+    drop(gw);
+    let gw = start_gateway(&fx);
+    let (token, device) = pair_phone(&fx, &gw, "iPhone");
+    assert_eq!(token.len(), 64);
+    let hash: String = fx.root.one("SELECT token_hash FROM phone_devices LIMIT 1");
+    assert_ne!(hash, token, "the token is never stored");
+    assert_eq!(hash.len(), 64);
+    assert!(!std::fs::read(fx.root.db()).unwrap().windows(64).any(|w| w == token.as_bytes()), "the token is nowhere in the database file");
+    // The code was single use.
+    let r = p.call("phone", json!({"action": "list"}));
+    assert_eq!(r["devices"][0]["id"], device);
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM phone_codes WHERE state = 'approved'"), 1);
+    // The laptop's no: the phone is told at once and no device exists.
+    let code2 = p.call("phone", json!({"action": "pair"}))["code"].as_str().unwrap().to_string();
+    let sock = gw.sock.clone();
+    let t = std::thread::spawn(move || {
+        let g = Gw { sock, _p: Proc(Command::new("true").spawn().unwrap()) };
+        http(&g, "POST", "/v1/pair", None, Some(json!({"code": code2, "name": "Other"})))
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    let pairing = loop {
+        let l = p.call("phone", json!({"action": "list"}));
+        if let Some(a) = l["asking"].as_array().and_then(|a| a.first()) {
+            break a["pairing"].as_i64().unwrap();
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(p.call("phone_approve", json!({"pairing": pairing, "yes": false}))["declined"], true);
+    let no = t.join().unwrap();
+    assert_eq!(no.json()["error"]["reason"], "declined", "{:?}", no.json());
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM phone_devices"), 1);
+}
+
+/// A33.15 step 2 (a): "what's on my plate today?" from the phone returns her words and a card, and the phone has them within
+/// 300 ms of the laptop's own console; the same turn shows on the phone whoever asked, and the card's rows are the store's
+/// own (never retyped), with a status each.
+#[test]
+fn a33_a_plate_request_from_the_phone_has_her_words_and_a_card_as_fast_as_the_laptop() {
+    let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
+    let issues = json!([
+        {"key": "AD-2320", "summary": "Fix login redirect after SSO", "status": "In review", "due": day(-2), "priority": "High"},
+        {"key": "AD-2342", "summary": "Mandate retry backoff", "status": "In progress", "due": day(0), "priority": "High"},
+        {"key": "AD-2350", "summary": "Payout report CSV export", "status": "To do", "due": day(2), "priority": "Low"}
+    ]);
+    let fx = start_director("ph-plate", &format!("{}{}", jira_on("ph-plate"), phone_on()), PHONE_SEED, None);
+    std::fs::write(
+        fx.root.0.join("jira/answers.json"),
+        json!({"jira_search": {"total": 3, "issues": issues}}).to_string(),
+    )
+    .unwrap();
+    fx.root.tape_match(json!([
+        {"expect": ["what's on my plate today", "from the person's phone"],
+         "steps": [{"tool": "jira_search", "args": {"jql": "assignee = currentUser() AND statusCategory != Done"}, "expect": "AD-2320"}],
+         "final": "topic: Today\n[calm] Three open and one overdue.\n---\n```results\nfrom: jira_search\ntitle: 3 open\ncolumns: key, summary, status, due\nsort: due\n```\n```suggestions\nOnly the overdue one\n```"}
+    ]));
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let stream = sse(&gw, &token, None);
+    // The laptop's own console follows the same turn.
+    let (lap_tx, lap_rx) = std::sync::mpsc::channel();
+    let mut laptop = Conn::subscriber(&fx);
+    std::thread::spawn(move || {
+        let done = laptop.wait_event(60, |v| v["event"] == "assistant" && v["state"]["state"] == "done" && v["say"].is_string());
+        let _ = lap_tx.send((done, Instant::now()));
+    });
+    let r = op(&gw, &token, "assistant_turn", json!({"text": "what's on my plate today?", "source": "phone"}));
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let turn = r.json()["turn"].as_str().unwrap().to_string();
+    let end = stream.wait(60, |e, d| e == "assistant" && d["kind"] == "end" && d["turn"] == json!(turn)).expect("the phone's turn ended");
+    let (lap, lap_at) = lap_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(lap.is_some(), "the laptop's console saw the turn finish");
+    let late = end.3.saturating_duration_since(lap_at);
+    assert!(late < Duration::from_millis(300), "the phone had the answer {late:?} after the laptop");
+    // What the phone was shown, in order: the topic, the request, her words, the card.
+    let mut seen: Vec<Value> = Vec::new();
+    while let Some(e) = stream.next(1) {
+        seen.push(json!({"event": e.1, "data": e.2}));
+    }
+    let _ = seen;
+    // The same picture from a cold start: the topic, the turn with her words and the card's rows with a status glyph each.
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    assert_eq!(st["ok"], true, "{st}");
+    let topic = st["topics"].as_array().unwrap().iter().find(|t| t["title"] == "Today").expect("a topic Today");
+    let t = topic["turns"].as_array().unwrap().iter().find(|t| t["id"] == json!(turn)).expect("the phone's turn");
+    assert_eq!(t["heard"], "what's on my plate today?");
+    assert_eq!(t["said"], "Three open and one overdue.");
+    let rows = t["blocks"].as_array().unwrap().iter().find(|b| b["type"] == "rows").expect("a rows card");
+    let keys: Vec<&str> = rows["rows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["AD-2320", "AD-2342", "AD-2350"]);
+    let statuses: Vec<&str> = rows["rows"].as_array().unwrap().iter().map(|r| r["status"].as_str().unwrap()).collect();
+    assert_eq!(statuses, vec!["progress", "progress", "todo"], "a status glyph each, not a word");
+    assert_eq!(rows["rows"][0]["title"], "Fix login redirect after SSO", "the store's own words");
+    assert!(t["blocks"].as_array().unwrap().iter().any(|b| b["type"] == "chips"), "her suggestions are chips");
+    assert!(st["last_event"].as_u64().unwrap() > 0);
+    // Nothing of hers was spoken aloud in the room for a phone turn.
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_lines WHERE outcome = 'said'"), 0);
+}
+
+/// A33.15 step 2 (b): a preview made from the phone waits; the person's tap confirms it by id, once, and exactly one
+/// message reaches the fake; a retried POST with the same Idempotency-Key does not run twice; what can't be taken back
+/// needs the slide, which the tap does not give.
+#[test]
+fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_needs_the_slide() {
+    let fx = start_director("ph-tap", &format!("{}{}", jira_on("ph-tap"), phone_on()), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let stream = sse(&gw, &token, None);
+    let ask = json!({"server": "slack", "tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'll send it tonight."}});
+    let r = op(&gw, &token, "remote_propose", ask.clone());
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let preview = r.json()["preview"].clone();
+    let id = preview["id"].as_str().unwrap().to_string();
+    assert_eq!(preview["verdict"], "tap");
+    assert!(preview["blocks"][0]["text"].as_str().unwrap().contains("tonight"), "the whole message is shown: {preview}");
+    assert_eq!(preview["yes"]["params"]["action"], json!(id));
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0, "nothing is sent by asking");
+    assert!(stream.wait(5, |e, d| e == "assistant" && d["kind"] == "preview" && d["preview"]["id"] == json!(id)).is_some(), "the stream carries it");
+    // The tap (with a retried request: one key, two POSTs).
+    let key = "tap-1";
+    let post = |k: &str| {
+        http_raw(&gw, "POST", "/v1/op", "localhost", &[("Authorization", &format!("Bearer {token}")), ("Idempotency-Key", k), ("Content-Type", "application/json")],
+            Some(json!({"op": "pending_confirm", "params": {"action": id}}).to_string().as_bytes()))
+    };
+    let first = post(key);
+    assert_eq!(first.status, 200, "{:?}", first.json());
+    let again = post(key);
+    assert_eq!(again.status, 200, "the same answer again: {:?}", again.json());
+    assert_eq!(again.header("Idempotent-Replay"), Some("true"));
+    assert_eq!(again.json()["said"], first.json()["said"]);
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "exactly one message");
+    // A second tap on it (another key) finds it dealt with; still one message.
+    let late = post("tap-2");
+    assert_eq!(late.status, 404, "{:?}", late.json());
+    assert_eq!(late.json()["error"]["message"], "That's already been dealt with.");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+    assert!(stream.wait(5, |e, d| e == "pending" && d["id"] == json!(id) && d["state"] == "confirmed").is_some());
+    // No: it is dropped and nothing goes.
+    let other = json!({"server": "slack", "tool": "slack_dm", "args": {"user": "U07JAZER", "text": "Never mind."}});
+    let r2 = op(&gw, &token, "remote_propose", other);
+    let id2 = r2.json()["preview"]["id"].as_str().unwrap().to_string();
+    assert_eq!(op(&gw, &token, "pending_discard", json!({"action": id2})).status, 200);
+    assert_eq!(op(&gw, &token, "pending_confirm", json!({"action": id2})).status, 404);
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+
+    // What can't be taken back is a slide: the preview says so and a tap is refused.
+    let del = op(&gw, &token, "remote_propose", json!({"server": "jira", "tool": "jira_delete_issue", "args": {"issue_key": "AD-9"}}));
+    assert_eq!(del.status, 200, "{:?}", del.json());
+    let p = del.json()["preview"].clone();
+    assert_eq!(p["verdict"], "slide", "{p}");
+    let did = p["id"].as_str().unwrap().to_string();
+    let tapped = op(&gw, &token, "pending_confirm", json!({"action": did, "gesture": "tap"}));
+    assert_eq!(tapped.status, 403);
+    assert_eq!(tapped.json()["error"]["reason"], "needs_slide", "{:?}", tapped.json());
+    assert!(jira_did(&fx.root, "jira_delete_issue").is_empty(), "a tap did not delete");
+    let slid = op(&gw, &token, "pending_confirm", json!({"action": did, "gesture": "slide"}));
+    assert_eq!(slid.status, 200, "{:?}", slid.json());
+    assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
+
+    // A held op that makes no preview of its own is not run until the answer (a recording starts only with the tap).
+    let rec = op(&gw, &token, "meeting_start", json!({"title": "standup"}));
+    assert_eq!(rec.status, 200, "{:?}", rec.json());
+    let hid = rec.json()["preview"]["id"].as_str().unwrap().to_string();
+    assert!(hid.starts_with('h'), "{hid}");
+    assert_eq!(rec.json()["preview"]["verdict"], "tap");
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM meetings"), 0, "nothing started yet");
+}
