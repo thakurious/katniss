@@ -4331,3 +4331,11 @@ them; the console typed a word every 45 ms and cut each fade short. Built (branc
 frames, learns her pace from finished lines and adds the default sink's latency (PipeWire's `Latency` param, read every
 30 s); every sentence of her spoken part is said; the console types at her pace with whole fades. Trace lines are now one
 write each (two threads garbled them).
+
+**Then (the human: "Shouldn't it adapt to things like latency, the voice model output etc?"), all on `a28-console`:** (1)
+a timeline instead of a count: `reveal_plan`, when more of her words are heard, from the audio already queued (frame
+moments, stable once queued), followed by the console's own clock between posts; (2) the latency she is heard with read
+from PipeWire for her own `pw-play` stream (its `node.latency` plus its downstream `Latency` and a quantum; 100 + 172 +
+21 ms with the earbuds), the sink's after 90 ms when nothing plays; (3) characters weighted by how long they take to say.
+Still fixed, by measurement: the silence threshold, the first pace guess before any line has finished, the console's
+fade. Not done: word timings from the voice itself (Phonon's `SpeechStream` yields audio only; `ptts` 0.8.0 read).

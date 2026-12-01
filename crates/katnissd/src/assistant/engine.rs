@@ -4997,8 +4997,36 @@ fn turn_json(c: &Conv, t: &Turn, wide: &mut bool) -> Value {
         let n = super::reveal::shown(&lede, &lines, finished || t.stopped);
         super::reveal::utf16(&lede, n)
     });
+    // Her words' timeline (A29): how far they may show over the next 3 s, from the audio already queued, so the console
+    // follows her voice between posts instead of jumping at each one. Only while there is more to come.
+    let reveal_plan = t
+        .speak
+        .then(|| {
+            let finished = !c.busy
+                && !matches!(
+                    t.state,
+                    State::Working | State::Heard | State::Listening | State::Speaking
+                );
+            super::reveal::plan(
+                &lede,
+                |at| {
+                    t.voiced
+                        .iter()
+                        .map(|v| super::reveal::heard(&v.text, &v.track, at))
+                        .collect()
+                },
+                finished || t.stopped,
+                Duration::from_secs(3),
+            )
+        })
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            p.into_iter()
+                .map(|(ms, n)| json!([ms, n]))
+                .collect::<Vec<_>>()
+        });
     json!({"key": format!("g{}", t.n_global), "turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
-                      "reveal": reveal, "step": step, "blocks": blocks, "question": t.question,
+                      "reveal": reveal, "reveal_plan": reveal_plan, "step": step, "blocks": blocks, "question": t.question,
                       "choices": t.choices, "buttons": t.snapshot()["buttons"], "receipts": receipts(t)})
 }
 

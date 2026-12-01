@@ -65,6 +65,8 @@ checks = [
     ("console: a card 720 wide with its table, taller than her face, centered", lambda s: s["console-card"]["console"] == "card" and s["console-card"]["w"] == 720 and s["console-card"]["h"] > 300 and centered(s["console-card"])),
     ("console: her words show only as far as her voice has said them", lambda s: 20 <= s["console-reveal"]["revealed"].get("5:3", {}).get("n", -1) <= 22),
     ("console: then go on from there to the end, markup and all", lambda s: s["console-reveal-more"]["revealed"].get("5:3", {}).get("n", -1) == 53),
+    ("her words follow their timeline between posts: at 350 ms the first point's word, not the second's",
+     lambda s: s["console-plan"]["revealed"].get("5:9", {}).get("n", -1) == 5),
     # A28 (canvas "Katniss console: deck and minimized").
     ("deck: one card in front, the newest; the console as tall as it", lambda s: s["console-deck"]["deckCount"] == 3 and s["console-deck"]["front"] == 2 and s["console-deck"]["h"] < 260),
     ("deck: PgUp, Home, PgDn, End and one wheel notch each way move one card; a second notch in the same gesture doesn't",

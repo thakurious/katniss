@@ -1154,7 +1154,25 @@ Item {
               id: lede
               readonly property string full: String(turn.t.lede || "")
               readonly property bool synced: turn.t.reveal !== undefined && turn.t.reveal !== null
-              readonly property int target: lede.synced ? Math.max(0, Math.min(lede.full.length, Number(turn.t.reveal))) : lede.full.length
+              // Her words' timeline (A29): `[unix ms, UTF-16 units]` points, when more of her words are heard from the
+              // audio already queued; between the daemon's posts the console follows them on its own clock.
+              readonly property var plan: turn.t.reveal_plan || []
+              property real clock: Date.now()
+              onPlanChanged: lede.clock = Date.now()
+              Timer {
+                interval: 33 // ds-allow: a clock tick, not a motion duration
+                repeat: true
+                running: lede.synced && lede.plan.length > 0 && lede.clock < lede.plan[lede.plan.length - 1][0]
+                onTriggered: lede.clock = Date.now()
+              }
+              readonly property int heardNow: {
+                let n = Number(turn.t.reveal)
+                for (let i = 0; i < lede.plan.length; i++)
+                  if (lede.plan[i][0] <= lede.clock)
+                    n = Math.max(n, lede.plan[i][1])
+                return n
+              }
+              readonly property int target: lede.synced ? Math.max(0, Math.min(lede.full.length, lede.heardNow)) : lede.full.length
               readonly property bool live: ["working", "heard", "listening"].indexOf(String(turn.t.state)) >= 0
               // In (solid) up to `from`; the word from `from` to `to` is coming in.
               property int from: 0

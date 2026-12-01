@@ -31,7 +31,7 @@ pub fn heard(text: &str, track: &Track, now: Instant) -> Heard {
         (len, true)
     } else if let Some(st) = p.started {
         let by_levels = p.heard_line.and_then(|(id, off)| {
-            crate::levels::heard_of(id).map(|(n, whole)| {
+            crate::levels::heard_of_at(id, now).map(|(n, whole)| {
                 if whole {
                     len
                 } else {
@@ -109,10 +109,9 @@ pub fn shown(lede: &str, lines: &[Heard], finished: bool) -> usize {
             // Not heard yet: nothing from here on shows.
             return upto;
         }
-        // Part of it heard: out to the end of the word being said.
-        let len = l.text.chars().count().max(1);
-        let k = ((l.chars as f64 / len as f64) * needle.len() as f64).ceil() as usize;
-        let k = k.clamp(1, needle.len());
+        // Part of it heard: the same characters on screen (spaces and markup aside), out to the end of the word being said.
+        let said: String = l.text.chars().take(l.chars).collect();
+        let k = norm(&said).len().clamp(1, needle.len());
         let mut e = hay[at + k - 1].1 + 1;
         while e < end && !chars[e].is_whitespace() {
             e += 1;
@@ -124,6 +123,32 @@ pub fn shown(lede: &str, lines: &[Heard], finished: bool) -> usize {
     } else {
         upto
     }
+}
+
+/// The timeline the console follows (A29): when, from the audio already queued for the player, more of `lede` may show,
+/// as `[unix ms, UTF-16 units]` points after now (up to `ahead`). Each point is the moment a queued frame is heard, fixed
+/// once queued, so a timeline computed again is the same until a word passes or more audio comes. `heard` gives her
+/// sentences as heard at a moment; `finished` as for [`shown`].
+pub fn plan(
+    lede: &str,
+    heard: impl Fn(Instant) -> Vec<Heard>,
+    finished: bool,
+    ahead: Duration,
+) -> Vec<(i64, usize)> {
+    let now = Instant::now();
+    let mut last = utf16(lede, shown(lede, &heard(now), finished));
+    let mut out = Vec::new();
+    for at in crate::levels::queued_moments(now + ahead) {
+        if at <= now {
+            continue;
+        }
+        let n = utf16(lede, shown(lede, &heard(at), finished));
+        if n > last {
+            out.push((crate::levels::unix_ms(at), n));
+            last = n;
+        }
+    }
+    out
 }
 
 /// `shown`'s characters as the panel counts them (UTF-16 code units, JavaScript's string length).

@@ -34,9 +34,12 @@ at her pace (A29: at least 18 characters a second, fast enough that what her voi
 quarter of a second; a typed answer at 70 a second), the first word of a burst at once, the newest word fading in over
 `voiceStepMs` or the time until the next word, whichever is shorter, so no fade is cut short, as its own plain-text item
 placed where the wrap will put it; nothing is drawn as rich text per frame (A23: per-character colours crashed the live
-shell). `reveal` follows only her voiced audio (silence and pauses move nothing on), the output's real latency
-(Bluetooth earbuds ≈ 170 ms, from PipeWire) and her pace learned from finished lines; every sentence of her spoken part
-is said, so the words shown are the words heard. Shown text
+shell). `reveal` follows only her voiced audio (silence and pauses move nothing on), the latency she is heard with as PipeWire
+reports it (her player's buffer, 100 ms, and what follows it: the earbuds ≈ 172 ms), her pace learned from finished lines,
+and each character by how long it takes to say (a digit as its number's words, an abbreviation's letters as their names,
+punctuation none); every sentence of her spoken part is said, so the words shown are the words heard. With it comes
+`reveal_plan`, `[unix ms, UTF-16 units]` points over the next 3 s from the audio already queued for her player (each the
+moment a queued frame is heard, fixed once queued): between posts the console follows them on its own 33 ms clock. Shown text
 is never taken back; how far each turn has shown is kept by the view, and a tab opened later shows its text at once. The
 console keeps its rows and cards between posts and replaces only what changed (a post several times a second while she
 speaks must not build them again). Reduce Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a

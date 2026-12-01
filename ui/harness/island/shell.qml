@@ -86,6 +86,11 @@ ShellRoot {
         "turns": [{"turn": 3, "heard": "what's in progress?", "lede": "Three are in progress. The pacing report is late.", "reveal": 22, "state": "done", "blocks": []}]})], "wait": 900},
     {"name": "console-reveal-more", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}, {"stream": 6, "title": "Mail", "glyph": "done"}],
         "turns": [{"turn": 3, "heard": "what's in progress?", "lede": "Three are in progress. The **pacing report** is late.", "reveal": 53, "state": "done", "blocks": []}]})], "wait": 900},
+    // Her words' timeline (A29): points relative to the state's start (made absolute when it runs); at 350 ms only the
+    // first point (200 ms) has passed.
+    {"name": "console-plan", "plan": true, "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}],
+        "turns": [{"turn": 9, "heard": "what's in progress?", "lede": "Three are in progress. The pacing report is late.", "reveal": 0,
+                   "reveal_plan": [[200, 5], [700, 22]], "state": "done", "blocks": []}]})], "wait": 350},
     {"name": "console-typed", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 6, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done"}, {"stream": 6, "title": "Mail", "glyph": "thinking", "visible": true}],
         "turns": [{"turn": 1, "heard": "any mail?", "lede": "Nothing needs you in mail today.", "state": "working", "blocks": []}]})], "wait": 900},
     {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
@@ -441,6 +446,10 @@ ShellRoot {
         return
       }
       var st = shell.steps[shell.step++]
+      if (st.plan)
+        for (const a of st.acts)
+          for (const t of (a.console && a.console.turns) || [])
+            t.reveal_plan = (t.reveal_plan || []).map(p => [Date.now() + p[0], p[1]])
       shell.levels = st.mic ? "mic" : (st.speech ? "speech" : "")
       view.reduceMotion = st.reduce === true
       view.expandedByUser = false
