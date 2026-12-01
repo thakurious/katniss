@@ -1076,6 +1076,7 @@ dependencies = [
  "katniss-panel-link",
  "katniss-root",
  "katniss-safe",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

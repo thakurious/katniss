@@ -455,6 +455,7 @@ function siriScreen(ctl) {
         h("span", { class: "code t-code", text: url }),
         h("span", { class: "t-cap muted" }, "Method POST · Request body JSON · field ", h("span", { class: "mono", text: "text" }), " = Dictated Text · header ", h("span", { class: "mono", text: "Authorization" })),
         h("span", { class: "code t-code", text: "Bearer ••••••••••••••••••••" }),
+        h("span", { class: "t-cap muted", text: "Copy token makes a new token each time: the old one stops working." }),
         h("span", { class: "btn-row" }, h("button", { class: "btn btn-sm t-label", type: "button", onclick: () => copyText(ctl, () => url, "Copied the address.") }, "Copy URL"), h("button", { class: "btn btn-sm t-label", type: "button", disabled: ctl.ui.shortcut.busy, onclick: () => copyText(ctl, async () => `Bearer ${await ctl.shortcutToken()}`, "Copied the shortcut's token.") }, "Copy token")),
       ),
       st(3, h("strong", { class: "t-body", text: "Get Dictionary Value" }), h("span", { class: "t-cap muted" }, "Key ", h("span", { class: "mono", text: "said" }))),

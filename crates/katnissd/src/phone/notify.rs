@@ -92,7 +92,10 @@ pub fn clean_line(raw: &str) -> String {
         .filter(|w| {
             let w = w.to_lowercase();
             // A URL, an e-mail address or an @name (the address of someone) never rides in a notification.
-            !(w.contains("://") || w.starts_with("www.") || w.contains('@'))
+            !(w.contains("://")
+                || w.starts_with("www.")
+                || w.contains('@')
+                || w.contains('\u{2039}'))
         })
         .map(|w| {
             // A long digit run (a card, a phone number, an account) goes; short numbers (a key like AD-2340) stay.
@@ -378,9 +381,11 @@ pub fn from_event(name: &str, data: &Value) {
             if id.is_empty() {
                 return;
             }
+            // A Shortcut's preview was promised a push ("Tap to confirm", A33.4): that is a notice, sent wherever the person is.
+            let shortcut = data["source"].as_str() == Some("phone_shortcut");
             offer(Item {
                 id: id.to_string(),
-                kind: Kind::Ask,
+                kind: if shortcut { Kind::Notice } else { Kind::Ask },
                 line: clean_line(&format!(
                     "Waiting for your tap: {}",
                     p["title"].as_str().unwrap_or("a preview")

@@ -594,6 +594,8 @@ pub struct Phone {
     pub push_format: String,
     /// How long an item waits on the laptop, unanswered, before a push may go out (she says it at a pause first, A33.7).
     pub push_wait_secs: u32,
+    /// How long a Siri Shortcut's request waits for her before it says it is still working and pushes the answer later (A33.12).
+    pub shortcut_wait_secs: u32,
 }
 
 impl Default for Phone {
@@ -610,6 +612,7 @@ impl Default for Phone {
             push_hosts: Vec::new(),
             push_format: "classic".into(),
             push_wait_secs: 20,
+            shortcut_wait_secs: 25,
         }
     }
 }
@@ -936,6 +939,12 @@ impl Config {
             return Err(bad(
                 "phone.push_subject",
                 "expected a mailto: or https: address".into(),
+            ));
+        }
+        if !(1..=120).contains(&self.phone.shortcut_wait_secs) {
+            return Err(bad(
+                "phone.shortcut_wait_secs",
+                "expected 1 to 120 seconds".into(),
             ));
         }
         if !(1..=3600).contains(&self.phone.push_wait_secs) {

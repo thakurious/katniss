@@ -22,8 +22,10 @@ use super::{fail, notify, view};
 use crate::assistant::phone_view as pv;
 use crate::state::Daemon;
 
-/// How long one request waits for her before it says it is still working.
-pub const WAIT: Duration = Duration::from_secs(25);
+/// How long one request waits for her before it says it is still working (`phone.shortcut_wait_secs`, 25 by default).
+fn wait_of(d: &Daemon) -> Duration {
+    Duration::from_secs(u64::from(super::config(d).phone.shortcut_wait_secs))
+}
 /// The longest `said` a Shortcut is given.
 pub const SAID_MAX: usize = 600;
 
@@ -146,7 +148,10 @@ pub fn handle(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
     let audio_note = (speak == "audio").then_some(
         "Her voice isn't available to a Shortcut yet: use Speak Text on `said` (Siri's voice).",
     );
-    let outcome = tokio::task::block_in_place(|| wait_for(&tag, WAIT));
+    let outcome = {
+        let limit = wait_of(d);
+        tokio::task::block_in_place(|| wait_for(&tag, limit))
+    };
     let mut reply = match outcome {
         Waited::Finished(t, refused) => {
             let (state, said) = outcome_of(&t, refused);

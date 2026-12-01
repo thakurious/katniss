@@ -77,6 +77,20 @@ const KatnissSW = (() => {
     return { id, line };
   }
 
+  // How many things need the person (the icon's badge): a whole number from 0 to 99 in `badge` (or Declarative Web Push's
+  // `notification.app_badge`), else null. Nothing else of the payload is read for it.
+  function badgeOf(text) {
+    let p = null;
+    try {
+      p = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (!p || typeof p !== "object") return null;
+    const v = Number.isInteger(p.badge) ? p.badge : p.notification && Number.isInteger(p.notification.app_badge) ? p.notification.app_badge : null;
+    return v !== null && v >= 0 && v <= 99 ? v : null;
+  }
+
   // A push must always show something (a silent push gets the subscription revoked, A33.0): a payload we can't read
   // still shows the generic line.
   function notificationFor(parsed) {
@@ -97,7 +111,7 @@ const KatnissSW = (() => {
     return id ? `/?item=${encodeURIComponent(id)}` : "/";
   }
 
-  return { VERSION, SHELL, LINE_MAX, cacheable, plainLine, parsePush, notificationFor, targetFor };
+  return { VERSION, SHELL, LINE_MAX, cacheable, plainLine, parsePush, badgeOf, notificationFor, targetFor };
 })();
 
 if (typeof self !== "undefined") self.KatnissSW = KatnissSW;

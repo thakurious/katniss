@@ -261,6 +261,16 @@ await test("push handler: shows one short plain line, never the payload's conten
   assert.deepEqual(JSON.parse(JSON.stringify(d)), { id: "a1", line: "Katniss needs you" });
 });
 
+await test("push badge: a whole number 0 to 99 from the payload, nothing else is read for it", () => {
+  const SW = loadSW();
+  assert.equal(SW.badgeOf(JSON.stringify({ id: "q1", line: "x", badge: 3 })), 3);
+  assert.equal(SW.badgeOf(JSON.stringify({ id: "q1", line: "x", badge: 0 })), 0);
+  assert.equal(SW.badgeOf(JSON.stringify({ web_push: 8030, notification: { app_badge: 2 } })), 2);
+  for (const bad of [-1, 100, 1.5, "3", null, {}]) assert.equal(SW.badgeOf(JSON.stringify({ badge: bad })), null, String(bad));
+  assert.equal(SW.badgeOf("not json"), null);
+  assert.equal(SW.badgeOf("null"), null);
+});
+
 await test("notification tap: opens the app on that item by id, and nothing else", () => {
   const SW = loadSW();
   assert.equal(SW.targetFor({ id: "a1" }), "/?item=a1");

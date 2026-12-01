@@ -7271,3 +7271,920 @@ fn a33_a_watch_device_has_its_own_listener_scope_and_verdicts() {
     );
     assert_eq!(auth(&mut g, &watch_token, "watch")["ok"], json!(false));
 }
+
+// ---- A40: Web Push (A33.7) and the Siri Shortcut (A33.12) ---------------------------------------------------------------------
+
+/// What the fake push service was sent.
+struct PushReq {
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl PushReq {
+    fn header(&self, k: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// A fake push service on 127.0.0.1 (the daemon is told to trust that host: `push_hosts`): it answers every POST with
+/// `status_of(path)` and hands the request over. No network beyond loopback.
+struct PushService {
+    port: u16,
+    rx: std::sync::mpsc::Receiver<PushReq>,
+}
+
+fn push_service(status_of: impl Fn(&str) -> u16 + Send + 'static) -> PushService {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut s) = conn else { continue };
+            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let (head_end, len) = loop {
+                let n = std::io::Read::read(&mut s, &mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break (0, 0);
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length: "))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    break (i + 4, len);
+                }
+            };
+            if head_end == 0 {
+                continue;
+            }
+            while buf.len() < head_end + len {
+                let n = std::io::Read::read(&mut s, &mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+            let mut lines = head.lines();
+            let path = lines
+                .next()
+                .and_then(|l| l.split(' ').nth(1))
+                .unwrap_or("")
+                .to_string();
+            let headers = lines
+                .filter_map(|l| {
+                    l.split_once(": ")
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                })
+                .collect();
+            let status = status_of(&path);
+            let _ = s.write_all(
+                format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            );
+            let _ = tx.send(PushReq {
+                path,
+                headers,
+                body: buf[head_end..head_end + len.min(buf.len() - head_end)].to_vec(),
+            });
+        }
+    });
+    PushService { port, rx }
+}
+
+impl PushService {
+    fn next(&self, secs: u64) -> Option<PushReq> {
+        self.rx.recv_timeout(Duration::from_secs(secs)).ok()
+    }
+    /// The next push whose `Topic` (the item's id) starts with `prefix`, within `secs`; others on the way are passed over.
+    fn next_topic(&self, prefix: &str, secs: u64) -> Option<PushReq> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if let Some(r) = self.next(1) {
+                if r.header("Topic").is_some_and(|t| t.starts_with(prefix)) {
+                    return Some(r);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// A phone's push key pair and authentication secret (what `PushSubscription` holds). ring's key agreement takes only keys it
+/// made and consumes them, so each subscription opens one message: the tests subscribe again before the next.
+struct PhoneKeys {
+    sk: ring::agreement::EphemeralPrivateKey,
+    pk: Vec<u8>,
+    auth: Vec<u8>,
+}
+
+fn phone_keys() -> PhoneKeys {
+    use ring::rand::SecureRandom;
+    let rng = ring::rand::SystemRandom::new();
+    let sk =
+        ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::ECDH_P256, &rng).unwrap();
+    let pk = sk.compute_public_key().unwrap().as_ref().to_vec();
+    let mut auth = vec![0u8; 16];
+    rng.fill(&mut auth).unwrap();
+    PhoneKeys { sk, pk, auth }
+}
+
+fn b64u(b: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+fn b64u_decode(s: &str) -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('='))
+        .unwrap()
+}
+
+/// What the browser's `PushSubscription.toJSON()` gives, for a service at `port`/`path`.
+fn subscription(port: u16, path: &str, k: &PhoneKeys) -> Value {
+    json!({"endpoint": format!("http://127.0.0.1:{port}{path}"), "expirationTime": null,
+           "keys": {"p256dh": b64u(&k.pk), "auth": b64u(&k.auth)}})
+}
+
+/// Opens an RFC 8291 message with the phone's key: the pushed JSON (`{id, line, badge}`).
+fn open_push(body: &[u8], k: PhoneKeys) -> Value {
+    use ring::{aead, hkdf};
+    struct Len(usize);
+    impl hkdf::KeyType for Len {
+        fn len(&self) -> usize {
+            self.0
+        }
+    }
+    let expand = |salt: &[u8], ikm: &[u8], info: &[u8], n: usize| {
+        let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(ikm);
+        let info = [info];
+        let mut out = vec![0u8; n];
+        prk.expand(&info, Len(n)).unwrap().fill(&mut out).unwrap();
+        out
+    };
+    let salt = &body[..16];
+    assert_eq!(u32::from_be_bytes(body[16..20].try_into().unwrap()), 4096);
+    assert_eq!(body[20], 65, "the sender's key is the key id");
+    let as_public = &body[21..86];
+    let secret = ring::agreement::agree_ephemeral(
+        k.sk,
+        &ring::agreement::UnparsedPublicKey::new(&ring::agreement::ECDH_P256, as_public),
+        |s| s.to_vec(),
+    )
+    .unwrap();
+    let mut info = b"WebPush: info\0".to_vec();
+    info.extend_from_slice(&k.pk);
+    info.extend_from_slice(as_public);
+    let ikm = expand(&k.auth, &secret, &info, 32);
+    let cek = expand(salt, &ikm, b"Content-Encoding: aes128gcm\0", 16);
+    let nonce: [u8; 12] = expand(salt, &ikm, b"Content-Encoding: nonce\0", 12)
+        .try_into()
+        .unwrap();
+    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &cek).unwrap());
+    let mut ct = body[86..].to_vec();
+    let plain = key
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::empty(),
+            &mut ct,
+        )
+        .expect("the phone can open what was pushed");
+    let end = plain.iter().rposition(|x| *x != 0).unwrap();
+    assert_eq!(plain[end], 2, "the last record's delimiter");
+    serde_json::from_slice(&plain[..end]).expect("a JSON payload")
+}
+
+fn push_on() -> String {
+    format!(
+        "{}push_hosts = [\"127.0.0.1\"]\npush_wait_secs = 1\nshortcut_wait_secs = 3\n",
+        phone_on()
+    )
+}
+
+/// Subscribes the phone (as its app does) with a fresh key pair. Returns the keys.
+fn subscribe(gw: &Gw, token: &str, svc: &PushService, path: &str) -> PhoneKeys {
+    let k = phone_keys();
+    let r = http(
+        gw,
+        "POST",
+        "/v1/push",
+        Some(token),
+        Some(json!({"subscription": subscription(svc.port, path, &k)})),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    assert_eq!(r.json()["subscribed"], json!(true));
+    k
+}
+
+/// A routine's open question (what `ask_person` and a routine's `routine_ask` become in the Inbox). Returns its event id.
+fn question(root: &Root, text: &str) -> i64 {
+    exec(
+        root,
+        &format!(
+            "INSERT OR IGNORE INTO routines(id, name, state, version, card, created_at, updated_at) VALUES(3, 'Slack desk', 'live', 1, '{{}}', 1, 1);
+             INSERT INTO routine_events(routine, kind, level, title, detail, state, at) VALUES
+             (3, 'asked', 'needs_you', 'A question', '{}', 'open', {})",
+            json!({"question": text, "would": "Reply with the FAQ."})
+                .to_string()
+                .replace('\'', "''"),
+            now()
+        ),
+    );
+    root.one("SELECT max(id) FROM routine_events")
+}
+
+/// The daemon looks at the Inbox again (an answer anywhere does it): the way these tests make it notice a new row.
+fn nudge(gw: &Gw, token: &str, fx: &Fx) {
+    exec(&fx.root, "INSERT OR IGNORE INTO routines(id, name, state, version, card, created_at, updated_at) VALUES(99, 'Nudge', 'live', 1, '{}', 1, 1);
+        INSERT OR REPLACE INTO routine_events(id, routine, kind, level, title, detail, state, at) VALUES(9999, 99, 'asked', 'needs_you', 'n', '{\"question\":\"n\"}', 'open', 1)");
+    let r = op(
+        gw,
+        token,
+        "routine_answer",
+        json!({"event": 9999, "answer": "no"}),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+}
+
+#[test]
+fn a40_a_question_is_pushed_once_as_a_clean_encrypted_line_and_the_tap_opens_it() {
+    let fx = start_director("ph-push", &push_on(), PHONE_SEED, None);
+    let svc = push_service(|_| 201);
+    let q = question(
+        &fx.root,
+        "Anna asks when payouts land. Mail ana@example.com the FAQ at https://faq.example.com/payouts? (card 4111 1111 1111 1111)",
+    );
+    let qid = format!("q{q}");
+    let gw = start_gateway(&fx);
+    let (token, device) = pair_phone(&fx, &gw, "iPhone");
+    // The laptop's public key for this server, served to the phone in hello; the same after a gateway restart.
+    let hello = http(&gw, "GET", "/v1/hello", None, None).json();
+    let vapid = hello["vapid"].as_str().unwrap().to_string();
+    assert_eq!(b64u_decode(&vapid).len(), 65, "{hello}");
+    let key_file = fx
+        .root
+        .db()
+        .with_file_name("phone-push")
+        .join("vapid.pkcs8");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "the private key is 0600"
+        );
+    }
+    assert!(
+        !String::from_utf8_lossy(&std::fs::read(&key_file).unwrap()).contains(&vapid),
+        "only the key's DER is there"
+    );
+    // A subscription must name a push service (the endpoint is the phone's word), and answers in words.
+    let bad = http(
+        &gw,
+        "POST",
+        "/v1/push",
+        Some(&token),
+        Some(
+            json!({"subscription": {"endpoint": "https://evil.example.com/x", "keys": {"p256dh": b64u(&phone_keys().pk), "auth": b64u(&[1u8; 16])}}}),
+        ),
+    );
+    assert_eq!(bad.status, 400, "{:?}", bad.json());
+    assert!(bad.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("push service"));
+    assert!(fx
+        .root
+        .one::<Option<String>>(
+            "SELECT push FROM phone_devices WHERE id = (SELECT id FROM phone_devices LIMIT 1)"
+        )
+        .is_none());
+    // The person is at the laptop by the daemon's reckoning, so only `away_only` off lets a push through now.
+    assert_eq!(
+        op(
+            &gw,
+            &token,
+            "phone_set",
+            json!({"key": "away_only", "value": false})
+        )
+        .status,
+        200
+    );
+    let keys = subscribe(&gw, &token, &svc, "/push/abc");
+    let stored: String = fx.root.one(&format!(
+        "SELECT push FROM phone_devices WHERE id = '{device}'"
+    ));
+    assert!(
+        stored.contains("127.0.0.1"),
+        "the subscription is kept for this phone"
+    );
+    // One push, within a few ticks.
+    let req = svc.next(20).expect("a push reached the fake push service");
+    assert_eq!(req.path, "/push/abc");
+    assert_eq!(req.header("Content-Encoding"), Some("aes128gcm"));
+    assert_eq!(req.header("Urgency"), Some("high"), "a question is urgent");
+    assert_eq!(req.header("Topic"), Some(qid.as_str()));
+    assert!(req.header("TTL").unwrap().parse::<u32>().unwrap() >= 60);
+    // VAPID: the JWT names the service's origin and verifies against the public key the phone was given.
+    let auth = req.header("Authorization").unwrap();
+    let rest = auth.strip_prefix("vapid t=").expect("a VAPID header");
+    let (jwt, k) = rest.split_once(", k=").unwrap();
+    assert_eq!(k, vapid);
+    let parts: Vec<&str> = jwt.split('.').collect();
+    let claims: Value = serde_json::from_slice(&b64u_decode(parts[1])).unwrap();
+    assert_eq!(claims["aud"], format!("http://127.0.0.1:{}", svc.port));
+    assert!(claims["exp"].as_i64().unwrap() > now());
+    assert!(claims["sub"].as_str().unwrap().starts_with("mailto:"));
+    ring::signature::UnparsedPublicKey::new(
+        &ring::signature::ECDSA_P256_SHA256_FIXED,
+        b64u_decode(&vapid),
+    )
+    .verify(
+        format!("{}.{}", parts[0], parts[1]).as_bytes(),
+        &b64u_decode(parts[2]),
+    )
+    .expect("the JWT verifies against the key in /v1/hello");
+    // The phone opens it: an id and a short clean line, never the content.
+    let p = open_push(&req.body, keys);
+    assert_eq!(p["id"], json!(qid));
+    assert_eq!(p["badge"], 1);
+    let line = p["line"].as_str().unwrap();
+    assert!(line.chars().count() <= 90, "{line:?}");
+    assert!(line.starts_with("Anna asks"), "{line:?}");
+    for leak in ["ana@", "example.com", "https", "4111", "redacted"] {
+        assert!(!line.contains(leak), "{leak} in {line:?}");
+    }
+    assert_eq!(
+        p.as_object().unwrap().len(),
+        3,
+        "an id, a line and a badge, nothing else: {p}"
+    );
+    // The tap: the content is fetched by id after opening.
+    let item = http(&gw, "GET", &format!("/v1/item/{qid}"), Some(&token), None).json();
+    assert!(item["item"]["headline"]
+        .as_str()
+        .unwrap()
+        .contains("payouts"));
+    // Exactly one push for the event: no second one, however many ticks pass.
+    assert!(svc.next(8).is_none(), "one push per event");
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM phone_push WHERE event = '{qid}'"
+        )),
+        1
+    );
+    // Off by the phone's own choice, then on: nothing is pushed while it is off, and it is never pushed twice.
+    assert_eq!(
+        http(&gw, "DELETE", "/v1/push", Some(&token), None).json()["subscribed"],
+        json!(false)
+    );
+    assert!(fx
+        .root
+        .one::<Option<String>>("SELECT push FROM phone_devices WHERE kind = 'app'")
+        .is_none());
+    drop(fx);
+}
+
+#[test]
+fn a40_a_pushed_item_answered_first_is_not_pushed_a_burst_is_one_digest_and_a_gone_subscription_is_dropped(
+) {
+    let fx = start_director("ph-push2", &push_on(), PHONE_SEED, None);
+    let svc = push_service(|p| if p == "/gone" { 410 } else { 201 });
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    assert_eq!(
+        op(
+            &gw,
+            &token,
+            "phone_set",
+            json!({"key": "away_only", "value": false})
+        )
+        .status,
+        200
+    );
+    // generic lock-screen text, if the person asked for it
+    assert_eq!(
+        op(
+            &gw,
+            &token,
+            "phone_set",
+            json!({"key": "push_detail", "value": "generic"})
+        )
+        .status,
+        200
+    );
+    let keys = subscribe(&gw, &token, &svc, "/push/one");
+    // Answered at the laptop before the wait is over: nothing is pushed for it.
+    let q50 = question(&fx.root, "Reply to Anna?");
+    nudge(&gw, &token, &fx);
+    assert_eq!(
+        op(
+            &gw,
+            &token,
+            "routine_answer",
+            json!({"event": q50, "answer": "no"})
+        )
+        .status,
+        200
+    );
+    assert!(svc.next(8).is_none(), "an answered question is not pushed");
+    // Three at once are one digest, in the generic words the phone asked for.
+    let three = [
+        question(&fx.root, "Reply to Anna?"),
+        question(&fx.root, "Ship the release?"),
+        question(&fx.root, "Merge the branch?"),
+    ];
+    nudge(&gw, &token, &fx);
+    let req = svc.next(20).expect("the digest");
+    let p = open_push(&req.body, keys);
+    assert!(p["id"].as_str().unwrap().starts_with("digest-"), "{p}");
+    assert_eq!(
+        p["line"], "Katniss needs you",
+        "the phone asked for the generic words: {p}"
+    );
+    assert_eq!(p["badge"], 3);
+    let digest = http(
+        &gw,
+        "GET",
+        &format!("/v1/item/{}", p["id"].as_str().unwrap()),
+        Some(&token),
+        None,
+    )
+    .json();
+    assert!(
+        digest["item"]["headline"]
+            .as_str()
+            .unwrap()
+            .contains("3 things"),
+        "{digest}"
+    );
+    assert!(svc.next(8).is_none(), "the digest was the only push");
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM phone_push WHERE event IN ('q{}', 'q{}', 'q{}')",
+            three[0], three[1], three[2]
+        )),
+        3,
+        "each is marked, so none is pushed again"
+    );
+    // The service says the subscription is gone: it is dropped, and the test button says so in words.
+    let _k2 = subscribe(&gw, &token, &svc, "/gone");
+    question(&fx.root, "One more?");
+    nudge(&gw, &token, &fx);
+    let end = Instant::now() + Duration::from_secs(20);
+    while fx
+        .root
+        .one::<Option<String>>("SELECT push FROM phone_devices WHERE kind = 'app'")
+        .is_some()
+    {
+        assert!(
+            Instant::now() < end,
+            "the expired subscription was never dropped"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let t = op(&gw, &token, "phone_test", json!({}));
+    assert_eq!(t.status, 503, "{:?}", t.json());
+    assert_eq!(t.json()["error"]["reason"], "no_subscription");
+    drop(fx);
+}
+
+#[test]
+fn a40_the_test_notification_and_the_push_toggles_work_from_the_app_the_cli_and_by_voice() {
+    let fx = start_director("ph-test", &push_on(), PHONE_SEED, None);
+    fx.root.tape_match(json!([
+        {"expect": ["send my phone a test notification"],
+         "steps": [{"tool": "phone", "args": {"action": "test"}, "expect": "Sent"}],
+         "final": "topic: Phone\n[calm] Sent. It should arrive in a few seconds."},
+        {"expect": ["stop notifying my phone"],
+         "steps": [{"tool": "phone", "args": {"action": "push", "on": false}, "expect": "Notifications are off"}],
+         "final": "topic: Phone\n[calm] Notifications are off for the iPhone."},
+        {"expect": ["turn notifications back on"],
+         "steps": [{"tool": "phone", "args": {"action": "push", "on": true}, "expect": "needs the phone itself"}],
+         "final": "topic: Phone\n[calm] That needs the phone itself: iOS asks there."},
+        {"expect": ["make a shortcut token"],
+         "steps": [{"tool": "phone", "args": {"action": "token"}, "expect": "never see"}],
+         "final": "topic: Phone\n[calm] The token is a secret: tap Copy token in the app."}
+    ]));
+    let svc = push_service(|_| 201);
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let mut p = Conn::person(&fx);
+    // No sign-up yet: words and a reason from the closed set, on every door.
+    let t = op(&gw, &token, "phone_test", json!({}));
+    assert_eq!(
+        (t.status, t.json()["error"]["code"].as_str()),
+        (503, Some("not_ready")),
+        "{:?}",
+        t.json()
+    );
+    assert_eq!(t.json()["error"]["reason"], "no_subscription");
+    assert!(t.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Allow"));
+    let l = p.call("phone", json!({"action": "test"}));
+    assert_eq!(l["error"]["code"], "not_ready", "{l}");
+    // Signed up: the button sends exactly one test push, a plain line, whatever the hour or the desk.
+    let keys = subscribe(&gw, &token, &svc, "/push/t");
+    let t = op(&gw, &token, "phone_test", json!({}));
+    assert_eq!(t.status, 200, "{:?}", t.json());
+    assert_eq!(t.json()["sent"], json!(true));
+    assert!(t.json()["said"].as_str().unwrap().starts_with("Sent"));
+    let req = svc.next(10).expect("the test push");
+    let m = open_push(&req.body, keys);
+    assert!(m["id"].as_str().unwrap().starts_with("test-"), "{m}");
+    assert_eq!(m["line"], "Test notification from Katniss");
+    assert!(svc.next(3).is_none(), "exactly one");
+    let item = http(
+        &gw,
+        "GET",
+        &format!("/v1/item/{}", m["id"].as_str().unwrap()),
+        Some(&token),
+        None,
+    )
+    .json();
+    assert_eq!(item["item"]["kind"], "notice", "{item}");
+    // The CLI's door and her voice: the same `phone {test}`, a fake-model turn each.
+    let keys = subscribe(&gw, &token, &svc, "/push/t2");
+    assert_eq!(
+        p.call("phone", json!({"action": "test"}))["sent"],
+        json!(true)
+    );
+    let req = svc.next(10).expect("the laptop's test push");
+    assert_eq!(
+        open_push(&req.body, keys)["line"],
+        "Test notification from Katniss"
+    );
+    let keys = subscribe(&gw, &token, &svc, "/push/t3");
+    let (_, ev) = typed(&mut p, "send my phone a test notification");
+    assert_eq!(
+        last(&ev)["say"],
+        "Sent. It should arrive in a few seconds.",
+        "{}",
+        last(&ev)
+    );
+    let req = svc.next(10).expect("her test push");
+    assert_eq!(req.path, "/push/t3");
+    let _ = open_push(&req.body, keys);
+    // Off by voice: the sign-up is deleted; on is only the phone's to do.
+    let (_, ev) = typed(&mut p, "stop notifying my phone");
+    assert_eq!(
+        last(&ev)["say"],
+        "Notifications are off for the iPhone.",
+        "{}",
+        last(&ev)
+    );
+    assert!(fx
+        .root
+        .one::<Option<String>>("SELECT push FROM phone_devices WHERE kind = 'app'")
+        .is_none());
+    let (_, ev) = typed(&mut p, "turn notifications back on");
+    assert!(
+        last(&ev)["say"].as_str().unwrap().contains("phone itself"),
+        "{}",
+        last(&ev)
+    );
+    // She never sees the Shortcut's token, and asking makes none.
+    let (_, ev) = typed(&mut p, "make a shortcut token");
+    assert!(
+        last(&ev)["say"].as_str().unwrap().contains("secret"),
+        "{}",
+        last(&ev)
+    );
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM phone_devices WHERE kind = 'shortcut'"),
+        0
+    );
+    no_mismatch(&fx.root);
+    drop(fx);
+}
+
+/// The Shortcut's own token is one door: `POST /v1/shortcut`. Everything it may and may not do, through the real gateway.
+#[test]
+fn a40_the_shortcut_answers_in_one_request_previews_what_changes_something_and_its_token_opens_one_door(
+) {
+    let fx = start_director("ph-sc", &push_on(), PHONE_SEED, None);
+    fx.root.tape_match(json!([
+        {"expect": ["when is my standup"],
+         "steps": [],
+         "final": "topic: Calendar\n[calm] Your standup is at ten."},
+        {"expect": ["when is my standup"],
+         "steps": [],
+         "final": "topic: Calendar\n[calm] Your standup is at ten."},
+        {"expect": ["when is my standup"],
+         "steps": [],
+         "final": "topic: Calendar\n[calm] Your standup is at ten."},
+        {"expect": ["open firefox"],
+         "steps": [{"tool": "app_launch", "args": {"app_id": "firefox"}, "expect": "That needs your laptop"}],
+         "final": "topic: Apps\n[calm] That needs your laptop."},
+        {"expect": ["tell Jazer I'm on it"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
+         "final": "topic: Slack\n[calm] I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["slow one"],
+         "steps": [{"sleep": 6.0}],
+         "final": "topic: Slow\n[calm] Done at last."}
+    ]));
+    let svc = push_service(|_| 201);
+    let gw = start_gateway(&fx);
+    let (app_token, app) = pair_phone(&fx, &gw, "iPhone");
+    let mut p = Conn::person(&fx);
+    // The phone has signed up for notifications (a key the test never opens: the notices below are told apart by their Topic).
+    let _k0 = subscribe(&gw, &app_token, &svc, "/push/sc0");
+    // The token: made at the laptop (the CLI's op), shown once, kept only as a hash, never rotated.
+    let made = p.call("phone_token", json!({}));
+    assert_eq!(made["ok"], json!(true), "{made}");
+    let token = made["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64);
+    assert_eq!(made["header"], format!("Bearer {token}"));
+    // A token made at the laptop is told to the phone it was made for (a use you did not make is how you find out).
+    assert!(
+        svc.next_topic("notice-token-", 20).is_some(),
+        "the phone was told"
+    );
+    let (kind, hash): (String, String) = (
+        fx.root
+            .one("SELECT kind FROM phone_devices WHERE kind = 'shortcut'"),
+        fx.root
+            .one("SELECT token_hash FROM phone_devices WHERE kind = 'shortcut'"),
+    );
+    assert_eq!(kind, "shortcut");
+    assert_ne!(hash, token);
+    assert!(
+        !std::fs::read(fx.root.db())
+            .unwrap()
+            .windows(64)
+            .any(|w| w == token.as_bytes()),
+        "the token is nowhere in the database"
+    );
+    // It is listed beside the phone it belongs to, as the Shortcut.
+    let st = http(&gw, "GET", "/v1/state", Some(&app_token), None).json();
+    let kinds: Vec<&str> = st["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["kind"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"shortcut") && kinds.contains(&"app"),
+        "{st}"
+    );
+
+    // One door: the Shortcut's token is no good anywhere else, and the app's token is no good here.
+    for (m, path) in [
+        ("GET", "/v1/state"),
+        ("POST", "/v1/op"),
+        ("GET", "/v1/item/q1"),
+        ("POST", "/v1/push"),
+        ("DELETE", "/v1/push"),
+    ] {
+        let r = http(
+            &gw,
+            m,
+            path,
+            Some(&token),
+            Some(json!({"op": "todo_list", "params": {}})).filter(|_| m == "POST"),
+        );
+        assert_eq!(r.status, 403, "{m} {path}: {:?}", r.json());
+        assert_eq!(r.json()["error"]["reason"], "wrong_token", "{m} {path}");
+    }
+    let r = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&app_token),
+        Some(json!({"text": "hi"})),
+    );
+    assert_eq!(
+        (r.status, r.json()["error"]["reason"].as_str()),
+        (403, Some("wrong_token")),
+        "{:?}",
+        r.json()
+    );
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/shortcut",
+            None,
+            Some(json!({"text": "hi"}))
+        )
+        .status,
+        401
+    );
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/shortcut",
+            Some("nonsense"),
+            Some(json!({"text": "hi"}))
+        )
+        .status,
+        401
+    );
+
+    // One request, one answer: her words and a state.
+    let t0 = Instant::now();
+    let r = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "when is my standup"})),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let j = r.json();
+    assert_eq!(
+        (j["state"].as_str(), j["said"].as_str()),
+        (Some("done"), Some("Your standup is at ten.")),
+        "{j}"
+    );
+    assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
+    // Her voice is not built: `speak: "audio"` still answers in words and says so; a bad `speak` is refused.
+    let a = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "when is my standup", "speak": "audio"})),
+    );
+    assert_eq!(a.status, 200, "{:?}", a.json());
+    assert!(a.json()["audio"].is_null());
+    assert!(a.json()["audio_note"]
+        .as_str()
+        .unwrap()
+        .contains("Speak Text"));
+    // (Both refusals in one request: a device may make six requests to her a minute, refused ones counted.)
+    let bad = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "  ", "speak": "loud"})),
+    );
+    assert_eq!(bad.status, 400, "{:?}", bad.json());
+    assert!(bad.json()["said"].as_str().is_some_and(|s| !s.is_empty()));
+    // The first use told the phone once (a notice, in the ledger), and the second did not.
+    assert!(
+        svc.next_topic("notice-first-", 20).is_some(),
+        "the phone was told of the first use"
+    );
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM phone_push WHERE event LIKE 'first-use:%'"),
+        1
+    );
+
+    // What only the laptop may do is refused in her words, with the state the Shortcut branches on.
+    let r = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "open firefox"})),
+    );
+    assert_eq!(r.json()["state"], "needs_laptop", "{:?}", r.json());
+    assert!(r.json()["said"].as_str().unwrap().contains("laptop"));
+
+    // The app signs up for notifications; a request that changes something becomes a preview waiting in the app, and the push
+    // that says so is sent wherever the person is (a Shortcut's promise), as an id and a line.
+    let keys = subscribe(&gw, &app_token, &svc, "/push/sc");
+    let r = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "tell Jazer I'm on it"})),
+    );
+    assert_eq!(r.json()["state"], "preview", "{:?}", r.json());
+    assert!(
+        r.json()["said"].as_str().unwrap().contains("confirm"),
+        "{:?}",
+        r.json()
+    );
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        0,
+        "a Shortcut never sends: the tap does"
+    );
+    let st = http(&gw, "GET", "/v1/state", Some(&app_token), None).json();
+    assert!(
+        st["previews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["op"].as_str().is_some()),
+        "the preview waits in the app: {st}"
+    );
+    let req = svc
+        .next_topic("p", 20)
+        .expect("Tap to confirm reached the phone");
+    let m = open_push(&req.body, keys);
+    assert!(
+        m["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("Waiting for your tap"),
+        "{m}"
+    );
+    assert!(m["line"].as_str().unwrap().chars().count() <= 90);
+    let pid = m["id"].as_str().unwrap().to_string();
+    // The tap sends it, once.
+    let c = op(&gw, &app_token, "pending_confirm", json!({"action": pid}));
+    assert_eq!(c.status, 200, "{:?}", c.json());
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+
+    // A slow request says so after `shortcut_wait_secs` and pushes her answer when it is ready (a notice, whenever).
+    let keys = subscribe(&gw, &app_token, &svc, "/push/late");
+    let t0 = Instant::now();
+    let r = http(
+        &gw,
+        "POST",
+        "/v1/shortcut",
+        Some(&token),
+        Some(json!({"text": "the slow one"})),
+    );
+    assert_eq!(r.json()["state"], "working", "{:?}", r.json());
+    assert!(r.json()["said"].as_str().unwrap().contains("notification"));
+    assert!(
+        t0.elapsed() >= Duration::from_secs(3) && t0.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        t0.elapsed()
+    );
+    let req = svc
+        .next_topic("t-", 30)
+        .expect("the late answer was pushed");
+    let m = open_push(&req.body, keys);
+    assert_eq!(m["line"], "Done at last.");
+    let item = http(
+        &gw,
+        "GET",
+        &format!("/v1/item/{}", m["id"].as_str().unwrap()),
+        Some(&app_token),
+        None,
+    )
+    .json();
+    assert_eq!(item["item"]["headline"], "Done at last.", "{item}");
+
+    // The audit names the Shortcut's calls; revoking the phone cuts the Shortcut off with it.
+    assert!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM phone_audit WHERE op = 'phone_shortcut'")
+            >= 4
+    );
+    let off = p.call("phone_token", json!({"off": true}));
+    assert_eq!(off["ok"], json!(true), "{off}");
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/shortcut",
+            Some(&token),
+            Some(json!({"text": "when is my standup"}))
+        )
+        .status,
+        401
+    );
+    let made = p.call("phone_token", json!({}));
+    let token2 = made["token"].as_str().unwrap().to_string();
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/shortcut",
+            Some(&token2),
+            Some(json!({"text": "when is my standup"}))
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        p.call("phone", json!({"action": "revoke", "device": app}))["ok"],
+        json!(true)
+    );
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/shortcut",
+            Some(&token2),
+            Some(json!({"text": "when is my standup"}))
+        )
+        .status,
+        401
+    );
+    no_mismatch(&fx.root);
+    drop(fx);
+}
