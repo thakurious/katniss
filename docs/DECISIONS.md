@@ -905,8 +905,8 @@ merge") and the branch was merged into main; the alternative was a hand-written 
 would have counted 240 operations a minute against the 60-op limit, and the daemon would have had to hold half-recordings; this way
 the only state is the gateway's, in memory, dropped after 90 seconds. The app's wire is unchanged. (11) **No `assistant_begin`**: it
 chimes in the room; a phone turn is silent on the laptop. (12) **The ears are not unloaded at the end of the call** but by their own
-five-minute idle timer, the same as the talk key's (PLAN §0.3 reads "unloaded after use", the daemon's rule for the ears is the idle
-timer; a request every few minutes would otherwise reload a 1.6 GB model each time). (13) **The reply has `turn` and `heard`, not `topic`**,
+five-minute idle timer, the same as the talk key's (PLAN §0.3 (2) says the meetings' model is unloaded after use; her ears, since A17.4, go by an idle
+timer; a request every few minutes would otherwise reload the speech model each time). (13) **The reply has `turn` and `heard`, not `topic`**,
 as a typed request: she chooses the topic after the reply; the app's card already follows the `turn` event. (14) **Today has no
 meetings** (D23: no calendar): "Next" is what is going on or waits, and "PRs needing you" is not a tile because the stored pull requests
 don't say who was asked to review. (15) **The away deck is memory only**: nothing of a conversation is written to the phone's storage;
