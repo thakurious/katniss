@@ -14,6 +14,12 @@ if readonly:
     tools = [t for t in tools if t["name"] not in WRITES]
 
 
+if os.path.exists(os.path.join(directory, "blocks")):  # a server whose message tools take Block Kit
+    for t in tools:
+        if t["name"] in ("slack_post_message", "slack_dm"):
+            t["inputSchema"]["properties"]["blocks"] = {"anyOf": [{"type": "array"}, {"type": "null"}], "default": None}
+
+
 def reply(i, result):
     print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
 

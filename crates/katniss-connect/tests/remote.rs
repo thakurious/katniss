@@ -216,6 +216,103 @@ fn a_slack_message_goes_through_a_writing_instance_only_after_the_yes() {
     assert_eq!(fx.calls().len(), 1);
 }
 
+fn send_slack(fx: &Fx, tool: &str, args: Value) -> Value {
+    let conn = katniss_core::db::open_in_memory().unwrap();
+    let r = remote::op_propose(
+        &fx.cfg,
+        Some(&conn),
+        &obj(json!({"server": "slack", "tool": tool, "args": args})),
+        "2026-12-01",
+        5,
+    )
+    .unwrap();
+    assert!(
+        r["preview"]
+            .as_str()
+            .unwrap()
+            .contains("Automated response by Katniss"),
+        "the person sees the footer before the yes: {r}"
+    );
+    let c = integ::confirm(&conn, r["action"].as_i64().unwrap()).unwrap();
+    remote::send(&remote::launch(&fx.cfg, &fx.paths, Remote::Slack), &c).unwrap();
+    let calls = fx.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let (name, json) = calls[0].split_once(' ').unwrap();
+    assert_eq!(name, tool);
+    serde_json::from_str(json).unwrap()
+}
+
+#[test]
+fn a_server_that_takes_blocks_gets_the_footer_as_a_context_block() {
+    let fx = Fx::new("footer-blocks");
+    std::fs::write(fx.dir.join("blocks"), "").unwrap();
+    let sent = send_slack(
+        &fx,
+        "slack_post_message",
+        json!({"channel": "C1", "text": "Build is ready", "thread_ts": "1.2"}),
+    );
+    assert_eq!(
+        sent["text"], "Build is ready",
+        "the plain text is the notification fallback"
+    );
+    assert_eq!(sent["thread_ts"], "1.2");
+    assert_eq!(sent["blocks"][0]["text"]["text"], "Build is ready");
+    assert_eq!(sent["blocks"][1]["type"], "context");
+    assert_eq!(
+        sent["blocks"][1]["elements"][0]["text"],
+        "Automated response by Katniss"
+    );
+    let dm = send_slack(
+        &fx_again(&fx),
+        "slack_dm",
+        json!({"user": "Robin", "text": "On it"}),
+    );
+    assert_eq!(dm["blocks"][1]["type"], "context");
+}
+
+/// The same directory, calls cleared.
+fn fx_again(fx: &Fx) -> Fx {
+    let _ = std::fs::remove_file(fx.dir.join("calls.log"));
+    Fx {
+        dir: fx.dir.clone(),
+        cfg: fx.cfg.clone(),
+        paths: fx.paths.clone(),
+    }
+}
+
+#[test]
+fn a_server_without_blocks_gets_the_footer_as_the_last_line_of_the_text() {
+    let fx = Fx::new("footer-text");
+    let sent = send_slack(
+        &fx,
+        "slack_post_message",
+        json!({"channel": "C1", "text": "Build is ready"}),
+    );
+    assert_eq!(
+        sent["text"],
+        "Build is ready\n\n_Automated response by Katniss_"
+    );
+    assert!(sent.get("blocks").is_none(), "{sent}");
+}
+
+#[test]
+fn an_upload_gets_no_footer() {
+    let fx = Fx::new("footer-upload");
+    let conn = katniss_core::db::open_in_memory().unwrap();
+    let r = remote::op_propose(
+        &fx.cfg,
+        Some(&conn),
+        &obj(json!({"server": "slack", "tool": "slack_upload", "args": {"channel": "C1", "files": "/tmp/a.png", "comment": "x"}})),
+        "d",
+        1,
+    )
+    .unwrap();
+    assert!(!r["preview"]
+        .as_str()
+        .unwrap()
+        .contains("Automated response"));
+}
+
 #[test]
 fn switches_off_mean_no_proposal_and_no_server() {
     let mut fx = Fx::new("off");

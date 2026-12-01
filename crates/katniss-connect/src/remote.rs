@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::http::Error;
 use crate::mcp::McpClient;
+use crate::slack_footer as footer;
 
 /// One of the human's MCP servers that Katniss drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -479,6 +480,9 @@ pub fn preview(remote: Remote, tool: &str, args: &Map<String, Value>) -> (String
         })
         .collect();
     body.push_str(&rest.join("\n"));
+    if remote == Remote::Slack && footer::carries_footer(tool) && !s(args, "text").is_empty() {
+        body.push_str(&format!("\n- **footer:** {}", footer::FOOTER));
+    }
     let class = class_of(remote, tool);
     if class == Class::System {
         body.push_str("\n\nThis can't be undone.");
@@ -501,6 +505,17 @@ pub fn send(launch: &Launch, c: &katniss_core::integrations::Confirmed) -> Resul
         .unwrap_or_default();
     check_files(remote, &args)?;
     let mut conn = Conn::start(remote, launch, true).map_err(|e| e.to_string())?;
+    // A message Katniss sends herself carries the footer (as blocks where the server's tool takes them).
+    let args = if remote == Remote::Slack && footer::carries_footer(tool) {
+        let blocks = conn.mcp.tool_defs().ok().and_then(|defs| {
+            defs.iter()
+                .find(|t| t["name"] == tool)
+                .and_then(|t| footer::blocks_param(&t["inputSchema"]))
+        });
+        footer::apply(tool, &args, blocks)
+    } else {
+        args
+    };
     let v = conn
         .mcp
         .call(tool, Value::Object(args))
@@ -851,7 +866,10 @@ mod tests {
         );
         assert_eq!(
             (title.as_str(), body.as_str()),
-            ("Message Jazer", "> hi\n\n- **user:** Jazer")
+            (
+                "Message Jazer",
+                "> hi\n\n- **user:** Jazer\n- **footer:** Automated response by Katniss"
+            )
         );
     }
 
