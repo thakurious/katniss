@@ -280,6 +280,35 @@ await test("layout: no horizontal page scroll at 320, 393, 430 wide and in lands
   }
 });
 
+await test("an app, not a page: no zoom, the document never scrolls, and a screen opens at its top", async () => {
+  const { ctx, page } = await boot({ scenario: "inbox" });
+  // no pinch or double-tap zoom (found on the phone: a zoomed page pans sideways and cuts the sheets off)
+  assert.match(await page.evaluate(() => document.querySelector('meta[name="viewport"]').content), /maximum-scale=1.*user-scalable=no/);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction), "manipulation");
+  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+    assert.equal(await page.evaluate((t) => { const e = new Event(t, { cancelable: true, bubbles: true }); document.body.dispatchEvent(e); return e.defaultPrevented; }, type), true, `${type} is stopped`);
+  }
+  // Settings is taller than the screen: the screen scrolls inside the frame, the document stays put
+  await page.locator('.tab:has-text("Settings")').click();
+  await page.waitForTimeout(150);
+  const m = await page.evaluate(() => { const d = document.scrollingElement, s = document.querySelector(".scroll"); return { dh: d.scrollHeight, ih: innerHeight, sh: s.scrollHeight, ch: s.clientHeight }; });
+  assert.equal(m.dh, m.ih, "the document is as tall as the window");
+  assert.ok(m.sh > m.ch, "the settings list scrolls inside its frame");
+  // scrolled down, away and back: it opens at the top
+  await page.evaluate(() => { document.querySelector(".scroll").scrollTop = 9999; });
+  await page.locator('.tab:has-text("Today")').click();
+  await page.waitForTimeout(100);
+  await page.locator('.tab:has-text("Settings")').click();
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => document.querySelector(".scroll").scrollTop), 0, "Settings opens at its top");
+  // the sheet keeps its padding on both sides
+  await page.locator("text=Notifications mirror, read-only").click();
+  await page.waitForSelector(".sheet.on");
+  const sh = await page.evaluate(() => { const s = document.querySelector(".sheet"), r = s.getBoundingClientRect(); const kids = [...s.children].map((c) => c.getBoundingClientRect()); return { L: r.left, R: r.right, iw: innerWidth, minL: Math.min(...kids.map((k) => k.left)), maxR: Math.max(...kids.map((k) => k.right)) }; });
+  assert.ok(sh.minL >= 15 && sh.iw - sh.maxR >= 15, `padding on both sides: ${JSON.stringify(sh)}`);
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

@@ -11,10 +11,27 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; font: -apple-system-body; background: var(--window); }
+/* An app, not a page: the document itself never scrolls or zooms. The screen that is showing scrolls inside the frame
+   (`.scroll`), so no pull sideways, no rubber-band of the whole layout, no double-tap zoom that leaves the page panned
+   and the sheets cut off on the right (found on the phone, 2026-12-01). */
+html {
+  -webkit-text-size-adjust: 100%;
+  font: -apple-system-body;
+  background: var(--window);
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
 body {
   margin: 0;
-  min-height: 100dvh;
+  position: fixed;
+  top: var(--vvt, 0);
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: var(--vvh, 100%);
+  overflow: hidden;
   background: var(--window);
   color: var(--text);
   font-feature-settings: "cv11", "ss01";
@@ -38,7 +55,11 @@ strong { font-weight: var(--weight-strong); }
 
 /* ---- the frame ---------------------------------------------------------------------------------------------- */
 .app {
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
@@ -69,7 +90,7 @@ strong { font-weight: var(--weight-strong); }
   background: none;
 }
 .screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.scroll { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.scroll { min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 .dock { flex: none; position: sticky; bottom: 0; background: var(--window); }
 .mark { flex: none; width: var(--size-mark); height: var(--size-mark); color: var(--working); }
 .mark.still { color: var(--text-secondary); }
