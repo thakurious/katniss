@@ -213,6 +213,23 @@ fn loopback_host(h: &str) -> bool {
     matches!(name, "localhost" | "127.0.0.1" | "[::1]")
 }
 
+/// The name the browser asked for. `tailscale serve` with a `unix:` target rewrites `Host` to `localhost` and puts the real
+/// name in `X-Forwarded-Host` (read off the wire on 2026-12-01: `host: localhost`, `x-forwarded-host: <name>:8443`, plus
+/// `Tailscale-User-Login`). The socket is 0600 and only tailscaled and this user can reach it, so the forwarded name is taken
+/// only when `Host` itself is a loopback name; any other `Host` stands as it is. The device token is still the authority.
+fn effective_host(h: &HeaderMap) -> String {
+    let host = header(h, "host").unwrap_or("").to_string();
+    if loopback_host(&host.to_lowercase()) {
+        if let Some(f) = header(h, "x-forwarded-host") {
+            let first = f.split(',').next().unwrap_or("").trim();
+            if !first.is_empty() {
+                return first.to_string();
+            }
+        }
+    }
+    host
+}
+
 fn host_ok(gw: &Gateway, h: &str) -> bool {
     let h = h.to_lowercase();
     if gw.settings.hosts.is_empty() {
@@ -363,7 +380,7 @@ fn flight<'a>(gw: &'a Gateway, device: &str) -> Option<Flight<'a>> {
 // ---- routes --------------------------------------------------------------------------------------------------------------
 
 async fn route(gw: Arc<Gateway>, req: Request<Incoming>) -> Resp {
-    let host = header(req.headers(), "host").unwrap_or("").to_string();
+    let host = effective_host(req.headers());
     if !host_ok(&gw, &host) {
         return err(
             421,
@@ -863,5 +880,37 @@ pub async fn serve(gw: Arc<Gateway>, listener: UnixListener) {
                 .serve_connection(TokioIo::new(stream), svc)
                 .await;
         });
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        for (k, v) in pairs {
+            m.insert(
+                hyper::header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                v.parse().unwrap(),
+            );
+        }
+        m
+    }
+
+    #[test]
+    fn behind_tailscale_serve_the_forwarded_name_is_the_one_asked_for() {
+        // what `tailscale serve` sends to a unix target
+        let h = headers(&[("host", "localhost"), ("x-forwarded-host", "laptop.tail.ts.net:8443")]);
+        assert_eq!(effective_host(&h), "laptop.tail.ts.net:8443");
+        // a forwarded name is taken only when Host is a loopback name: any other Host stands
+        let h = headers(&[("host", "evil.example"), ("x-forwarded-host", "laptop.tail.ts.net:8443")]);
+        assert_eq!(effective_host(&h), "evil.example");
+        // no forwarded name: Host as it is (a local trial through the socket)
+        let h = headers(&[("host", "localhost")]);
+        assert_eq!(effective_host(&h), "localhost");
+        // an empty or comma list takes the first name
+        let h = headers(&[("host", "127.0.0.1:1"), ("x-forwarded-host", "a.ts.net:8443, b")]);
+        assert_eq!(effective_host(&h), "a.ts.net:8443");
     }
 }
