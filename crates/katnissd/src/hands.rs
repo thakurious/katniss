@@ -158,9 +158,9 @@ pub fn op(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// Runs an action; `confirmed` is the person's yes on a preview of exactly this (the call is classified again: a yes never
 /// lifts a refusal).
 fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
-    match str_of(p, "action")
-        .ok_or_else(|| bad("\"action\" is log, windows, shell, run, claude, files or undo"))?
-    {
+    match str_of(p, "action").ok_or_else(|| {
+        bad("\"action\" is log, windows, shell, run, claude, files, undo, keys, click or screen")
+    })? {
         "log" => action_log(d, p),
         "windows" => action_windows(d, p, confirmed),
         "shell" => action_shell(d, p, confirmed),
@@ -168,6 +168,9 @@ fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
         "claude" => action_claude(d, p, confirmed),
         "files" => action_files(d, p, confirmed),
         "undo" => action_undo(d, p, confirmed),
+        "keys" => action_keys(d, p, confirmed),
+        "click" => action_click(d, p, confirmed),
+        "screen" => action_screen(d, p, confirmed),
         other => Err(bad(format!("{other:?} isn't a hands action"))),
     }
 }
@@ -1259,6 +1262,260 @@ fn action_undo(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult 
         ),
     )?;
     r["done"] = json!(done);
+    Ok(r)
+}
+
+// ---- keys, clicks and looking -------------------------------------------------------------------------------------
+
+/// Windows she has been let look at: `(scope, until)`, the scope a window's handle or "screen". One yes lasts
+/// `hands.look_minutes`; it ends on time, on closing the window (the handle goes), or on "stop looking".
+static LOOKS: OnceLock<Mutex<Vec<(String, i64)>>> = OnceLock::new();
+
+fn looks() -> std::sync::MutexGuard<'static, Vec<(String, i64)>> {
+    LOOKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn looking(scope: &str) -> bool {
+    let t = now();
+    let mut l = looks();
+    l.retain(|(_, until)| *until > t);
+    l.iter().any(|(s, _)| s == scope)
+}
+
+fn grant_look(d: &Daemon, scope: &str) {
+    let minutes = config(d).hands.look_minutes as i64;
+    if minutes > 0 {
+        looks().push((scope.to_string(), now() + minutes * 60));
+    }
+}
+
+fn pick_window(
+    d: &Daemon,
+    p: &Map<String, Value>,
+    all: &[windows::Window],
+) -> Result<windows::Window, Value> {
+    let _ = d;
+    let said = str_of(p, "target").unwrap_or("active");
+    match windows::resolve(all, said, None) {
+        windows::Found::One(w) => Ok(w.clone()),
+        windows::Found::Many(m) => Err(
+            json!({"ambiguous": true, "windows": m.iter().map(|w| w.public()).collect::<Vec<_>>(), "said": format!("Which window? {} of them match; say the handle or the workspace.", m.len())}),
+        ),
+        windows::Found::None => Err(
+            json!({"found": false, "said": format!("I don't see a window like \u{201c}{said}\u{201d}.")}),
+        ),
+    }
+}
+
+fn action_keys(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_hands::keys;
+    let text = str_of(p, "text");
+    let combo = match str_of(p, "combo") {
+        Some(c) => Some(keys::parse_combo(c).map_err(|e| bad(e.to_string()))?),
+        None => None,
+    };
+    if text.is_none() == combo.is_none() {
+        return Err(bad(
+            "give \"text\" to type, or \"combo\" (like ctrl+s) to press, not both",
+        ));
+    }
+    if text.is_some_and(|t| t.chars().count() > 2000) {
+        return Err(bad("that is more than 2000 characters; type it in parts"));
+    }
+    let ex = machine();
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    let w = match pick_window(d, p, &all) {
+        Ok(w) => w,
+        Err(r) => return Ok(r),
+    };
+    let words = match (&text, &combo) {
+        (Some(t), _) => format!("type {} characters into {}", t.chars().count(), w.class),
+        (_, Some((m, k))) => format!(
+            "press {} in {}",
+            m.iter()
+                .chain(std::iter::once(k))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("+"),
+            w.class
+        ),
+        _ => String::new(),
+    };
+    let spec = Spec {
+        action: "keys",
+        what: words.clone(),
+        verdict: keys::verdict(&w, text, combo.as_ref()),
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    // Typing goes to the focused window: focus it, and check it really is the one before a key is sent.
+    windows::apply(ex.as_ref(), &windows::Act::Focus, Some(&w), &all)
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    let now_active = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    if !now_active
+        .iter()
+        .any(|x| x.focused && x.address == w.address)
+    {
+        return Err((
+            Code::Io,
+            "that window didn't take focus, so I typed nothing".into(),
+        ));
+    }
+    let argv = match (&text, &combo) {
+        (Some(t), _) => keys::text_argv(t),
+        (_, Some((m, k))) => keys::combo_argv(m, k),
+        _ => unreachable!(),
+    };
+    keys::type_it(ex.as_ref(), argv).map_err(|e| (Code::Io, e.to_string()))?;
+    finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!("Done: {words}."),
+    )
+}
+
+fn action_click(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_hands::keys;
+    let ex = machine();
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    let w = match pick_window(d, p, &all) {
+        Ok(w) => w,
+        Err(r) => return Ok(r),
+    };
+    let (x, y) = (
+        p.get("x")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| bad("\"x\" (pixels from the window's left) is required"))?,
+        p.get("y")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| bad("\"y\" (pixels from the window's top) is required"))?,
+    );
+    let button = str_of(p, "button").unwrap_or("left");
+    let words = format!("{button}-click at ({x}, {y}) in {}", w.class);
+    let spec = Spec {
+        action: "click",
+        what: words.clone(),
+        verdict: keys::verdict(&w, None, None),
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    keys::click(ex.as_ref(), &w, x, y, button).map_err(|e| (Code::Io, e.to_string()))?;
+    finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!("Done: {words}."),
+    )
+}
+
+/// `screen {what: window|screen, target?, do?: stop}`: a picture of one window (or the whole screen at half size) for her to
+/// look at. Pixels can't be redacted and go to Claude, so it takes the person's yes; one yes lets her look at that window
+/// for `hands.look_minutes` (to find her way around it), and ends on "stop looking". Never for secrets or private windows.
+fn action_screen(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    if str_of(p, "do") == Some("stop") {
+        let n = looks().len();
+        looks().clear();
+        return Ok(
+            json!({"stopped": true, "said": if n > 0 { "I've stopped looking." } else { "I wasn't looking at anything." }}),
+        );
+    }
+    let ex = machine();
+    let whole = str_of(p, "what") == Some("screen");
+    let (window, scope, label) = if whole {
+        (None, "screen".to_string(), "your whole screen".to_string())
+    } else {
+        let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+        match pick_window(d, p, &all) {
+            Ok(w) => {
+                let s = w.address.clone();
+                let l = format!("your {} window", w.class);
+                (Some(w), s, l)
+            }
+            Err(r) => return Ok(r),
+        }
+    };
+    let mut v = Verdict::default();
+    if let Some(w) = &window {
+        if let Err(why) = katniss_hands::screen::may_look(w) {
+            v.found.push((Reach::Never, why));
+        }
+    }
+    v.taints = true;
+    v.found.push((Reach::Read, "looks at the screen".into()));
+    let live = looking(&scope);
+    let minutes = config(d).hands.look_minutes;
+    let ask = (!live).then(|| {
+        format!(
+            "this sends a picture of {label} to Claude, and pixels can't be cleaned of secrets{}",
+            if minutes > 0 {
+                format!("; one yes lets me look at it for {minutes} minutes")
+            } else {
+                String::new()
+            }
+        )
+    });
+    let spec = Spec {
+        action: "screen",
+        what: format!("look at {label}"),
+        verdict: v,
+        cwd: None,
+        always_ask: ask,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let path = katniss_hands::screen::take(ex.as_ref(), &d.paths.data_dir, window.as_ref(), now())
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    if !live {
+        grant_look(d, &scope);
+    }
+    taint_turn(p);
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!("Looking at {label}."),
+    )?;
+    r["image_path"] = json!(path);
+    r["looking_for_minutes"] = json!(if minutes > 0 { minutes } else { 0 });
+    r["said"] = json!(format!(
+        "{} The picture is attached; say what you see and what you'll do next.",
+        r["said"].as_str().unwrap_or("")
+    ));
     Ok(r)
 }
 

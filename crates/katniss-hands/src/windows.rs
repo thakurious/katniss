@@ -17,6 +17,9 @@ pub struct Window {
     pub floating: bool,
     pub focused: bool,
     pub pid: i64,
+    /// Top-left and size in layout coordinates.
+    pub at: (i64, i64),
+    pub size: (i64, i64),
 }
 
 impl Window {
@@ -44,6 +47,14 @@ pub fn parse_clients(json_text: &str, active: Option<&str>) -> Vec<Window> {
                 workspace: c["workspace"]["id"].as_i64().unwrap_or(0),
                 floating: c["floating"].as_bool().unwrap_or(false),
                 pid: c["pid"].as_i64().unwrap_or(0),
+                at: (
+                    c["at"][0].as_i64().unwrap_or(0),
+                    c["at"][1].as_i64().unwrap_or(0),
+                ),
+                size: (
+                    c["size"][0].as_i64().unwrap_or(0),
+                    c["size"][1].as_i64().unwrap_or(0),
+                ),
             })
         })
         .collect()
@@ -139,7 +150,7 @@ pub enum Act {
     Close,
 }
 
-fn addr_ok(a: &str) -> bool {
+pub fn addr_ok(a: &str) -> bool {
     a.starts_with("0x")
         && a.len() > 2
         && a.len() <= 18
@@ -156,7 +167,7 @@ fn ws_ok(n: i64) -> Result<i64> {
     }
 }
 
-fn dispatch(exec: &dyn Exec, lua: &str) -> Result<()> {
+pub fn dispatch(exec: &dyn Exec, lua: &str) -> Result<()> {
     let o = hypr(exec, &["dispatch", lua])?;
     let text = format!("{}{}", o.stdout, o.stderr);
     if text.lines().any(|l| l.starts_with("error")) || !o.ok() {

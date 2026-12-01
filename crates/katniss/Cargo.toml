@@ -16,6 +16,7 @@ katniss-connect = { workspace = true }
 katniss-index = { workspace = true }
 katniss-panel-link = { workspace = true }
 anyhow = { workspace = true }
+base64 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 rusqlite = { workspace = true }

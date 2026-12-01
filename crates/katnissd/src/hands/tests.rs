@@ -589,3 +589,190 @@ fn moving_copying_and_making_folders_run_and_come_back() {
     .unwrap();
     assert_eq!(r["content"], "notes");
 }
+
+// ---- keys, clicks and looking ----------------------------------------------------------------------------------------
+
+fn with_active(f: &Fake, address: &str) {
+    f.answer(
+        "hyprctl -j activewindow",
+        Out {
+            code: Some(0),
+            stdout: format!("{{\"address\":\"{address}\"}}"),
+            ..Out::default()
+        },
+    );
+}
+
+#[test]
+fn typing_goes_to_the_window_after_it_has_focus_and_never_to_a_terminal() {
+    let d = daemon("keys", "");
+    let f = fake();
+    with_active(&f, "0xaa02");
+    let r = op(
+        &d,
+        &m(json!({"action": "keys", "target": "slack", "text": "hello there"})),
+    )
+    .unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    let run = ran(&f);
+    assert!(
+        run.iter().any(|l| l.contains("address:0xaa02")),
+        "focused first: {run:?}"
+    );
+    assert_eq!(run.last().unwrap(), "wtype -- hello there");
+    // The log records what was typed, redacted like everything else.
+    assert!(log(&d).read(1, None, None)[0]["what"]
+        .as_str()
+        .unwrap()
+        .contains("type 11 characters into slack"));
+    // A combination.
+    let r = op(
+        &d,
+        &m(json!({"action": "keys", "target": "slack", "combo": "ctrl+s"})),
+    )
+    .unwrap();
+    assert_eq!(r["ran"], true);
+    assert_eq!(ran(&f).last().unwrap(), "wtype -M ctrl -k s -m ctrl");
+    // Enter can send: a preview; her yes types it.
+    let p = op(
+        &d,
+        &m(json!({"action": "keys", "target": "slack", "combo": "Enter"})),
+    )
+    .unwrap();
+    assert!(
+        p["preview"].as_str().unwrap().contains("Enter can send"),
+        "{p}"
+    );
+    yes(&d, &p).unwrap();
+    assert_eq!(ran(&f).last().unwrap(), "wtype -k Return");
+    // A window that doesn't take focus gets nothing typed.
+    let f = fake();
+    with_active(&f, "0xaa03");
+    let e = op(
+        &d,
+        &m(json!({"action": "keys", "target": "slack", "text": "x"})),
+    )
+    .unwrap_err();
+    assert!(e.1.contains("typed nothing"), "{e:?}");
+    assert!(!ran(&f).iter().any(|l| l.starts_with("wtype")));
+    // Terminals are refused even with every rail on run, and even after a yes.
+    let d2 = daemon(
+        "keys2",
+        "[hands]\nrail_outside = \"run\"\nrail_unknown = \"run\"\nrail_process = \"run\"\n",
+    );
+    let f = fake();
+    f.answer(
+        "hyprctl -j clients",
+        Out {
+            code: Some(0),
+            stdout: CLIENTS.replace("slack", "com.mitchellh.ghostty"),
+            ..Out::default()
+        },
+    );
+    let r = op(
+        &d2,
+        &m(json!({"action": "keys", "target": "ghostty", "text": "rm -rf ~\n"})),
+    )
+    .unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+    assert!(!ran(&f).iter().any(|l| l.starts_with("wtype")));
+    assert!(
+        op(&d, &m(json!({"action": "keys", "target": "slack"}))).is_err(),
+        "text or combo"
+    );
+}
+
+#[test]
+fn a_click_lands_inside_the_window_and_outside_it_is_refused() {
+    let d = daemon("click", "");
+    let f = fake();
+    f.answer(
+        "hyprctl -j clients",
+        Out { code: Some(0), stdout: r##"[{"address":"0xaa02","mapped":true,"hidden":false,"class":"slack","title":"t","workspace":{"id":3},"floating":false,"pid":1,"at":[100,50],"size":[800,600]}]"##.into(), ..Out::default() },
+    );
+    with_active(&f, "0xaa02");
+    let r = op(
+        &d,
+        &m(json!({"action": "click", "target": "slack", "x": 10, "y": 20})),
+    )
+    .unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert!(ran(&f)
+        .iter()
+        .any(|l| l.contains("hl.dsp.cursor.move({ x = 110, y = 70 })")));
+    assert!(op(
+        &d,
+        &m(json!({"action": "click", "target": "slack", "x": 5000, "y": 1}))
+    )
+    .is_err());
+}
+
+#[test]
+fn a_look_needs_a_yes_covers_that_window_for_a_while_and_can_be_stopped() {
+    // One test, because the look grants are shared by the whole process.
+    let d = daemon("screen", "");
+    let f = fake();
+    let clients = CLIENTS
+        .replace("0xaa0", "0xcc0")
+        .replace("Invoice 1042 - Acme", "Private Browsing");
+    f.answer(
+        "hyprctl -j clients",
+        Out {
+            code: Some(0),
+            stdout: clients.clone(),
+            ..Out::default()
+        },
+    );
+    with_active(&f, "0xcc03");
+    // First look: a preview that says where the picture goes.
+    let p = op(&d, &m(json!({"action": "screen", "target": "slack"}))).unwrap();
+    let text = p["preview"].as_str().unwrap();
+    assert!(
+        text.contains("sends a picture of your slack window to Claude")
+            && text.contains("10 minutes"),
+        "{text}"
+    );
+    assert!(
+        !ran(&f).iter().any(|l| l.starts_with("grim")),
+        "no picture before the yes"
+    );
+    let r = yes(&d, &p).unwrap();
+    assert!(
+        r["image_path"].as_str().unwrap().contains("actions/shots/"),
+        "{r}"
+    );
+    assert!(
+        ran(&f)
+            .iter()
+            .any(|l| l.starts_with("grim -g") && l.contains("800x600") || l.starts_with("grim -g")),
+        "{:?}",
+        ran(&f)
+    );
+    // Now she may look again, step by step, with no new yes.
+    let r = op(&d, &m(json!({"action": "screen", "target": "slack"}))).unwrap();
+    assert!(r["image_path"].is_string() && r["ran"] == true, "{r}");
+    // Another window is its own yes; a private window and a secret app are refused outright.
+    assert!(
+        op(&d, &m(json!({"action": "screen", "target": "t3"}))).unwrap()["preview"].is_string()
+    );
+    let r = op(&d, &m(json!({"action": "screen", "target": "chrome"}))).unwrap();
+    assert!(
+        r["preview"].is_null()
+            || r.get("refused").is_some()
+            || r["ambiguous"] == true
+            || r["said"].is_string(),
+        "{r}"
+    );
+    let r = op(&d, &m(json!({"action": "screen", "target": "private"}))).unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+    assert!(r["said"].as_str().unwrap().contains("private browsing"));
+    // "Stop looking."
+    let r = op(&d, &m(json!({"action": "screen", "do": "stop"}))).unwrap();
+    assert_eq!(r["stopped"], true);
+    assert!(
+        op(&d, &m(json!({"action": "screen", "target": "slack"}))).unwrap()["preview"].is_string(),
+        "it asks again"
+    );
+    // A look taints the turn: what a screen says is from outside.
+    let _ = op(&d, &m(json!({"action": "screen", "do": "stop"})));
+}

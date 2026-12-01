@@ -5,9 +5,11 @@
 
 pub mod exec;
 pub mod files;
+pub mod keys;
 pub mod log;
 pub mod policy;
 pub mod sandbox;
+pub mod screen;
 pub mod shell;
 pub mod windows;
 

@@ -1946,6 +1946,33 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Undo that."), say("Put the config back how it was.")],
         ..BASE
     },
+    Capability {
+        op: "hands",
+        variant: Some("keys"),
+        what: "Type text or press a key combination (ctrl+s) into a window. Never into a terminal, a password manager or the polkit dialog; Enter and closing shortcuts ask first.",
+        class: Class::Outside,
+        args: "the window; text, or a combo like ctrl+shift+t",
+        examples: &[say("Type my address into that form."), say("Press ctrl+s.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("click"),
+        what: "Click at a point inside a window (pixels from its top left), found by looking at it first.",
+        class: Class::Outside,
+        args: "the window; x and y; left, right or middle",
+        examples: &[say("Click the Save button.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("screen"),
+        what: "Look at a window (or the screen): a picture is attached for you to read and act on step by step. It goes to Claude, so it needs the person's yes; one yes covers that window for a few minutes. do stop ends it. Never secrets or private windows.",
+        class: Class::Outside,
+        args: "window or screen; which window; do stop to stop looking",
+        examples: &[say("Look at this window and tell me what's wrong."), say("Fill in the form in Chrome, step by step.")],
+        ..BASE
+    },
     // ---- Self-care (A31, D65): her backups, repairs and changes to herself ----
     Capability {
         op: "heal",
@@ -3505,6 +3532,9 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("hands{run}", "action:enum(run)!, app:str, program:str, args:list, cwd:str, wait:bool"),
     ("hands{files}", "action:enum(files)!, do:enum(read|write|edit|copy|move|mkdir|trash)!, path:str!, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),
     ("hands{undo}", "action:enum(undo)!, id:any"),
+    ("hands{keys}", "action:enum(keys)!, target:str, text:str, combo:str"),
+    ("hands{click}", "action:enum(click)!, target:str, x:int!, y:int!, button:enum(left|right|middle)"),
+    ("hands{screen}", "action:enum(screen)!, what:enum(window|screen), target:str, do:enum(stop)"),
     ("hands{claude}", "action:enum(claude)!, mode:enum(terminal|headless|thread), prompt:str, cwd:str"),
     ("heal{status}", "action:enum(status)!"),
     ("heal{diagnose}", "action:enum(diagnose)!"),

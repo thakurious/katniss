@@ -313,9 +313,14 @@ impl Server {
                 shape::redact_all(&mut v);
                 shape::fit(&mut v, self.max_bytes);
                 let text = serde_json::to_string(&v).unwrap_or_default();
-                Ok(
-                    json!({"content": [{"type": "text", "text": text}], "structuredContent": v, "isError": false}),
-                )
+                let mut content = vec![json!({"type": "text", "text": text})];
+                content.extend(image_block(
+                    &v,
+                    &katniss_hands::screen::shots_dir(
+                        &katniss_core::paths::Paths::from_env().data_dir,
+                    ),
+                ));
+                Ok(json!({"content": content, "structuredContent": v, "isError": false}))
             }
             Err(e) => Ok(failure(&e)),
         }
@@ -502,6 +507,24 @@ pub fn run(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
+/// A screenshot her hands took (D66): the picture itself, as an image the model sees. Only a file in her own `shots` folder
+/// is ever read this way, never a path a model names.
+fn image_block(v: &Value, shots: &std::path::Path) -> Option<Value> {
+    use base64::Engine;
+    let path = std::path::PathBuf::from(v["image_path"].as_str()?);
+    let real = std::fs::canonicalize(&path).ok()?;
+    if !real.starts_with(std::fs::canonicalize(shots).ok()?) || real.extension()? != "png" {
+        return None;
+    }
+    let bytes = std::fs::read(real).ok()?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    Some(
+        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mimeType": "image/png"}),
+    )
+}
+
 /// `katniss mcp tools`.
 pub fn list(cli: &crate::Cli) -> anyhow::Result<std::process::ExitCode> {
     let tools = tools::all();
@@ -527,3 +550,37 @@ pub fn list(cli: &crate::Cli) -> anyhow::Result<std::process::ExitCode> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn a_screenshot_is_attached_only_from_her_own_shots_folder() {
+        let root = std::env::temp_dir().join(format!("mcp-image-{}", std::process::id()));
+        let shots = root.join("shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("a.png"), [137, 80, 78, 71]).unwrap();
+        std::fs::write(root.join("secret.png"), "not for the model").unwrap();
+        std::fs::write(shots.join("note.txt"), "text").unwrap();
+        let ok = image_block(&json!({"image_path": shots.join("a.png")}), &shots).unwrap();
+        assert_eq!(ok["type"], "image");
+        assert_eq!(ok["mimeType"], "image/png");
+        assert_eq!(ok["data"], "iVBORw==");
+        // A path she names elsewhere, a traversal, a non-image and a missing file give nothing.
+        for p in [
+            root.join("secret.png"),
+            shots.join("../secret.png"),
+            shots.join("note.txt"),
+            shots.join("missing.png"),
+            std::path::PathBuf::from("/etc/passwd"),
+        ] {
+            assert!(
+                image_block(&json!({"image_path": p}), &shots).is_none(),
+                "{}",
+                p.display()
+            );
+        }
+        assert!(image_block(&json!({"said": "no picture"}), &shots).is_none());
+    }
+}
