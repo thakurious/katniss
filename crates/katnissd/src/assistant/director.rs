@@ -1297,23 +1297,38 @@ pub fn turn(
         return decide(d, id, vis, eng::is_yes(text), text, source, tx);
     }
     let mut notes = Vec::new();
+    // With full control (D71) the app's own turns are the person's at the laptop: nothing is held back for being on a phone. A Shortcut's never.
+    let phone_full =
+        source.starts_with("phone") && source != "phone_shortcut" && crate::phone::full_control(d);
     if source.starts_with("phone") {
-        notes.push(
-            "This turn is from the person's phone: shell, windows, files, root, self-care, settings and the clipboard can't \
+        if phone_full {
+            notes.push(
+                "This turn is from the person's phone, and the phone has full control: do whatever they ask exactly as you would at the \
+laptop (shell, windows, files, root, self-care, settings, the clipboard, the console's tabs included), under the same rules of \
+preview and privacy. What you show is read on a small screen: short rows."
+                    .into(),
+            );
+        } else {
+            notes.push(
+                "This turn is from the person's phone: shell, windows, files, root, self-care, settings and the clipboard can't \
 run here (say \"That needs your laptop\"). What you show is read on a small screen: short rows."
-                .into(),
-        );
+                    .into(),
+            );
+        }
     }
     let mut replace = false;
     let mut gate = None;
     let text_mode = p.get("mode").and_then(Value::as_str) == Some("text");
     if text_mode {
-        notes.push(
-            "Typed in text mode: work in the tab in front (your topic line only names it); never open, switch or close \
-topics or tabs, the person does that. What they ask runs at once without a preview to confirm (their typing is their \
+        let tabs = if phone_full {
+            "On the phone you may open, switch and close the console's tabs when they ask."
+        } else {
+            "Work in the tab in front (your topic line only names it); never open, switch or close topics or tabs, the person does that."
+        };
+        notes.push(format!(
+            "Typed in text mode: {tabs} What they ask runs at once without a preview to confirm (their typing is their \
 yes): do it, then say what you did; don't ask \"Send it?\". Ask only when you can't tell what they mean."
-                .into(),
-        );
+        ));
     }
     match waiting.as_ref().map(|i| &i.kind) {
         Some(floor::Kind::Question { .. }) => {

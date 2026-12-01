@@ -740,7 +740,13 @@ fn assistant_call(
     }
     // Typed in text mode (A23, D58): the tabs are the person's, and what they typed runs without a yes.
     let text = crate::assistant::director::text_turn();
+    // The phone has no tabs of its own to protect: with full control (D71) a request from the app may open, switch and close the
+    // console's tabs, as a spoken request at the laptop may (found on the phone: "close the tabs I'm not using" was refused).
+    let tabs_are_hers_to_manage = crate::assistant::director::phone_turn()
+        && !crate::assistant::director::shortcut_turn()
+        && crate::phone::full_control(d);
     if text
+        && !tabs_are_hers_to_manage
         && target == Target::Katniss
         && matches!(
             op.as_str(),

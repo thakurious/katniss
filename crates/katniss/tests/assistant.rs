@@ -6451,6 +6451,46 @@ fn a42_full_control_lets_the_app_do_what_the_laptop_does_and_keeps_the_trust_roo
     assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
 }
 
+/// D71: a typed request from the app with full control is told so and may close the console's tabs (found on the phone: it was refused
+/// as "text mode: the tabs are yours"), while without full control it is told what can't run here.
+#[test]
+fn a42_a_phone_turn_with_full_control_may_close_the_consoles_tabs_and_is_told_so() {
+    let fx = start_director(
+        "ph-tabs",
+        &format!("{}full_control = true\ntext_runs = true\n", phone_on()),
+        PHONE_SEED,
+        None,
+    );
+    fx.root.tape_match(json!([
+        {"expect": ["close the tabs", "the phone has full control", "close the console's tabs"],
+         "steps": [{"tool": "console_close_tab", "args": {"done": true}}],
+         "final": "topic: Tabs\n[calm] Closed the ones you are done with."}
+    ]));
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let stream = sse(&gw, &token, None);
+    let r = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "close the tabs I'm not using", "source": "phone"}),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let turn = r.json()["turn"].as_str().unwrap().to_string();
+    stream
+        .wait(60, |e, d| {
+            e == "assistant" && d["kind"] == "end" && d["turn"] == json!(turn)
+        })
+        .expect("the turn ended");
+    let refused: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l["is_error"] == json!(true))
+        .collect();
+    assert!(refused.is_empty(), "no tool was refused: {refused:#?}");
+}
+
 /// A33.15 step 2 (c): every op of the registry the phone's verdict calls `laptop` is refused through the real gateway with
 /// `needs_laptop` and the words the phone shows, nothing runs, and `/v1/hello`'s table lists exactly those ops.
 #[test]
