@@ -222,12 +222,15 @@ export function deck(ctl) {
     );
     return { el: root, meter: null };
   }
-  if (index >= 2) root.append(h("button", { class: "edge edge-back", type: "button", "aria-label": "Earlier card", onclick: () => ctl.model.flip(d.topic.id, -1) }));
-  if (index >= 1) root.append(h("button", { class: "edge edge-mid", type: "button", "aria-label": "Earlier card", onclick: () => ctl.model.flip(d.topic.id, -1) }));
+  // The edges of earlier cards are a convenience tap (the real ways are a swipe, and the two buttons below that only a
+  // screen reader or a keyboard meets); they are not a 44 px target and say so by being out of the tab order.
+  if (index >= 2) root.append(h("button", { class: "edge edge-back", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => ctl.model.flip(d.topic.id, -1) }));
+  if (index >= 1) root.append(h("button", { class: "edge edge-mid", type: "button", tabindex: "-1", "aria-hidden": "true", onclick: () => ctl.model.flip(d.topic.id, -1) }));
 
   const dots = total <= 7 ? h("span", { class: "dots", "aria-hidden": "true" }, Array.from({ length: total }, (_, i) => h("i", { class: i === index ? "on" : "" }))) : null;
   const card = h("section", { class: "card card-fade", "aria-label": `Card ${index + 1} of ${total}` });
-  const head = h("div", { class: "card-head" }, h("span", { class: "t-cap-mono muted", text: `${index + 1} of ${total}` }), dots);
+  const flipper = (label, delta, enabled) => (enabled && d.topic ? h("button", { class: "sr-only", type: "button", onclick: () => ctl.model.flip(d.topic.id, delta) }, label) : null);
+  const head = h("div", { class: "card-head" }, flipper("Earlier card", -1, !listening && index > 0), h("span", { class: "t-cap-mono muted", text: `${index + 1} of ${total}` }), flipper("Later card", +1, !listening && index < total - 1), dots);
   card.append(head);
   let meter = null;
   if (listening) {

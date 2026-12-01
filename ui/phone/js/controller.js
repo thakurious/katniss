@@ -475,6 +475,8 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
   async function holdStart() {
     ui.refusal = null;
     const r = await voice.start();
+    // a microphone that is blocked or missing says so, in words, at once (never a silent failure)
+    if (r && r.error && r.error.words) toast(r.error.words, { tone: "danger" });
     return r;
   }
 

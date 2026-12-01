@@ -960,6 +960,16 @@ await test("voice: a blocked or missing microphone says so in plain words", asyn
   assert.ok(WORDS.denied.length > 20 && !/NotAllowed|exception|undefined/.test(JSON.stringify(WORDS)));
 });
 
+await test("voice: pressing with a blocked microphone toasts the words at once, never silently", async () => {
+  const { ctl, close } = await rig({ env: { mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); } } } });
+  await ctl.boot();
+  const r = await ctl.holdStart();
+  assert.equal(r.error.code, "denied");
+  assert.equal(ctl.ui.toast.tone, "danger");
+  assert.match(ctl.ui.toast.text, /microphone is blocked/);
+  await close();
+});
+
 function fakeAudio({ worklet = true, recorder = false } = {}) {
   const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
   const stream = { getTracks: () => tracks };

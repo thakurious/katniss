@@ -4,7 +4,7 @@ import { VOICE } from "./config.js";
 import { cls, h } from "./dom.js";
 import { icon, mark } from "./icons.js";
 import { createSheets } from "./sheets.js";
-import { attachHold, connPill, consoleBar, createComposer, deck, guard, pageBar, renderBlocks, statusGlyph, tabbar, toastView, topicChips } from "./ui.js";
+import { attachHold, consoleBar, createComposer, deck, guard, pageBar, statusGlyph, tabbar, toastView, topicChips } from "./ui.js";
 import * as util from "./util.js";
 import { groupsForDisplay, MODE_LABEL } from "./verdict.js";
 
@@ -106,11 +106,11 @@ function allowScreen(ctl, local) {
       : mic === "denied" || mic === "unsupported"
         ? h("span", { class: "t-small muted", text: mic === "denied" ? "The microphone is blocked. You can allow it in iOS Settings later." : "This phone can't record inside the app. The keyboard's dictation key still works." })
         : h("button", { class: "btn btn-lg btn-primary btn-block t-btn-lg", type: "button", onclick: guard(ctl, () => ctl.allowMic()) }, "Allow the microphone");
-  const asked = (ps !== "default" || ctl.ui.push.state === "granted") && mic !== "unknown";
+  const asked = ps !== "default" && mic !== "unknown";
   return h(
     "div",
     { class: "screen scroll" },
-    h("div", { class: "hero" }, h("h1", { class: "t-display", text: "Almost done" }), h("p", { class: "t-body", text: "Your laptop said yes. Two taps and she can reach you here." })),
+    h("div", { class: "hero" }, h("h1", { class: "t-display", text: "Almost done" }), h("p", { class: "t-body", text: `Your laptop said yes and paired this phone as “${ctl.ui.device ? ctl.ui.device.name : "iPhone"}”. Two taps and she can reach you here.` })),
     h("div", { class: "padx stack block-gap-sm" }, h("label", { for: "nm", class: "t-cap muted", text: "Name this phone" }), name),
     h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("bell", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Notifications" }), ps === "granted" ? notif : null), h("span", { class: "t-cap muted", text: "Her questions, finished threads and yes-or-no asks. Only a short line leaves your laptop; the rest is fetched when you open it." }), ps === "granted" ? null : notif),
     h("div", { class: "cardbox stack-lg" }, h("span", { class: "item-head" }, icon("mic", "icon-lg"), h("span", { class: "t-body-strong grow", text: "Microphone" }), mic === "granted" ? micBox : null), h("span", { class: "t-cap muted", text: "Hold the mic to talk. The audio goes to your laptop over the tailnet and nowhere else." }), mic === "granted" ? null : micBox),

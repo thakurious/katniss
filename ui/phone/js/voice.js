@@ -97,9 +97,8 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
   }
 
   async function openPcm() {
-    const AC = env.AudioContext;
-    if (!AC || !env.AudioWorkletNode) throw new Error("no worklet");
-    ctx = new AC();
+    if (!env.AudioContext || !env.AudioWorkletNode) throw new Error("no worklet");
+    if (!ctx) ctx = new env.AudioContext();
     if (!ctx.audioWorklet) throw new Error("no worklet");
     await ctx.audioWorklet.addModule(env.workletUrl);
     const src = ctx.createMediaStreamSource(stream);
@@ -167,9 +166,20 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
         set("error", error);
         return { error };
       }
+      // iOS lets an AudioContext start only inside the gesture that made it, and the microphone prompt is awaited
+      // below: so it is made (and resumed) here, first. (Unverified on a real iPhone: spike P2.)
+      try {
+        if (env.AudioContext && env.AudioWorkletNode) {
+          ctx = new env.AudioContext();
+          if (ctx.resume) ctx.resume().catch(() => {});
+        }
+      } catch {
+        ctx = null;
+      }
       try {
         stream = await env.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       } catch (e) {
+        stopTracks();
         const error = micError(e);
         set("error", error);
         return { error };
