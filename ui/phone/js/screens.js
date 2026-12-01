@@ -528,6 +528,17 @@ export function createApp(ctl, { root, overlay, live, env }) {
     }
     if (m === "boot") return void root.replaceChildren(h("div", { class: "screen" }, h("div", { class: "emptydeck" }, mark({ large: true, turning: true }))));
     if (m === "install") return void root.replaceChildren(installScreen(ctl, local));
+    // The installed app's first look at the pairing page: ask the gateway whether Safari left a code for this phone.
+    if (m === "pair" && !local.stagedAsked && local.code.length < 8 && env.standalone) {
+      local.stagedAsked = true;
+      ctl.stagedPair().then((code) => {
+        if (code && code.length === 8 && local.code.length < 8 && ctl.ui.session === "unpaired") {
+          local.code = code;
+          local.autoPair = true;
+          render();
+        }
+      });
+    }
     if (m === "pair" && local.autoPair) {
       local.autoPair = false;
       if (local.code.length === 8) queueMicrotask(guard(ctl, () => ctl.pair(local.code, local.deviceName)));

@@ -120,6 +120,8 @@ pub struct Gateway {
     pub hub: Arc<Hub>,
     lockout: Lockout,
     inflight: Mutex<HashMap<String, usize>>,
+    /// A pairing code a phone's Safari staged for its Home Screen app (QR pairing): source address → (login, code, expires).
+    staged: Mutex<HashMap<String, (String, String, Instant)>>,
 }
 
 impl Gateway {
@@ -130,6 +132,7 @@ impl Gateway {
             hub: Arc::new(Hub::default()),
             lockout: Lockout::default(),
             inflight: Mutex::new(HashMap::new()),
+            staged: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -259,8 +262,10 @@ fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
 
 /// Who a failure is counted against: the forwarded address, else the tailnet login, else "the unix socket".
 fn source(h: &HeaderMap) -> String {
+    // `tailscale serve` appends the address it saw to any `X-Forwarded-For` the client sent: the LAST entry is its, the first can be
+    // anything a client writes (found 2026-12-01 when the forwarded headers were read off the wire).
     header(h, "x-forwarded-for")
-        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.rsplit(',').next())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| header(h, "tailscale-user-login").map(str::to_string))
@@ -412,6 +417,8 @@ async fn route(gw: Arc<Gateway>, req: Request<Incoming>) -> Resp {
     match (method.clone(), path.as_str()) {
         (Method::GET, "/v1/hello") => hello(&gw, &host).await,
         (Method::POST, "/v1/pair") => pair(&gw, req).await,
+        (Method::POST, "/v1/pair/stage") => stage(&gw, req).await,
+        (Method::GET, "/v1/pair/staged") => staged(&gw, req.headers()),
         (_, "/v1/state" | "/v1/events" | "/v1/op" | "/v1/voice" | "/v1/shortcut" | "/v1/push") => {
             authed(gw, req, &path).await
         }
@@ -478,6 +485,67 @@ async fn hello(gw: &Gateway, host: &str) -> Resp {
         }
         Ok(v) => reply_resp(v, &[]),
     }
+}
+
+/// How long a staged code waits for the Home Screen app to ask for it (the code's own life is five minutes).
+const STAGE_LIFE: Duration = Duration::from_secs(300);
+const STAGE_MAX: usize = 32;
+
+fn code_shape(c: &str) -> Option<String> {
+    let c = c.trim().to_uppercase();
+    (c.len() == 8 && c.chars().all(|x| x.is_ascii_alphanumeric())).then_some(c)
+}
+
+/// `POST /v1/pair/stage {code}`: Safari, opened from the laptop's QR, leaves the code for this phone's Home Screen app. iOS keeps a
+/// Home Screen app's storage apart from Safari's, and does not hand it the address it was added from, so the gateway is the go-between:
+/// the code waits under the phone's tailnet address (and login) and is given once, to the next unpaired app asking from the same
+/// address. It pairs nothing: the code is still single-use, short-lived, and the laptop's own yes is still needed.
+async fn stage(gw: &Gateway, req: Request<Incoming>) -> Resp {
+    let who = source(req.headers());
+    let login = header(req.headers(), "tailscale-user-login")
+        .unwrap_or("")
+        .to_string();
+    let body = match read_body(req, PAIR_BODY).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let Ok(b) = serde_json::from_slice::<Value>(&body) else {
+        return bad_json();
+    };
+    let Some(code) = b["code"].as_str().and_then(code_shape) else {
+        return err(400, "bad_request", "", "The code is 8 letters and numbers.");
+    };
+    let mut g = gw.staged.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    g.retain(|_, (_, _, t)| *t > now);
+    if g.len() >= STAGE_MAX && !g.contains_key(&who) {
+        if let Some(oldest) = g
+            .iter()
+            .min_by_key(|(_, (_, _, t))| *t)
+            .map(|(k, _)| k.clone())
+        {
+            g.remove(&oldest);
+        }
+    }
+    g.insert(who, (login, code, now + STAGE_LIFE));
+    json_resp(200, &json!({"ok": true}))
+}
+
+/// `GET /v1/pair/staged`: the code Safari left for this address, once; `null` when there is none.
+fn staged(gw: &Gateway, h: &HeaderMap) -> Resp {
+    let who = source(h);
+    let login = header(h, "tailscale-user-login").unwrap_or("");
+    let mut g = gw.staged.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    g.retain(|_, (_, _, t)| *t > now);
+    let code = match g.get(&who) {
+        Some((l, c, _)) if l == login => Some(c.clone()),
+        _ => None,
+    };
+    if code.is_some() {
+        g.remove(&who);
+    }
+    json_resp(200, &json!({"ok": true, "code": code}))
 }
 
 async fn pair(gw: &Gateway, req: Request<Incoming>) -> Resp {
@@ -899,18 +967,45 @@ mod host_tests {
     }
 
     #[test]
+    fn the_source_is_the_last_forwarded_address_the_one_tailscale_appended() {
+        let h = headers(&[("x-forwarded-for", "9.9.9.9, 100.64.0.7")]);
+        assert_eq!(source(&h), "100.64.0.7");
+        let h = headers(&[("x-forwarded-for", "100.64.0.7")]);
+        assert_eq!(source(&h), "100.64.0.7");
+        let h = headers(&[("tailscale-user-login", "me@example.com")]);
+        assert_eq!(source(&h), "me@example.com");
+    }
+
+    #[test]
+    fn a_staged_code_has_the_shape_of_a_code() {
+        assert_eq!(code_shape(" k7qm4d2x "), Some("K7QM4D2X".to_string()));
+        for bad in ["", "K7QM4D2", "K7QM4D2XZ", "K7QM-D2X", "<script>"] {
+            assert_eq!(code_shape(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn behind_tailscale_serve_the_forwarded_name_is_the_one_asked_for() {
         // what `tailscale serve` sends to a unix target
-        let h = headers(&[("host", "localhost"), ("x-forwarded-host", "laptop.tail.ts.net:8443")]);
+        let h = headers(&[
+            ("host", "localhost"),
+            ("x-forwarded-host", "laptop.tail.ts.net:8443"),
+        ]);
         assert_eq!(effective_host(&h), "laptop.tail.ts.net:8443");
         // a forwarded name is taken only when Host is a loopback name: any other Host stands
-        let h = headers(&[("host", "evil.example"), ("x-forwarded-host", "laptop.tail.ts.net:8443")]);
+        let h = headers(&[
+            ("host", "evil.example"),
+            ("x-forwarded-host", "laptop.tail.ts.net:8443"),
+        ]);
         assert_eq!(effective_host(&h), "evil.example");
         // no forwarded name: Host as it is (a local trial through the socket)
         let h = headers(&[("host", "localhost")]);
         assert_eq!(effective_host(&h), "localhost");
         // an empty or comma list takes the first name
-        let h = headers(&[("host", "127.0.0.1:1"), ("x-forwarded-host", "a.ts.net:8443, b")]);
+        let h = headers(&[
+            ("host", "127.0.0.1:1"),
+            ("x-forwarded-host", "a.ts.net:8443, b"),
+        ]);
         assert_eq!(effective_host(&h), "a.ts.net:8443");
     }
 }

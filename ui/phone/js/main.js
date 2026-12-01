@@ -10,8 +10,11 @@ const standalone = navigator.standalone === true || window.matchMedia("(display-
 
 // A scanned pairing QR opens `/#p=CODE`: take the code and clear the address (a paired app ignores it).
 const pairCode = pairCodeFromHash(location.hash);
-if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-if (pairCode && isIOS && !standalone) {
+// In Safari the code stays in the address, so "Add to Home Screen" can carry it if iOS uses the page's address; the installed app (or a
+// page with nothing to carry) clears it.
+const carry = !!pairCode && isIOS && !standalone;
+if (location.hash && !carry) history.replaceState(null, "", location.pathname + location.search);
+if (carry) {
   const link = document.querySelector('link[rel="manifest"]');
   if (link) link.setAttribute("href", manifestHref(pairCode));
 }
@@ -76,6 +79,8 @@ const schedule = () => {
     themeColor();
   });
 };
+// And the sure way: leave the code with the gateway, under this phone's address, for the Home Screen app to pick up.
+if (carry) ctl.stagePair(pairCode);
 ctl.subscribe(schedule);
 app.render();
 ctl.boot().then(schedule, schedule);

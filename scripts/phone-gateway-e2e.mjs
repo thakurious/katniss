@@ -180,6 +180,17 @@ await test("hello: the shape the app reads (protocol, origin, laptop, the daemon
   assert.deepEqual(h.verdicts.map((g) => g.verdict), VERDICTS.map((g) => g.verdict));
 });
 
+await test("QR pairing handoff: staged under the caller's address, given once to the same address, never to another; a client-written first X-Forwarded-For counts for nothing", async () => {
+  const post = (headers, body) => fetch(`${origin}/v1/pair/stage`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const get = (headers) => fetch(`${origin}/v1/pair/staged`, { headers }).then((r) => r.json());
+  assert.equal((await post({ "X-Forwarded-For": "100.64.0.7" }, { code: "k7qm4d2x" })).status, 200);
+  assert.equal((await post({ "X-Forwarded-For": "100.64.0.7" }, { code: "bad" })).status, 400);
+  assert.equal((await get({ "X-Forwarded-For": "100.64.0.8" })).code, null, "another address gets nothing");
+  assert.equal((await get({ "X-Forwarded-For": "100.64.0.8, 100.64.0.9" })).code, null);
+  assert.equal((await get({ "X-Forwarded-For": "6.6.6.6, 100.64.0.7" })).code, "K7QM4D2X", "the last entry is the address");
+  assert.equal((await get({ "X-Forwarded-For": "100.64.0.7" })).code, null, "given once");
+});
+
 let token;
 await test("pairing through the real gateway: wrong code in words, the right one waits for the laptop's yes and keeps the token", async () => {
   const store = createStore(memoryBackend());

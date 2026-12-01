@@ -102,6 +102,23 @@ export function createApi({ fetch: f = globalThis.fetch.bind(globalThis), base =
     state: () => send("/v1/state").then((r) => r.body),
     item: (id) => send(`/v1/item/${encodeURIComponent(id)}`).then((r) => r.body),
 
+    // QR pairing: Safari leaves the scanned code with the gateway for this phone's Home Screen app (iOS keeps their storage apart and
+    // does not hand the app the address it was added from); the app asks once on its first launch. Neither call pairs anything.
+    async stagePair(code) {
+      try {
+        await send("/v1/pair/stage", { method: "POST", body: { code }, auth: false, timeoutMs: 8000 });
+      } catch {
+        /* the typed code still works */
+      }
+    },
+    async stagedPair() {
+      try {
+        const { body } = await send("/v1/pair/staged", { auth: false, timeoutMs: 8000 });
+        return body && body.ok && typeof body.code === "string" ? body.code : null;
+      } catch {
+        return null;
+      }
+    },
     // POST /v1/pair {code, name} → {device, token}; the laptop's own yes is waited for inside this call.
     async pair({ code, name }) {
       const { body } = await send("/v1/pair", { method: "POST", body: { code, name }, auth: false, timeoutMs: 300_000 });

@@ -345,10 +345,36 @@ await test("QR pairing in Safari (not installed): the install page says the code
   await page.waitForSelector(".steps");
   assert.match(await page.locator(".notice").first().innerText(), /pairing code came with the QR/);
   assert.equal(await page.evaluate(() => document.querySelector('link[rel="manifest"]').getAttribute("href")), `/manifest.webmanifest?p=${code}`);
-  assert.equal(await page.evaluate(() => location.hash), "");
-  // and nothing paired in Safari behind the person's back
+  // in Safari the code stays in the address (so Add to Home Screen can carry it), and nothing paired in Safari behind the person's back
+  assert.equal(await page.evaluate(() => location.hash), `#p=${code}`);
   assert.equal((await state()).devices.length, before);
   await ctx.close();
+});
+
+await test("QR pairing handoff: Safari stages the code, the installed app asks once and pairs by itself", async () => {
+  const code = (await call("/__mock/pair-code")).code;
+  // Safari (an iPhone, not installed) opened from the QR
+  const safari = await bare({ userAgent: IPHONE });
+  await safari.page.goto(`${mock.origin}/#p=${code}`);
+  await safari.page.waitForSelector(".steps");
+  await safari.page.waitForTimeout(300);
+  // the Home Screen app, first launch, with NO code in its address
+  const { ctx, page } = await bare({ userAgent: IPHONE });
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { get: () => true }));
+  const before = (await state()).devices.length;
+  await page.goto(`${mock.origin}/`);
+  await page.waitForSelector("#nm", { timeout: 8000 });
+  assert.equal((await state()).devices.length, before + 1, "paired once");
+  // the code was given once: a second app has nothing waiting
+  const other = await bare({ userAgent: IPHONE });
+  await other.page.addInitScript(() => Object.defineProperty(navigator, "standalone", { get: () => true }));
+  await other.page.goto(`${mock.origin}/`);
+  await other.page.waitForSelector("#code");
+  assert.equal(await other.page.locator("#code").inputValue(), "");
+  assert.equal((await state()).devices.length, before + 1, "nothing else paired");
+  await safari.ctx.close();
+  await ctx.close();
+  await other.ctx.close();
 });
 
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {

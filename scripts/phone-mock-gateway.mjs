@@ -37,6 +37,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDelayMs = 0, pingMs = 20_000, pairDecision = "yes", allowHosts = [], log = () => {} } = {}) {
   let SC = SCENARIOS[scenario] ? scenario : "idle";
+  let staged = null; // the QR pairing handoff: outlives a scenario switch, like the real gateway's
   let S; // the laptop's picture: topics, previews, attention, today, presence, settings, devices, activity
   let events; // the last 200 events
   let nextEvent;
@@ -443,6 +444,26 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
         verdicts: VERDICTS,
         mock: true,
       });
+    }
+
+    // QR pairing handoff (PLAN A33.3): Safari stages the scanned code, the Home Screen app asks for it once. The real gateway keys it by
+    // the phone's tailnet address; here every caller is the same address.
+    if (req.method === "POST" && url.pathname === "/v1/pair/stage") {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch {
+        return json(res, 400, { ok: false, error: { code: "bad_request", message: "Send {\"code\": \"…\"}." } });
+      }
+      const c = String((body && body.code) || "").trim().toUpperCase();
+      if (!/^[A-Z0-9]{8}$/.test(c)) return json(res, 400, { ok: false, error: { code: "bad_request", message: "The code is 8 letters and numbers." } });
+      staged = c;
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/pair/staged") {
+      const c = staged;
+      staged = null;
+      return json(res, 200, { ok: true, code: c });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/pair") {
