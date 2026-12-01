@@ -4544,6 +4544,13 @@ katnissd  phone::gate (default-deny, the daemon decides) → the same handlers t
   (showing "Waiting for your laptop…"), and clears the address. **Unverified on iOS:** that "Add to Home Screen" honours the
   manifest's `start_url` and not the page's own address (spike Q1, an Add to Home Screen from a scanned link on the human's iPhone);
   if it does not, the app opens at `/` and the manual 8-character entry is unchanged.
+- **The handoff that works (found on the human's iPhone, 2026-12-01):** iOS gave the installed app neither the manifest's `start_url`
+  nor the page's address, so it asked for the code. The gateway is therefore the go-between: Safari, opened from the QR, `POST`s the
+  code to `/v1/pair/stage`; the gateway holds it five minutes under the phone's **tailnet address** (the last `X-Forwarded-For`
+  entry, the one `tailscale serve` appends, and the `Tailscale-User-Login`) and the installed app's first launch `GET`s
+  `/v1/pair/staged` once, which returns it (and forgets it) only to the same address and login. It pairs nothing: the code is still
+  single-use and five minutes, and the laptop's own yes is still needed. Safari keeps `#p=` in its address and the manifest variant
+  stays, in case a later iOS honours either; the typed code is the last fallback.
 - A wrong or expired code shows the pairing page's words with the code left to correct. A paired app ignores `#p=`.
 - Built in the front end and mock (`ui/phone`, `scripts/phone-mock-gateway.mjs`, 3 browser tests, 1 logic test); the server side
   (manifest variant, CLI QR) is part of the gateway step.
