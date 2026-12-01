@@ -822,6 +822,9 @@ the command), a wrist-only bearer token (hashed, 90 days, rotatable, revocable),
 what the person turned on, local undoable changes only, everything else a preview or `needs_laptop`), limits, an audit and a one-command
 off; PLAN A33.11b has the safeguards and the exposure said plainly. The phone app's gateway stays tailnet-only. CLAUDE.md asks before
 making anything public: the endpoint is built, but nothing is made public until the human runs the funnel command.
+**Parked the same day by the human** ("lets ignore watch as a shortcut with dictate text is not showing up on watch at all"): the
+mock endpoint answered from the iPhone, but the watch offers no dictation to a Shortcut. D67 (6)'s rest stands: no native app, mirrored
+push only. The Funnel reversal is not built; nothing was left public by the agent (the human removes Funnel with `tailscale funnel reset`).
 (7) **Dependencies, to be approved**: promote `hyper`, `hyper-util`, `http-body-util` and `ring`, all already in `Cargo.lock`, to direct
 dependencies; no other new crate, no JavaScript framework.
 **Open questions for the human:** (a) phone typed turns follow D64 (recommended) or D58 (everything runs without a yes)?

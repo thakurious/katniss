@@ -4706,6 +4706,13 @@ fails everywhere the wrist stays read-only, which is a fine place to stop.
 
 ### A33.11b The watch endpoint over Funnel (the human's decision, 2026-12-01)
 
+> **Parked 2026-12-01 (the human).** Tried with the mock endpoint through Funnel: the call and the bearer header worked from the iPhone
+> (the answer came back), but on the Apple Watch the Shortcut's *Dictate Text* did not show up at all, so there is no way to speak a
+> request from the wrist, and a Shortcut that can't take dictation is no use. The human: "lets ignore watch". **Not built:** the
+> `watch.sock` listener, the watch ops and CLI, the token commands; the device store's `watch` kind and the gate's `watch` scope are
+> in the code and unused. What remains of the watch is mirrored push (read-only, A33.7), which needs no endpoint. The text below is the
+> design if it is picked up again (for example if a later watchOS offers dictation to Shortcuts).
+
 The human: there is no clean way to relay the watch's dictated text through the iPhone to the laptop, so "can we build an authed public
 URL that the watch can use via Apple Shortcuts?" Yes. It reverses D67 (6) ("Funnel is not used for the watch"); I had recommended against
 it because it puts an internet-facing endpoint on a machine that holds her hands, so it is built to be small, narrow and easy to
