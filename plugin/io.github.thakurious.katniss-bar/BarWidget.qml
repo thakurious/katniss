@@ -1,12 +1,18 @@
 import QtQuick
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+// The palette as Omarchy's own widgets reach it: a bare `Color` is undefined here (live, 2026-12-01: the routine ring had
+// no colour and never showed).
+import qs.Commons as Commons
 import qs.Ui
 
-// The call recorder in the bar (PLAN A6.2). It talks to katnissd over its socket and follows the `meeting`
-// subscription: idle (a microphone), recording (red, elapsed time and two level meters, me / them), processing
-// (the step), unreachable (grey). Left click starts or stops; right click opens Katniss's Meetings view; middle
+// Katniss in the bar (PLAN A6.2, A30): her mark (the three arcs and the dot of her face; the canvas "Katniss console:
+// deck and minimized", 5A/5B) beside the clock. It talks to katnissd over its socket and follows the `meeting`
+// subscription: at rest (the mark), a routine live (the dot in the accent), a routine working (the mark in the accent,
+// its arcs turning), something waiting for you (the dot urgent and how many), recording (red, elapsed time and two level
+// meters, me / them), processing (the step), unreachable (dimmed). Left click starts or stops; right click opens Katniss's Meetings view; middle
 // click discards the recording (press it twice within 4 s: the first press only asks). After a stop for silence,
 // a left click within the undo window carries on in the same meeting.
 BarWidget {
@@ -24,10 +30,12 @@ BarWidget {
   property bool armed: false      // a first middle click, waiting for the second
   property int elapsed: 0
   property int nextId: 1
-  // Routines (A26, the canvas's 2A): live ones put a thin ring on the microphone while nothing records; read once a
-  // minute, no animation.
+  // Routines (A26, A30): from the meeting events (several a second when they change): how many are live, which are
+  // working now, how many items wait for the person.
   property int routinesLive: 0
   property int routinesWaiting: 0
+  property var routinesRunning: []
+  readonly property bool routineWorking: root.routinesRunning.length > 0
 
   readonly property bool recording: rec !== null
   readonly property string mode: !connected ? "offline" : recording ? "recording" : undo !== null ? "undo" : processing !== null ? "processing" : "idle"
@@ -35,6 +43,8 @@ BarWidget {
   function glyph(code) { return String.fromCodePoint(code) }
 
   function routinesWords() {
+    if (root.routineWorking)
+      return " · " + root.routinesRunning.join(", ") + (root.routinesRunning.length === 1 ? " is" : " are") + " working"
     if (root.routinesLive === 0)
       return ""
     return " · " + root.routinesLive + (root.routinesLive === 1 ? " routine" : " routines") + " live"
@@ -68,10 +78,14 @@ BarWidget {
       root.undo = m.undo || null
       root.processing = m.processing || null
       root.notice = m.notice && m.notice.text ? String(m.notice.text) : ""
+      if (m.routines) {
+        root.routinesLive = Number(m.routines.live || 0)
+        root.routinesWaiting = Number(m.routines.waiting || 0)
+        const run = Array.isArray(m.routines.running) ? m.routines.running.map(n => String(n).slice(0, 60)) : []
+        if (JSON.stringify(run) !== JSON.stringify(root.routinesRunning))
+          root.routinesRunning = run
+      }
       tick()
-    } else if (m.ok === true && Array.isArray(m.routines)) {
-      root.routinesLive = m.routines.filter(r => r.state === "live").length
-      root.routinesWaiting = Number(m.waiting || 0)
     } else if (m.ok === false && m.error) {
       root.errorText = String(m.error.message || m.error.code || "failed").slice(0, 200)
       errorClear.restart()
@@ -97,7 +111,8 @@ BarWidget {
     return Math.round(Math.max(0, Math.min(1, level)) * 4)
   }
 
-  readonly property string label: recording ? clock(elapsed) : (mode === "processing" ? stepName() : "")
+  readonly property string label: recording ? clock(elapsed) : (mode === "processing" ? stepName()
+                                 : (mode === "idle" && routinesWaiting > 0 ? String(routinesWaiting) : ""))
   function stepName() {
     var p = processing
     if (!p) return ""
@@ -118,7 +133,9 @@ BarWidget {
     text: root.label
   }
 
-  implicitWidth: button.implicitWidth
+  // The meters take their own room right of the button (they sat on the mark while recording).
+  readonly property real metersShown: root.recording && !root.vertical ? root.meterWidth : 0
+  implicitWidth: button.implicitWidth + root.metersShown
   implicitHeight: button.implicitHeight
 
   Socket {
@@ -154,14 +171,6 @@ BarWidget {
     onTriggered: { if (!sock.connected) sock.connected = true }
   }
 
-  Timer {
-    interval: 60000
-    running: root.connected
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.send("routine", {action: "list"})
-  }
-
   Timer { id: armTimer; interval: 4000; onTriggered: root.armed = false }
   Timer { id: errorClear; interval: 8000; onTriggered: root.errorText = "" }
   Timer { interval: 1000; running: root.recording; repeat: true; onTriggered: root.tick() }
@@ -176,17 +185,110 @@ BarWidget {
     function status(): string { return root.mode }
   }
 
+  // Her mark's colours: the arcs and the dot (the bar's text colour at rest).
+  readonly property color ink: root.bar ? root.bar.barForeground : Commons.Color.foreground
+  readonly property color markArc: root.recording ? Commons.Color.urgent
+                                 : (root.mode === "processing" || root.mode === "undo" || root.routineWorking) ? Commons.Color.accent
+                                 : root.ink
+  readonly property color markDot: root.recording ? Commons.Color.urgent
+                                 : root.mode === "idle" && root.routinesWaiting > 0 ? Commons.Color.urgent
+                                 : (root.mode !== "idle" || root.routineWorking || root.routinesLive > 0) ? Commons.Color.accent
+                                 : root.ink
+  readonly property bool markTurns: root.mode === "processing" || (root.mode === "idle" && root.routineWorking)
+
+  // Her mark (A30, 5A): three arcs of 88° with 32° gaps and a dot, as her face's iris; a transparent 21 box that clips,
+  // so the bar measures the same bounds while the arcs turn (on the render thread, nothing redrawn per frame).
+  Component {
+    id: markComponent
+    Rectangle {
+      width: 21
+      height: 21
+      color: "transparent"
+      clip: true
+      Item {
+        id: arcs
+        anchors.fill: parent
+        Shape {
+          anchors.fill: parent
+          preferredRendererType: Shape.CurveRenderer
+          ShapePath {
+            strokeColor: root.markArc
+            strokeWidth: 2.2
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            PathAngleArc {
+              centerX: 10.5
+              centerY: 10.5
+              radiusX: 9
+              radiusY: 9
+              startAngle: -82
+              sweepAngle: 88
+            }
+          }
+          ShapePath {
+            strokeColor: root.markArc
+            strokeWidth: 2.2
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            PathAngleArc {
+              centerX: 10.5
+              centerY: 10.5
+              radiusX: 9
+              radiusY: 9
+              startAngle: 38
+              sweepAngle: 88
+            }
+          }
+          ShapePath {
+            strokeColor: root.markArc
+            strokeWidth: 2.2
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            PathAngleArc {
+              centerX: 10.5
+              centerY: 10.5
+              radiusX: 9
+              radiusY: 9
+              startAngle: 158
+              sweepAngle: 88
+            }
+          }
+        }
+        RotationAnimator on rotation {
+          running: root.markTurns
+          from: 0
+          to: 360
+          duration: Style.duration(1600)
+          loops: Animation.Infinite
+          onRunningChanged: if (!running) arcs.rotation = 0
+        }
+      }
+      Rectangle {
+        x: 10.5 - width / 2
+        y: 10.5 - height / 2
+        width: 5.2
+        height: 5.2
+        radius: width / 2
+        color: root.markDot
+      }
+    }
+  }
+
   BarIconButton {
     id: button
-    anchors.fill: parent
+    anchors.left: parent.left
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
     bar: root.bar
-    // a microphone; an alert while something needs attention
-    text: root.errorText !== "" || (root.recording && root.rec.warning) ? root.glyph(0xF0026) : root.glyph(0xF036C)
+    // her mark; an alert glyph while something needs attention
+    readonly property bool alert: root.errorText !== "" || (root.recording && !!root.rec.warning)
+    text: alert ? root.glyph(0xF0026) : ""
+    iconComponent: alert ? null : markComponent
     labelText: root.label
-    slotSize: root.slotWidth
+    slotSize: root.slotWidth - root.metersShown
     active: root.recording || root.errorText !== "" || root.mode === "processing" || root.mode === "undo"
     useActiveColor: active
-    activeColor: root.errorText !== "" ? Color.urgent : (root.recording ? Color.urgent : Color.accent)
+    activeColor: root.errorText !== "" ? Commons.Color.urgent : (root.recording ? Commons.Color.urgent : Commons.Color.accent)
     dimmed: root.mode === "offline"
     tooltipText: root.errorText !== "" ? "Katniss · " + root.errorText
                : root.mode === "offline" ? "Katniss isn't running · click to start it"
@@ -194,6 +296,7 @@ BarWidget {
                : root.recording ? "Katniss · recording " + root.clock(root.elapsed) + (root.rec.paused ? " (paused: the laptop is asleep)" : "") + (root.rec.warning ? " · " + root.rec.warning : "") + " · click to stop"
                : root.mode === "undo" ? "Katniss · stopped for silence · click to carry on in the same meeting"
                : root.mode === "processing" ? "Katniss · " + root.stepName() + " · " + (root.processing.title || "a meeting")
+               : root.routinesWaiting > 0 ? "Katniss · " + root.routinesWaiting + (root.routinesWaiting === 1 ? " thing waits" : " things wait") + " for you" + root.routinesWords()
                : root.notice !== "" ? "Katniss · " + root.notice
                : "Katniss · click to record a call" + root.routinesWords()
     onPressed: function (buttonCode) {
@@ -203,24 +306,11 @@ BarWidget {
     }
   }
 
-  // Routines at work, quietly: a thin ring in her light around the microphone (A26, 2A).
-  Rectangle {
-    visible: root.routinesLive > 0 && root.mode === "idle"
-    anchors.centerIn: parent
-    width: Style.bar.iconSlot - 4
-    height: width
-    radius: width / 2
-    color: "transparent"
-    border.width: 1
-    border.color: Color.accent
-    opacity: 0.6
-  }
-
   // The level meters: me, then them, four bars each (10 Hz from the subscription).
   Row {
     visible: root.recording && !root.vertical
     anchors.right: parent.right
-    anchors.rightMargin: Style.space(2)
+    anchors.rightMargin: Style.space(1)
     anchors.verticalCenter: parent.verticalCenter
     spacing: 4
     Repeater {
@@ -237,7 +327,7 @@ BarWidget {
             height: 4 + index * 3
             anchors.bottom: parent.bottom
             radius: 1
-            color: index < root.bars(meter.modelData) ? Color.accent : Qt.rgba(1, 1, 1, 0.18)
+            color: index < root.bars(meter.modelData) ? Commons.Color.accent : Qt.rgba(1, 1, 1, 0.18)
           }
         }
       }

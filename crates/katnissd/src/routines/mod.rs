@@ -1103,11 +1103,26 @@ pub fn in_flight() -> Vec<Value> {
     FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// How many routines are live and how many items wait for the person, as of the last [`refresh_flight`].
+static BAR: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+
+/// For the bar (A30), cheap enough for its updates several times a second: how many routines are live, which are
+/// running now, how many items wait for the person.
+pub fn bar_state() -> Value {
+    let (live, waiting) = *BAR.lock().unwrap_or_else(|e| e.into_inner());
+    json!({"live": live, "running": run::running_names(), "waiting": waiting})
+}
+
 /// Reads what waits again, and tells the face when it changed.
 pub fn refresh_flight(db: &Connection) {
     let mut out = Vec::new();
+    let (mut live, mut waits) = (0usize, 0usize);
     for r in all(db, false) {
         let w = waiting(db, r.id).len();
+        waits += w;
+        if r.state == "live" {
+            live += 1;
+        }
         if w > 0 {
             out.push(json!({"kind": "routine", "title": if w == 1 { format!("{} asks", r.name) } else { format!("{} has {w} waiting", r.name) },
                             "state": "needs you"}));
@@ -1115,6 +1130,7 @@ pub fn refresh_flight(db: &Connection) {
             out.push(json!({"kind": "routine", "title": format!("Checking {}", r.name), "state": "running"}));
         }
     }
+    *BAR.lock().unwrap_or_else(|e| e.into_inner()) = (live, waits);
     let changed = {
         let mut f = FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
         let c = *f != out;

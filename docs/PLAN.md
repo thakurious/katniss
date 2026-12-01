@@ -4339,3 +4339,18 @@ from PipeWire for her own `pw-play` stream (its `node.latency` plus its downstre
 21 ms with the earbuds), the sink's after 90 ms when nothing plays; (3) characters weighted by how long they take to say.
 Still fixed, by measurement: the silence threshold, the first pace guess before any line has finished, the console's
 fade. Not done: word timings from the voice itself (Phonon's `SpeechStream` yields audio only; `ptts` 0.8.0 read).
+
+### A30 Her mark in the bar, beside the clock; touchpad scrolling; the pill's long line (the human, 2026-12-01)
+
+"There is mic icon on the top bar which records meeting and is supposed to denote when a routine is working … it doesn't
+show anything when a routine is working. I want you to design an icon for katniss, then update that mic icon with katniss
+icon … put that in the center of the bar with proper spacing when it expands." Designed on the canvas (5A: three marks,
+her iris recommended; 5B: its states beside the clock). Found: the widget's colours were a bare `Color`, undefined in the
+shell (Omarchy's widgets use `Commons.Color`), so the routine ring had no colour; and routines were read once a minute
+with nothing about runs. Built (branch `a30-bar`): the mark (a vector, clipped 21 px box, arcs turning on the render
+thread), `routines {live, running, waiting}` on the meeting events (`routines::bar_state`, the running names from
+`run::launch`), the meters in their own room; the widget moved to the bar's `centerBegin` beside the clock (the user's
+`~/.config/omarchy/shell.json`, backed up). Also: the deck's `WheelHandler` takes a touchpad (`acceptedDevices` is Mouse
+only by default, checked on Quickshell 0.3.2 / Qt 6.12), and the minimized pill's words take only the room its other parts
+leave (a long question pushed "1 thread" out). Checks: an offscreen run of the real widget against a fake daemon in every
+state (screenshots), island harness 54 ok, the running-name test.

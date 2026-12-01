@@ -42,6 +42,23 @@ pub fn kick() {
     *kicked().lock().unwrap_or_else(|e| e.into_inner()) = true;
 }
 
+/// The names of the routines running now, for the bar (A30: "it doesn't show anything when a routine is working").
+fn names() -> &'static Mutex<std::collections::HashMap<i64, String>> {
+    static N: OnceLock<Mutex<std::collections::HashMap<i64, String>>> = OnceLock::new();
+    N.get_or_init(Mutex::default)
+}
+
+pub fn running_names() -> Vec<String> {
+    let mut v: Vec<String> = names()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .cloned()
+        .collect();
+    v.sort();
+    v
+}
+
 pub fn is_running(id: i64) -> bool {
     running()
         .lock()
@@ -392,6 +409,10 @@ impl Drop for Guard {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.0);
+        names()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
         crate::assistant::engine::attention_changed();
     }
 }
@@ -412,6 +433,10 @@ pub fn launch(
     }
     let guard = Guard(id);
     let r = get(&d.db(), id).ok_or("there's no such routine")?;
+    names()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, r.name.clone());
     let items = match items {
         Some(i) => i,
         None if mode == "rehearsal" || mode == "check" => {
@@ -1000,5 +1025,19 @@ mod tests {
             "no kinds: every new event"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_routine_is_named_for_the_bar_until_its_run_ends() {
+        running().lock().unwrap().insert(9_901);
+        names().lock().unwrap().insert(9_901, "Slack product issues".into());
+        assert!(running_names().contains(&"Slack product issues".to_string()));
+        assert_eq!(
+            super::super::bar_state()["running"],
+            serde_json::json!(running_names())
+        );
+        drop(Guard(9_901));
+        assert!(!running_names().contains(&"Slack product issues".to_string()));
+        assert!(!is_running(9_901));
     }
 }
