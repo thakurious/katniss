@@ -299,8 +299,27 @@ function todayScreen(ctl) {
       { class: "scroll lead" },
       h("div", { class: "brief" }, h("p", { class: "t-answer", text: t.headline })),
       h("div", { class: "tiles" }, (t.tiles || []).map(tile)),
-      t.next && t.next.length ? [h("div", { class: "section t-section", text: "Next" }), h("div", { class: "grp grp-plain" }, t.next.map((n) => h("div", { class: "today-row" }, icon(n.icon || "calendar", cls("icon-lg", "muted")), h("span", { class: "grow t-row", text: n.title }), h("span", { class: "t-cap-mono muted", text: when(n.at) }))))] : null,
-      t.due && t.due.length ? [h("div", { class: "section t-section", text: "Due today" }), h("div", { class: "grp grp-plain" }, t.due.map((n) => h("div", { class: "today-row" }, statusGlyph(n.status), h("span", { class: "grow t-row", text: n.title }), n.key ? h("span", { class: "t-cap-mono muted", text: n.key }) : null)))] : null,
+      t.next && t.next.length
+        ? [
+            h("div", { class: "section t-section", text: "Next" }),
+            h(
+              "div",
+              { class: "grp grp-plain" },
+              t.next.map((n) => {
+                // One line: her icon, the words, one accessory (a time, or a few words). A row with something behind it opens it.
+                const kids = [icon(n.icon || "calendar", cls("icon-lg", "muted")), h("span", { class: "grow t-row", text: n.title }), n.note || n.at ? h("span", { class: "t-cap-mono muted", text: n.note || when(n.at) }) : null];
+                return n.open ? h("button", { class: "today-row today-open", type: "button", onclick: guard(ctl, () => ctl.openItem(n.open)) }, ...kids) : h("div", { class: "today-row" }, ...kids);
+              }),
+            ),
+          ]
+        : null,
+      t.due && t.due.length
+        ? [
+            h("div", { class: "section t-section", text: "Due today" }),
+            h("div", { class: "grp grp-plain" }, t.due.map((n) => h("div", { class: "today-row" }, statusGlyph(n.status), h("span", { class: "grow t-row", text: n.title }), n.key ? h("span", { class: "t-cap-mono muted", text: n.key }) : null))),
+            t.more_due ? h("span", { class: "t-cap muted more-due", text: `and ${t.more_due} more` }) : null,
+          ]
+        : null,
       h("div", { class: "bottomgap" }),
     ),
   );

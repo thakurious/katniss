@@ -380,31 +380,6 @@ fn news(d: &Daemon) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn today(d: &Arc<Daemon>) -> Value {
-    let mut p = serde_json::Map::new();
-    p.insert("status".into(), json!("open"));
-    p.insert("limit".into(), json!(8));
-    let r = crate::ops::todo_list(d, &p).unwrap_or_else(|_| json!({}));
-    let open = r["counts"]["open"].as_i64().unwrap_or(0);
-    let due: Vec<Value> = r["todos"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|t| {
-            let mut x = json!({"title": t["text"].as_str().or_else(|| t["title"].as_str()).unwrap_or(""),
-                               "status": if t["bucket"] == json!("Overdue") { "overdue" } else { "todo" }});
-            if let Some(k) = t["jira"].as_str() {
-                x["key"] = json!(k);
-            }
-            x
-        })
-        .collect();
-    json!({"headline": match open { 0 => "Nothing is open.".to_string(), 1 => "One thing is open.".into(), n => format!("{n} things are open.") },
-           "ts": now() * 1000,
-           "tiles": [{"value": open.to_string(), "label": "todos open"}],
-           "next": [], "due": due})
-}
-
 /// `GET /v1/state`: the cold-start picture. `last_event` is the gateway's to add (it owns the event ids).
 pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
     let own = dev.map(|x| x.id.as_str());
@@ -421,7 +396,7 @@ pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
         })
         .collect();
     json!({
-        "topics": topics(d), "previews": previews(d), "attention": attention(d), "today": today(d),
+        "topics": topics(d), "previews": previews(d), "attention": attention(d), "today": super::today::today(d),
         "presence": {"laptop": "online", "seen": now() * 1000},
         "settings": dev.map(core::settings_of), "devices": devices, "activity": activity, "routines": null,
     })
@@ -438,6 +413,13 @@ pub fn item(d: &Arc<Daemon>, id: &str) -> Option<Value> {
         out["kind"] = json!("question");
         out["fetched_at"] = json!(now() * 1000);
         return Some(out);
+    }
+    // A coding thread's finish or a piece of news she is holding: her words and the offer, to read (nothing to press here).
+    if id.starts_with('n') {
+        let mut it = news(d).into_iter().find(|i| i["id"] == json!(id))?;
+        it["kind"] = json!(if it["kind"] == json!("done") { "done" } else { "news" });
+        it["fetched_at"] = json!(now() * 1000);
+        return Some(it);
     }
     let pr = pv::parse_preview_id(id)?;
     let (title, text, p) = match &pr {

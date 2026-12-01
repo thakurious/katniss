@@ -339,6 +339,8 @@ strong { font-weight: var(--weight-strong); }
 .brief { margin: 0 var(--sp-3); background: var(--raised); border: var(--size-hairline) solid var(--hairline); border-radius: var(--radius-deck); padding: var(--sp-4); }
 .today-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--size-trow); padding: 0 var(--sp-4); }
 .today-row + .today-row { border-top: var(--size-hairline) solid var(--hairline); }
+.today-open { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.more-due { display: block; padding: var(--sp-2) var(--sp-4) 0; }
 .today-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: var(--sp-2) 0; }
 
 /* ---- first run -------------------------------------------------------------------------------------------------- */

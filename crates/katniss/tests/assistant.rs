@@ -7670,3 +7670,139 @@ fn a41_the_mediarecorder_fallback_is_decoded_by_ffmpeg_and_heard_the_same() {
         "the decoded length is the recording's: {got} samples of {want}"
     );
 }
+
+/// A33.1 scenario 9, board "Today": the brief is real. Without a calendar (D23), "Next" is what is going on or waits now,
+/// "Due today" is the todos due today or late with the late ones first, and the tiles are counts of rows (a tile whose data isn't
+/// there is not drawn). Everything arrives redacted, a row is one line, and the numbers match the store.
+#[test]
+fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
+    let fx = start_director("ph-today", &phone_on(), PHONE_SEED, None);
+    let root = &fx.root;
+    let t = now();
+    exec(
+        root,
+        &format!(
+            r#"INSERT INTO todos(id, text, owner, status, due, created_at, updated_at) VALUES
+            (1, 'Fix the SSO return URL', 'me', 'open', date('now', '-2 day'), 1, 1),
+            (2, 'Send the corrected payout file (card 4111 1111 1111 1111)', 'me', 'open', date('now'), 2, 2),
+            (3, 'Review the royalty report', 'me', 'open', date('now'), 3, 3),
+            (4, 'Plan the next sprint', 'me', 'open', date('now', '+3 day'), 4, 4),
+            (5, 'Someday maybe', 'me', 'open', NULL, 5, 5),
+            (6, 'Already finished', 'me', 'done', date('now'), 6, 6);
+            INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, source, created_at, updated_at) VALUES
+            (1, 3, date('now'), {a}, {b}, 4500, 'manual', 1, 1);
+            INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, source, created_at, updated_at) VALUES
+            (2, 2, date('now'), {c}, NULL, 0, 'timer', 1, 1);
+            INSERT INTO jira_issues(key, summary, status, status_category, assignee_me, due, seen_at) VALUES
+            ('AD-2320', 'SSO login redirect', 'In review', 'indeterminate', 1, date('now', '-1 day'), 1),
+            ('AD-2342', 'Retry backoff', 'In progress', 'indeterminate', 1, date('now', '+2 day'), 1),
+            ('AD-2300', 'Old thing', 'Done', 'done', 1, NULL, 1),
+            ('AD-9999', 'Someone else''s', 'To do', 'new', 0, NULL, 1);
+            INSERT INTO routines(id, name, state, version, card, created_at, updated_at) VALUES
+            (3, 'Slack desk', 'live', 1, '{{}}', 1, 1), (4, 'Old routine', 'paused', 1, '{{}}', 1, 1);
+            INSERT INTO routine_events(id, routine, kind, level, title, detail, state, at) VALUES
+            (41, 3, 'asked', 'needs_you', 'Anna asks about payouts', '{{"question": "Anna asks when payouts land. Reply with the FAQ?"}}', 'open', {t}),
+            (42, 3, 'drafted', 'routine', 'A reply to Remy', '{{}}', 'open', {t}),
+            (43, 3, 'drafted', 'routine', 'A reply to Mara', '{{}}', 'open', {t});
+            INSERT INTO assistant_tasks(id, kind, state, created_at, updated_at) VALUES (9, 'watch_t3_run', 'done', 1, 1);
+            INSERT INTO assistant_news(id, task, priority, kind, subject, said, offer, event, state, created_at) VALUES
+            (7, 9, 'done', 't3', 'Login fix thread', 'The login fix thread finished and CI is green.', 'Open a PR?', 'e7', 'muted', {t});"#,
+            a = t - 6000,
+            b = t - 1500,
+            c = t - 1800,
+            t = t
+        ),
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let today = &st["today"];
+    assert_eq!(st["ok"], true, "{st}");
+    // Due today: overdue first, then today's, in order; the future, the undated and the done are not here; a running timer shows.
+    let due: Vec<(&str, &str)> = today["due"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["title"].as_str().unwrap(), r["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(due.len(), 3, "{today}");
+    assert_eq!(due[0], ("Fix the SSO return URL", "overdue"));
+    assert_eq!(due[1].1, "running", "the todo with the timer running on it");
+    assert!(
+        due[1].0.starts_with("Send the corrected payout file") && !due[1].0.contains("4111"),
+        "redacted: {}",
+        due[1].0
+    );
+    assert_eq!(due[2], ("Review the royalty report", "todo"));
+    // The tiles: logged today (75 min + the running 30), Jira open with its overdue, todos due, routines running.
+    let tiles: Vec<(String, String, Option<String>)> = today["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["label"].as_str().unwrap().to_string(),
+                x["value"].as_str().unwrap().to_string(),
+                x["note"]["text"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tiles,
+        vec![
+            ("logged today".to_string(), "1 h 45".to_string(), None),
+            ("Jira, open".to_string(), "2".to_string(), Some("1 overdue".to_string())),
+            ("todos due".to_string(), "3".to_string(), Some("1 overdue".to_string())),
+            ("routines running".to_string(), "1".to_string(), None),
+        ],
+        "{today}"
+    );
+    // Next: the running timer, her question, the thread that finished, the drafts a routine holds. One line each.
+    let next: Vec<(String, String)> = today["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["kind"].as_str().unwrap().to_string(), r["title"].as_str().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        next,
+        vec![
+            ("timer".to_string(), "Timer on Send the corrected payout file (card ‹redacted:card›)".to_string()),
+            ("question".to_string(), "Anna asks when payouts land. Reply with the FAQ?".to_string()),
+            ("done".to_string(), "Login fix thread".to_string()),
+            ("drafts".to_string(), "Slack desk has two drafts to look at".to_string()),
+        ],
+        "{today}"
+    );
+    for r in today["next"].as_array().unwrap() {
+        assert!(r["title"].as_str().unwrap().chars().count() <= 80, "a row is one line: {r}");
+        assert!(
+            r.as_object().unwrap().keys().filter(|k| ["at", "note"].contains(&k.as_str())).count() <= 1,
+            "one accessory: {r}"
+        );
+    }
+    assert_eq!(today["next"][1]["open"], "q41");
+    assert_eq!(today["next"][2]["open"], "n7");
+    let h = today["headline"].as_str().unwrap();
+    assert!(
+        h.starts_with("Three todos due or late, one overdue, two Jira tasks open, one overdue and one needs you"),
+        "{h}"
+    );
+    // The thread's finish opens as an item (her words and the offer), fetched now.
+    let item = http(&gw, "GET", "/v1/item/n7", Some(&token), None).json();
+    assert_eq!(item["item"]["kind"], "done", "{item}");
+    assert_eq!(item["item"]["would"]["text"], "Open a PR?");
+    // Nothing held: an empty day says so, and draws only the tile it has the data for.
+    exec(root, "DELETE FROM todos; DELETE FROM time_entries; DELETE FROM jira_issues; DELETE FROM routine_events; DELETE FROM routines; DELETE FROM assistant_news");
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    assert_eq!(st["today"]["headline"], "Nothing is due and nothing needs you.");
+    let labels: Vec<&str> = st["today"]["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, vec!["logged today", "todos due"]);
+    assert!(st["today"]["next"].as_array().unwrap().is_empty());
+    assert!(st["today"]["due"].as_array().unwrap().is_empty());
+}

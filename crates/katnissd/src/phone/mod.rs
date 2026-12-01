@@ -6,6 +6,7 @@
 //! the phone (a tap is their yes, D31, claimed once; the model never confirms), `laptop` is refused in words.
 
 pub mod events;
+mod today;
 mod view;
 mod voice;
 
