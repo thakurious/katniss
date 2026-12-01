@@ -4,7 +4,7 @@
 // canned ops and scripted scenarios (scripts/phone-mock-scenarios.mjs, taken from the phone canvas).
 //
 //   node scripts/phone-mock-gateway.mjs [--port 8787] [--scenario idle|inbox|confirm|slide|working|receipts|laptop|fresh|today]
-//                                       [--speed 1] [--pair-delay 1500]
+//                                       [--speed 1] [--pair-delay 1500] [--allow-host name.tailnet.ts.net]
 //   open http://127.0.0.1:8787/     (the pairing code is printed; GET /__mock/state shows the mock's insides)
 //
 // It is NOT the gateway: no auth beyond a token it mints itself, no daemon, no real data, no network beyond localhost.
@@ -35,7 +35,7 @@ const sha = (s) => createHash("sha256").update(s).digest("hex");
 const tick = () => new Promise((r) => setImmediate(r));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDelayMs = 0, pingMs = 20_000, pairDecision = "yes", log = () => {} } = {}) {
+export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDelayMs = 0, pingMs = 20_000, pairDecision = "yes", allowHosts = [], log = () => {} } = {}) {
   let SC = SCENARIOS[scenario] ? scenario : "idle";
   let S; // the laptop's picture: topics, previews, attention, today, presence, settings, devices, activity
   let events; // the last 200 events
@@ -373,9 +373,16 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
 
   const hostOk = (h) => {
     const p = server.address().port;
-    return h === `127.0.0.1:${p}` || h === `localhost:${p}`;
+    // `--allow-host <name>`: a name a `tailscale serve` in front of the mock answers to (any port), for trying it on a phone.
+    return h === `127.0.0.1:${p}` || h === `localhost:${p}` || allowHosts.includes(h.replace(/:\d+$/, ""));
   };
-  const originOk = (o) => !o || o === `http://127.0.0.1:${server.address().port}` || o === `http://localhost:${server.address().port}`;
+  const originOk = (o) => {
+    if (!o) return true;
+    const p = server.address().port;
+    if (o === `http://127.0.0.1:${p}` || o === `http://localhost:${p}`) return true;
+    const m = /^https:\/\/([^/:]+)(?::\d+)?$/.exec(o);
+    return !!m && allowHosts.includes(m[1]);
+  };
 
   const json = (res, status, body, headers = {}) => {
     const text = JSON.stringify(body);
@@ -740,6 +747,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
     scenario: arg("scenario", "idle"),
     speed: Number(arg("speed", 1)),
     pairDelayMs: Number(arg("pair-delay", 1500)),
+    allowHosts: arg("allow-host", "") ? arg("allow-host", "").split(",") : [],
     log: (s) => console.error(s),
   });
   console.log(`phone mock gateway on ${m.origin}  (127.0.0.1 only; not the real gateway)`);
