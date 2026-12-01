@@ -10,7 +10,6 @@
 //! way to hand back a WAV without taking the speaker, which would talk over a live conversation. The Shortcut says `said` in
 //! Siri's voice instead (its *Speak Text* action), and the reply says so.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,12 +28,31 @@ fn wait_of(d: &Daemon) -> Duration {
 /// The longest `said` a Shortcut is given.
 pub const SAID_MAX: usize = 600;
 
-/// How many times one of her calls was refused as the laptop's, during a phone turn (the Shortcut's `needs_laptop`).
-static REFUSALS: AtomicU64 = AtomicU64::new(0);
+/// The phone turns (by tag) one of whose calls was refused as the laptop's (the Shortcut's `needs_laptop`).
+static REFUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Called where a phone turn's call is refused with "That needs your laptop."
 pub fn note_refused() {
-    REFUSALS.fetch_add(1, Ordering::SeqCst);
+    let tag = crate::assistant::director::running_tag();
+    if tag.is_empty() {
+        return;
+    }
+    let mut r = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if !r.contains(&tag) {
+        r.push(tag);
+    }
+    let n = r.len();
+    if n > 64 {
+        r.drain(..n - 64);
+    }
+}
+
+fn was_refused(tag: &str) -> bool {
+    REFUSED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|t| t == tag)
 }
 
 fn ended(state: &str) -> bool {
@@ -186,16 +204,13 @@ enum Waited {
 /// Polls her turn until it ends or `limit` passes. A refusal counted while the turn ran is the laptop's `needs_laptop`.
 fn wait_for(tag: &str, limit: Duration) -> Waited {
     let end = Instant::now() + limit;
-    let mut baseline: Option<u64> = None;
     while Instant::now() < end {
         if let Some(t) = find(tag) {
-            // Turns run one at a time: from the moment this one is seen, what is refused is refused in it.
-            let base = *baseline.get_or_insert_with(|| REFUSALS.load(Ordering::SeqCst));
             if ended(t.state) {
                 if let Some((code, message)) = t.error.clone() {
                     return Waited::Error(code, message);
                 }
-                let refused = REFUSALS.load(Ordering::SeqCst) > base;
+                let refused = was_refused(tag);
                 return Waited::Finished(Box::new(t), refused);
             }
         }
