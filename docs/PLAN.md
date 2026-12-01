@@ -4393,3 +4393,356 @@ thread), `routines {live, running, waiting}` on the meeting events (`routines::b
 only by default, checked on Quickshell 0.3.2 / Qt 6.12), and the minimized pill's words take only the room its other parts
 leave (a long question pushed "1 thread" out). Checks: an offscreen run of the real widget against a fake daemon in every
 state (screenshots), island harness 54 ok, the running-name test.
+
+---
+
+## A33. Katniss on the phone (and the watch) (D67, proposed; planned 2026-12-01; nothing built, nothing exposed)
+
+The human (2026-12-01): "control Katniss via my iPhone … give commands via both voice and text … its UI will also need to be built
+(use Claude Design)", and "is it somehow possible to access Katniss via Apple Watch?". Not wanted: a Telegram/Slack bot or any
+third-party relay (privacy), iMessage. Designed on the canvas **"Katniss on the phone and the watch"** (Claude Design,
+a private Claude Design canvas; private until the human shares it): iPhone portrait 393×852, dark and light, from
+the Trowel design system's tokens. Boards: 1A–1C first run (install, pair, allow); 2A–2D the console (deck, hold to talk, working,
+receipts); 3A–3D confirm by tap, slide, refusal, away; 4A–4D Inbox, opened from a push, Today, the lock screen; 5A–5C Settings,
+what the phone may do, the Siri shortcut; 6A–6C light theme; 7 Apple Watch. The human signs it off before anything is built.
+
+**Recommendation, in one paragraph.** One authenticated HTTPS gateway reachable only over the human's tailnet (`tailscale serve`,
+never Funnel) that exposes the *same socket ops* the console uses, with the daemon (not the gateway) deciding what a phone may do,
+default-deny. Three faces on it: (1) a **Home Screen web app** (the console: text, hold-to-talk, deck, confirm cards, inbox, Today,
+settings, Web Push), (2) a **Siri Shortcut** ("Ask Katniss": Action Button, Back Tap, "Hey Siri"), (3) the **Apple Watch** through
+what the phone already gives it: mirrored push notifications (read-only) and the same Shortcut on the wrist *if* a 15-minute spike
+shows the watch can reach a tailnet address (unverified, §A33.11). A native app is not needed and would not fix the watch's network
+path. Build order: spikes → gateway + text console → push → inbox/Today/settings → voice in → Shortcut → watch.
+
+### A33.0 What was checked on 2026-12-01 (read-only; sources recorded in `docs/API-NOTES.md`)
+
+- **This machine.** `tailscale` 1.104.2 is installed and logged in; the tailnet has HTTPS certificates enabled and **an iPhone is
+  already a member**. `tailscale serve` **already publishes T3 Code on `:443`** (`/ → http://127.0.0.1:3773`, tailnet only), so the
+  gateway takes its own HTTPS port (a separate *origin*, so no cookie, storage or service-worker scope is shared with T3) and must
+  never run `serve reset`. `tailscale serve --help` (the installed version) lists `unix:/path` as a target. `ffmpeg` and `qrencode`
+  are installed. `Cargo.lock` already holds `hyper 1.12`, `hyper-util`, `http-body-util`, `rustls`, `ring` (reqwest's stack) and no
+  WebSocket crate. `katnissd` listens only on `katnissd.sock` with a same-uid check.
+- **iOS Web Push** (WebKit, "Web Push for Web Apps on iOS and iPadOS", 16 Feb 2023; "Meet Declarative Web Push", 27 Mar 2025;
+  firt.dev's iOS PWA notes, updated 13 Oct 2026): works only for a web app **added to the Home Screen** (iOS 16.4+); the permission
+  request must come from a **tap**; no Apple Developer membership needed; notifications show on the Lock Screen, in Notification
+  Center **and on a paired Apple Watch**; obey Focus; the Badging API works. **No silent push**: a push event that shows nothing
+  gets the subscription revoked, which Declarative Web Push (iOS 18.4+, payload `{"web_push": 8030, "notification": {…,
+  "navigate": …}}`, no service worker needed) avoids. Action buttons on web notifications on iOS are not supported (OneSignal's
+  FAQ: "No"; neither WebKit post lists them). Not found on the pages read: payload size limit, an HTTPS statement, VAPID by name
+  (`applicationServerKey` is in the example). Background Sync/Fetch: not available.
+- **Tailscale Serve** (tailscale.com/kb/1312/serve, the CLI reference): adds `Tailscale-User-Login`, `Tailscale-User-Name`,
+  `Tailscale-User-Profile-Pic`; **strips client-supplied copies**; absent for tagged devices and for Funnel; shared-in users get
+  them; "best practice to only have the service listen on localhost"; certificates by Let's Encrypt for the `*.ts.net` name, whose
+  **name is published in Certificate Transparency** (the machine name is already public if T3's HTTPS is on); `--bg` persists across
+  reboots. Not on the pages read: which HTTPS ports are allowed (443, 8443, 10000 is my recollection: spike P0), SSE/WebSocket
+  behaviour, request size and timeout limits, the iOS app's on-demand VPN.
+- **Voice in a Home Screen web app.** firt.dev's table lists Web Speech Recognition ✅ (14.5) and `getUserMedia` ✅ without an
+  installed-app caveat, but an Apple Developer Forums thread reports `webkitSpeechRecognition` working in Safari and **not once
+  added to the Home Screen** (Mar 2024, unanswered), and another (Aug 2025) reports `getUserMedia` recording only on the first
+  launch of an installed web app. `MediaRecorder` on iOS writes MP4/AAC (WebKit, Nov 2020). Where Safari's recognition runs (the
+  device or Apple's servers) is not stated anywhere I read. **Treated as unverified: spike P2 on the human's phone.**
+- **Apple Watch** (Apple Support 108300, "Use your Apple Watch without your iPhone nearby", and the Shortcuts guides): a Shortcut can
+  be shown on the watch ("Show on Apple Watch", "not all shortcuts are compatible") and run from the Shortcuts app, a **watch-face
+  complication**, a **Smart Stack widget**, the Siri watch face, and the **Action button on Ultra**; away from the iPhone the watch
+  uses Wi-Fi or its own cellular. **Not documented**: whether a watch Shortcut's web request goes through the paired iPhone,
+  whether the iPhone's VPN applies to it, which actions work on watchOS (Dictate Text, Get Contents of URL, Speak Text, Show
+  Result, Play Sound), run-time limits, and whether the watch can reach a tailnet address at all. Developer-forum reports of watch
+  requests failing with the phone away are conflicting (2023, 2026). Apple's networking page for watchOS 404'd.
+
+### A33.1 What the person should be able to do (the scenarios this phase is judged by)
+
+All on the human's iPhone, with real data; a "yes" on the phone is a tap.
+1. **First run (two minutes).** Open the laptop's address in Safari → Share → Add to Home Screen → open the app → it asks for the
+   8-character code the laptop shows ("pair my phone", `katniss phone pair`, or Settings → Phone) → the laptop asks "A phone named
+   *iPhone* is pairing, from your tailnet login. Allow?" → yes → name it, allow notifications (a tap), allow the microphone (a tap)
+   → she says "Paired."
+2. **Text.** "What's on my plate today?" → her `said` line and the card (Jira rows, a status glyph each), the deck behind it
+   ("3 of 3"); swipe sideways to flip back through earlier requests; a topic chip switches topic.
+3. **Hold to talk.** Hold the mic: her light listens (level, time); release: "Hearing", then working with one live step in words,
+   then the answer. "Move AD-2340 to done and tell Robin the Tidal links are fixed" runs at once (D64) with receipts: *Move back*,
+   *Edit*, *Open in T3*.
+4. **A preview.** "Reply to Jazer that I'll send it tonight" (mail) → a preview card with the whole message → **Yes** / **No**; a
+   tap is the person's confirm (D31); claimed once.
+5. **Something that can't be undone.** "Merge PR 412" → preview → *Slide to merge* (a second gesture on the phone); a Jira delete,
+   the same. What it must not do from a phone is refused in words: "That needs your laptop."
+6. **She asks you something.** The phone buzzes: "Anna's bug now has a thread in acme-… say yes or no" → tap → the app opens
+   on that item, content fetched now → *Yes*. The laptop's pill clears; the answer counts once.
+7. **A thread finished while you were out.** "Login fix thread finished; CI is green" → tap → her read of the reply and the
+   offered next step ("Open a PR?") → *Yes*.
+8. **Routine questions.** The Inbox lists what routines ask (D62) and what she holds for a yes, newest first; each answers in one tap.
+9. **Today.** Open the app in the morning: the brief (standup time, due todos, Jira counts, time logged, routines) as one card.
+10. **Siri.** Action Button → "Ask Katniss" → say "when is my standup" → the phone says her line (or plays her voice, Delia).
+11. **The laptop is asleep or the phone is off the tailnet.** The app says exactly which, keeps what you typed, queues nothing
+    silently, and shows what was waiting ("While you were away") when the laptop is back.
+12. **Lost phone.** "Revoke my phone" at the laptop (voice, CLI or panel): the phone is cut off within two seconds and its push
+    subscription is deleted. (Also remove it from the Tailscale admin console.)
+13. **Watch.** Raise the wrist: a mirrored notification (read-only); tap the complication "Ask Katniss", dictate, read her line.
+    (The last needs spike W0.)
+
+### A33.2 Architecture
+
+```
+iPhone: Home Screen web app / Siri Shortcut         Apple Watch: mirrored push; Shortcut (W0)
+          │  HTTPS, tailnet only (WireGuard)
+          ▼
+tailscale serve --https=8443 (TLS by Tailscale; adds Tailscale-User-Login; strips forged copies)
+          │  unix:$XDG_RUNTIME_DIR/katniss/gateway.sock (0600; only tailscaled, which is root, can connect besides us)
+          ▼
+katniss-gateway  (new crate + systemd --user unit, restartable alone)
+   static PWA files · POST /v1/op · GET /v1/events (SSE) · POST /v1/voice · POST /v1/shortcut · /v1/push · /v1/item/<id>
+          │  katnissd.sock: hello {scope: "phone", device: <id>}
+          ▼
+katnissd  phone::gate (default-deny, the daemon decides) → the same handlers the console uses
+   push.rs: Web Push sender (RFC 8030 + 8291 + VAPID 8292) ──► web.push.apple.com ──► the phone ──► the paired watch
+```
+
+- **The gateway is a thin translator**, never the judge. One connection per device session; `hello {scope: "phone"}` makes the
+  daemon apply `phone::gate` to every op (as `scope: "agent"` already applies `agent::gate`), so a gateway bug cannot widen what a
+  phone may do. It is a separate process so HTTP parsing is not in the daemon, and `systemctl --user stop katniss-gateway` is the
+  off switch (also `phone.enabled = false`, and "pause the phone for an hour").
+- **A Unix socket, not a TCP port.** `tailscale serve` takes `unix:` targets (installed help, 1.104.2), so no other local process or
+  user can reach the gateway or forge identity headers; the headers are still not trusted alone (below). Spike P0 confirms the
+  headers arrive on a `unix:` target; if not, fall back to `127.0.0.1:<port>` and rely on the device token.
+- **One origin of its own**, `https://<laptop>.<tailnet>.ts.net:8443` (spike P0 confirms the port is allowed). Never a path under
+  `:443` (that is T3's origin), never Funnel.
+- **Layers:** (1) the tailnet (and, optionally, a Tailscale ACL that lets only the iPhone reach `:8443`: the human's setting in the
+  admin console); (2) `Tailscale-User-Login` must equal the login recorded at pairing; (3) a **device token** (below); (4) the
+  daemon's gate; (5) previews and the person's tap/slide.
+
+### A33.3 Auth, pairing, revocation, limits
+
+- **Pairing** (`phone_pair` on the laptop, never from a phone): a one-time code of 8 base-32 characters (40 bits), valid 5 minutes,
+  single use, killed after 5 wrong tries, shown on the laptop (the console, CLI, or a QR from the installed `qrencode`, optional). The
+  phone posts the code to `/v1/pair`; the daemon then **asks the person on the laptop** ("A phone named iPhone is pairing from
+  <login>, 100.x.y.z. Allow?", a `system` preview, D31): the code alone is not enough. On yes the phone receives `{device, token}`:
+  256 random bits; the daemon stores only `SHA-256(token)` (`phone_devices`: id, name, kind `app|shortcut`, login, created, last
+  seen, last IP, push subscription, scopes). The app keeps the token in IndexedDB.
+- **Every request:** `Authorization: Bearer <token>`, `Tailscale-User-Login` matching, `Host` equal to the served name (DNS
+  rebinding), `Origin` equal to the served origin on POSTs (Bearer, not cookies, so CSRF has no ambient credential). A token is
+  rotated every 7 days on use (the old one lives 5 minutes more so a dropped response can't lock the phone out).
+- **Revocation** (`phone_revoke {device|name}`, a `system` capability, undoable only by pairing again): deletes the hash and the
+  push subscription, closes that device's streams; the next request is 401. A phone can revoke only itself; it cannot pair or list
+  others.
+- **Limits** (in the daemon): 60 ops a minute and 6 turns a minute per device; 5 failed authentications per source in 10 minutes →
+  15 minutes' lockout; the uploads' size caps (voice 60 s / 2 MB; text 8 kB); a single stream per device (a new one replaces the old).
+- **Trust model, stated plainly:** an *unlocked phone in the hand is the person*, as the unlocked laptop is. iOS gives a Home Screen
+  web app no app lock of its own. Step 8 tries a **passkey (WebAuthn) Face ID step-up** for slide-to-confirm and for opening Settings
+  (iOS support in Home Screen web apps unverified: spike P5); until then the controls are iOS's own lock, the refusals below and
+  quick revocation.
+- **Audit:** every phone call is logged (device, op, class, outcome, no payloads beyond the redacted op words), shown on the
+  laptop (Settings → Phone → Activity) and in the phone's own Settings (last 20).
+
+### A33.4 What a phone may do: the gate (default-deny; one verdict per op in the registry)
+
+The capability registry (A17.2) gains a `phone` verdict per op, checked by the coverage test (V2): an op with no verdict fails the
+build, and the default for anything new that is `person-only`, `hands`, `heal`, settings, sign-in or purge is `laptop`.
+
+| Verdict | Which | On the phone |
+|---|---|---|
+| `allow` | all `read` and `local` ops of the console (assistant turns, memory, search, todos, time, meetings, Today, Inbox, routines' questions, T3/Jira/Slack **as D64 runs them**, timers, `spend` ops with their call count said first) | runs; `local` offers Undo 30 s |
+| `tap` | `outside` and `system` previews: mail, other Slack/Jira writes, starting a recording, a routine's draft | preview card; **Yes** is the person's confirm (D31), claimed once |
+| `slide` | what can't be taken back and D64 still asks about: `t3_pr_merge`, `jira_delete_*`, `jira_release_version`, `t3_project_remove`, `t3_connect`, deleting a Slack message | preview card; **slide** (a second deliberate gesture, then 3 s *Undo send* where the op allows) |
+| `laptop` (refused: `forbidden`, reason `needs_laptop`, "That needs your laptop") | D66's `hands` (shell, keys, windows, files, screen, `sudo`, root), `heal` (D65: snapshots, restart, apply, restore), `settings` writes (except this phone's own notification choices), integration sign-ins and purges, `forget`, vault deletes, the voiceprint, clipboard history and anything derived from it (D38 stays on the laptop), social posts (D26: ↵ at the laptop), anything in her NEVER rows, secrets of any kind | never offered a preview; she says why in words |
+
+- **Her tool list does not change** (A22.4: the cached prefix stays byte-stable). The refusal is at call time, and the turn's "Now"
+  block says "this turn is from the phone: shell, windows, files, root, self-care, settings and the clipboard can't run here".
+- **Previews are confirmed by id** (`pending_confirm {id}`), never "the visible tab holds the floor": the floor is the laptop's
+  (A21.5). A bare spoken "yes" is **not** read as a confirm on the phone (D57 (2) stays for the laptop). Voice on the phone is a
+  request, like typing.
+- **D58 and D64 on the phone** (recommended, the human's veto): a typed or spoken phone turn is **not** text mode. T3, Jira and
+  Slack run at once as D64 says; everything else that D58 would run unasked waits for a tap or slide. Reason: a thumb or a
+  mis-heard clip in a pocket costs more than a keypress at the desk. `phone.text_runs = true` makes phone text follow D58.
+- **Her replies never speak aloud in the room**: phone turns carry `speak: false` for the laptop's speakers.
+- **What the phone is sent:** the deck and cards of the console, redacted again (§1.6); blocks of kind `clipboard`, `hands`
+  receipts with paths, `screen` images are replaced by "Shown on your laptop only"; window titles never.
+- **Shortcut tokens** (kind `shortcut`) get less: reads, `local` changes and a turn; anything `outside` or D64-class becomes a
+  preview waiting in the app, announced by a push ("Tap to confirm"), because a Shortcut can be shared with its token inside.
+
+### A33.5 Protocol (the gateway's HTTP, all JSON, `/v1`)
+
+| Endpoint | Does |
+|---|---|
+| `GET /` and static | the PWA: `manifest.webmanifest` (`display: standalone`, `id`), a service worker (shell cache only), `tokens.css` compiled from `design/system/tokens.json` |
+| `GET /v1/hello` | protocol version, the served origin, VAPID public key, the phone's verdict table (`allow|tap|slide|laptop` per op group, so the app greys what it can't do), server time |
+| `POST /v1/pair {code, name}` | the pairing above → `{device, token}` |
+| `POST /v1/op {op, params}` + `Idempotency-Key` | any op the gate lets through; the reply is the socket's (`ok`, `said`, data, or `error` with a code from the closed set plus words, V8); the key makes a retry after a dropped connection safe for 10 minutes (V7) |
+| `GET /v1/events` (**SSE**, `Last-Event-ID`) | the console's event stream (`assistant`: listening, hearing, step, say, card, preview, receipt, attention, news; `meeting`; `routine`; `pending`), each with an id; a ping every 20 s; the gateway keeps the last 200 per device, and a client that is further behind calls `GET /v1/state` (deck, topics, waiting previews, attention, Today) |
+| `POST /v1/voice` | hold-to-talk audio (below) → `{turn}`; her words arrive on the stream |
+| `POST /v1/shortcut {text, speak?: "none|audio"}` | one request, one answer: `{said, state: "done|preview|needs_laptop|asleep"}` and, with `audio`, `GET /v1/audio/<turn>.wav` (Phonon, Delia) |
+| `POST /v1/push` / `DELETE` | store or drop this device's push subscription |
+| `GET /v1/item/<id>` | the content behind a push (a preview, a question, a thread's reply), fetched after opening, redacted |
+
+- **SSE and POST, not WebSocket**: no WebSocket crate in the lockfile; SSE is a streaming `hyper` body; `Last-Event-ID` makes
+  resume trivial; and iOS suspends a backgrounded web app, so the page reconnects on `visibilitychange` and replays by id anyway.
+  (Whether `serve` buffers SSE: spike P0.)
+- **The same events the console draws**: the phone's deck is the daemon's topics; a turn started on the laptop shows on the phone
+  and the reverse. The phone's own front topic changes nothing on the laptop. Her words arrive with the D57 reveal plan when she
+  speaks to the phone; when voice is off they simply appear.
+
+### A33.6 What the daemon changes
+
+- `hello {scope: "phone", device}`, `phone::gate`, the registry's `phone` verdict (default-deny), turns with `source: "phone"` and
+  `"phone_voice"` (accepted next to `voice|typed|cli`), `speak: false` forced.
+- Ops, each with a capability entry and `said` (V2, V8): `phone_pair`, `phone_list`, `phone_revoke`, `phone_pause`, `phone_test`
+  (a test push), `phone_state` (what the phone's `GET /v1/state` assembles). **One tool**, `phone {action}`, like `heal` and `hands`;
+  her tool list was at 69 989 of 70 000 bytes when last measured (PROGRESS 2026-12-01 noon; `hands` and `heal` came after), so **room is made first** (A22.5's diet; the step-2 acceptance is the budget test
+  passing with it in). Until then `phone` is reachable from the CLI, the panel and the phone's settings, with its capability row
+  stating the budget reason.
+- `push.rs` (below), `ears` takes audio from the phone (A33.8), a `presence` signal (idle, locked, lid closed, console touched
+  within 3 minutes: `state.rs` already knows idle and sleep), `phone_devices` and `phone_push` tables.
+- Idempotent, restart-safe: pairing codes and revocations are rows, pushes are keyed by the item's event id (never sent twice).
+
+### A33.7 Push: her proactive messages
+
+- **Kinds:** `ask` (a routine's question, her yes/no, a question a thread asked), `done` (a T3 run ended, CI result), `news`
+  (followed Slack/Jira), `brief` (a morning brief routine, a meeting about to start). Each is a row of Settings → Notifications.
+- **When** (the A18.5 manners plus presence): items wait on the laptop first (she says them at a pause). A push goes out only for
+  `ask` and `done` and only if the item is still unanswered **and** the person isn't at the laptop (idle ≥ 2 minutes, locked, lid
+  closed, or no console touch for 3 minutes) **and** the quiet rules allow it (`quiet_set`, Do Not Disturb, the phone's own quiet
+  hours). One push per item (event id), `Topic` set so a newer state replaces an older one, TTL 1 hour for `ask`.
+- **What the push carries** (the human's rule): **a short redacted line and an id**: ≤ 90 characters, the same line her pill shows,
+  run through §1.6 again plus: URLs, e-mail addresses and long digit runs removed; no clipboard, mail or Slack body text. The
+  payload is encrypted to the device (RFC 8291) so Apple's relay sees only ciphertext, size and timing. `phone.push_detail =
+  "generic"` replaces the line with "Katniss needs you" (recommended if the iPhone shows previews while locked: iOS Settings →
+  Notifications → Show Previews: When Unlocked). The content is fetched after opening (`/v1/item/<id>`): if the phone is off the
+  tailnet the notification still showed its line and the app says "Connect to Tailscale to read more".
+- **Format:** Declarative Web Push on iOS 18.4+ (no service worker needed for display, no revocation penalty, `navigate` opens the
+  item), `app_badge` = what needs you; the service worker is for the shell cache. For 16.4–18.3 the same events go to a
+  classic `push` handler that always calls `showNotification`. *Assumption to confirm: the human's iPhone is on iOS 18.4 or later.*
+- **No action buttons** on iOS web notifications: the notification is tap-to-open; Yes/No live in the app (and on the watch the
+  mirrored notification is read-only).
+- **The one external hop**: the push goes laptop → `web.push.apple.com` (the endpoint iOS itself gives the app) → the phone.
+  Content is end-to-end encrypted; this is not a relay of *content* but it is Apple's service, and the plan says so (D67).
+
+### A33.8 Voice in on the phone
+
+- **Recommendation: record on the phone, understand on the laptop.** The audio goes (over the tailnet) to her own ears: whisper
+  turbo `-l en` + the cleanup + the knowledge vocabulary (D39, D44), because the human's names, Jira keys and projects are what
+  mishearing breaks (A17.4's measurements), and because the Web Speech API is unreliable in Home Screen apps (above) and would
+  send audio to Apple. Same pipeline, same accuracy gate.
+- **Capture:** on the mic button's press (a user gesture, as iOS requires, and the stream stopped on release because of the
+  relaunch bug reported in Aug 2025) `getUserMedia` → an `AudioWorklet` that resamples to **16 kHz mono s16** and POSTs ~250 ms
+  chunks to `/v1/voice` while held (≤ 60 s); the phone also sends `assistant_begin` on press, so the daemon loads whisper while
+  you speak, as the talk key does (the audio feeds the same warm helper as `pw-record` does: an `ears::Source::Phone`). Fallback if
+  the worklet fails on iOS: `MediaRecorder` (`audio/mp4`, AAC) and `ffmpeg` (installed) decodes on the laptop. Another fallback
+  that works on day one with no code: the iOS keyboard's own dictation key in the text field (Apple's dictation, not ours).
+- **The speaker check does not apply**, and I recommend skipping it: the voiceprint was enrolled from the laptop's `me` tracks, a
+  different microphone and channel (it would reject the person), and the phone's gate is the authenticated device plus a
+  deliberate hold. A phone voice turn is a typed-equivalent request (A33.4), so nothing depends on "voice proves who".
+- **Speed:** press → text should be what the talk key gives (warm whisper 0.3–1.3 s) plus the tailnet round trip (tens to a few
+  hundred ms).
+- **Her voice back** (step 6, optional, off by default, D60's mode): the first tap unlocks audio in the web app; a per-turn
+  `GET /v1/audio/<turn>.wav` streams Phonon's Delia; with earbuds, the D57 timeline applies to the phone's own text.
+
+### A33.9 Away, asleep, offline
+
+| State | What the app shows and does |
+|---|---|
+| Laptop awake, phone on the tailnet | normal |
+| **Laptop asleep or off** (`tailscaled` and `katnissd` are down: nothing here depends on it being awake, §1.3) | "Your laptop is asleep." The composer keeps your draft; **nothing is queued silently** (a command that runs 40 minutes later is a surprise): *Send when it's back* is an explicit switch and the app says how late it ran. Pushes can't be sent while it sleeps; at wake the daemon sends one **"While you were away"** digest of what is still unanswered (A18.5's after-a-call pattern), never the old pushes again |
+| **Phone off the tailnet** (Tailscale off) | the app shell opens from cache, says "Can't reach your laptop. Open Tailscale", keeps the last deck read-only; pushes still arrive (they come through Apple, not the tailnet) and show their line |
+| Gateway down, daemon up | "The phone gateway is stopped" (the daemon says so on the laptop too) |
+| Revoked | the next call is 401 → the pairing screen with "This phone was removed" |
+| Wake the laptop from the phone | **not possible** over a tailnet without another always-on machine (Wake-on-LAN from a Pi or router): out of scope, noted |
+
+### A33.10 Security and privacy, in short
+
+- Reachable only by tailnet members; refused for everything not in the verdict table; a stolen phone is a revocation away (and a
+  Tailscale-admin removal); nothing a model sees is sent to a new place (the phone is the person's own surface, not a model).
+- Redaction (§1.6) before anything is written to the phone's stream or a push; window titles, clipboard history, screenshots and
+  secrets never; a push carries ≤ 90 redacted characters and an id.
+- Tokens, subscription endpoints and the VAPID private key are secrets: `0600`, never logged or traced; tokens hashed at rest.
+- The web app loads no third-party script, font or image (a strict CSP: `default-src 'self'`), so there is nothing to steal a
+  token with; the service worker caches only the shell.
+- The `*.ts.net` name is public in Certificate Transparency (already true if T3's HTTPS is on).
+- Threat notes: DNS rebinding (Host check), CSRF (Bearer + Origin), replay (TLS + idempotency keys), brute force (40-bit code,
+  5 tries, 5 minutes, plus the laptop's yes), another tailnet member or shared node (device token + login check), the same laptop's
+  other users (a `0600` socket).
+
+### A33.11 The Apple Watch (the honest answer)
+
+**Yes, partly, without a native app; the wrist can be a read-and-ask surface, and whether it can *ask* depends on one thing nobody
+documents: whether the watch can reach a tailnet address.**
+
+| Way | Needs | Verified? | What you get |
+|---|---|---|---|
+| **Mirrored push** | nothing beyond A33.7 | WebKit says web-app notifications show "on a paired Apple Watch"; behaviour of a web notification on the wrist (text length, tap target) not seen | Read her question or result on the wrist. **Read-only**: iOS web push has no action buttons; answering means picking up the phone |
+| **A Shortcut on the watch** (Dictate → Get Contents of URL → Show Result / Speak) | W0 passes, a `shortcut` token | Apple confirms Shortcuts can run on the watch, from a complication, Smart Stack, Siri face, Ultra's Action button; **not** which actions are allowed or the network path | Ask by voice from the wrist, read her `said` line |
+| A native watchOS app | Xcode, a Mac, a $99/year developer account | not possible from this Linux laptop | would still need the iPhone to relay to the tailnet; **not recommended** |
+| A public Funnel endpoint for the watch only | a separate wrist-only read-only token | possible, **I recommend against**: it puts a login-less internet endpoint on a machine that holds her hands | reachable from the watch's own Wi-Fi or cellular |
+
+**The network question, plainly.** The watch has no Tailscale. A request from a watch Shortcut leaves through the iPhone
+(Bluetooth/Wi-Fi proxy) when it is nearby, or through the watch's own Wi-Fi or cellular. Apple's pages don't say whether the iPhone's
+VPN applies to the proxied request, and a `*.ts.net` name resolves only through the tailnet's DNS. I recall reports that watch
+traffic does not use the iPhone's VPN, but I could not verify that from a primary source, so **assume it can't reach the
+tailnet until W0 shows it can**.
+
+**Spike W0 (the human's hands, about 15 minutes, no code, nothing new exposed):** on the iPhone make a Shortcut with two actions,
+*Get Contents of URL* of T3's existing tailnet address (it is already served) and *Show Result*; add it to the watch ("Show on
+Apple Watch"). Run it (a) on the iPhone with Tailscale on (control), (b) on the watch with the iPhone nearby, (c) on the watch with
+the iPhone in airplane mode and the watch on Wi-Fi, (d) on the watch on cellular if it has it. Record, per case, the result (a page
+or an error) and the time. T3 asks for a login, so *any* response (a login page or a 401) means the address was reached.
+
+**Recommendation:** ship push mirroring with A33.7 (it is free), run W0 before step 7, and build the wrist Shortcut only if (b)
+passes (the phone relays through its VPN). A pass in (c) or (d) would mean the tailnet name is reachable without the phone, which
+is a finding to review before anything else (it would mean the endpoint is more public than intended), not a green light. If W0
+fails everywhere the wrist stays read-only, which is a fine place to stop.
+
+### A33.12 The Siri Shortcut (iPhone)
+
+- **Recipe** (Settings → Shortcut in the app shows it with *Copy URL* and *Copy token* buttons; no signed `.shortcut` file can be
+  made on Linux): *Dictate Text* → *Get Contents of URL* (POST, JSON `{text: <Dictated Text>}`, header `Authorization: Bearer <token>`)
+  → *Get Dictionary Value* `said` → *Speak Text* (Siri's voice) or *Show Result*. Named "Ask Katniss", it is also "Hey Siri, ask
+  Katniss"; assign the Action Button or Back Tap in iOS Settings.
+- **Her voice** (optional): `speak: "audio"` returns an audio URL; *Get Contents of URL* then *Play Sound*. Whether Shortcuts plays a
+  fetched WAV on iOS and on the watch is unverified (spike S1).
+- **When the answer is a preview** the Shortcut says "I've put it in Katniss for you to confirm" and the gateway sends a push; the
+  tap opens the web app (a Shortcut's *Open URL* opens Safari, not the installed web app, as far as I know: spike S2).
+
+### A33.13 Fit with the rules
+
+- **D40/V1–V12:** the gateway and the PWA hold no logic; every action is an existing op through `POST /v1/op`; new ops carry capability
+  entries and `said`; the phone verdict is in the registry; one fake-model assistant test per new capability; errors are the closed
+  code set plus words (`forbidden` with reason `needs_laptop`; add `asleep`, `revoked` as reasons, not new codes).
+- **D31:** a tap or slide is the person's confirm, by id, once; the model never confirms; the spoken yes is the laptop's.
+- **Tool budget:** the phone adds ops, not tools, except `phone {action}` after room is made (A33.6).
+- **A28:** the phone shows the same deck: a topic-chip strip, one card in front with the edges of earlier ones, "N of M", horizontal
+  swipe flips, vertical scroll is inside the card; minimized mode doesn't exist on a phone (the lock screen is the minimized form).
+- **Design system:** tokens from `design/system/tokens.json` (the phone follows the iPhone's dark/light; "match the laptop's theme"
+  is later), Inter + JetBrains Mono from the same families, one accent, status glyphs not words, rows one line, touch targets ≥ 44 px.
+  Keyboard rules have touch equivalents: ↵ → the primary button; Esc → back/close sheet; Ctrl K action panel → a bottom sheet; Ctrl 1–9
+  → chips; ConfirmSheet → a bottom sheet (slide for `slide`); Toast above the composer. New components get `design/system/` sections
+  when built (`PhoneShell`, `HoldToTalk`, `SlideToConfirm`, `DeckCard`).
+- **Where built:** `crates/katniss-gateway` (Rust), `crates/katnissd/src/{phone,push}.rs`, `ui/phone/` (plain ES modules, CSS from the
+  tokens, a hand-written service worker: **no framework, no bundler, no npm dependencies**), tests in `crates/katniss*/tests`,
+  `scripts/phone-*.mjs` (Node), and Playwright (already on this machine) for screenshots in light and dark at 393×852.
+
+### A33.14 Dependencies (the human's yes needed, CLAUDE.md)
+
+Smallest option, recommended: promote four crates **already in `Cargo.lock`** to direct dependencies, adding no new crate to the build:
+`hyper` (server, `http1`), `hyper-util`, `http-body-util` for `katniss-gateway`, and `ring` for the Web Push sender (ECDSA P-256 VAPID
+signature, ECDH P-256, HKDF-SHA256, AES-128-GCM: all of RFC 8291/8292; `base64` and `reqwest` are already direct). Rejected: a
+hand-written HTTP/1.1 parser on tokio (parsing bugs in the auth edge), `axum`/`tower` (more surface), the `web-push` crate (openssl and
+more), a WebSocket crate (SSE does the job). Not needed: a JavaScript framework, a QR crate (`qrencode` is installed and optional).
+
+### A33.15 Order of work (each step ends when its acceptance is shown with command output in `PROGRESS.md`)
+
+| # | Step | Acceptance (measurable) |
+|---|---|---|
+| 1 | **Spikes, no product code**: **P0** `tailscale serve` on a stub: `:8443` allowed, a `unix:` target gets `Tailscale-User-Login`, SSE flows 5 minutes unbuffered, a 2 MB POST passes, iPhone Safari loads it with no warning. **P1** Web Push from a stub: a Declarative push (and a classic one) arrives on the lock screen in < 5 s, mirrors to the watch, its tap opens the route. **P2** hold-to-talk in the Home Screen app: 20 launches (incl. after backgrounding), ≥ 19 record; audio reaches whisper intact. **W0** (above). **S1/S2** Shortcut audio and deep link | a table of results per spike in `docs/API-NOTES.md`; any failure changes the plan before step 2 |
+| 2 | **Gateway, gate, pairing, text console.** `katniss-gateway`, `phone::gate`, the registry verdicts, `katniss phone pair\|list\|revoke`, SSE, the web app's console, confirm cards; make room in her tool list | (a) a real "what's on my plate today?" from the phone returns `said` + a card within 300 ms of the laptop's console time; (b) a mail preview confirmed by tap sends exactly one mail to a fake; (c) the coverage test: every op has a phone verdict and every `laptop` op is refused with `needs_laptop` through the real gateway; (d) revoke drops the stream in ≤ 2 s and the next call is 401; (e) rate-limit and bad-origin tests; (f) `her_tool_list_stays_small` passes with `phone` in; no network or model in CI |
+| 3 | **Push**: `push.rs`, RFC 8291 + VAPID, presence rules, redaction, digest, badge | the RFC 8291 §5 example vector reproduces byte for byte; a table-driven test of when a push is sent (away, idle, quiet, answered, repeated); a payload never exceeds 90 chars or contains a URL/e-mail/long number (property test); live: a routine's question reaches the iPhone in < 5 s and its tap opens the item |
+| 4 | **Inbox, Today, Settings** per the signed-off canvas | the harness screenshots match the canvas boards in both themes; `ds-lint` (phone CSS uses tokens only) |
+| 5 | **Voice in**: `/v1/voice`, `ears::Source::Phone`, the worklet | the 11-request English set recorded on the iPhone: 11/11 key terms and names after the cleanup (A17.4's gate), names ≥ 14/15 on `--set names`, press → text p50 ≤ 2.5 s |
+| 6 | **Shortcut**: `/v1/shortcut`, the `shortcut` token, the recipe page, optional audio | Action Button → dictated "when is my standup" → `said` spoken in ≤ 6 s p50 on Wi-Fi; a destructive request answers "preview waiting" and pushes |
+| 7 | **Watch**, per W0 | mirrored notifications verified on the wrist; if W0 (b) passed, the wrist Shortcut works with the phone nearby (and says plainly when it can't reach) |
+| 8 | **Hardening**: passkey step-up (P5), token rotation, audit views, 24 h soak | a soak with the phone on and off the tailnet and the laptop sleeping: no duplicate push, no stuck stream, no unanswered preview lost |
+
+### A33.16 Costs and what needs the human
+
+- **Model use:** none new; phone turns are the director's turns (same calls, D5, counted in `katniss usage`). No live calls in CI.
+- **The human's approvals** (D67): the four direct dependencies; a second `tailscale serve` (a persistent config change of the
+  human's own Tailscale, never run by an agent) and, if wanted, a Tailscale ACL; installing the PWA, the iOS permissions and the
+  Shortcut by hand; the push hop through Apple; the canvas sign-off; an agent-built `ui/phone/` and a unit for the gateway
+  (`systemctl --user enable` is the human's, with a backup and a REVERT note, as CLAUDE.md says for live config).
+- **Not needed:** an Apple Developer account, a Mac, Xcode, any relay, any new subscription.

@@ -358,3 +358,38 @@ Verified accepted shapes: `hl.dsp.focus({ window = "address:0x…" })` (also `di
 `hl.dsp.pass({ window })`. **Careful:** an unknown field is ignored, not rejected, by `window.close` and `window.fullscreen`
 (`close({bogus=1})` returned `ok`): never probe a dispatcher that acts on the active window. `fullscreen`'s fields are not
 known (not offered). Whether `send_shortcut` takes `key = "mouse:272"` for a click is **not verified live** (it would click).
+
+## Phone and watch (read 2026-12-01 for A33 / D67; only what the pages say, `?` = not found)
+
+- **Web Push on iOS**: WebKit blog "Web Push for Web Apps on iOS and iPadOS" (16 Feb 2023, iOS/iPadOS 16.4): Home Screen web apps
+  only; permission request must be "in response to direct user interaction"; no Apple Developer Program needed; shows on the Lock
+  Screen, Notification Center and "a paired Apple Watch"; Focus integration; Badging API (`setAppBadge`) works. WebKit blog "Meet
+  Declarative Web Push" (27 Mar 2025, iOS 18.4): payload `{"web_push": 8030, "notification": {title, navigate (both required),
+  body, lang, dir, silent, app_badge, …}}`; no service worker needed to display; "no silent push messages are allowed"; the old model
+  revokes a subscription whose push event shows no notification. `?` payload size limit, HTTPS, VAPID wording, action buttons.
+  OneSignal's FAQ lists action buttons as "No" for iOS Safari web push. Apple's "Sending web push notifications in web apps and
+  browsers" page returned only its title. The WebKit post says to allow `*.push.apple.com` for servers (the sender posts there).
+- **iOS web app features** (firt.dev/notes/pwa-ios, updated 13 Oct 2026): Web Push 16.4 installed-only; Declarative Web Push 18.4;
+  App Badging 16.4; Background Sync/Fetch ❌; Wake Lock 16.4 (installed 18.4); WebSockets ✅; Web Speech Recognition ✅ 14.5 (no
+  caveat in the table); `getUserMedia` ✅ 13.0; MediaRecorder ✅. Apple Developer Forums thread 748048 (Mar 2024, no replies):
+  `webkitSpeechRecognition` works in Safari, not after Add to Home Screen. Thread 797987 (Aug 2025): recording works on the first
+  launch of the installed web app and not on relaunch until the phone restarts. WebKit "MediaRecorder API" (23 Nov 2020): MP4,
+  H.264 and AAC, feature-detect with `isTypeSupported`. `?` where recognition runs, the permission prompt per launch, the 7-day
+  storage rule for Home Screen apps, SSE/WebSocket behaviour when suspended, AudioWorklet at 16 kHz. **All of these are spike P2.**
+- **Tailscale Serve** (kb/1312/serve, CLI reference `tailscale serve`): `--https=<port>` (default); `--bg` persists across reboot;
+  "only `http://127.0.0.1` is supported for proxies" on the doc page, **but the installed 1.104.2 `tailscale serve --help` lists
+  `unix:/var/run/myservice.sock` as a target** (installed help wins); identity headers `Tailscale-User-Login`,
+  `Tailscale-User-Name`, `Tailscale-User-Profile-Pic` (stripped if client-supplied; absent for tagged devices and Funnel; shared-in
+  users get them); the same port can't be Serve and Funnel at once; certificates by Let's Encrypt for the `*.ts.net` name,
+  published in Certificate Transparency; `tailscale serve reset` resets everything (this laptop's `:443 → 127.0.0.1:3773` is T3's).
+  `?` the allowed HTTPS ports (my recollection 443/8443/10000), SSE/WebSocket buffering, size and timeout limits, iOS on-demand VPN,
+  whether a `unix:` target still receives identity headers. **Spike P0.**
+- **Apple Watch** (Apple Support 108300, published 17 Sep 2026; "Use shortcuts on Apple Watch", "Run shortcuts from Apple Watch", "Use
+  the Action button on Apple Watch Ultra"): the watch uses Wi-Fi, or cellular on a cellular model, when the iPhone is away; a
+  shortcut shows on the watch via "Show on Apple Watch" ("not all shortcuts are compatible"); runs from the Shortcuts app, a
+  complication, a Smart Stack widget, the Siri face, the Action button (Ultra). `?` the iPhone proxy and VPN behaviour, action
+  compatibility (the page "About actions in complicated shortcuts" was not fetched), limits, tailnet reachability. Developer forum
+  threads 107964 / 2023 / 843751 (2026) disagree about phoneless networking. **Spike W0.**
+- **Web Push crypto** (RFC 8030 delivery, RFC 8291 `aes128gcm` encryption, RFC 8292 VAPID): all of it is ECDH P-256, HKDF-SHA256,
+  AES-128-GCM and an ES256 JWT; `ring` provides each; RFC 8291 §5 has a full worked example to test against. Not fetched here; read
+  the RFCs before step 3.
