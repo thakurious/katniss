@@ -141,10 +141,15 @@ fn audit(d: &Daemon, device: &str, op: &str, class: &str, reply: &Value) {
     } else {
         reply["error"]["code"].as_str().unwrap_or("error")
     };
-    let words = reply["said"]
-        .as_str()
-        .or_else(|| reply["error"]["message"].as_str())
-        .unwrap_or("");
+    // A Shortcut's answer is her words about what the person asked: the log keeps only how it ended (done, preview, ...).
+    let words = if op == "phone_shortcut" {
+        reply["state"].as_str().unwrap_or("")
+    } else {
+        reply["said"]
+            .as_str()
+            .or_else(|| reply["error"]["message"].as_str())
+            .unwrap_or("")
+    };
     core::audit(
         &d.db(),
         device,
@@ -197,7 +202,11 @@ pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
                         p.get("listener").and_then(Value::as_str).unwrap_or("phone"),
                     ) =>
                 {
-                    // The Shortcut's token isn't the app's, nor the app's the Shortcut's: each opens its own door only.
+                    // The watch's token on the phone's door is a removed phone, as before; the Shortcut's token and the app's are
+                    // not each other's: each opens its own door only, and the words say so.
+                    if a.device.kind == core::KIND_WATCH {
+                        return fail(id, Code::Forbidden, "revoked", "This phone was removed.");
+                    }
                     fail(
                         id,
                         Code::Forbidden,

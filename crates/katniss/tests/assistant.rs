@@ -6728,23 +6728,16 @@ fn a33_the_edge_refuses_a_bad_host_a_bad_origin_a_big_body_and_too_many_calls() 
             "{bad} is not echoed"
         );
     }
-    // Later steps are answered in the closed set, with words, not a 404.
-    for (m, path) in [
-        ("POST", "/v1/voice"),
-        ("POST", "/v1/shortcut"),
-        ("POST", "/v1/push"),
-        ("DELETE", "/v1/push"),
-    ] {
-        let r = http(&gw, m, path, Some(&token), Some(json!({})));
-        assert_eq!(
-            (r.status, r.json()["error"]["code"].as_str()),
-            (503, Some("not_ready")),
-            "{path}"
-        );
-        assert!(r.json()["error"]["message"]
-            .as_str()
-            .is_some_and(|s| s.len() > 10));
-    }
+    // Later steps are answered in the closed set, with words, not a 404 (the Shortcut and push are built: the a40 tests).
+    let r = http(&gw, "POST", "/v1/voice", Some(&token), Some(json!({})));
+    assert_eq!(
+        (r.status, r.json()["error"]["code"].as_str()),
+        (503, Some("not_ready")),
+        "/v1/voice"
+    );
+    assert!(r.json()["error"]["message"]
+        .as_str()
+        .is_some_and(|s| s.len() > 10));
     assert_eq!(
         http(&gw, "GET", "/v1/nothing", Some(&token), None).status,
         404
@@ -7954,7 +7947,7 @@ fn a40_the_shortcut_answers_in_one_request_previews_what_changes_something_and_i
             m,
             path,
             Some(&token),
-            Some(json!({"op": "todo_list", "params": {}})).filter(|_| m == "POST"),
+            (m == "POST").then(|| json!({"op": "todo_list", "params": {}})),
         );
         assert_eq!(r.status, 403, "{m} {path}: {:?}", r.json());
         assert_eq!(r.json()["error"]["reason"], "wrong_token", "{m} {path}");

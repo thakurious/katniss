@@ -87,7 +87,7 @@ pub fn seal_message(
     let mut record = plaintext.to_vec();
     record.push(0x02); // the delimiter of the last record
     if pad_to > 0 {
-        while record.len() % pad_to != 0 {
+        while !record.len().is_multiple_of(pad_to) {
             record.push(0);
         }
     }
@@ -396,7 +396,7 @@ pub fn send(
         headers.push(("Topic", t.clone()));
     }
     match katniss_connect::http::post_bytes("the push service", &sub.endpoint, &headers, body, 15) {
-        Ok((201 | 202 | 200, _)) => Outcome::Sent,
+        Ok((200..=202, _)) => Outcome::Sent,
         Ok((404 | 410, _)) => Outcome::Gone,
         Ok((status, _)) => Outcome::Refused(status),
         Err(_) => Outcome::Unreachable,

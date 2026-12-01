@@ -459,17 +459,28 @@ fn recent_sends(d: &Daemon, device: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// One message to push: the item's id (its fetch address and the push's `Topic`), the line, the badge, how urgent.
+struct Msg<'a> {
+    id: &'a str,
+    line: &'a str,
+    badge: usize,
+    urgent: bool,
+}
+
 /// Delivers one message to one phone's push service (blocking). A subscription the service says is gone is dropped.
 fn deliver(
     d: &Daemon,
     cfg: &katniss_core::config::Config,
     dev: &katniss_core::phone::Device,
     sub: &Subscription,
-    id: &str,
-    line: &str,
-    badge: usize,
-    urgent: bool,
+    m: &Msg<'_>,
 ) -> Outcome {
+    let Msg {
+        id,
+        line,
+        badge,
+        urgent,
+    } = *m;
     let Some(key) = push::vapid(&d.paths.data_dir) else {
         return Outcome::Refused(0);
     };
@@ -600,7 +611,13 @@ pub fn tick(d: &Arc<Daemon>) -> usize {
                        "headline": format!("{} things are waiting for you. They are in your Inbox.", rest.len()),
                        "fetched_at": now() * 1000}),
             );
-            let out = deliver(d, &cfg, dev, sub, &id, &words, badge, true);
+            let msg = Msg {
+                id: &id,
+                line: &words,
+                badge,
+                urgent: true,
+            };
+            let out = deliver(d, &cfg, dev, sub, &msg);
             if out == Outcome::Sent {
                 sent += 1;
                 for it in &rest {
@@ -614,16 +631,13 @@ pub fn tick(d: &Arc<Daemon>) -> usize {
             singles.extend(rest);
         }
         for it in singles {
-            let out = deliver(
-                d,
-                &cfg,
-                dev,
-                sub,
-                &it.id,
-                &it.line,
+            let msg = Msg {
+                id: &it.id,
+                line: &it.line,
                 badge,
-                it.kind == Kind::Ask,
-            );
+                urgent: it.kind == Kind::Ask,
+            };
+            let out = deliver(d, &cfg, dev, sub, &msg);
             match out {
                 Outcome::Sent => {
                     sent += 1;
@@ -703,7 +717,13 @@ pub fn test(
         &id,
         json!({"id": id, "kind": "notice", "title": "Test", "headline": "This is the test notification you asked for.", "buttons": [], "fetched_at": now() * 1000}),
     );
-    match deliver(d, &cfg, dev, &sub, &id, "Test notification from Katniss", badge_now(d), false) {
+    let msg = Msg {
+        id: &id,
+        line: "Test notification from Katniss",
+        badge: badge_now(d),
+        urgent: false,
+    };
+    match deliver(d, &cfg, dev, &sub, &msg) {
         Outcome::Sent => Ok("Sent. It should arrive in a few seconds."),
         Outcome::Gone => Err((
             "expired",

@@ -43,7 +43,8 @@ const CODE = "K7QM4D2X";
 function fakeDaemon(sock) {
   const subs = new Set();
   const devices = new Map(); // token -> {id, name}
-  const seen = { ops: [], keys: [], turns: 0 };
+  const seen = { ops: [], keys: [], turns: 0, push: [], shortcut: [], listeners: [] };
+  const shortcuts = new Map(); // token -> {id, name}
   let claimed = null;
   const push = (name, data) => subs.forEach((c) => c.write(`${JSON.stringify({ event: "phone", name, data })}\n`));
   const gate = (g) => subs.forEach((c) => c.write(`${JSON.stringify({ event: "phone_gate", gate: g })}\n`));
@@ -61,9 +62,14 @@ function fakeDaemon(sock) {
         return ok(id, { daemon: "fake" });
       }
       if (scope === "gateway") {
-        if (op === "phone_info") return ok(id, { laptop: "test-laptop", server_time: Date.now(), verdicts: VERDICTS });
+        if (op === "phone_info") return ok(id, { laptop: "test-laptop", server_time: Date.now(), verdicts: VERDICTS, vapid: "BFakeVapidKeyForTheGatewayTest" });
         if (op === "phone_auth") {
+          // Each kind of token opens its own door (A33.12): the Shortcut's on "shortcut", the app's on "phone".
+          seen.listeners.push(p.listener);
           const d = devices.get(p.token);
+          const sc = shortcuts.get(p.token);
+          if (sc) return p.listener === "shortcut" ? ok(id, { device: sc, kind: "shortcut", rotated: null }) : fail(id, "forbidden", "wrong_token", "That token belongs to another door.");
+          if (d && p.listener === "shortcut") return fail(id, "forbidden", "wrong_token", "That token belongs to another door.");
           return d ? ok(id, { device: d, kind: "app", rotated: p.token === "rotate-me" ? "rotated-token" : null }) : fail(id, "forbidden", "revoked", "This phone was removed.");
         }
         if (op === "phone_claim") {
@@ -86,6 +92,17 @@ function fakeDaemon(sock) {
           c.on("close", () => subs.delete(c));
           return ok(id, {});
         }
+      }
+      if (scope === "phone" && op === "phone_shortcut") {
+        seen.shortcut.push(p);
+        if (String(p.text).includes("firefox")) return ok(id, { state: "needs_laptop", said: "That needs your laptop." });
+        if (String(p.text).includes("mail")) return ok(id, { state: "preview", said: "I wrote it. I've put it in Katniss for you to confirm." });
+        return ok(id, { state: "done", said: "Your standup is at ten.", turn: "s1" });
+      }
+      if (scope === "phone" && op === "phone_push") {
+        seen.push.push(p);
+        if (p.subscription && !String(p.subscription.endpoint || "").startsWith("https://web.push.apple.com/")) return fail(id, "bad_request", "", "That notification address isn't a push service I send to.");
+        return ok(id, p.subscription ? { subscribed: true, said: "Notifications are on for this phone." } : { subscribed: false, said: "Notifications are off." });
       }
       if (scope === "phone") {
         seen.ops.push(op);
@@ -122,6 +139,7 @@ function fakeDaemon(sock) {
       devices.clear();
     },
     devices,
+    shortcuts,
     listen: () => new Promise((r) => server.listen(sock, r)),
     close: () => new Promise((r) => (subs.forEach((c) => c.destroy()), server.close(r))),
   };
@@ -180,6 +198,11 @@ await test("hello: the shape the app reads (protocol, origin, laptop, the daemon
   assert.deepEqual(h.verdicts.map((g) => g.verdict), VERDICTS.map((g) => g.verdict));
 });
 
+await test("hello carries the laptop's push key (the daemon's `vapid`), for the app's applicationServerKey", async () => {
+  const h = await fetch(`${origin}/v1/hello`).then((r) => r.json());
+  assert.equal(h.vapid, "BFakeVapidKeyForTheGatewayTest");
+});
+
 await test("QR pairing handoff: staged under the caller's address, given once to the same address, never to another; a client-written first X-Forwarded-For counts for nothing", async () => {
   const post = (headers, body) => fetch(`${origin}/v1/pair/stage`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
   const get = (headers) => fetch(`${origin}/v1/pair/staged`, { headers }).then((r) => r.json());
@@ -228,6 +251,60 @@ await test("an op: the reply is the daemon's, the Idempotency-Key reaches it, er
   const wrong = await fetch(`${origin}/v1/op`, { method: "POST", headers: { Authorization: "Bearer nope", "Content-Type": "application/json" }, body: "{}" });
   assert.equal(wrong.status, 401);
   assert.equal((await wrong.json()).error.reason, "revoked");
+});
+
+await test("push: the app's own api signs the phone up and out through /v1/push; a bad address is refused in words", async () => {
+  const store = createStore(memoryBackend());
+  await store.set("token", token);
+  const api = createApi({ base: origin, store });
+  const sub = { endpoint: "https://web.push.apple.com/abc", expirationTime: null, keys: { p256dh: "BPk", auth: "Au" } };
+  const on = await api.subscribePush(sub);
+  assert.equal(on.ok, true);
+  assert.deepEqual(daemon.seen.push.at(-1).subscription, sub, "the subscription reached the daemon as the browser made it");
+  const bad = await fetch(`${origin}/v1/push`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ subscription: { endpoint: "https://evil.example/x", keys: {} } }) });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error.message, /push service/);
+  const off = await api.unsubscribePush();
+  assert.equal(off.ok, true);
+  assert.deepEqual(daemon.seen.push.at(-1), { on: false });
+  const big = await fetch(`${origin}/v1/push`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ subscription: { endpoint: `https://web.push.apple.com/${"a".repeat(5000)}` } }) });
+  assert.equal(big.status, 413, "a subscription is a few hundred bytes");
+});
+
+await test("the Shortcut: one request, one answer {said, state}; its token opens /v1/shortcut and nothing else; the app's token doesn't open it", async () => {
+  daemon.shortcuts.set("sc-token-1", { id: "s-1", name: "iPhone" });
+  // The refused ones come from another address (the last X-Forwarded-For is the source): five failures from one lock it out.
+  const post = (path, tok, body, method = "POST", from = null) => fetch(`${origin}${path}`, { method, headers: { ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(from ? { "X-Forwarded-For": from } : {}), "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  let r = await post("/v1/shortcut", "sc-token-1", { text: "when is my standup" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true, state: "done", said: "Your standup is at ten.", turn: "s1" });
+  assert.deepEqual(daemon.seen.shortcut.at(-1), { text: "when is my standup" }, "only text (and speak) go through");
+  await post("/v1/shortcut", "sc-token-1", { text: "x", speak: "audio", op: "hands", params: { a: 1 } });
+  assert.deepEqual(daemon.seen.shortcut.at(-1), { text: "x", speak: "audio" }, "nothing else of the body is passed on");
+  r = await post("/v1/shortcut", "sc-token-1", { text: "open firefox" });
+  assert.equal((await r.json()).state, "needs_laptop");
+  r = await post("/v1/shortcut", "sc-token-1", { text: "send a mail" });
+  assert.equal((await r.json()).state, "preview");
+  assert.equal(daemon.seen.listeners.at(-1), "shortcut", "the gateway asked the daemon about the token on the Shortcut's own door");
+  // The Shortcut's token is no good anywhere else.
+  for (const [m, path] of [["POST", "/v1/op"], ["GET", "/v1/state"], ["GET", "/v1/events"], ["GET", "/v1/item/q1"], ["POST", "/v1/push"], ["DELETE", "/v1/push"]]) {
+    r = await post(path, "sc-token-1", { op: "todo_list" }, m);
+    assert.equal(r.status, 403, `${m} ${path}`);
+    assert.equal((await r.json()).error.reason, "wrong_token", `${m} ${path}`);
+  }
+  // The app's token is no good for the Shortcut; nor is none or a wrong one.
+  r = await post("/v1/shortcut", token, { text: "hi" });
+  assert.equal(r.status, 403);
+  assert.equal((await r.json()).error.reason, "wrong_token");
+  assert.equal((await post("/v1/shortcut", null, { text: "hi" }, "POST", "100.64.9.1")).status, 401);
+  assert.equal((await post("/v1/shortcut", "nope", { text: "hi" }, "POST", "100.64.9.1")).status, 401);
+  // A body that can't be read, and one that is too big, are refused before she is asked.
+  const before = daemon.seen.shortcut.length;
+  const junk = await fetch(`${origin}/v1/shortcut`, { method: "POST", headers: { Authorization: "Bearer sc-token-1", "Content-Type": "application/json" }, body: "not json" });
+  assert.equal(junk.status, 400);
+  const huge = await fetch(`${origin}/v1/shortcut`, { method: "POST", headers: { Authorization: "Bearer sc-token-1", "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(9000) }) });
+  assert.equal(huge.status, 413);
+  assert.equal(daemon.seen.shortcut.length, before);
 });
 
 await test("the token the daemon rotates arrives in Katniss-Token and the app keeps it", async () => {
@@ -320,9 +397,18 @@ await test("in Chromium through the gateway: the app loads under its CSP, pairs 
 });
 
 await browser.close();
+await daemon.close();
+await test("the laptop asleep (nothing answers): a Shortcut still gets {said, state: \"asleep\"} in words, the app gets the closed-set error", async () => {
+  const r = await fetch(`${origin}/v1/shortcut`, { method: "POST", headers: { Authorization: "Bearer sc-token-1", "X-Forwarded-For": "100.64.9.2", "Content-Type": "application/json" }, body: JSON.stringify({ text: "hi" }) });
+  assert.equal(r.status, 503);
+  const j = await r.json();
+  assert.equal(j.state, "asleep");
+  assert.equal(j.said, "Your laptop is asleep.");
+  assert.equal(j.error.code, "not_ready");
+  assert.equal(j.error.reason, "asleep");
+});
 bridge.close();
 gwProc.kill();
-await daemon.close();
 rmSync(dir, { recursive: true, force: true });
 console.log(failures.length ? `\n${failures.length} FAILED of ${n + failures.length}:\n${failures.join("\n")}` : `phone-gateway-e2e: ${n} passed`);
 if (problems.length) console.log(`\nconsole problems:\n  ${[...new Set(problems)].join("\n  ")}`);

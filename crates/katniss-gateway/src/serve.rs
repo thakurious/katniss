@@ -709,6 +709,8 @@ async fn push_off(gw: &Gateway, who: &Caller) -> Resp {
 /// `POST /v1/shortcut {text, speak?}`: one request, one answer `{said, state}`. She answers within 25 seconds or says she is still
 /// working (A33.12). A Shortcut reads `said` and `state` from any answer, an error's included.
 async fn shortcut(gw: &Gateway, who: &Caller, req: Request<Incoming>) -> Resp {
+    // A retry of the same request (a Shortcut on a bad connection) with the same key is answered, not run again.
+    let key = header(req.headers(), "idempotency-key").map(str::to_string);
     let body = match read_body(req, SHORTCUT_BODY).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -719,6 +721,9 @@ async fn shortcut(gw: &Gateway, who: &Caller, req: Request<Incoming>) -> Resp {
     let mut params = json!({"text": b["text"]});
     if b["speak"].is_string() {
         params["speak"] = b["speak"].clone();
+    }
+    if let Some(k) = key {
+        params["idempotency_key"] = json!(k);
     }
     match call_phone(gw, who, "phone_shortcut", params).await {
         Ok(mut v) => {

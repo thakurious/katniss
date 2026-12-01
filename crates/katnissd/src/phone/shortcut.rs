@@ -148,13 +148,13 @@ pub fn handle(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
     let audio_note = (speak == "audio").then_some(
         "Her voice isn't available to a Shortcut yet: use Speak Text on `said` (Siri's voice).",
     );
-    let outcome = {
+    let waited = {
         let limit = wait_of(d);
         tokio::task::block_in_place(|| wait_for(&tag, limit))
     };
-    let mut reply = match outcome {
+    let mut reply = match waited {
         Waited::Finished(t, refused) => {
-            let (state, said) = outcome_of(&t, refused);
+            let (state, said) = outcome(&t, refused);
             json!({"state": state, "said": said, "turn": tag})
         }
         Waited::Error(code, message) => {
@@ -177,12 +177,8 @@ pub fn handle(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
     proto::ok(id, reply)
 }
 
-fn outcome_of(t: &pv::PhoneTurn, refused: bool) -> (&'static str, String) {
-    outcome(t, refused)
-}
-
 enum Waited {
-    Finished(pv::PhoneTurn, bool),
+    Finished(Box<pv::PhoneTurn>, bool),
     Error(String, String),
     StillWorking,
 }
@@ -200,7 +196,7 @@ fn wait_for(tag: &str, limit: Duration) -> Waited {
                     return Waited::Error(code, message);
                 }
                 let refused = REFUSALS.load(Ordering::SeqCst) > base;
-                return Waited::Finished(t, refused);
+                return Waited::Finished(Box::new(t), refused);
             }
         }
         std::thread::sleep(Duration::from_millis(100));
