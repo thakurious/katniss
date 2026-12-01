@@ -40,6 +40,65 @@ impl Verdict {
     }
 }
 
+/// What a device is: the web app, the Siri Shortcut's own token (A33.12) or the watch's (A33.11b). Each answers on its own
+/// listener and is judged by its own verdict scope: a token for one is never good for another.
+pub const KIND_APP: &str = "app";
+pub const KIND_SHORTCUT: &str = "shortcut";
+pub const KIND_WATCH: &str = "watch";
+
+/// A watch token ends after this many days (`expires_at`).
+pub const WATCH_TOKEN_DAYS: i64 = 90;
+
+/// The listener a kind of device may use: the phone's socket (tailnet only) or the watch's (public, one route).
+pub fn listener_ok(kind: &str, listener: &str) -> bool {
+    match kind {
+        KIND_WATCH => listener == "watch",
+        KIND_APP | KIND_SHORTCUT => listener == "phone",
+        _ => false,
+    }
+}
+
+/// What the watch may read without the person turning more on (A33.11b): the day's plate, timers, her status, the day's summary.
+const WATCH_READS: &[&str] = &[
+    "todo_list",
+    "todo_get",
+    "time_running",
+    "time_day",
+    "day_get",
+    "status",
+];
+
+/// The verdict for a device of `kind` (its scope). A phone app is judged by [`verdict`]; a watch by less (default-deny,
+/// A33.11b): the few reads above, local changes that have an undo, a preview for anything that reaches another person or
+/// service, a turn to her; the slide and everything of the laptop's are refused (`needs_laptop`).
+pub fn verdict_for(kind: &str, target: Target, op: &str, variant: Option<&str>) -> Verdict {
+    let base = verdict(target, op, variant);
+    if kind != KIND_WATCH {
+        return base;
+    }
+    if target == Target::Katniss && op == "assistant_turn" {
+        return Verdict::Allow;
+    }
+    // A watch has no controls of the phone's, nor the person's own answers to previews.
+    if target != Target::Katniss || op.starts_with("phone_") || PERSONS_OWN.contains(&op) {
+        return Verdict::Laptop;
+    }
+    match base {
+        Verdict::Allow => {
+            let c = caps::CAPABILITIES.iter().find(|c| {
+                c.target == target && c.op == op && (variant.is_none() || c.variant == variant)
+            });
+            match c {
+                Some(c) if c.class == Class::Local && c.undo.is_some() => Verdict::Allow,
+                Some(c) if c.class == Class::Read && WATCH_READS.contains(&op) => Verdict::Allow,
+                _ => Verdict::Laptop,
+            }
+        }
+        Verdict::Tap => Verdict::Tap,
+        Verdict::Slide | Verdict::Laptop => Verdict::Laptop,
+    }
+}
+
 pub const NEEDS_LAPTOP: &str = "That needs your laptop.";
 pub const NEEDS_LAPTOP_DETAIL: &str = "Nothing ran. Hands-on work stays at the laptop.";
 
@@ -444,7 +503,7 @@ pub fn authenticate(
     let row: Option<(String, String, Option<i64>)> = conn
         .query_row(
             "SELECT id, login, prev_until FROM phone_devices
-             WHERE revoked_at IS NULL AND (token_hash = ?1 OR (prev_hash = ?1 AND prev_until > ?2))",
+             WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2) AND (token_hash = ?1 OR (prev_hash = ?1 AND prev_until > ?2))",
             params![h, now],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -472,7 +531,13 @@ pub fn authenticate(
         )
         .map_err(|_| AuthError::Revoked)?;
     let mut rotated = None;
-    if current == h && now - token_at >= i64::from(token_days) * 86_400 {
+    // A watch token is not rotated on use: it ends after its days and a new one is made at the laptop (A33.11b).
+    let kind: String = conn
+        .query_row("SELECT kind FROM phone_devices WHERE id = ?1", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap_or_default();
+    if kind != KIND_WATCH && current == h && now - token_at >= i64::from(token_days) * 86_400 {
         let next = new_token();
         // The old token lives until `prev_until`: a dropped reply can't lock the phone out.
         let _ = conn.execute(
@@ -791,6 +856,24 @@ pub fn mint_shortcut(
             sha_hex(&token),
             now
         ],
+    )?;
+    let d = device(conn, &id).expect("just stored");
+    Ok((d, token))
+}
+
+/// A device of kind `watch`: its own token, ending after [`WATCH_TOKEN_DAYS`]. A new one replaces any earlier one at once
+/// (the old dies). Returns the device and the token, shown once.
+pub fn mint_watch(conn: &Connection, of: &Device, now: i64) -> rusqlite::Result<(Device, String)> {
+    conn.execute(
+        "UPDATE phone_devices SET revoked_at = ?1, token_hash = 'revoked:' || id WHERE kind = 'watch' AND revoked_at IS NULL",
+        [now],
+    )?;
+    let token = new_token();
+    let id = format!("w-{}", hex(&random_bytes(3)));
+    conn.execute(
+        "INSERT INTO phone_devices(id, name, kind, login, ip, token_hash, token_at, created_at, expires_at)
+         VALUES(?1, ?2, 'watch', ?3, ?4, ?5, ?6, ?6, ?7)",
+        params![id, format!("{} (watch)", of.name), of.login, of.ip, sha_hex(&token), now, now + WATCH_TOKEN_DAYS * 86_400],
     )?;
     let d = device(conn, &id).expect("just stored");
     Ok((d, token))
@@ -1332,6 +1415,82 @@ mod tests {
     }
 
     /// `cargo test -p katniss-core print_the_verdicts -- --ignored --nocapture`: the table for a human to read.
+    #[test]
+    fn a_watch_is_judged_by_less_and_has_its_own_listener() {
+        use Verdict::*;
+        let k = Target::Katniss;
+        assert_eq!(verdict_for(KIND_APP, k, "todo_list", None), Allow);
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "todo_list", None),
+            Allow,
+            "the day's plate is on"
+        );
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "meeting_list", None),
+            Laptop,
+            "meeting content is off by default"
+        );
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "todo_add", None),
+            Allow,
+            "a local change with an undo"
+        );
+        assert_eq!(verdict_for(KIND_WATCH, k, "assistant_turn", None), Allow);
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "mail_compose", None),
+            Tap,
+            "reaching someone is a preview"
+        );
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "t3_pr_merge", None),
+            Laptop,
+            "no slide on the wrist"
+        );
+        assert_eq!(verdict_for(KIND_WATCH, k, "hands", Some("shell")), Laptop);
+        assert_eq!(
+            verdict_for(KIND_WATCH, k, "pending_confirm", None),
+            Laptop,
+            "a watch never confirms"
+        );
+        assert_eq!(verdict_for(KIND_WATCH, k, "phone_revoke", None), Laptop);
+        assert_eq!(
+            verdict_for(KIND_WATCH, Target::Panel, "timer_start", None),
+            Laptop
+        );
+        assert!(listener_ok(KIND_WATCH, "watch") && !listener_ok(KIND_WATCH, "phone"));
+        assert!(listener_ok(KIND_APP, "phone") && !listener_ok(KIND_APP, "watch"));
+        assert!(listener_ok(KIND_SHORTCUT, "phone") && !listener_ok("other", "phone"));
+    }
+
+    #[test]
+    fn a_watch_token_ends_after_ninety_days_is_not_rotated_and_a_new_one_kills_the_old() {
+        let c = db();
+        let (code, _) = issue_code(&c, 1000).unwrap();
+        let Claim::Asked { id } = claim(&c, &code, "iPhone", "me@x", "100.1.1.1", 1010) else {
+            panic!("claim")
+        };
+        let (me, phone_token) = answer(&c, id, true, 1020).unwrap().expect("a device");
+        let (w, wt) = mint_watch(&c, &me, 1000).unwrap();
+        assert_eq!(w.kind, KIND_WATCH);
+        assert!(authenticate(&c, &wt, None, "", "off", 7, 1000 + 10 * 86_400).is_ok());
+        let again = authenticate(&c, &wt, None, "", "off", 7, 1000 + 20 * 86_400).unwrap();
+        assert_eq!(again.rotated, None, "a watch token is not rotated on use");
+        assert!(
+            authenticate(&c, &wt, None, "", "off", 7, 1000 + 91 * 86_400).is_err(),
+            "it ended"
+        );
+        let (_, wt2) = mint_watch(&c, &me, 2000).unwrap();
+        assert!(
+            authenticate(&c, &wt, None, "", "off", 7, 2001).is_err(),
+            "the old one died at once"
+        );
+        assert!(authenticate(&c, &wt2, None, "", "off", 7, 2001).is_ok());
+        assert!(
+            authenticate(&c, &phone_token, None, "", "off", 7, 2001).is_ok(),
+            "the phone is untouched"
+        );
+    }
+
     #[test]
     #[ignore]
     fn print_the_verdicts() {

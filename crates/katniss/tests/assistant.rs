@@ -7212,3 +7212,62 @@ fn a33_a_routines_question_waits_in_the_inbox_and_one_tap_answers_it_once() {
         404
     );
 }
+
+/// A33.11b's seams (the watch listener itself is a later step): the device store holds a `watch` device with its own token that
+/// ends, the daemon refuses a token on the wrong listener, and a watch device is judged by its own, narrower verdicts.
+#[test]
+fn a33_a_watch_device_has_its_own_listener_scope_and_verdicts() {
+    let fx = start_director("ph-watch", &phone_on(), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    let (phone_token, _) = pair_phone(&fx, &gw, "iPhone");
+    let (watch_id, watch_token) = {
+        let conn = rusqlite::Connection::open(fx.root.db()).unwrap();
+        let me = katniss_core::phone::devices(&conn).remove(0);
+        let (d, t) = katniss_core::phone::mint_watch(&conn, &me, now()).unwrap();
+        (d.id, t)
+    };
+    let mut g = Conn::open(&fx, json!({"scope": "gateway"}));
+    let auth = |g: &mut Conn, token: &str, listener: &str| {
+        g.call("phone_auth", json!({"token": token, "listener": listener}))
+    };
+    assert_eq!(auth(&mut g, &watch_token, "watch")["ok"], json!(true));
+    assert_eq!(
+        auth(&mut g, &watch_token, "phone")["ok"],
+        json!(false),
+        "a watch token is not good on the phone's socket"
+    );
+    assert_eq!(auth(&mut g, &phone_token, "phone")["ok"], json!(true));
+    assert_eq!(
+        auth(&mut g, &phone_token, "watch")["ok"],
+        json!(false),
+        "nor a phone's on the watch's"
+    );
+    // The phone's own gateway refuses the watch token over HTTP as a removed phone.
+    assert_eq!(
+        http(&gw, "GET", "/v1/state", Some(&watch_token), None).status,
+        401
+    );
+    // The watch's verdicts: the plate and a local change run, a preview for reaching someone, the rest is the laptop's.
+    let mut w = Conn::open(&fx, json!({"scope": "phone", "device": watch_id}));
+    assert_eq!(w.call("todo_list", json!({}))["ok"], json!(true));
+    assert_eq!(
+        w.call("todo_add", json!({"text": "Call the bank"}))["ok"],
+        json!(true)
+    );
+    let m = w.call("meeting_list", json!({}));
+    assert_eq!(m["error"]["reason"], "needs_laptop", "{m}");
+    let c = w.call("pending_confirm", json!({"action": "p1"}));
+    assert_eq!(
+        c["error"]["reason"], "needs_laptop",
+        "a watch never confirms: {c}"
+    );
+    let h = w.call("hands", json!({"action": "shell"}));
+    assert_eq!(h["error"]["reason"], "needs_laptop");
+    // Revoking it (the watch's off switch) cuts it like any device.
+    let mut p = Conn::person(&fx);
+    assert_eq!(
+        p.call("phone", json!({"action": "revoke", "device": watch_id}))["ok"],
+        json!(true)
+    );
+    assert_eq!(auth(&mut g, &watch_token, "watch")["ok"], json!(false));
+}

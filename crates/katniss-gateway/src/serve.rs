@@ -312,7 +312,7 @@ async fn authenticate(gw: &Gateway, h: &HeaderMap) -> Result<Caller, Resp> {
         .once(
             json!({"scope": "gateway"}),
             "phone_auth",
-            json!({"token": token, "login": header(h, "tailscale-user-login"), "ip": who}),
+            json!({"token": token, "listener": "phone", "login": header(h, "tailscale-user-login"), "ip": who}),
         )
         .await;
     match r {
@@ -705,7 +705,7 @@ fn events(gw: &Arc<Gateway>, req: &Request<Incoming>, who: &Caller) -> Resp {
                 }
                 _ = recheck.tick() => {
                     // A removed phone is cut off even if the gateway missed the daemon's word.
-                    let r = gw2.daemon.once(json!({"scope": "gateway"}), "phone_auth", json!({"token": token})).await;
+                    let r = gw2.daemon.once(json!({"scope": "gateway"}), "phone_auth", json!({"token": token, "listener": "phone"})).await;
                     if matches!(&r, Ok(v) if v["ok"] != json!(true)) { break; }
                 }
             }

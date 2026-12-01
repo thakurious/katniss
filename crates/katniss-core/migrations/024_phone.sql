@@ -2,7 +2,7 @@
 CREATE TABLE phone_devices(
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  -- app | shortcut
+  -- app | shortcut | watch (each answers on its own listener and has its own verdict scope)
   kind TEXT NOT NULL DEFAULT 'app',
   -- The Tailscale login that paired it, and the address it paired from.
   login TEXT NOT NULL DEFAULT '',
@@ -19,7 +19,9 @@ CREATE TABLE phone_devices(
   push TEXT,
   -- This phone's own choices (notify.*, away_only, quiet, push_detail), JSON.
   settings TEXT NOT NULL DEFAULT '{}',
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  -- A token that ends (the watch's, 90 days; A33.11b): NULL for a phone, which is removed, not expired.
+  expires_at INTEGER
 );
 CREATE UNIQUE INDEX phone_devices_token ON phone_devices(token_hash);
 

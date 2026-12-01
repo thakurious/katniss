@@ -97,19 +97,26 @@ pub fn verdict_of_call(op: &str, params: &Map<String, Value>) -> Verdict {
 }
 
 /// The verdict of a direct call from a phone: the op itself, a panel op through `panel_call`.
-fn verdict_of_direct(op: &str, params: &Map<String, Value>) -> Verdict {
+fn verdict_of_direct(kind: &str, op: &str, params: &Map<String, Value>) -> Verdict {
     if op == "panel_call" {
         let inner = params
             .get("panel_op")
             .or_else(|| params.get("op"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        return core::verdict(Target::Panel, inner, None);
+        return core::verdict_for(kind, Target::Panel, inner, None);
     }
     if op == "remote_propose" {
-        return core::tool_verdict(params.get("tool").and_then(Value::as_str).unwrap_or(""));
+        let v = core::tool_verdict(params.get("tool").and_then(Value::as_str).unwrap_or(""));
+        // The watch has no slide: what would need one is the laptop's.
+        return if kind == core::KIND_WATCH && v == Verdict::Slide {
+            Verdict::Laptop
+        } else {
+            v
+        };
     }
-    verdict_of_call(op, params)
+    let c = assistant::capability_of(Target::Katniss, op, params);
+    core::verdict_for(kind, Target::Katniss, op, c.and_then(|c| c.variant))
 }
 
 /// Whether the phone may reach her at all now: on, not paused. `Err` is the reason and the words.
@@ -175,6 +182,15 @@ pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
                 now(),
             );
             match r {
+                // A token is good only on its own listener (the phone's socket, or the watch's: A33.11b).
+                Ok(a)
+                    if !core::listener_ok(
+                        &a.device.kind,
+                        p.get("listener").and_then(Value::as_str).unwrap_or("phone"),
+                    ) =>
+                {
+                    fail(id, Code::Forbidden, "revoked", "This phone was removed.")
+                }
                 Ok(a) => proto::ok(
                     id,
                     json!({"device": a.device.to_json(Some(&a.device.id)), "kind": a.device.kind,
@@ -624,6 +640,20 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
     let id = req.id;
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
+    // The watch has none of the app's own controls (its stop, its answers to previews and questions, its settings): only a
+    // request to her and the ops its verdicts allow (A33.11b).
+    let app_own = req.op.starts_with("phone_")
+        || matches!(
+            req.op.as_str(),
+            "assistant_stop"
+                | "pending_confirm"
+                | "pending_discard"
+                | "routine_answer"
+                | "leave_note"
+        );
+    if dev.kind == core::KIND_WATCH && app_own {
+        return refuse_laptop(id);
+    }
     match req.op.as_str() {
         "assistant_turn" => turn(d, req, tx, dev),
         "assistant_stop" => {
@@ -703,7 +733,7 @@ fn done(id: u64, r: crate::ops::OpResult, what: &str) -> Value {
 /// An op of the daemon called directly from a phone, by its verdict.
 fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str) -> Value {
     let id = req.id;
-    match verdict_of_direct(op, &req.params) {
+    match verdict_of_direct(&dev.kind, op, &req.params) {
         Verdict::Laptop => refuse_laptop(id),
         Verdict::Allow => {
             let mut r = req.clone();
@@ -873,7 +903,7 @@ fn answer(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
             );
         }
         if !name.is_empty()
-            && verdict_of_direct(&name, &Map::new()) == Verdict::Laptop
+            && verdict_of_direct(&dev.kind, &name, &Map::new()) == Verdict::Laptop
             && !matches!(pr, pv::Proposal::Pending { .. })
         {
             return refuse_laptop(id);
