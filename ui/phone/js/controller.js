@@ -32,7 +32,7 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     sheet: null, // {type: "preview", id} | {type: "quiet"} | ...
     toast: null, // {text, tone, undo, until}
     voice: { state: "idle", level: 0, error: null, startedAt: 0, latched: false },
-    push: { state: "unsupported", words: "" },
+    push: { state: "unsupported", words: "", registered: null }, // registered: the laptop has this phone's subscription (null: not known yet)
     device: null, // {id, name}
     shortcut: { token: null, busy: false },
     mic: "unknown", // unknown | granted | denied | unsupported (what the person answered, not what iOS remembers)
@@ -177,6 +177,20 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     change();
   }
 
+  // Allowed on this phone but unknown to the laptop: try to sign up quietly, once a launch (iOS may want a tap: the Settings row then says so).
+  let reconciled = false;
+  async function reconcilePush() {
+    if (reconciled || ui.push.registered !== false) return;
+    if (!ui.hello || !ui.hello.vapid || !env.Notification || env.Notification.permission !== "granted") return;
+    reconciled = true;
+    try {
+      const r = await enablePush({ env: { Notification: env.Notification, hasPushManager: !!env.hasPushManager, standalone: env.standalone, isIOS: env.isIOS, registration: env.registration }, api, vapidKey: ui.hello.vapid });
+      if (r && r.ok) await refreshState({ force: true });
+    } catch {
+      /* the row offers it */
+    }
+  }
+
   function refreshPush() {
     ui.push.state = pushState({
       Notification: env.Notification,
@@ -198,7 +212,10 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
         model.load(s);
         stream.setLastId(s.last_event);
         const me = (s.devices || []).find((d) => d.self);
-        if (me) ui.device = { id: me.id, name: me.name };
+        if (me) {
+          ui.device = { id: me.id, name: me.name };
+          ui.push.registered = !!me.push;
+        }
       }
       return s;
     })();
@@ -242,6 +259,7 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     } catch (e) {
       if (!(e instanceof ReachError)) throw e;
     }
+    reconcilePush();
     stream.start();
     openFromLocation();
   }
@@ -533,8 +551,24 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     return r;
   }
 
+  // "Send a test": when the laptop has no subscription for this phone (iOS was allowed before the laptop could take one, or the sign-up
+  // was lost), sign up now, from this tap, and test again; never "turn it on in Settings" for something that already is on.
   async function sendTest() {
-    return runOp("phone_test", {});
+    const r = await runOp("phone_test", {}, { quiet: true });
+    if (r && r.ok) {
+      if (r.said) toast(r.said, { tone: "ok" });
+      return r;
+    }
+    if (r && r.error && r.error.reason === "no_subscription" && pushState({ Notification: env.Notification, hasPushManager: !!env.hasPushManager, standalone: env.standalone, isIOS: env.isIOS }) !== "denied") {
+      const e = await enableNotifications();
+      if (e && e.ok) {
+        await refreshState({ force: true });
+        return runOp("phone_test", {});
+      }
+      return r;
+    }
+    toast((r && r.error && r.error.message) || "I couldn't send the test. Try again.", { tone: "danger" });
+    return r;
   }
 
   async function enableNotifications() {

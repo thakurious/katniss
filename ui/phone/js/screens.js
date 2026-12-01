@@ -1,6 +1,6 @@
 // The screens, one function each, and the shell that puts them on the page (design/system/08-views-phone.md).
 // They read the controller's state and call its methods; there is no logic here beyond drawing.
-import { VOICE } from "./config.js";
+import { CHIP_MARGIN, VOICE } from "./config.js";
 import { cls, h } from "./dom.js";
 import { icon, mark } from "./icons.js";
 import { createSheets } from "./sheets.js";
@@ -372,7 +372,9 @@ function settingsScreen(ctl) {
   body.push(h("div", { class: "section t-section settings", text: "Notifications" }));
   const ps = ctl.ui.push.state;
   const notifRow =
-    ps === "granted"
+    ps === "granted" && ctl.ui.push.registered === false
+      ? h("div", { class: "srow" }, h("span", { class: "grow t-body" }, "Allowed, but not signed up", h("span", { class: "t-cap muted", text: "iOS allows them; your laptop doesn't have this phone's sign-up yet" })), h("button", { class: "btn btn-sm btn-primary t-btn", type: "button", onclick: guard(ctl, () => ctl.enableNotifications()) }, "Finish"))
+      : ps === "granted"
       ? h("div", { class: "srow" }, h("span", { class: "grow t-body" }, "Notifications are on", h("span", { class: "t-cap muted", text: "iOS shows them; she can't see them" })), h("button", { class: "btn btn-sm t-btn", type: "button", onclick: guard(ctl, () => ctl.sendTest()) }, "Send a test"))
       : ps === "default"
         ? h("div", { class: "srow" }, h("span", { class: "grow t-body" }, "Notifications are off", h("span", { class: "t-cap muted", text: "iOS asks once, when you tap" })), h("button", { class: "btn btn-sm btn-primary t-btn", type: "button", onclick: guard(ctl, () => ctl.enableNotifications()) }, "Allow"))
@@ -531,6 +533,7 @@ export function createApp(ctl, { root, overlay, live, env }) {
   const sheets = createSheets(ctl, sheetHost, (t) => t && (live.textContent = t));
 
   let mode = null;
+  let chipsLeft = 0;
   let lastName = null;
   let meter = null;
   let hist = Array.from({ length: 20 }, () => 0);
@@ -592,6 +595,10 @@ export function createApp(ctl, { root, overlay, live, env }) {
     const name = ctl.ui.screen.name;
     const prev = main.querySelector(".scroll");
     if (prev) scrolls.set(prev.dataset.key, prev.scrollTop);
+    // The topic chips are drawn again with every change: keep where the strip was scrolled to, so choosing a tab doesn't throw the
+    // list back to its start (found on the phone, with many tabs).
+    const oldChips = main.querySelector(".chips");
+    if (oldChips) chipsLeft = oldChips.scrollLeft;
     const ctx = { meter: null };
     const screens = { console: () => consoleScreen(ctl, ctx), inbox: () => inboxScreen(ctl), today: () => todayScreen(ctl), settings: () => settingsScreen(ctl), may: () => mayScreen(ctl), siri: () => siriScreen(ctl), item: () => itemScreen(ctl), activity: () => activityScreen(ctl) };
     // A screen that can't be drawn (an answer from the laptop in a shape the app didn't expect) says so in words and leaves the way back,
@@ -619,6 +626,18 @@ export function createApp(ctl, { root, overlay, live, env }) {
     } else {
       bar.replaceChildren(...[...view.childNodes].filter((n) => n.classList && n.classList.contains("appbar")));
       main.replaceChildren(...[...view.childNodes].filter((n) => !(n.classList && n.classList.contains("appbar"))));
+    }
+    const chips = main.querySelector(".chips");
+    if (chips) {
+      chips.scrollLeft = chipsLeft;
+      // the chosen tab stays in view: scrolled to only when it is not (nearest edge), never recentred
+      const on = chips.querySelector('.chip[aria-pressed="true"]');
+      if (on) {
+        const l = on.offsetLeft;
+        const r = l + on.offsetWidth;
+        if (l < chips.scrollLeft) chips.scrollLeft = Math.max(0, l - CHIP_MARGIN);
+        else if (r > chips.scrollLeft + chips.clientWidth) chips.scrollLeft = r - chips.clientWidth + CHIP_MARGIN;
+      }
     }
     const sc = main.querySelector(".scroll");
     if (sc) {

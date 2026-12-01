@@ -439,6 +439,42 @@ await test("the microphone is asked for once: a second recording does not ask ag
   await ctx.close();
 });
 
+await test("many topics: choosing one keeps the strip where it was scrolled to; and 'allowed but not signed up' says so instead of 'on'", async () => {
+  const state = JSON.parse(readFileSync(new URL("./fixtures/phone-state-real-shape.json", import.meta.url), "utf8"));
+  const base = state.topics[0];
+  state.topics = Array.from({ length: 16 }, (_, i) => ({ ...base, id: 300 + i, title: `Topic number ${i + 1}` }));
+  const { ctx, page } = await boot({ scenario: "idle", permissions: ["notifications"] });
+  await page.route("**/v1/state", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(state) }));
+  await page.reload();
+  await page.waitForSelector(".chips .chip");
+  await page.waitForTimeout(300);
+  const before = await page.evaluate(() => {
+    const c = document.querySelector(".chips");
+    c.scrollLeft = 600;
+    return c.scrollLeft;
+  });
+  assert.ok(before > 300, `the strip scrolls (${before})`);
+  // choose a chip that is in view
+  const picked = await page.evaluate(() => {
+    const c = document.querySelector(".chips");
+    const cr = c.getBoundingClientRect();
+    const chip = [...c.querySelectorAll(".chip:not(.chip-plus)")].find((b) => { const r = b.getBoundingClientRect(); return r.left > cr.left + 20 && r.right < cr.right - 20; });
+    chip.click();
+    return chip.textContent.trim();
+  });
+  await page.waitForTimeout(400);
+  const after = await page.evaluate(() => ({ left: document.querySelector(".chips").scrollLeft, on: document.querySelector('.chip[aria-pressed="true"]')?.textContent.trim() }));
+  assert.equal(after.on, picked, "the chosen chip is the active one");
+  assert.ok(Math.abs(after.left - before) < 40, `the strip stayed (${before} -> ${after.left})`);
+  // Settings: iOS allowed it, the laptop has no sign-up for this phone
+  await page.locator('.tab:has-text("Settings")').click();
+  await page.waitForTimeout(300);
+  const row = await page.locator(".srow", { hasText: /not signed up|Notifications are on/ }).first().innerText();
+  assert.match(row, /Allowed, but not signed up/);
+  assert.match(row, /Finish/);
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

@@ -508,16 +508,19 @@ pub struct Device {
     pub created_at: i64,
     pub last_seen: Option<i64>,
     pub settings: Value,
+    /// This phone has a push subscription registered with the laptop (never the subscription itself).
+    pub has_push: bool,
 }
 
 impl Device {
     pub fn to_json(&self, own: Option<&str>) -> Value {
         json!({"id": self.id, "name": self.name, "kind": self.kind, "self": own == Some(self.id.as_str()),
-               "seen": self.last_seen, "paired": self.created_at})
+               "seen": self.last_seen, "paired": self.created_at, "push": self.has_push})
     }
 }
 
-const DEV_COLS: &str = "id, name, kind, login, ip, created_at, last_seen, settings";
+const DEV_COLS: &str =
+    "id, name, kind, login, ip, created_at, last_seen, settings, (push IS NOT NULL AND push != '')";
 
 fn device_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Device> {
     let settings: String = r.get(7)?;
@@ -530,6 +533,7 @@ fn device_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Device> {
         created_at: r.get(5)?,
         last_seen: r.get(6)?,
         settings: serde_json::from_str(&settings).unwrap_or_else(|_| json!({})),
+        has_push: r.get::<_, i64>(8)? != 0,
     })
 }
 
