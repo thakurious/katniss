@@ -21,6 +21,8 @@ use tokio::sync::{broadcast, mpsc};
 use crate::daemon::{Error, Link};
 use crate::hub::{Close, Hub};
 
+mod voice;
+
 type Resp = Response<UnsyncBoxBody<Bytes, Infallible>>;
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -456,13 +458,7 @@ async fn authed(gw: Arc<Gateway>, req: Request<Incoming>, path: &str) -> Resp {
         (Method::GET, "/v1/events") => events(&gw, &req, &who),
         (Method::GET, p) if p.starts_with("/v1/item/") => item(&gw, &who, p).await,
         (Method::POST, "/v1/op") => op(&gw, &who, req).await,
-        // Later steps (A33.15 steps 3, 5 and 6): said in the closed set, not a 404.
-        (Method::POST, "/v1/voice") => err(
-            503,
-            "not_ready",
-            "later",
-            "Talking to her from the phone isn't ready yet. Type for now.",
-        ),
+        (Method::POST, "/v1/voice") => voice::voice(&gw, &who, req).await,
         (Method::POST, "/v1/shortcut") => shortcut(&gw, &who, req).await,
         (Method::POST, "/v1/push") => push_on(&gw, &who, req).await,
         (Method::DELETE, "/v1/push") => push_off(&gw, &who).await,

@@ -24,6 +24,8 @@ pub struct PhoneTurn {
     pub show: Vec<Value>,
     pub proposals: Vec<Proposal>,
     pub did: Vec<String>,
+    /// For each of `did`: what undoing it would take back, while the 30-second window is open (V6).
+    pub did_undo: Vec<Option<String>>,
     pub error: Option<(String, String)>,
 }
 
@@ -51,6 +53,15 @@ pub fn turn_of(conv: i64) -> Option<PhoneTurn> {
         show: super::show::public(&t.show),
         proposals: t.proposals.clone(),
         did: t.did.iter().map(|d| d.said.clone()).collect(),
+        did_undo: t
+            .did
+            .iter()
+            .map(|d| {
+                d.undo.clone().filter(|_| {
+                    d.at.elapsed() < std::time::Duration::from_secs(super::undo::WINDOW_SECS)
+                })
+            })
+            .collect(),
         error: t.error.clone(),
     })
 }

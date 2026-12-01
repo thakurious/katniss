@@ -345,7 +345,8 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     try {
       const r = await api.op(op, params);
       if (r.ok) {
-        if (!quiet && r.said) toast(r.said, { tone: "ok" });
+        // A local change says how to take it back (V6): the toast carries it, and a receipt keeps its button.
+        if (!quiet && r.said) toast(r.said, { tone: "ok", undo: r.undo && r.undo.op ? r.undo : null });
         if (r.preview) model.apply({ event: "assistant", data: { kind: "preview", preview: r.preview } });
         return r;
       }
@@ -383,6 +384,8 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     if (button.op) {
       const r = await runOp(button.op, button.params || {}, ctx);
       if (r && r.ok && ui.screen.name === "item") closeItem();
+      // An undone change has no button left on its receipt (a second press would only say there is nothing to undo).
+      if (r && r.ok && button.op === "assistant_undo") model.dropActions(button.op, button.params);
       return r;
     }
     return null;
@@ -668,6 +671,8 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     refreshState,
     refreshPush,
     onVisible,
+    releaseMic: () => voice.release(),
+    appVersion: () => (env.appVersion && env.appVersion()) || null,
     onOnline,
     dismissRefusal() {
       ui.refusal = null;

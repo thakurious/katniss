@@ -6728,16 +6728,12 @@ fn a33_the_edge_refuses_a_bad_host_a_bad_origin_a_big_body_and_too_many_calls() 
             "{bad} is not echoed"
         );
     }
-    // Later steps are answered in the closed set, with words, not a 404 (the Shortcut and push are built: the a40 tests).
+    // Voice is built (A33.8) and the Shortcut and push are too (the a40 tests): a request that isn't a recording says so in words.
     let r = http(&gw, "POST", "/v1/voice", Some(&token), Some(json!({})));
     assert_eq!(
         (r.status, r.json()["error"]["code"].as_str()),
-        (503, Some("not_ready")),
-        "/v1/voice"
+        (400, Some("bad_request"))
     );
-    assert!(r.json()["error"]["message"]
-        .as_str()
-        .is_some_and(|s| s.len() > 10));
     assert_eq!(
         http(&gw, "GET", "/v1/nothing", Some(&token), None).status,
         404
@@ -7263,6 +7259,700 @@ fn a33_a_watch_device_has_its_own_listener_scope_and_verdicts() {
         json!(true)
     );
     assert_eq!(auth(&mut g, &watch_token, "watch")["ok"], json!(false));
+}
+
+// ---- A41: voice in from the phone (A33.8), Today, undo from the app, away ---------------------------------------------------
+
+/// The 16 kHz mono s16 samples of the repo's own synthetic `reference/speech.wav` (the upstream parity oracle: not a
+/// recording of the person), as the phone's worklet would send them: raw, little-endian, no header.
+fn speech_pcm() -> Vec<u8> {
+    let wav = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/speech.wav"
+    ))
+    .unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    let at = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    wav[at..].to_vec()
+}
+
+/// A whisper stand-in that "hears" `text` and writes down what reached it (how many samples, and their md5), so a test can
+/// tell the audio came through the gateway whole and in order.
+fn fake_hear_logging(root: &Root, text: &str, speech_ms: u32) {
+    script(
+        root,
+        "fake-hear",
+        &format!(
+            r#"#!/usr/bin/env python3
+import sys, struct, json, hashlib
+print("ready\t1", flush=True)
+while True:
+    c = sys.stdin.buffer.read(4)
+    if len(c) < 4: break
+    k = struct.unpack("<I", c)[0]
+    if k == 0: break
+    data = sys.stdin.buffer.read(k * 2)
+    with open("{root}/heard.log", "a") as f:
+        f.write(json.dumps({{"samples": k, "md5": hashlib.md5(data).hexdigest()}}) + "\n")
+    print(json.dumps({{"text": "{text}", "ms": 5, "speech_ms": {speech_ms}, "audio_ms": k / 16, "segments": [[0.1, 0.9]],
+                      "doubt": [{{"w": "Jazair", "p": 0.4}}]}}), flush=True)
+"#,
+            root = root.0.display()
+        ),
+    );
+}
+
+fn heard_log(root: &Root) -> Vec<Value> {
+    std::fs::read_to_string(root.0.join("heard.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn md5_hex(data: &[u8]) -> String {
+    let out = Command::new("md5sum")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin.take().unwrap().write_all(data).unwrap();
+            c.wait_with_output()
+        })
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// One piece of a hold, as the app's `api.voice` sends it.
+fn voice_piece(
+    gw: &Gw,
+    token: &str,
+    turn: &str,
+    seq: u32,
+    mime: &str,
+    flags: &[(&str, &str)],
+    body: &[u8],
+) -> Http {
+    let auth = format!("Bearer {token}");
+    let seq = seq.to_string();
+    let mut h: Vec<(&str, &str)> = vec![
+        ("Authorization", auth.as_str()),
+        ("Content-Type", mime),
+        ("X-Voice-Turn", turn),
+        ("X-Voice-Seq", seq.as_str()),
+    ];
+    if !flags.iter().any(|(k, _)| *k == "X-Voice-Final") {
+        h.push(("X-Voice-Final", "0"));
+    }
+    h.extend_from_slice(flags);
+    http_raw(gw, "POST", "/v1/voice", "localhost", &h, Some(body))
+}
+
+const PCM: &str = "audio/L16;rate=16000;channels=1";
+
+/// Sends `pcm` as the app does (8 000-byte pieces, rising seq, then an empty final) and returns the final's reply.
+fn hold(gw: &Gw, token: &str, turn: &str, pcm: &[u8]) -> Http {
+    let mut seq = 0;
+    for piece in pcm.chunks(8000) {
+        let r = voice_piece(gw, token, turn, seq, PCM, &[], piece);
+        assert_eq!(r.status, 200, "{:?}", r.json());
+        seq += 1;
+    }
+    voice_piece(gw, token, turn, seq, PCM, &[("X-Voice-Final", "1")], &[])
+}
+
+/// A33.15 step 5 (a33.8): hold to talk, through the real gateway to the real daemon with a stand-in for whisper. The audio
+/// arrives whole and in order; the words become a turn the phone's card follows, as a typed one does; the model is told it was
+/// said by voice on the phone, with what whisper was least sure of; the speaker check (here ON, and failing) does not apply;
+/// and the audio is nowhere afterwards: no file in the data, config, cache or runtime directories holds a piece of it.
+#[test]
+fn a41_hold_to_talk_is_a_typed_equivalent_turn_and_the_audio_is_gone_afterwards() {
+    let fx = start_caps(
+        "ph-voice",
+        &phone_on(),
+        PHONE_SEED,
+        None,
+        "[assistant]\nmode = \"director\"\nvoice_check = true\n",
+        &["island", "island-voice", "island-console"],
+    );
+    let root = &fx.root;
+    fake_hear_logging(root, "when is my standup, ask Jazair", 900);
+    // A voiceprint that matches nothing the fake embedder says: the talk key would turn this voice away.
+    std::fs::write(
+        root.0.join("data/katniss/voiceprint.json"),
+        r#"{"embedding": [1.0, 0.0, 0.0], "weight": 10}"#,
+    )
+    .unwrap();
+    root.tape_match(json!([
+        {"expect": ["when is my standup, ask Jazair", "by voice on the person's phone", "Least sure of: \"Jazair\" (40 %)"],
+         "steps": [],
+         "final": "topic: Standup\n[calm] Standup is at 16:30."}
+    ]));
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let stream = sse(&gw, &token, None);
+    let pcm = speech_pcm();
+    assert!(pcm.len() > 64_000, "a few seconds of audio");
+    let t0 = Instant::now();
+    let r = hold(&gw, &token, "3f2c9a10-hold-1", &pcm);
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let j = r.json();
+    assert_eq!(j["ok"], true, "{j}");
+    assert_eq!(j["heard"], "when is my standup, ask Jazair", "{j}");
+    let turn = j["turn"].as_str().expect("a turn id").to_string();
+    assert!(
+        turn.starts_with('p'),
+        "the request's own id, as a typed one: {turn}"
+    );
+    // Her words arrive on the stream, the turn's source is the phone's voice, and the card has what she heard.
+    let first = stream
+        .wait(30, |e, d| {
+            e == "assistant" && d["kind"] == "turn" && d["turn"] == json!(turn)
+        })
+        .expect("the turn started on the phone's stream");
+    assert_eq!(first.2["source"], "phone_voice", "{}", first.2);
+    assert_eq!(first.2["heard"], "when is my standup, ask Jazair");
+    let end = stream
+        .wait(60, |e, d| {
+            e == "assistant" && d["kind"] == "end" && d["turn"] == json!(turn)
+        })
+        .expect("the turn ended");
+    let _ = end;
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let t = st["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|tp| tp["turns"].as_array().unwrap().iter())
+        .find(|t| t["id"] == json!(turn))
+        .expect("the turn in the state");
+    assert_eq!(t["said"], "Standup is at 16:30.");
+    assert_eq!(t["heard"], "when is my standup, ask Jazair");
+    assert!(
+        t0.elapsed() < Duration::from_secs(20),
+        "press to answer {:?}",
+        t0.elapsed()
+    );
+    // The audio came whole and in order: whisper saw exactly the samples sent, with the same bytes.
+    let log = heard_log(root);
+    assert_eq!(log.len(), 1, "one recording heard once: {log:?}");
+    assert_eq!(log[0]["samples"], json!(pcm.len() / 2));
+    assert_eq!(log[0]["md5"], json!(md5_hex(&pcm)));
+    // No chime, no Island face, nothing said in the room: a phone turn is silent on the laptop.
+    assert_eq!(
+        root.one::<i64>("SELECT COUNT(*) FROM assistant_lines WHERE outcome = 'said'"),
+        0
+    );
+    // Privacy: no file anywhere in the test's own tree holds a piece of the audio (a 400-byte window from its middle).
+    let needle = &pcm[pcm.len() / 2..pcm.len() / 2 + 400];
+    fn scan(dir: &Path, needle: &[u8], skip: &[&str], hits: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let ft = e.file_type().unwrap();
+            if ft.is_dir() {
+                scan(&p, needle, skip, hits);
+            } else if ft.is_file() && !skip.iter().any(|s| p.ends_with(s)) {
+                if let Ok(b) = std::fs::read(&p) {
+                    if b.windows(needle.len()).any(|w| w == needle) {
+                        hits.push(p);
+                    }
+                }
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    scan(&root.0, needle, &["heard.log", "mic.raw"], &mut hits);
+    assert!(
+        hits.is_empty(),
+        "the phone's audio was written to disk: {hits:?}"
+    );
+}
+
+/// The words for each way a hold can fail, the cap, the cancel and the six-a-minute limit (A33.3, A33.8).
+#[test]
+fn a41_a_hold_that_cannot_be_heard_says_why_in_words_and_six_a_minute_is_the_limit() {
+    let fx = start_director("ph-voice-err", &phone_on(), PHONE_SEED, None);
+    let root = &fx.root;
+    fake_hear_logging(root, "", 0); // whisper hears nothing (near-silence)
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let pcm = speech_pcm();
+
+    // Too short: a tap on the mic.
+    let r = hold(&gw, &token, "short-1", &pcm[..1600]);
+    assert_eq!(r.status, 400, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["reason"], "too_short");
+    assert_eq!(
+        r.json()["error"]["message"],
+        "That was too short. Hold the mic while you talk."
+    );
+    // Nothing heard: a code from the closed set and words, no turn, and nothing was heard "again".
+    let r = hold(&gw, &token, "quiet-1", &pcm);
+    assert_eq!(r.status, 400, "{:?}", r.json());
+    let e = &r.json()["error"];
+    assert_eq!(
+        (e["code"].clone(), e["reason"].clone()),
+        (json!("bad_request"), json!("nothing_heard"))
+    );
+    assert_eq!(
+        e["message"],
+        "I didn't catch that. Hold the mic and try again."
+    );
+    assert_eq!(
+        root.one::<i64>("SELECT COUNT(*) FROM assistant_turns"),
+        0,
+        "nothing was asked of her"
+    );
+    // Too long: more than a minute is refused at the edge, while it is still in pieces, and is gone from memory.
+    let big = vec![0u8; 8000];
+    let mut last = None;
+    for s in 0..300 {
+        let r = voice_piece(&gw, &token, "long-1", s, PCM, &[], &big);
+        if r.status != 200 {
+            last = Some(r);
+            break;
+        }
+    }
+    let r = last.expect("refused before 300 pieces (2.4 MB)");
+    assert_eq!(r.status, 413);
+    assert_eq!(r.json()["error"]["reason"], "too_long");
+    assert!(r.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("longer than a minute"));
+    let r = voice_piece(
+        &gw,
+        &token,
+        "long-1",
+        999,
+        PCM,
+        &[("X-Voice-Final", "1")],
+        &[],
+    );
+    assert_eq!(
+        r.json()["error"]["reason"],
+        "no_recording",
+        "the over-long hold was dropped"
+    );
+    // A kind of recording it can't hear, and a hold cancelled by sliding away.
+    let r = voice_piece(&gw, &token, "odd-1", 0, "audio/ogg", &[], &big);
+    assert_eq!(r.status, 415, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["reason"], "unsupported");
+    assert_eq!(
+        voice_piece(&gw, &token, "slide-1", 0, PCM, &[], &pcm[..16000]).status,
+        200
+    );
+    let r = voice_piece(
+        &gw,
+        &token,
+        "slide-1",
+        1,
+        PCM,
+        &[("X-Voice-Cancel", "1")],
+        &[],
+    );
+    assert_eq!(r.json()["cancelled"], true, "{:?}", r.json());
+    let r = voice_piece(
+        &gw,
+        &token,
+        "slide-1",
+        2,
+        PCM,
+        &[("X-Voice-Final", "1")],
+        &[],
+    );
+    assert_eq!(r.json()["error"]["reason"], "no_recording");
+    // Without a token nothing is heard (and nothing is kept).
+    let r = http_raw(
+        &gw,
+        "POST",
+        "/v1/voice",
+        "localhost",
+        &[
+            ("Content-Type", PCM),
+            ("X-Voice-Turn", "anon-1"),
+            ("X-Voice-Seq", "0"),
+            ("X-Voice-Final", "0"),
+        ],
+        Some(&big),
+    );
+    assert_eq!(r.status, 401);
+    // The limit: six requests to her a minute per phone, spoken or typed together.
+    let counted = 1; // "quiet-1" was a final that reached her ears ("short-1" was refused at the edge)
+    let mut refused = None;
+    for i in 0..8 {
+        let r = hold(&gw, &token, &format!("again-{i}"), &pcm);
+        if r.status == 429 {
+            refused = Some((i + counted, r));
+            break;
+        }
+    }
+    let (n, r) = refused.expect("the limit applies to spoken requests");
+    assert_eq!(n, 6, "the seventh request in a minute is the one refused");
+    assert_eq!(r.json()["error"]["code"], "busy");
+    assert_eq!(r.json()["error"]["reason"], "rate_limited");
+}
+
+/// MediaRecorder's fallback (a fragmented mp4, as Safari makes it) is decoded on the laptop by `ffmpeg` and heard the same.
+#[test]
+fn a41_the_mediarecorder_fallback_is_decoded_by_ffmpeg_and_heard_the_same() {
+    let fx = start_director("ph-voice-mp4", &phone_on(), PHONE_SEED, None);
+    let root = &fx.root;
+    fake_hear_logging(root, "what is on my plate", 900);
+    root.tape_match(json!([
+        {"expect": ["what is on my plate", "by voice on the person's phone"], "steps": [], "final": "topic: Today\n[calm] Nothing today."}
+    ]));
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let pcm = speech_pcm();
+    let raw = root.0.join("in.s16");
+    let mp4 = root.0.join("out.mp4");
+    std::fs::write(&raw, &pcm).unwrap();
+    let ok = Command::new("ffmpeg")
+        .args([
+            "-v", "error", "-y", "-f", "s16le", "-ar", "16000", "-ac", "1", "-i",
+        ])
+        .arg(&raw)
+        .args([
+            "-c:a",
+            "aac",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+        ])
+        .arg(&mp4)
+        .status()
+        .expect("ffmpeg is installed on this machine")
+        .success();
+    assert!(ok, "ffmpeg made the fragmented mp4");
+    let bytes = std::fs::read(&mp4).unwrap();
+    // Cut anywhere, as MediaRecorder's timeslice does: the pieces only have to join.
+    let mut seq = 0;
+    for piece in bytes.chunks(3000) {
+        let r = voice_piece(&gw, &token, "mp4-hold-1", seq, "audio/mp4", &[], piece);
+        assert_eq!(r.status, 200, "{:?}", r.json());
+        seq += 1;
+    }
+    let r = voice_piece(
+        &gw,
+        &token,
+        "mp4-hold-1",
+        seq,
+        "audio/mp4",
+        &[("X-Voice-Final", "1")],
+        &[],
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    assert_eq!(r.json()["heard"], "what is on my plate");
+    let log = heard_log(root);
+    assert_eq!(log.len(), 1);
+    let got = log[0]["samples"].as_u64().unwrap() as f64;
+    let want = (pcm.len() / 2) as f64;
+    assert!(
+        (got - want).abs() / want < 0.15,
+        "the decoded length is the recording's: {got} samples of {want}"
+    );
+}
+
+/// A33.1 scenario 9, board "Today": the brief is real. Without a calendar (D23), "Next" is what is going on or waits now,
+/// "Due today" is the todos due today or late with the late ones first, and the tiles are counts of rows (a tile whose data isn't
+/// there is not drawn). Everything arrives redacted, a row is one line, and the numbers match the store.
+#[test]
+fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
+    let fx = start_director("ph-today", &phone_on(), PHONE_SEED, None);
+    let root = &fx.root;
+    let t = now();
+    exec(
+        root,
+        &format!(
+            r#"INSERT INTO todos(id, text, owner, status, due, created_at, updated_at) VALUES
+            (1, 'Fix the SSO return URL', 'me', 'open', date('now', '-2 day'), 1, 1),
+            (2, 'Send the corrected payout file (card 4111 1111 1111 1111)', 'me', 'open', date('now'), 2, 2),
+            (3, 'Review the royalty report', 'me', 'open', date('now'), 3, 3),
+            (4, 'Plan the next sprint', 'me', 'open', date('now', '+3 day'), 4, 4),
+            (5, 'Someday maybe', 'me', 'open', NULL, 5, 5),
+            (6, 'Already finished', 'me', 'done', date('now'), 6, 6);
+            INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, source, created_at, updated_at) VALUES
+            (1, 3, date('now'), {a}, {b}, 4500, 'manual', 1, 1);
+            INSERT INTO time_entries(id, todo_id, day, started_at, ended_at, seconds, source, created_at, updated_at) VALUES
+            (2, 2, date('now'), {c}, NULL, 0, 'timer', 1, 1);
+            INSERT INTO jira_issues(key, summary, status, status_category, assignee_me, due, seen_at) VALUES
+            ('AD-2320', 'SSO login redirect', 'In review', 'indeterminate', 1, date('now', '-1 day'), 1),
+            ('AD-2342', 'Retry backoff', 'In progress', 'indeterminate', 1, date('now', '+2 day'), 1),
+            ('AD-2300', 'Old thing', 'Done', 'done', 1, NULL, 1),
+            ('AD-9999', 'Someone else''s', 'To do', 'new', 0, NULL, 1);
+            INSERT INTO routines(id, name, state, version, card, created_at, updated_at) VALUES
+            (3, 'Slack desk', 'live', 1, '{{}}', 1, 1), (4, 'Old routine', 'paused', 1, '{{}}', 1, 1);
+            INSERT INTO routine_events(id, routine, kind, level, title, detail, state, at) VALUES
+            (41, 3, 'asked', 'needs_you', 'Anna asks about payouts', '{{"question": "Anna asks when payouts land. Reply with the FAQ?"}}', 'open', {t}),
+            (42, 3, 'drafted', 'routine', 'A reply to Remy', '{{}}', 'open', {t}),
+            (43, 3, 'drafted', 'routine', 'A reply to Mara', '{{}}', 'open', {t});
+            INSERT INTO assistant_tasks(id, kind, state, created_at, updated_at) VALUES (9, 'watch_t3_run', 'done', 1, 1);
+            INSERT INTO assistant_news(id, task, priority, kind, subject, said, offer, event, state, created_at) VALUES
+            (7, 9, 'done', 't3', 'Login fix thread', 'The login fix thread finished and CI is green.', 'Open a PR?', 'e7', 'muted', {t});"#,
+            a = t - 6000,
+            b = t - 1500,
+            c = t - 1800,
+            t = t
+        ),
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let today = &st["today"];
+    assert_eq!(st["ok"], true, "{st}");
+    // Due today: overdue first, then today's, in order; the future, the undated and the done are not here; a running timer shows.
+    let due: Vec<(&str, &str)> = today["due"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["title"].as_str().unwrap(), r["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(due.len(), 3, "{today}");
+    assert_eq!(due[0], ("Fix the SSO return URL", "overdue"));
+    assert_eq!(due[1].1, "running", "the todo with the timer running on it");
+    assert!(
+        due[1].0.starts_with("Send the corrected payout file") && !due[1].0.contains("4111"),
+        "redacted: {}",
+        due[1].0
+    );
+    assert_eq!(due[2], ("Review the royalty report", "todo"));
+    // The tiles: logged today (75 min + the running 30), Jira open with its overdue, todos due, routines running.
+    let tiles: Vec<(String, String, Option<String>)> = today["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["label"].as_str().unwrap().to_string(),
+                x["value"].as_str().unwrap().to_string(),
+                x["note"]["text"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tiles,
+        vec![
+            ("logged today".to_string(), "1 h 45".to_string(), None),
+            (
+                "Jira, open".to_string(),
+                "2".to_string(),
+                Some("1 overdue".to_string())
+            ),
+            (
+                "todos due".to_string(),
+                "3".to_string(),
+                Some("1 overdue".to_string())
+            ),
+            ("routines running".to_string(), "1".to_string(), None),
+        ],
+        "{today}"
+    );
+    // Next: the running timer, her question, the thread that finished, the drafts a routine holds. One line each.
+    let next: Vec<(String, String)> = today["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap().to_string(),
+                r["title"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        next,
+        vec![
+            (
+                "timer".to_string(),
+                "Timer on Send the corrected payout file (card ‹redacted:card›)".to_string()
+            ),
+            (
+                "question".to_string(),
+                "Anna asks when payouts land. Reply with the FAQ?".to_string()
+            ),
+            ("done".to_string(), "Login fix thread".to_string()),
+            (
+                "drafts".to_string(),
+                "Slack desk has two drafts to look at".to_string()
+            ),
+        ],
+        "{today}"
+    );
+    for r in today["next"].as_array().unwrap() {
+        assert!(
+            r["title"].as_str().unwrap().chars().count() <= 80,
+            "a row is one line: {r}"
+        );
+        assert!(
+            r.as_object()
+                .unwrap()
+                .keys()
+                .filter(|k| ["at", "note"].contains(&k.as_str()))
+                .count()
+                <= 1,
+            "one accessory: {r}"
+        );
+    }
+    assert_eq!(today["next"][1]["open"], "q41");
+    assert_eq!(today["next"][2]["open"], "n7");
+    let h = today["headline"].as_str().unwrap();
+    assert!(
+        h.starts_with("Three todos due or late, one overdue, two Jira tasks open, one overdue and one needs you"),
+        "{h}"
+    );
+    // The thread's finish opens as an item (her words and the offer), fetched now.
+    let item = http(&gw, "GET", "/v1/item/n7", Some(&token), None).json();
+    assert_eq!(item["item"]["kind"], "done", "{item}");
+    assert_eq!(item["item"]["would"]["text"], "Open a PR?");
+    // Nothing held: an empty day says so, and draws only the tile it has the data for.
+    exec(root, "DELETE FROM todos; DELETE FROM time_entries; DELETE FROM jira_issues; DELETE FROM routine_events; DELETE FROM routines; DELETE FROM assistant_news");
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    assert_eq!(
+        st["today"]["headline"],
+        "Nothing is due and nothing needs you."
+    );
+    let labels: Vec<&str> = st["today"]["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, vec!["logged today", "todos due"]);
+    assert!(st["today"]["next"].as_array().unwrap().is_empty());
+    assert!(st["today"]["due"].as_array().unwrap().is_empty());
+}
+
+/// V6 from the phone (the earlier step's known gap): a local change the app asks for directly (a todo added, a status moved, a timer
+/// started) returns its `undo` as an op the app can press for 30 seconds, and a change she made in a turn has its receipt's Undo
+/// button, which names the turn. Both put the data back; a second press finds nothing to undo.
+#[test]
+fn a41_a_local_change_from_the_app_can_be_moved_back() {
+    let fx = start_director(
+        "ph-undo",
+        &phone_on(),
+        &format!("{PHONE_SEED}\nINSERT INTO todos(id, text, owner, status, created_at, updated_at) VALUES(30, 'Fix the authentication redirect', 'me', 'open', 0, 0);"),
+        None,
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let status = |id: i64| {
+        fx.root
+            .one::<String>(&format!("SELECT status FROM todos WHERE id = {id}"))
+    };
+    // Added: the undo drops the new one.
+    let r = op(&gw, &token, "todo_add", json!({"text": "Call the bank"}));
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let add = r.json();
+    assert_eq!(add["undo"]["op"], "todo_status", "{add}");
+    assert!(
+        add["undo"]["until"].as_i64().unwrap() > now() * 1000,
+        "a window to press it in"
+    );
+    let id = add["todo"]["todo"].as_i64().unwrap();
+    assert_eq!(status(id), "open");
+    let u = op(
+        &gw,
+        &token,
+        add["undo"]["op"].as_str().unwrap(),
+        add["undo"]["params"].clone(),
+    );
+    assert_eq!(u.status, 200, "pressing it is allowed: {:?}", u.json());
+    assert_eq!(status(id), "dropped");
+    // A status moved: the undo puts the old one back.
+    let r = op(
+        &gw,
+        &token,
+        "todo_status",
+        json!({"todo": 30, "status": "done"}),
+    )
+    .json();
+    assert_eq!(
+        r["undo"]["params"],
+        json!({"todo": 30, "status": "open"}),
+        "{r}"
+    );
+    assert_eq!(status(30), "done");
+    op(
+        &gw,
+        &token,
+        r["undo"]["op"].as_str().unwrap(),
+        r["undo"]["params"].clone(),
+    );
+    assert_eq!(status(30), "open");
+    // A timer started on a todo: the undo deletes the entry.
+    let r = op(&gw, &token, "time_start", json!({"todo": 30})).json();
+    assert_eq!(r["undo"]["op"], "time_delete", "{r}");
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM time_entries"), 1);
+    op(&gw, &token, "time_delete", r["undo"]["params"].clone());
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM time_entries"), 0);
+    // A read has none.
+    assert!(op(&gw, &token, "todo_list", json!({}))
+        .json()
+        .get("undo")
+        .is_none());
+
+    // Her own change in a turn: the receipt carries the button.
+    fx.root.tape_match(json!([
+        {"expect": ["mark the authentication fix done", "from the person's phone"],
+         "steps": [{"tool": "set_todo_status", "args": {"todo": 30, "status": "done"}, "expect": "done"}],
+         "final": "topic: Todos\n[calm] Done: the authentication fix is marked done."}
+    ]));
+    let stream = sse(&gw, &token, None);
+    let r = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "mark the authentication fix done", "source": "phone"}),
+    )
+    .json();
+    let turn = r["turn"].as_str().unwrap().to_string();
+    let rec = stream
+        .wait(60, |e, d| {
+            e == "assistant" && d["kind"] == "receipt" && d["turn"] == json!(turn)
+        })
+        .expect("a receipt");
+    let action = &rec.2["receipt"]["action"];
+    assert_eq!(action["op"], "assistant_undo", "{}", rec.2);
+    assert_eq!(action["params"]["turn"], json!(turn));
+    assert!(
+        ["Undo", "Move back"].contains(&action["label"].as_str().unwrap()),
+        "{action}"
+    );
+    assert_eq!(status(30), "done");
+    // The cold-start picture has the same button.
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let t = st["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["turns"].as_array().unwrap().iter())
+        .find(|t| t["id"] == json!(turn))
+        .unwrap();
+    assert_eq!(t["receipts"][0]["action"]["op"], "assistant_undo", "{t}");
+    let u = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
+    assert_eq!(u.status, 200, "{:?}", u.json());
+    assert_eq!(status(30), "open", "moved back");
+    let again = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
+    assert_ne!(
+        again.status,
+        200,
+        "nothing left to undo: {:?}",
+        again.json()
+    );
+    assert_eq!(status(30), "open");
+    // A turn that isn't hers to undo (no such turn) is words, not a crash.
+    let none = op(&gw, &token, "assistant_undo", json!({"turn": "nope"}));
+    assert_eq!(
+        none.json()["error"]["message"],
+        "There's nothing I can undo now."
+    );
 }
 
 // ---- A40: Web Push (A33.7) and the Siri Shortcut (A33.12) ---------------------------------------------------------------------

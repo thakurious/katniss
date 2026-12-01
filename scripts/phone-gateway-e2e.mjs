@@ -40,15 +40,27 @@ const until = async (cond, what, ms = 5000) => {
 
 // ---- the fake daemon --------------------------------------------------------------------------------------------------------
 const CODE = "K7QM4D2X";
+// Today as the daemon draws it (no calendar): next is what is going on or waits, due is todos, a tile is a count.
+const TODAY = {
+  headline: "Two todos due or late, one overdue and one needs you.",
+  ts: Date.now(),
+  tiles: [{ value: "1 h 45", label: "logged today" }, { value: "2", label: "todos due", note: { text: "1 overdue", tone: "warning" } }],
+  next: [{ id: "timer", kind: "timer", icon: "clock", title: "Timer on Send the payout file", note: "30 min so far" }, { id: "q41", kind: "question", icon: "inbox", title: "Anna asks when payouts land. Reply with the FAQ?", note: "Slack desk", open: "q41" }],
+  due: [{ id: "t1", title: "Fix the SSO return URL", status: "overdue", key: "AD-2320" }, { id: "t2", title: "Send the payout file", status: "running" }],
+};
 function fakeDaemon(sock) {
   const subs = new Set();
   const devices = new Map(); // token -> {id, name}
   const seen = { ops: [], keys: [], turns: 0, push: [], shortcut: [], listeners: [] };
   const shortcuts = new Map(); // token -> {id, name}
+  const history = []; // the turns of topic 7 this laptop has taken, as phone_state gives them back after a restart
+  const conns = new Set();
   let claimed = null;
   const push = (name, data) => subs.forEach((c) => c.write(`${JSON.stringify({ event: "phone", name, data })}\n`));
   const gate = (g) => subs.forEach((c) => c.write(`${JSON.stringify({ event: "phone_gate", gate: g })}\n`));
   const server = net.createServer((c) => {
+    conns.add(c);
+    c.on("close", () => conns.delete(c));
     let scope = null;
     let device = null;
     const send = (id, o) => c.write(`${JSON.stringify({ id, ...o })}\n`);
@@ -110,6 +122,7 @@ function fakeDaemon(sock) {
         if (op === "assistant_turn") {
           const turn = `p${++seen.turns}`;
           ok(id, { turn, said: "Sent." });
+          history.push({ id: turn, heard: p.text, said: "Three open and one overdue.", phase: "done", saidDone: true, steps: [{ n: 0, text: "Asked Jira", ms: 5, done: true }], blocks: [{ type: "rows", title: "3 open", rows: [{ key: "AD-2320", title: "Fix login redirect after SSO", status: "progress" }, { key: "AD-2342", title: "Mandate retry backoff", status: "overdue" }] }], receipts: [], previews: [], at: Date.now() });
           const ev = (kind, extra = {}) => push("assistant", { kind, topic: 7, turn, ...extra });
           setTimeout(() => {
             push("assistant", { kind: "topic", topic: { id: 7, title: "Today" } });
@@ -124,7 +137,7 @@ function fakeDaemon(sock) {
         if (op === "todo_list") return ok(id, { said: "Two todos.", todos: [] });
         if (op === "busy_demo") return fail(id, "busy", "rate_limited", "Slow down a little. Try again in a moment.");
         if (op === "hands") return fail(id, "forbidden", "needs_laptop", "That needs your laptop.");
-        if (op === "phone_state") return ok(id, { topics: [], previews: [], attention: [], today: null, presence: { laptop: "online", seen: Date.now() }, settings: { notify: { ask: true, done: true, news: false, brief: false }, away_only: true, push_detail: "line", quiet: { on: false, from: "22:00", to: "07:00" }, speak_replies: false }, devices: [{ id: device, name: "phone", kind: "app", self: true }], activity: [], routines: null });
+        if (op === "phone_state") return ok(id, { topics: history.length ? [{ id: 7, title: "Today", turns: history }] : [], previews: [], attention: [], today: TODAY, presence: { laptop: "online", seen: Date.now() }, settings: { notify: { ask: true, done: true, news: false, brief: false }, away_only: true, push_detail: "line", quiet: { on: false, from: "22:00", to: "07:00" }, speak_replies: false }, devices: [{ id: device, name: "phone", kind: "app", self: true }], activity: [], routines: null });
         if (op === "phone_rename") return ok(id, { said: "Named it." });
         return fail(id, "forbidden", "needs_laptop", "That needs your laptop.");
       }
@@ -140,6 +153,9 @@ function fakeDaemon(sock) {
     },
     devices,
     shortcuts,
+    // The laptop goes to sleep and wakes: everything open is cut, the phones' tokens are still good (a database), the same socket is back.
+    down: () => new Promise((r) => (conns.forEach((c) => c.destroy()), server.close(() => r()))),
+    up: () => new Promise((r) => server.listen(sock, r)),
     listen: () => new Promise((r) => server.listen(sock, r)),
     close: () => new Promise((r) => (subs.forEach((c) => c.destroy()), server.close(r))),
   };
@@ -353,6 +369,53 @@ await test("the stream: numbered events in order through the app's own reader, a
 // ---- Chromium: the first run and a text request through the real gateway ----------------------------------------------------------
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
 const problems = [];
+await test("away: the laptop goes quiet, the app keeps the last deck read-only with its words, and when it is back the stream resumes with no card twice", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  await page.goto(`${origin}/`);
+  await page.waitForSelector("#code");
+  await page.locator("#code").focus();
+  await page.keyboard.type(CODE);
+  await page.locator("button[type=submit]").click();
+  await page.waitForSelector("#nm", { timeout: 10000 }).catch(async (e) => { throw new Error(`${e.message.split("\n")[0]}: ${(await page.evaluate(() => document.body.innerText)).replace(/\s+/g, " ").slice(0, 300)}`); });
+  await page.locator("button", { hasText: "Skip for now" }).click();
+  await page.waitForSelector(".tabbar");
+  const input = page.locator(".composer input");
+  await input.fill("what's on my plate today?");
+  await input.press("Enter");
+  await page.waitForFunction(() => document.body.innerText.includes("Fix login redirect after SSO"), null, { timeout: 10000 });
+  const cards = () => page.evaluate(() => (document.body.innerText.match(/\d+ of \d+/) || [""])[0]);
+  assert.equal(await cards(), "1 of 1");
+  // Today from the daemon's own shape: the brief, the tiles, a row with its one accessory, a row that opens something.
+  await page.locator('.tab:has-text("Today")').click();
+  await page.waitForFunction(() => document.body.innerText.includes("Timer on Send the payout file"), null, { timeout: 5000 });
+  const today = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+  for (const w of ["Two todos due or late", "1 h 45", "logged today", "1 overdue", "30 min so far", "Slack desk", "Fix the SSO return URL", "AD-2320"]) assert.ok(today.includes(w), `Today shows ${w}: ${today}`);
+  assert.equal(await page.locator("button.today-open").count(), 1, "only the row with something behind it is a button");
+  await page.locator('.tab:has-text("Console")').click();
+  await daemon.down();
+  await page.waitForFunction(() => /Your laptop is asleep|Can't reach your laptop/.test(document.body.innerText), null, { timeout: 15000 });
+  const away = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+  assert.match(away, /Nothing you type is sent until it is back/);
+  assert.match(away, /What you had before it went quiet/);
+  assert.match(away, /Fix login redirect after SSO/, "the last card is still there");
+  assert.equal(await page.locator(".deck-readonly .btn:not([disabled]), .deck-readonly .suggest .chip:not([disabled])").count(), 0, "nothing in it can be pressed");
+  // A draft is kept, not sent.
+  await page.locator(".composer input").fill("when is my standup");
+  await page.locator(".composer input").press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(daemon.seen.turns, 1, "nothing was queued silently");
+  await daemon.up();
+  await page.waitForFunction(() => !/Your laptop is asleep|Can't reach your laptop/.test(document.body.innerText), null, { timeout: 30000 });
+  assert.equal(await cards(), "1 of 1", "the same card, not a second");
+  await page.locator(".composer input").fill("and the overdue one");
+  await page.locator(".composer input").press("Enter");
+  await page.waitForFunction(() => /2 of 2/.test(document.body.innerText), null, { timeout: 10000 });
+  assert.equal(daemon.seen.turns, 2, "one request after it was back, none from the time it was away");
+  await ctx.close();
+});
+
 await test("in Chromium through the gateway: the app loads under its CSP, pairs (a wrong code, then the right one), takes a typed request and draws her card", async () => {
   const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
   const page = await ctx.newPage();

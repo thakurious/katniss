@@ -257,6 +257,18 @@ pub fn said_of(t: &pv::PhoneTurn) -> String {
     }
 }
 
+/// One receipt of a turn: what ran, and while it can still be taken back (30 s, V6) a button that does it. The words are
+/// "Move back" for a status put back and "Undo" for the rest; the op is the phone's own `assistant_undo {turn}`.
+pub fn receipt(tag: &str, i: usize, title: &str, undo: Option<&str>) -> Value {
+    let mut r = json!({"id": format!("r-{tag}-{i}"), "title": title});
+    if let Some(label) = undo {
+        r["detail"] = json!(label);
+        r["action"] = json!({"label": if label.contains(" back to ") { "Move back" } else { "Undo" },
+            "op": "assistant_undo", "params": {"turn": tag}});
+    }
+    r
+}
+
 /// A live turn as the phone's `Turn`.
 pub fn turn_json(t: &pv::PhoneTurn, at_ms: i64) -> Value {
     let said = said_of(t);
@@ -266,7 +278,7 @@ pub fn turn_json(t: &pv::PhoneTurn, at_ms: i64) -> Value {
         "phase": if ended { phase_of(t.state) } else if said.is_empty() { "working" } else { "saying" },
         "steps": t.steps.iter().enumerate().map(|(n, s)| json!({"n": n, "text": s, "ms": null, "done": ended || n + 1 < t.steps.len()})).collect::<Vec<_>>(),
         "blocks": blocks_for(t),
-        "receipts": t.did.iter().enumerate().map(|(i, s)| json!({"id": format!("r-{}-{i}", t.tag), "title": s})).collect::<Vec<_>>(),
+        "receipts": t.did.iter().enumerate().map(|(i, s)| receipt(&t.tag, i, s, t.did_undo.get(i).and_then(Option::as_deref))).collect::<Vec<_>>(),
         "previews": t.proposals.iter().map(pv::preview_id).collect::<Vec<_>>(),
         "at": at_ms,
     });
@@ -301,7 +313,7 @@ fn topics(d: &Daemon) -> Vec<Value> {
                         let blocks = show.as_array().map(|a| blocks_of(a)).unwrap_or_default();
                         Ok(json!({"id": tag, "heard": r.get::<_, String>(3)?, "source": r.get::<_, String>(2)?, "said": said,
                             "saidDone": true, "phase": phase_of(&state), "steps": [], "blocks": blocks,
-                            "receipts": detail["did"].as_array().into_iter().flatten().enumerate().filter_map(|(i, x)| Some(json!({"id": format!("r-{conv}-{n}-{i}"), "title": x.as_str()?}))).collect::<Vec<_>>(),
+                            "receipts": detail["did"].as_array().into_iter().flatten().enumerate().filter_map(|(i, x)| Some(json!({"id": format!("r-{conv}-{n}-{i}"), "title": x.as_str().or_else(|| x["said"].as_str())?}))).collect::<Vec<_>>(),
                             "previews": [], "at": at * 1000}))
                     })
                     .map(|r| r.flatten().collect())
@@ -381,31 +393,6 @@ fn news(d: &Daemon) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn today(d: &Arc<Daemon>) -> Value {
-    let mut p = serde_json::Map::new();
-    p.insert("status".into(), json!("open"));
-    p.insert("limit".into(), json!(8));
-    let r = crate::ops::todo_list(d, &p).unwrap_or_else(|_| json!({}));
-    let open = r["counts"]["open"].as_i64().unwrap_or(0);
-    let due: Vec<Value> = r["todos"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|t| {
-            let mut x = json!({"title": t["text"].as_str().or_else(|| t["title"].as_str()).unwrap_or(""),
-                               "status": if t["bucket"] == json!("Overdue") { "overdue" } else { "todo" }});
-            if let Some(k) = t["jira"].as_str() {
-                x["key"] = json!(k);
-            }
-            x
-        })
-        .collect();
-    json!({"headline": match open { 0 => "Nothing is open.".to_string(), 1 => "One thing is open.".into(), n => format!("{n} things are open.") },
-           "ts": now() * 1000,
-           "tiles": [{"value": open.to_string(), "label": "todos open"}],
-           "next": [], "due": due})
-}
-
 /// `GET /v1/state`: the cold-start picture. `last_event` is the gateway's to add (it owns the event ids).
 pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
     let own = dev.map(|x| x.id.as_str());
@@ -427,7 +414,7 @@ pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
         })
         .collect();
     json!({
-        "topics": topics(d), "previews": previews(d), "attention": attention(d), "today": today(d),
+        "topics": topics(d), "previews": previews(d), "attention": attention(d), "today": super::today::today(d),
         "presence": {"laptop": "online", "seen": now() * 1000},
         "settings": dev.map(core::settings_of), "devices": devices, "activity": activity, "routines": null,
     })
@@ -466,6 +453,17 @@ pub fn item(d: &Arc<Daemon>, id: &str) -> Option<Value> {
         out["kind"] = json!("question");
         out["fetched_at"] = json!(now() * 1000);
         return Some(out);
+    }
+    // A coding thread's finish or a piece of news she is holding: her words and the offer, to read (nothing to press here).
+    if id.starts_with('n') {
+        let mut it = news(d).into_iter().find(|i| i["id"] == json!(id))?;
+        it["kind"] = json!(if it["kind"] == json!("done") {
+            "done"
+        } else {
+            "news"
+        });
+        it["fetched_at"] = json!(now() * 1000);
+        return Some(it);
     }
     let pr = pv::parse_preview_id(id)?;
     let (title, text, p) = match &pr {

@@ -221,6 +221,22 @@ export function createModel({ now = () => Date.now() } = {}) {
       emit();
     },
 
+    // The receipts' buttons that ran `op` with `params`: gone once pressed (an undone change).
+    dropActions(op, params) {
+      const want = JSON.stringify(params || {});
+      let n = 0;
+      for (const t of Object.values(m.turns)) {
+        for (const r of t.receipts) {
+          if (r.action && r.action.op === op && JSON.stringify(r.action.params || {}) === want) {
+            delete r.action;
+            n++;
+          }
+        }
+      }
+      if (n) emit();
+      return n;
+    },
+
     // What the person just sent: a card at once, before the laptop has said anything (replaced by the real one).
     startLocal({ text, topicId, phase = "sending" }) {
       const tid = topicId ?? m.activeTopic ?? ensureTopic("local").id;

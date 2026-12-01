@@ -27,6 +27,7 @@ const V = await js("verdict.js");
 const { createController } = await js("controller.js");
 const { createComposer } = await js("composer.js");
 const { createVoice, micError, WORDS } = await js("voice.js");
+const { VOICE } = await js("config.js");
 const { enablePush, pushState, urlBase64ToUint8Array } = await js("push.js");
 const util = await js("util.js");
 
@@ -120,6 +121,32 @@ await test("index.html: a strict CSP, a manifest, the shell and the install hook
   assert.match(html, /viewport-fit=cover/);
   assert.ok(!/<script(?![^>]*src=)[^>]*>[^<]/.test(html), "no inline script");
   assert.ok(!/ style="/.test(html), "no inline style attribute");
+});
+
+await test("updates: a newer build on the laptop reloads the app when it returns, unless she is listening or something is being written", async () => {
+  const { createUpdater } = await js("update.js");
+  let served = { v: "aaaaaaaaaaaa" };
+  let reloads = 0;
+  let busy = false;
+  const u = createUpdater({ fetchFn: async () => ({ ok: !!served, json: async () => served }), reload: () => reloads++, canReload: () => !busy });
+  assert.equal(await u.start(), "aaaaaaaaaaaa");
+  assert.equal(u.version, "aaaaaaaaaaaa");
+  assert.equal(await u.check(), false, "same build: nothing");
+  served = { v: "bbbbbbbbbbbb" };
+  busy = true;
+  assert.equal(await u.check(), false, "busy: waits");
+  assert.equal(reloads, 0);
+  busy = false;
+  assert.equal(await u.check(), true);
+  assert.equal(reloads, 1);
+  // no version file (a dev server) or a broken one: never reloads
+  for (const bad of [null, { v: 5 }, { v: "not hex!" }]) {
+    served = bad;
+    const w = createUpdater({ fetchFn: async () => ({ ok: !!served, json: async () => served }), reload: () => reloads++ });
+    assert.equal(await w.start(), null);
+    assert.equal(await w.check(), false);
+  }
+  assert.equal(reloads, 1);
 });
 
 await test("QR pairing: the code is read from #p= only when it is 8 letters or digits, and the manifest carries it", async () => {
@@ -740,6 +767,32 @@ await test("a typed request: a card at once, then her steps, her words, the card
   await close();
 });
 
+await test("undo (V6): a local change from the app puts Undo on its toast, a receipt's button undoes once and then is gone", async () => {
+  const { g, ctl, close } = await rig();
+  await ctl.boot();
+  await until(() => ctl.ui.conn === "online", "online");
+  const r = await ctl.press({ label: "Done", op: "set_todo_status", params: { todo: 30, status: "done" } });
+  assert.equal(r.ok, true);
+  assert.equal(ctl.ui.toast.text, "Marked it done.");
+  assert.equal(ctl.ui.toast.undo.op, "set_todo_status");
+  assert.deepEqual(ctl.ui.toast.undo.params, { todo: 30, status: "open" });
+  // Pressing the toast's Undo is an ordinary op: the todo is open again.
+  const back = await ctl.press(ctl.ui.toast.undo);
+  assert.equal(back.ok, true);
+  assert.equal((await mockState(g)).executed.set_todo_status, 2);
+  // A receipt's own button (the turn's changes): once, then no button.
+  const m = ctl.model;
+  m.apply({ id: 9001, event: "assistant", data: { kind: "turn", topic: 7, turn: 301, heard: "mark it done", source: "phone" } });
+  m.apply({ id: 9002, event: "assistant", data: { kind: "receipt", topic: 7, turn: 301, receipt: { id: "r-301-0", title: "Marked it done", detail: "the todo back to open", action: { label: "Undo", op: "assistant_undo", params: { turn: 301 } } } } });
+  const t = Object.values(m.data.turns).find((x) => x.id === 301);
+  assert.equal(t.receipts[0].action.label, "Undo");
+  const u = await ctl.press(t.receipts[0].action);
+  assert.equal(u.ok, true);
+  assert.equal(t.receipts[0].action, undefined, "the button is gone once it has been pressed");
+  assert.equal((await mockState(g)).executed.assistant_undo, 1);
+  await close();
+});
+
 await test("a preview needs a tap: Yes runs the confirm op once; a second Yes finds it already done", async () => {
   const { g, ctl, close } = await rig({ scenario: "confirm" });
   await ctl.boot();
@@ -1084,7 +1137,8 @@ await test("voice: pressing with a blocked microphone toasts the words at once, 
 });
 
 function fakeAudio({ worklet = true, recorder = false } = {}) {
-  const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+  const tracks = [{ stopped: false, enabled: true, readyState: "live", stop() { this.stopped = true; this.readyState = "ended"; } }];
+  let asked = 0;
   const stream = { getTracks: () => tracks };
   let node;
   class Node {
@@ -1105,7 +1159,7 @@ function fakeAudio({ worklet = true, recorder = false } = {}) {
     createGain() { return { gain: {}, connect() {} }; }
     close() { this.state = "closed"; }
   }
-  const env = { mediaDevices: { getUserMedia: async () => stream }, workletUrl: "/js/pcm-worklet.js" };
+  const env = { mediaDevices: { getUserMedia: async () => (asked++, stream) }, workletUrl: "/js/pcm-worklet.js" };
   if (worklet) Object.assign(env, { AudioContext: AC, AudioWorkletNode: Node });
   if (recorder) {
     env.MediaRecorder = class {
@@ -1115,10 +1169,10 @@ function fakeAudio({ worklet = true, recorder = false } = {}) {
       stop() { setTimeout(() => this.onstop && this.onstop(), 1); }
     };
   }
-  return { env, tracks, push: (samples) => node.port.onmessage({ data: { pcm: new Int16Array(samples).fill(1000).buffer, level: 0.1 } }) };
+  return { env, tracks, asked: () => asked, push: (samples) => node.port.onmessage({ data: { pcm: new Int16Array(samples).fill(1000).buffer, level: 0.1 } }) };
 }
 
-await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in order, the mic is stopped, a turn comes back", async () => {
+await test("voice: tap, speak, tap: 16 kHz PCM chunks reach the laptop in order, the mic is muted and kept warm, a turn comes back", async () => {
   const a = fakeAudio();
   const { g, ctl, close } = await rig({ env: a.env });
   await ctl.boot();
@@ -1131,7 +1185,8 @@ await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in o
   await sleep(310);
   const r = await ctl.holdEnd();
   assert.ok(r.turn >= 1000, JSON.stringify(r));
-  assert.ok(a.tracks[0].stopped, "the microphone is stopped on release");
+  assert.equal(a.tracks[0].enabled, false, "muted after the recording: nothing is captured");
+  assert.equal(a.tracks[0].stopped, false, "but kept, so the next tap does not ask iOS again");
   const st = await mockState(g);
   assert.equal(st.voices.length, 1);
   assert.equal(st.voices[0].mime, "audio/L16;rate=16000;channels=1");
@@ -1144,7 +1199,7 @@ await test("voice: hold, speak, release: 16 kHz PCM chunks reach the laptop in o
   await close();
 });
 
-await test("voice: slide to cancel throws it away and tells the laptop; a too-short press says so", async () => {
+await test("voice: cancel throws it away and tells the laptop; a too-short tap says so", async () => {
   const a = fakeAudio();
   const { g, ctl, close } = await rig({ env: a.env });
   await ctl.boot();
@@ -1153,7 +1208,7 @@ await test("voice: slide to cancel throws it away and tells the laptop; a too-sh
   await sleep(20);
   await ctl.holdCancel();
   assert.equal(ctl.ui.voice.state, "idle");
-  assert.ok(a.tracks[0].stopped);
+  assert.equal(a.tracks[0].enabled, false, "muted, kept warm");
   assert.equal((await mockState(g)).voices.length, 0, "the laptop dropped what it had");
   const b = fakeAudio();
   const c2 = await rig({ env: b.env });
@@ -1164,6 +1219,45 @@ await test("voice: slide to cancel throws it away and tells the laptop; a too-sh
   assert.equal(c2.ctl.ui.toast.text, WORDS.short);
   await c2.close();
   await close();
+});
+
+await test("voice: iOS is asked once, not at every tap: the stream is kept muted, reused, and let go when the page is hidden", async () => {
+  const a = fakeAudio();
+  const { ctl, close } = await rig({ env: a.env });
+  await ctl.boot();
+  await ctl.holdStart();
+  assert.equal(a.asked(), 1);
+  assert.equal(a.tracks[0].enabled, true, "capturing while she listens");
+  a.push(4000);
+  await sleep(350);
+  await ctl.holdEnd();
+  assert.equal(a.tracks[0].enabled, false);
+  await ctl.holdStart();
+  assert.equal(a.asked(), 1, "the second tap did not ask again");
+  assert.equal(a.tracks[0].enabled, true, "capturing again");
+  await ctl.holdCancel();
+  assert.equal(a.tracks[0].stopped, false, "still warm after a cancel");
+  ctl.releaseMic();
+  assert.equal(a.tracks[0].stopped, true, "hidden page: the microphone is let go");
+  await ctl.holdStart();
+  assert.equal(a.asked(), 2, "after being let go the next tap asks again");
+  await ctl.holdCancel();
+  ctl.releaseMic();
+  await close();
+});
+
+await test("voice: the warm microphone is let go on its own after the idle time", async () => {
+  const a = fakeAudio();
+  const timers = [];
+  const v = createVoice({ api: { voice: async () => ({ ok: true, turn: 1 }) }, env: a.env, makeId: () => "t1", setTimer: (fn, ms) => (timers.push({ fn, ms }), timers.length), clearTimer: () => {} });
+  await v.start();
+  await v.cancel();
+  const warm = timers.filter((t) => t.ms === VOICE.warmMs);
+  assert.equal(warm.length, 1, "a release is scheduled");
+  assert.equal(a.tracks[0].stopped, false);
+  warm[0].fn();
+  assert.equal(a.tracks[0].stopped, true, "let go when the time is up");
+  assert.equal(v.warm, false);
 });
 
 await test("voice: when the worklet can't run it falls back to MediaRecorder (audio/mp4)", async () => {

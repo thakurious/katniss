@@ -269,6 +269,10 @@ pub fn verdict(target: Target, op: &str, variant: Option<&str>) -> Verdict {
         };
     }
     if target == Target::Katniss {
+        // Hold to talk (A33.8): the app's own audio, heard by her ears; the words are a request like a typed one.
+        if op == "phone_voice" {
+            return Verdict::Allow;
+        }
         if let Some(a) = op.strip_prefix("phone_") {
             // The flat names the app speaks.
             return if PHONE_OPS_ALLOWED.contains(&op) && PHONE_ACTIONS_ALLOWED.contains(&a) {

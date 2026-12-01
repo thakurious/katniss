@@ -145,7 +145,7 @@ impl Translator {
             out.push(ev(
                 "receipt",
                 t.conv,
-                json!({"receipt": {"id": format!("r-{}-{}", t.tag, s.receipts), "title": text}}),
+                json!({"receipt": super::view::receipt(&t.tag, s.receipts, text, t.did_undo.get(s.receipts).and_then(Option::as_deref))}),
             ));
             s.receipts += 1;
         }

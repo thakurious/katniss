@@ -16,7 +16,7 @@ export const VERDICTS = [
     verdict: "allow",
     title: "Runs when you ask",
     items: ["Jira, Slack and your coding threads, as at the laptop", "Todos, timers, time, notes", "Searching your work, Today, the Inbox"],
-    ops: ["assistant_turn", "list_todos", "get_todo", "set_todo_status", "jira_move", "jira_comment", "t3_send", "routine_answer", "phone_state", "phone_set", "phone_test", "phone_rename", "phone_token", "phone_revoke", "get_day", "demo_error", "assistant_stop", "leave_note"],
+    ops: ["assistant_turn", "list_todos", "get_todo", "set_todo_status", "jira_move", "jira_comment", "t3_send", "routine_answer", "phone_state", "phone_set", "phone_test", "phone_rename", "phone_token", "phone_revoke", "get_day", "demo_error", "assistant_stop", "assistant_undo", "leave_note"],
   },
   {
     verdict: "tap",

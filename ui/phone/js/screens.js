@@ -4,7 +4,7 @@ import { VOICE } from "./config.js";
 import { cls, h } from "./dom.js";
 import { icon, mark } from "./icons.js";
 import { createSheets } from "./sheets.js";
-import { attachHold, consoleBar, createComposer, deck, guard, pageBar, statusGlyph, tabbar, toastView, topicChips } from "./ui.js";
+import { consoleBar, createComposer, deck, guard, pageBar, statusGlyph, tabbar, talk, toastView, topicChips } from "./ui.js";
 import * as util from "./util.js";
 import { groupsForDisplay, MODE_LABEL } from "./verdict.js";
 
@@ -191,7 +191,21 @@ function consoleScreen(ctl, ctx) {
       h("div", { class: "notice notice-warn", role: "status" }, icon("lock", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: ctl.ui.refusal.title }), h("span", { class: "t-text", text: ctl.ui.refusal.detail })), h("button", { class: "back", type: "button", "aria-label": "Dismiss", onclick: () => ctl.dismissRefusal() }, icon("x", "icon-md"))),
     );
   }
-  if (away) return h("div", { class: "screen scroll" }, ...kids, ...awayBanners(ctl), h("div", { class: "bottomgap" }));
+  if (away) {
+    // The banners, then the last deck the laptop gave this phone, read-only (A33.9): flipping back through cards works, nothing that
+    // would ask her for something does. It is only what is in memory: nothing of the conversation is stored on the phone.
+    const last = ctl.model.deck();
+    const old = last.total ? deck(ctl) : null;
+    if (old) for (const b of old.el.querySelectorAll(".btn, .suggest .chip")) b.disabled = true;
+    return h(
+      "div",
+      { class: "screen scroll" },
+      ...kids,
+      ...awayBanners(ctl),
+      old ? [h("span", { class: "t-cap-strong awaygap", text: "What you had before it went quiet" }), h("div", { class: "deck-readonly", "aria-label": "Earlier requests, read-only" }, old.el)] : null,
+      h("div", { class: "bottomgap" }),
+    );
+  }
   const d = deck(ctl);
   ctx.meter = d.meter;
   const front = ctl.model.deck().cards[ctl.model.deck().index];
@@ -250,8 +264,7 @@ function itemScreen(ctl) {
   if (it.error) return h("div", { class: "screen" }, pageBar("Inbox", null, back), h("div", { class: "bigcard" }, h("p", { class: "t-answer", text: it.error }), h("button", { class: "btn btn-lg t-btn-lg", type: "button", onclick: () => ctl.closeItem() }, "Back to Inbox")));
   const x = it.item;
   const now = ctl.now();
-  const hold = h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "button", "aria-label": "Hold to say something else" }, icon("mic", "icon-lg"), "Hold to say something else");
-  if (x.say) attachHold(hold, ctl, { after: () => ctl.go("console") });
+  const hold = h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "button", "aria-label": "Say something else", onclick: talk(ctl, { after: () => ctl.go("console") }) }, icon("mic", "icon-lg"), "Say something else");
   return h(
     "div",
     { class: "screen" },
@@ -299,8 +312,27 @@ function todayScreen(ctl) {
       { class: "scroll lead" },
       h("div", { class: "brief" }, h("p", { class: "t-answer", text: t.headline })),
       h("div", { class: "tiles" }, (t.tiles || []).map(tile)),
-      t.next && t.next.length ? [h("div", { class: "section t-section", text: "Next" }), h("div", { class: "grp grp-plain" }, t.next.map((n) => h("div", { class: "today-row" }, icon(n.icon || "calendar", cls("icon-lg", "muted")), h("span", { class: "grow t-row", text: n.title }), h("span", { class: "t-cap-mono muted", text: when(n.at) }))))] : null,
-      t.due && t.due.length ? [h("div", { class: "section t-section", text: "Due today" }), h("div", { class: "grp grp-plain" }, t.due.map((n) => h("div", { class: "today-row" }, statusGlyph(n.status), h("span", { class: "grow t-row", text: n.title }), n.key ? h("span", { class: "t-cap-mono muted", text: n.key }) : null)))] : null,
+      t.next && t.next.length
+        ? [
+            h("div", { class: "section t-section", text: "Next" }),
+            h(
+              "div",
+              { class: "grp grp-plain" },
+              t.next.map((n) => {
+                // One line: her icon, the words, one accessory (a time, or a few words). A row with something behind it opens it.
+                const kids = [icon(n.icon || "calendar", cls("icon-lg", "muted")), h("span", { class: "grow t-row", text: n.title }), n.note || n.at ? h("span", { class: "t-cap-mono muted", text: n.note || when(n.at) }) : null];
+                return n.open ? h("button", { class: "today-row today-open", type: "button", onclick: guard(ctl, () => ctl.openItem(n.open)) }, ...kids) : h("div", { class: "today-row" }, ...kids);
+              }),
+            ),
+          ]
+        : null,
+      t.due && t.due.length
+        ? [
+            h("div", { class: "section t-section", text: "Due today" }),
+            h("div", { class: "grp grp-plain" }, t.due.map((n) => h("div", { class: "today-row" }, statusGlyph(n.status), h("span", { class: "grow t-row", text: n.title }), n.key ? h("span", { class: "t-cap-mono muted", text: n.key }) : null))),
+            t.more_due ? h("span", { class: "t-cap muted more-due", text: `and ${t.more_due} more` }) : null,
+          ]
+        : null,
       h("div", { class: "bottomgap" }),
     ),
   );
@@ -391,7 +423,7 @@ function settingsScreen(ctl) {
       ),
     );
   }
-  body.push(h("div", { class: "padx stack" }, h("div", { class: "bottomgap" }), h("button", { class: "btn btn-danger btn-block t-btn", type: "button", onclick: () => ((ctl.ui.sheet = { type: "remove" }), ctl.change()) }, "Remove this phone"), h("p", { class: "t-cap muted", text: "A phone can remove only itself. Lost it? Say “revoke my phone” at the laptop: it is cut off within two seconds. Also remove it in the Tailscale admin console." })));
+  body.push(h("div", { class: "padx stack" }, h("div", { class: "bottomgap" }), h("button", { class: "btn btn-danger btn-block t-btn", type: "button", onclick: () => ((ctl.ui.sheet = { type: "remove" }), ctl.change()) }, "Remove this phone"), h("p", { class: "t-cap muted", text: "A phone can remove only itself. Lost it? Say “revoke my phone” at the laptop: it is cut off within two seconds. Also remove it in the Tailscale admin console." }), h("p", { class: "t-cap muted center", text: `Version ${ctl.appVersion() || "dev"}` })));
   body.push(h("div", { class: "section t-section settings", text: "Activity" }));
   body.push(h("div", { class: "grp" }, navRow({ label: "Last 20 things this phone did", cap: "Shown on the laptop too", onclick: () => ctl.go("activity") })));
   body.push(h("p", { class: "t-cap-mono muted padx", text: "Through your tailnet only · v1" }));
@@ -614,6 +646,7 @@ export function createApp(ctl, { root, overlay, live, env }) {
       ticker = setInterval(() => {
         const t = main.querySelector(".card .t-mono");
         if (t) t.textContent = `${util.timer(ctl.voice.elapsed())} · up to 60 s`;
+        composer.setTime(util.timer(ctl.voice.elapsed()));
       }, VOICE.tickMs);
     }
     // what a screen reader should hear: her finished line, and a toast

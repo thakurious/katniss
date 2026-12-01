@@ -38,6 +38,10 @@ body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
 }
+/* An app, not a page: chrome and labels are not text to select (a long press on a button selected its caption and offered Copy). What
+   she says, a preview's words and a field stay selectable. */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, .said, .prose, .mail, .facts, .item .t-body, .item .t-body-strong, .bigcard .t-answer, .selectable { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: default; -webkit-appearance: none; appearance: none; }
 h1, h2, h3, p { margin: 0; }
@@ -274,16 +278,20 @@ strong { font-weight: var(--weight-strong); }
 .field:focus { border-color: var(--focus); box-shadow: 0 0 0 var(--ring-halo) var(--accent-soft); }
 .field-box { border-radius: var(--radius-card); height: auto; min-height: var(--size-field); padding: var(--sp-3) var(--sp-3h); width: 100%; resize: none; }
 .round { flex: none; width: var(--size-field); height: var(--size-field); border-radius: var(--radius-full); border: 0; display: grid; place-items: center; background: var(--selected); color: var(--text); touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+/* The round button (mic, send, cancel): the icon inside never takes the touch, and the browser takes no pan, callout or text selection
+   from it. */
+.round { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.round > * { pointer-events: none; }
 .round-primary { background: var(--accent); color: var(--on-accent); }
 .round[aria-disabled="true"] { opacity: 0.5; }
-.composer .cap { display: none; width: var(--size-hold-cancel); align-items: center; gap: var(--sp-1h); color: var(--text-secondary); }
-.composer[data-mode="listening"] { justify-content: center; gap: var(--sp-7); padding: var(--sp-3h) var(--sp-3) var(--sp-3); }
+.round-quiet { background: var(--surface-1); color: var(--text-secondary); }
+/* Tap to talk: while she listens the field gives way to a cancel button, what is happening and the time; the round button becomes send. */
+.composer .cancel, .composer .rec { display: none; }
+.composer[data-mode="listening"] { gap: var(--sp-3); }
 .composer[data-mode="listening"] .field { display: none; }
-.composer[data-mode="listening"] .cap { display: flex; }
-.composer[data-mode="listening"] .cap-left { justify-content: flex-end; }
-.composer[data-mode="listening"] .round { width: var(--size-hold); height: var(--size-hold); background: var(--working); color: var(--on-working); box-shadow: 0 0 0 var(--ring-glow) color-mix(in srgb, var(--working) 22%, transparent), 0 0 0 var(--ring-glow-far) color-mix(in srgb, var(--working) 10%, transparent); }
-.composer[data-mode="listening"] .round.cancelling { background: var(--danger); box-shadow: none; }
-.composer[data-mode="listening"] .round .icon { width: var(--size-icon-hold); height: var(--size-icon-hold); }
+.composer[data-mode="listening"] .cancel { display: grid; }
+.composer[data-mode="listening"] .rec { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--sp-2h); color: var(--working-text); }
+.rec .dot { width: var(--size-dot-md); height: var(--size-dot-md); flex: none; animation: breathe var(--duration-loop-dot) ease-in-out infinite; }
 .stoprow { padding: var(--sp-2h) var(--sp-3); display: flex; }
 .meter { display: flex; align-items: center; gap: calc(var(--sp-1) * 0.75); height: var(--size-meter); }
 .meter i { flex: 1; max-width: var(--size-bar); height: 100%; border-radius: var(--sp-0h); background: var(--working); transform: scaleY(var(--level, 0.12)); transition: transform var(--duration-instant) var(--ease-out); }
@@ -339,6 +347,8 @@ strong { font-weight: var(--weight-strong); }
 .brief { margin: 0 var(--sp-3); background: var(--raised); border: var(--size-hairline) solid var(--hairline); border-radius: var(--radius-deck); padding: var(--sp-4); }
 .today-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--size-trow); padding: 0 var(--sp-4); }
 .today-row + .today-row { border-top: var(--size-hairline) solid var(--hairline); }
+.today-open { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.more-due { display: block; padding: var(--sp-2) var(--sp-4) 0; }
 .today-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: var(--sp-2) 0; }
 
 /* ---- first run -------------------------------------------------------------------------------------------------- */
@@ -439,3 +449,7 @@ strong { font-weight: var(--weight-strong); }
   .progress::after { left: 38%; width: 24%; }
   .card-fade, .toast { animation: none; }
 }
+
+/* the deck while the laptop is away: the last picture, nothing to press (A33.9) */
+.deck-readonly { opacity: 0.72; margin-top: var(--sp-2); position: relative; display: flex; flex-direction: column; }
+.deck-readonly .btn, .deck-readonly .chip { pointer-events: none; }

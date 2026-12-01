@@ -7,7 +7,7 @@
 //      the payload is ever used (no links, no HTML, no actions), and the app fetches the content by id after opening.
 
 const KatnissSW = (() => {
-  const VERSION = "katniss-shell-v1";
+  const VERSION = "katniss-shell-v2";
   const SHELL = [
     "/",
     "/index.html",
@@ -28,6 +28,7 @@ const KatnissSW = (() => {
     "/js/model.js",
     "/js/composer.js",
     "/js/voice.js",
+    "/js/update.js",
     "/js/push.js",
     "/js/pcm-worklet.js",
     "/js/dom.js",

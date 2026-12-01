@@ -4639,6 +4639,12 @@ build, and the default for anything new that is `person-only`, `hands`, `heal`, 
 
 ### A33.8 Voice in on the phone
 
+> **Changed 2026-12-01 after the first test on the human's iPhone: tap to talk, not hold to talk.** A Home Screen app asks for the microphone
+> at every `getUserMedia` (the press was spent on the question and the release lost), a long press selected a caption, and the hold,
+> slide-to-cancel and release-to-send gestures were confusing. A tap starts her listening, a button sends, another cancels; the stream is
+> kept muted for two minutes so iOS asks once, and let go when the page is hidden. The wire contract of `/v1/voice` is unchanged.
+> `design/system/08-views-phone.md` "Voice in" has the details; the hold wording below is superseded.
+
 - **Recommendation: record on the phone, understand on the laptop.** The audio goes (over the tailnet) to her own ears: whisper
   turbo `-l en` + the cleanup + the knowledge vocabulary (D39, D44), because the human's names, Jira keys and projects are what
   mishearing breaks (A17.4's measurements), and because the Web Speech API is unreliable in Home Screen apps (above) and would
@@ -4813,6 +4819,12 @@ more), a WebSocket crate (SSE does the job). Not needed: a JavaScript framework,
 | 6 | **Shortcut**: `/v1/shortcut`, the `shortcut` token, the recipe page, optional audio | Action Button → dictated "when is my standup" → `said` spoken in ≤ 6 s p50 on Wi-Fi; a destructive request answers "preview waiting" and pushes |
 | 7 | **Watch**, per W0 | mirrored notifications verified on the wrist; if W0 (b) passed, the wrist Shortcut works with the phone nearby (and says plainly when it can't reach) |
 | 8 | **Hardening**: passkey step-up (P5), token rotation, audit views, 24 h soak | a soak with the phone on and off the tailnet and the laptop sleeping: no duplicate push, no stuck stream, no unanswered preview lost |
+
+**Steps 4 and 5 in part, as built (2026-12-01, branch `a41-voice-gaps`; D69 amendment).** *Voice in* (`POST /v1/voice` → `phone_voice` →
+`ears::transcribe` → a `phone_voice` turn; no speaker check; audio in memory only), *Today's* Next and tiles from local data (no calendar,
+D23), the *read-only last deck* while away (A33.9), and *Undo* for the app's local changes and a turn's receipts (V6). Acceptance shown
+here: the tests named in PROGRESS. **Not shown, needs the human's iPhone:** step 5's 11-request set, the names set and press → text p50.
+Differences from the plan are listed in D69's amendment.
 
 **Step 2 as built (2026-12-01, branch `a36b-gateway`; D69, `docs/PHONE.md`).** `crates/katniss-gateway`, `crates/katnissd/src/phone/`
 (gate, pairing, event translation), `katniss phone pair|approve|list|revoke|status|pause|resume` (pair prints the code and a QR from the
