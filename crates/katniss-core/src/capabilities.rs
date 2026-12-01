@@ -2783,6 +2783,104 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Start Katniss when I log in.")],
         ..T
     },
+    // ---- Katniss: the phone (A33, D67). One tool, `phone {action}`; the phone's own app calls the same actions by the
+    // flat names `phone_state`, `phone_set`, … (`phone::verdict` says what a phone may do).
+    Capability {
+        op: "phone",
+        variant: Some("pair"),
+        what: "Make a one-time code to pair the person's phone and show it on the laptop. It lives five minutes and works once; when the phone sends it, the laptop asks the person to allow it.",
+        class: Class::Local,
+        undo: Some("the code ends by itself in five minutes; phone revoke removes a phone that paired"),
+        args: "none",
+        examples: &[say("Pair my phone."), say("Make a code for my phone.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("list"),
+        what: "The paired phones (name, when each was last seen) and any phone waiting for the laptop's yes.",
+        class: Class::Read,
+        args: "none",
+        examples: &[say("Which phones are paired?"), say("Is my phone connected?")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("revoke"),
+        what: "Remove a paired phone: it is cut off within two seconds, its notification sign-up is deleted, and pairing again is the only way back.",
+        class: Class::System,
+        args: "the phone, by words of its name (the only one if there is one)",
+        examples: &[say("Revoke my phone."), say("I lost my iPhone, cut it off.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("pause"),
+        what: "Pause the phone for a while: every phone request is refused and its stream is dropped until it ends or is resumed.",
+        class: Class::Local,
+        undo: Some("phone resume"),
+        args: "minutes, as a length in words (an hour by default)",
+        examples: &[say("Pause my phone for an hour."), say("Stop answering my phone until tomorrow.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("resume"),
+        what: "End a pause: the phone may reach her again.",
+        class: Class::Local,
+        undo: Some("phone pause"),
+        args: "none",
+        examples: &[say("Let my phone back in."), say("Resume the phone.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("state"),
+        what: "What the phone's app shows: the deck of recent requests, previews waiting, what needs the person, Today, this phone's choices, the paired phones and the last calls.",
+        class: Class::Read,
+        args: "none",
+        examples: &[say("What is on my phone?")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("set"),
+        what: "Change one of this phone's own notification choices: which kinds notify, only when away, a line or just \"Katniss needs you\" on the lock screen, quiet hours.",
+        class: Class::Local,
+        undo: Some("set the key to its previous value"),
+        args: "key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies) and value",
+        examples: &[say("Don't send news to my phone."), say("Quiet hours on my phone from ten to seven.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("rename"),
+        what: "Give a paired phone another name.",
+        class: Class::Local,
+        undo: Some("rename it back"),
+        args: "the new name; the phone by words of its old name",
+        examples: &[say("Call my phone Work iPhone.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("test"),
+        what: "Send a test notification to the phone (only once notifications are set up on it).",
+        class: Class::Local,
+        undo: Some("nothing to undo: it is one notification"),
+        args: "none",
+        examples: &[say("Send my phone a test notification.")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("token"),
+        what: "The Siri shortcut's own token, shown only on the phone it is for. Not ready yet.",
+        class: Class::System,
+        args: "kind: shortcut",
+        examples: &[say("Make a token for a Siri shortcut.")],
+        ..BASE
+    },
 ];
 
 /// Ops that are not capabilities, with the reason (V2, `docs/VOICE.md` §4).
@@ -2833,6 +2931,9 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "listen_stop", "the talk key going up: the person's words, heard and handed to her as a turn"),
     x(Target::Katniss, "wake_status", "the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting"),
     x(Target::Katniss, "voiceprint_enroll", "learning the person's voice from their own recordings: the person's to start, never hers (A17.11)"),
+    x(Target::Katniss, "phone_approve", "the laptop's own yes to a phone that is pairing (A33.3, D31): only the person gives it, in the console's confirm card or `katniss phone approve`; the model never confirms"),
+    x(Target::Katniss, "phone_claim", "the gateway handing over a code a phone typed (the pairing wire): never an action a person takes or she takes"),
+    x(Target::Katniss, "phone_info", "what the gateway tells a phone before it is paired (the pairing wire)"),
     x(Target::Katniss, "listen_cancel", "the person letting go without speaking: the recording is dropped, nothing runs"),
     // ---- Katniss ----
     x(Target::Panel, "hello", "the connection's handshake, not an action"),
@@ -3527,6 +3628,16 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("routine{resume}", "action:enum(resume)!, routine:any!"),
     ("routine{remove}", "action:enum(remove)!, routine:any!"),
     ("routine{restore}", "action:enum(restore)!, routine:any!"),
+    ("phone{pair}", "action:enum(pair)!"),
+    ("phone{list}", "action:enum(list)!"),
+    ("phone{revoke}", "action:enum(revoke)!, device:str"),
+    ("phone{pause}", "action:enum(pause)!, minutes:int"),
+    ("phone{resume}", "action:enum(resume)!"),
+    ("phone{state}", "action:enum(state)!"),
+    ("phone{set}", "action:enum(set)!, key:str!, value:any!"),
+    ("phone{rename}", "action:enum(rename)!, name:str!, device:str"),
+    ("phone{test}", "action:enum(test)!"),
+    ("phone{token}", "action:enum(token)!, kind:enum(shortcut)"),
     ("routine{answer}", "action:enum(answer)!, question:int!, answer:str!, rule:str"),
     ("routine{send}", "action:enum(send)!, draft:int!, drop:bool"),
     ("quiet_set", "level:enum(all|needs_you|none), mute:str, until:str, clear:int"),

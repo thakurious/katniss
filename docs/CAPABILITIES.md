@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 150 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 160 op-only, 41 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -572,6 +572,16 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `pending_discard` | system | — | the preview, by what it is | none | "Throw the AD-12 comment away." | op-only |
 | `inbox_resolve` | system | — | the item by what it asks; the answer by its words | none | "Yes, file it under the existing feature." | op-only |
 | `backfill_start` | spend | — | how many days back | none | "Import the last two weeks." | op-only |
+| `phone{pair}` | local | the code ends by itself in five minutes; phone revoke removes a phone that paired | none | none | "Pair my phone." | op-only |
+| `phone{list}` | read | — | none | none | "Which phones are paired?" | op-only |
+| `phone{revoke}` | system | — | the phone, by words of its name (the only one if there is one) | none | "Revoke my phone." | op-only |
+| `phone{pause}` | local | phone resume | minutes, as a length in words (an hour by default) | none | "Pause my phone for an hour." | op-only |
+| `phone{resume}` | local | phone pause | none | none | "Let my phone back in." | op-only |
+| `phone{state}` | read | — | none | none | "What is on my phone?" | op-only |
+| `phone{set}` | local | set the key to its previous value | key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies) and value | none | "Don't send news to my phone." | op-only |
+| `phone{rename}` | local | rename it back | the new name; the phone by words of its old name | none | "Call my phone Work iPhone." | op-only |
+| `phone{test}` | local | nothing to undo: it is one notification | none | none | "Send my phone a test notification." | op-only |
+| `phone{token}` | system | — | kind: shortcut | none | "Make a token for a Siri shortcut." | op-only |
 | `post_retry` | — | — | — | none | — | excluded: sends a failed post again: sending is the person's (D26) |
 | `post_resolve` | — | — | — | none | — | excluded: the answer to “Did it post?”: Inbox answers are the person's (D25), and Send it again sends (D26) |
 | `post_delete` | — | — | — | none | — | excluded: removes something public, and asks first (D26) |
@@ -609,6 +619,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `listen_stop` | — | — | — | none | — | excluded: the talk key going up: the person's words, heard and handed to her as a turn |
 | `wake_status` | — | — | — | none | — | excluded: the bar widget's indicator of the always-open mic; turning it on or off is the assistant.wake_word setting |
 | `voiceprint_enroll` | — | — | — | none | — | excluded: learning the person's voice from their own recordings: the person's to start, never hers (A17.11) |
+| `phone_approve` | — | — | — | none | — | excluded: the laptop's own yes to a phone that is pairing (A33.3, D31): only the person gives it, in the console's confirm card or `katniss phone approve`; the model never confirms |
+| `phone_claim` | — | — | — | none | — | excluded: the gateway handing over a code a phone typed (the pairing wire): never an action a person takes or she takes |
+| `phone_info` | — | — | — | none | — | excluded: what the gateway tells a phone before it is paired (the pairing wire) |
 | `listen_cancel` | — | — | — | none | — | excluded: the person letting go without speaking: the recording is dropped, nothing runs |
 
 ### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 28 excluded

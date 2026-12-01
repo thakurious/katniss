@@ -69,6 +69,9 @@ const PHONE_OPS_ALLOWED: &[&str] = &[
     "leave_note",
 ];
 
+/// The `phone {action}` actions the phone's own app may take (`revoke` only for itself: the daemon holds that).
+pub const PHONE_ACTIONS_ALLOWED: &[&str] = &["state", "set", "rename", "test", "token", "revoke"];
+
 /// What can't be taken back and D64 still asks about (A33.4): the app takes these only with a slide.
 pub fn irreversible(op: &str) -> bool {
     matches!(
@@ -160,7 +163,22 @@ fn panel_ok(op: &str) -> bool {
 /// The verdict of one op. `variant` is `meeting_do`'s action, `routine`'s action, `hands`'s and `heal`'s action.
 /// Default-deny: not in the registry and not the person's own → `Laptop`.
 pub fn verdict(target: Target, op: &str, variant: Option<&str>) -> Verdict {
+    if target == Target::Katniss && op == "phone" {
+        // `phone {action}`: the actions of the phone's own app are allowed, the laptop's are not (A33.6).
+        return match variant {
+            Some(a) if PHONE_ACTIONS_ALLOWED.contains(&a) => Verdict::Allow,
+            _ => Verdict::Laptop,
+        };
+    }
     if target == Target::Katniss {
+        if let Some(a) = op.strip_prefix("phone_") {
+            // The flat names the app speaks.
+            return if PHONE_OPS_ALLOWED.contains(&op) && PHONE_ACTIONS_ALLOWED.contains(&a) {
+                Verdict::Allow
+            } else {
+                Verdict::Laptop
+            };
+        }
         if PERSONS_OWN.contains(&op) || PHONE_OPS_ALLOWED.contains(&op) {
             return Verdict::Allow;
         }
@@ -967,6 +985,7 @@ mod tests {
             *counts.entry(v).or_insert(0) += 1;
             // Read and local ops of Katniss are allowed unless they reach what stays on the laptop.
             if c.target == Target::Katniss
+                && c.op != "phone"
                 && matches!(c.class, Class::Read)
                 && !laptop_only(c.target, c.op, c.what)
             {
