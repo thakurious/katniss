@@ -4820,6 +4820,12 @@ more), a WebSocket crate (SSE does the job). Not needed: a JavaScript framework,
 | 7 | **Watch**, per W0 | mirrored notifications verified on the wrist; if W0 (b) passed, the wrist Shortcut works with the phone nearby (and says plainly when it can't reach) |
 | 8 | **Hardening**: passkey step-up (P5), token rotation, audit views, 24 h soak | a soak with the phone on and off the tailnet and the laptop sleeping: no duplicate push, no stuck stream, no unanswered preview lost |
 
+**Steps 4 and 5 in part, as built (2026-12-01, branch `a41-voice-gaps`; D69 amendment).** *Voice in* (`POST /v1/voice` → `phone_voice` →
+`ears::transcribe` → a `phone_voice` turn; no speaker check; audio in memory only), *Today's* Next and tiles from local data (no calendar,
+D23), the *read-only last deck* while away (A33.9), and *Undo* for the app's local changes and a turn's receipts (V6). Acceptance shown
+here: the tests named in PROGRESS. **Not shown, needs the human's iPhone:** step 5's 11-request set, the names set and press → text p50.
+Differences from the plan are listed in D69's amendment.
+
 **Step 2 as built (2026-12-01, branch `a36b-gateway`; D69, `docs/PHONE.md`).** `crates/katniss-gateway`, `crates/katnissd/src/phone/`
 (gate, pairing, event translation), `katniss phone pair|approve|list|revoke|status|pause|resume` (pair prints the code and a QR from the
 installed `qrencode`, `--svg/--png`), `packaging/katniss-gateway.service` (a file, not installed), the `phone {action}` tool outside

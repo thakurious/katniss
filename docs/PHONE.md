@@ -81,7 +81,7 @@ the end.
 By voice: "pair my phone", "which phones are paired", "revoke my phone" (she asks first), "pause my phone for an hour". Every
 phone call is audited (device, op, outcome, a line of words) and shown in the phone's Settings → Activity.
 
-Limits (A33.3): 60 ops and 6 requests to her a minute per device, 5 wrong tokens or codes from one source in ten minutes lock it for
+Limits (A33.3): 60 ops and 6 requests to her a minute per device (a spoken request is one of the six; its audio pieces are not ops), 5 wrong tokens or codes from one source in ten minutes lock it for
 fifteen, bodies are capped (a request 64 kB at the gateway and 2000 characters at the daemon, a pairing 2 kB), one stream per
 device, six calls in flight per device, tokens replaced every 7 days on use (the old one lives five more minutes).
 
@@ -109,8 +109,14 @@ a confirm.
   scanning. The gateway serves `/manifest.webmanifest?p=<CODE>` with `start_url` = `/#p=<CODE>` (only for eight letters and
   digits, `Cache-Control: no-store`), but a Home Screen app has its own storage and may start at `/` without the code. The code can
   always be typed.
-- Everything about voice in, Web Push and the Shortcut: those are later steps (the gateway answers `/v1/voice`,
-  `/v1/shortcut` and `/v1/push` with `not_ready` and words).
+- **Voice in** is built (A33.8; `design/system/08-views-phone.md` § Voice in): tested with a stand-in for whisper, through the real
+  gateway and daemon. **Not verified on the iPhone:** the microphone and the AudioWorklet inside a Home Screen app (spike P2), the
+  fragmented-mp4 fallback from Safari's MediaRecorder, and the speed target (press → text p50 ≤ 2.5 s) and the accuracy gate (the
+  11-request set recorded on the phone, 11/11 key terms, names ≥ 14/15): those need the human's iPhone and voice; nothing here
+  fakes them. Her ears need `katniss-hear` and the whisper model installed (`native/hear.sh`), as for the talk key; whisper stays
+  loaded five minutes after the last request (the ears' own idle timer) and then exits.
+- Web Push and the Shortcut are later steps (the gateway answers `/v1/shortcut` and `/v1/push` with `not_ready` and words).
+- **Today, away and undo** are built from the laptop's own data (no calendar), see § Wire shapes of the design file.
 
 ## Take it off (the undo of each step above)
 

@@ -124,6 +124,13 @@ page's own error words and keeps the code in the cells to correct. A paired app 
 turns on, and when the laptop returns it sends and says "Sent 12 min late." The page reconnects on `visibilitychange`, `pageshow` and
 `online` with `Last-Event-ID`; a client further behind than the gateway's 200 events gets a `resync` event and reloads `GET /v1/state`.
 
+**The last deck stays (A33.9), read-only.** Under the banners (and the draft) the console draws "What you had before it went quiet" and
+the deck exactly as the phone last had it: flipping back through the cards still works, every button inside a card (receipts' *Undo*,
+*Review and answer*, suggestion chips) is disabled, and it is drawn dimmer. It is what is in the app's memory: **nothing of a conversation
+is written to the phone's storage** (only the token and "last seen"), so an iOS-discarded page comes back empty until the laptop answers.
+When the laptop returns the app reloads the picture (`resync`) and the same cards come back, not a second copy of them; the e2e against
+the real gateway (`scripts/phone-gateway-e2e.mjs`) cuts the daemon off and back and checks "1 of 1" before and after.
+
 ## Push (A33.7)
 
 The permission is asked only from a tap (Settings → Allow, or the first-run page), and only in a Home Screen app on iOS. The service
@@ -139,25 +146,41 @@ worker (`sw.js`, logic in `js/sw-logic.js`) handles `push` and `notificationclic
 
 ## Voice in (A33.8)
 
-**Tap to talk, not hold to talk (changed after the first test on an iPhone, 2026-12-01).** Holding failed three ways on a real phone: a
-Home Screen app asks for the microphone at every `getUserMedia`, so the first press was spent on the question and the release was lost
-(she kept recording); a long press selected the caption and offered Copy; and the 88 px hold button, "slide to cancel" and "release to
-send" were a lot to learn. Now: a **tap** on the mic asks (once) and starts her listening; the composer shows **✕** (cancel), "Listening
-00:07" with her light, and the round button turned into the **arrow** (send); the deck's card says "Talk, then tap the arrow to send. The ✕
-throws it away." A tap while the question is up does nothing (the label says "Allow the microphone…"). Up to 60 s, then it sends itself.
-Screen readers get the same three buttons.
+The mic is opened on a tap (`getUserMedia`, the `AudioContext` made in the same gesture), an `AudioWorklet` (`js/pcm-worklet.js`)
+resamples to 16 kHz mono s16 and the page posts ~250 ms pieces to `POST /v1/voice` while she listens (≤ 60 s; 2 MB); every track is
+stopped when it ends. `MediaRecorder` (`audio/mp4`) when the worklet can't run. Errors are words: blocked ("The microphone is blocked
+for Katniss. Allow it in iOS Settings…"), none, can't record in the app ("…use the keyboard's dictation key"), too short, couldn't send.
+**Not verified on an iPhone** (spike P2): the worklet in a Home Screen app, the permission prompt, the speed target.
 
-`getUserMedia` on the tap (the `AudioContext` is created in the same gesture, before the prompt is awaited), an `AudioWorklet`
-(`js/pcm-worklet.js`) resamples to 16 kHz mono s16 and the page posts ~250 ms pieces to `POST /v1/voice` while she listens (≤ 60 s; 2 MB).
-**The microphone is asked for once, not at every tap:** after a recording the stream is kept, muted (`track.enabled = false`: nothing is
-captured), for two minutes (`VOICE.warmMs`), then let go; it is let go at once when the page is hidden (`visibilitychange`, `pagehide`),
-because an iOS web app that holds the stream across a relaunch has been reported to fail to record. While it is kept iOS may keep its
-microphone indicator on. `MediaRecorder` (`audio/mp4`) when the worklet can't run. Errors are words: blocked ("The microphone is blocked
-for Katniss. Allow it in iOS Settings, then tap the mic again."), none, can't record in the app ("…use the keyboard's dictation key"), too
-short, couldn't send. **Not verified on an iPhone** (spike P2).
+What the laptop does with it (built, `crates/katniss-gateway/src/serve/voice.rs`, `crates/katnissd/src/phone/voice.rs`):
 
-**Nothing in the controls is selectable** (`user-select: none`, no callout), so a long press never offers Copy; a field, her words and a
-preview's text stay selectable.
+- **The wire.** Each piece: `Content-Type: audio/L16;rate=16000;channels=1` (the bytes are **little-endian** s16, as the phone's
+  `Int16Array` holds them, whatever RFC 3551 says of the label's byte order; any other rate or channel count is refused), or an
+  `audio/mp4` / `audio/webm` container (a *fragmented* mp4, as Safari's MediaRecorder makes: ffmpeg reads it from a pipe) cut anywhere;
+  `X-Voice-Turn` (the app's id for this recording, letters, digits, `-` `_`, ≤ 64), `X-Voice-Seq` (rising from 0; the same seq again
+  replaces itself, so a retry is harmless), `X-Voice-Final: 1` on the last request (an empty body, or the last of the audio),
+  `X-Voice-Cancel: 1` to throw the recording away. A piece is answered `{ok: true}`; the final one `{ok, turn, heard, hear_ms?, said}`.
+  `turn` is the request's own id exactly as `assistant_turn` returns it, and **`topic` is not in the reply** (the same as a typed
+  request: she chooses the topic after the reply, and the `turn` event on the stream carries it; the app's card follows it).
+- **Where it lives.** The gateway keeps the pieces **in memory only** until the final one (never a file, never a log line, dropped after
+  90 s if nobody finishes, at most 2 recordings per phone and 8 in all, 600 pieces a minute per phone). The first piece also asks the
+  daemon to warm her ears (`phone_voice {stage: "begin"}`), so whisper loads while the person talks, as the talk key does. The whole
+  recording then goes to the daemon as one `phone_voice` op; the daemon decodes it, her ears hear it (`ears::transcribe`, the same
+  whisper helper and `collapse_repeats` as the talk key), the audio is dropped, and the words are an `assistant_turn` with
+  `source: "phone_voice"`, `speak: false`: a typed-equivalent request under the phone's gate. **No talk key, no wake word, no speaker
+  check** (the voiceprint is of this laptop's microphone and would turn the person away on the phone's), **no chime, no Island face**.
+  The model is told "by voice on the person's phone; speech recognition, may be misheard" and the words whisper was least sure of
+  (the director reads them as heard; the vocabulary snapping of A17.4 runs for every request that isn't director-led, as for the talk key).
+  The card shows what was heard (`heard` on the `turn` event) as it does for a typed request.
+- **Limits.** The recording counts as one of the six requests to her a minute per phone (the daemon's, A33.3); the pieces do not
+  count as operations.
+- **Errors, in the closed set with words** (`error.reason`): `too_short` ("That was too short. Hold the mic while you talk."),
+  `too_long` ("That was longer than a minute. Hold the mic for less and try again."), `nothing_heard` ("I didn't catch that. Hold the
+  mic and try again."), `no_recording` (the recording was cancelled, dropped or never arrived), `unsupported` (a kind of recording it
+  can't hear), `rate_limited`/`in_flight` (`busy`), `ears` (`not_ready`: her ears aren't installed), and the usual `asleep` when the laptop is.
+- **Privacy.** The audio is not stored (no setting keeps it), not traced (the trace has the lengths and times, never the words),
+  and not sent to a model; only the words go on, redacted by the engine like any request. The end-to-end test (`a41_hold_to_talk_…` in `crates/katniss/tests/assistant.rs`) searches the
+  whole test tree for a piece of the audio after a turn and finds none.
 
 ## Copy
 
@@ -176,7 +199,23 @@ once." · "That's already been dealt with." · dates "Today", "Tue 1 Dec", times
   the app computes "in 25 min" against `server_time`.
 - **`GET /v1/state`** (`phone_state`): `{ok, topics:[{id, title, turns:[Turn]}], previews:[Preview], attention:[Item], today, presence:
   {laptop:"online|asleep", seen}, settings, devices:[{id, name, kind, self, seen, paired, ip?}], activity:[{at, words, outcome}], routines,
-  last_event}`. A Turn is `{id, heard, said, phase, saidDone, steps:[{n, text, ms, done}], blocks, receipts, previews:[id], error?, at}`.
+  last_event}`.
+- **`today`** (no calendar, D23; `crates/katnissd/src/phone/today.rs`): `{headline, ts, tiles:[{value, label, note?:{text, tone}}],
+  next:[{id, kind, icon, title, at? | note?, open?}], due:[{id, title, status: overdue|todo|running, key?}], more_due?}`. **Tiles** are
+  counts of rows and a tile with no data is not drawn: *logged today* (the work log's total for the day, the running timer counting),
+  *Jira, open* (the person's open issues in the local copy, with "N overdue"; only when there are Jira rows), *todos due* (due today or
+  late, with "N overdue"), *routines running* (only when routines exist). **Next** is what is going on or waits now, in this order: a
+  recording or call in progress, the running work timer ("30 min so far"), her questions (a routine's, one a thread asked), what a coding
+  thread finished that hasn't been looked at, a countdown timer, drafts a routine holds; at most six, one line each, an icon and **one**
+  accessory (a time, or a few words); a row with an `open` id is a button that opens the item. **Due today** is the todos due today or
+  late, the late ones first, with a glyph and the Jira key; "and N more" after eight. "PRs that need you" is **not** a tile: the pull
+  request rows don't say whether a review was asked of the person (their GitHub login isn't stored), so no count would be honest.
+- **Undo** (V6). A local change the app asks for directly (`todo_add`, `todo_status`, `time_start`/`time_add`, a panel timer, a quiet rule, a
+  rename, a setting; the app toasts the first kind, a settings switch is its own undo and says nothing) replies with `undo: {label, op, params, until}` (`until` in ms, 30 s ahead): the app puts it on the toast
+  ("Marked it done. *Undo*") and pressing it is an ordinary op (a panel timer's goes through `panel_call`). A change she made during a
+  turn has its receipt's `action: {label: "Undo" | "Move back", op: "assistant_undo", params: {turn}}` while the 30 s window is open (the
+  phone names the turn, never a conversation); a second press, or one after the window, is "There's nothing I can undo now." and the
+  app removes the button once it has worked. The inverse is worked out by the same recipes as hers (`assistant/undo.rs`). A Turn is `{id, heard, said, phase, saidDone, steps:[{n, text, ms, done}], blocks, receipts, previews:[id], error?, at}`.
 - **Blocks:** `rows {title, rows:[{key?, title, status: todo|progress|overdue|done|suggested|running}], more?}`, `chips {chips:[{label, say}]}`,
   `mail {to, subject, body:[…]}`, `facts {title, mono?, ok?}`, `text {text}`. A button is `{label, say}` (a request to her), `{label, op,
   params, role?}`, `{label, review: previewId}` or `{label, open: itemId}`.
@@ -207,14 +246,14 @@ once." · "That's already been dealt with." · dates "Today", "Tue 1 Dec", times
 5. **A tap on the round button with text typed sends it** (it turns into an arrow); the board only has the mic. A tap with nothing typed
    starts her listening (tap to talk replaced hold to talk: see "Voice in").
 6. **"(D64)"** is not shown in the receipts' foot line: a decision number means nothing to the person.
-7. **Away hides the deck**: the board shows the banner, the draft and the tailnet card; A33.9 also says the last deck stays read-only,
-   which is not built yet (open question).
+7. **Away keeps the deck** (the board 3D shows only the banners and the draft; A33.9 says the last deck stays, read-only): it is drawn
+   under them, dimmed, with its buttons disabled (§ Away).
 8. **"Speak her replies here"** is drawn but off and disabled ("Coming later"): her voice on the phone is A33.15 step 6.
 9. **The Settings, What-may-do and Siri boards are taller than a phone**: the app scrolls inside the screen.
 10. **Badges and counts** come from data, so a screenshot shows the Inbox badge only when something waits.
 
 ## Checks
 
-`scripts/phone-check.sh [--browser]`: tokens up to date, `ds-lint` (QML and `--phone`), `scripts/phone-test.mjs` (63 logic checks against
+`scripts/phone-check.sh [--browser]`: tokens up to date, `ds-lint` (QML and `--phone`), `scripts/phone-test.mjs` (logic checks against
 the mock), `scripts/phone-e2e.mjs` (17 browser checks); `scripts/phone-shots.mjs` for the screenshots next to the canvas. The human signs
 off before any screenshot becomes a baseline.

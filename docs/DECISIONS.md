@@ -898,3 +898,18 @@ to `Cargo.lock`; hyper's `server` feature needs `httpdate` 1.0.3 (a tiny crate t
 addition, it is hyper's own, and nothing else changed. **The human approved it on 2026-12-01** ("Yes, approve httpdate and
 merge") and the branch was merged into main; the alternative was a hand-written HTTP/1.1 server (A33.14 rejected it).
 (9) The daemon's own limit on a request to her is 2000 characters (the phone's A33.3 "text 8 kB" is therefore 2000 in practice).
+
+**D69 amendment (agent, 2026-12-01; branch `a41-voice-gaps`; the human's veto).** What A33.8, A33.9 and step 4 became when built, and why:
+(10) **Voice in is two ops, not a stream of ops.** The gateway keeps the ~250 ms pieces in memory and the daemon gets one `phone_voice`
+(base64) when the last piece arrives, plus a `{stage: "begin"}` on the first piece that warms the ears. Streaming each piece as an op
+would have counted 240 operations a minute against the 60-op limit, and the daemon would have had to hold half-recordings; this way
+the only state is the gateway's, in memory, dropped after 90 seconds. The app's wire is unchanged. (11) **No `assistant_begin`**: it
+chimes in the room; a phone turn is silent on the laptop. (12) **The ears are not unloaded at the end of the call** but by their own
+five-minute idle timer, the same as the talk key's (PLAN §0.3 reads "unloaded after use", the daemon's rule for the ears is the idle
+timer; a request every few minutes would otherwise reload a 1.6 GB model each time). (13) **The reply has `turn` and `heard`, not `topic`**,
+as a typed request: she chooses the topic after the reply; the app's card already follows the `turn` event. (14) **Today has no
+meetings** (D23: no calendar): "Next" is what is going on or waits, and "PRs needing you" is not a tile because the stored pull requests
+don't say who was asked to review. (15) **The away deck is memory only**: nothing of a conversation is written to the phone's storage;
+an iOS-discarded page is empty until the laptop answers. (16) **Undo uses her own recipes**; a receipt's button names the turn
+(`assistant_undo {turn}`), the phone never learns a conversation id.
+
