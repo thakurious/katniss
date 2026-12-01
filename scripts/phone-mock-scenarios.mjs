@@ -197,6 +197,7 @@ const settings = {
   push_detail: "line",
   quiet: { on: true, from: "22:00", to: "07:00" },
   speak_replies: false,
+  speak_laptop: false,
 };
 
 const activity = [

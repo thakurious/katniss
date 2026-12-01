@@ -285,6 +285,9 @@ strong { font-weight: var(--weight-strong); }
 .round-primary { background: var(--accent); color: var(--on-accent); }
 .round[aria-disabled="true"] { opacity: 0.5; }
 .round-quiet { background: var(--surface-1); color: var(--text-secondary); }
+/* The speaker switch in the console's header: small, quiet when off, her colour when her voice is on at the laptop. */
+.appbar .speaker { width: var(--size-touch); height: var(--size-touch); flex: none; }
+.appbar .speaker.on { background: var(--accent-soft); color: var(--accent); }
 /* Tap to talk: while she listens the field gives way to a cancel button, what is happening and the time; the round button becomes send. */
 .composer .cancel, .composer .rec { display: none; }
 .composer[data-mode="listening"] { gap: var(--sp-3); }

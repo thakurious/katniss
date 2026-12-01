@@ -407,8 +407,9 @@ function settingsScreen(ctl) {
     h(
       "div",
       { class: "grp" },
-      h("div", { class: "srow" }, h("span", { class: "grow t-body" }, "Hold the mic to talk", h("span", { class: "t-cap muted", text: "Audio goes to your laptop only, not to Apple" })), h("span", { class: cls("status t-label", micWords[1]) }, ctl.ui.mic === "granted" ? icon("check", "icon-md") : null, micWords[0])),
-      h("div", { class: "toggle-row" }, h("span", { class: "grow t-body" }, "Speak her replies here", h("span", { class: "t-cap muted", text: "Her voice on this phone, never in your room. Coming later." })), h("button", { class: "toggle", type: "button", role: "switch", "aria-checked": "false", "aria-label": "Speak her replies here", disabled: true })),
+      h("div", { class: "srow" }, h("span", { class: "grow t-body" }, "Tap the mic to talk", h("span", { class: "t-cap muted", text: "Audio goes to your laptop only, not to Apple" })), h("span", { class: cls("status t-label", micWords[1]) }, ctl.ui.mic === "granted" ? icon("check", "icon-md") : null, micWords[0])),
+      toggleRow(ctl, { label: "Speak her replies at the laptop", cap: "Her voice also comes out of the laptop when you ask from here. Also the speaker button at the top of the console.", on: !!(m.settings && m.settings.speak_laptop), key: "speak_laptop" }),
+      h("div", { class: "toggle-row" }, h("span", { class: "grow t-body" }, "Speak her replies here", h("span", { class: "t-cap muted", text: "Her voice on this phone. Coming later." })), h("button", { class: "toggle", type: "button", role: "switch", "aria-checked": "false", "aria-label": "Speak her replies here", disabled: true })),
     ),
   );
   body.push(h("div", { class: "section t-section settings", text: "Siri and Apple Watch" }));

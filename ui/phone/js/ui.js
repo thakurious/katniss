@@ -44,7 +44,13 @@ export function connPill(ctl) {
 export function consoleBar(ctl) {
   const away = ctl.ui.conn !== "online" && ctl.ui.conn !== "connecting";
   const working = ctl.model.deck().cards.some((c) => ["working", "saying", "hearing", "sending", "listening"].includes(c.phase)) || ctl.ui.voice.state === "listening";
-  return h("header", { class: "appbar" }, mark({ still: away, turning: working && !away }), h("h1", { class: "t-title", text: "Katniss" }), connPill(ctl));
+  // Her voice at the laptop for what is asked from here: one tap, on the fly (the same switch as Settings).
+  const st = ctl.model.data.settings;
+  const loud = !!(st && st.speak_laptop);
+  const speaker = st
+    ? h("button", { class: cls("round round-quiet speaker", loud ? "on" : ""), type: "button", "aria-pressed": String(loud), "aria-label": loud ? "Replies are spoken at the laptop. Tap to turn off" : "Replies are silent at the laptop. Tap to speak them", onclick: guard(ctl, () => ctl.setSetting("speak_laptop", !loud)) }, icon("volume", "icon-md"))
+    : null;
+  return h("header", { class: "appbar" }, mark({ still: away, turning: working && !away }), h("h1", { class: "t-title", text: "Katniss" }), speaker, connPill(ctl));
 }
 
 export function pageBar(title, right, back) {

@@ -578,7 +578,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `phone{pause}` | local | phone resume | minutes, as a length in words (an hour by default) | none | "Pause my phone for an hour." | op-only |
 | `phone{resume}` | local | phone pause | none | none | "Let my phone back in." | op-only |
 | `phone{state}` | read | — | none | none | "What is on my phone?" | op-only |
-| `phone{set}` | local | set the key to its previous value | key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies) and value | none | "Don't send news to my phone." | op-only |
+| `phone{set}` | local | set the key to its previous value | key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies, speak_laptop) and value | none | "Don't send news to my phone." | op-only |
 | `phone{rename}` | local | rename it back | the new name; the phone by words of its old name | none | "Call my phone Work iPhone." | op-only |
 | `phone{test}` | local | nothing to undo: it is one notification | none | none | "Send my phone a test notification." | op-only |
 | `phone{push}` | local | turn notifications on again in the app's Settings | on: false (on is only done on the phone) | none | "Stop sending notifications to my phone." | op-only |

@@ -475,6 +475,24 @@ await test("many topics: choosing one keeps the strip where it was scrolled to; 
   await ctx.close();
 });
 
+await test("her voice at the laptop: the speaker button in the console header and the Settings switch are one choice, toggled on the fly", async () => {
+  const { ctx, page } = await boot({ scenario: "idle" });
+  const speaker = page.locator(".appbar .speaker");
+  await speaker.waitFor();
+  assert.equal(await speaker.getAttribute("aria-pressed"), "false");
+  await speaker.click();
+  await page.waitForFunction(() => document.querySelector(".appbar .speaker")?.getAttribute("aria-pressed") === "true");
+  assert.equal((await state()).settings.speak_laptop, true, "the laptop was told");
+  await page.locator('.tab:has-text("Settings")').click();
+  await page.waitForTimeout(250);
+  const sw = page.locator('.toggle[aria-label="Speak her replies at the laptop"]');
+  assert.equal(await sw.getAttribute("aria-checked"), "true", "Settings shows the same choice");
+  await sw.click();
+  await page.waitForFunction(() => document.querySelector('.toggle[aria-label="Speak her replies at the laptop"]')?.getAttribute("aria-checked") === "false");
+  assert.equal((await state()).settings.speak_laptop, false);
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

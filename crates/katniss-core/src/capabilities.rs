@@ -2845,11 +2845,11 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "phone",
         variant: Some("set"),
-        what: "Change one of this phone's own notification choices: which kinds notify, only when away, a line or just a generic one on the lock screen, quiet hours.",
+        what: "Change one of this phone's own choices: which kinds notify, only when away, a line or just a generic one on the lock screen, quiet hours, and whether her replies to this phone's requests are also spoken aloud at the laptop (speak_laptop).",
         class: Class::Local,
         undo: Some("set the key to its previous value"),
-        args: "key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies) and value",
-        examples: &[say("Don't send news to my phone."), say("Quiet hours on my phone from ten to seven.")],
+        args: "key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies, speak_laptop) and value",
+        examples: &[say("Don't send news to my phone."), say("Quiet hours on my phone from ten to seven."), say("Speak your answers at the laptop when I ask from my phone.")],
         ..BASE
     },
     Capability {

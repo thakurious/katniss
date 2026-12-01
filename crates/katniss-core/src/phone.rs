@@ -713,11 +713,13 @@ pub const SETTING_KEYS: &[&str] = &[
     "push_detail",
     "quiet",
     "speak_replies",
+    "speak_laptop",
 ];
 
 pub fn default_settings() -> Value {
     json!({"notify": {"ask": true, "done": true, "news": false, "brief": false}, "away_only": true,
-           "push_detail": "line", "quiet": {"on": false, "from": "22:00", "to": "07:00"}, "speak_replies": false})
+           "push_detail": "line", "quiet": {"on": false, "from": "22:00", "to": "07:00"}, "speak_replies": false,
+           "speak_laptop": false})
 }
 
 pub fn settings_of(d: &Device) -> Value {
@@ -744,7 +746,9 @@ pub fn set_setting(conn: &Connection, id: &str, key: &str, value: &Value) -> Res
             s[a][b] = json!(v);
         }
         None => match key {
-            "away_only" | "speak_replies" if value.is_boolean() => s[key] = value.clone(),
+            "away_only" | "speak_replies" | "speak_laptop" if value.is_boolean() => {
+                s[key] = value.clone()
+            }
             "push_detail" if matches!(value.as_str(), Some("line" | "generic")) => {
                 s[key] = value.clone()
             }
@@ -1510,6 +1514,27 @@ mod tests {
         assert_eq!(mine.len(), 2);
         assert_eq!(mine[0]["op"], "hands");
         assert_eq!(activity(&c, None, 20).len(), 3);
+    }
+
+    #[test]
+    fn a_phone_can_choose_to_have_her_replies_spoken_at_the_laptop() {
+        let c = db();
+        let (dev, _) = paired(&c, "");
+        assert_eq!(
+            settings_of(&dev)["speak_laptop"],
+            json!(false),
+            "silent in the room by default"
+        );
+        let after = set_setting(&c, &dev.id, "speak_laptop", &json!(true)).unwrap();
+        assert_eq!(after["speak_laptop"], json!(true));
+        assert_eq!(
+            settings_of(&device(&c, &dev.id).unwrap())["speak_laptop"],
+            json!(true)
+        );
+        assert!(
+            set_setting(&c, &dev.id, "speak_laptop", &json!("loud")).is_err(),
+            "on or off only"
+        );
     }
 
     #[test]

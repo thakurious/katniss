@@ -29,7 +29,7 @@ const TYPES = {
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const STATUS = { bad_request: 400, unknown_op: 404, not_ready: 503, cancelled: 409, not_found: 404, forbidden: 403, io: 500, busy: 429, internal: 500 };
 const CODES = Object.keys(STATUS);
-const SETTINGS_KEYS = ["notify.ask", "notify.done", "notify.news", "notify.brief", "away_only", "push_detail", "quiet", "speak_replies"];
+const SETTINGS_KEYS = ["notify.ask", "notify.done", "notify.news", "notify.brief", "away_only", "push_detail", "quiet", "speak_replies", "speak_laptop"];
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const tick = () => new Promise((r) => setImmediate(r));
@@ -686,6 +686,7 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
           events: events.length,
           lastEvent: nextEvent - 1,
           streams: streams.size,
+          settings: clone(S.settings),
           subscriptions: subs.size,
           voices: [...voices.entries()].map(([k, v]) => ({ turn: k, bytes: v.bytes, chunks: v.chunks, mime: v.mime, seqs: v.seqs, final: !!v.final })),
         });

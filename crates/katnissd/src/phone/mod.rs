@@ -1085,8 +1085,12 @@ fn turn(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Value {
     let mut p = Map::new();
     p.insert("text".into(), json!(text));
     p.insert("source".into(), json!(source));
-    // Her replies never speak aloud in the room (A33.4).
-    p.insert("speak".into(), json!(false));
+    // Her replies don't speak aloud in the room unless the person turned that on for this phone (A33.4; "speak_laptop", a switch in the
+    // app that takes effect on the next request). The laptop's own `assistant.speak` still has the last word.
+    p.insert(
+        "speak".into(),
+        json!(core::settings_of(dev)["speak_laptop"] == json!(true)),
+    );
     p.insert("phone_turn".into(), json!(tag));
     if cfg.phone.text_runs {
         p.insert("mode".into(), json!("text"));
