@@ -4738,6 +4738,13 @@ more), a WebSocket crate (SSE does the job). Not needed: a JavaScript framework,
 | 7 | **Watch**, per W0 | mirrored notifications verified on the wrist; if W0 (b) passed, the wrist Shortcut works with the phone nearby (and says plainly when it can't reach) |
 | 8 | **Hardening**: passkey step-up (P5), token rotation, audit views, 24 h soak | a soak with the phone on and off the tailnet and the laptop sleeping: no duplicate push, no stuck stream, no unanswered preview lost |
 
+**Step 2 as built (2026-12-01, branch `a36b-gateway`; D69, `docs/PHONE.md`).** `crates/katniss-gateway`, `crates/katnissd/src/phone/`
+(gate, pairing, event translation), `katniss phone pair|approve|list|revoke|status|pause|resume` (pair prints the code and a QR from the
+installed `qrencode`, `--svg/--png`), `packaging/katniss-gateway.service` (a file, not installed), the `phone {action}` tool outside
+CORE. Acceptance (a)–(f) are tests: `crates/katniss/tests/assistant.rs` `a33_*` (a real daemon, a fake model, the real gateway over its
+unix socket), `scripts/phone-gateway-e2e.mjs` (the app's own modules and Chromium against the real gateway with a fake daemon). Not
+built here: push (step 3), voice in (5), the Shortcut (6), routine questions in the Inbox, `phone_test`, `phone_token`.
+
 ### A33.16 Costs and what needs the human
 
 - **Model use:** none new; phone turns are the director's turns (same calls, D5, counted in `katniss usage`). No live calls in CI.

@@ -1,0 +1,22 @@
+# The phone gateway (PLAN A33, docs/PHONE.md): the phone web app and /v1 on a unix socket that only `tailscale serve`
+# (and this user) can reach. NOT installed or enabled by anything in the repo: the person copies it to
+# ~/.config/systemd/user/ and enables it themselves, as docs/PHONE.md says.
+[Unit]
+Description=Katniss phone gateway (tailscale serve proxies to its unix socket)
+Documentation=file://%h/Projects/katniss/docs/PHONE.md
+# It judges nothing: without the daemon every call answers "your laptop is asleep".
+After=katnissd.service
+Wants=katnissd.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/katniss-gateway
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+# It speaks only unix sockets: the gateway's own, the daemon's and tailscaled's connection to it.
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

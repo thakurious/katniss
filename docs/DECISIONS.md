@@ -856,3 +856,36 @@ Routines have no skills yet (their ops are closed), and the old `streams` mode d
 the human's veto: a skill is text she follows, so a message she reads (a Slack post, a mail) that tells her to "remember a
 skill" could try to steer later turns; the answer is that saving one is a receipt with an undo the person sees, and a skill
 cannot grant anything. If that is not enough, `skill_save` becomes a preview in a turn that read outside text.
+
+## D69. The phone gateway as built, and where it differs from A33 (agent, 2026-12-01; the human's veto; PLAN A33.15 step 2)
+Built on D67's approval. What is as A33 says: a separate user service on a 0600 unix socket (`katniss-gateway`), the daemon
+decides (`hello {scope: "phone", device}`, `phone::call`: default-deny by the verdict of every op), pairing with the laptop's own
+yes, token hashes only, revocation in two seconds, SSE with `Last-Event-ID`, audit. Where it differs, and why:
+(1) **A second scope, `gateway`.** Before a device is known the gateway can't speak as that device, so `hello {scope: "gateway"}`
+allows exactly `phone_info`, `phone_auth`, `phone_claim`, `phone_pair_state` and `phone_subscribe` (the pairing wire; EXCLUDED
+in the registry). Each device call is its own short connection saying `scope: "phone"` and the device id; the daemon re-checks the
+device on every call.
+(2) **Limits, idempotency keys and the audit live in the daemon**, not the gateway: they survive a gateway restart and a gateway
+bug can't widen them. The gateway keeps only the HTTP edge (Host, Origin, body caps, timeouts, the lockout, one stream per device,
+six calls in flight per device).
+(3) **One event ring for all phones**, not one per device: the translated events are the same for every phone (redaction and the
+verdicts don't depend on the device), so the gateway numbers them once and keeps the last 200; a stream resumes by id, and an id
+the ring never issued (a gateway restart) or one further back than 200 gets `resync`.
+(4) **The phone's events are the console's, translated by diffing whole turns** (`assistant::phone_view`, `phone/events.rs`), so there is
+no hook at each of the engine's emit sites. A turn that is still in the session's own conversation shows nothing until it moves into
+its topic; the request's id (`Turn.tag`) follows it, and the app moves its card to the topic when the `turn` event arrives.
+(5) **Tap and slide.** A `tap` or `slide` op that makes a preview itself (class `outside`: mail, Slack, Jira, `remote_propose`) is
+run to make it and waits; any other (a recording, a merge, `ask`) is **not run at all**: it is held (`assistant::hold`) and runs only
+with the person's answer by id (`p<action>`, `h<held>`, `a<task>`). The app sends `gesture: "tap" | "slide"` with a yes, and the
+daemon refuses a tap on what A33.4 says needs the slide (`needs_slide`). The phone's own app buttons that name `jira_move`,
+`jira_comment` or `t3_send` directly are therefore previews with a tap; only what *she* does at the person's ask runs at once (D64).
+(6) **`phone.host` is the served name with its port** as the address bar shows it; `phone.allow_hosts` adds more. With neither set only
+`localhost`/`127.0.0.1` are accepted (a local trial), and `http` origins only then.
+(7) **Her `phone {action}` tool** is offered only when `phone.enabled` is on and is outside the core list (D68): `her_core_tools_stay_small`
+is unchanged. During a turn that came from the phone, any call of hers whose verdict is `laptop` (Katniss's op or the panel's) is
+refused with "That needs your laptop." even if she was asked to make it.
+(8) **A new transitive crate.** The approved direct dependencies (`hyper`, `hyper-util`, `http-body-util`) were believed to add nothing
+to `Cargo.lock`; hyper's `server` feature needs `httpdate` 1.0.3 (a tiny crate that formats the HTTP `Date` header). It is the only
+addition, it is hyper's own, and nothing else changed. **The human's yes on it is still needed before this branch merges**; the
+alternative is a hand-written HTTP/1.1 server (A33.14 rejected it).
+(9) The daemon's own limit on a request to her is 2000 characters (the phone's A33.3 "text 8 kB" is therefore 2000 in practice).
