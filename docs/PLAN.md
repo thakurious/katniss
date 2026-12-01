@@ -4532,6 +4532,22 @@ katnissd  phone::gate (default-deny, the daemon decides) → the same handlers t
 - **Audit:** every phone call is logged (device, op, class, outcome, no payloads beyond the redacted op words), shown on the
   laptop (Settings → Phone → Activity) and in the phone's own Settings (last 20).
 
+**QR pairing (the human's request, 2026-12-01).** Pairing by QR instead of typing the 8-character code; the rest of A33.3 stands
+(single-use code, five-minute life, and nothing pairs until the person says yes on the laptop: the QR is only the code).
+- **The QR** encodes `https://<served-name>[:port]/#p=<CODE>`. The code is in the URL fragment, so it never reaches the gateway or a
+  log. `katniss phone pair` prints it in the terminal (the installed `qrencode`, no new dependency; without it, the URL) and can
+  write `--svg`/`--png`; the pairing op's reply carries `url` and `qr_svg` for a console card.
+- **The phone** scans it with the Camera app, which opens Safari on that address. iOS keeps a Home Screen app's storage apart from
+  Safari's, so pairing in Safari would pair the wrong place: in Safari the install page says "your pairing code came with the QR" and
+  links `/manifest.webmanifest?p=<CODE>`, whose `start_url` is `/#p=<CODE>` (served only for an 8-character code, never echoing
+  anything else, `no-store`); after Add to Home Screen the installed app opens with the code, fills it and pairs by itself
+  (showing "Waiting for your laptop…"), and clears the address. **Unverified on iOS:** that "Add to Home Screen" honours the
+  manifest's `start_url` and not the page's own address (spike Q1, an Add to Home Screen from a scanned link on the human's iPhone);
+  if it does not, the app opens at `/` and the manual 8-character entry is unchanged.
+- A wrong or expired code shows the pairing page's words with the code left to correct. A paired app ignores `#p=`.
+- Built in the front end and mock (`ui/phone`, `scripts/phone-mock-gateway.mjs`, 3 browser tests, 1 logic test); the server side
+  (manifest variant, CLI QR) is part of the gateway step.
+
 ### A33.4 What a phone may do: the gate (default-deny; one verdict per op in the registry)
 
 The capability registry (A17.2) gains a `phone` verdict per op, checked by the coverage test (V2): an op with no verdict fails the
@@ -4669,7 +4685,7 @@ documents: whether the watch can reach a tailnet address.**
 | **Mirrored push** | nothing beyond A33.7 | WebKit says web-app notifications show "on a paired Apple Watch"; behaviour of a web notification on the wrist (text length, tap target) not seen | Read her question or result on the wrist. **Read-only**: iOS web push has no action buttons; answering means picking up the phone |
 | **A Shortcut on the watch** (Dictate → Get Contents of URL → Show Result / Speak) | W0 passes, a `shortcut` token | Apple confirms Shortcuts can run on the watch, from a complication, Smart Stack, Siri face, Ultra's Action button; **not** which actions are allowed or the network path | Ask by voice from the wrist, read her `said` line |
 | A native watchOS app | Xcode, a Mac, a $99/year developer account | not possible from this Linux laptop | would still need the iPhone to relay to the tailnet; **not recommended** |
-| A public Funnel endpoint for the watch only | a separate wrist-only read-only token | possible, **I recommend against**: it puts a login-less internet endpoint on a machine that holds her hands | reachable from the watch's own Wi-Fi or cellular |
+| A public Funnel endpoint for the watch only | a separate wrist-only token | **chosen by the human on 2026-12-01** (A33.11b; I had recommended against it, and the risks are written there) | reachable from the watch's own Wi-Fi or cellular |
 
 **The network question, plainly.** The watch has no Tailscale. A request from a watch Shortcut leaves through the iPhone
 (Bluetooth/Wi-Fi proxy) when it is nearby, or through the watch's own Wi-Fi or cellular. Apple's pages don't say whether the iPhone's
@@ -4687,6 +4703,52 @@ or an error) and the time. T3 asks for a login, so *any* response (a login page 
 passes (the phone relays through its VPN). A pass in (c) or (d) would mean the tailnet name is reachable without the phone, which
 is a finding to review before anything else (it would mean the endpoint is more public than intended), not a green light. If W0
 fails everywhere the wrist stays read-only, which is a fine place to stop.
+
+### A33.11b The watch endpoint over Funnel (the human's decision, 2026-12-01)
+
+The human: there is no clean way to relay the watch's dictated text through the iPhone to the laptop, so "can we build an authed public
+URL that the watch can use via Apple Shortcuts?" Yes. It reverses D67 (6) ("Funnel is not used for the watch"); I had recommended against
+it because it puts an internet-facing endpoint on a machine that holds her hands, so it is built to be small, narrow and easy to
+switch off, and the choices below are the safeguards. Nothing here changes the phone app's gateway, which stays tailnet-only.
+- **A separate public listener with one route.** The gateway opens a second Unix socket, `$XDG_RUNTIME_DIR/katniss/watch.sock`
+  (0600), that answers `POST /v1/watch` and nothing else (every other method and path: a bare 404 that says nothing about what else
+  exists; no static files, no `/v1/hello`, no events, no pairing). Only this socket is ever given to Funnel. It runs on port `10000`
+  (this node's Funnel allows 443, 8443 and 10000, read from `tailscale status --json`; `:443` is T3 Code's and `:8443` is the phone
+  app, both tailnet-only and never funneled): `tailscale funnel --bg --https=10000 unix:$XDG_RUNTIME_DIR/katniss/watch.sock`, run by
+  the human, never by an agent; `tailscale funnel reset` takes it down. Funnel is already allowed for this node's account.
+- **The credential.** A `watch` bearer token (256 random bits, `Authorization: Bearer …`), stored only as a hash, shown once at the
+  laptop (`katniss phone watch token`, with a QR for it) and put into the Shortcut by the human; it lives in the Shortcut, which iCloud
+  syncs to the watch, so it is a secret and is treated as one. It expires after 90 days (a notice a week before), rotates by running
+  the command again (the old one dies at once), and is revoked by `katniss phone revoke` or `katniss phone watch off` (the listener
+  closes; the funnel command can stay). Compared in constant time. No cookies, no sessions, nothing in the URL.
+- **What the watch may do: less than the phone Shortcut token** (A33.12), decided by the daemon's gate (verdict `watch`, default-deny,
+  one verdict per op as for the phone): **read** only what the person turned on in Settings, off by default except the day's plate
+  (todos), timers, her status and the standup-style day summary; Slack, mail, Jira and meeting content are read only if the person
+  switches that class on for the watch, and always as a short `said` line (at most 240 characters, redacted), never a list or a body.
+  **Change** only local, undoable things (add a todo, start or stop a timer), each with a receipt on the phone. Anything that reaches
+  another person or service, deletes, spends, or uses her hands (`laptop`-class: shell, files, root, windows, self-care, settings,
+  clipboard, secrets) is never done from the wrist: the reply is `state: "preview"` or `needs_laptop`, and the preview waits for a tap on
+  the phone or the laptop (a push says so). The model never confirms. Text only, at most 400 characters; no audio, no attachments.
+- **Limits.** A request is a normal director turn, so it costs a turn on her subscription: 30 requests an hour and 100 a day by default
+  (`phone.watch.per_hour`, `per_day`), a hard cap, and one at a time. Wrong or missing tokens are refused before anything is parsed or
+  sent to a model, at most 20 a minute are answered at all (then a quiet 429), and a valid token is never locked out by someone else's
+  wrong guesses (a 256-bit token cannot be guessed; the limit only keeps the noise cheap). Body at most 2 KB, 10 s request timeout.
+- **What leaks if the token leaks.** Someone can ask her the few things above and add a todo or start a timer on the laptop, and make
+  previews that you will see and decline; nothing else. Every request is in an audit list (time, length, verdict, outcome; never the
+  text of a read answer) shown in Settings and by `katniss phone watch log`; a first use, a preview and a refused burst each push to the
+  phone. If you ever see a use you did not make: `katniss phone watch off`, then `katniss phone watch token` for a new one.
+- **Exposure, plainly.** Funnel publishes `starshell.tail8fa8ff.ts.net` (name and port) to the internet and its certificate appears in
+  public certificate-transparency logs, so expect scanners: they get a 404 for everything and a 401 for the route. Per Tailscale's
+  docs the relay does not terminate TLS (the laptop does), so Tailscale cannot read the traffic; not re-verified today. A leaked
+  Shortcut is the realistic risk (a shared iCloud link, a screenshot): hence the narrow scope, the expiry and the audit.
+- **Until the real endpoint exists**, `scripts/phone-mock-watch.mjs` is a stand-in with the same shape (canned answers, nothing behind
+  it, its own tiny server) to try the Shortcut on the watch: spike W1.
+- **Spike W1 (by hand, 15 minutes, the human's watch):** build the Shortcut (Dictate Text, Get Contents of URL: POST, JSON `{"text":
+  <Dictated Text>}`, header `Authorization: Bearer <token>`, Get Dictionary Value `said`, Speak Text or Show Result; in its Details
+  choose Show on Apple Watch) against the mock through Funnel. Record: does Dictate Text work on the watch, does Get Contents of URL
+  carry the header, does Speak Text speak on the watch or through its AirPods, and the time from speaking to the answer (target p50 under
+  6 s on Wi-Fi).
+- **Spike W0 stays useful** only as a way to avoid Funnel: if a watch can reach the tailnet name, the tailnet-only route is safer.
 
 ### A33.12 The Siri Shortcut (iPhone)
 

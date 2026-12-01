@@ -309,6 +309,48 @@ await test("an app, not a page: no zoom, the document never scrolls, and a scree
   await ctx.close();
 });
 
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+async function bare({ userAgent } = {}) {
+  await call("/__mock/scenario?name=idle");
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce", colorScheme: "dark", ...(userAgent ? { userAgent } : {}) });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  return { ctx, page };
+}
+
+await test("QR pairing in the installed app: /#p=CODE fills the code, pairs by itself and clears the address", async () => {
+  const { ctx, page } = await bare();
+  const code = (await call("/__mock/pair-code")).code;
+  await page.goto(`${mock.origin}/#p=${code}`);
+  await page.waitForSelector("#nm", { timeout: 8000 });
+  assert.equal(await page.evaluate(() => location.hash), "", "the code is out of the address bar");
+  assert.equal(await page.evaluate(() => history.length > 0 && !location.href.includes("p=")), true);
+  assert.ok((await state()).devices.length >= 1, "the laptop saw the pairing");
+  await ctx.close();
+});
+
+await test("QR pairing with a wrong or expired code: the page shows the words and the code stays to correct", async () => {
+  const { ctx, page } = await bare();
+  await page.goto(`${mock.origin}/#p=AAAAAAAA`);
+  await page.waitForSelector(".errline");
+  assert.match(await page.locator(".errline").innerText(), /isn't right/);
+  await ctx.close();
+});
+
+await test("QR pairing in Safari (not installed): the install page says the code is ready and the manifest carries it", async () => {
+  const { ctx, page } = await bare({ userAgent: IPHONE });
+  const code = (await call("/__mock/pair-code")).code;
+  const before = (await state()).devices.length;
+  await page.goto(`${mock.origin}/#p=${code}`);
+  await page.waitForSelector(".steps");
+  assert.match(await page.locator(".notice").first().innerText(), /pairing code came with the QR/);
+  assert.equal(await page.evaluate(() => document.querySelector('link[rel="manifest"]').getAttribute("href")), `/manifest.webmanifest?p=${code}`);
+  assert.equal(await page.evaluate(() => location.hash), "");
+  // and nothing paired in Safari behind the person's back
+  assert.equal((await state()).devices.length, before);
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

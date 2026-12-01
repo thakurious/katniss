@@ -2,14 +2,24 @@
 // resuming it, and registers the service worker (app shell and push; see sw.js).
 import { createController } from "./controller.js";
 import { createApp } from "./screens.js";
+import { manifestHref, pairCodeFromHash } from "./util.js";
 
 const ua = navigator.userAgent;
 const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
 
+// A scanned pairing QR opens `/#p=CODE`: take the code and clear the address (a paired app ignores it).
+const pairCode = pairCodeFromHash(location.hash);
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+if (pairCode && isIOS && !standalone) {
+  const link = document.querySelector('link[rel="manifest"]');
+  if (link) link.setAttribute("href", manifestHref(pairCode));
+}
+
 const env = {
   isIOS,
   standalone,
+  pairCode,
   deviceName: /iPad/.test(ua) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : "Phone",
   Notification: window.Notification,
   hasPushManager: "PushManager" in window,

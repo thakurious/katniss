@@ -19,6 +19,7 @@ function installScreen(ctl, local) {
     "div",
     { class: "screen scroll" },
     h("div", { class: "hero" }, mark({ large: true }), h("h1", { class: "t-display", text: "Katniss on your phone" }), h("p", { class: "t-body", text: "Add this page to your Home Screen first. iOS only lets an installed web app send you notifications and use the microphone." })),
+    local.code.length === 8 ? h("div", { class: "notice", role: "status" }, icon("check", cls("icon-lg", "ok")), h("span", { class: "grow t-text", text: "Your pairing code came with the QR. Add Katniss to your Home Screen and open it: it pairs by itself." })) : null,
     h(
       "div",
       { class: "steps" },
@@ -482,7 +483,8 @@ function activityScreen(ctl) {
 // ---- the shell ---------------------------------------------------------------------------------------------------
 
 export function createApp(ctl, { root, overlay, live, env }) {
-  const local = { code: "", name: undefined, skipInstall: false, deviceName: env.deviceName || "iPhone" };
+  // `code` starts as the one from a scanned QR, if there was one (`autoPair`: pair with it as soon as this is the pairing page).
+  const local = { code: env.pairCode || "", name: undefined, skipInstall: false, deviceName: env.deviceName || "iPhone", autoPair: !!env.pairCode };
   const bar = h("div");
   const main = h("div", { class: "screen" });
   const composer = createComposer(ctl);
@@ -526,6 +528,10 @@ export function createApp(ctl, { root, overlay, live, env }) {
     }
     if (m === "boot") return void root.replaceChildren(h("div", { class: "screen" }, h("div", { class: "emptydeck" }, mark({ large: true, turning: true }))));
     if (m === "install") return void root.replaceChildren(installScreen(ctl, local));
+    if (m === "pair" && local.autoPair) {
+      local.autoPair = false;
+      if (local.code.length === 8) queueMicrotask(guard(ctl, () => ctl.pair(local.code, local.deviceName)));
+    }
     if (m === "pair") {
       const focused = document.activeElement && document.activeElement.id === "code";
       root.replaceChildren(pairScreen(ctl, local));

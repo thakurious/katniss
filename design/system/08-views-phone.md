@@ -102,6 +102,14 @@ The **stricter wins**: the preview's own verdict, the table's row for its op and
 preview of a merge is still a slide. The rule is enforced in the controller (`answerPreview` refuses a `yes` that didn't come with a slide)
 as well as in the view. A spoken or typed "yes" is only a request, never a confirm (A33.4).
 
+## QR pairing
+
+The laptop's QR is a link ending in `#p=<code>` (PLAN A33.3). In the installed app, opening it fills the pairing page's code and
+pairs at once ("Waiting for your laptop…"); the address is cleared. In Safari, before installing, the install page adds one line
+under the title, "Your pairing code came with the QR. Add Katniss to your Home Screen and open it: it pairs by itself.", and the
+manifest the page links carries the code as the installed app's start address. A code that is wrong or has expired shows the pairing
+page's own error words and keeps the code in the cells to correct. A paired app ignores the fragment. Nothing is paired in Safari.
+
 ## Away, asleep, offline (A33.9)
 
 | State | How the app knows | What it shows |

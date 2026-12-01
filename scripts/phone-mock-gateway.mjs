@@ -673,11 +673,18 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
       return res.end();
     }
     try {
-      const data = await readFile(file);
+      let data = await readFile(file);
+      // `/manifest.webmanifest?p=CODE`: the installed app starts with the code (QR pairing); anything not an 8-character code
+      // gets the plain manifest, and nothing else of the query is echoed.
+      let cache = "no-cache";
+      if (p === "/manifest.webmanifest" && /^[A-Z0-9]{8}$/.test(url.searchParams.get("p") || "")) {
+        data = Buffer.from(JSON.stringify({ ...JSON.parse(data.toString("utf8")), start_url: `/#p=${url.searchParams.get("p")}` }));
+        cache = "no-store";
+      }
       res.writeHead(200, {
         "Content-Type": TYPES[path.extname(file)] || "application/octet-stream",
         "Content-Length": data.length,
-        "Cache-Control": "no-cache",
+        "Cache-Control": cache,
         "Content-Security-Policy": CSP,
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
