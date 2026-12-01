@@ -4345,9 +4345,9 @@ fade. Not done: word timings from the voice itself (Phonon's `SpeechStream` yiel
 "There is mic icon on the top bar which records meeting and is supposed to denote when a routine is working … it doesn't
 show anything when a routine is working. I want you to design an icon for katniss, then update that mic icon with katniss
 icon … put that in the center of the bar with proper spacing when it expands." Designed on the canvas (5A: three marks,
-her iris recommended; 5B: its states beside the clock). Found: the widget's colours were a bare `Color`, undefined in the
-shell (Omarchy's widgets use `Commons.Color`), so the routine ring had no colour; and routines were read once a minute
-with nothing about runs. Built (branch `a30-bar`): the mark (a vector, clipped 21 px box, arcs turning on the render
+her iris recommended; 5B: its states beside the clock). Found: the widget only knew whether a routine was live (a faint 1 px ring,
+read once a minute), never that one was working. (A first reading, that its bare `Color` was undefined and the ring never
+showed, was wrong: that was only in an offscreen test; the ring showed live.) Built (branch `a30-bar`): the mark (a vector, clipped 21 px box, arcs turning on the render
 thread), `routines {live, running, waiting}` on the meeting events (`routines::bar_state`, the running names from
 `run::launch`), the meters in their own room; the widget moved to the bar's `centerBegin` beside the clock (the user's
 `~/.config/omarchy/shell.json`, backed up). Also: the deck's `WheelHandler` takes a touchpad (`acceptedDevices` is Mouse

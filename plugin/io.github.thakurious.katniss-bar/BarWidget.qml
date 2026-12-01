@@ -3,8 +3,8 @@ import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import qs.Commons
-// The palette as Omarchy's own widgets reach it: a bare `Color` is undefined here (live, 2026-12-01: the routine ring had
-// no colour and never showed).
+// The palette as Omarchy's own widgets reach it (`Commons.Color`); a bare `Color` is undefined outside the shell's own
+// config root (an offscreen test of this widget).
 import qs.Commons as Commons
 import qs.Ui
 

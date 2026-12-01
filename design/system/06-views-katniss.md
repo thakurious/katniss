@@ -231,7 +231,8 @@ Designed on the canvas "Katniss routines" (a private Claude Design canvas, 3A–
   dot in `accent`, the arcs turning (`Style.duration(1600)` a turn, render thread), the tooltip naming it; something
   waiting for the person: the dot `urgent` and the count; recording: `urgent`, the time, then the meters (their own room
   right of the button); processing: the step in `accent`, the arcs turning; unreachable: dimmed. Colours as
-  `Commons.Color` (a bare `Color` is undefined in the shell: the old ring never showed).
+  `Commons.Color`, as Omarchy's widgets reach them. (The old 1 px ring did show, live; it only ever meant "a routine is
+  live", never "working", and was easy to miss.)
 
 ## Island activities (Katniss)
 
