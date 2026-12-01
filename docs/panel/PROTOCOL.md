@@ -204,6 +204,7 @@ wraps it (`{"timer": …}`, `{"snippet": …}`). `capabilities` gains `island`, 
 |---|---|---|
 | `island_post` | `{activity}` (id ≤ 64, title ≤ 120, ≤ 3 buttons, progress 0…1) | `{}`; `island` event `{activities}` to subscribers |
 | `island_dismiss` | `{activity_id}` | `{dismissed}` (a finished timer's row goes too) |
+| `island_post` activity `needs_you` | `bool` (todo 730; additive) | it waits for the person: the Island keeps it in its own pressable row beside her face (which shrinks to a line to make room), and katniss-paneld never expires it on its `ttl`: it stays until a button is pressed or it is `island_dismiss`ed. A re-post of an identical activity is not broadcast again. An older panel lists it by priority as before |
 | `island_post` button `opens` | `{ext, view_id, params?}` (Phase 15, P-D43; additive) | pressing the button also opens that extension view in the panel, `params` reaching the extension in `ext_view_open`; the `island_action` event is sent as before |
 | `island_action` | `{activity_id, action}` | `{}`; built-in producers act (keylock `unlock`; timer `pause`/`resume`/`add60`/`add300`/`cancel`/`dismiss`); every subscriber gets `{"event":"island_action", activity_id, action}` |
 | `island_list` | — | `{activities}` |

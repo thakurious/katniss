@@ -112,7 +112,17 @@ ShellRoot {
                                                       "mini": true, "working": 1, "work": [{"kind": "t3", "title": "Payout fix", "state": "running", "minutes": 2}], "buttons": []})], "wait": 900},
     {"name": "voice-mini-confirm", "acts": [shell.voice({"state": "confirm", "text": "Merge PR 412 into main?", "proposal": "Merge PR 412 into main?", "mini": true, "buttons": ["send", "cancel"]})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
-    {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
+    {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), {"id": "backup", "icon": "progress", "title": "Backing up", "progress": 0.4, "value": "40%", "priority": 10, "actions": []}], "wait": 900, "mic": true},
+    // A timer's buttons can't be pressed on a bubble: beside her face it is a row too.
+    {"name": "voice-timer-row", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
+    // Several activities at once (todo 730): what waits for the person gets its own pressable row beside her face, which
+    // shrinks to a line to make room.
+    {"name": "voice-review-working", "acts": [shell.voice({"state": "working", "text": "Reading today's Daybook.", "steps": ["Reading today's Daybook."], "tools": [], "buttons": ["stop"]}), shell.review()], "wait": 900},
+    {"name": "voice-review-listening", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.review(), shell.recording()], "wait": 900, "mic": true},
+    {"name": "voice-review-confirm", "acts": [shell.voice({"state": "confirm", "text": "Merge PR 412 into main?", "proposal": "Merge PR 412 into main?", "buttons": ["send", "cancel"]}), shell.review()], "wait": 900},
+    {"name": "voice-review-done", "acts": [shell.voice({"state": "done", "text": "Three are in progress.", "spoken": "Three are in progress.", "buttons": []}), shell.review()], "wait": 900},
+    {"name": "voice-review-many", "acts": [shell.voice({"state": "working", "text": "Checking.", "steps": ["Checking"], "buttons": ["stop"]}), shell.review(), shell.discard(), shell.recording(), shell.timer(false)], "wait": 900},
+    {"name": "review-under-timer", "acts": [shell.timer(false), shell.review()], "wait": 900},
     {"name": "voice-reduced", "acts": [shell.voice({"state": "working", "text": "Checking your todos and Jira.", "tools": [{"name": "Todos", "icon": "list-checks", "done": true}, {"name": "Jira", "icon": "ticket", "done": false}], "buttons": ["stop"]})], "reduce": true, "wait": 300}
   ]
 
@@ -148,6 +158,18 @@ ShellRoot {
     }
   }
 
+  function review() {
+    return {"id": "katniss-review", "icon": "file-check", "title": "Meeting notes ready to review", "subtitle": "Weekly sync · 2 tasks for you", "priority": 80, "needs_you": true,
+            "actions": [{"id": "review", "label": "Review", "opens": {"ext": "katniss", "view_id": "meetings", "params": {"review": "m1"}}}, {"id": "dismiss", "label": "Later"}]}
+  }
+  function discard() {
+    return {"id": "katniss-discard", "icon": "trash-2", "title": "Discard this recording?", "subtitle": "The audio is deleted and nothing is kept", "priority": 95, "needs_you": true,
+            "actions": [{"id": "discard-yes", "label": "Discard", "danger": true}, {"id": "keep", "label": "Keep"}]}
+  }
+  function recording() {
+    return {"id": "katniss-recording", "icon": "circle-dot", "title": "● 12:04 Weekly sync", "subtitle": "recording", "priority": 85,
+            "actions": [{"id": "stop", "label": "Stop"}, {"id": "mark", "label": "Mark moment"}]}
+  }
   function keylock() {
     return {"id": "keylock", "icon": "lock", "title": "Keyboard locked", "subtitle": "The mouse still works", "ends_at": shell.t0 + 42, "total": 60, "priority": 100, "actions": [{"id": "unlock", "label": "Unlock"}]}
   }
@@ -287,6 +309,25 @@ ShellRoot {
       view.action.disconnect(tc.act)
     }
 
+    // ---- several at once (todo 730): her face is busy and the person talks; the buttons beside it still work ----
+    function test_waiting_rows() {
+      view.reduceMotion = true
+      view.expandedByUser = false
+      view.activities = [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.review(), shell.recording()]
+      tc.wait(500)
+      const before = view.voice.state
+      const clicks = {}
+      for (const what of ["Review", "Later", "Stop", "Mark moment"]) {
+        const it = tc.byText(what)
+        clicks[what] = !!it && it.mapToItem(view, 0, 0).y >= view.pillItem.y + view.pillItem.height
+        if (it)
+          tc.mouseClick(it)
+        tc.wait(100)
+      }
+      // Her face goes on listening while they are pressed: nothing the buttons do touches it.
+      console.log("HARNESS waiting-click " + JSON.stringify({"found": clicks, "voiceBefore": before, "voiceAfter": view.voice.state, "face": shell.faceShape()}))
+    }
+
     // ---- minimized (A28.3, 3B): the pointer on her pill opens the console, gone from it folds it ----
     function test_mini_peek() {
       view.reduceMotion = true
@@ -377,7 +418,7 @@ ShellRoot {
     color: "#c9ccd1"
     // Room for her console (A21) at its largest; offscreen windows don't resize after they map.
     implicitWidth: 1000
-    implicitHeight: 760
+    implicitHeight: 960
     Item {
       id: stage
       anchors.fill: parent
@@ -435,7 +476,15 @@ ShellRoot {
           "front": view.consoled ? shell.consoleProp("front", -1) : -1,
           "deckCount": view.consoled ? shell.consoleProp("deckCount", -1) : -1,
           "miniText": view.voiced ? String(shell.faceProp("miniText", "")) : "",
-          "miniFits": view.voiced ? shell.faceProp("miniFits", true) : true
+          "miniFits": view.voiced ? shell.faceProp("miniFits", true) : true,
+          "waiting": view.waiting.length,
+          "rows": view.waitingShown.length,
+          "rowsY": Math.round(view.waitingItem.y),
+          "rowsH": Math.round(view.waitingItem.height),
+          "rowsW": Math.round(view.waitingItem.width),
+          "rowsVisible": view.waitingItem.visible,
+          "shrunk": view.faceShrunk,
+          "implicitH": Math.round(view.implicitHeight)
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

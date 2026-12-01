@@ -17,6 +17,7 @@ console_clicks = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-
 console_actions = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-actions (\[.*\])", out)), None)
 deck = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS deck (\{.*\})", out)), {})
 peek = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS mini-peek (\{.*\})", out)), {})
+waiting_click = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS waiting-click (\{.*\})", out)), {})
 chips = {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"HARNESS (\S+)-chip (\{.*\})", out)}
 noise = [l for l in out.splitlines() if "HARNESS" not in l and "Totals" not in l and "PASS" not in l and "Start testing" not in l and "Config:" not in l and "tst_" not in l]
 
@@ -56,6 +57,29 @@ checks = [
     ("done: folds to a 34 px pill with the tick", lambda s: s["voice-done"]["face"] == "folded" and s["voice-done"]["h"] == 34 and s["voice-done"]["w"] < 400 and centered(s["voice-done"])),
     ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
     ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
+    ("a timer beside her face is a row with its buttons, not a bubble nobody can press", lambda s: s["voice-timer-row"]["rows"] == 1 and s["voice-timer-row"]["bubble"] == 0 and s["voice-timer-row"]["face"] == "listening"),
+    # Todo 730: several activities at once; what waits for the person is never hidden behind her working activity.
+    ("a review waiting while she works: her face shrinks to one 34 px line and the Review row sits right under it, centered",
+     lambda s: s["voice-review-working"]["shrunk"] is True and s["voice-review-working"]["face"] == "mini" and s["voice-review-working"]["h"] == 34
+               and s["voice-review-working"]["rows"] == 1 and s["voice-review-working"]["rowsH"] == 44
+               and 0 <= s["voice-review-working"]["rowsY"] - (s["voice-review-working"]["y"] + s["voice-review-working"]["h"]) <= 8 and centered(s["voice-review-working"])),
+    ("the shrunk line still says what she does", lambda s: s["voice-review-working"]["miniText"] == "Reading today's Daybook."),
+    ("while you talk: she listens in her line, the review and the recording's buttons in their rows, no bubble",
+     lambda s: s["voice-review-listening"]["face"] == "mini" and s["voice-review-listening"]["miniText"] == "Listening" and s["voice-review-listening"]["rows"] == 2 and s["voice-review-listening"]["bubble"] == 0),
+    ("when she herself asks for a yes her question stays in full, the review row under it",
+     lambda s: s["voice-review-confirm"]["face"] == "confirm" and s["voice-review-confirm"]["shrunk"] is False and s["voice-review-confirm"]["rows"] == 1 and s["voice-review-confirm"]["w"] == 600),
+    ("her answer being spoken shrinks too", lambda s: s["voice-review-done"]["shrunk"] is True and s["voice-review-done"]["rows"] == 1),
+    ("four things wait: three rows and the rest counted, the surface already tall enough for them",
+     lambda s: s["voice-review-many"]["waiting"] == 4 and s["voice-review-many"]["rows"] == 3
+               and s["voice-review-many"]["rowsY"] + s["voice-review-many"]["rowsH"] <= s["voice-review-many"]["implicitH"]),
+    ("a review waiting under a plain activity: that stays the pill, the review is a row, no bubble",
+     lambda s: s["review-under-timer"]["mode"] == "compact" and s["review-under-timer"]["rows"] == 1 and s["review-under-timer"]["bubble"] == 0 and s["review-under-timer"]["shrunk"] is False),
+    ("nothing waiting: no rows and her face as it was", lambda s: s["voice-listening"]["rows"] == 0 and s["voice-listening"]["shrunk"] is False and s["voice-listening"]["h"] == 58),
+    ("buttons in the rows pressed with real clicks while she listens: Review, Later, Stop and Mark moment all reach their activity, and she goes on listening",
+     lambda s: waiting_click.get("found") == {"Review": True, "Later": True, "Stop": True, "Mark moment": True}
+               and [a["action"] for a in actions if a["activity"] == "katniss-review"] == ["review", "dismiss"]
+               and [a["action"] for a in actions if a["activity"] == "katniss-recording"] == ["stop", "mark"]
+               and waiting_click.get("voiceBefore") == "listening" and waiting_click.get("voiceAfter") == "listening" and waiting_click.get("face") == "mini"),
     ("nothing of her answer shows before her voice says it", lambda s: s["voice-before"]["shown"] == 0 and s["voice-before"]["face"] == "done"),
     ("her voice off: the answer shows whole at once, not after a wait", lambda s: s["voice-silent"]["shown"] == len("Three are in progress: meetings and discussions, the pacing report, and the export timeout.") and s["voice-silent"]["face"] == "done"),
     ("her words stream exactly as heard", lambda s: s["voice-stream-a"]["words"] == "Three are in progress:" and s["voice-stream-a"]["face"] == "speaking"),

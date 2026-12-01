@@ -31,7 +31,10 @@ Item {
   readonly property bool folded: !!(root.voice && root.voice.folded)
   // Minimized (A28.3; canvas "Katniss console: deck and minimized", 3A): everything she does is one line in her pill;
   // at rest, a sliver of her light. Pointing at it opens the console (the Island's hover, `peek`).
-  readonly property bool mini: !!(root.voice && root.voice.mini)
+  // Her face gives way to one line while something else waits for the person (IslandView sets `shrunk`); the line says
+  // what she is doing, and nothing else changes: she still listens and works.
+  property bool shrunk: false
+  readonly property bool mini: !!(root.voice && root.voice.mini) || root.shrunk
   readonly property bool resting: root.mini && root.folded && root.state0 === "done" && root.working === 0
   // What the pill says now: your words while you talk, her step while she works, her sentence while she speaks, her
   // question when she needs your yes, what came of it once done.

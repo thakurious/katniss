@@ -48,9 +48,15 @@ pub struct IslandActivity {
     /// Expand and bounce once (a timer finished), then settle back to compact.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alert: bool,
-    /// Seconds after which the daemon drops it; none = until dismissed.
+    /// Seconds after which the daemon drops it; none = until dismissed. Ignored when `needs_you` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl: Option<f64>,
+    /// It waits for the person (a Review button, a question, a preview): the Island keeps it in its own pressable row
+    /// beside whatever else is showing (her face included, which shrinks to a line to make room), and the daemon keeps
+    /// it until a button is pressed or it is dismissed, whatever its `ttl` says. A panel that doesn't know the field
+    /// still lists it, in priority order, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_you: bool,
     /// Her face (`island-voice`, PLAN A17.12): the conversation's state block, drawn as the living Island instead of
     /// the plain activity: `{state, text, steps[], tools[], choices[], buttons[], tone, heard?, quiet?}`. A panel
     /// without the capability ignores it and shows the title, subtitle and buttons as before.

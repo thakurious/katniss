@@ -6,7 +6,7 @@ import Quickshell.Io
 
 // The Island's surface (P-D29): a layer of the panel plugin just below the bar, centered on the
 // monitor Hyprland had focused when it appeared. Not a bar widget (D25). The input mask is the
-// pill and its bubble only, so the rest of the strip stays clickable, and it never takes the
+// pill, its bubble and the rows of what waits for the person only, so the rest of the strip stays clickable, and it never takes the
 // keyboard. Replaces the keyboard-lock pill, which sat on top of the bar.
 Item {
   id: root
@@ -232,6 +232,11 @@ Item {
       item: view.pillItem
       Region {
         item: view.bubbleItem
+      }
+      // What waits for the person (a Review button, a question): its rows take the pointer too, so nothing that needs a
+      // press is ever out of reach beside her working activity.
+      Region {
+        item: view.waitingItem
       }
       // Empty, but it moves with the view: a region follows its item's own geometry, not its parents', so this makes
       // the mask be worked out again when the console moves inside its surface.

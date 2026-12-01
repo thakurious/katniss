@@ -411,10 +411,28 @@ pub fn review_notice(items: &[Value], now: i64) -> Option<Value> {
         "id": "katniss-review", "icon": "file-check", "title": "Meeting notes ready to review",
         "subtitle": format!("{} · {}", m["title"].as_str().unwrap_or("Meeting"),
             match n { 0 => "no tasks for you".to_string(), 1 => "1 task for you".to_string(), n => format!("{n} tasks for you") }),
-        "priority": 80, "ttl": 30,
+        // It waits for the person: no ttl (the Island keeps it in its own row beside her face until Review is pressed,
+        // the meeting is reviewed, or "Later" is pressed), and it never sits behind another activity.
+        "priority": 80, "needs_you": true,
         "actions": [{"id": "review", "label": "Review",
-            "opens": {"ext": "katniss", "view_id": "meetings", "params": {"review": m["id"]}}}]
+            "opens": {"ext": "katniss", "view_id": "meetings", "params": {"review": m["id"]}}},
+            {"id": "dismiss", "label": "Later"}]
     }))
+}
+
+/// [`review_notice`] without the meetings the person put off ("Later"): they are not asked about again, and stay in
+/// the Meetings view to review.
+pub fn review_notice_unless_later(
+    items: &[Value],
+    later: &std::collections::HashSet<String>,
+    now: i64,
+) -> Option<Value> {
+    let rest: Vec<Value> = items
+        .iter()
+        .filter(|m| !later.contains(m["id"].as_str().unwrap_or("")))
+        .cloned()
+        .collect();
+    review_notice(&rest, now)
 }
 
 // ---- protocol v5: the meeting as its own reading view
@@ -1013,6 +1031,9 @@ mod tests {
         let now = 1_795_600_000 + 38 * 60 + 100;
         let n = review_notice(&[m(json!({}))], now).unwrap();
         assert_eq!(n["title"], "Meeting notes ready to review");
+        assert_eq!(n["needs_you"], true, "it waits for the person");
+        assert!(n.get("ttl").is_none(), "and never expires on its own: {n}");
+        assert_eq!(n["actions"][1]["id"], "dismiss", "it can be put off");
         assert_eq!(n["subtitle"], "Weekly sync · 2 tasks for you");
         assert_eq!(
             n["actions"][0]["opens"],
@@ -1027,6 +1048,23 @@ mod tests {
         assert_eq!(
             review_notice(&[m(json!({"pending_tasks": 0}))], now).unwrap()["subtitle"],
             "Weekly sync · no tasks for you"
+        );
+    }
+
+    #[test]
+    fn later_puts_a_meetings_review_notice_off_without_losing_the_meeting() {
+        let now = 1_795_600_000 + 38 * 60 + 100;
+        let items = [m(json!({}))];
+        let mut later = std::collections::HashSet::new();
+        assert!(review_notice_unless_later(&items, &later, now).is_some());
+        later.insert("m1".to_string());
+        assert!(
+            review_notice_unless_later(&items, &later, now).is_none(),
+            "not asked again"
+        );
+        assert!(
+            review_notice(&items, now).is_some(),
+            "the meeting itself is still unreviewed"
         );
     }
 

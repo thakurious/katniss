@@ -697,6 +697,14 @@ fn katniss_in_panel_registers_answers_asks_and_leaves_with_panel() {
         notice["activity"]["actions"][0]["opens"]["params"]["review"],
         "done1"
     );
+    // It waits for the person: the Island keeps it beside her face until Review or Later is pressed, never on a short
+    // ttl, and it can be put off.
+    assert_eq!(notice["activity"]["needs_you"], true, "{notice}");
+    assert!(notice["activity"].get("ttl").is_none(), "{notice}");
+    assert_eq!(
+        notice["activity"]["actions"][1]["id"], "dismiss",
+        "{notice}"
+    );
     assert!(
         notice["activity"]["subtitle"]
             .as_str()

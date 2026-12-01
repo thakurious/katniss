@@ -39,14 +39,21 @@ impl Island {
             *seq += 1;
             *seq
         };
+        // Something that waits for the person stays until a button is pressed or it is dismissed: a short ttl set
+        // by its producer (the meeting review's 30 s) must not take it away while her face covers it.
         let expires = activity
             .ttl
-            .filter(|t| t.is_finite() && *t > 0.0)
+            .filter(|t| !activity.needs_you && t.is_finite() && *t > 0.0)
             .map(|t| Instant::now() + Duration::from_secs_f64(t));
-        {
+        let changed = {
             let mut entries = self.entries.lock().expect("island");
             // A replaced activity keeps its place among equals.
             let seq = entries.get(&activity.id).map(|e| e.seq).unwrap_or(seq);
+            // Producers re-post what they keep up to date every few seconds (the review notice): the same thing again
+            // is no news, and a redraw under a pointer that is pressing its button would lose the click.
+            let same = entries
+                .get(&activity.id)
+                .is_some_and(|e| e.activity == activity);
             entries.insert(
                 activity.id.clone(),
                 Entry {
@@ -55,8 +62,11 @@ impl Island {
                     expires,
                 },
             );
+            !same
+        };
+        if changed {
+            self.broadcast();
         }
-        self.broadcast();
     }
 
     /// True when something was removed.
@@ -266,7 +276,9 @@ mod tests {
         let last = got.lock().unwrap().last().cloned().unwrap();
         assert_eq!(ids(&last), ["keylock", "timer:1", "timer:2"]);
         // Re-posting timer:1 (a new countdown) keeps it ahead of timer:2.
-        island.post(act("timer:1", 50));
+        let mut again = act("timer:1", 50);
+        again.subtitle = Some("24:59".into());
+        island.post(again);
         let last = got.lock().unwrap().last().cloned().unwrap();
         assert_eq!(ids(&last), ["keylock", "timer:1", "timer:2"]);
         assert!(island.dismiss("keylock"));
@@ -289,6 +301,63 @@ mod tests {
         assert!(island.next_expiry().is_some());
         std::thread::sleep(Duration::from_millis(80));
         assert!(island.list().activities.is_empty());
+    }
+
+    #[test]
+    fn something_that_waits_for_the_person_outlives_its_ttl_until_dismissed() {
+        let island = Island::default();
+        let mut review = act("katniss-review", 80);
+        review.needs_you = true;
+        review.ttl = Some(0.05);
+        island.post(review);
+        let mut toast = act("toast", 10);
+        toast.ttl = Some(0.05);
+        island.post(toast);
+        std::thread::sleep(Duration::from_millis(80));
+        let shown: Vec<String> = island.list().activities.into_iter().map(|a| a.id).collect();
+        assert_eq!(
+            shown,
+            ["katniss-review"],
+            "the toast went, what waits stayed"
+        );
+        assert!(island.next_expiry().is_none(), "no deadline to wake up for");
+        assert!(island.dismiss("katniss-review"));
+        assert!(island.list().activities.is_empty());
+    }
+
+    #[test]
+    fn the_same_post_again_is_not_sent_again_but_a_change_is() {
+        let island = Island::default();
+        let (sink, got) = recorder();
+        island.subscribe(sink);
+        let mut review = act("katniss-review", 80);
+        review.needs_you = true;
+        island.post(review.clone());
+        island.post(review.clone());
+        island.post(review.clone());
+        assert_eq!(
+            got.lock().unwrap().len(),
+            2,
+            "the snapshot and the first post"
+        );
+        review.subtitle = Some("2 tasks for you".into());
+        island.post(review);
+        assert_eq!(got.lock().unwrap().len(), 3);
+        let last = got.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last["activities"][0]["needs_you"], true);
+    }
+
+    #[test]
+    fn a_reposted_ttl_still_counts_from_the_last_post() {
+        // The quiet re-post must still refresh the deadline, or a kept-up-to-date toast would vanish.
+        let island = Island::default();
+        let mut a = act("toast", 10);
+        a.ttl = Some(0.12);
+        island.post(a.clone());
+        std::thread::sleep(Duration::from_millis(80));
+        island.post(a);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(island.list().activities.len(), 1);
     }
 
     #[test]
