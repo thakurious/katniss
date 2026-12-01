@@ -440,6 +440,8 @@ pub(crate) fn handle(
         // The phone (A33): the laptop's side. `phone {action}` is her tool and the CLI's; `phone_approve` is the person's yes.
         "phone" => done(id, crate::phone::op(d, p)),
         "phone_approve" => done(id, crate::phone::approve(d, p)),
+        // The Shortcut's token, shown once to the person at the terminal (A33.12): a secret she never sees.
+        "phone_token" => done(id, crate::phone::token_op(d, p)),
         // The gateway's own ops answer only on its connection (`phone::gateway_call`).
         "phone_info" | "phone_auth" | "phone_claim" | "phone_pair_state" | "phone_subscribe" => {
             proto::err(Some(id), Code::Forbidden, "only the phone gateway's connection speaks the pairing wire")
@@ -726,6 +728,7 @@ fn assistant_call(
         && crate::phone::verdict_of_target(target, &op, &params)
             == katniss_core::phone::Verdict::Laptop
     {
+        crate::phone::shortcut::note_refused();
         return proto::err_reason(
             Some(req.id),
             Code::Forbidden,
@@ -749,7 +752,9 @@ fn assistant_call(
         );
     }
     // Asked of their coding threads, Jira or Slack (D64): it runs without a yes, spoken too.
+    // Not from a Shortcut (A33.12): its token can be shared, so what it asks that changes something waits for a tap in the app.
     let asked = crate::assistant::director::persons_turn()
+        && !crate::assistant::director::shortcut_turn()
         && crate::assistant::runs_when_asked(target, &op, &params);
     let at_once = text || asked;
     let why = if text { "text_mode_ran" } else { "asked_ran" };

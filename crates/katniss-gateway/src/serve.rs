@@ -27,6 +27,9 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-
 /// Bodies: a request (text is 8 kB) and a pairing. The later steps' audio (2 MB) and subscription are answered before their body is read.
 const OP_BODY: usize = 64 * 1024;
 const PAIR_BODY: usize = 2 * 1024;
+/// A Shortcut's request (text is at most 2000 characters) and a push subscription (an endpoint and two keys).
+const SHORTCUT_BODY: usize = 8 * 1024;
+const PUSH_BODY: usize = 4 * 1024;
 const BODY_WAIT: Duration = Duration::from_secs(15);
 const HEADER_WAIT: Duration = Duration::from_secs(10);
 const PAIR_WAIT: Duration = Duration::from_secs(305);
@@ -170,7 +173,12 @@ fn err(status: u16, code: &str, reason: &str, message: &str) -> Resp {
 }
 
 fn asleep() -> Resp {
-    err(503, "not_ready", "asleep", "Your laptop is asleep.")
+    // `said` and `state` are the Shortcut's own words for it (A33.12); the app reads `error`.
+    json_resp(
+        503,
+        &json!({"ok": false, "state": "asleep", "said": "Your laptop is asleep.",
+                "error": {"code": "not_ready", "message": "Your laptop is asleep.", "reason": "asleep"}}),
+    )
 }
 
 fn status_of(reply: &Value) -> u16 {
@@ -311,7 +319,7 @@ struct Caller {
     token: String,
 }
 
-async fn authenticate(gw: &Gateway, h: &HeaderMap) -> Result<Caller, Resp> {
+async fn authenticate(gw: &Gateway, h: &HeaderMap, listener: &str) -> Result<Caller, Resp> {
     let who = source(h);
     if gw.lockout.locked(&who) {
         return Err(err(
@@ -334,7 +342,7 @@ async fn authenticate(gw: &Gateway, h: &HeaderMap) -> Result<Caller, Resp> {
         .once(
             json!({"scope": "gateway"}),
             "phone_auth",
-            json!({"token": token, "listener": "phone", "login": header(h, "tailscale-user-login"), "ip": who}),
+            json!({"token": token, "listener": listener, "login": header(h, "tailscale-user-login"), "ip": who}),
         )
         .await;
     match r {
@@ -428,7 +436,13 @@ async fn route(gw: Arc<Gateway>, req: Request<Incoming>) -> Resp {
 }
 
 async fn authed(gw: Arc<Gateway>, req: Request<Incoming>, path: &str) -> Resp {
-    let who = match authenticate(&gw, req.headers()).await {
+    // A Shortcut's token is good on its one route and nowhere else; the app's token is not good there (A33.12).
+    let listener = if path == "/v1/shortcut" {
+        "shortcut"
+    } else {
+        "phone"
+    };
+    let who = match authenticate(&gw, req.headers(), listener).await {
         Ok(c) => c,
         Err(r) => return r,
     };
@@ -449,15 +463,9 @@ async fn authed(gw: Arc<Gateway>, req: Request<Incoming>, path: &str) -> Resp {
             "later",
             "Talking to her from the phone isn't ready yet. Type for now.",
         ),
-        (Method::POST, "/v1/shortcut") => err(
-            503,
-            "not_ready",
-            "later",
-            "The Siri shortcut isn't ready yet.",
-        ),
-        (Method::POST | Method::DELETE, "/v1/push") => {
-            err(503, "not_ready", "later", "Notifications aren't ready yet.")
-        }
+        (Method::POST, "/v1/shortcut") => shortcut(&gw, &who, req).await,
+        (Method::POST, "/v1/push") => push_on(&gw, &who, req).await,
+        (Method::DELETE, "/v1/push") => push_off(&gw, &who).await,
         _ => err(404, "unknown_op", "", "There's nothing at that address."),
     };
     for (k, v) in rotate {
@@ -480,7 +488,7 @@ async fn hello(gw: &Gateway, host: &str) -> Resp {
             json_resp(
                 200,
                 &json!({"ok": true, "protocol": crate::PROTOCOL, "origin": format!("{scheme}://{host}"), "laptop": v["laptop"],
-                        "vapid": "", "server_time": v["server_time"], "verdicts": v["verdicts"]}),
+                        "vapid": v["vapid"], "server_time": v["server_time"], "verdicts": v["verdicts"]}),
             )
         }
         Ok(v) => reply_resp(v, &[]),
@@ -664,6 +672,68 @@ async fn item(gw: &Gateway, who: &Caller, path: &str) -> Resp {
     }
     match call_phone(gw, who, "phone_item", json!({"item": id})).await {
         Ok(v) => reply_resp(v, &[]),
+        Err(r) => r,
+    }
+}
+
+/// `POST /v1/push {subscription}`: this phone's Web Push sign-up (A33.7); the daemon checks that it names a push service.
+async fn push_on(gw: &Gateway, who: &Caller, req: Request<Incoming>) -> Resp {
+    let body = match read_body(req, PUSH_BODY).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let Ok(b) = serde_json::from_slice::<Value>(&body) else {
+        return bad_json();
+    };
+    match call_phone(
+        gw,
+        who,
+        "phone_push",
+        json!({"subscription": b["subscription"]}),
+    )
+    .await
+    {
+        Ok(v) => reply_resp(v, &[]),
+        Err(r) => r,
+    }
+}
+
+/// `DELETE /v1/push`: this phone no longer wants notifications; its sign-up is deleted.
+async fn push_off(gw: &Gateway, who: &Caller) -> Resp {
+    match call_phone(gw, who, "phone_push", json!({"on": false})).await {
+        Ok(v) => reply_resp(v, &[]),
+        Err(r) => r,
+    }
+}
+
+/// `POST /v1/shortcut {text, speak?}`: one request, one answer `{said, state}`. She answers within 25 seconds or says she is still
+/// working (A33.12). A Shortcut reads `said` and `state` from any answer, an error's included.
+async fn shortcut(gw: &Gateway, who: &Caller, req: Request<Incoming>) -> Resp {
+    let body = match read_body(req, SHORTCUT_BODY).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let Ok(b) = serde_json::from_slice::<Value>(&body) else {
+        return bad_json();
+    };
+    let mut params = json!({"text": b["text"]});
+    if b["speak"].is_string() {
+        params["speak"] = b["speak"].clone();
+    }
+    match call_phone(gw, who, "phone_shortcut", params).await {
+        Ok(mut v) => {
+            if v["ok"] == json!(false) && v["said"].is_null() {
+                v["said"] = v["error"]["message"].clone();
+            }
+            if v["ok"] == json!(false) && v["state"].is_null() {
+                v["state"] = json!(if v["error"]["reason"] == json!("needs_laptop") {
+                    "needs_laptop"
+                } else {
+                    "done"
+                });
+            }
+            reply_resp(v, &[])
+        }
         Err(r) => r,
     }
 }

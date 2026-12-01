@@ -6,6 +6,9 @@
 //! the phone (a tap is their yes, D31, claimed once; the model never confirms), `laptop` is refused in words.
 
 pub mod events;
+pub mod notify;
+pub mod push;
+pub mod shortcut;
 mod view;
 
 use std::collections::HashMap;
@@ -164,7 +167,12 @@ pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
             id,
             json!({"laptop": hostname(), "server_time": now() * 1000, "verdicts": core::table(),
                    "enabled": config(d).phone.enabled, "login_header": config(d).phone.login_header,
-                   "host": config(d).phone.host, "static_dir": config(d).phone.static_dir}),
+                   "host": config(d).phone.host, "static_dir": config(d).phone.static_dir,
+                   // The public half of this laptop's push key: what a phone subscribes to (RFC 8292). Empty when the phone
+                   // is switched off or the key can't be made.
+                   "vapid": if config(d).phone.enabled {
+                       push::vapid(&d.paths.data_dir).map(|v| v.public_b64()).unwrap_or_default()
+                   } else { String::new() }}),
         ),
         "phone_auth" => {
             let cfg = config(d);
@@ -189,7 +197,13 @@ pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
                         p.get("listener").and_then(Value::as_str).unwrap_or("phone"),
                     ) =>
                 {
-                    fail(id, Code::Forbidden, "revoked", "This phone was removed.")
+                    // The Shortcut's token isn't the app's, nor the app's the Shortcut's: each opens its own door only.
+                    fail(
+                        id,
+                        Code::Forbidden,
+                        "wrong_token",
+                        "That token belongs to another door: the Shortcut's token only works for the Shortcut, and the app's only in the app.",
+                    )
                 }
                 Ok(a) => proto::ok(
                     id,
@@ -347,6 +361,20 @@ pub fn approve(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult 
         Some((dev, token)) => {
             minted.insert(pid, (dev.clone(), token, now()));
             drop(minted);
+            // The phones already paired are told (a new phone is a thing to notice, A33.10).
+            let others: Vec<String> = core::devices(&d.db())
+                .into_iter()
+                .filter(|x| x.kind == core::KIND_APP && x.id != dev.id)
+                .map(|x| x.id)
+                .collect();
+            if !others.is_empty() {
+                notify::notice(
+                    &format!("notice-pair-{}", dev.id),
+                    "New phone",
+                    &format!("A phone named {} was paired with your laptop.", dev.name),
+                    &others,
+                );
+            }
             Ok(json!({"device": dev.to_json(None), "said": format!("{} is paired.", dev.name)}))
         }
         None => Ok(json!({"declined": true, "said": "I told the phone no."})),
@@ -518,17 +546,117 @@ fn laptop_action(
                       "said": format!("Named it {}.", name.trim())}),
             )
         }
-        "test" => Err((
-            Code::NotReady,
-            "This phone isn't signed up for notifications yet: notifications come in a later step."
-                .into(),
-        )),
-        "token" => Err((
-            Code::NotReady,
-            "The Siri shortcut's token isn't ready yet.".into(),
-        )),
+        "test" => {
+            let dev = match me {
+                Some(m) => m.clone(),
+                None => only_device(d, s("device").as_deref())?,
+            };
+            match tokio::task::block_in_place(|| notify::test(d, &dev)) {
+                Ok(said) => Ok(json!({"sent": true, "said": said})),
+                Err((_, words)) => Err((Code::NotReady, words.to_string())),
+            }
+        }
+        "token" => match me {
+            // The app asks for its own Shortcut token: shown once, to the person holding the phone.
+            Some(m) => token_for(d, m, p, false),
+            // Her own tool call is told where to get it and never sees it (`phone_token` at the socket is the person's, and
+            // `persons_only` keeps it from her connection).
+            None => Ok(
+                json!({"said": "The Shortcut's token is a secret, so I never see it. Open the app's Settings, then Siri shortcut, and tap Copy token; or run `katniss phone token` at a terminal. A new one ends the old one."}),
+            ),
+        },
+        "push" => {
+            let dev = match me {
+                Some(m) => m.clone(),
+                None => only_device(d, s("device").as_deref())?,
+            };
+            if let Some(raw) = p.get("subscription") {
+                // Only the phone's own app signs itself up: the subscription is its secret.
+                if me.is_none() {
+                    return Err((
+                        Code::Forbidden,
+                        "Only the phone itself can turn notifications on: iOS asks there.".into(),
+                    ));
+                }
+                let sub = push::Subscription::parse(raw, &config(d).phone.push_hosts)
+                    .map_err(|e| (Code::BadRequest, e))?;
+                if push::vapid(&d.paths.data_dir).is_none() {
+                    return Err((
+                        Code::Internal,
+                        "I couldn't make the key notifications need.".into(),
+                    ));
+                }
+                if !push::store(&d.db(), &dev.id, &sub) {
+                    return Err((Code::NotFound, "That phone isn't paired any more.".into()));
+                }
+                Ok(
+                    json!({"subscribed": true, "service": sub.service(), "undo": {"op": "phone_push", "params": {"on": false}},
+                          "said": "Notifications are on for this phone."}),
+                )
+            } else if p.get("on").and_then(Value::as_bool) == Some(false) {
+                let had = push::clear(&d.db(), &dev.id);
+                Ok(
+                    json!({"subscribed": false, "said": if had { format!("Notifications are off for {}.", dev.name) } else { "Notifications were already off.".to_string() }}),
+                )
+            } else {
+                Err((
+                    Code::NotReady,
+                    "Turning notifications on needs the phone itself: iOS asks there. In the app: Settings, Notifications, Allow."
+                        .into(),
+                ))
+            }
+        }
         other => Err((Code::BadRequest, format!("phone doesn't know {other:?}"))),
     }
+}
+
+/// A Shortcut token for the app `app` (A33.12): 256 random bits, shown once and kept only as a hash; a new one ends the old one.
+/// `off` ends it and makes none. The reply carries what the Shortcut needs: the address, the whole header, a QR of the token.
+fn token_for(
+    d: &Arc<Daemon>,
+    app: &core::Device,
+    p: &Map<String, Value>,
+    from_laptop: bool,
+) -> crate::ops::OpResult {
+    if app.kind != core::KIND_APP {
+        return Err((
+            Code::Forbidden,
+            "Only a paired phone makes a Shortcut token.".into(),
+        ));
+    }
+    if p.get("off").and_then(Value::as_bool) == Some(true) {
+        let all = core::shortcuts_of(&d.db(), &app.id);
+        for sc in &all {
+            revoke_device(d, sc);
+        }
+        return Ok(
+            json!({"revoked": all.len(), "said": if all.is_empty() { "No Shortcut token was on." } else { "The Shortcut can't reach me any more." }}),
+        );
+    }
+    let (dev, token) =
+        core::mint_shortcut(&d.db(), app, now()).map_err(|e| (Code::Internal, e.to_string()))?;
+    let cfg = config(d);
+    let url = served_url(&cfg).map(|u| format!("{u}/v1/shortcut"));
+    if from_laptop {
+        // Made at the laptop: the phone it was made for is told, so a token it did not ask for is noticed (A33.10).
+        notify::notice(
+            &format!("notice-token-{}", dev.id),
+            "Shortcut token",
+            "A Siri shortcut token was made for this phone at your laptop. If that wasn't you, remove it in Settings.",
+            std::slice::from_ref(&app.id),
+        );
+    }
+    Ok(
+        json!({"token": token, "header": format!("Bearer {token}"), "url": url, "device": dev.to_json(None),
+              "qr_svg": qr_svg(&token),
+              "said": "Here is the Shortcut's token. It is shown once. A new one ends the old one."}),
+    )
+}
+
+/// `phone_token` from the laptop's own socket (`katniss phone token`): the person's, never hers.
+pub fn token_op(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult {
+    let app = only_device(d, p.get("device").and_then(Value::as_str))?;
+    token_for(d, &app, p, true)
 }
 
 /// Deletes the device's token and subscription; the gateway drops its streams within a second; its next call is a 401.
@@ -575,7 +703,7 @@ pub fn call(d: &Arc<Daemon>, req: &Request, tx: &Tx, device: &str) -> Value {
     if !PHONE
         .limiter
         .hit(&dev.id, "ops", core::OPS_PER_MINUTE, t_ms)
-        || (req.op == "assistant_turn"
+        || (matches!(req.op.as_str(), "assistant_turn" | "phone_shortcut")
             && !PHONE
                 .limiter
                 .hit(&dev.id, "turns", core::TURNS_PER_MINUTE, t_ms))
@@ -654,6 +782,17 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
     if dev.kind == core::KIND_WATCH && app_own {
         return refuse_laptop(id);
     }
+    // A Shortcut's token reaches one op: its request (A33.12). The gateway lets it nowhere else; this is the second lock.
+    if dev.kind == core::KIND_SHORTCUT {
+        return if req.op == "phone_shortcut" {
+            shortcut::handle(d, req, dev)
+        } else {
+            refuse_laptop(id)
+        };
+    }
+    if req.op == "phone_shortcut" {
+        return refuse_laptop(id);
+    }
     match req.op.as_str() {
         "assistant_turn" => turn(d, req, tx, dev),
         "assistant_stop" => {
@@ -696,7 +835,11 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
             id,
             json!({"activity": core::activity(&d.db(), Some(&dev.id), 20)}),
         ),
-        "phone_set" | "phone_rename" | "phone_test" | "phone_token" | "phone_revoke" => {
+        "phone_test" => match tokio::task::block_in_place(|| notify::test(d, dev)) {
+            Ok(said) => proto::ok(id, json!({"sent": true, "said": said})),
+            Err((reason, words)) => fail(id, Code::NotReady, reason, words),
+        },
+        "phone_set" | "phone_rename" | "phone_token" | "phone_push" | "phone_revoke" => {
             let action = req.op.trim_start_matches("phone_");
             if action == "revoke" && s("device").is_some_and(|x| x != "self" && x != dev.id) {
                 return fail(
@@ -707,7 +850,7 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
                 );
             }
             let mut q = p.clone();
-            if action == "token" && s("kind") != Some("shortcut") && p.contains_key("kind") {
+            if action == "token" && s("kind").is_some_and(|k| k != "shortcut") {
                 return fail(
                     id,
                     Code::BadRequest,
@@ -986,5 +1129,6 @@ fn routine_answer(d: &Arc<Daemon>, req: &Request) -> Value {
 
 /// Called once at start-up: the phone's event translation follows the console's stream.
 pub fn start(d: Arc<Daemon>) {
+    notify::start(d.clone());
     events::start(d);
 }
