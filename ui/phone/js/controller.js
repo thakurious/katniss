@@ -672,6 +672,7 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     refreshPush,
     onVisible,
     releaseMic: () => voice.release(),
+    appVersion: () => (env.appVersion && env.appVersion()) || null,
     onOnline,
     dismissRefusal() {
       ui.refusal = null;

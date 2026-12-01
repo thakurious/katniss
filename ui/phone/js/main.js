@@ -2,6 +2,7 @@
 // resuming it, and registers the service worker (app shell and push; see sw.js).
 import { createController } from "./controller.js";
 import { createApp } from "./screens.js";
+import { createUpdater } from "./update.js";
 import { manifestHref, pairCodeFromHash } from "./util.js";
 
 const ua = navigator.userAgent;
@@ -49,6 +50,11 @@ themeColor();
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeColor);
 
 const ctl = createController({ env });
+// The page that is running is the one installed on the laptop: when it comes back to the front and the laptop's is newer, reload (unless
+// she is listening or something is being written).
+const updater = createUpdater({ enabled: standalone, canReload: () => ctl.ui.voice.state === "idle" && !ctl.composer.state.draft && !ctl.ui.sheet });
+env.appVersion = () => updater.version;
+updater.start();
 const app = createApp(ctl, { root: document.getElementById("app"), overlay: document.getElementById("overlay"), live: document.getElementById("live"), env });
 
 // No zoom: a pinch or a double tap would leave the page panned sideways with its sheets cut off. (The viewport tag and
@@ -86,7 +92,10 @@ app.render();
 ctl.boot().then(schedule, schedule);
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") ctl.onVisible();
+  if (document.visibilityState === "visible") {
+    ctl.onVisible();
+    updater.check();
+  }
   else ctl.releaseMic();
 });
 window.addEventListener("pagehide", () => ctl.releaseMic());

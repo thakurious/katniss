@@ -123,6 +123,32 @@ await test("index.html: a strict CSP, a manifest, the shell and the install hook
   assert.ok(!/ style="/.test(html), "no inline style attribute");
 });
 
+await test("updates: a newer build on the laptop reloads the app when it returns, unless she is listening or something is being written", async () => {
+  const { createUpdater } = await js("update.js");
+  let served = { v: "aaaaaaaaaaaa" };
+  let reloads = 0;
+  let busy = false;
+  const u = createUpdater({ fetchFn: async () => ({ ok: !!served, json: async () => served }), reload: () => reloads++, canReload: () => !busy });
+  assert.equal(await u.start(), "aaaaaaaaaaaa");
+  assert.equal(u.version, "aaaaaaaaaaaa");
+  assert.equal(await u.check(), false, "same build: nothing");
+  served = { v: "bbbbbbbbbbbb" };
+  busy = true;
+  assert.equal(await u.check(), false, "busy: waits");
+  assert.equal(reloads, 0);
+  busy = false;
+  assert.equal(await u.check(), true);
+  assert.equal(reloads, 1);
+  // no version file (a dev server) or a broken one: never reloads
+  for (const bad of [null, { v: 5 }, { v: "not hex!" }]) {
+    served = bad;
+    const w = createUpdater({ fetchFn: async () => ({ ok: !!served, json: async () => served }), reload: () => reloads++ });
+    assert.equal(await w.start(), null);
+    assert.equal(await w.check(), false);
+  }
+  assert.equal(reloads, 1);
+});
+
 await test("QR pairing: the code is read from #p= only when it is 8 letters or digits, and the manifest carries it", async () => {
   const { pairCodeFromHash, manifestHref } = await js("util.js");
   assert.equal(pairCodeFromHash("#p=K7QM4D2X"), "K7QM4D2X");
