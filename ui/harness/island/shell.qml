@@ -108,6 +108,8 @@ ShellRoot {
     {"name": "voice-mini-listening", "acts": [shell.voice({"state": "listening", "text": "", "mini": true, "buttons": ["stop"]})], "wait": 900, "mic": true},
     {"name": "voice-mini-working", "acts": [shell.voice({"state": "working", "text": "Asking Jira.", "steps": ["Asking Jira"], "mini": true, "working": 2,
                                                          "work": [{"kind": "t3", "title": "Login fix", "state": "running", "minutes": 6}], "buttons": ["stop"]})], "wait": 900},
+    {"name": "voice-mini-long", "acts": [shell.voice({"state": "asking", "text": "Anna's bug now has a thread in acme-platform working on the payout fix; want me to follow it and tell you when it lands?",
+                                                      "mini": true, "working": 1, "work": [{"kind": "t3", "title": "Payout fix", "state": "running", "minutes": 2}], "buttons": []})], "wait": 900},
     {"name": "voice-mini-confirm", "acts": [shell.voice({"state": "confirm", "text": "Merge PR 412 into main?", "proposal": "Merge PR 412 into main?", "mini": true, "buttons": ["send", "cancel"]})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
     {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
@@ -343,6 +345,7 @@ ShellRoot {
       tc.mouseWheel(tc.byText("Three are yours."), 10, 5, 0, -120)
       fronts.push(shell.consoleProp("front", -1))
       console.log("HARNESS deck " + JSON.stringify({"fronts": fronts, "count": shell.consoleProp("deckCount", -1),
+                                                    "touchpad": shell.consoleProp("wheelTakesTouchpad", false),
                                                     "shown": !!tc.byText("At 4:30."), "behind": !!tc.byText("Seven are open.")}))
     }
   }
@@ -431,7 +434,8 @@ ShellRoot {
           "rowsBuilt": view.consoled ? shell.consoleProp("rowsBuilt", -1) : -1,
           "front": view.consoled ? shell.consoleProp("front", -1) : -1,
           "deckCount": view.consoled ? shell.consoleProp("deckCount", -1) : -1,
-          "miniText": view.voiced ? String(shell.faceProp("miniText", "")) : ""
+          "miniText": view.voiced ? String(shell.faceProp("miniText", "")) : "",
+          "miniFits": view.voiced ? shell.faceProp("miniFits", true) : true
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

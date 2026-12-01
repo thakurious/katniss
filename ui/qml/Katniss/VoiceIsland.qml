@@ -51,6 +51,8 @@ Item {
     return root.spoken || root.text
   }
   readonly property bool miniAsks: root.state0 === "confirm" || root.state0 === "asking"
+  // For the harness: everything in the minimized line is inside the pill.
+  readonly property bool miniFits: !root.mini || root.resting || miniRow.x + miniRow.implicitWidth <= root.targetWidth + 1
   readonly property string text: root.voice && root.voice.text ? String(root.voice.text) : ""
   readonly property var tools: root.voice && root.voice.tools ? root.voice.tools : []
   readonly property var choices: root.voice && root.voice.choices ? root.voice.choices : []
@@ -736,8 +738,18 @@ Item {
     x: Tokens.px(16)
     anchors.verticalCenter: parent.verticalCenter
     spacing: Tokens.px(10)
+    // What her words may take: the pill's widest (460) less its padding and everything else in the line (live,
+    // 2026-12-01: a long question pushed "1 thread" out of the pill).
+    readonly property real textRoom: {
+      let used = Tokens.px(32)
+      for (const it of [miniBars, miniDot, miniTick, miniAsk, miniSep, miniWork])
+        if (it.visible)
+          used += it.implicitWidth + miniRow.spacing
+      return Math.max(Tokens.px(60), Tokens.px(460) - used)
+    }
     // Listening: your voice's level in her light.
     Row {
+      id: miniBars
       visible: root.state0 === "listening"
       anchors.verticalCenter: parent.verticalCenter
       height: Tokens.px(16)
@@ -756,6 +768,8 @@ Item {
     }
     // Otherwise a dot: her light while she works or speaks, the warning colour when she needs your yes, a tick done.
     Rectangle {
+      id: miniDot
+      implicitWidth: Tokens.px(8)
       visible: root.state0 !== "listening" && !(root.folded && root.working === 0)
       anchors.verticalCenter: parent.verticalCenter
       width: Tokens.px(8)
@@ -764,6 +778,8 @@ Item {
       color: root.miniAsks || root.state0 === "error" ? Tokens.islandWarning : Tokens.islandGlow
     }
     Icon {
+      id: miniTick
+      implicitWidth: Tokens.px(13)
       visible: root.folded && root.working === 0
       anchors.verticalCenter: parent.verticalCenter
       name: "check"
@@ -776,13 +792,14 @@ Item {
       color: root.state0 === "heard" || root.state0 === "listening" ? Tokens.islandYou : Tokens.islandInk
       // While she speaks the newest words stay in view.
       elide: root.state0 === "done" && !root.folded ? Text.ElideLeft : Text.ElideRight
-      width: Math.min(implicitWidth, Tokens.px(300))
+      width: Math.min(implicitWidth, miniRow.textRoom)
       font.family: Type.sans
       font.features: Type.features
       font.pixelSize: Type.body.size
       font.weight: Font.Medium
     }
     Text {
+      id: miniAsk
       visible: root.miniAsks
       anchors.verticalCenter: parent.verticalCenter
       text: "say yes or no"
@@ -792,6 +809,8 @@ Item {
     }
     // Her threads at work, on the right while something else is said.
     Rectangle {
+      id: miniSep
+      implicitWidth: 1
       visible: root.working > 0 && !root.folded
       anchors.verticalCenter: parent.verticalCenter
       width: 1
@@ -799,6 +818,7 @@ Item {
       color: Tokens.islandTrackHover
     }
     Text {
+      id: miniWork
       visible: root.working > 0 && !root.folded
       anchors.verticalCenter: parent.verticalCenter
       text: root.working === 1 ? "1 thread" : root.working + " threads"
