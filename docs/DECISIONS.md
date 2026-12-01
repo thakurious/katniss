@@ -789,3 +789,39 @@ can see a window and navigate it step by step (amends PLAN §1.10 for looks he a
 plus the named actions with a one-time helper, and the preview for what can't be read; the three rails he named stay (each
 movable to `run`); backups and rollback for everything; branch only; nothing merged, installed or enabled until he says so.
 Built as docs/SELF-CARE.md §11.
+
+## D67. Katniss on the iPhone, and what the Apple Watch can be (**proposed** by the agent 2026-12-01; the human has not decided; PLAN A33)
+The human asked to "control Katniss via my iPhone … give commands via both voice and text … its UI will also need to be built
+(use Claude Design)" and whether Katniss can be reached "via Apple Watch"; preferred shape: a gateway over the tailnet, a Home
+Screen web app, a Siri Shortcut; not wanted: Telegram/Slack bots or any third-party relay, iMessage. Proposed, for the human's
+veto or change:
+(1) **A phone gateway**, `katniss-gateway`, a separate user service reachable only over the human's tailnet through `tailscale
+serve` on its own HTTPS port (never Funnel, never a path under T3's `:443`), exposing the same socket ops the console uses
+(`POST /v1/op`, an SSE stream, voice, push, Shortcut), so D40 gives parity; **the daemon, not the gateway, decides what a phone may
+do** (`hello {scope: "phone"}`, `phone::gate`, a per-op verdict in the registry, default-deny).
+(2) **Auth**: tailnet membership, the serve identity header matching the login recorded at pairing, a per-device 256-bit token (only
+its hash is stored), pairing by a one-time code that the person also confirms on the laptop (D31), instant revocation, rate limits,
+an audit trail. An unlocked phone in the hand is the person; a passkey step-up is a later step.
+(3) **What a phone may do**: everything `read`/`local` the console does; T3, Jira and Slack as D64 runs them; `outside`/`system`
+previews confirmed by a **tap** (the person's confirm, by id, once); what D64 still asks about by a **slide**; and **refused**
+("That needs your laptop"): `hands` (shell, keys, windows, files, screen, root), `heal`, settings writes, sign-ins and purges,
+`forget`, clipboard history, social posts, secrets. A spoken yes on the phone is not a confirm. Phone turns are not D58 text mode
+(recommended: D64's rules only; `phone.text_runs` follows D58). Amends D58 and D31 for the phone only.
+(4) **Push** (her questions, finished threads, news): Web Push to the Home Screen app, only when the person isn't at the laptop and
+the item is unanswered, one per item; the payload is a **short redacted line (≤ 90 characters) and an id**, encrypted to the
+device, content fetched after opening. **The one external hop is Apple's push service** (content end-to-end encrypted; Apple sees
+metadata); no other relay.
+(5) **Voice in the phone**: audio recorded on the phone is sent to her own local ears (whisper, the cleanup, D13/D39/D44); the Web
+Speech API is not used; the speaker check does not apply to phone audio (a phone voice turn is a typed-equivalent request).
+(6) **The Apple Watch**: no native app (it needs a Mac, Xcode and a developer account, and would not fix the network path). Mirrored
+push notifications come free (read-only: iOS web push has no action buttons); a wrist Shortcut only if spike W0 shows a watch can
+reach a tailnet address (undocumented). Funnel is not used for the watch.
+(7) **Dependencies, to be approved**: promote `hyper`, `hyper-util`, `http-body-util` and `ring`, all already in `Cargo.lock`, to direct
+dependencies; no other new crate, no JavaScript framework.
+**Open questions for the human:** (a) phone typed turns follow D64 (recommended) or D58 (everything runs without a yes)?
+(b) approve the four direct dependencies? (c) a second persistent `tailscale serve` (on `:8443`) and, optionally, an ACL limiting
+it to the iPhone? (d) the iPhone's iOS version (18.4+ allows Declarative Web Push) and Face ID? (e) push line "short redacted
+line" (as asked) or "generic" by default? (f) no speaker check and no spoken yes on the phone: agreed? (g) the list refused on the
+phone, and the slide for the five irreversible ones: right? (h) run spike W0 (15 minutes by hand) before any watch work, and accept a
+read-only watch if it fails? (i) room in her tool list (69 989 of 70 000 bytes) for one `phone` tool; (j) sign off the canvas.
+Nothing is built, installed or exposed until the human answers.
