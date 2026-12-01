@@ -772,3 +772,13 @@ only when the daemon is down and what is on disk differs from it. Agent's choice
 probation, retention (8 + a week + last-good), restart of her own daemon being a yes, and that code changes go through a
 coding thread in a worktree rather than her editing files herself. Nothing is installed or enabled by the build; the
 person does that.
+
+## D66. Her hands: shell, programs, windows, files, sudo (proposed 2026-12-01, **not decided, nothing built**)
+The human: "control my whole system and do basically anything I would do manually, including handling apps and having shell
+access … anything that does not need sudo it can do itself; for sudo it should ask me for the password … keep the safety
+rails for things that reach other people, delete things, or touch processes, unless I say otherwise." The agent's proposal,
+for the human's veto, is `docs/SELF-CARE.md` §10 (PLAN A32): one tool `hands` (the tool list is at its budget), off until
+`assistant.system_control`; the host classifies every call by what it can reach and previews the three rails you named and
+anything it can't parse; a turn that read outside text previews everything; `bwrap` keeps her own binaries unwritable from
+`shell`; sudo goes through `pkexec` so the password is typed into the system's own dialog; every action is logged and file
+changes keep their originals. Needs the human's yes on the choices listed in §10.9 before the risky parts are built.

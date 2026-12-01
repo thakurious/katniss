@@ -140,6 +140,137 @@ fake-model test per capability; and golden tests for the protocol with a fake ho
 - Not magic: a change that passes the gate and is healthy for 10 minutes can still be wrong; that is what "roll it back"
   is for, and why the snapshot is kept for a week.
 
+## 10. Her hands: the whole system, not only herself (proposal A32, D66; asked 2026-12-01, **not built, waiting for the human**)
+
+The human's ask: "control my whole system and do basically anything I would do manually, including handling apps and having
+shell access. Anything that does not need sudo it can do itself. For sudo it should ask me for the password. Keep the safety
+rails for things that reach other people, delete things, or touch processes, unless I say otherwise."
+
+### 10.1 Does §1–§9 already allow this? No.
+
+§1–§9 let her change *herself* (her binaries, units, config, QML) behind a snapshot. They give her no way to act on the
+laptop. What exists today (checked in `docs/CAPABILITIES.md` and the code, 2026-12-01): launch an app (`panel.app_launch`),
+quit a process (`panel.proc_kill`, a yes), toggles, themes, the session and Omarchy's menu (`panel.system_run`), clipboard,
+open a file or link, coding threads, Jira, Slack, mail. **Missing, all of it**: a shell, running a program with arguments,
+a Claude CLI session in a terminal, windows (focus, move, workspace, close), typing and keys into an app, looking at the
+screen, writing or moving files, and any root action (A20 is planned, nothing built: D53). Her tool list is also at its
+70 kB budget (17.5 k tokens a request), so these cannot be added as one tool each (§10.8).
+
+### 10.2 What is added, as ops (D40: each is a socket op, a capability, a `said`, a test)
+
+All of these are **one tool, `hands {action, …}`** (the budget), off until the person turns on `assistant.system_control`
+(as `assistant.self_care` is), and absent from a routine's tools (a routine never gets hands).
+
+| Action | What it does | Built on |
+|---|---|---|
+| `shell {command, cwd?, timeout?}` | runs one command line as the person, in their environment; output redacted (§1.6), capped (8 kB), returned as *data* | `bash -c` under the policy of §10.3 |
+| `run {program, args?, wait?}` | starts a program without a shell (argv exec): GUI apps by name through the panel's app search, or any executable | `panel.app_launch`, `systemd-run --user` |
+| `claude {prompt?, cwd, mode}` | `mode: thread` starts a coding thread (the existing A19 ability: visible, followable, the default); `mode: terminal` opens a terminal in `cwd` running `claude` (optionally with a first prompt); `mode: headless` is one `claude -p` call: a **spend**, the count said first (CLAUDE.md) | A19, `ghostty -e`, §1.7 |
+| `windows {list, focus, move, workspace, float, fullscreen, close}` | what is open and where, and arranging it | `hyprctl -j clients`, `hyprctl dispatch` |
+| `keys {text? or combo?}` | types text or presses a combination into the focused window | `wtype` |
+| `screen {what}` | a screenshot of the screen, a window or a region, saved to a file she can open | `grim`, `slurp` |
+| `files {read, write, edit, copy, move, trash}` | read and change files in the person's home | the host, never `rm` |
+| `sudo {command}` | one command as root (§10.5) | `pkexec` and the system's own password dialog |
+
+### 10.3 The rule that decides: what an action can reach, not which tool it is
+
+The host (not the model) classifies **every** `shell`/`run`/`keys`/`files`/`sudo` call before it runs, with a parser that
+splits the command into its simple commands and looks at each (a tokenizer, not a regex over text): any construct it can't
+read (`eval`, `$(…)`, backticks, here-documents, process substitution, an unknown program) is treated as the worst tier.
+
+| Tier | Which actions | What happens |
+|---|---|---|
+| **Runs at once** (receipt shown, logged) | read-only commands (`ls`, `cat`, `rg`, `git status|log|diff`, `df`, `ps`, `hyprctl -j clients`, `systemctl --user status`, `journalctl`), arranging windows (focus, move, workspace, float, fullscreen), launching an app or opening a file, creating a file or directory, writing a file *inside a new path or one she backed up first* (§10.6), a screenshot to a file | she does it and says what she did |
+| **Preview, your yes** (the exact command, what it will touch) | **reaches other people**: anything that sends or posts (`curl` with a body, `ssh`, `scp`, `git push`, `gh … create|merge|comment`, mail, chat), **deletes** (`rm`, `rmdir`, `shred`, `find -delete`, `git clean`, `git reset --hard`, `git branch -D`, `docker rm|prune`, `pacman -R`, a `>` onto an existing file, `mv`/`cp` over one, emptying the trash), **touches processes** (`kill`, `pkill`, `killall`, `systemctl stop|restart|disable|mask` of any unit, closing a window, `hyprctl dispatch exit`), installs (`pacman -S`, `yay`, `npm -g`, `pip` outside a venv), and **anything the classifier can't read** | a preview; your yes (voice, a tap, ↵) runs it once |
+| **Preview, your yes, and the password** | `sudo` (§10.5) | the system's own dialog asks for the password |
+| **Never** (refused with the reason) | the lock screen and anything that could leave the session unusable (CLAUDE.md), the bootloader, PAM, users, `/etc/sudoers*`, partitioning; **writing her own binaries, units, `~/.local/share/katniss/safe`, `~/Projects/katniss/crates/katniss-safe` or `~/.config/katniss` (those go through `heal`, which has the backup and the way back)**; secret files (never read, §1.10); `keys` into a terminal, a password prompt or the polkit dialog | refused, with the words |
+
+Where the rails sit is yours to move ("unless I say otherwise"): each is a setting (`system_control.rails.delete = ask|run`,
+`…process`, `…outside`), and a rail that you move to `run` is said back to you in the receipt each time it fires. I
+recommend leaving the three you named on `ask`; D64 let coding threads, Jira and Slack run because they are reversible, and
+these three are not.
+
+### 10.4 Two protections that don't depend on the classifier being right
+
+1. **A tainted turn asks for everything.** Once a turn has read text from outside (a web page, a mail, a Slack message, a
+   file someone else wrote), every `shell`/`run`/`keys`/`files`/`sudo` call for the rest of that turn is a preview, whatever
+   the classifier says. A hostile sentence in a mail can't turn into a command that runs. (The host marks the turn; the model
+   isn't asked.)
+2. **A sandbox for the paths in §10.3's *never* row.** `shell` runs under `bwrap` (installed) with her binaries, units, the
+   safe store and `crates/katniss-safe` mounted read-only, so a command that slips past the classifier still can't write
+   them. This is enforcement, not policy.
+
+### 10.5 sudo and the password
+
+Her model never sees, is never given, and never types a password. Two paths (A20, D53, unchanged and still unbuilt):
+
+1. **Named root actions** (restart a named service, install a repo package, mount a drive, set the time zone, read the
+   system journal): our own root helper `katniss-root` with one sudoers drop-in that you install once; a spoken yes on the
+   preview is enough, the helper re-checks every argument and refuses the rest.
+2. **Any other root command, your password each time:** the preview shows the exact command line; on your yes the daemon
+   runs it with `pkexec`, so **omarchy-shell's own polkit dialog** appears and *you type the password there*, in the
+   system's window. It never passes through her, the daemon, the log or the model. This is "ask me for the password when
+   needed", done so the password isn't ours to handle.
+
+Not recommended, and not built unless you say so: Katniss drawing her own password card and passing the password to
+`sudo -S` (it would pass through the daemon's memory, and one mishearing or injection away from being used for something
+else). If you want it anyway: one command per password, held in a zeroed buffer, never logged or stored, shown in the
+preview, and refused in a tainted turn.
+
+### 10.6 Backup and rollback for the system (what is covered, and what honestly isn't)
+
+§2's snapshots cover **her** code and config and are unchanged. For the rest:
+
+- **Files she changes.** Before `files` overwrites, edits, moves or deletes anything, the original goes into the same
+  content-addressed store (`safe/undo/<action>/`, 50 MB a file, 7 days); a delete is `gio trash`, never `rm`. Files under
+  `~/.config`, `~/.bashrc` and the like are first copied to `<file>.bak.katniss-<timestamp>` and the revert is written to
+  `actions.jsonl` (CLAUDE.md's rule for the person's live config). `katniss actions undo <id>` (or "undo that") puts the
+  original back.
+- **Repositories.** A command whose `cwd` is a git repository records `HEAD` and the dirty file list first, so "undo that"
+  can restore the tree to it (never by a destructive reset: a new branch or a stash).
+- **Windows, toggles, theme:** each has its inverse (move back, the other toggle), as `panel.system_run` already does.
+- **Not undoable, and said in the preview:** a sent message or request, a process that was killed, a package install's side
+  effects, anything `shell` does that the classifier couldn't read. These are why they are previews.
+- **She cannot lose herself by this:** the `never` row keeps `shell`/`files` away from her own binaries, so a mistake in
+  hands cannot damage the thing that undoes it, and `heal` (§4–§6) still takes her back if hands are what broke.
+
+### 10.7 What is logged
+
+`~/.local/share/katniss/actions.jsonl` (0600, append-only, 30 days, then a count only): for every hands action the time,
+the conversation and what you said (the words heard, redacted), the tier decided and why, the exact command or arguments
+(redacted), `cwd`, whether your yes ran it, the exit code and duration, the first 2 kB of output (redacted), the undo id if
+there is one, and the snapshot it ran under. Never sent to any model except when you ask "what did you do today". Shown in
+the panel (an Actions view) and by `katniss actions`. A password is never in it, the dialog's content is not captured.
+
+### 10.8 The tool budget, and why this is one tool
+
+Her list is 70 kB (17.5 k tokens) and every new tool costs 400–800 bytes a request. `hands` is one tool with eight actions
+(~700 bytes), off by default. Past this the list needs a different shape: **tools on demand** (a small `abilities` tool
+that lists a group and loads it for the turn), which would also shrink today's list by half. I recommend doing that before
+hands grows another action; it is a change to A22 and is yours to approve.
+
+### 10.9 What I recommend, in order (none of it built)
+
+1. **Build now, low risk** (reads and arrangement only, off by default, logged): `windows` (list, focus, move,
+   workspace), `shell` with the read-only allowlist, `run` for apps, `claude` in `thread` and `terminal` modes, the action
+   log and `katniss actions`. Nothing here deletes, sends or kills.
+2. **Build after your yes on each of these choices** (these are the risky parts):
+   (a) the preview-for-everything-else policy in §10.3 and the tainted-turn rule;
+   (b) `files` writes, with the undo store of §10.6;
+   (c) `keys` (typing into apps);
+   (d) `screen` (see below: screenshots are not allowed to reach her model today, §1.10);
+   (e) sudo through the polkit dialog (§10.5 path 2), and the named root actions (path 1: needs your one-time sudo to install
+   the helper);
+   (f) `bwrap` around `shell`.
+3. **Recommend against:** her own password prompt; any rail on `run` for deletes, outside reach or processes; `shell`
+   without the tainted-turn rule; more tools in the list before tools-on-demand.
+
+**Privacy rules that this touches and you would have to change** (PLAN §1.10, CLAUDE.md non-negotiables): window *titles*
+never leave the machine (so `windows list` gives her app class, workspace and a handle; "the window with my invoice" is
+matched on the host by title, and she never sees the titles); screenshots never reach her model (so `screen` saves a file
+and tells her its name; seeing it means your explicit yes each time, which is a change to §1.10 for you to make); secret
+files are never read.
+
 ## 9. Build status (2026-12-01)
 
 Built and tested, **not installed and not enabled** (installing replaces binaries and the QML the shell runs, and the

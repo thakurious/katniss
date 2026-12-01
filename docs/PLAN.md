@@ -4225,6 +4225,11 @@ Design, tiers, protocol and the rollback paths are in [`docs/SELF-CARE.md`](SELF
 (store, snapshots, restore, guard, apply with probation), `katniss heal …`, the `heal_*` ops and capabilities. Not
 installed or enabled by the build.
 
+### A32 Her hands: the whole system (D66; proposed 2026-12-01, nothing built)
+
+Proposal, rails, sudo, logging and what is covered by backup: [`docs/SELF-CARE.md`](SELF-CARE.md) §10. Waiting for the human's
+choices in §10.9.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture
