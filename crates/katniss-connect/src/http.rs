@@ -34,6 +34,34 @@ pub fn client(timeout_secs: u64) -> reqwest::blocking::Client {
         .expect("a plain HTTP client always builds")
 }
 
+/// One POST of raw bytes that follows no redirect and never puts the address in an error (Web Push, A33.7: the address is
+/// the phone's secret and a redirect could carry the request somewhere else). Returns the status and the first 300 characters
+/// of the body.
+pub fn post_bytes(
+    who: &'static str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Vec<u8>,
+    timeout_secs: u64,
+) -> Result<(u16, String), Error> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("katniss")
+        .build()
+        .map_err(|e| Error::Setup(e.without_url().to_string()))?;
+    let mut req = client.post(url).body(body);
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    let resp = req
+        .send()
+        .map_err(|e| Error::Network(who, e.without_url().to_string()))?;
+    let status = resp.status().as_u16();
+    let text = resp.text().unwrap_or_default();
+    Ok((status, text.chars().take(300).collect()))
+}
+
 /// Turns a response into JSON (`Null` for an empty body) or the right error. `who` is the service's name.
 pub fn json_of(who: &'static str, resp: reqwest::blocking::Response) -> Result<Value, Error> {
     let status = resp.status().as_u16();

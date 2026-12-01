@@ -44,6 +44,22 @@ pub enum PhoneCmd {
     },
     /// Whether the phone gateway is running, what is paired, whether the phone is paused.
     Status,
+    /// Make the token for the "Ask Katniss" Siri Shortcut (shown once; a new one ends the old one; `--off` ends it).
+    Token {
+        /// Words of the phone's name (the only phone by default).
+        device: Option<String>,
+        /// End the Shortcut's token instead of making one.
+        #[arg(long)]
+        off: bool,
+        /// Write the QR of the token as an SVG image to this file.
+        #[arg(long)]
+        svg: Option<PathBuf>,
+    },
+    /// Send the phone a test notification.
+    Test {
+        /// Words of the phone's name (the only phone by default).
+        device: Option<String>,
+    },
     /// Refuse every phone request for a while.
     Pause {
         #[arg(long, default_value_t = 60)]
@@ -137,6 +153,16 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<Ex
                 )
             });
         }
+        PhoneCmd::Token { device, off, svg } => {
+            let r = c.call("phone_token", json!({"device": device, "off": off}))?;
+            crate::print(cli.json, &r, || token_text(&r, svg.as_deref()));
+        }
+        PhoneCmd::Test { device } => {
+            let r = c.call("phone", json!({"action": "test", "device": device}))?;
+            crate::print(cli.json, &r, || {
+                format!("{}\n", r["said"].as_str().unwrap_or("Sent."))
+            });
+        }
         PhoneCmd::Pause { minutes } => {
             let r = c.call("phone", json!({"action": "pause", "minutes": minutes}))?;
             crate::print(cli.json, &r, || {
@@ -151,6 +177,36 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<Ex
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The Shortcut's token, once: the token, the whole header, the address and a QR of the token (a Shortcut can *Scan QR/Barcode*).
+fn token_text(r: &Value, svg: Option<&std::path::Path>) -> String {
+    let Some(token) = r["token"].as_str() else {
+        return format!("{}\n", r["said"].as_str().unwrap_or("Done."));
+    };
+    let mut out = format!(
+        "Shortcut token (shown once; a new one ends the old one):\n{token}\n\nHeader:  Authorization: Bearer {token}\nAddress: {}\n",
+        r["url"].as_str().unwrap_or("(set phone.host to see the address)")
+    );
+    match qr(&["-t", "ANSIUTF8"], token) {
+        Some(o) => out.push_str(&format!(
+            "\nQR of the token (in the Shortcut: Scan QR/Barcode):\n{}\n",
+            String::from_utf8_lossy(&o.stdout)
+        )),
+        None => out.push_str(
+            "\n(qrencode isn't installed, so there is no QR here: `sudo pacman -S qrencode`.)\n",
+        ),
+    }
+    if let Some(path) = svg {
+        let own = qr(&["-t", "SVG", "-o", "-"], token)
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .or_else(|| r["qr_svg"].as_str().map(str::to_string));
+        match own.and_then(|s| std::fs::write(path, s).ok()) {
+            Some(()) => out.push_str(&format!("QR written to {}\n", path.display())),
+            None => out.push_str("Couldn't write the SVG: qrencode isn't installed.\n"),
+        }
+    }
+    out
 }
 
 fn list_text(r: &Value) -> String {

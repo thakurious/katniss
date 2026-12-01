@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 160 op-only, 44 excluded
+### Katniss (`katnissd`): 54 voice-ready, 161 op-only, 45 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -581,7 +581,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `phone{set}` | local | set the key to its previous value | key (notify.ask, notify.done, notify.news, notify.brief, away_only, push_detail, quiet, speak_replies) and value | none | "Don't send news to my phone." | op-only |
 | `phone{rename}` | local | rename it back | the new name; the phone by words of its old name | none | "Call my phone Work iPhone." | op-only |
 | `phone{test}` | local | nothing to undo: it is one notification | none | none | "Send my phone a test notification." | op-only |
-| `phone{token}` | system | — | kind: shortcut | none | "Make a token for a Siri shortcut." | op-only |
+| `phone{push}` | local | turn notifications on again in the app's Settings | on: false (on is only done on the phone) | none | "Stop sending notifications to my phone." | op-only |
+| `phone{token}` | read | — | none | none | "Make a token for a Siri shortcut." | op-only |
 | `post_retry` | — | — | — | none | — | excluded: sends a failed post again: sending is the person's (D26) |
 | `post_resolve` | — | — | — | none | — | excluded: the answer to “Did it post?”: Inbox answers are the person's (D25), and Send it again sends (D26) |
 | `post_delete` | — | — | — | none | — | excluded: removes something public, and asks first (D26) |
@@ -625,6 +626,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `phone_pair_state` | — | — | — | none | — | excluded: the gateway asking how a pairing went (the pairing wire) |
 | `phone_subscribe` | — | — | — | none | — | excluded: the gateway following the phone's events (the pairing wire), not an action |
 | `phone_info` | — | — | — | none | — | excluded: what the gateway tells a phone before it is paired (the pairing wire) |
+| `phone_token` | — | — | — | none | — | excluded: makes the Siri shortcut's token and shows it once, to the person (the terminal's `katniss phone token`, the app's Settings): a secret she never sees; her phone tool's token action only says where to get it |
 | `listen_cancel` | — | — | — | none | — | excluded: the person letting go without speaking: the recording is dropped, nothing runs |
 
 ### The panel (`katniss-paneld`): 0 voice-ready, 68 op-only, 28 excluded

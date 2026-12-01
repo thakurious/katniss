@@ -40,7 +40,13 @@ self.addEventListener("push", (event) => {
     text = event.data ? event.data.text() : "";
   } catch {}
   const n = KatnissSW.notificationFor(KatnissSW.parsePush(text));
-  event.waitUntil(self.registration.showNotification(n.title, n.options));
+  const badge = KatnissSW.badgeOf(text);
+  const work = [self.registration.showNotification(n.title, n.options)];
+  // The icon's badge says how many things need the person (A33.7); a phone that can't draw one simply skips it.
+  if (badge !== null && self.navigator && typeof self.navigator.setAppBadge === "function") {
+    work.push(badge === 0 ? self.navigator.clearAppBadge().catch(() => {}) : self.navigator.setAppBadge(badge).catch(() => {}));
+  }
+  event.waitUntil(Promise.all(work));
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -204,6 +204,7 @@ pub fn persons_only(op: &str) -> bool {
     matches!(
         op,
         "confirm_answer"
+            | "phone_token"
             | "assistant_begin"
             | "assistant_turn"
             | "assistant_answer"

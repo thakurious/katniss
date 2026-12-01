@@ -49,11 +49,13 @@ pub const KIND_WATCH: &str = "watch";
 /// A watch token ends after this many days (`expires_at`).
 pub const WATCH_TOKEN_DAYS: i64 = 90;
 
-/// The listener a kind of device may use: the phone's socket (tailnet only) or the watch's (public, one route).
+/// The listener a kind of device may use: the phone's socket (tailnet only: the app), the Shortcut's one route
+/// (`POST /v1/shortcut`, on the same socket: its token is good nowhere else, A33.12) or the watch's (public, one route).
 pub fn listener_ok(kind: &str, listener: &str) -> bool {
     match kind {
         KIND_WATCH => listener == "watch",
-        KIND_APP | KIND_SHORTCUT => listener == "phone",
+        KIND_APP => listener == "phone",
+        KIND_SHORTCUT => listener == "shortcut",
         _ => false,
     }
 }
@@ -73,6 +75,9 @@ const WATCH_READS: &[&str] = &[
 /// service, a turn to her; the slide and everything of the laptop's are refused (`needs_laptop`).
 pub fn verdict_for(kind: &str, target: Target, op: &str, variant: Option<&str>) -> Verdict {
     let base = verdict(target, op, variant);
+    if kind == KIND_SHORTCUT {
+        return shortcut_verdict(base, target, op, variant);
+    }
     if kind != KIND_WATCH {
         return base;
     }
@@ -96,6 +101,38 @@ pub fn verdict_for(kind: &str, target: Target, op: &str, variant: Option<&str>) 
         }
         Verdict::Tap => Verdict::Tap,
         Verdict::Slide | Verdict::Laptop => Verdict::Laptop,
+    }
+}
+
+/// The verdict for the Siri Shortcut's token (A33.12): narrower than the app's. It reads as the app does, changes only what
+/// has an undo (a todo, a note), turns anything else that changes something (mail, Slack, Jira, a recording, what costs) into
+/// a preview that waits in the app for the person's tap (a Shortcut can be shared with its token inside), makes no answer to a
+/// preview of its own and has none of the app's controls; whatever is the laptop's stays the laptop's.
+fn shortcut_verdict(base: Verdict, target: Target, op: &str, variant: Option<&str>) -> Verdict {
+    if target == Target::Katniss && op == "assistant_turn" {
+        return Verdict::Allow;
+    }
+    if (target == Target::Katniss && op.starts_with("phone_"))
+        || PERSONS_OWN.contains(&op)
+        || PHONE_OPS_ALLOWED.contains(&op)
+    {
+        return Verdict::Laptop;
+    }
+    match base {
+        Verdict::Allow => {
+            let c = caps::CAPABILITIES.iter().find(|c| {
+                c.target == target && c.op == op && (variant.is_none() || c.variant == variant)
+            });
+            match c {
+                Some(c) if c.class == Class::Read => Verdict::Allow,
+                Some(c) if c.class == Class::Local && c.undo.is_some() => Verdict::Allow,
+                Some(_) => Verdict::Tap,
+                // Allowed by name but not a capability (the handshake): nothing a Shortcut needs.
+                None if op == "hello" => Verdict::Allow,
+                None => Verdict::Laptop,
+            }
+        }
+        other => other,
     }
 }
 
@@ -123,13 +160,15 @@ const PHONE_OPS_ALLOWED: &[&str] = &[
     "phone_rename",
     "phone_test",
     "phone_token",
+    "phone_push",
     "phone_revoke",
     "routine_answer",
     "leave_note",
 ];
 
 /// The `phone {action}` actions the phone's own app may take (`revoke` only for itself: the daemon holds that).
-pub const PHONE_ACTIONS_ALLOWED: &[&str] = &["state", "set", "rename", "test", "token", "revoke"];
+pub const PHONE_ACTIONS_ALLOWED: &[&str] =
+    &["state", "set", "rename", "test", "token", "push", "revoke"];
 
 /// What can't be taken back and D64 still asks about (A33.4): the app takes these only with a slide.
 pub fn irreversible(op: &str) -> bool {
@@ -541,7 +580,8 @@ pub fn authenticate(
             r.get(0)
         })
         .unwrap_or_default();
-    if kind != KIND_WATCH && current == h && now - token_at >= i64::from(token_days) * 86_400 {
+    // A Shortcut's token isn't rotated either: a Shortcut has nowhere to keep a new one (A33.12).
+    if kind == KIND_APP && current == h && now - token_at >= i64::from(token_days) * 86_400 {
         let next = new_token();
         // The old token lives until `prev_until`: a dropped reply can't lock the phone out.
         let _ = conn.execute(
@@ -589,10 +629,18 @@ pub fn find_device(conn: &Connection, which: &str) -> Result<Device, String> {
     }
     let w = which.trim().to_lowercase();
     let all = devices(conn);
-    let hits: Vec<&Device> = all
-        .iter()
-        .filter(|d| d.name.to_lowercase().contains(&w))
-        .collect();
+    // A Shortcut is "<phone> shortcut" to a person's words: "iPhone" is the phone, "iPhone shortcut" its Shortcut.
+    let key = |d: &Device| {
+        if d.kind == KIND_SHORTCUT {
+            format!("{} shortcut", d.name.to_lowercase())
+        } else {
+            d.name.to_lowercase()
+        }
+    };
+    if let Some(d) = all.iter().find(|d| key(d) == w) {
+        return Ok(d.clone());
+    }
+    let hits: Vec<&Device> = all.iter().filter(|d| key(d).contains(&w)).collect();
     match hits.as_slice() {
         [one] => Ok((*one).clone()),
         [] => Err(format!("no phone called {which:?}")),
@@ -604,6 +652,12 @@ pub fn find_device(conn: &Connection, which: &str) -> Result<Device, String> {
 
 /// Removes a device: the hash and the push subscription are deleted at once (A33.3). Returns whether one was removed.
 pub fn revoke(conn: &Connection, id: &str, now: i64) -> bool {
+    // The Shortcut tokens made on a phone go with it (a lost phone has Shortcuts too).
+    let _ = conn.execute(
+        "UPDATE phone_devices SET revoked_at = ?2, token_hash = 'revoked:' || id, push = NULL
+         WHERE kind = 'shortcut' AND revoked_at IS NULL AND json_extract(settings, '$.of') = ?1",
+        params![id, now],
+    );
     conn.execute(
         "UPDATE phone_devices SET revoked_at = ?2, token_hash = 'revoked:' || id, prev_hash = NULL, prev_until = NULL, push = NULL
          WHERE id = ?1 AND revoked_at IS NULL",
@@ -841,28 +895,44 @@ pub fn answer(
     Ok(Some((d, token)))
 }
 
-/// A device of kind `shortcut`: a second token of its own (A33.12), minted for an existing app device.
+/// A device of kind `shortcut`: a second token of its own (A33.12), minted for an app device and shown once. It is listed
+/// in Settings as "Shortcut", never rotated (a Shortcut can't take a new one), removed with the phone it was made on, and
+/// a new one replaces the old at once (one live token per phone: pressing "Copy token" again is the rotation).
 pub fn mint_shortcut(
     conn: &Connection,
     of: &Device,
     now: i64,
 ) -> rusqlite::Result<(Device, String)> {
+    conn.execute(
+        "UPDATE phone_devices SET revoked_at = ?1, token_hash = 'revoked:' || id
+         WHERE kind = 'shortcut' AND revoked_at IS NULL AND json_extract(settings, '$.of') = ?2",
+        params![now, of.id],
+    )?;
     let token = new_token();
     let id = format!("s-{}", hex(&random_bytes(3)));
     conn.execute(
-        "INSERT INTO phone_devices(id, name, kind, login, ip, token_hash, token_at, created_at)
-         VALUES(?1, ?2, 'shortcut', ?3, ?4, ?5, ?6, ?6)",
+        "INSERT INTO phone_devices(id, name, kind, login, ip, token_hash, token_at, created_at, settings)
+         VALUES(?1, ?2, 'shortcut', ?3, ?4, ?5, ?6, ?6, ?7)",
         params![
             id,
-            format!("{} (shortcut)", of.name),
+            of.name,
             of.login,
             of.ip,
             sha_hex(&token),
-            now
+            now,
+            json!({"of": of.id}).to_string()
         ],
     )?;
     let d = device(conn, &id).expect("just stored");
     Ok((d, token))
+}
+
+/// The Shortcut devices made on `app` (live ones).
+pub fn shortcuts_of(conn: &Connection, app: &str) -> Vec<Device> {
+    devices(conn)
+        .into_iter()
+        .filter(|d| d.kind == KIND_SHORTCUT && d.settings["of"] == json!(app))
+        .collect()
 }
 
 /// A device of kind `watch`: its own token, ending after [`WATCH_TOKEN_DAYS`]. A new one replaces any earlier one at once
@@ -1463,7 +1533,118 @@ mod tests {
         );
         assert!(listener_ok(KIND_WATCH, "watch") && !listener_ok(KIND_WATCH, "phone"));
         assert!(listener_ok(KIND_APP, "phone") && !listener_ok(KIND_APP, "watch"));
-        assert!(listener_ok(KIND_SHORTCUT, "phone") && !listener_ok("other", "phone"));
+        // The Shortcut's token opens its one door (`POST /v1/shortcut`) and not the app's; the app's does not open the Shortcut's.
+        assert!(listener_ok(KIND_SHORTCUT, "shortcut") && !listener_ok(KIND_SHORTCUT, "phone"));
+        assert!(!listener_ok(KIND_APP, "shortcut") && !listener_ok("other", "phone"));
+    }
+
+    fn app(c: &Connection) -> (Device, String) {
+        let (code, _) = issue_code(c, 1000).unwrap();
+        let Claim::Asked { id } = claim(c, &code, "iPhone", "me@x", "100.1.1.1", 1010) else {
+            panic!("claim")
+        };
+        answer(c, id, true, 1020).unwrap().expect("a device")
+    }
+
+    /// A33.12: a Shortcut reads as the app does, changes only what has an undo, previews anything else that changes something,
+    /// has none of the app's own controls and never gets what is the laptop's.
+    #[test]
+    fn a_shortcut_is_judged_by_less_than_the_app_and_nothing_of_the_laptops_runs() {
+        use Verdict::*;
+        let k = Target::Katniss;
+        let sc = |op: &str, v: Option<&str>| verdict_for(KIND_SHORTCUT, k, op, v);
+        assert_eq!(sc("assistant_turn", None), Allow, "a turn to her");
+        // Reads as the app.
+        for op in ["todo_list", "get_day", "status"] {
+            if caps::CAPABILITIES
+                .iter()
+                .any(|c| c.target == k && c.op == op)
+            {
+                assert_eq!(sc(op, None), verdict(k, op, None), "{op}");
+            }
+        }
+        // A todo (local, with an undo) runs; mail and a recording and a merge do not run at once.
+        assert_eq!(sc("todo_add", None), verdict(k, "todo_add", None));
+        assert_eq!(
+            sc("mail_compose", None),
+            Tap,
+            "reaching someone is a preview waiting in the app"
+        );
+        assert_eq!(sc("meeting_start", None), Tap);
+        assert_eq!(sc("t3_pr_merge", None), Slide);
+        // What is the laptop's stays the laptop's.
+        for (op, v) in [
+            ("hands", Some("shell")),
+            ("heal", Some("restore")),
+            ("forget", None),
+            ("settings_set", None),
+        ] {
+            assert_eq!(sc(op, v), Laptop, "{op}");
+        }
+        // None of the app's own controls: it never answers a preview, stops her, or touches the phone's settings.
+        for op in [
+            "pending_confirm",
+            "pending_discard",
+            "assistant_stop",
+            "phone_set",
+            "phone_revoke",
+            "phone_token",
+            "phone_push",
+            "routine_answer",
+        ] {
+            assert_eq!(sc(op, None), Laptop, "{op}");
+        }
+        // Nothing the registry knows is looser for a Shortcut than for the app.
+        for c in caps::CAPABILITIES.iter().filter(|c| c.target == k) {
+            assert!(
+                verdict_for(KIND_SHORTCUT, k, c.op, c.variant) >= verdict(k, c.op, c.variant)
+                    || c.op == "assistant_turn",
+                "{}",
+                c.label()
+            );
+        }
+    }
+
+    #[test]
+    fn a_shortcut_token_is_made_once_hashed_never_rotated_listed_replaced_and_removed_with_its_phone(
+    ) {
+        let c = db();
+        let (me, _) = app(&c);
+        let (s1, t1) = mint_shortcut(&c, &me, 2000).unwrap();
+        assert_eq!(
+            (s1.kind.as_str(), s1.name.as_str()),
+            (KIND_SHORTCUT, "iPhone")
+        );
+        let hash: String = c
+            .query_row(
+                "SELECT token_hash FROM phone_devices WHERE id = ?1",
+                [&s1.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hash, sha_hex(&t1));
+        assert_ne!(hash, t1, "the token itself is never stored");
+        // Good a year on, and the same token (a Shortcut has nowhere to keep a new one).
+        let a = authenticate(&c, &t1, None, "", "off", 7, 2000 + 365 * 86_400).unwrap();
+        assert_eq!(a.rotated, None);
+        assert_eq!(a.device.kind, KIND_SHORTCUT);
+        // Listed beside its phone, found by words.
+        assert_eq!(shortcuts_of(&c, &me.id).len(), 1);
+        assert_eq!(find_device(&c, "iphone shortcut").unwrap().id, s1.id);
+        assert_eq!(
+            find_device(&c, "iphone").unwrap().id,
+            me.id,
+            "the phone, not its Shortcut"
+        );
+        // A new token ends the old one at once.
+        let (s2, t2) = mint_shortcut(&c, &me, 3000).unwrap();
+        assert!(authenticate(&c, &t1, None, "", "off", 7, 3001).is_err());
+        assert!(authenticate(&c, &t2, None, "", "off", 7, 3001).is_ok());
+        assert_eq!(shortcuts_of(&c, &me.id).len(), 1);
+        // Removing the phone removes its Shortcut and its push sign-up.
+        assert!(revoke(&c, &me.id, 4000));
+        assert!(authenticate(&c, &t2, None, "", "off", 7, 4001).is_err());
+        assert!(device(&c, &s2.id).is_none());
     }
 
     #[test]

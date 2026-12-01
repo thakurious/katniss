@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::view;
+use super::{notify, view};
 use crate::assistant::phone_view as pv;
 use crate::state::{now, Daemon};
 
@@ -70,6 +70,10 @@ impl Translator {
                 json!({"kind": "topic", "topic": {"id": t.conv, "title": title}}),
             ));
         }
+        if matches!(t.source.as_str(), "voice" | "typed") {
+            // The person is at the laptop (A33.7: no push while they are using her console).
+            notify::note_laptop_touch();
+        }
         let s = self.turns.entry(t.tag.clone()).or_default();
         if s.topic != t.conv {
             // The turn moved into its topic: the phone is told again where it lives (it moves the card).
@@ -119,7 +123,11 @@ impl Translator {
             let id = pv::preview_id(pr);
             if s.previews.insert(id.clone()) {
                 if let Some(p) = preview_of(d, &id, pr) {
-                    out.push(ev("preview", t.conv, json!({"preview": p})));
+                    out.push(ev(
+                        "preview",
+                        t.conv,
+                        json!({"preview": p, "source": t.source}),
+                    ));
                 }
             }
         }
@@ -234,6 +242,8 @@ pub fn start(d: Arc<Daemon>) {
                 }
                 for (name, mut data) in out {
                     super::redact_value(&mut data);
+                    // What waits for the person may also go to their phone, if they are not at the laptop (A33.7).
+                    notify::from_event(name, &data);
                     super::broadcast(name, data);
                 }
                 let _ = now();

@@ -1224,8 +1224,14 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
         return bad(id, "A request is at most 2000 characters.");
     }
     let source = p.get("source").and_then(Value::as_str).unwrap_or("typed");
-    if !matches!(source, "voice" | "typed" | "cli" | "phone" | "phone_voice") {
-        return bad(id, "\"source\" is voice, typed, cli, phone or phone_voice");
+    if !matches!(
+        source,
+        "voice" | "typed" | "cli" | "phone" | "phone_voice" | "phone_shortcut"
+    ) {
+        return bad(
+            id,
+            "\"source\" is voice, typed, cli, phone, phone_voice or phone_shortcut",
+        );
     }
     spoke_now();
     // The director (A22): every request goes to her, as heard; the host keeps only the yes/no gate.

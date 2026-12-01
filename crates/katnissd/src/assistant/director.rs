@@ -128,6 +128,10 @@ struct Dir {
     person: bool,
     /// The running turn came from the phone (A33.4): what only the laptop may do is refused when she calls it.
     phone: bool,
+    /// ... from the Siri Shortcut (A33.12): D64's run-at-once does not apply, what it changes waits for a tap in the app.
+    shortcut: bool,
+    /// The running phone turn's tag (`Turn::tag`), so a refusal can be told to the request that made it.
+    tag: String,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -785,6 +789,21 @@ pub fn persons_turn() -> bool {
 pub fn phone_turn() -> bool {
     let g = lock(&DIR);
     g.running.is_some() && g.phone
+}
+
+pub fn running_tag() -> String {
+    let g = lock(&DIR);
+    if g.running.is_some() {
+        g.tag.clone()
+    } else {
+        String::new()
+    }
+}
+
+/// The running turn came from a Siri Shortcut (A33.12).
+pub fn shortcut_turn() -> bool {
+    let g = lock(&DIR);
+    g.running.is_some() && g.shortcut
 }
 
 /// A tab not named yet (a new tab, the host's "Conversation") takes `title`.
@@ -1746,6 +1765,8 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.text = req.text;
         g.person = req.why == Why::Person;
         g.phone = req.source.starts_with("phone");
+        g.shortcut = req.source == "phone_shortcut";
+        g.tag = req.tag.clone().unwrap_or_default();
         g.gate = req
             .gate
             .clone()
@@ -1818,6 +1839,8 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.text = false;
         g.person = false;
         g.phone = false;
+        g.shortcut = false;
+        g.tag.clear();
     }
     eng::attention_changed();
 }

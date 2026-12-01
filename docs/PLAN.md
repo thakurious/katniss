@@ -4831,7 +4831,47 @@ Differences from the plan are listed in D69's amendment.
 installed `qrencode`, `--svg/--png`), `packaging/katniss-gateway.service` (a file, not installed), the `phone {action}` tool outside
 CORE. Acceptance (a)–(f) are tests: `crates/katniss/tests/assistant.rs` `a33_*` (a real daemon, a fake model, the real gateway over its
 unix socket), `scripts/phone-gateway-e2e.mjs` (the app's own modules and Chromium against the real gateway with a fake daemon). Not
-built here: push (step 3), voice in (5), the Shortcut (6), routine questions in the Inbox, `phone_test`, `phone_token`.
+built here: push (step 3), voice in (5), the Shortcut (6), routine questions in the Inbox, `phone_test`, `phone_token`. (Push and the Shortcut: below.)
+
+**Steps 3 and 6 as built (2026-12-01, branch `a40-push-shortcut`; D70, `docs/PHONE.md`).** `crates/katnissd/src/phone/push.rs` (RFC 8291
+encryption, VAPID, delivery, the stored subscription), `notify.rs` (when and what: the decision is a pure function, tested as a table),
+`shortcut.rs` (the Shortcut's one request); `ring` is a direct dependency of `katnissd` (D67 (7): already in the lockfile, nothing new);
+`katniss phone token|test`; the gateway's `POST|DELETE /v1/push` and `POST /v1/shortcut`; migration 025 (`phone_push`, the ledger).
+Where it differs from A33.7/A33.12, and why:
+- **Classic payload by default.** A33.7 says Declarative Web Push on iOS 18.4+. The shell's service worker already shows a classic
+  payload on 16.4+ and its behaviour is the one that can be tested here; Declarative is `phone.push_format = "declarative"` (the payload
+  carries both forms), unverified on a device. The payload is `{id, line, badge}`; the badge is set by the service worker.
+- **Presence is what the daemon can see:** locked, idle (the compositor's notice, after `general.idle_after_secs`, so five minutes by
+  default rather than the plan's two), or three minutes since the person's last typed or spoken request at the laptop. The lid isn't seen
+  (a closed lid is sleep, which pushes nothing). `away_only` off lets a push through at the desk.
+- **One push per item and phone** is a table (`phone_push`), so it survives a restart; the wake digest of A33.9 is not a separate message:
+  after a wake what still waits is looked at afresh (its wait starts again), anything already pushed is not pushed again, and several due
+  together are one digest like any burst.
+- **A preview made from the app is not pushed** (the person is looking at it); one made by a Shortcut, at the laptop or by a routine is.
+  A Shortcut's preview push, a late Shortcut answer, a Shortcut token made at the laptop or used for the first time, a new phone and the
+  test are *notices*: sent wherever the person is and whatever the hour.
+- **News says what it is about, not what was said** (a Slack or Jira line is content, A33.7): its line is its subject; a routine's own
+  sentence (a brief) is its line; her questions and finished threads use her own line. Always through §1.6 again, then no URL, e-mail
+  address, @name or six-digit run.
+- **The Shortcut token** (A33.4, A33.12): one live token per phone (a new one ends the old, which is what "Copy token" again does), never
+  rotated (a Shortcut can't keep a new one), good only on `POST /v1/shortcut` (the gateway asks the daemon on a `shortcut` listener; the
+  app's token is refused there and the Shortcut's elsewhere with `wrong_token`), listed in Settings as "Shortcut", removed with its phone.
+  Her turn for it never runs D64's run-at-once: anything that changes something and isn't a local change with an undo is a preview in the
+  app. Added to `state`: **`working`** (she needed more than 25 seconds; her answer is pushed), beside `done`, `preview`, `needs_laptop`
+  and `asleep`.
+- **`speak: "audio"` is not built:** her voice can't hand back a WAV without taking the laptop's speaker (it would talk over a live
+  conversation), so the reply is words plus `audio_note`; Siri's *Speak Text* reads `said`.
+- **The Shortcut's token is a secret she never sees:** `phone_token` is the person's (the terminal, the app); her `phone {token}` says where
+  to get it. A Shortcut's audit line keeps how it ended, not her words.
+- `phone {action}` gained `push` (`on: false` turns notifications off; on is the phone's, iOS asks there) and `test` and `token` are real.
+  The app's `phone_push` is the same action. Her tool list is unchanged in size class (`her_core_tools_stay_small` passes; `phone` is
+  outside the core).
+Acceptance: the RFC 8291 §5 example reproduces byte for byte **from the ECDH secret on** (ring's key agreement takes only keys it generated,
+so the private keys of the RFC's example can't be loaded; the ECDH step is proved by a phone that opens what was sent with a key of its
+own); the table of when a push is sent and the 90-character/no-URL/no-address/no-long-number property are unit tests; a fake push service
+receives exactly one push per event through the real daemon and gateway (`a40_*` in `crates/katniss/tests/assistant.rs`). **Not done, needs
+the iPhone:** the live line of step 3 (a routine's question reaches the phone in under five seconds and its tap opens the item) and step 6's
+(the Action Button, dictated, spoken in six seconds).
 
 ### A33.16 Costs and what needs the human
 

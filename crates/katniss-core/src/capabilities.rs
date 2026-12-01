@@ -2865,20 +2865,30 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "phone",
         variant: Some("test"),
-        what: "Send a test notification to the phone (only once notifications are set up on it).",
+        what: "Send a test notification to the phone, to check that notifications reach it (only once notifications are turned on in the app).",
         class: Class::Local,
         undo: Some("nothing to undo: it is one notification"),
         args: "none",
-        examples: &[say("Send my phone a test notification.")],
+        examples: &[say("Send my phone a test notification."), say("Does my phone get notifications?")],
+        ..BASE
+    },
+    Capability {
+        op: "phone",
+        variant: Some("push"),
+        what: "Turn the phone's notifications off: its sign-up is deleted and nothing is pushed to it. Turning them on needs the phone itself (iOS asks there, in the app's Settings).",
+        class: Class::Local,
+        undo: Some("turn notifications on again in the app's Settings"),
+        args: "on: false (on is only done on the phone)",
+        examples: &[say("Stop sending notifications to my phone."), say("Turn off push on my phone.")],
         ..BASE
     },
     Capability {
         op: "phone",
         variant: Some("token"),
-        what: "The Siri shortcut's own token, shown only on the phone it is for. Not ready yet.",
-        class: Class::System,
-        args: "kind: shortcut",
-        examples: &[say("Make a token for a Siri shortcut.")],
+        what: "The Siri shortcut's own token (a Shortcut sends it to reach her). It is a secret: shown once to the person, in the app (Settings, Siri shortcut) or by `katniss phone token` at a terminal, never to her; making a new one ends the old one.",
+        class: Class::Read,
+        args: "none",
+        examples: &[say("Make a token for a Siri shortcut."), say("How do I set up the Siri shortcut?")],
         ..BASE
     },
 ];
@@ -2937,6 +2947,7 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "phone_pair_state", "the gateway asking how a pairing went (the pairing wire)"),
     x(Target::Katniss, "phone_subscribe", "the gateway following the phone's events (the pairing wire), not an action"),
     x(Target::Katniss, "phone_info", "what the gateway tells a phone before it is paired (the pairing wire)"),
+    x(Target::Katniss, "phone_token", "makes the Siri shortcut's token and shows it once, to the person (the terminal's `katniss phone token`, the app's Settings): a secret she never sees; her phone tool's token action only says where to get it"),
     x(Target::Katniss, "listen_cancel", "the person letting go without speaking: the recording is dropped, nothing runs"),
     // ---- Katniss ----
     x(Target::Panel, "hello", "the connection's handshake, not an action"),
@@ -3640,7 +3651,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("phone{set}", "action:enum(set)!, key:str!, value:any!"),
     ("phone{rename}", "action:enum(rename)!, name:str!, device:str"),
     ("phone{test}", "action:enum(test)!"),
-    ("phone{token}", "action:enum(token)!, kind:enum(shortcut)"),
+    ("phone{push}", "action:enum(push)!, on:bool, device:str"),
+    ("phone{token}", "action:enum(token)!"),
     ("routine{answer}", "action:enum(answer)!, question:int!, answer:str!, rule:str"),
     ("routine{send}", "action:enum(send)!, draft:int!, drop:bool"),
     ("quiet_set", "level:enum(all|needs_you|none), mute:str, until:str, clear:int"),

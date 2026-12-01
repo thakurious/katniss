@@ -357,7 +357,7 @@ fn phone_tool() -> Tool {
     Tool {
         name: "phone",
         title: "phone",
-        description: "The person's phone: pair makes a one-time code to show on the laptop (it lives five minutes; the person then allows the phone themselves); list shows paired phones and any waiting for their yes; revoke removes one (held for their yes); pause and resume stop and allow the phone for a while; state, set, rename, test and token are the phone's own settings. Say the code aloud only if they ask.".into(),
+        description: "The person's phone: pair makes a one-time code to show on the laptop (it lives five minutes; the person then allows the phone themselves); list shows paired phones and any waiting for their yes; revoke removes one (held for their yes); pause and resume stop and allow the phone for a while; state, set, rename and test are the phone's own settings and check; push (on: false) turns its notifications off; token says where the Siri shortcut's secret is shown (to the person, never to you). Say the code aloud only if they ask.".into(),
         schema: json!({"type": "object", "properties": {
             "action": {"type": "string", "enum": actions},
             "device": {"type": "string"},
@@ -365,7 +365,7 @@ fn phone_tool() -> Tool {
             "key": {"type": "string"},
             "value": {},
             "name": {"type": "string"},
-            "kind": {"type": "string", "enum": ["shortcut"]}},
+            "on": {"type": "boolean"}},
             "required": ["action"], "additionalProperties": false}),
         class: Class::Write,
         run: Box::new(|b, args| b.call("phone", Value::Object(args.clone()))),

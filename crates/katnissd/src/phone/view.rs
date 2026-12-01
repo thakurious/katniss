@@ -381,6 +381,7 @@ fn news(d: &Daemon) -> Vec<Value> {
                 let (id, prio, said): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(4)?);
                 let offer: Option<String> = r.get(5)?;
                 let mut it = json!({"id": format!("n{id}"), "kind": if prio == "done" { "done" } else if prio == "info" { "news" } else { "attention" },
+                    "origin": r.get::<_, String>(2)?,
                     "source": r.get::<_, String>(3)?, "title": r.get::<_, String>(3)?, "headline": said, "at": r.get::<_, i64>(6)? * 1000});
                 if let Some(o) = offer {
                     it["would"] = json!({"label": "Next step", "text": o});
@@ -397,7 +398,12 @@ pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
     let own = dev.map(|x| x.id.as_str());
     let devices: Vec<Value> = core::devices(&d.db())
         .iter()
-        .filter(|x| x.kind == "app" || Some(x.id.as_str()) == own)
+        .filter(|x| {
+            x.kind == "app"
+                || Some(x.id.as_str()) == own
+                // This phone's own Shortcut is listed beside it, as "Shortcut" (A33.12).
+                || (x.kind == "shortcut" && own.is_some() && x.settings["of"].as_str() == own)
+        })
         .map(|x| x.to_json(own))
         .collect();
     let activity: Vec<Value> = core::activity(&d.db(), own, 20)
@@ -414,8 +420,30 @@ pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
     })
 }
 
+/// Everything that is waiting for the person, by the id the phone knows it by: the Inbox's rows and the previews. A push that
+/// has nothing waiting behind it any more is not sent (A33.7: only if the item is still unanswered).
+pub fn waiting_ids(d: &Daemon) -> std::collections::HashSet<String> {
+    attention(d)
+        .into_iter()
+        .chain(previews(d))
+        .filter_map(|v| v["id"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// `GET /v1/item/<id>`: what is behind a notification or an Inbox row, fetched now.
 pub fn item(d: &Arc<Daemon>, id: &str) -> Option<Value> {
+    // A notice, a digest or a Shortcut's late answer: a page the daemon kept for the tap.
+    if let Some(x) = super::notify::kept_item(id) {
+        return Some(x);
+    }
+    if let Some(n) = id.strip_prefix('n').filter(|n| n.parse::<i64>().is_ok()) {
+        let mut it = news(d)
+            .into_iter()
+            .find(|i| i["id"] == json!(format!("n{n}")))?;
+        it["fetched_at"] = json!(now() * 1000);
+        it["buttons"] = json!([]);
+        return Some(it);
+    }
     if let Some(n) = id.strip_prefix('q').and_then(|n| n.parse::<i64>().ok()) {
         let it = open_questions(d)
             .into_iter()
