@@ -90,6 +90,8 @@ struct Req {
     text: bool,
     /// What the person attached to it (A24, D59): file paths.
     attachments: Vec<String>,
+    /// The id the phone gave this request (A33): the turn keeps it wherever it moves, so the phone follows it.
+    tag: Option<String>,
 }
 
 /// The preview the running turn may answer for the person (D57 (2)): set from the person's own request, used once.
@@ -124,6 +126,8 @@ struct Dir {
     /// The running turn is the person's own request (not news, an outcome or a routine's report): what it asks of
     /// their coding threads, Jira and Slack runs without a yes (D64).
     person: bool,
+    /// The running turn came from the phone (A33.4): what only the laptop may do is refused when she calls it.
+    phone: bool,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -777,6 +781,12 @@ pub fn persons_turn() -> bool {
     g.running.is_some() && g.person
 }
 
+/// The running turn came from the person's phone (A33.4).
+pub fn phone_turn() -> bool {
+    let g = lock(&DIR);
+    g.running.is_some() && g.phone
+}
+
 /// A tab not named yet (a new tab, the host's "Conversation") takes `title`.
 fn name_placeholder(d: &Arc<Daemon>, id: i64, title: &str) {
     let key = norm(title);
@@ -1080,6 +1090,8 @@ fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) ->
             "voice" => "by voice; speech recognition, may be misheard",
             "cli" => "typed in the terminal",
             "click" => "clicked on the console",
+            "phone" => "typed on the person's phone",
+            "phone_voice" => "by voice on the person's phone; speech recognition, may be misheard",
             _ => "typed",
         };
         m.push_str(&format!("Heard ({how}): \"{}\"\n", req.heard));
@@ -1261,10 +1273,18 @@ pub fn turn(
     let preview = waiting
         .as_ref()
         .is_some_and(|i| matches!(i.kind, floor::Kind::Preview));
-    if preview && (eng::is_yes(text) || eng::is_no(text)) {
+    // A bare "yes" is the laptop's confirm; on the phone a preview is answered by its own button, by id (A33.4).
+    if preview && !source.starts_with("phone") && (eng::is_yes(text) || eng::is_no(text)) {
         return decide(d, id, vis, eng::is_yes(text), text, source, tx);
     }
     let mut notes = Vec::new();
+    if source.starts_with("phone") {
+        notes.push(
+            "This turn is from the person's phone: shell, windows, files, root, self-care, settings and the clipboard can't \
+run here (say \"That needs your laptop\"). What you show is read on a small screen: short rows."
+                .into(),
+        );
+    }
     let mut replace = false;
     let mut gate = None;
     let text_mode = p.get("mode").and_then(Value::as_str) == Some("text");
@@ -1339,6 +1359,10 @@ others keep waiting); if it's about something else, they keep waiting."
                         .collect()
                 })
                 .unwrap_or_default(),
+            tag: p
+                .get("phone_turn")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         },
     );
     // The turn's events follow on this connection; the topic it lands in is hers to choose.
@@ -1447,6 +1471,7 @@ pub fn decide(
             gate: None,
             text: false,
             attachments: Vec::new(),
+            tag: None,
         },
     );
     eng::attention_changed();
@@ -1484,6 +1509,7 @@ the next step its result makes obvious.",
             gate: None,
             text: false,
             attachments: Vec::new(),
+            tag: None,
         },
     );
 }
@@ -1701,6 +1727,11 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
             .filter(|r| r.elapsed() < Duration::from_secs(20))
             .unwrap_or(req.t0);
         let mut t = Turn::at(c.n, &req.source, &req.heard, req.speak, t0);
+        t.tag = req
+            .tag
+            .clone()
+            .unwrap_or_else(|| format!("r{}", request_no()));
+        t.timing.insert("tag".into(), json!(t.tag));
         t.timing
             .insert("request_ms".into(), json!(t0.elapsed().as_millis() as i64));
         c.set_turn(t);
@@ -1714,6 +1745,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         // Only the person's own words may answer what waited (not news, not an outcome she reports).
         g.text = req.text;
         g.person = req.why == Why::Person;
+        g.phone = req.source.starts_with("phone");
         g.gate = req
             .gate
             .clone()
@@ -1785,6 +1817,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.gate = None;
         g.text = false;
         g.person = false;
+        g.phone = false;
     }
     eng::attention_changed();
 }

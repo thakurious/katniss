@@ -95,6 +95,13 @@ pub fn err(id: Option<u64>, code: Code, message: impl Into<String>) -> Value {
     v
 }
 
+/// As [`err`], with a `reason` from the closed list of reasons a code can carry (`needs_laptop`, `asleep`, `rate_limited`, …).
+pub fn err_reason(id: Option<u64>, code: Code, message: impl Into<String>, reason: &str) -> Value {
+    let mut v = err(id, code, message);
+    v["error"]["reason"] = json!(reason);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

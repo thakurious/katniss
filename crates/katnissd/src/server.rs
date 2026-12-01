@@ -54,6 +54,10 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
     let mut assistant: Option<i64> = None;
     // `scope: "routine"` (A26.5, D62): a routine's run; what it may change is its card's.
     let mut routine: Option<crate::routines::scope::Ctx> = None;
+    // `scope: "gateway"` (A33.2): the phone gateway, before it knows a device; `scope: "phone"` with a `device`: that
+    // device's own calls, each one through `phone::call` (the verdict of every op, default-deny).
+    let mut gateway = false;
+    let mut phone_dev: Option<String> = None;
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -89,6 +93,10 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                     },
                     _ if assistant.is_some() && req.op != "hello" => {
                         assistant_call(&d, &req, &tx, assistant.unwrap_or(0))
+                    }
+                    _ if gateway && req.op != "hello" => crate::phone::gateway_call(&d, &req, &tx),
+                    _ if phone_dev.is_some() && req.op != "hello" => {
+                        crate::phone::call(&d, &req, &tx, phone_dev.as_deref().unwrap_or(""))
                     }
                     _ if routine.is_some() && req.op != "hello" => {
                         crate::routines::scope::call(&d, &req, &tx, routine.as_ref().expect("set"))
@@ -128,6 +136,17 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                             .and_then(Value::as_i64)
                             .unwrap_or(0),
                     );
+                }
+                if said_hello && req.params.get("scope").and_then(Value::as_str) == Some("gateway")
+                {
+                    gateway = true;
+                }
+                if said_hello && req.params.get("scope").and_then(Value::as_str) == Some("phone") {
+                    phone_dev = req
+                        .params
+                        .get("device")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 }
                 if said_hello && req.params.get("scope").and_then(Value::as_str) == Some("routine")
                 {
@@ -418,6 +437,13 @@ pub(crate) fn handle(
         "heal" => done(id, tokio::task::block_in_place(|| crate::selfcare::op(d, p))),
         // Her hands (A32, D66): one op by `action`; the host decides run, ask or refuse.
         "hands" => done(id, tokio::task::block_in_place(|| crate::hands::op(d, p))),
+        // The phone (A33): the laptop's side. `phone {action}` is her tool and the CLI's; `phone_approve` is the person's yes.
+        "phone" => done(id, crate::phone::op(d, p)),
+        "phone_approve" => done(id, crate::phone::approve(d, p)),
+        // The gateway's own ops answer only on its connection (`phone::gateway_call`).
+        "phone_info" | "phone_auth" | "phone_claim" | "phone_pair_state" | "phone_subscribe" => {
+            proto::err(Some(id), Code::Forbidden, "only the phone gateway's connection speaks the pairing wire")
+        }
         "social_status" => done(id, crate::social::status(d)),
         "social_app" => done(id, crate::social::store_app(d, p)),
         "social_connect" => done(id, crate::social::connect(d, p)),
@@ -695,6 +721,18 @@ fn assistant_call(
     } else {
         (Target::Katniss, req.op.clone(), req.params.clone())
     };
+    // A turn from the phone (A33.4): what only the laptop may do is refused when she calls it, with the words the phone shows.
+    if target == Target::Katniss
+        && crate::assistant::director::phone_turn()
+        && crate::phone::verdict_of_call(&op, &params) == katniss_core::phone::Verdict::Laptop
+    {
+        return proto::err_reason(
+            Some(req.id),
+            Code::Forbidden,
+            katniss_core::phone::NEEDS_LAPTOP,
+            "needs_laptop",
+        );
+    }
     // Typed in text mode (A23, D58): the tabs are the person's, and what they typed runs without a yes.
     let text = crate::assistant::director::text_turn();
     if text
@@ -829,6 +867,9 @@ fn confirm_answer(
         );
     };
     if p.get("yes") != Some(&json!(true)) {
+        if h.op == "phone_approve" {
+            crate::phone::decline(d, &h.params);
+        }
         return proto::ok(id, json!({"dropped": true, "said": "All right, I won't."}));
     }
     match h.target {

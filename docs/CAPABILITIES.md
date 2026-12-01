@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 160 op-only, 41 excluded
+### Katniss (`katnissd`): 54 voice-ready, 160 op-only, 44 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -621,6 +621,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `voiceprint_enroll` | — | — | — | none | — | excluded: learning the person's voice from their own recordings: the person's to start, never hers (A17.11) |
 | `phone_approve` | — | — | — | none | — | excluded: the laptop's own yes to a phone that is pairing (A33.3, D31): only the person gives it, in the console's confirm card or `katniss phone approve`; the model never confirms |
 | `phone_claim` | — | — | — | none | — | excluded: the gateway handing over a code a phone typed (the pairing wire): never an action a person takes or she takes |
+| `phone_auth` | — | — | — | none | — | excluded: the gateway asking whether a phone's token is good (the pairing wire): never an action a person takes or she takes |
+| `phone_pair_state` | — | — | — | none | — | excluded: the gateway asking how a pairing went (the pairing wire) |
+| `phone_subscribe` | — | — | — | none | — | excluded: the gateway following the phone's events (the pairing wire), not an action |
 | `phone_info` | — | — | — | none | — | excluded: what the gateway tells a phone before it is paired (the pairing wire) |
 | `listen_cancel` | — | — | — | none | — | excluded: the person letting go without speaking: the recording is dropped, nothing runs |
 

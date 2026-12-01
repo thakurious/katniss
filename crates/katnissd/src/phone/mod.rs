@@ -1,0 +1,934 @@
+//! The phone (PLAN A33, D67) in the daemon: the gate every phone call passes, pairing, the devices, and what the
+//! gateway (a separate process, `katniss-gateway`) may ask. The gateway judges nothing: it speaks the socket as
+//! `hello {scope: "gateway"}` for what comes before a device is known (its token, a pairing code, the event stream)
+//! and as `hello {scope: "phone", device}` for a device's own calls. The daemon decides, default-deny, from the verdict
+//! of every op (`katniss_core::phone::verdict`): `allow` runs, `tap` and `slide` become a preview the person confirms on
+//! the phone (a tap is their yes, D31, claimed once; the model never confirms), `laptop` is refused in words.
+
+pub mod events;
+mod view;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use katniss_core::capabilities::Target;
+use katniss_core::config::Config;
+use katniss_core::phone::{self as core, Verdict};
+use katniss_core::proto::{self, Code, Request};
+use serde_json::{json, Map, Value};
+
+use crate::assistant;
+use crate::assistant::phone_view as pv;
+use crate::state::{now, Daemon};
+
+type Tx = tokio::sync::mpsc::UnboundedSender<Value>;
+
+#[derive(Default)]
+struct Phone {
+    limiter: core::Limiter,
+    idem: core::IdemTable,
+    /// A pause ends at this time (seconds); 0: not paused.
+    paused_until: AtomicI64,
+    /// The token minted at the laptop's yes, kept until the waiting phone collects it once: pairing id → (device, token, when).
+    minted: Mutex<HashMap<i64, (core::Device, String, i64)>>,
+    /// The held question each pairing put to the person (so another way of answering takes it off the list).
+    asks: Mutex<HashMap<i64, u64>>,
+    /// The gateway's connections that follow the phone's events.
+    gateways: Mutex<Vec<Tx>>,
+    /// Source of the number of op calls, for tests and `phone status`.
+    calls: AtomicI64,
+}
+
+static PHONE: LazyLock<Phone> = LazyLock::new(Phone::default);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn config(d: &Daemon) -> Config {
+    katniss_core::settings::load(&d.paths).unwrap_or_default()
+}
+
+// ---- replies ---------------------------------------------------------------------------------------------------------
+
+fn fail(id: u64, code: Code, reason: &str, message: &str) -> Value {
+    proto::err_reason(Some(id), code, message, reason)
+}
+
+fn refuse_laptop(id: u64) -> Value {
+    let mut v = fail(id, Code::Forbidden, "needs_laptop", core::NEEDS_LAPTOP);
+    v["error"]["detail"] = json!(core::NEEDS_LAPTOP_DETAIL);
+    v
+}
+
+/// §1.6: whatever leaves the daemon for a phone has been through redaction (strings anywhere in the reply).
+pub fn redact_value(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            let r = katniss_core::redact::redact(s);
+            if r.changed() {
+                *s = r.text;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact_value),
+        Value::Object(o) => o.values_mut().for_each(redact_value),
+        _ => {}
+    }
+}
+
+// ---- who may call, and the verdict ---------------------------------------------------------------------------------------
+
+/// The verdict of a call she makes during a phone turn: by its capability (with its variant), default-deny.
+pub fn verdict_of_call(op: &str, params: &Map<String, Value>) -> Verdict {
+    let c = assistant::capability_of(Target::Katniss, op, params);
+    match c {
+        Some(c) => core::verdict(Target::Katniss, op, c.variant),
+        None => core::verdict(Target::Katniss, op, None),
+    }
+}
+
+/// The verdict of a direct call from a phone: the op itself, a panel op through `panel_call`.
+fn verdict_of_direct(op: &str, params: &Map<String, Value>) -> Verdict {
+    if op == "panel_call" {
+        let inner = params
+            .get("panel_op")
+            .or_else(|| params.get("op"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return core::verdict(Target::Panel, inner, None);
+    }
+    if op == "remote_propose" {
+        return core::tool_verdict(params.get("tool").and_then(Value::as_str).unwrap_or(""));
+    }
+    verdict_of_call(op, params)
+}
+
+/// Whether the phone may reach her at all now: on, not paused. `Err` is the reason and the words.
+fn open_for_business(d: &Daemon) -> Result<(), (&'static str, &'static str)> {
+    if !config(d).phone.enabled {
+        return Err(("disabled", "The phone is switched off at your laptop."));
+    }
+    let until = PHONE.paused_until.load(Ordering::SeqCst);
+    if until > now() {
+        return Err(("paused", "The phone is paused. Resume it at your laptop."));
+    }
+    Ok(())
+}
+
+/// The device's words for the audit: the op and how it ended.
+fn audit(d: &Daemon, device: &str, op: &str, class: &str, reply: &Value) {
+    let outcome = if reply["ok"] == json!(true) {
+        "ok"
+    } else {
+        reply["error"]["code"].as_str().unwrap_or("error")
+    };
+    let words = reply["said"]
+        .as_str()
+        .or_else(|| reply["error"]["message"].as_str())
+        .unwrap_or("");
+    core::audit(
+        &d.db(),
+        device,
+        op,
+        class,
+        outcome,
+        &katniss_core::redact::redact(words).text,
+        now(),
+    );
+}
+
+// ---- gateway connections ------------------------------------------------------------------------------------------------
+
+/// `hello {scope: "gateway"}`: what the gateway may ask before a device is known.
+pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
+    let (id, p) = (req.id, &req.params);
+    let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+    match req.op.as_str() {
+        "phone_info" => proto::ok(
+            id,
+            json!({"laptop": hostname(), "server_time": now() * 1000, "verdicts": core::table(),
+                   "enabled": config(d).phone.enabled, "login_header": config(d).phone.login_header,
+                   "host": config(d).phone.host, "static_dir": config(d).phone.static_dir}),
+        ),
+        "phone_auth" => {
+            let cfg = config(d);
+            if let Err((reason, words)) = open_for_business(d) {
+                return fail(id, Code::Forbidden, reason, words);
+            }
+            let login = p.get("login").and_then(Value::as_str);
+            let r = core::authenticate(
+                &d.db(),
+                s("token"),
+                login,
+                s("ip"),
+                &cfg.phone.login_header,
+                cfg.phone.token_days,
+                now(),
+            );
+            match r {
+                Ok(a) => proto::ok(
+                    id,
+                    json!({"device": a.device.to_json(Some(&a.device.id)), "kind": a.device.kind,
+                           "rotated": a.rotated}),
+                ),
+                Err(core::AuthError::Revoked) => {
+                    fail(id, Code::Forbidden, "revoked", "This phone was removed.")
+                }
+                Err(core::AuthError::LoginMismatch | core::AuthError::LoginMissing) => fail(
+                    id,
+                    Code::Forbidden,
+                    "login",
+                    "This phone isn't signed in to the tailnet as the person who paired it.",
+                ),
+            }
+        }
+        "phone_claim" => {
+            if let Err((reason, words)) = open_for_business(d) {
+                return fail(id, Code::Forbidden, reason, words);
+            }
+            let r = core::claim(&d.db(), s("code"), s("name"), s("login"), s("ip"), now());
+            match r {
+                core::Claim::Asked { id: pid } => {
+                    ask_the_person(d, pid);
+                    proto::ok(id, json!({"pairing": pid, "state": "asking"}))
+                }
+                core::Claim::Bad { tries_left } => fail(
+                    id,
+                    Code::Forbidden,
+                    "bad_code",
+                    &format!("That code isn't right. {tries_left} tries left."),
+                ),
+                core::Claim::Locked => fail(
+                    id,
+                    Code::Forbidden,
+                    "locked",
+                    "That code no longer works. Ask her for a new one at the laptop.",
+                ),
+                core::Claim::Expired => fail(
+                    id,
+                    Code::Forbidden,
+                    "expired",
+                    "That code ran out. Ask her for a new one at the laptop.",
+                ),
+            }
+        }
+        "phone_pair_state" => {
+            let Some(pid) = p.get("pairing").and_then(Value::as_i64) else {
+                return fail(id, Code::BadRequest, "", "\"pairing\" is required");
+            };
+            pair_state(d, id, pid)
+        }
+        "phone_subscribe" => {
+            lock(&PHONE.gateways).push(tx.clone());
+            proto::ok(id, json!({"subscribed": "phone"}))
+        }
+        _ => fail(
+            id,
+            Code::Forbidden,
+            "gateway",
+            "the gateway may only authenticate a phone, take a pairing code and follow the stream",
+        ),
+    }
+}
+
+fn hostname() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "your laptop".into())
+}
+
+/// A phone sent the right code: the laptop must say yes. The question is held for the person (the Island, the console)
+/// and answered with `phone_approve` (`katniss phone approve`, or the confirm card).
+fn ask_the_person(d: &Arc<Daemon>, pairing: i64) {
+    let Some(p) = core::pairing(&d.db(), pairing) else {
+        return;
+    };
+    let from = if p.login.is_empty() {
+        String::new()
+    } else {
+        format!(" as {}", p.login)
+    };
+    let q = format!(
+        "A phone named {} is pairing{from}, from {}. Allow?",
+        p.name,
+        if p.ip.is_empty() {
+            "your tailnet"
+        } else {
+            &p.ip
+        }
+    );
+    let mut params = Map::new();
+    params.insert("pairing".into(), json!(pairing));
+    params.insert("yes".into(), json!(true));
+    let r = assistant::hold(0, Target::Katniss, "phone_approve", params, q);
+    if let Some(h) = r["held"].as_u64() {
+        lock(&PHONE.asks).insert(pairing, h);
+    }
+    assistant::engine::attention_changed();
+}
+
+fn pair_state(d: &Arc<Daemon>, id: u64, pid: i64) -> Value {
+    let Some(p) = core::pairing(&d.db(), pid) else {
+        return fail(id, Code::NotFound, "", "there's no such pairing");
+    };
+    match p.state.as_str() {
+        "approved" => match lock(&PHONE.minted).remove(&pid) {
+            Some((dev, token, _)) => proto::ok(
+                id,
+                json!({"state": "approved", "device": {"id": dev.id, "name": dev.name}, "token": token}),
+            ),
+            None => fail(
+                id,
+                Code::Forbidden,
+                "taken",
+                "That pairing was already completed.",
+            ),
+        },
+        "declined" => fail(id, Code::Forbidden, "declined", "Your laptop said no."),
+        "claimed" if now() < p.expires_at + core::CODE_LIFE_SECS => {
+            proto::ok(id, json!({"state": "asking"}))
+        }
+        _ => fail(
+            id,
+            Code::Forbidden,
+            "expired",
+            "Your laptop didn't answer in time.",
+        ),
+    }
+}
+
+// ---- the laptop's side: `phone {action}` ------------------------------------------------------------------------------
+
+/// `phone_approve {pairing, yes}`: the laptop's own yes (or no) to a phone that is pairing.
+pub fn approve(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult {
+    let Some(pid) = p.get("pairing").and_then(Value::as_i64) else {
+        return Err((
+            Code::BadRequest,
+            "\"pairing\" (the number `katniss phone list` shows) is required".into(),
+        ));
+    };
+    let yes = p.get("yes").and_then(Value::as_bool).unwrap_or(true);
+    let r = core::answer(&d.db(), pid, yes, now()).map_err(|e| (Code::BadRequest, e))?;
+    if let Some(h) = lock(&PHONE.asks).remove(&pid) {
+        let _ = assistant::take(h);
+    }
+    assistant::engine::attention_changed();
+    match r {
+        Some((dev, token)) => {
+            lock(&PHONE.minted).insert(pid, (dev.clone(), token, now()));
+            Ok(json!({"device": dev.to_json(None), "said": format!("{} is paired.", dev.name)}))
+        }
+        None => Ok(json!({"declined": true, "said": "I told the phone no."})),
+    }
+}
+
+/// The person said no in the confirm card: the pairing is declined (the phone is told at once, not after five minutes).
+pub fn decline(d: &Arc<Daemon>, params: &Map<String, Value>) {
+    let mut p = params.clone();
+    p.insert("yes".into(), json!(false));
+    let _ = approve(d, &p);
+}
+
+/// The ops of the `phone` tool at the laptop, and (through [`call`]) the app's own flat ones.
+pub fn op(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult {
+    let action = p.get("action").and_then(Value::as_str).unwrap_or("");
+    laptop_action(d, action, p, None)
+}
+
+fn only_device(d: &Daemon, which: Option<&str>) -> Result<core::Device, (Code, String)> {
+    let conn = d.db();
+    match which {
+        Some(w) if !w.is_empty() => core::find_device(&conn, w).map_err(|e| (Code::NotFound, e)),
+        _ => {
+            let apps: Vec<core::Device> = core::devices(&conn)
+                .into_iter()
+                .filter(|x| x.kind == "app")
+                .collect();
+            match apps.len() {
+                1 => Ok(apps.into_iter().next().expect("one")),
+                0 => Err((Code::NotFound, "no phone is paired".into())),
+                _ => Err((
+                    Code::BadRequest,
+                    "more than one phone is paired: name it".into(),
+                )),
+            }
+        }
+    }
+}
+
+fn pair_reply(d: &Daemon) -> crate::ops::OpResult {
+    let (code, ends) =
+        core::issue_code(&d.db(), now()).map_err(|e| (Code::Internal, e.to_string()))?;
+    let cfg = config(d);
+    let url = served_url(&cfg).map(|u| format!("{u}/#p={code}"));
+    let qr = url.as_deref().and_then(|u| qr_svg(u));
+    Ok(
+        json!({"code": code, "shown": core::show_code(&code), "expires_at": ends, "url": url, "qr_svg": qr,
+              "said": format!("Your code is {}. It works for five minutes, once. When the phone sends it I will ask you to allow it.", core::show_code(&code))}),
+    )
+}
+
+/// `https://<host>` for the QR and the pairing link: the served name (with its port, as the address bar shows it).
+pub fn served_url(cfg: &Config) -> Option<String> {
+    let h = cfg.phone.host.trim();
+    if h.is_empty() {
+        None
+    } else {
+        Some(format!("https://{h}"))
+    }
+}
+
+/// The QR as SVG, from the installed `qrencode` (no new dependency); `None` when it is missing.
+pub fn qr_svg(text: &str) -> Option<String> {
+    let bin = std::env::var("KATNISS_QRENCODE_BIN").unwrap_or_else(|_| "qrencode".into());
+    let out = std::process::Command::new(bin)
+        .args(["-t", "SVG", "-o", "-", text])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+        .filter(|s| s.contains("<svg"))
+}
+
+fn laptop_action(
+    d: &Arc<Daemon>,
+    action: &str,
+    p: &Map<String, Value>,
+    me: Option<&core::Device>,
+) -> crate::ops::OpResult {
+    let s = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
+    match action {
+        "pair" => pair_reply(d),
+        "list" => {
+            let conn = d.db();
+            let devs: Vec<Value> = core::devices(&conn)
+                .iter()
+                .map(|x| x.to_json(None))
+                .collect();
+            let asking: Vec<Value> = core::asking(&conn, now())
+                .iter()
+                .map(|a| json!({"pairing": a.id, "name": a.name, "login": a.login, "ip": a.ip}))
+                .collect();
+            let said = match (devs.len(), asking.len()) {
+                (0, 0) => "No phone is paired.".to_string(),
+                (n, 0) => format!("{n} phone{} paired.", if n == 1 { " is" } else { "s are" }),
+                (n, a) => format!("{n} paired, and {a} waiting for your yes."),
+            };
+            Ok(
+                json!({"devices": devs, "asking": asking, "paused": PHONE.paused_until.load(Ordering::SeqCst) > now(), "said": said}),
+            )
+        }
+        "revoke" => {
+            let dev = match me {
+                Some(m) => m.clone(),
+                None => only_device(d, s("device").as_deref())?,
+            };
+            revoke_device(d, &dev);
+            Ok(json!({"revoked": dev.id, "said": format!("{} was removed.", dev.name)}))
+        }
+        "pause" => {
+            let minutes = p
+                .get("minutes")
+                .and_then(Value::as_i64)
+                .unwrap_or(60)
+                .clamp(1, 7 * 24 * 60);
+            let until = now() + minutes * 60;
+            PHONE.paused_until.store(until, Ordering::SeqCst);
+            notify_gateways(json!({"kind": "paused", "until": until}));
+            Ok(
+                json!({"until": until, "undo": {"op": "phone", "params": {"action": "resume"}},
+                      "said": format!("The phone is paused for {minutes} minutes.")}),
+            )
+        }
+        "resume" => {
+            PHONE.paused_until.store(0, Ordering::SeqCst);
+            Ok(json!({"said": "The phone can reach me again."}))
+        }
+        "state" => {
+            let dev = match me {
+                Some(m) => Some(m.clone()),
+                None => only_device(d, s("device").as_deref()).ok(),
+            };
+            let mut v = view::state(d, dev.as_ref());
+            v["said"] = json!("Here is what is on your phone.");
+            Ok(v)
+        }
+        "set" => {
+            let dev = match me {
+                Some(m) => m.clone(),
+                None => only_device(d, s("device").as_deref())?,
+            };
+            let key = s("key").ok_or((Code::BadRequest, "\"key\" is required".to_string()))?;
+            let value = p.get("value").cloned().unwrap_or(Value::Null);
+            let before = core::settings_of(&dev);
+            let old = match key.split_once('.') {
+                Some((a, b)) => before[a][b].clone(),
+                None => before[key.as_str()].clone(),
+            };
+            let settings = core::set_setting(&d.db(), &dev.id, &key, &value)
+                .map_err(|e| (Code::BadRequest, e))?;
+            Ok(
+                json!({"settings": settings, "undo": {"op": "phone_set", "params": {"key": key, "value": old}},
+                      "said": "Done."}),
+            )
+        }
+        "rename" => {
+            let dev = match me {
+                Some(m) => m.clone(),
+                None => only_device(d, s("device").as_deref())?,
+            };
+            let name = s("name").ok_or((Code::BadRequest, "\"name\" is required".to_string()))?;
+            if !core::rename(&d.db(), &dev.id, &name) {
+                return Err((Code::BadRequest, "Give the phone a name.".into()));
+            }
+            Ok(
+                json!({"name": name.trim(), "undo": {"op": "phone_rename", "params": {"name": dev.name}},
+                      "said": format!("Named it {}.", name.trim())}),
+            )
+        }
+        "test" => Err((
+            Code::NotReady,
+            "This phone isn't signed up for notifications yet: notifications come in a later step."
+                .into(),
+        )),
+        "token" => Err((
+            Code::NotReady,
+            "The Siri shortcut's token isn't ready yet.".into(),
+        )),
+        other => Err((Code::BadRequest, format!("phone doesn't know {other:?}"))),
+    }
+}
+
+/// Deletes the device's token and subscription; the gateway drops its streams within a second; its next call is a 401.
+fn revoke_device(d: &Arc<Daemon>, dev: &core::Device) {
+    core::revoke(&d.db(), &dev.id, now());
+    notify_gateways(json!({"kind": "revoked", "device": dev.id}));
+}
+
+fn notify_gateways(v: Value) {
+    let line = json!({"event": "phone_gate", "gate": v});
+    lock(&PHONE.gateways).retain(|g| g.send(line.clone()).is_ok());
+}
+
+/// Called by the events task: one phone event for every gateway that follows.
+pub(crate) fn broadcast(name: &str, data: Value) {
+    let line = json!({"event": "phone", "name": name, "data": data});
+    lock(&PHONE.gateways).retain(|g| g.send(line.clone()).is_ok());
+}
+
+// ---- a device's own calls --------------------------------------------------------------------------------------------
+
+/// One call on a device's connection. `tx` is the connection's own channel (an `assistant_turn`'s events are the phone
+/// stream's, not this connection's).
+pub fn call(d: &Arc<Daemon>, req: &Request, tx: &Tx, device: &str) -> Value {
+    let id = req.id;
+    if req.op == "hello" {
+        return proto::ok(id, json!({"scope": "phone"}));
+    }
+    if let Err((reason, words)) = open_for_business(d) {
+        return fail(id, Code::Forbidden, reason, words);
+    }
+    let Some(dev) = core::device(&d.db(), device) else {
+        return fail(id, Code::Forbidden, "revoked", "This phone was removed.");
+    };
+    let mut req = req.clone();
+    let key = req
+        .params
+        .remove("idempotency_key")
+        .and_then(|k| k.as_str().map(str::to_string))
+        .filter(|k| !k.is_empty() && k.len() <= 128);
+    let t_ms =
+        now() * 1000 + i64::from(chrono::Timelike::nanosecond(&chrono::Utc::now()) / 1_000_000);
+    PHONE.calls.fetch_add(1, Ordering::SeqCst);
+    if !PHONE
+        .limiter
+        .hit(&dev.id, "ops", core::OPS_PER_MINUTE, t_ms)
+        || (req.op == "assistant_turn"
+            && !PHONE
+                .limiter
+                .hit(&dev.id, "turns", core::TURNS_PER_MINUTE, t_ms))
+    {
+        let r = fail(
+            id,
+            Code::Busy,
+            "rate_limited",
+            "Slow down a little. Try again in a moment.",
+        );
+        audit(d, &dev.id, &req.op, "busy", &r);
+        return r;
+    }
+    if let Some(k) = &key {
+        match PHONE.idem.begin(&dev.id, k, t_ms) {
+            core::Idem::Replay(mut v) => {
+                v["id"] = json!(id);
+                v["replayed"] = json!(true);
+                return v;
+            }
+            core::Idem::Busy => {
+                return fail(
+                    id,
+                    Code::Busy,
+                    "in_flight",
+                    "That request is still running.",
+                );
+            }
+            core::Idem::Run => {}
+        }
+    }
+    let mut reply = dispatch(d, &req, tx, &dev);
+    if reply["ok"] == json!(true) && reply.get("said").is_none() {
+        let today = d.clock.day_key(now());
+        if let Some(s) = crate::said::said(&req.op, &req.params, &reply, &today) {
+            reply["said"] = json!(s);
+        }
+    }
+    redact_value(&mut reply);
+    let class = if reply["error"]["reason"] == json!("needs_laptop") {
+        "laptop"
+    } else if reply["preview"].is_object() {
+        "preview"
+    } else {
+        "run"
+    };
+    audit(d, &dev.id, &req.op, class, &reply);
+    if let Some(k) = &key {
+        // A failure before anything ran can be retried with the same key; a settled answer is replayed.
+        if reply["ok"] == json!(false)
+            && matches!(reply["error"]["code"].as_str(), Some("internal" | "io"))
+        {
+            PHONE.idem.forget(&dev.id, k);
+        } else {
+            PHONE.idem.finish(&dev.id, k, &reply);
+        }
+    }
+    reply
+}
+
+fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Value {
+    let id = req.id;
+    let p = &req.params;
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    match req.op.as_str() {
+        "assistant_turn" => turn(d, req, tx, dev),
+        "assistant_stop" => {
+            let r = assistant::engine::stop(d, &Map::new());
+            proto::ok(
+                id,
+                json!({"said": r["said"].as_str().unwrap_or("Stopped."), "stopped": r}),
+            )
+        }
+        "pending_confirm" | "pending_discard" => answer(d, req, dev),
+        "routine_answer" => routine_answer(d, req),
+        "leave_note" => {
+            let text = s("text").unwrap_or("").trim();
+            if text.is_empty() {
+                return fail(id, Code::BadRequest, "", "Say what to leave.");
+            }
+            let text: String = text.chars().take(400).collect();
+            // A note on the laptop: the next thing she hears (A33.4's refusal, "Leave a note on the laptop").
+            let _ = assistant::engine::note(
+                0,
+                &json!({"text": format!("From the phone ({}): {text}", dev.name)})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            proto::ok(id, json!({"said": "I left a note on your laptop."}))
+        }
+        "phone_state" => {
+            let mut v = view::state(d, Some(dev));
+            v["id"] = json!(id);
+            v["ok"] = json!(true);
+            v["said"] = json!("Here is what is on your phone.");
+            v
+        }
+        "phone_item" => match view::item(d, s("id").unwrap_or("")) {
+            Some(item) => proto::ok(id, json!({"item": item})),
+            None => fail(id, Code::NotFound, "", "That has already been dealt with."),
+        },
+        "phone_activity" => proto::ok(
+            id,
+            json!({"activity": core::activity(&d.db(), Some(&dev.id), 20)}),
+        ),
+        "phone_set" | "phone_rename" | "phone_test" | "phone_token" | "phone_revoke" => {
+            let action = req.op.trim_start_matches("phone_");
+            if action == "revoke" && s("device").is_some_and(|x| x != "self" && x != dev.id) {
+                return fail(
+                    id,
+                    Code::Forbidden,
+                    "self_only",
+                    "A phone can remove only itself.",
+                );
+            }
+            let mut q = p.clone();
+            if action == "token" && s("kind") != Some("shortcut") && p.contains_key("kind") {
+                return fail(
+                    id,
+                    Code::BadRequest,
+                    "",
+                    "Only the Siri shortcut has a token of its own.",
+                );
+            }
+            q.insert("action".into(), json!(action));
+            done(id, laptop_action(d, action, &q, Some(dev)), action)
+        }
+        op => direct(d, req, tx, dev, op),
+    }
+}
+
+fn done(id: u64, r: crate::ops::OpResult, what: &str) -> Value {
+    match r {
+        Ok(v) => proto::ok(id, v),
+        Err((Code::NotReady, m)) => fail(id, Code::NotReady, what, &m),
+        Err((c, m)) => proto::err(Some(id), c, m),
+    }
+}
+
+/// An op of the daemon called directly from a phone, by its verdict.
+fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str) -> Value {
+    let id = req.id;
+    match verdict_of_direct(op, &req.params) {
+        Verdict::Laptop => refuse_laptop(id),
+        Verdict::Allow => {
+            let mut r = req.clone();
+            r.params
+                .insert("created_by".into(), json!(format!("phone:{}", dev.id)));
+            crate::server::handle(d, &r, tx)
+        }
+        v @ (Verdict::Tap | Verdict::Slide) => {
+            let mut r = req.clone();
+            r.params
+                .insert("created_by".into(), json!(format!("phone:{}", dev.id)));
+            let reply = crate::server::handle(d, &r, tx);
+            if reply["ok"] != json!(true) {
+                return reply;
+            }
+            // An op that makes its own preview (mail, Slack, Jira) already waits; any other is held for the person.
+            let (pid, title, text) = if let Some(a) = reply["action"].as_i64() {
+                (
+                    format!("p{a}"),
+                    reply["title"].as_str().unwrap_or("Confirm").to_string(),
+                    reply["preview"].as_str().unwrap_or("").to_string(),
+                )
+            } else {
+                let q = format!("{} Go ahead?", op.replace('_', " "));
+                let mut params = r.params.clone();
+                params.remove("created_by");
+                let held = assistant::hold(0, Target::Katniss, op, params, q.clone());
+                (
+                    format!("h{}", held["held"].as_u64().unwrap_or(0)),
+                    q.clone(),
+                    q,
+                )
+            };
+            let slide = v == Verdict::Slide || core::irreversible(op);
+            let preview = view::preview(
+                &pid,
+                op,
+                if slide { Verdict::Slide } else { Verdict::Tap },
+                &title,
+                &text,
+                None,
+            );
+            broadcast(
+                "assistant",
+                json!({"kind": "preview", "preview": preview.clone()}),
+            );
+            proto::ok(
+                id,
+                json!({"preview": preview, "said": if slide { "That can't be taken back, so I need your slide." } else { "I wrote it. Look it over, then tap Yes." }}),
+            )
+        }
+    }
+}
+
+/// `assistant_turn {text, topic?, source}`: a typed request. The reply is at once; her work arrives on the stream.
+fn turn(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Value {
+    let id = req.id;
+    let text = req
+        .params
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if text.is_empty() {
+        return fail(id, Code::BadRequest, "", "Say or type something first.");
+    }
+    if text.chars().count() > 8000 {
+        return fail(
+            id,
+            Code::BadRequest,
+            "",
+            "That's too long for the phone. Keep it under eight thousand characters.",
+        );
+    }
+    if text.chars().count() > 2000 {
+        return fail(
+            id,
+            Code::BadRequest,
+            "",
+            "A request is at most 2000 characters.",
+        );
+    }
+    let cfg = config(d);
+    let tag = format!(
+        "p{}-{}",
+        &dev.id[2.min(dev.id.len())..],
+        core::hex(&core::random_bytes(4))
+    );
+    let source = if req.params.get("source").and_then(Value::as_str) == Some("phone_voice") {
+        "phone_voice"
+    } else {
+        "phone"
+    };
+    let mut p = Map::new();
+    p.insert("text".into(), json!(text));
+    p.insert("source".into(), json!(source));
+    // Her replies never speak aloud in the room (A33.4).
+    p.insert("speak".into(), json!(false));
+    p.insert("phone_turn".into(), json!(tag));
+    if cfg.phone.text_runs {
+        p.insert("mode".into(), json!("text"));
+    }
+    // Events of this turn go to the phone's stream (the subscription), not to this connection.
+    let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let _ = tx;
+    let r = crate::server::handle(
+        d,
+        &Request {
+            id,
+            op: "assistant_turn".into(),
+            params: p,
+        },
+        &sink,
+    );
+    if r["ok"] != json!(true) {
+        return r;
+    }
+    // Typed requests keep a card at once on the phone; the topic is hers to choose and arrives on the stream.
+    proto::ok(id, json!({"turn": tag, "said": "Sent."}))
+}
+
+fn answer(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
+    let id = req.id;
+    let yes = req.op == "pending_confirm";
+    let Some(raw) = req.params.get("action") else {
+        return fail(
+            id,
+            Code::BadRequest,
+            "",
+            "That preview has nothing to answer.",
+        );
+    };
+    let pid = match raw {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => format!("p{n}"),
+        _ => {
+            return fail(
+                id,
+                Code::BadRequest,
+                "",
+                "That preview has nothing to answer.",
+            )
+        }
+    };
+    let Some(pr) = pv::parse_preview_id(&pid) else {
+        return fail(id, Code::BadRequest, "", "That isn't a preview of hers.");
+    };
+    if yes {
+        // What can't be taken back needs the slide, not a tap (A33.4): the phone says which it was.
+        let name = pv::op_of(d, &pr);
+        if (core::irreversible(&name) || core::tool_verdict(&name) == Verdict::Slide)
+            && req.params.get("gesture").and_then(Value::as_str) != Some("slide")
+        {
+            return fail(
+                id,
+                Code::Forbidden,
+                "needs_slide",
+                "Slide to confirm this one.",
+            );
+        }
+        if !name.is_empty()
+            && verdict_of_direct(&name, &Map::new()) == Verdict::Laptop
+            && !matches!(pr, pv::Proposal::Pending { .. })
+        {
+            return refuse_laptop(id);
+        }
+    }
+    match pv::answer(d, &pid, yes) {
+        Ok(mut v) => {
+            let state = if yes { "confirmed" } else { "discarded" };
+            broadcast("pending", json!({"id": pid, "state": state}));
+            if yes {
+                // A preview sent but left pending with the reason (nothing went out): say so.
+                let res = &v["results"][0]["result"];
+                if res["state"] == json!("pending") && res["error"].is_string() {
+                    return fail(
+                        id,
+                        Code::NotReady,
+                        "send_failed",
+                        res["error"].as_str().unwrap_or("It didn't go out."),
+                    );
+                }
+            }
+            let words = v["said"]
+                .as_str()
+                .unwrap_or(if yes { "Done." } else { "Dropped it." })
+                .to_string();
+            v["said"] = json!(words);
+            let _ = dev;
+            proto::ok(id, v)
+        }
+        Err((code, msg)) => {
+            if code == "not_found" {
+                broadcast("pending", json!({"id": pid, "state": "gone"}));
+            }
+            let c = match code.as_str() {
+                "not_found" => Code::NotFound,
+                "bad_request" => Code::BadRequest,
+                "forbidden" => Code::Forbidden,
+                _ => Code::Internal,
+            };
+            proto::err(Some(id), c, msg)
+        }
+    }
+}
+
+fn routine_answer(d: &Arc<Daemon>, req: &Request) -> Value {
+    let p = &req.params;
+    let (Some(event), Some(answer)) = (p.get("event"), p.get("answer").and_then(Value::as_str))
+    else {
+        return fail(
+            req.id,
+            Code::BadRequest,
+            "",
+            "Which question, and yes or no?",
+        );
+    };
+    let mut q = Map::new();
+    q.insert("action".into(), json!("answer"));
+    q.insert("question".into(), event.clone());
+    q.insert("answer".into(), json!(answer));
+    match crate::routines::op(d, &q) {
+        Ok(mut v) => {
+            if v.get("said").is_none() {
+                v["said"] = json!(if answer == "yes" {
+                    "Sent it."
+                } else {
+                    "Left it."
+                });
+            }
+            proto::ok(req.id, v)
+        }
+        Err((_, m)) => fail(req.id, Code::NotFound, "", &m),
+    }
+}
+
+/// Called once at start-up: the phone's event translation follows the console's stream.
+pub fn start(d: Arc<Daemon>) {
+    events::start(d);
+}

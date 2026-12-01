@@ -24,6 +24,7 @@ mod levels;
 mod machine;
 mod meetings;
 mod ops;
+mod phone;
 mod routines;
 mod runner;
 mod said;
@@ -140,6 +141,7 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
     face::spawn(d.clone());
     routines::run::spawn(d.clone());
     assistant::engine::init(&d);
+    phone::start(d.clone());
     wake::spawn(d.clone());
     if let Some(every) = systemd::watchdog_interval() {
         tokio::spawn(watchdog(d.clone(), every));

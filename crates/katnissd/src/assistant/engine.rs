@@ -114,6 +114,9 @@ pub struct Did {
 #[derive(Debug, Clone)]
 pub struct Turn {
     pub n: i64,
+    /// Who the turn is, whichever conversation it is in (the director moves it from the session's to its topic's):
+    /// `r<request number>`, or the id the phone gave its request (A33). Empty for a turn of the streams' engine.
+    pub tag: String,
     pub source: String,
     pub heard: String,
     pub understood: String,
@@ -181,6 +184,7 @@ impl Turn {
     pub(super) fn at(n: i64, source: &str, heard: &str, speak: bool, t0: Instant) -> Self {
         Self {
             n,
+            tag: String::new(),
             source: source.into(),
             heard: heard.into(),
             understood: heard.into(),
@@ -1220,8 +1224,8 @@ pub fn turn(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value 
         return bad(id, "A request is at most 2000 characters.");
     }
     let source = p.get("source").and_then(Value::as_str).unwrap_or("typed");
-    if !matches!(source, "voice" | "typed" | "cli") {
-        return bad(id, "\"source\" is voice, typed or cli");
+    if !matches!(source, "voice" | "typed" | "cli" | "phone" | "phone_voice") {
+        return bad(id, "\"source\" is voice, typed, cli, phone or phone_voice");
     }
     spoke_now();
     // The director (A22): every request goes to her, as heard; the host keeps only the yes/no gate.

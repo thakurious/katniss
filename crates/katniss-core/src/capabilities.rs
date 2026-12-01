@@ -2933,6 +2933,9 @@ pub const EXCLUDED: &[Exclusion] = &[
     x(Target::Katniss, "voiceprint_enroll", "learning the person's voice from their own recordings: the person's to start, never hers (A17.11)"),
     x(Target::Katniss, "phone_approve", "the laptop's own yes to a phone that is pairing (A33.3, D31): only the person gives it, in the console's confirm card or `katniss phone approve`; the model never confirms"),
     x(Target::Katniss, "phone_claim", "the gateway handing over a code a phone typed (the pairing wire): never an action a person takes or she takes"),
+    x(Target::Katniss, "phone_auth", "the gateway asking whether a phone's token is good (the pairing wire): never an action a person takes or she takes"),
+    x(Target::Katniss, "phone_pair_state", "the gateway asking how a pairing went (the pairing wire)"),
+    x(Target::Katniss, "phone_subscribe", "the gateway following the phone's events (the pairing wire), not an action"),
     x(Target::Katniss, "phone_info", "what the gateway tells a phone before it is paired (the pairing wire)"),
     x(Target::Katniss, "listen_cancel", "the person letting go without speaking: the recording is dropped, nothing runs"),
     // ---- Katniss ----
