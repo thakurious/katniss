@@ -5935,9 +5935,10 @@ impl Sse {
     fn ended(&self, secs: u64) -> bool {
         let end = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < end {
-            match self.rx.recv_timeout(Duration::from_millis(100)) {
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return true,
-                _ => {}
+            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+                self.rx.recv_timeout(Duration::from_millis(100))
+            {
+                return true;
             }
         }
         false

@@ -165,7 +165,8 @@ impl Translator {
             .iter()
             .filter_map(|a| a["id"].as_str().map(str::to_string))
             .collect();
-        for a in &items {
+        // Oldest first: two items that appeared together reach the phone in the order they happened.
+        for a in items.iter().rev() {
             let id = a["id"].as_str().unwrap_or("").to_string();
             if self.attention.insert(id) {
                 out.push(("assistant", json!({"kind": "attention", "item": a})));
