@@ -4219,6 +4219,12 @@ Chatterbox); `scripts/a27-gradium-clone.sh` makes a mood voice from an approved 
 built:** a voice of her own design in Phonon (its speaker encoder isn't published, D63); moods inside Phonon itself
 (research running, 2026-11-30).
 
+### A31 Self-care: snapshots, repairs, changes with a way back (D65; 2026-12-01)
+
+Design, tiers, protocol and the rollback paths are in [`docs/SELF-CARE.md`](SELF-CARE.md). Built: `crates/katniss-safe`
+(store, snapshots, restore, guard, apply with probation), `katniss heal …`, the `heal_*` ops and capabilities. Not
+installed or enabled by the build.
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

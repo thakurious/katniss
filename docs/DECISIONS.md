@@ -755,3 +755,20 @@ still waits for the person's yes; (4) coding agents using Katniss's MCP keep eve
 cards (D62). Her prompt, her tool tags (`[runs]`) and the tools' words say so. Amends D31 and V5 for these three; the
 agent proposed the exceptions in (2)–(4), stated to the human for a veto. Mishearing is the accepted risk: a misheard
 name can now reach the wrong person on Slack (the human weighed it as reversible).
+
+## D65. She may mend and change herself, behind a snapshot, your yes and an automatic way back (human ask, agent design, 2026-12-01)
+The human: "the assistant can self-heal and self-modify, with a proper backup and everything, so that if anything goes
+wrong I can roll back … live in front of me." Design in `docs/SELF-CARE.md` (A31), recorded as: (1) **backup first**: every
+change is preceded by a content-addressed snapshot (binaries, her units, her config, the QML; the database only before a
+build or on request) under `~/.local/share/katniss/safe/`, verified by hash; (2) **three tiers**: her own parts' repairs
+and snapshots run alone (undoable); restarting her daemon, applying a verified change, rolling back and starting a code
+change are previews the person confirms, the model never confirms; changing source is two yeses (start, then apply) and
+only a change the gate passed can be offered; (3) **a way back that she didn't write**: the apply runs in the `katniss`
+CLI as its own process, rolls itself back if the new build is unhealthy, stays on probation 10 minutes, and the restore
+also exists as `katniss heal restore` and as a POSIX `rollback.sh` that needs no Katniss binary; (4) **never**: editing the
+safe machinery in a change, others' config (hypr, omarchy, units), secrets, the vault, deleting `last-good` or a snapshot
+under 24 h, pushing (checked by path on every diff); (5) a watchdog timer (installed by the person) restores `last-good`
+only when the daemon is down and what is on disk differs from it. Agent's choices stated for a veto: the 10-minute
+probation, retention (8 + a week + last-good), restart of her own daemon being a yes, and that code changes go through a
+coding thread in a worktree rather than her editing files herself. Nothing is installed or enabled by the build; the
+person does that.

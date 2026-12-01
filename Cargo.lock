@@ -1219,6 +1219,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "katniss-safe"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "katniss-vault"
 version = "0.1.0"
 dependencies = [

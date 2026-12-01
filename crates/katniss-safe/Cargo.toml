@@ -1,0 +1,17 @@
+[package]
+name = "katniss-safe"
+description = "Self-care (D65): snapshots, restore, the change gate and the apply protocol with an automatic way back. Depends on almost nothing, on purpose: it is what takes Katniss back when Katniss is what broke."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
