@@ -815,7 +815,13 @@ metadata); no other relay.
 Speech API is not used; the speaker check does not apply to phone audio (a phone voice turn is a typed-equivalent request).
 (6) **The Apple Watch**: no native app (it needs a Mac, Xcode and a developer account, and would not fix the network path). Mirrored
 push notifications come free (read-only: iOS web push has no action buttons); a wrist Shortcut only if spike W0 shows a watch can
-reach a tailnet address (undocumented). Funnel is not used for the watch.
+reach a tailnet address (undocumented). ~~Funnel is not used for the watch.~~ **Reversed by the human on 2026-12-01** ("there is no
+clean way to relay watch voice text to the iPhone and then to the laptop: can we build an authed public URL that the watch can use via
+Apple Shortcuts?"): a separate public listener with one route, `POST /v1/watch`, behind `tailscale funnel` on port 10000 (the human runs
+the command), a wrist-only bearer token (hashed, 90 days, rotatable, revocable), a verdict narrower than the phone Shortcut's (reads only
+what the person turned on, local undoable changes only, everything else a preview or `needs_laptop`), limits, an audit and a one-command
+off; PLAN A33.11b has the safeguards and the exposure said plainly. The phone app's gateway stays tailnet-only. CLAUDE.md asks before
+making anything public: the endpoint is built, but nothing is made public until the human runs the funnel command.
 (7) **Dependencies, to be approved**: promote `hyper`, `hyper-util`, `http-body-util` and `ring`, all already in `Cargo.lock`, to direct
 dependencies; no other new crate, no JavaScript framework.
 **Open questions for the human:** (a) phone typed turns follow D64 (recommended) or D58 (everything runs without a yes)?

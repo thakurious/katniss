@@ -150,6 +150,56 @@ await test("QR pairing: the code is read from #p= only when it is 8 letters or d
   }
 });
 
+await test("watch endpoint mock: one route, bearer check, caps, previews for what changes things, and it says nothing else exists", async () => {
+  const { startWatchMock, reply } = await import(pathToFileURL(path.join(ROOT, "scripts/phone-mock-watch.mjs")).href);
+  const w = await startWatchMock({ perMinute: 3, failuresPerMinute: 4 });
+  try {
+    const url = `http://127.0.0.1:${w.port}`;
+    const post = (p, headers, body) => fetch(`${url}${p}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body });
+    const good = { Authorization: `Bearer ${w.token}` };
+    // only POST /v1/watch exists
+    for (const [m, p] of [["GET", "/"], ["GET", "/v1/watch"], ["GET", "/v1/hello"], ["POST", "/v1/op"], ["POST", "/"], ["HEAD", "/v1/watch"]]) {
+      const r = await fetch(`${url}${p}`, { method: m, headers: good });
+      assert.equal(r.status, 404, `${m} ${p}`);
+    }
+    // auth: none, wrong, almost
+    assert.equal((await post("/v1/watch", {}, '{"text":"hi"}')).status, 401);
+    assert.equal((await post("/v1/watch", { Authorization: "Bearer nope" }, '{"text":"hi"}')).status, 401);
+    assert.equal((await post("/v1/watch", { Authorization: `Basic ${w.token}` }, '{"text":"hi"}')).status, 401);
+    const r401 = await (await post("/v1/watch", { Authorization: `Bearer ${w.token}x` }, '{"text":"hi"}')).json();
+    assert.deepEqual(r401, { ok: false, error: { code: "forbidden", message: "No." } });
+    // too many wrong tries: even the right token waits a minute (the mock has no valid-token exemption; the real one does)
+    assert.equal((await post("/v1/watch", good, '{"text":"hi"}')).status, 429);
+  } finally {
+    await w.close();
+  }
+  const w2 = await startWatchMock({ perMinute: 3 });
+  try {
+    const url = `http://127.0.0.1:${w2.port}/v1/watch`;
+    const good = { "Content-Type": "application/json", Authorization: `Bearer ${w2.token}` };
+    const ask = async (text) => (await fetch(url, { method: "POST", headers: good, body: JSON.stringify({ text }) })).json();
+    assert.deepEqual(await ask("what's on my plate today"), { ok: true, said: "Mock: three things today. The pacing report is due.", state: "done" });
+    const p = await ask("send the report to Sasha");
+    assert.equal(p.state, "preview");
+    assert.match(p.said, /confirm/);
+    assert.equal((await fetch(url, { method: "POST", headers: good, body: "{" })).status, 400, "not JSON");
+    // the 4th good request in a minute is refused; so is a text that is empty, too long or not a string
+    assert.equal((await fetch(url, { method: "POST", headers: good, body: JSON.stringify({ text: "x" }) })).status, 429);
+  } finally {
+    await w2.close();
+  }
+  const w3 = await startWatchMock({});
+  try {
+    const url = `http://127.0.0.1:${w3.port}/v1/watch`;
+    const good = { "Content-Type": "application/json", Authorization: `Bearer ${w3.token}` };
+    for (const body of [JSON.stringify({ text: "" }), JSON.stringify({ text: "a".repeat(401) }), JSON.stringify({ text: 5 }), JSON.stringify({})]) assert.equal((await fetch(url, { method: "POST", headers: good, body })).status, 400, body.slice(0, 20));
+    assert.equal((await fetch(url, { method: "POST", headers: good, body: JSON.stringify({ text: "a".repeat(3000) }) }).catch(() => ({ status: 413 }))).status, 413, "a body over the cap");
+  } finally {
+    await w3.close();
+  }
+  assert.equal(reply("remove everything").state, "preview");
+});
+
 await test("manifest.webmanifest is generated from the same tokens", () => {
   assert.equal(readFileSync(path.join(PHONE, "manifest.webmanifest"), "utf8"), buildManifest());
 });
