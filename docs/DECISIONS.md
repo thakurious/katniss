@@ -898,3 +898,21 @@ to `Cargo.lock`; hyper's `server` feature needs `httpdate` 1.0.3 (a tiny crate t
 addition, it is hyper's own, and nothing else changed. **The human approved it on 2026-12-01** ("Yes, approve httpdate and
 merge") and the branch was merged into main; the alternative was a hand-written HTTP/1.1 server (A33.14 rejected it).
 (9) The daemon's own limit on a request to her is 2000 characters (the phone's A33.3 "text 8 kB" is therefore 2000 in practice).
+
+## D70. Push and the Siri Shortcut as built, and where they differ from A33 (agent, 2026-12-01; the human's veto; PLAN A33.15 steps 3 and 6)
+Built on D67's approval (`ring` as a direct dependency of `katnissd`: already in the lockfile, no new crate). What is as A33 says: Web Push
+through the push service the phone's own subscription names, the message encrypted to the device (RFC 8291) with a VAPID key (RFC 8292) the
+laptop keeps `0600`; a redacted line of at most 90 characters and an id, never content; only for what still waits and only when the person
+isn't at the laptop; one push per item; the Shortcut has a token of its own that is narrower than the app's. Where it differs, and why:
+(1) **Classic payload by default; Declarative Web Push is a setting** (`phone.push_format`): the service worker is built and testable here,
+Declarative is unseen on a device and might double a notification. (2) **Presence is what the daemon can see** (locked, idle, three minutes
+since the last typed or spoken request): the compositor's idle notice comes after five minutes by default, not two, and the lid isn't
+visible. (3) **A ledger** (`phone_push`, migration 025) keeps one push per item and phone across restarts; the wake digest is the burst rule
+(three at once, counting what just went) rather than a message of its own. (4) **Notices** (a Shortcut preview's push, a late Shortcut answer,
+a token made or used, a new phone, a test) are sent wherever the person is. (5) **The Shortcut token** is good on one route, never rotated, one
+live per phone, removed with its phone; its turns never run D64's run-at-once; `state` gains `working`; the audit keeps how a request ended, not
+her words. (6) **`speak: "audio"` is not built** (her voice can't give back a WAV without taking the speaker). (7) **The subscription is the phone's
+word**, so the daemon posts only to Apple's, Google's, Mozilla's and Microsoft's push services (or `phone.push_hosts`), over https, and follows
+no redirect. (8) **ring can't load the RFC's private keys**, so RFC 8291's example is reproduced from the ECDH secret on and the ECDH step is
+proved with a phone key of the test's own. Not verified on an iPhone: delivery in under five seconds, the badge, mirroring to the watch, the tap
+opening the item, Declarative, the Shortcut's own run (`docs/PHONE.md`, "What is unverified").

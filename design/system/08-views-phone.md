@@ -181,6 +181,30 @@ once." · "That's already been dealt with." · dates "Today", "Tue 1 Dec", times
 - **`POST /v1/pair {code, name}`** → `{ok, device:{id, name}, token}` (the call returns after the laptop's yes, up to 5 minutes);
   **`GET /v1/item/<id>`** → `{ok, item:{id, kind, title, headline, quote?:{from, at, text}, would?:{label, text}, buttons, say?, fetched_at}}`.
 
+### Push and the Shortcut as the daemon speaks them (A33.7, A33.12; D70)
+
+- **`GET /v1/hello`'s `vapid`** is the laptop's public push key (65 bytes, uncompressed, base64url): the app's `applicationServerKey`. Empty
+  while the phone is switched off.
+- **`POST /v1/push {subscription}`** (the browser's `PushSubscription.toJSON()`) → `{ok, subscribed: true, service, said}`, or
+  `400` with words when it names no push service Apple, Google, Mozilla or Microsoft run; **`DELETE /v1/push`** → `{ok, subscribed: false,
+  said}`. Both are `phone_push` (`{subscription}` / `{on: false}`) to the daemon.
+- **What a push carries**: `{id, line, badge}` (a Declarative one adds `web_push: 8030` and a `notification` the phone draws itself; the
+  service worker reads only `id`, `line` and `badge`). `line` is at most 90 characters of redacted words (or "Katniss needs you" when
+  Settings says so, or when it is empty); `id` is what `GET /v1/item/<id>` takes: `q<N>` (a routine's question), `p<N>`/`h<N>` (a preview),
+  `n<N>` (news, a finished thread), `digest-<t>` (a burst: "3 things need you"), `notice-…` (about the phone itself), `test-<t>`, `t-<turn>`
+  (a Shortcut's late answer). An item that has been dealt with answers 404 "That has already been dealt with."
+- **`phone_test`** → `{sent: true, said}`, or `not_ready` with `reason` ∈ `no_subscription` ("…hasn't turned notifications on yet. In the
+  app: Settings, Notifications, Allow."), `expired` (the service said the sign-up is gone; the daemon dropped it), `refused`, `unreachable`,
+  `no_key`; always with words.
+- **`phone_token {}`** (the app's Copy token; the laptop's own is the same without the app) → `{token, header: "Bearer …", url, device, qr_svg?,
+  said}`: shown once, a new one ends the old. The Settings device list gains the phone's own Shortcut (`kind: "shortcut"`), drawn as
+  "Shortcut · <phone>".
+- **`POST /v1/shortcut {text, speak?: "none"|"audio"}`** with the **Shortcut's** token → `{ok, said, state, turn?}`, `state` ∈ `done`,
+  `preview`, `needs_laptop`, `asleep` (503, and `error` too), `working` (she needed more than 25 s: her answer is pushed; `turn` names it).
+  `speak: "audio"` adds `audio: null` and `audio_note`. An error answers `{ok: false, said, state, error: {code, reason, message}}` so a
+  Shortcut can still read `said`; `403 wrong_token` is one kind of token at the other's door, `429` the six-a-minute limit. An
+  `Idempotency-Key` makes a retried request answer, not run twice.
+
 ## Where the code differs from the canvas, and why
 
 1. **Her mark** is the real one (A30), not the canvas's placeholder ring.
