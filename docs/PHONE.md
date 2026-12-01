@@ -96,6 +96,11 @@ a confirm.
 
 ## What is unverified (needs your iPhone; each is a spike in A33.15)
 
+- **P0, partly settled on 2026-12-01 (Tailscale 1.104.2, from the laptop through its own tailnet name):** `tailscale serve --bg
+  --https=8443 unix:…/gateway.sock` is accepted and serves; `Tailscale-User-Login` (and `-Name`, `-Profile-Pic`, `X-Forwarded-For`,
+  `X-Forwarded-Proto`) arrive; **`Host` is rewritten to `localhost` and the name asked for arrives in `X-Forwarded-Host`** (the gateway
+  reads that when `Host` is a loopback name); a client-sent `X-Forwarded-Host` is replaced by `serve`. Still open: that the event
+  stream is not buffered, and iPhone Safari's own load. Original wording:
 - **P0:** that `tailscale serve --https=8443` is allowed and accepts a `unix:` target, that `Tailscale-User-Login` arrives
   through it (with `login_header = "optional"` the device token is the authority and the header is an extra layer when it comes;
   `required` refuses a request without it; `off` ignores it), that the event stream is not buffered by `serve`, and that
