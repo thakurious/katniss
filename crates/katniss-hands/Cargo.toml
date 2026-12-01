@@ -1,0 +1,18 @@
+[package]
+name = "katniss-hands"
+description = "Her hands (D66): the host-side policy for shell, programs, windows, files, keys, screen and root: a command classifier, the rails, the action log, the undo store. Pure logic behind traits, tested with fakes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+katniss-core = { workspace = true }
+katniss-safe = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

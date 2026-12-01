@@ -17,6 +17,7 @@ mod ears;
 mod embedding;
 mod face;
 mod gpu;
+mod hands;
 mod idle;
 mod indexing;
 mod levels;

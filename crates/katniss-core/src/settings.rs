@@ -368,6 +368,99 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.system_control",
+        "agents",
+        "Katniss may act on your laptop",
+        "Her hands: run commands and programs, arrange windows, change files (originals kept for undo), type into apps, look at a window you let her look at, and ask for root through the system's own password dialog. Reaching other people, deleting and touching processes wait for your yes unless you move a rail below. Everything is logged (`katniss actions`). See docs/SELF-CARE.md §10.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_delete",
+            "agents",
+            "Deleting or overwriting: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_process",
+            "agents",
+            "Stopping or signalling a process, unit or window: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_outside",
+            "agents",
+            "Reaching other people or services: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_install",
+            "agents",
+            "Installing software: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_exec",
+            "agents",
+            "Running other code: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_unknown",
+            "agents",
+            "Commands she can't read: ask first, or just do it",
+            "ask: a preview waits for your yes (default). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    Key {
+        choices: &["ask", "run"],
+        ..key(
+            "hands.rail_write",
+            "agents",
+            "Making or changing files: ask first, or just do it",
+            "ask: a preview waits for your yes (default for this one is run). run: she does it at once and says so in the receipt. Her hands must be on (assistant.system_control).",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    key(
+        "hands.look_minutes",
+        "agents",
+        "How long one yes to look at a window lasts",
+        "Her screenshots reach Claude, so each look needs your yes; one yes lets her look at that window, again and again, for this many minutes (to find her way around it). 0 asks every time.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
         "assistant.voice_check",
         "agents",
         "Katniss acts only on your voice",

@@ -270,6 +270,37 @@ fn routine_tool() -> Tool {
     }
 }
 
+/// The tool for her hands, added to her list only when `assistant.system_control` is on.
+pub fn system_control() -> Vec<Tool> {
+    vec![hands_tool()]
+}
+
+/// `hands {action, …}` (PLAN A32, D66): one tool for the laptop. The host reads every call and decides run, ask or refuse;
+/// a preview is made for the person's yes, never confirmed by her.
+fn hands_tool() -> Tool {
+    let actions: Vec<&str> = caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Katniss && c.op == "hands")
+        .filter_map(|c| c.variant)
+        .collect();
+    Tool {
+        name: "hands",
+        title: "hands",
+        description: "Your hands on the person's laptop: windows (list, focus, move, close), shell commands, programs and apps, Claude sessions, the log of what you did. The host reads each call: looks and file-making run, deleting, reaching other people, touching processes, installing and unreadable commands come back as a preview for their yes; some are refused. Say what you did from the result.".into(),
+        schema: json!({"type": "object", "properties": {
+            "action": {"type": "string", "enum": actions},
+            "do": {"type": "string", "enum": ["list", "focus", "move", "workspace", "float", "close"]},
+            "target": {"type": "string"}, "workspace": {"type": "integer"}, "mode": {"type": "string"},
+            "command": {"type": "string"}, "cwd": {"type": "string"}, "timeout": {"type": "integer"},
+            "app": {"type": "string"}, "program": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+            "wait": {"type": "boolean"}, "prompt": {"type": "string"},
+            "limit": {"type": "integer"}, "of": {"type": "string"}, "since_hours": {"type": "integer"}},
+            "required": ["action"], "additionalProperties": false}),
+        class: Class::Write,
+        run: Box::new(|b, args| b.call("hands", Value::Object(args.clone()))),
+    }
+}
+
 /// The tool for her own care, added to her list only when `assistant.self_care` is on.
 pub fn self_care() -> Vec<Tool> {
     vec![heal_tool()]
@@ -319,6 +350,7 @@ pub fn routine() -> Vec<Tool> {
                 | "answer_preview"
                 | "routine"
                 | "heal"
+                | "hands"
                 | "remember"
                 | "forget"
                 | "memories"
@@ -445,7 +477,9 @@ fn generated_all(director: bool) -> Vec<Tool> {
         // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
         // Katniss's other variants are each their own.
         let key = match (c.target, c.op) {
-            (Target::Panel, _) | (Target::Katniss, "routine" | "heal") => (c.target, c.op, None),
+            (Target::Panel, _) | (Target::Katniss, "routine" | "heal" | "hands") => {
+                (c.target, c.op, None)
+            }
             (Target::Katniss, _) => (c.target, c.op, c.variant),
         };
         if seen.contains(&key) {
@@ -457,7 +491,9 @@ fn generated_all(director: bool) -> Vec<Tool> {
             continue;
         }
         // Offered only when the person turned self-care on (`self_care()`): her tool list is at its budget.
-        if (c.target, c.op) == (Target::Katniss, "heal") {
+        if (c.target, c.op) == (Target::Katniss, "heal")
+            || (c.target, c.op) == (Target::Katniss, "hands")
+        {
             continue;
         }
         let siblings: Vec<&'static Capability> = if c.target == Target::Panel {
@@ -502,6 +538,7 @@ mod tests {
     fn every_capability_is_one_of(mut tools: Vec<Tool>, director: bool) {
         // The tool for her own care is offered only when the person turns it on, and is still one of her tools.
         tools.extend(self_care());
+        tools.extend(system_control());
         let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
         names.sort_unstable();
         let n = names.len();
@@ -541,7 +578,7 @@ mod tests {
                 if c.op == "system_run" {
                     args.insert("command_id".into(), json!("night-light"));
                 }
-                if c.op == "heal" {
+                if c.op == "heal" || c.op == "hands" {
                     args.insert("action".into(), json!(c.variant));
                 }
                 let _ = (t.run)(&mut b, &args);
@@ -549,7 +586,7 @@ mod tests {
                     Target::Katniss => {
                         op == c.op
                             && match (c.op, c.variant) {
-                                ("meeting_do" | "heal", Some(v)) => p["action"] == v,
+                                ("meeting_do" | "heal" | "hands", Some(v)) => p["action"] == v,
                                 ("meeting_stop", Some(_)) => p["discard"] == true,
                                 _ => true,
                             }

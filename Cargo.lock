@@ -1062,6 +1062,7 @@ dependencies = [
  "katniss-collect",
  "katniss-connect",
  "katniss-core",
+ "katniss-hands",
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",
@@ -1125,6 +1126,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "katniss-hands"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "katniss-core",
+ "katniss-safe",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1256,6 +1269,7 @@ dependencies = [
  "katniss-collect",
  "katniss-connect",
  "katniss-core",
+ "katniss-hands",
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",

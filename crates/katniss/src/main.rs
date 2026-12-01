@@ -8,6 +8,7 @@ mod client;
 mod connect;
 mod doctor;
 mod features;
+mod hands_cli;
 mod heal;
 mod knowledge;
 mod mcp;
@@ -173,6 +174,17 @@ enum Cmd {
     Status,
     /// Check everything Katniss depends on.
     Doctor,
+    /// What she did with her hands (shell, programs, windows, files): the log, and undoing a file change.
+    Actions {
+        #[command(subcommand)]
+        cmd: Option<hands_cli::ActionsCmd>,
+        /// How many, newest first.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Only this action (shell, run, windows, claude, files, keys, screen, sudo).
+        #[arg(long)]
+        of: Option<String>,
+    },
     /// Backups, rollback and changes to herself (docs/SELF-CARE.md): works with the daemon down.
     Heal {
         #[command(subcommand)]
@@ -700,6 +712,9 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
         Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),
+        Cmd::Actions { cmd, limit, of } => {
+            return hands_cli::run(cli, paths, cmd.as_ref(), *limit, of.as_deref())
+        }
         Cmd::Voice { cmd } => return voice::run(cli, paths, cmd),
         Cmd::Listen { cmd } => return voice::listen(cli, paths, cmd),
         Cmd::Mcp {

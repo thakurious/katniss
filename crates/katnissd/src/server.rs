@@ -416,6 +416,8 @@ pub(crate) fn handle(
         "t3_connect" => done(id, crate::t3_ops::connect(d, p)),
         // Self-care (A31, D65): her backups, repairs and changes to herself, one op by `action`.
         "heal" => done(id, tokio::task::block_in_place(|| crate::selfcare::op(d, p))),
+        // Her hands (A32, D66): one op by `action`; the host decides run, ask or refuse.
+        "hands" => done(id, tokio::task::block_in_place(|| crate::hands::op(d, p))),
         "social_status" => done(id, crate::social::status(d)),
         "social_app" => done(id, crate::social::store_app(d, p)),
         "social_connect" => done(id, crate::social::connect(d, p)),
@@ -642,6 +644,32 @@ fn assistant_call(
         if let Some(k) = k {
             req.params.insert("turn".into(), json!(k));
         }
+    }
+    // Her hands act for the turn that asked: the host knows which turn it is, and which turns read outside text (§10.4).
+    if req.op == "hands" && conv != 0 {
+        req.params.entry("conversation").or_insert(json!(conv));
+        let k = if crate::assistant::director::on(d) {
+            Some(format!(
+                "request:{}",
+                crate::assistant::director::request_no()
+            ))
+        } else {
+            engine::turn_key(conv)
+        };
+        if let Some(k) = k {
+            req.params.insert("turn".into(), json!(k));
+        }
+    }
+    if conv != 0 && crate::hands::taints(&req.op, &req.params) {
+        let k = if crate::assistant::director::on(d) {
+            Some(format!(
+                "request:{}",
+                crate::assistant::director::request_no()
+            ))
+        } else {
+            engine::turn_key(conv)
+        };
+        crate::hands::taint(conv, k);
     }
     let req = &req;
     let (target, op, params) = if req.op == "panel_call" {

@@ -43,6 +43,7 @@ pub struct Config {
     pub mcp: Mcp,
     pub assistant: Assistant,
     pub routines: Routines,
+    pub hands: Hands,
     pub social: Social,
     pub t3: T3,
 }
@@ -471,6 +472,9 @@ pub struct Assistant {
     /// She may back herself up, go back, and build changes to herself (A31, D65). Off until the person turns it on:
     /// the `heal` tool isn't offered to her and the daemon refuses its ops.
     pub self_care: bool,
+    /// She may act on the laptop: shell, programs, windows, files, keys, screen, root (A32, D66). Off until the person
+    /// turns it on: the `hands` tool isn't offered to her and the daemon refuses its ops.
+    pub system_control: bool,
     /// Only the person's own voice is acted on (A17.11 part 2): a request whose voice isn't theirs is dropped, one
     /// that is close is asked again, and a spoken yes in another voice confirms nothing. Needs a voiceprint
     /// (`katniss voice enroll`); off until the person turns it on.
@@ -507,6 +511,7 @@ impl Default for Assistant {
             speak: true,
             console_mini: false,
             self_care: false,
+            system_control: false,
             voice_check: false,
             wake_word: false,
             wake_ac_only: false,
@@ -514,6 +519,43 @@ impl Default for Assistant {
             watch_hours: 24,
             mode: "director".into(),
             compact_tokens: 120_000,
+        }
+    }
+}
+
+/// Her hands (A32, D66): which rails ask for the person's yes. `ask` or `run`; the three the person named start at `ask`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hands {
+    /// Deleting or overwriting something that was there.
+    pub rail_delete: String,
+    /// Stopping, restarting or signalling a process, a unit or a window.
+    pub rail_process: String,
+    /// Reaching other people or services: sending, posting, pushing, connecting.
+    pub rail_outside: String,
+    /// Installing software.
+    pub rail_install: String,
+    /// Running other code (scripts, `make`, `cargo run`).
+    pub rail_exec: String,
+    /// A command or program she can't read.
+    pub rail_unknown: String,
+    /// Making or changing files (inside the sandbox).
+    pub rail_write: String,
+    /// How long one yes to look at a window lasts (minutes); 0 asks every time.
+    pub look_minutes: u32,
+}
+
+impl Default for Hands {
+    fn default() -> Self {
+        Self {
+            rail_delete: "ask".into(),
+            rail_process: "ask".into(),
+            rail_outside: "ask".into(),
+            rail_install: "ask".into(),
+            rail_exec: "ask".into(),
+            rail_unknown: "ask".into(),
+            rail_write: "run".into(),
+            look_minutes: 10,
         }
     }
 }

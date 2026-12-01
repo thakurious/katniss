@@ -1882,6 +1882,52 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Re-run CI on the auth thread."), say("Re-run the lint check.")],
         ..BASE
     },
+    // ---- Her hands (A32, D66): the laptop, by one op; the host decides run, ask or refuse ----
+    Capability {
+        op: "hands",
+        variant: Some("log"),
+        what: "What she did with her hands lately, newest first.",
+        class: Class::Read,
+        args: "how many; of: shell, run, windows, claude; since_hours",
+        examples: &[say("What did you do on my laptop today?"), say("Show the last commands you ran.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("windows"),
+        what: "Windows: list what is open (apps and handles, never titles), focus, move to a workspace, switch workspace, float, close.",
+        class: Class::Outside,
+        args: "list|focus|move|workspace|float|close; the window by app, handle or words of its title; a workspace number",
+        examples: &[say("What do I have open?"), say("Put Slack on workspace 3."), say("Go to workspace 2.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("shell"),
+        what: "Run a command line as the person, in a sandbox that keeps her own files read-only. The host reads it: looks and file-making run, deleting, reaching other people, touching processes, installing and anything unreadable wait for a yes.",
+        class: Class::Outside,
+        args: "the command; the folder; a timeout in seconds",
+        examples: &[say("How much disk is left?"), say("Run the tests in katniss.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("run"),
+        what: "Open an installed app by name, or start a program with arguments (no shell).",
+        class: Class::Outside,
+        args: "the app by name, or a program and its arguments",
+        examples: &[say("Open Firefox."), say("Start htop in a terminal.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("claude"),
+        what: "A Claude session: in a terminal in a folder (terminal), one claude -p call (headless, uses the subscription), or a coding thread (use coding_start).",
+        class: Class::Outside,
+        args: "terminal, headless or thread; the folder; a first prompt",
+        examples: &[say("Open Claude in the katniss folder."), say("Ask Claude to summarize this repo.")],
+        ..BASE
+    },
     // ---- Self-care (A31, D65): her backups, repairs and changes to herself ----
     Capability {
         op: "heal",
@@ -3435,6 +3481,11 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("t3_project_add", "path:str, repo:str, title:str, model:str"),
     ("t3_pr_reply", "thread:str!, body:str!, review_thread:str, resolved:bool, project:str"),
     ("t3_ci_rerun", "thread:str!, check:str, project:str"),
+    ("hands{log}", "action:enum(log)!, limit:int, of:str, since_hours:int"),
+    ("hands{windows}", "action:enum(windows)!, do:enum(list|focus|move|workspace|float|close), target:str, workspace:int, mode:enum(toggle|on|off)"),
+    ("hands{shell}", "action:enum(shell)!, command:str!, cwd:str, timeout:int"),
+    ("hands{run}", "action:enum(run)!, app:str, program:str, args:list, cwd:str, wait:bool"),
+    ("hands{claude}", "action:enum(claude)!, mode:enum(terminal|headless|thread), prompt:str, cwd:str"),
     ("heal{status}", "action:enum(status)!"),
     ("heal{diagnose}", "action:enum(diagnose)!"),
     ("heal{backup}", "action:enum(backup)!, label:str, everything:bool"),

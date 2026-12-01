@@ -189,6 +189,12 @@ impl Server {
     }
 
     /// The director's tools (A22.5): hers, with her topics and `say`, without the streams' tools.
+    /// Adds the tool for her hands (`assistant.system_control`, D66).
+    pub fn with_system_control(mut self) -> Self {
+        self.tools.extend(assistant::system_control());
+        self
+    }
+
     /// Adds the tool for her own care (`assistant.self_care`, D65).
     pub fn with_self_care(mut self) -> Self {
         self.tools.extend(assistant::self_care());
@@ -467,6 +473,9 @@ pub fn run(
         };
         if config.assistant.self_care {
             server = server.with_self_care();
+        }
+        if config.assistant.system_control {
+            server = server.with_system_control();
         }
     }
     let daemon = match assistant {

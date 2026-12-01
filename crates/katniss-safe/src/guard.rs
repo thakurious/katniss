@@ -4,9 +4,13 @@
 /// The safe machinery and the rules about it. A change that touches one is refused, not previewed.
 pub const PROTECTED: &[&str] = &[
     "crates/katniss-safe/",
+    "crates/katniss-hands/",
+    "crates/katniss-root/",
+    "crates/katnissd/src/hands",
     "docs/SELF-CARE.md",
     "crates/katnissd/src/selfcare",
     "crates/katniss/src/heal",
+    "crates/katniss/src/hands",
     "scripts/rollback",
     ".github/",
 ];

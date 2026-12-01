@@ -346,3 +346,15 @@ the live server's own tool schemas and replies (read-only calls: `t3_thread_list
   {threadId, action: rename|regenerate_title, title}`; `t3_thread_configure {threadId, modelSelection}` (no
   `modelSelection` reads it); `t3_queue {threadId, action, queuedRunId, text, beforeRunId, targetRunId}`;
   `pull_request_merge` requires `expectedHeadSha`; `pull_request_create`/`update` work only inside a thread.
+
+## Hyprland 0.56 Lua dispatch (probed live 2026-12-01 for the hands, D66)
+
+`hyprctl dispatch '<lua expr>'` returns `ok` or `error: …` (errors name the expected fields); `hyprctl eval` returns only `ok`.
+Verified accepted shapes: `hl.dsp.focus({ window = "address:0x…" })` (also `direction`, `monitor`, `urgent_or_last`, `last`, and
+`workspace` as in the shipped binds), `hl.dsp.window.float({ action = "toggle|enable|disable", window = "address:0x…" })`,
+`hl.dsp.window.move({ workspace = N })` (**no `window` field**: it moves the active window, so focus first; also `direction`,
+`x`+`y`, `into_group`, `out_of_group`), `hl.dsp.window.close()` (the user's own bind), `hl.dsp.cursor.move({ x, y })`,
+`hl.dsp.send_shortcut({ mods, key, window })`, `hl.dsp.send_key_state({ mods, key, state = "down|up|repeat", window })`,
+`hl.dsp.pass({ window })`. **Careful:** an unknown field is ignored, not rejected, by `window.close` and `window.fullscreen`
+(`close({bogus=1})` returned `ok`): never probe a dispatcher that acts on the active window. `fullscreen`'s fields are not
+known (not offered). Whether `send_shortcut` takes `key = "mouse:272"` for a click is **not verified live** (it would click).

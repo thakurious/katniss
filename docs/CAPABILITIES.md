@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 134 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 139 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -533,6 +533,11 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `t3_project_add` | outside | — | a folder (~/Work/foo) or a repository (owner/name) | none | "Add ~/Work/foo as a project." | op-only |
 | `t3_pr_reply` | outside | — | the thread by title or branch; what to say | none | "Reply on the PR that the naming is fixed." | op-only |
 | `t3_ci_rerun` | outside | — | the thread by title or branch; optionally the check | none | "Re-run CI on the auth thread." | op-only |
+| `hands{log}` | read | — | how many; of: shell, run, windows, claude; since_hours | none | "What did you do on my laptop today?" | op-only |
+| `hands{windows}` | outside | — | list|focus|move|workspace|float|close; the window by app, handle or words of its title; a workspace number | none | "What do I have open?" | op-only |
+| `hands{shell}` | outside | — | the command; the folder; a timeout in seconds | none | "How much disk is left?" | op-only |
+| `hands{run}` | outside | — | the app by name, or a program and its arguments | none | "Open Firefox." | op-only |
+| `hands{claude}` | outside | — | terminal, headless or thread; the folder; a first prompt | none | "Open Claude in the katniss folder." | op-only |
 | `heal{status}` | read | — | none | none | "Are you backed up?" | op-only |
 | `heal{diagnose}` | read | — | none | none | "Is something wrong with you?" | op-only |
 | `heal{backup}` | local | nothing to undo: a backup only adds a copy, and the oldest are removed by the retention rules | a label; everything for the database | none | "Back yourself up." | op-only |

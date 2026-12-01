@@ -283,6 +283,8 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
         "t3" => crate::t3_ops::confirmed(d, &claimed),
         // Her own backups and changes (A31, D65): the person's yes starts the protocol, detached.
         "self" => crate::selfcare::confirmed(d, &claimed),
+        // Her hands (A32, D66): the person's yes runs exactly the call that was previewed, classified again.
+        "hands" => crate::hands::confirmed(d, &claimed),
         other => Err(format!("{other} has no write-back")),
     };
     let error = outcome.as_ref().err().cloned();
