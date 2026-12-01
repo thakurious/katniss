@@ -823,5 +823,5 @@ dependencies; no other new crate, no JavaScript framework.
 it to the iPhone? (d) the iPhone's iOS version (18.4+ allows Declarative Web Push) and Face ID? (e) push line "short redacted
 line" (as asked) or "generic" by default? (f) no speaker check and no spoken yes on the phone: agreed? (g) the list refused on the
 phone, and the slide for the five irreversible ones: right? (h) run spike W0 (15 minutes by hand) before any watch work, and accept a
-read-only watch if it fails? (i) room in her tool list (69 989 of 70 000 bytes) for one `phone` tool; (j) sign off the canvas.
+read-only watch if it fails? (i) room in her tool list (69 989 of 70 000 bytes when last measured) for one `phone` tool; (j) sign off the canvas (a private Claude Design canvas).
 Nothing is built, installed or exposed until the human answers.

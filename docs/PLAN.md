@@ -4373,7 +4373,10 @@ state (screenshots), island harness 54 ok, the running-name test.
 The human (2026-12-01): "control Katniss via my iPhone … give commands via both voice and text … its UI will also need to be built
 (use Claude Design)", and "is it somehow possible to access Katniss via Apple Watch?". Not wanted: a Telegram/Slack bot or any
 third-party relay (privacy), iMessage. Designed on the canvas **"Katniss on the phone and the watch"** (Claude Design,
-a private Claude Design canvas): the human signs it off before anything is built.
+a private Claude Design canvas; private until the human shares it): iPhone portrait 393×852, dark and light, from
+the Trowel design system's tokens. Boards: 1A–1C first run (install, pair, allow); 2A–2D the console (deck, hold to talk, working,
+receipts); 3A–3D confirm by tap, slide, refusal, away; 4A–4D Inbox, opened from a push, Today, the lock screen; 5A–5C Settings,
+what the phone may do, the Siri shortcut; 6A–6C light theme; 7 Apple Watch. The human signs it off before anything is built.
 
 **Recommendation, in one paragraph.** One authenticated HTTPS gateway reachable only over the human's tailnet (`tailscale serve`,
 never Funnel) that exposes the *same socket ops* the console uses, with the daemon (not the gateway) deciding what a phone may do,
@@ -4554,7 +4557,7 @@ build, and the default for anything new that is `person-only`, `hands`, `heal`, 
   `"phone_voice"` (accepted next to `voice|typed|cli`), `speak: false` forced.
 - Ops, each with a capability entry and `said` (V2, V8): `phone_pair`, `phone_list`, `phone_revoke`, `phone_pause`, `phone_test`
   (a test push), `phone_state` (what the phone's `GET /v1/state` assembles). **One tool**, `phone {action}`, like `heal` and `hands`;
-  her tool list is at 69 989 of 70 000 bytes, so **room is made first** (A22.5's diet; the step-2 acceptance is the budget test
+  her tool list was at 69 989 of 70 000 bytes when last measured (PROGRESS 2026-12-01 noon; `hands` and `heal` came after), so **room is made first** (A22.5's diet; the step-2 acceptance is the budget test
   passing with it in). Until then `phone` is reachable from the CLI, the panel and the phone's settings, with its capability row
   stating the budget reason.
 - `push.rs` (below), `ears` takes audio from the phone (A33.8), a `presence` signal (idle, locked, lid closed, console touched
