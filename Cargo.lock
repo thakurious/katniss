@@ -1067,6 +1067,7 @@ dependencies = [
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",
+ "katniss-root",
  "katniss-safe",
  "rusqlite",
  "serde",
@@ -1235,6 +1236,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "katniss-root"
+version = "0.1.0"
+
+[[package]]
 name = "katniss-safe"
 version = "0.1.0"
 dependencies = [
@@ -1274,6 +1279,7 @@ dependencies = [
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",
+ "katniss-root",
  "katniss-safe",
  "katniss-vault",
  "rusqlite",

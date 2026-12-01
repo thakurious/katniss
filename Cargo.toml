@@ -4,6 +4,7 @@ members = [
     "crates/katniss-core",
     "crates/katniss-safe",
     "crates/katniss-hands",
+    "crates/katniss-root",
     "crates/katniss-collect",
     "crates/katniss-llm",
     "crates/katniss-connect",
@@ -37,6 +38,7 @@ katniss-panel-link = { path = "crates/katniss-panel-link" }
 katniss-audio = { path = "crates/katniss-audio" }
 katniss-safe = { path = "crates/katniss-safe" }
 katniss-hands = { path = "crates/katniss-hands" }
+katniss-root = { path = "crates/katniss-root" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

@@ -10,6 +10,7 @@ publish.workspace = true
 katniss-core = { workspace = true }
 katniss-safe = { workspace = true }
 katniss-hands = { workspace = true }
+katniss-root = { workspace = true }
 katniss-collect = { workspace = true }
 katniss-audio = { workspace = true }
 katniss-vault = { workspace = true }

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 144 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 146 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -543,6 +543,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `hands{keys}` | outside | — | the window; text, or a combo like ctrl+shift+t | none | "Type my address into that form." | op-only |
 | `hands{click}` | outside | — | the window; x and y; left, right or middle | none | "Click the Save button." | op-only |
 | `hands{screen}` | outside | — | window or screen; which window; do stop to stop looking | none | "Look at this window and tell me what's wrong." | op-only |
+| `hands{root}` | outside | — | kind: service, install, remove, timezone, journal; the unit, package names, zone | none | "Restart Bluetooth." | op-only |
+| `hands{sudo}` | outside | — | the command | none | "Update the whole system as root." | op-only |
 | `heal{status}` | read | — | none | none | "Are you backed up?" | op-only |
 | `heal{diagnose}` | read | — | none | none | "Is something wrong with you?" | op-only |
 | `heal{backup}` | local | nothing to undo: a backup only adds a copy, and the oldest are removed by the retention rules | a label; everything for the database | none | "Back yourself up." | op-only |

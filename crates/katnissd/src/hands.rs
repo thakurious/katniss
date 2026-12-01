@@ -30,6 +30,7 @@ type PanelHook = Arc<dyn Fn(&str, Value) -> Result<Value, String>>;
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static ROOT_HELPER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static EXEC: std::cell::RefCell<Option<Arc<dyn Exec>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static PANEL: std::cell::RefCell<Option<PanelHook>> = const { std::cell::RefCell::new(None) };
 }
@@ -159,7 +160,7 @@ pub fn op(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// lifts a refusal).
 fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     match str_of(p, "action").ok_or_else(|| {
-        bad("\"action\" is log, windows, shell, run, claude, files, undo, keys, click or screen")
+        bad("\"action\" is log, windows, shell, run, claude, files, undo, keys, click, screen, root or sudo")
     })? {
         "log" => action_log(d, p),
         "windows" => action_windows(d, p, confirmed),
@@ -171,6 +172,8 @@ fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
         "keys" => action_keys(d, p, confirmed),
         "click" => action_click(d, p, confirmed),
         "screen" => action_screen(d, p, confirmed),
+        "root" => action_root(d, p, confirmed),
+        "sudo" => action_sudo(d, p, confirmed),
         other => Err(bad(format!("{other:?} isn't a hands action"))),
     }
 }
@@ -1517,6 +1520,192 @@ fn action_screen(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResul
         r["said"].as_str().unwrap_or("")
     ));
     Ok(r)
+}
+
+// ---- root ----------------------------------------------------------------------------------------------------------
+
+fn helper_installed() -> bool {
+    #[cfg(test)]
+    {
+        ROOT_HELPER.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        std::path::Path::new(katniss_root::HELPER_PATH).is_file()
+            && std::path::Path::new(katniss_root::SUDOERS_PATH).exists()
+    }
+}
+
+/// `root {kind: service|install|remove|timezone|journal, …}`: the helper's named actions (A20 path 1). The helper checks
+/// every argument again; with no password, so the rails (not a dialog) are what stop a mishearing.
+fn action_root(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_root::{Action, Verb};
+    let kind = str_of(p, "kind")
+        .ok_or_else(|| bad("\"kind\" is service, install, remove, timezone or journal"))?;
+    let strs = |k: &str| -> Vec<String> {
+        p.get(k)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut args: Vec<String> = vec![kind.to_string()];
+    match kind {
+        "service" => {
+            args.push(str_of(p, "verb").unwrap_or("status").to_string());
+            args.push(
+                str_of(p, "unit")
+                    .ok_or_else(|| bad("\"unit\" is required"))?
+                    .to_string(),
+            );
+        }
+        "install" | "remove" => args.extend(strs("names")),
+        "timezone" => args.push(
+            str_of(p, "tz")
+                .ok_or_else(|| bad("\"tz\" (like Asia/Kolkata) is required"))?
+                .to_string(),
+        ),
+        "journal" => {
+            for (k, flag) in [("lines", "--lines"), ("boot", "--boot")] {
+                if let Some(n) = p.get(k).and_then(Value::as_i64) {
+                    args.push(flag.into());
+                    args.push(n.to_string());
+                }
+            }
+            if let Some(u) = str_of(p, "unit") {
+                args.push("--unit".into());
+                args.push(u.to_string());
+            }
+        }
+        other => {
+            return Err(bad(format!(
+                "{other:?} isn't a root action: service, install, remove, timezone or journal"
+            )))
+        }
+    }
+    let action = match katniss_root::parse(&args) {
+        Ok(a) => a,
+        Err(why) => {
+            return Ok(json!({"refused": true, "said": format!("I won't: {why}."), "why": why}))
+        }
+    };
+    if !helper_installed() {
+        return Ok(
+            json!({"found": false, "said": "I can't do that yet: root actions need a one-time install of my root helper. Run `katniss setup root` and type your password in the system's dialog."}),
+        );
+    }
+    let mut v = Verdict::default();
+    v.found.push(match &action {
+        Action::Journal { .. } => (Reach::Read, "reads the system journal".into()),
+        Action::Service {
+            verb: Verb::Status, ..
+        } => (Reach::Read, "looks at a service".into()),
+        Action::Service { .. } => (
+            Reach::Process,
+            format!("{} (a system service)", action.words()),
+        ),
+        Action::Install(_) | Action::Timezone(_) => (
+            Reach::Install,
+            format!("{} (changes the system)", action.words()),
+        ),
+        Action::Remove(_) => (
+            Reach::Delete,
+            format!("{} (removes software)", action.words()),
+        ),
+    });
+    let spec = Spec {
+        action: "root",
+        what: action.words(),
+        verdict: v,
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let mut argv = vec![
+        "sudo".to_string(),
+        "-n".into(),
+        katniss_root::HELPER_PATH.into(),
+    ];
+    argv.extend(args);
+    let out = machine()
+        .run(&Run {
+            argv,
+            timeout: Some(Duration::from_secs(300)),
+            ..Run::default()
+        })
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    let said = if out.ok() {
+        format!("Done: {}.", action.words())
+    } else {
+        format!(
+            "That failed (exit {}).",
+            out.code.map_or("?".into(), |c| c.to_string())
+        )
+    };
+    finish(d, p, &spec, &ran, &out, began, said)
+}
+
+/// `sudo {command}`: any other command as root (A20 path 2). Always a preview with the exact line; on the yes the daemon runs
+/// it with `pkexec`, so **the system's own dialog asks for the password and the person types it there**: it never passes
+/// through her, the daemon or the log. What is never allowed (her own files, the boot, users, disks, the lock screen) is
+/// refused here too.
+fn action_sudo(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let line = str_of(p, "command").ok_or_else(|| bad("\"command\" is required"))?;
+    let cwd = d.paths.home.clone();
+    let mut verdict = classify(d, line, &cwd);
+    // Root is the point here; the rest of what the line reaches is what the preview says.
+    verdict.found.retain(|(r, _)| !matches!(r, Reach::Root));
+    if verdict.found.is_empty() {
+        verdict.found.push((Reach::Read, "nothing else".into()));
+    }
+    let spec = Spec {
+        action: "sudo",
+        what: line.to_string(),
+        verdict,
+        cwd: Some(cwd.clone()),
+        always_ask: Some(
+            "this runs as root: you type your password in the system's own dialog, never to me"
+                .into(),
+        ),
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let out = machine()
+        .run(&Run {
+            argv: vec![
+                "pkexec".into(),
+                "/usr/bin/bash".into(),
+                "-c".into(),
+                line.to_string(),
+            ],
+            cwd: Some(cwd),
+            timeout: Some(Duration::from_secs(300)),
+            ..Run::default()
+        })
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    let said = match out.code {
+        Some(0) => "Done, as root.".to_string(),
+        Some(126) | Some(127) => {
+            "The password dialog was dismissed or the password was wrong, so nothing ran."
+                .to_string()
+        }
+        c => format!(
+            "It failed (exit {}).",
+            c.map_or("?".into(), |c| c.to_string())
+        ),
+    };
+    finish(d, p, &spec, &ran, &out, began, said)
 }
 
 // ---- the person's yes ------------------------------------------------------------------------------------------------

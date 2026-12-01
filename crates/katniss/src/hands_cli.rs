@@ -77,3 +77,61 @@ pub fn run(
     }
     Ok(ExitCode::SUCCESS)
 }
+
+/// `katniss setup root` (docs/SELF-CARE.md §10.5): shows the script; with `--yes` runs it through `pkexec`, so the system's own
+/// dialog asks for the password once. Nothing is installed without both `--yes` and that password.
+pub fn setup_root(
+    cli: &crate::Cli,
+    yes: bool,
+    remove: bool,
+    helper: Option<&std::path::Path>,
+) -> anyhow::Result<ExitCode> {
+    let script = if remove {
+        katniss_root::remove_script()
+    } else {
+        let src = match helper {
+            Some(h) => h.to_path_buf(),
+            None => std::env::current_exe()?.with_file_name("katniss-root"),
+        };
+        if !src.is_file() {
+            anyhow::bail!("there is no katniss-root at {} (build it: cargo build --release -p katniss-root, or pass --helper)", src.display());
+        }
+        let user =
+            std::env::var("USER").map_err(|_| anyhow::anyhow!("who are you? $USER isn't set"))?;
+        katniss_root::install_script(&user, &src.to_string_lossy())
+            .map_err(|e| anyhow::anyhow!(e))?
+    };
+    if !yes {
+        crate::print(
+            cli.json,
+            &serde_json::json!({"script": script, "run": false}),
+            || {
+                format!("This script would run as root (through the system's password dialog):\n\n{script}\nRun again with --yes to do it{}.\n", if remove { "" } else { "; `katniss setup root --remove` takes it away again" })
+            },
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    let status = std::process::Command::new("pkexec")
+        .args(["/usr/bin/sh", "-c", &script])
+        .status()?;
+    crate::print(
+        cli.json,
+        &serde_json::json!({"ok": status.success()}),
+        || {
+            if status.success() {
+                if remove {
+                    "The root helper is removed.\n".into()
+                } else {
+                    "The root helper is installed. Named root actions now need no password; anything else asks in the system's dialog.\n".to_string()
+                }
+            } else {
+                "That didn't finish (the dialog was dismissed, the password was wrong, or the script failed). Nothing half-done is left: the script stops at the first error.\n".to_string()
+            }
+        },
+    );
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}

@@ -776,3 +776,143 @@ fn a_look_needs_a_yes_covers_that_window_for_a_while_and_can_be_stopped() {
     // A look taints the turn: what a screen says is from outside.
     let _ = op(&d, &m(json!({"action": "screen", "do": "stop"})));
 }
+
+// ---- root ----------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn named_root_actions_need_the_helper_and_the_helper_checks_again() {
+    let d = daemon("root", "");
+    let f = fake();
+    ROOT_HELPER.with(|h| h.set(false));
+    let r = op(&d, &m(json!({"action": "root", "kind": "journal"}))).unwrap();
+    assert!(
+        r["said"].as_str().unwrap().contains("katniss setup root"),
+        "{r}"
+    );
+    assert!(ran(&f).is_empty());
+    ROOT_HELPER.with(|h| h.set(true));
+    // A read runs at once, through the helper, with no password.
+    let r = op(
+        &d,
+        &m(json!({"action": "root", "kind": "journal", "lines": 20})),
+    )
+    .unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert_eq!(
+        ran(&f),
+        vec!["sudo -n /usr/local/lib/katniss/katniss-root journal --lines 20"]
+    );
+    // Restarting a service is a process rail; installing is an install rail: previews first.
+    let p = op(&d, &m(json!({"action": "root", "kind": "service", "verb": "restart", "unit": "bluetooth.service"}))).unwrap();
+    assert!(
+        p["preview"]
+            .as_str()
+            .unwrap()
+            .contains("restart bluetooth.service"),
+        "{p}"
+    );
+    let p2 = op(
+        &d,
+        &m(json!({"action": "root", "kind": "install", "names": ["htop"]})),
+    )
+    .unwrap();
+    assert!(p2["preview"].is_string());
+    assert_eq!(ran(&f).len(), 1, "nothing more ran before the yes");
+    yes(&d, &p).unwrap();
+    assert_eq!(
+        ran(&f).last().unwrap(),
+        "sudo -n /usr/local/lib/katniss/katniss-root service restart bluetooth.service"
+    );
+    // What the helper would refuse is refused here before it is asked.
+    for call in [
+        json!({"action": "root", "kind": "service", "verb": "restart", "unit": "katnissd.service"}),
+        json!({"action": "root", "kind": "remove", "names": ["linux"]}),
+        json!({"action": "root", "kind": "install", "names": ["-y", "x"]}),
+        json!({"action": "root", "kind": "timezone", "tz": "../../etc/passwd"}),
+    ] {
+        let r = op(&d, &m(call.clone())).unwrap();
+        assert_eq!(r["refused"], true, "{call}: {r}");
+    }
+    ROOT_HELPER.with(|h| h.set(false));
+}
+
+#[test]
+fn any_other_root_command_is_a_preview_and_runs_through_pkexec_so_the_password_is_typed_in_the_systems_dialog(
+) {
+    // Even with every rail on run, a root command asks.
+    let d = daemon("sudo", "[hands]\nrail_delete = \"run\"\nrail_unknown = \"run\"\nrail_exec = \"run\"\nrail_install = \"run\"\nrail_process = \"run\"\nrail_outside = \"run\"\n");
+    let f = fake();
+    let p = op(
+        &d,
+        &m(json!({"action": "sudo", "command": "pacman -Syu --noconfirm"})),
+    )
+    .unwrap();
+    let text = p["preview"].as_str().unwrap();
+    assert!(
+        text.contains("pacman -Syu --noconfirm")
+            && text.contains("type your password in the system's own dialog, never to me"),
+        "{text}"
+    );
+    assert!(ran(&f).is_empty(), "nothing before the yes");
+    assert!(p["said"].as_str().unwrap().contains("Go ahead?"));
+    let r = yes(&d, &p).unwrap();
+    assert_eq!(r["said"], "Done, as root.");
+    // pkexec, not sudo: the polkit agent draws the dialog; no password is passed by us (there is no stdin).
+    let call = f
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.argv[0] == "pkexec")
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        call.argv,
+        ["pkexec", "/usr/bin/bash", "-c", "pacman -Syu --noconfirm"]
+    );
+    assert!(call.stdin.is_none());
+    assert_eq!(log(&d).read(1, None, None)[0]["tier"], "ran_after_yes");
+    // A dismissed dialog is said, not hidden.
+    let f = fake();
+    f.answer(
+        "pkexec",
+        Out {
+            code: Some(126),
+            ..Out::default()
+        },
+    );
+    let p = op(&d, &m(json!({"action": "sudo", "command": "ls /root"}))).unwrap();
+    assert!(yes(&d, &p).unwrap()["said"]
+        .as_str()
+        .unwrap()
+        .contains("dialog was dismissed"));
+    // What root may never do: refused before any dialog, and after a forged yes.
+    for cmd in [
+        "rm -rf /",
+        "visudo",
+        "mkfs.ext4 /dev/sda1",
+        "grub-install /dev/sda",
+        "useradd x",
+        "echo x > /home/u/.local/bin/katnissd",
+        "dd if=/dev/zero of=/dev/nvme0n1",
+        "reboot",
+    ] {
+        let r = op(&d, &m(json!({"action": "sudo", "command": cmd}))).unwrap();
+        assert!(
+            r["refused"] == true || r["preview"].is_string(),
+            "{cmd}: {r}"
+        );
+    }
+    for cmd in [
+        "rm -rf /",
+        "visudo",
+        "mkfs.ext4 /dev/sda1",
+        "grub-install /dev/sda",
+        "useradd x",
+        "dd if=/dev/zero of=/dev/nvme0n1",
+        "reboot",
+    ] {
+        let r = op(&d, &m(json!({"action": "sudo", "command": cmd}))).unwrap();
+        assert_eq!(r["refused"], true, "{cmd}: {r}");
+    }
+}

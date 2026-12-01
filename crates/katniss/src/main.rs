@@ -74,6 +74,20 @@ enum SetupCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Install (or `--remove`) her root helper: one root-owned program and one sudoers line, so named root actions (restart
+    /// Bluetooth, install a repo package, set the time zone, read the journal) need no password. Shows the script and stops
+    /// unless `--yes`; with it, the system's own password dialog asks you once (docs/SELF-CARE.md §10.5).
+    Root {
+        /// Run the script (through pkexec).
+        #[arg(long)]
+        yes: bool,
+        /// Take the helper and the sudoers line away again.
+        #[arg(long)]
+        remove: bool,
+        /// The katniss-root binary to install (default: the one beside this katniss).
+        #[arg(long)]
+        helper: Option<std::path::PathBuf>,
+    },
     /// Bind SUPER+ALT+R (record) and SUPER+ALT+M (mark a moment) in Hyprland (writes ~/.config/hypr/katniss.lua and one line in bindings.lua after asking).
     Keys {
         /// Don't ask.
@@ -587,6 +601,14 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Setup {
             cmd: SetupCmd::Keys { yes },
         } => return setup::keys(paths, *yes),
+        Cmd::Setup {
+            cmd:
+                SetupCmd::Root {
+                    yes,
+                    remove,
+                    helper,
+                },
+        } => return hands_cli::setup_root(cli, *yes, *remove, helper.as_deref()),
         Cmd::Setup {
             cmd: SetupCmd::Mcp { agent, apply, yes },
         } => return mcp::setup::run(paths, agent.as_deref(), *apply, *yes),

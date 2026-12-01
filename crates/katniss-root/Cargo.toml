@@ -1,0 +1,18 @@
+[package]
+name = "katniss-root"
+description = "The root helper (A20, D53, D66): runs only a short list of typed actions, as root, through one sudoers drop-in. It trusts nothing from the daemon: every argument is checked again here. No dependencies on purpose."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "katniss_root"
+path = "src/lib.rs"
+
+[[bin]]
+name = "katniss-root"
+path = "src/main.rs"
+
+[lints]
+workspace = true

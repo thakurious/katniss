@@ -1973,6 +1973,24 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Look at this window and tell me what's wrong."), say("Fill in the form in Chrome, step by step.")],
         ..BASE
     },
+    Capability {
+        op: "hands",
+        variant: Some("root"),
+        what: "A named root action through the helper: start, stop or restart a system service from a short list, install or remove a repo package, set the time zone, read the system journal. The helper checks again and refuses the rest.",
+        class: Class::Outside,
+        args: "kind: service, install, remove, timezone, journal; the unit, package names, zone",
+        examples: &[say("Restart Bluetooth."), say("Install htop."), say("Show me the last kernel messages.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("sudo"),
+        what: "Any other command as root: always a preview with the exact line; the person types their password in the system's own dialog, never to her. The boot, users, disks, PAM and her own files are refused.",
+        class: Class::Outside,
+        args: "the command",
+        examples: &[say("Update the whole system as root."), say("Edit that file in /etc.")],
+        ..BASE
+    },
     // ---- Self-care (A31, D65): her backups, repairs and changes to herself ----
     Capability {
         op: "heal",
@@ -3535,6 +3553,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("hands{keys}", "action:enum(keys)!, target:str, text:str, combo:str"),
     ("hands{click}", "action:enum(click)!, target:str, x:int!, y:int!, button:enum(left|right|middle)"),
     ("hands{screen}", "action:enum(screen)!, what:enum(window|screen), target:str, do:enum(stop)"),
+    ("hands{root}", "action:enum(root)!, kind:enum(service|install|remove|timezone|journal)!, verb:enum(start|stop|restart|status), unit:str, names:list, tz:str, lines:int, boot:int"),
+    ("hands{sudo}", "action:enum(sudo)!, command:str!"),
     ("hands{claude}", "action:enum(claude)!, mode:enum(terminal|headless|thread), prompt:str, cwd:str"),
     ("heal{status}", "action:enum(status)!"),
     ("heal{diagnose}", "action:enum(diagnose)!"),
