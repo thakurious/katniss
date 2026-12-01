@@ -178,7 +178,10 @@ Item {
     return true
   }
   // As many tabs as fit beside the close button; the visible one always among them, the rest counted.
-  readonly property int maxTabs: Math.max(1, Math.floor((root.width - Tokens.px(96)) / Tokens.px(158)))
+  // As many as fit in the strip left of its buttons and the deck's counter (live, 2026-12-01: a tab was cut mid-word
+  // under the counter).
+  // A tab is at most 184 (its title 118, glyph, × and padding); + and +N keep 64.
+  readonly property int maxTabs: Math.max(1, Math.floor((tabRow.width - Tokens.px(64)) / Tokens.px(184)))
   readonly property var shownTabs: {
     const all = root.tabs
     if (all.length <= root.maxTabs)
