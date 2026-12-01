@@ -140,7 +140,7 @@ fake-model test per capability; and golden tests for the protocol with a fake ho
 - Not magic: a change that passes the gate and is healthy for 10 minutes can still be wrong; that is what "roll it back"
   is for, and why the snapshot is kept for a week.
 
-## 10. Her hands: the whole system, not only herself (proposal A32, D66; asked 2026-12-01, **not built, waiting for the human**)
+## 10. Her hands: the whole system, not only herself (A32, D66; asked 2026-12-01, **approved and built on the branch, not installed or enabled**)
 
 The human's ask: "control my whole system and do basically anything I would do manually, including handling apps and having
 shell access. Anything that does not need sudo it can do itself. For sudo it should ask me for the password. Keep the safety
@@ -290,3 +290,51 @@ on failure); the QML check beyond `qmllint` (the offscreen harness isn't in the 
 **deletion** in a change isn't applied (the apply writes files; only a restore removes added ones); she is told a
 verify finished by a desktop notification and `heal_status`, not yet by an A18 announcement; the thread's own summary
 isn't yet read back into the change record.
+
+## 11. Her hands as built (2026-12-01, branch `t3/thread-organize-self-heal`)
+
+The human approved all of §10.9 ("because this is his personal computer"), with: the polkit dialog (no password prompt of
+her own), the preview rails for reaching other people, deleting and touching processes (each movable to `run`), backups and
+rollback for everything, work only on this branch, and **nothing merged, installed or enabled until he says so**. Built in
+four stages, each a commit and each tested with fakes (no real command is run by a test except the `bwrap` sandbox itself):
+
+| Stage | What | Where |
+|---|---|---|
+| 1 | the classifier, the rails, the sandbox, the action log; `windows`, `shell`, `run`, `claude`, `log` | `crates/katniss-hands` (`shell`, `policy`, `sandbox`, `log`, `windows`, `exec`), `crates/katnissd/src/hands.rs` |
+| 2 | `files` (read, write, edit, copy, move, mkdir, trash) with originals kept, `undo`, secrets never read; `katniss actions undo` | `katniss-hands::files` |
+| 3 | `keys`, `click`, `screen` (a look: the picture is attached to the tool result) | `katniss-hands::{keys,screen}`, `mcp::image_block` |
+| 4 | `root` (named actions through `katniss-root`), `sudo` (any command through `pkexec`); `katniss setup root` | `crates/katniss-root` |
+
+**One tool, `hands {action}`**, offered only when `assistant.system_control` is on (default off); the daemon refuses the op
+otherwise; a routine never gets it. The rails are `hands.rail_{delete,process,outside,install,exec,unknown,write}` (`ask` or
+`run`; all `ask` but `write`, which runs inside the sandbox); `hands.look_minutes` (10) is how long one yes to look lasts.
+
+How it behaves, as tested:
+- **Every call is classified by the host**, never by what the model said it was. `ls`, `git status`, `df` run; making
+  files and `cargo build` run inside `bwrap` with her own files read-only (tested against the real `bwrap`); `rm`, overwrites,
+  `git push`, `curl -X POST`, `kill`, `systemctl --user restart`, installs, scripts, and anything unreadable (`$(…)`,
+  loops, unknown programs) become a preview. A line that does two things asks if either asks. The yes runs the call
+  **classified again**: a refusal is not lifted by a yes.
+- **Refused whatever the rails say:** writes to her binaries, units, config, the safe store and the machinery's source (also
+  through a symlink, `cd` and `..`); `rm -rf /` and `~`; boot, users, disks, PAM, sudoers; ending the session; the lock screen;
+  secret files; typing into a terminal, a password manager or the polkit dialog; looking at a password manager or a private
+  window.
+- **A turn that read outside text** (mail, chat, issues, the clipboard, a page she fetched, a file from Downloads, a screen)
+  **asks for everything that isn't a look**, even with every rail on `run`.
+- **Titles never leave the machine:** `windows` shows app, workspace and a handle; a title the person says is matched on the host.
+- **Screenshots reach Claude, so a look takes a yes**: it says where the picture goes and that pixels can't be cleaned; one yes
+  covers that window for `look_minutes` ("stop looking" ends it), a different window or the whole screen asks again. This
+  changes PLAN §1.10 (screenshots never reached her model) for looks the person agreed to; recorded in D66.
+- **Backups:** `files` keeps every original (50 MB a file, 7 days; a live config also gets `<file>.bak.katniss-<time>`);
+  `katniss actions undo` / "undo that" puts it back, moving aside a file changed again since. A shell command's effects are
+  not generally undoable: that is why the rails ask first, and the preview says what it would overwrite.
+- **Log:** `~/.local/share/katniss/actions.jsonl` (0600, redacted), every call: tier, why, command, exit code, 2 kB of
+  output, the undo id; protected from her own shell. `katniss actions`.
+- **Root:** `katniss setup root` (one pkexec dialog, you) installs `katniss-root` and one sudoers line, checked with
+  `visudo -cf` first; named actions then need no password; `hands sudo` is always a preview and runs through `pkexec`.
+
+**Not verified live (needs you at the keyboard):** `click` (Hyprland's `send_key_state` with `mouse:272` is not confirmed to
+click; the error would be returned, and keyboard navigation works regardless); the real polkit dialog from the daemon (spike
+R1 of A20); `wtype` into your apps; `grim` of a window on the 1.25-scaled screen. Fullscreen isn't offered (its Lua fields are
+unknown). **Not built:** clipboard and the Omarchy menu through hands (the panel's own ops do those); a "take over this
+window" mode beyond looks + keys + clicks.

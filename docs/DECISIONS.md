@@ -773,7 +773,7 @@ probation, retention (8 + a week + last-good), restart of her own daemon being a
 coding thread in a worktree rather than her editing files herself. Nothing is installed or enabled by the build; the
 person does that.
 
-## D66. Her hands: shell, programs, windows, files, sudo (proposed 2026-12-01, **not decided, nothing built**)
+## D66. Her hands: shell, programs, windows, files, screen, root (proposed and approved 2026-12-01; built, not installed)
 The human: "control my whole system and do basically anything I would do manually, including handling apps and having shell
 access … anything that does not need sudo it can do itself; for sudo it should ask me for the password … keep the safety
 rails for things that reach other people, delete things, or touch processes, unless I say otherwise." The agent's proposal,
@@ -782,3 +782,10 @@ for the human's veto, is `docs/SELF-CARE.md` §10 (PLAN A32): one tool `hands` (
 anything it can't parse; a turn that read outside text previews everything; `bwrap` keeps her own binaries unwritable from
 `shell`; sudo goes through `pkexec` so the password is typed into the system's own dialog; every action is logged and file
 changes keep their originals. Needs the human's yes on the choices listed in §10.9 before the risky parts are built.
+Decided by the human (2026-12-01, "he wants ALL of it, especially the riskier items, because this is his personal computer"):
+build the low-risk slice first, then files with originals kept, typing and driving a window, screenshots reaching Claude so she
+can see a window and navigate it step by step (amends PLAN §1.10 for looks he agreed to: one yes per window for
+`hands.look_minutes`, never secrets or private windows), shell beyond read-only under `bwrap`, root through the polkit dialog
+plus the named actions with a one-time helper, and the preview for what can't be read; the three rails he named stay (each
+movable to `run`); backups and rollback for everything; branch only; nothing merged, installed or enabled until he says so.
+Built as docs/SELF-CARE.md §11.
