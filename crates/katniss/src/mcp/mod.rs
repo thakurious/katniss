@@ -189,6 +189,12 @@ impl Server {
     }
 
     /// The director's tools (A22.5): hers, with her topics and `say`, without the streams' tools.
+    /// Adds the tool for her own care (`assistant.self_care`, D65).
+    pub fn with_self_care(mut self) -> Self {
+        self.tools.extend(assistant::self_care());
+        self
+    }
+
     pub fn director(mut self) -> Self {
         self.tools = assistant::director();
         self.instructions = assistant::INSTRUCTIONS;
@@ -459,6 +465,9 @@ pub fn run(
         } else {
             server.assistant()
         };
+        if config.assistant.self_care {
+            server = server.with_self_care();
+        }
     }
     let daemon = match assistant {
         Some(n) => Daemon::assistant(paths.socket(), n),

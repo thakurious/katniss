@@ -1065,6 +1065,7 @@ dependencies = [
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",
+ "katniss-safe",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1117,6 +1118,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "katniss-safe",
  "regex",
  "rusqlite",
  "serde",
@@ -1257,6 +1259,7 @@ dependencies = [
  "katniss-index",
  "katniss-llm",
  "katniss-panel-link",
+ "katniss-safe",
  "katniss-vault",
  "rusqlite",
  "serde_json",

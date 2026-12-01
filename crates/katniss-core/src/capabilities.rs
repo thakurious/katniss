@@ -1882,12 +1882,97 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Re-run CI on the auth thread."), say("Re-run the lint check.")],
         ..BASE
     },
+    // ---- Self-care (A31, D65): her backups, repairs and changes to herself ----
+    Capability {
+        op: "heal",
+        variant: Some("status"),
+        what: "How her own backups and changes stand: the backups (which is last good), what differs from it, the changes and where each is.",
+        class: Class::Read,
+        args: "none",
+        examples: &[say("Are you backed up?"), say("What's the state of that update?"), say("What changed since the last good version?")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("diagnose"),
+        what: "Check her own health: parts running, disk left, recent warnings.",
+        class: Class::Read,
+        args: "none",
+        examples: &[say("Is something wrong with you?"), say("Why did you stop answering?")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("backup"),
+        what: "Back up what runs now (programs, units, config, screen files); everything adds the database. Do it before anything risky.",
+        class: Class::Local,
+        undo: Some("nothing to undo: a backup only adds a copy, and the oldest are removed by the retention rules"),
+        args: "a label; everything for the database",
+        examples: &[say("Back yourself up."), say("Back everything up before we try this, the database too.")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("rollback"),
+        what: "Go back to a backup (default last good): a preview. What is there is backed up first, so it can be undone.",
+        class: Class::Outside,
+        args: "which backup (last good, newest, a label); with_data",
+        examples: &[say("Roll back."), say("Go back to before the update."), say("Restore the one from this morning, with the data.")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("restart"),
+        what: "Restart her own daemon: a preview; it ends this turn briefly.",
+        class: Class::Outside,
+        args: "none",
+        examples: &[say("Restart yourself."), say("You seem stuck, reboot yourself.")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("build"),
+        what: "Build or fix something in herself: a preview of a coding thread on its own branch and worktree, never the person's checkout.",
+        class: Class::Outside,
+        args: "what to build or fix",
+        examples: &[say("The console flickers when I resize it, fix it."), say("I need a routine that summarizes my standups; build it into yourself.")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("check"),
+        what: "Check a change her thread made (guard, lint, tests, build), in the background; offer apply only if it passed.",
+        class: Class::Local,
+        undo: Some("heal_change_abandon (nothing of hers was changed by checking)"),
+        args: "which change (default newest)",
+        examples: &[say("Check what it made."), say("Is the flicker fix ready?")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("drop"),
+        what: "Drop an unapplied change.",
+        class: Class::Local,
+        undo: Some("start it again with heal_change_start"),
+        args: "which change (default newest)",
+        examples: &[say("Forget that change."), say("Drop the flicker fix.")],
+        ..BASE
+    },
+    Capability {
+        op: "heal",
+        variant: Some("apply"),
+        what: "Put a checked change in place: a preview. Only a change that passed can be offered; she backs up first and goes back if unhealthy.",
+        class: Class::Outside,
+        args: "which change (default newest checked)",
+        examples: &[say("Apply it."), say("Put the flicker fix in.")],
+        ..BASE
+    },
     Capability {
         op: "t3_organize",
         what: "Pin, snooze, settle, archive or mark unread coding threads (or the inverse), by name or filter; more than three is a preview.",
         class: Class::Local,
         undo: Some("the inverse action (unpin, unsnooze, unsettle, unarchive)"),
-        args: "threads by name, id, or the answer to a which-one question (\"the first one\", \"both\"; all: true for every match); or a project and state; a day in words for until",
+        args: "threads by name or id, or a project and state; a day in words for until",
         examples: &[say("Settle it."), say("Archive everything done in katniss older than a week."), say("Snooze the SSO thread till Monday.")],
         ..BASE
     },
@@ -3350,7 +3435,16 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("t3_project_add", "path:str, repo:str, title:str, model:str"),
     ("t3_pr_reply", "thread:str!, body:str!, review_thread:str, resolved:bool, project:str"),
     ("t3_ci_rerun", "thread:str!, check:str, project:str"),
-    ("t3_organize", "action:enum(pin|unpin|snooze|unsnooze|settle|unsettle|archive|unarchive|mark_unread)!, thread:str, threads:list, all:bool, project:str, status:enum(done|failed|stopped|any), older_days:int, until:day"),
+    ("heal{status}", "action:enum(status)!"),
+    ("heal{diagnose}", "action:enum(diagnose)!"),
+    ("heal{backup}", "action:enum(backup)!, label:str, everything:bool"),
+    ("heal{rollback}", "action:enum(rollback)!, snapshot:str, with_data:bool"),
+    ("heal{restart}", "action:enum(restart)!"),
+    ("heal{build}", "action:enum(build)!, goal:str!, project:str"),
+    ("heal{check}", "action:enum(check)!, change:str"),
+    ("heal{drop}", "action:enum(drop)!, change:str"),
+    ("heal{apply}", "action:enum(apply)!, change:str"),
+    ("t3_organize", "action:enum(pin|unpin|snooze|unsnooze|settle|unsettle|archive|unarchive|mark_unread)!, thread:str, threads:list, project:str, status:enum(done|failed|stopped|any), older_days:int, until:day"),
     ("t3_rename", "thread:str!, title:str, project:str"),
     ("t3_configure", "thread:str!, model:str, effort:str, selection:obj, project:str"),
     ("t3_project_change", "project:str!, title:str, model:str, effort:str, selection:obj"),

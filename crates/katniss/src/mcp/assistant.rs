@@ -270,6 +270,44 @@ fn routine_tool() -> Tool {
     }
 }
 
+/// The tool for her own care, added to her list only when `assistant.self_care` is on.
+pub fn self_care() -> Vec<Tool> {
+    vec![heal_tool()]
+}
+
+/// `heal {action, …}` (PLAN A31, D65): one tool for her backups, repairs and changes to herself; the list's budget.
+/// Each action's class is the registry's and the daemon's gate holds: a preview is made, never confirmed by her.
+fn heal_tool() -> Tool {
+    let mut description =
+        "Your own care: back up, check yourself, go back, and build or fix yourself. status, diagnose read; backup [undo]; \
+rollback, restart, build, apply make a preview the person confirms (apply only for a change that passed check); \
+check runs in the background, drop discards a change."
+            .to_string();
+    let actions: Vec<&str> = caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Katniss && c.op == "heal")
+        .filter_map(|c| c.variant)
+        .collect();
+    description.push_str(" Say: which backup, change or goal in words.");
+    Tool {
+        name: "heal",
+        title: "heal",
+        description,
+        schema: json!({"type": "object", "properties": {
+            "action": {"type": "string", "enum": actions},
+            "snapshot": {"type": "string"},
+            "label": {"type": "string"},
+            "everything": {"type": "boolean"},
+            "with_data": {"type": "boolean"},
+            "goal": {"type": "string"},
+            "change": {"type": "string"},
+            "project": {"type": "string"}},
+            "required": ["action"], "additionalProperties": false}),
+        class: Class::Write,
+        run: Box::new(|b, args| b.call("heal", Value::Object(args.clone()))),
+    }
+}
+
 /// The tools a routine's run has (A26.5): hers, without her console, voice, memory, settings or routines; plus its own
 /// three.
 pub fn routine() -> Vec<Tool> {
@@ -280,6 +318,7 @@ pub fn routine() -> Vec<Tool> {
                 | "ask_person"
                 | "answer_preview"
                 | "routine"
+                | "heal"
                 | "remember"
                 | "forget"
                 | "memories"
@@ -406,7 +445,7 @@ fn generated_all(director: bool) -> Vec<Tool> {
         // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
         // Katniss's other variants are each their own.
         let key = match (c.target, c.op) {
-            (Target::Panel, _) | (Target::Katniss, "routine") => (c.target, c.op, None),
+            (Target::Panel, _) | (Target::Katniss, "routine" | "heal") => (c.target, c.op, None),
             (Target::Katniss, _) => (c.target, c.op, c.variant),
         };
         if seen.contains(&key) {
@@ -415,6 +454,10 @@ fn generated_all(director: bool) -> Vec<Tool> {
         seen.push(key);
         if (c.target, c.op) == (Target::Katniss, "routine") {
             out.push(routine_tool());
+            continue;
+        }
+        // Offered only when the person turned self-care on (`self_care()`): her tool list is at its budget.
+        if (c.target, c.op) == (Target::Katniss, "heal") {
             continue;
         }
         let siblings: Vec<&'static Capability> = if c.target == Target::Panel {
@@ -456,7 +499,9 @@ mod tests {
         every_capability_is_one_of(director(), true);
     }
 
-    fn every_capability_is_one_of(tools: Vec<Tool>, director: bool) {
+    fn every_capability_is_one_of(mut tools: Vec<Tool>, director: bool) {
+        // The tool for her own care is offered only when the person turns it on, and is still one of her tools.
+        tools.extend(self_care());
         let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
         names.sort_unstable();
         let n = names.len();
@@ -496,12 +541,15 @@ mod tests {
                 if c.op == "system_run" {
                     args.insert("command_id".into(), json!("night-light"));
                 }
+                if c.op == "heal" {
+                    args.insert("action".into(), json!(c.variant));
+                }
                 let _ = (t.run)(&mut b, &args);
                 b.0.iter().any(|(op, p)| match c.target {
                     Target::Katniss => {
                         op == c.op
                             && match (c.op, c.variant) {
-                                ("meeting_do", Some(v)) => p["action"] == v,
+                                ("meeting_do" | "heal", Some(v)) => p["action"] == v,
                                 ("meeting_stop", Some(_)) => p["discard"] == true,
                                 _ => true,
                             }

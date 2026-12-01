@@ -414,6 +414,8 @@ pub(crate) fn handle(
         "t3_stop" => done(id, tokio::task::block_in_place(|| crate::t3_ops::stop(d, p))),
         "t3_project_remove" => done(id, tokio::task::block_in_place(|| crate::t3_ops::project_remove(d, p))),
         "t3_connect" => done(id, crate::t3_ops::connect(d, p)),
+        // Self-care (A31, D65): her backups, repairs and changes to herself, one op by `action`.
+        "heal" => done(id, tokio::task::block_in_place(|| crate::selfcare::op(d, p))),
         "social_status" => done(id, crate::social::status(d)),
         "social_app" => done(id, crate::social::store_app(d, p)),
         "social_connect" => done(id, crate::social::connect(d, p)),

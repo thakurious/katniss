@@ -49,18 +49,19 @@ newer database), and of a snapshot you ask for as "everything". Restoring **code
 tokens), another program's files (`~/.config/hypr`, `~/.config/omarchy`, the lock screen), the user's repositories
 (only the QML paths above, copied, never `git checkout`-ed).
 
-**Retention:** the 8 newest snapshots, every one a change was applied under for 7 days, and `last-good`, always. Pruning
-removes manifests, then blobs no manifest names. A snapshot younger than 24 h cannot be pruned by her at all.
+**Retention:** `katniss heal prune` keeps the 8 newest snapshots, every one a change was made under in the last 7 days, and
+`last-good`, always. Pruning removes manifests, then blobs no manifest names. A snapshot younger than 24 h is never
+pruned. (Pruning is a command, not yet scheduled.)
 
 ## 3. What she may do alone, what needs your yes, what she never does
 
 | Tier | What | How it is gated |
 |---|---|---|
-| **Read** | `heal_status` (snapshots, last change, whether the last update is still on probation), `heal_diagnose` (the doctor's checks, the units' state, the last errors, disk) | runs |
-| **Alone** (local, undoable, snapshot taken first, journaled) | `heal_snapshot` ("back everything up"); `heal_repair` of **her own parts only**: restart the panel daemon or the voice helper, re-run a failed job, clear her own runtime and cache folders | runs, then says what it did; the snapshot is the undo |
-| **Your yes** (a preview you confirm; the model never confirms) | `heal_restart` of her own daemon or the shell (it ends this conversation's turn); `heal_apply` a verified change; `heal_rollback` to a snapshot; `heal_change_start` (start building something) | one preview each, with what will change and the snapshot it can go back to |
-| **Your yes, twice** | changing **source code**: the start (what and where: a worktree on a `self/…` branch of her project, never your checkout, never `main`) and the apply (the diff, the gate's result) are two separate yeses | enforced by the daemon: the apply cannot be proposed before the gate has passed |
-| **Never** (refused with a code, not previewable) | editing the safe machinery itself (`crates/katniss-safe`, `rollback.sh`, the path rules, the gate's command list) as part of a change; touching `~/.config/hypr`, `~/.config/omarchy`, others' units, the lock screen, secrets, the vault outside her regions; deleting `last-good` or a snapshot under 24 h; pushing or publishing; turning the watchdog off | the diff is checked by path before a change can be verified (`safe::guard`), and the ops that would do these aren't capabilities |
+| **Read** | `heal_status` (backups, which is last good, how what runs differs from it, the changes and where each is, what happened last), `heal_diagnose` (her units, disk left, the warnings her daemon logged lately) | runs |
+| **Alone** (local, undoable) | `heal_snapshot` ("back everything up"); `heal_change_verify` (runs the gate in the change's own worktree: it only reads and builds there); `heal_change_abandon`; her existing `jobs_retry` for a failed job | runs, then says what it did |
+| **Your yes** (a preview you confirm; the model never confirms) | `heal_restart_self` (it ends this turn); `heal_rollback`; `heal_change_start`; `heal_apply` | one preview each, with what will change and the backup it can go back to |
+| **Your yes, twice** | changing **source code**: `heal_change_start` (what and where: a worktree on a `self/…` branch of her project, off the *local* main, never your checkout) and `heal_apply` (the diff, the gate's result) are two separate yeses | enforced by the daemon: `heal_apply` refuses to make a preview for a change the gate has not passed, and checks again at your yes |
+| **Never** (refused with a code, not previewable) | editing the safe machinery itself (`crates/katniss-safe`, `rollback.sh`, `crates/katnissd/src/selfcare*`, `crates/katniss/src/heal*`, the gate's command list) as part of a change; touching `~/.config/hypr`, `~/.config/omarchy`, others' units, the lock screen, secrets, the vault outside her regions; deleting `last-good` or a snapshot under 24 h; pushing or publishing; turning the watchdog off | the diff is checked by path before a change can be verified (`guard::check_diff`), the restore and apply can only write to places `Layout::allows` names, and the ops that would do these aren't capabilities |
 
 Why this split: a repair of her own parts can't leave you worse off than a restart would, and the snapshot makes even that
 undoable; a change that alters *what she is* must show you what, and must be reversible by something that she did not write.
@@ -122,7 +123,7 @@ Rollback must work with her dead, so it has three independent paths:
    snapshot's folder), using only `sh`, `sha256sum`, `cp`, `mv` and `systemctl`, reading `manifest.tsv`. It works even if
    the `katniss` binary itself is the broken one.
 3. **By voice or by typing**: "roll back", "go back to before the update", "restore the one from this morning" →
-   `heal_snapshots` (the list, with times in words) → `heal_rollback` (preview, your yes).
+   `heal_status` (the list, with times in words) → `heal_rollback` (preview, your yes).
 
 ## 7. Voice and the registry (D40)
 
@@ -139,6 +140,22 @@ fake-model test per capability; and golden tests for the protocol with a fake ho
 - Not magic: a change that passes the gate and is healthy for 10 minutes can still be wrong; that is what "roll it back"
   is for, and why the snapshot is kept for a week.
 
-## 9. Build status (updated at the end of the session)
+## 9. Build status (2026-12-01)
 
-See `PROGRESS.md`.
+Built and tested, **not installed and not enabled** (installing replaces binaries and the QML the shell runs, and the
+watchdog timer is a unit: both are yours to start, see PROGRESS):
+
+- `crates/katniss-safe`: store, snapshots, restore, drift, prune, guard, change record and states, the gate (on a
+  `Runner`), the apply protocol with probation, the person-asked rollback (itself undoable), the watchdog pass,
+  `rollback.sh`. 25 tests on a sandbox "home" with a fake machine whose health depends on the files on disk.
+- `katniss heal status|snapshot|check|drift|restore|verify|apply|watch|prune|change|install-watchdog`: works with the
+  daemon down.
+- `heal_*` ops (9), their capability entries (so her tools are generated), the `self` integration whose confirm starts
+  the CLI detached, tests with no machine behind them.
+
+Not built (said plainly): repairs beyond restarting her daemon (a failed job already has `jobs_retry`; restarting the panel
+daemon and clearing her caches aren't ops: her tool list is at its 70 kB budget, and systemd already restarts the panel
+on failure); the QML check beyond `qmllint` (the offscreen harness isn't in the gate); a QML
+**deletion** in a change isn't applied (the apply writes files; only a restore removes added ones); she is told a
+verify finished by a desktop notification and `heal_status`, not yet by an A18 announcement; the thread's own summary
+isn't yet read back into the change record.

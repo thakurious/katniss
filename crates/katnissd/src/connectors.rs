@@ -281,6 +281,8 @@ pub fn confirm(d: &Daemon, id: i64) -> OpResult {
         // A prompt sent to a thread (A18, watched) is the engine's; every other coding action is A19's.
         "t3" if claimed.action.kind == "send" => crate::t3::confirmed(d, &claimed),
         "t3" => crate::t3_ops::confirmed(d, &claimed),
+        // Her own backups and changes (A31, D65): the person's yes starts the protocol, detached.
+        "self" => crate::selfcare::confirmed(d, &claimed),
         other => Err(format!("{other} has no write-back")),
     };
     let error = outcome.as_ref().err().cloned();

@@ -1,0 +1,270 @@
+//! The gate on a fake runner: what stops a change, what stages, and that the apply preview's facts are recorded.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use katniss_safe::change::{Change, State};
+use katniss_safe::gate::{self, Gate, Runner};
+use katniss_safe::layout::{Layout, Part};
+use katniss_safe::store::Store;
+
+struct Fake {
+    changed: Vec<&'static str>,
+    dirty: &'static str,
+    fail: Option<&'static str>,
+    target: PathBuf,
+    ran: Mutex<Vec<String>>,
+}
+
+impl Runner for Fake {
+    fn run(&self, _dir: &Path, env: &[(String, String)], cmd: &[&str]) -> (bool, String) {
+        self.ran.lock().unwrap().push(cmd.join(" "));
+        match cmd {
+            ["git", "diff", "--name-only", ..] => (true, self.changed.join("\n")),
+            ["git", "status", ..] => (true, self.dirty.to_string()),
+            ["git", "diff", "--shortstat", ..] => {
+                (true, " 3 files changed, 10 insertions(+)".into())
+            }
+            ["git", "rev-parse", ..] => (true, "abc123\n".into()),
+            ["cargo", sub, ..] => {
+                assert!(
+                    env.iter().any(|(k, _)| k == "CARGO_TARGET_DIR"),
+                    "a shared target folder"
+                );
+                if self.fail == Some(sub) {
+                    return (false, format!("error: {sub} went wrong\nline2"));
+                }
+                if *sub == "build" {
+                    std::fs::create_dir_all(self.target.join("release")).unwrap();
+                    std::fs::write(self.target.join("release/katnissd"), "daemon v2").unwrap();
+                    std::fs::write(self.target.join("release/katniss"), "cli v1").unwrap();
+                }
+                (true, "ok".into())
+            }
+            _ => (true, String::new()),
+        }
+    }
+}
+
+struct Sandbox {
+    root: PathBuf,
+    layout: Layout,
+    store: Store,
+    wt: PathBuf,
+}
+
+fn sandbox(name: &str) -> Sandbox {
+    let root = std::env::temp_dir().join(format!("katniss-gate-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    let repo = root.join("repo");
+    let layout = Layout::standard(&home, Some(&repo));
+    std::fs::create_dir_all(&layout.bin_dir).unwrap();
+    std::fs::write(layout.bin_dir.join("katnissd"), "daemon v1").unwrap();
+    std::fs::write(layout.bin_dir.join("katniss"), "cli v1").unwrap();
+    std::fs::create_dir_all(layout.ui_dirs[0].join("Katniss")).unwrap();
+    std::fs::write(layout.ui_dirs[0].join("Katniss/Island.qml"), "Island v1").unwrap();
+    let wt = root.join("wt");
+    std::fs::create_dir_all(wt.join("ui/qml/Katniss")).unwrap();
+    std::fs::write(wt.join("ui/qml/Katniss/Island.qml"), "Island v2").unwrap();
+    let store = Store::new(&layout.safe_dir);
+    Sandbox {
+        root,
+        layout,
+        store,
+        wt,
+    }
+}
+
+fn snapshotted() -> Change {
+    let mut c = Change::new("c-gate", "calmer island", 1);
+    c.advance(State::Snapshotted, 2, "").unwrap();
+    c
+}
+
+fn run(s: &Sandbox, f: &Fake, c: &mut Change) -> Vec<String> {
+    let target = s.root.join("target");
+    let tmp = s.root.join("tmp");
+    let g = Gate {
+        store: &s.store,
+        layout: &s.layout,
+        runner: f,
+        worktree: &s.wt,
+        base: "main",
+        target_dir: &target,
+        tmp_dir: &tmp,
+        at: 10,
+    };
+    let mut seen = Vec::new();
+    gate::verify(&g, c, &mut |st| seen.push(format!("{}:{}", st.name, st.ok))).unwrap();
+    seen
+}
+
+fn fake(s: &Sandbox, changed: Vec<&'static str>, fail: Option<&'static str>) -> Fake {
+    Fake {
+        changed,
+        dirty: "",
+        fail,
+        target: s.root.join("target"),
+        ran: Mutex::new(Vec::new()),
+    }
+}
+
+#[test]
+fn a_change_that_passes_everything_is_staged_and_verified() {
+    let s = sandbox("pass");
+    let f = fake(
+        &s,
+        vec!["crates/katnissd/src/t3_ops.rs", "ui/qml/Katniss/Island.qml"],
+        None,
+    );
+    let mut c = snapshotted();
+    let seen = run(&s, &f, &mut c);
+    assert_eq!(
+        seen,
+        [
+            "paths:true",
+            "format:true",
+            "lint:true",
+            "tests:true",
+            "build:true",
+            "qml:true",
+            "stage:true"
+        ]
+    );
+    assert_eq!(c.state, State::Verified);
+    c.can_apply().unwrap();
+    // Only what differs from what is installed: the new daemon and the QML, not the unchanged CLI.
+    let mut staged: Vec<(Part, String)> = c
+        .staged
+        .iter()
+        .map(|f| {
+            (
+                f.part,
+                f.target.file_name().unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    staged.sort_by_key(|x| x.1.clone());
+    assert_eq!(
+        staged,
+        vec![
+            (Part::Ui, "Island.qml".into()),
+            (Part::Bin, "katnissd".into())
+        ]
+    );
+    assert_eq!(c.commit.as_deref(), Some("abc123"));
+    assert!(c.diffstat.contains("3 files changed"));
+    assert_eq!(
+        Change::load(&s.store, "c-gate").unwrap(),
+        c,
+        "the record on disk is the verified one"
+    );
+    // Nothing was installed by checking.
+    assert_eq!(
+        std::fs::read_to_string(s.layout.bin_dir.join("katnissd")).unwrap(),
+        "daemon v1"
+    );
+}
+
+#[test]
+fn a_failing_step_ends_it_and_says_which_and_stages_nothing() {
+    for failing in ["fmt", "clippy", "test", "build"] {
+        let s = sandbox(&format!("fail-{failing}"));
+        let f = fake(&s, vec!["crates/katnissd/src/t3_ops.rs"], Some(failing));
+        let mut c = snapshotted();
+        let seen = run(&s, &f, &mut c);
+        assert!(
+            seen.last().unwrap().ends_with(":false"),
+            "{failing}: {seen:?}"
+        );
+        assert_eq!(c.state, State::Failed);
+        assert!(c.staged.is_empty());
+        assert!(c.gate.last().unwrap().output.contains("went wrong"));
+        assert_eq!(c.can_apply().unwrap_err().code(), "not_verified");
+        // The steps after it didn't run.
+        let ran = f.ran.lock().unwrap().join("\n");
+        if failing == "fmt" {
+            assert!(!ran.contains("clippy") && !ran.contains("cargo test"));
+        }
+    }
+}
+
+#[test]
+fn touching_the_machinery_stops_the_gate_before_anything_is_built() {
+    let s = sandbox("machinery");
+    let f = fake(
+        &s,
+        vec![
+            "crates/katnissd/src/t3_ops.rs",
+            "crates/katniss-safe/src/apply.rs",
+        ],
+        None,
+    );
+    let mut c = snapshotted();
+    let seen = run(&s, &f, &mut c);
+    assert_eq!(seen, ["paths:false"]);
+    assert_eq!(c.state, State::Failed);
+    assert!(
+        c.gate[0]
+            .output
+            .contains("crates/katniss-safe/src/apply.rs")
+            && c.gate[0].output.contains("takes her back")
+    );
+    assert!(
+        !f.ran.lock().unwrap().iter().any(|l| l.starts_with("cargo")),
+        "nothing was built"
+    );
+    // Uncommitted and renamed files count too.
+    let s = sandbox("dirty");
+    let mut f = fake(&s, vec!["ui/qml/Katniss/Island.qml"], None);
+    f.dirty = " M ui/qml/Katniss/Island.qml\nR  src/a.rs -> docs/SELF-CARE.md\n?? notes.txt\n";
+    let mut c = snapshotted();
+    assert_eq!(run(&s, &f, &mut c), ["paths:false"]);
+    assert!(c.gate[0].output.contains("docs/SELF-CARE.md"));
+}
+
+#[test]
+fn rules_and_dependencies_are_said_for_the_preview_and_qml_only_changes_skip_cargo() {
+    let s = sandbox("qml-only");
+    let f = fake(&s, vec!["ui/qml/Katniss/Island.qml", "CLAUDE.md"], None);
+    let mut c = snapshotted();
+    let seen = run(&s, &f, &mut c);
+    assert_eq!(seen, ["paths:true", "qml:true", "stage:true"]);
+    assert_eq!(
+        c.notices,
+        vec!["CLAUDE.md changes the project's rules".to_string()]
+    );
+    assert!(!f.ran.lock().unwrap().iter().any(|l| l.starts_with("cargo")));
+    assert_eq!(c.staged.len(), 1);
+}
+
+#[test]
+fn an_empty_change_or_one_with_nothing_new_is_not_verified() {
+    let s = sandbox("empty");
+    let mut c = snapshotted();
+    assert_eq!(run(&s, &fake(&s, vec![], None), &mut c), ["paths:false"]);
+    // A change whose files are what is already installed.
+    let s = sandbox("same");
+    std::fs::write(s.layout.ui_dirs[0].join("Katniss/Island.qml"), "Island v2").unwrap();
+    let mut c = snapshotted();
+    let seen = run(
+        &s,
+        &fake(&s, vec!["ui/qml/Katniss/Island.qml"], None),
+        &mut c,
+    );
+    assert_eq!(seen.last().unwrap(), "stage:false");
+    assert_eq!(c.state, State::Failed);
+    // A change can't be checked twice from the wrong state.
+    let g = Gate {
+        store: &s.store,
+        layout: &s.layout,
+        runner: &fake(&s, vec![], None),
+        worktree: &s.wt,
+        base: "main",
+        target_dir: &s.root,
+        tmp_dir: &s.root,
+        at: 1,
+    };
+    assert!(gate::verify(&g, &mut c, &mut |_| {}).is_err());
+}

@@ -8,6 +8,7 @@ mod client;
 mod connect;
 mod doctor;
 mod features;
+mod heal;
 mod knowledge;
 mod mcp;
 mod meeting;
@@ -172,6 +173,11 @@ enum Cmd {
     Status,
     /// Check everything Katniss depends on.
     Doctor,
+    /// Backups, rollback and changes to herself (docs/SELF-CARE.md): works with the daemon down.
+    Heal {
+        #[command(subcommand)]
+        cmd: heal::HealCmd,
+    },
     /// Your task list (Katniss's own; Jira keys are only aliases).
     Todo {
         #[command(subcommand)]
@@ -693,6 +699,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),
         Cmd::Voice { cmd } => return voice::run(cli, paths, cmd),
         Cmd::Listen { cmd } => return voice::listen(cli, paths, cmd),
         Cmd::Mcp {

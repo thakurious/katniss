@@ -26,6 +26,7 @@ mod ops;
 mod routines;
 mod runner;
 mod said;
+mod selfcare;
 mod server;
 mod settings_ops;
 mod social;

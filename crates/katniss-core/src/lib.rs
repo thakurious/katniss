@@ -16,6 +16,7 @@ pub mod project;
 pub mod proto;
 pub mod redact;
 pub mod resolve;
+pub mod selfcare;
 pub mod settings;
 pub mod social;
 pub mod store;

@@ -36,11 +36,11 @@ impl Tools for T3 {
     }
 }
 
-fn bad(m: impl Into<String>) -> (Code, String) {
+pub(crate) fn bad(m: impl Into<String>) -> (Code, String) {
     (Code::BadRequest, m.into())
 }
 
-fn failed(e: String) -> (Code, String) {
+pub(crate) fn failed(e: String) -> (Code, String) {
     if e.contains("sign in to T3 again") {
         (Code::NotReady, e)
     } else {
@@ -48,7 +48,7 @@ fn failed(e: String) -> (Code, String) {
     }
 }
 
-fn str_of<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+pub(crate) fn str_of<'a>(p: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     p.get(k)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -1507,11 +1507,24 @@ fn propose(
     payload: Value,
     dedupe: Option<String>,
 ) -> OpResult {
+    propose_as(d, "t3", kind, title, preview, payload, dedupe)
+}
+
+/// [`propose`] for another integration's confirm (the self-care changes, D65).
+pub(crate) fn propose_as(
+    d: &Daemon,
+    integration: &str,
+    kind: &str,
+    title: &str,
+    preview: &str,
+    payload: Value,
+    dedupe: Option<String>,
+) -> OpResult {
     let db = d.db();
     let (action, fresh) = integ::propose(
         &db,
         &integ::NewPending {
-            integration: "t3",
+            integration,
             kind,
             title,
             preview,
@@ -1609,6 +1622,19 @@ pub fn start(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 fn start_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
+    start_as(d, t, p, "t3", "start", json!({}))
+}
+
+/// The preview of a new thread, filed under `integration`/`kind` with `extra` merged into its payload. A self-change
+/// starts its coding thread this way and takes its own snapshot when the person confirms (D65).
+pub(crate) fn start_as(
+    d: &Daemon,
+    t: &dyn Tools,
+    p: &Map<String, Value>,
+    integration: &str,
+    kind: &str,
+    extra: Value,
+) -> OpResult {
     let project_said =
         str_of(p, "project").ok_or_else(|| bad("\"project\" (which T3 project) is required"))?;
     let text = str_of(p, "text").ok_or_else(|| bad("\"text\" (the prompt) is required"))?;
@@ -1645,16 +1671,18 @@ fn start_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
     let mut where_words = "in the project folder".to_string();
     if worktree {
         let root = proj["workspaceRoot"].as_str().unwrap_or("");
+        // A self-change starts from the local branch: that is what is installed, and it may be ahead of origin (D65).
+        let local = extra["local_base"] == json!(true);
         let base = str_of(p, "base")
             .map(|b| {
-                if b.contains('/') {
+                if b.contains('/') || local {
                     b.to_string()
                 } else {
                     format!("origin/{b}")
                 }
             })
             .or_else(|| default_base(root));
-        workspace = json!({"type": "worktree", "startFromOrigin": true});
+        workspace = json!({"type": "worktree", "startFromOrigin": !local});
         if let Some(b) = &base {
             workspace["baseRef"] = json!(b);
         }
@@ -1687,12 +1715,17 @@ fn start_with(d: &Daemon, t: &dyn Tools, p: &Map<String, Value>) -> OpResult {
         launch["modelSelection"] = selection(m);
     }
     let dedupe = format!("t3_start:{pid}:{}", hash(&format!("{title}\n{text}")));
-    let mut r = propose(
+    let mut payload = json!({"launch": launch, "project": ptitle, "title": title, "conversation": p.get("conversation")});
+    if let (Some(o), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    let mut r = propose_as(
         d,
-        "start",
+        integration,
+        kind,
         &format!("New thread in {ptitle}"),
         &preview,
-        json!({"launch": launch, "project": ptitle, "title": title, "conversation": p.get("conversation")}),
+        payload,
         Some(dedupe),
     )?;
     r["said"] = json!(format!(

@@ -61,7 +61,9 @@ pub fn capability_of(
         (Target::Katniss, "meeting_stop") if p.get("discard") == Some(&json!(true)) => {
             Some("discard".into())
         }
-        (Target::Katniss, "routine") => p.get("action").and_then(Value::as_str).map(str::to_string),
+        (Target::Katniss, "routine" | "heal") => {
+            p.get("action").and_then(Value::as_str).map(str::to_string)
+        }
         (Target::Panel, "system_run") => {
             let id = p.get("command_id").and_then(Value::as_str).unwrap_or("");
             Some(system_kind(id).into())

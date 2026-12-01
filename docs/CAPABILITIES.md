@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 125 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 134 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -533,7 +533,16 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `t3_project_add` | outside | — | a folder (~/Work/foo) or a repository (owner/name) | none | "Add ~/Work/foo as a project." | op-only |
 | `t3_pr_reply` | outside | — | the thread by title or branch; what to say | none | "Reply on the PR that the naming is fixed." | op-only |
 | `t3_ci_rerun` | outside | — | the thread by title or branch; optionally the check | none | "Re-run CI on the auth thread." | op-only |
-| `t3_organize` | local | the inverse action (unpin, unsnooze, unsettle, unarchive) | threads by name, id, or the answer to a which-one question ("the first one", "both"; all: true for every match); or a project and state; a day in words for until | none | "Settle it." | op-only |
+| `heal{status}` | read | — | none | none | "Are you backed up?" | op-only |
+| `heal{diagnose}` | read | — | none | none | "Is something wrong with you?" | op-only |
+| `heal{backup}` | local | nothing to undo: a backup only adds a copy, and the oldest are removed by the retention rules | a label; everything for the database | none | "Back yourself up." | op-only |
+| `heal{rollback}` | outside | — | which backup (last good, newest, a label); with_data | none | "Roll back." | op-only |
+| `heal{restart}` | outside | — | none | none | "Restart yourself." | op-only |
+| `heal{build}` | outside | — | what to build or fix | none | "The console flickers when I resize it, fix it." | op-only |
+| `heal{check}` | local | heal_change_abandon (nothing of hers was changed by checking) | which change (default newest) | none | "Check what it made." | op-only |
+| `heal{drop}` | local | start it again with heal_change_start | which change (default newest) | none | "Forget that change." | op-only |
+| `heal{apply}` | outside | — | which change (default newest checked) | none | "Apply it." | op-only |
+| `t3_organize` | local | the inverse action (unpin, unsnooze, unsettle, unarchive) | threads by name or id, or a project and state; a day in words for until | none | "Settle it." | op-only |
 | `t3_rename` | local | rename it back to the old title | the thread by title or branch; the new title | none | "Rename it to OTP retry backoff." | op-only |
 | `t3_configure` | local | switch back to the model it had | the thread by title or branch; model and effort in words | none | "Switch it to Sonnet." | op-only |
 | `t3_project_change` | local | the old title or model | project by name; the new title or model | none | "Rename the playground project to sandbox." | op-only |

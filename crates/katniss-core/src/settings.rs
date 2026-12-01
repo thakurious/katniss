@@ -360,6 +360,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.self_care",
+        "agents",
+        "Katniss may mend and change herself",
+        "She can back herself up, check her own health, go back to a backup, and build changes to herself with a coding thread. Restoring, restarting, starting a change and applying one each wait for your yes; a change is checked before it is offered, applied only after a full backup, and goes back by itself if it isn't healthy. See docs/SELF-CARE.md. `katniss heal` always works, with this off.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "assistant.voice_check",
         "agents",
         "Katniss acts only on your voice",

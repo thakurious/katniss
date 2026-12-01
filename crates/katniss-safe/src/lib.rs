@@ -8,6 +8,7 @@
 
 pub mod apply;
 pub mod change;
+pub mod gate;
 pub mod guard;
 pub mod host;
 pub mod layout;
