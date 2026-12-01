@@ -939,7 +939,10 @@ impl Config {
             ));
         }
         if !(1..=3600).contains(&self.phone.push_wait_secs) {
-            return Err(bad("phone.push_wait_secs", "expected 1 to 3600 seconds".into()));
+            return Err(bad(
+                "phone.push_wait_secs",
+                "expected 1 to 3600 seconds".into(),
+            ));
         }
         if !(1..=365).contains(&self.phone.token_days) {
             return Err(bad("phone.token_days", "expected 1 to 365 days".into()));

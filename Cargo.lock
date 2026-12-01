@@ -1302,6 +1302,7 @@ dependencies = [
  "katniss-root",
  "katniss-safe",
  "katniss-vault",
+ "ring",
  "rusqlite",
  "serde_json",
  "tokio",
