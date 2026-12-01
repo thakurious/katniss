@@ -6451,6 +6451,55 @@ fn a42_full_control_lets_the_app_do_what_the_laptop_does_and_keeps_the_trust_roo
     assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
 }
 
+/// A topic (a tab) can be deleted with everything said in it: the conversation, its turns and its lines go; the tab list no longer has it.
+#[test]
+fn a43_a_topic_is_deleted_with_everything_said_in_it() {
+    let fx = start_director("topic-del", "", STREAMS_SEED, None);
+    fx.root.tape(json!([
+        {"expect": ["make a scratch topic"],
+         "steps": [{"tool": "topic_open", "args": {"title": "Scratch"}, "save": "t", "expect": "said"}],
+         "final": "[brisk] Made it."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "make a scratch topic");
+    assert_eq!(last(&ev)["state"]["state"], "done");
+    let t = p.call("topic_list", json!({}));
+    assert_eq!(t["topics"].as_array().map(Vec::len), Some(1), "{t}");
+    let topic = t["topics"][0]["topic"].as_i64().unwrap();
+    assert!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM assistant_turns WHERE conversation = {topic}"
+        )) >= 1
+    );
+    let r = p.call("topic_delete", json!({"topic": topic}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert!(r["said"].as_str().unwrap().contains("Scratch"), "{r}");
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM assistant_conversations WHERE id = {topic}"
+        )),
+        0
+    );
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM assistant_turns WHERE conversation = {topic}"
+        )),
+        0,
+        "its turns went with it"
+    );
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM assistant_topics WHERE conversation = {topic}"
+        )),
+        0
+    );
+    let after = p.call("topic_list", json!({"closed": true}));
+    assert_eq!(after["topics"].as_array().map(Vec::len), Some(0), "{after}");
+    // a topic that isn't there is not found
+    let again = p.call("topic_delete", json!({"topic": topic}));
+    assert_eq!(again["ok"], json!(false), "{again}");
+}
+
 /// D71: a typed request from the app with full control is told so and may close the console's tabs (found on the phone: it was refused
 /// as "text mode: the tabs are yours"), while without full control it is told what can't run here.
 #[test]

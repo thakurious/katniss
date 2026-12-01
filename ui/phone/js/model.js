@@ -300,6 +300,15 @@ export function createModel({ now = () => Date.now() } = {}) {
       m.activeTopic = topicId;
       emit();
     },
+    // A topic deleted at the laptop (or from here): its turns and its tab are gone, and another tab comes to the front.
+    removeTopic(topicId) {
+      const t = topic(topicId);
+      if (!t) return;
+      for (const id of t.turns) delete m.turns[id];
+      m.topics = m.topics.filter((x) => x !== t);
+      if (String(m.activeTopic) === String(topicId)) m.activeTopic = m.topics.length ? m.topics[m.topics.length - 1].id : null;
+      emit();
+    },
     ensureTopic(id, title) {
       const t = ensureTopic(id, title);
       emit();

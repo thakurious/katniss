@@ -1594,6 +1594,14 @@ pub const CAPABILITIES: &[Capability] = &[
         ..BASE
     },
     Capability {
+        op: "topic_delete",
+        what: "Delete one of today's topics (a tab) and everything said in it: the conversation, what was heard and answered, its steps. It cannot be undone, so say what it will remove and wait for the person's yes. Not for hiding a tab: closing it (console_close_tab) keeps it.",
+        class: Class::System,
+        args: "topic, its number from topic_list",
+        examples: &[say("Delete the Jira tab and everything in it."), say("Remove that conversation completely.")],
+        ..BASE
+    },
+    Capability {
         op: "topic_list",
         what: "Today's topics: number, title, whether open, working, waiting for a yes or done, and which is in front.",
         args: "closed true to include the closed ones",
@@ -3665,6 +3673,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("topic_open", "title:str!"),
     ("topic_rename", "topic:int!, title:str!"),
     ("topic_list", "closed:bool"),
+    ("topic_delete", "topic:int!"),
     ("system_now", ""),
     ("machine_set", "volume:any, brightness:any, mute:bool"),
     ("remember", "kind:enum(alias|preference|fact)!, text:str!"),

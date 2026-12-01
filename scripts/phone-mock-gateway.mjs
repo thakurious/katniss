@@ -330,6 +330,13 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
         ran(op);
         return ok({ said: "Done.", settings: S.settings });
       }
+      case "topic_delete": {
+        const i = S.topics.findIndex((t) => String(t.id) === String(params.topic));
+        if (i < 0) return fail("not_found", "There's no topic with that number.");
+        const [gone] = S.topics.splice(i, 1);
+        ran(op);
+        return ok({ said: `Deleted ${gone.title || "that tab"} and everything said in it.` });
+      }
       case "phone_rename": {
         const name = String(params.name || "").trim().slice(0, 40);
         if (!name) return fail("bad_request", "Give the phone a name.");

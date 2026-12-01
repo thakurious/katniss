@@ -528,6 +528,7 @@ const DIRECTOR_OPS: &[&str] = &[
     "topic_open",
     "topic_rename",
     "topic_list",
+    "topic_delete",
     "system_now",
     "machine_set",
     "remember",

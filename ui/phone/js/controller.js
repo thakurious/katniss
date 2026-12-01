@@ -527,6 +527,29 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     return r;
   }
 
+  // ---- tabs: deleting one with everything said in it ----------------------------------------------------------------
+
+  function askDeleteTopic(id) {
+    const t = model.topic(id);
+    ui.sheet = { type: "deleteTopic", topic: id, title: (t && t.title) || "" };
+    change();
+  }
+
+  async function deleteTopic(id) {
+    const r = await runOp("topic_delete", { topic: id }, { quiet: true });
+    if (r && r.ok) {
+      closeSheet();
+      model.removeTopic(id);
+      try {
+        await refreshState({ force: true });
+      } catch {
+        /* the next state catches up */
+      }
+      toast(r.said || "Deleted.", { tone: "ok" });
+    }
+    return r;
+  }
+
   async function holdCancel() {
     await voice.cancel();
   }
@@ -705,6 +728,8 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     refreshState,
     refreshPush,
     onVisible,
+    askDeleteTopic,
+    deleteTopic,
     releaseMic: () => voice.release(),
     appVersion: () => (env.appVersion && env.appVersion()) || null,
     onOnline,

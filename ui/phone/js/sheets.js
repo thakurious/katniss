@@ -105,6 +105,15 @@ function removeSheet(ctl) {
   ];
 }
 
+function deleteTopicSheet(ctl, sheet) {
+  const name = sheet.title || "this tab";
+  return [
+    titleRow("Delete this tab?"),
+    h("p", { class: "t-text" }, h("strong", { text: name }), " and everything said in it will be deleted from your laptop: what you asked, what she answered, her steps. This can't be undone. To keep it but hide it, close the tab at the laptop instead."),
+    h("div", { class: "btn-row" }, h("button", { class: "btn btn-lg t-btn-lg", type: "button", onclick: () => ctl.closeSheet() }, "Cancel"), h("button", { class: "btn btn-lg btn-danger t-btn-lg", type: "button", onclick: guard(ctl, () => ctl.deleteTopic(sheet.topic)) }, "Delete")),
+  ];
+}
+
 function watchSheet(ctl) {
   return [
     titleRow("Apple Watch"),
@@ -114,7 +123,7 @@ function watchSheet(ctl) {
   ];
 }
 
-const BUILD = { preview: (ctl, s) => { const p = ctl.model.previewById(s.id); return p ? previewSheet(ctl, p) : null; }, quiet: quietSheet, remove: removeSheet, watch: watchSheet };
+const BUILD = { preview: (ctl, s) => { const p = ctl.model.previewById(s.id); return p ? previewSheet(ctl, p) : null; }, quiet: quietSheet, remove: removeSheet, deleteTopic: deleteTopicSheet, watch: watchSheet };
 
 // Keeps one sheet in the overlay in step with ctl.ui.sheet.
 export function createSheets(ctl, host, announce) {

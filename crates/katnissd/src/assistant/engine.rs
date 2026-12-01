@@ -5108,7 +5108,7 @@ pub(super) fn show_tab(conv: i64) {
 }
 
 /// The streams with tabs, oldest first (for "next tab", Ctrl 1–9).
-fn tab_streams() -> Vec<i64> {
+pub(super) fn tab_streams() -> Vec<i64> {
     console_block()["tabs"]
         .as_array()
         .into_iter()

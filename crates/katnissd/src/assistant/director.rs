@@ -924,6 +924,60 @@ pub fn topic_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::ops
                       "undo": {"op": "topic_rename", "params": {"topic": t, "title": old}, "label": "the old title back"},
                       "said": format!("Renamed to {title}.")}))
         }
+        // Deletes a topic (a tab) and everything said in it: the conversation, its turns and its lines. It can't be taken back, so
+        // her own call of it waits for the person's yes (class `system`); the phone's button asks first.
+        "topic_delete" => {
+            let t = p
+                .get("topic")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| bad("\"topic\" (its number) is required"))?;
+            let known = lock(&ENGINE.convs).get(&t).is_some_and(|c| c.topic)
+                || d.db()
+                    .query_row(
+                        "SELECT COUNT(*) FROM assistant_topics WHERE conversation = ?1",
+                        [t],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0)
+                    > 0;
+            if !known {
+                return Err((Code::NotFound, "There's no topic with that number.".into()));
+            }
+            if lock(&DIR).running == Some(t) {
+                return Err((
+                    Code::Busy,
+                    "She's working in that tab. Stop her first, then delete it.".into(),
+                ));
+            }
+            let title = lock(&ENGINE.convs)
+                .get(&t)
+                .and_then(|c| c.title.clone())
+                .or_else(|| {
+                    d.db()
+                        .query_row(
+                            "SELECT title FROM assistant_topics WHERE conversation = ?1",
+                            [t],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .ok()
+                })
+                .unwrap_or_default();
+            lock(&ENGINE.convs).remove(&t);
+            lock(&eng::CONSOLE).closed.retain(|c| *c != t);
+            super::working::forget_stream(t);
+            if *lock(&eng::VISIBLE) == t {
+                *lock(&eng::VISIBLE) = eng::tab_streams().into_iter().next_back().unwrap_or(0);
+            }
+            // The turns, the lines and the topic row go with the conversation (ON DELETE CASCADE).
+            d.db()
+                .execute("DELETE FROM assistant_conversations WHERE id = ?1", [t])
+                .map_err(|e| (Code::Internal, e.to_string()))?;
+            eng::attention_changed();
+            // A phone redraws its tabs from the laptop's picture.
+            crate::phone::broadcast("resync", json!({}));
+            Ok(json!({"topic": t, "title": title,
+                      "said": if title.is_empty() { "Deleted that tab and everything said in it.".to_string() } else { format!("Deleted {title} and everything said in it.") }}))
+        }
         "topic_list" => {
             let closed_too = p.get("closed") == Some(&json!(true));
             let list = topics(closed_too);

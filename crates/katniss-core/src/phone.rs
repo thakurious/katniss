@@ -236,6 +236,7 @@ fn laptop_only(target: Target, op: &str, what: &str) -> bool {
         "jobs_cancel",
         "day_close",
         "meeting_forget",
+        "topic_delete", // deletes a conversation (data): the laptop's, until the person gives the phone full control (D71)
         "phone_pair",
         "phone_approve",
         "phone_list",

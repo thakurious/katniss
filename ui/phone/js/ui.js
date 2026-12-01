@@ -236,7 +236,7 @@ export function deck(ctl) {
   const dots = total <= 7 ? h("span", { class: "dots", "aria-hidden": "true" }, Array.from({ length: total }, (_, i) => h("i", { class: i === index ? "on" : "" }))) : null;
   const card = h("section", { class: "card card-fade", "aria-label": `Card ${index + 1} of ${total}` });
   const flipper = (label, delta, enabled) => (enabled && d.topic ? h("button", { class: "sr-only", type: "button", onclick: () => ctl.model.flip(d.topic.id, delta) }, label) : null);
-  const head = h("div", { class: "card-head" }, flipper("Earlier card", -1, !listening && index > 0), h("span", { class: "t-cap-mono muted", text: `${index + 1} of ${total}` }), flipper("Later card", +1, !listening && index < total - 1), dots);
+  const head = h("div", { class: "card-head" }, flipper("Earlier card", -1, !listening && index > 0), h("span", { class: "t-cap-mono muted", text: `${index + 1} of ${total}` }), flipper("Later card", +1, !listening && index < total - 1), dots, d.topic && !listening ? h("button", { class: "card-act", type: "button", "aria-label": `Delete the tab ${d.topic.title || ""} and its conversation`.replace("  ", " "), onclick: () => ctl.askDeleteTopic(d.topic.id) }, icon("trash", "icon-md")) : null);
   card.append(head);
   let meter = null;
   if (listening) {

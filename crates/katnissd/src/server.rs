@@ -566,7 +566,7 @@ pub(crate) fn handle(
         }
         // Her console (A21.6): operations on the card in view, no model.
         // The director's (A22.5): her topics, the machine, her memory.
-        "topic_open" | "topic_rename" | "topic_list" => {
+        "topic_open" | "topic_rename" | "topic_list" | "topic_delete" => {
             done(id, crate::assistant::director::topic_op(d, &req.op, p))
         }
         "system_now" => done(id, crate::machine::system_now(d)),

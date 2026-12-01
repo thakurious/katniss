@@ -493,6 +493,29 @@ await test("her voice at the laptop: the speaker button in the console header an
   await ctx.close();
 });
 
+await test("a tab can be deleted with its conversation: the trash asks first, Cancel keeps it, Delete removes it and another tab comes forward", async () => {
+  const { ctx, page } = await boot({ scenario: "inbox" });
+  await page.waitForSelector(".chips .chip");
+  const chipsBefore = await page.locator(".chips .chip:not(.chip-plus)").allInnerTexts();
+  assert.ok(chipsBefore.length >= 2, `tabs: ${chipsBefore}`);
+  const title = (await page.locator('.chip[aria-pressed="true"]').innerText()).trim();
+  await page.locator(".card-head .card-act").click();
+  await page.waitForSelector(".sheet.on");
+  assert.match(await page.locator(".sheet").innerText(), new RegExp(`Delete this tab\\?[\\s\\S]*${title.slice(0, 8)}`));
+  await page.locator(".sheet button", { hasText: "Cancel" }).click();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.locator(".chips .chip:not(.chip-plus)").allInnerTexts(), chipsBefore, "Cancel kept it");
+  await page.locator(".card-head .card-act").click();
+  await page.waitForSelector(".sheet.on");
+  await page.locator(".sheet button", { hasText: /^Delete$/ }).click();
+  await page.waitForFunction((n) => document.querySelectorAll(".chips .chip:not(.chip-plus)").length === n - 1, chipsBefore.length, { timeout: 5000 });
+  const after = await page.locator(".chips .chip:not(.chip-plus)").allInnerTexts();
+  assert.ok(!after.some((t) => t.trim() === title), `${title} is gone: ${after}`);
+  assert.equal(await page.locator('.chip[aria-pressed="true"]').count(), 1, "another tab is in front");
+  assert.ok((await state()).executed.topic_delete >= 1, "the laptop was told");
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

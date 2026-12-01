@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 161 op-only, 45 excluded
+### Katniss (`katnissd`): 54 voice-ready, 162 op-only, 45 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -497,6 +497,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `console_close_tab` | local | console_show brings a closed tab back | stream, from console_show; done true for every finished tab | none | "Close this." | op-only |
 | `topic_open` | local | console_show the tab that was in front | title, two to four words | none | "Let's go back to the refund topic." | op-only |
 | `topic_rename` | local | topic_rename back to the old title | topic (its number from topic_list or the screen); title | none | "Call that tab Refunds." | op-only |
+| `topic_delete` | system | — | topic, its number from topic_list | none | "Delete the Jira tab and everything in it." | op-only |
 | `topic_list` | read | — | closed true to include the closed ones | none | "What have we talked about today?" | op-only |
 | `system_now` | read | — | none | none | "How much battery do I have?" | op-only |
 | `machine_set` | local | machine_set the values it reports as before | volume or brightness as a number or a step in words (up, down, a bit louder); mute true or false | none | "Turn the volume down a bit." | op-only |
