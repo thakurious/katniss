@@ -42,10 +42,25 @@ console keeps its rows and cards between posts and replaces only what changed (a
 speaks must not build them again). Reduce Motion: no typing, the shown part at once; one **step** line (live, then "Checked Jira · 1.2 s"); the **card**; a
 **preview** framed in her light with Send and Don't send; up to three **suggestions**, each something to say.
 
-**A conversation** (A24): a tab shows its earlier turns above the current one (the last four), each with its own card,
-dimmed (74 %), its lede at body + 1, a hairline (`islandTrack`) between turns, its tables folded to one line ("… · show
-table", a click opens them in place). The current turn shows only its own card; your new message appears at once with her
-live step under it. Rows and cards are kept between posts and updated in place.
+**The deck** (A28, the canvas "Katniss console: deck and minimized", a private Claude Design canvas,
+signed off 2026-12-01; replaces A24's conversation shown as a column): each request and its answer is one card that fills
+the console; the console is as tall as that card (up to 70 % of the screen, past which the card scrolls inside). A tab's
+earlier turns (the last eight, `past`) wait behind it: at most two slivers above (3 px, `islandTrack`, narrowing away) for
+earlier cards, two below for newer ones, and in the strip a dot each (the front one 12 px long in `islandGlow`) and "N of
+M" in mono. One wheel notch or one touchpad swipe flips one card (60 px of wheel; the gesture is spent until the wheel rests
+220 ms, so a swipe never skips); a card taller than the console scrolls first and flips only from its edge. Keys in the
+typing line (View pool): PgUp / PgDn an earlier / a newer card, Home / End with nothing typed the first / the newest. The
+flip: the card in front sinks 22 px, shrinks to 95 % and dims (`Motion.fast`, in), then the next rises from 12 px at 96 %
+to rest (`Motion.fast`, out); forward the reverse; Reduce Motion: the card at once. A new card (a new request) or another
+tab brings the deck back to the newest. Each turn carries a `key` that stays while it moves into its topic, so its card
+keeps its place. Every card is read whole: no dimming, its lede at body + 5, its tables open. Moving through the deck is
+moving inside a view (docs/VOICE.md §4): the view's own state, no op.
+
+**A request on its way** (A28.1, 1A/1B): with the console open, the talk key held makes a fresh card in front at once
+(`{key, state: "listening", fresh: true}`: a dot and "Listening" in her light, seven bars at your voice's level), "Hearing
+you…" once the key is up, then her running turn itself (your words, her live step, her words as they come) while it still
+waits in her session for its topic; the same card (its key) once it is the tab's. News she weighs at a pause shows no fresh
+card. (2026-12-01: a second spoken request showed nothing until her answer had named its tab.)
 
 **Moving it** (A24, 1B): a grip at the top centre (36 × 4, `islandDim`, a move cursor) drags it anywhere; dropped near
 the bar's centre (or with the dock button) it docks under the bar again. While moved, its surface covers the screen (input
@@ -58,6 +73,13 @@ conversation.
 **Attachments** (A24, D59): a paperclip in the typing line opens the file chooser; Ctrl V attaches an image or copied
 files from the clipboard (text still pastes); each attachment is a chip above the field (an image or paperclip icon, the
 name, ×); they go with the next message and the field starts empty again.
+
+**Minimized** (A28.3, 3A-3C; `assistant.console_mini`, `console_open {mini}`, the `minimize-2` button left of the eye, lit
+`islandGlowSoft` while on; by voice "stay minimized"): the console never opens by itself; everything she does is her pill
+(VoiceIsland's `mini` shape): the pointer resting on it 150 ms opens the console (`console_state {peek: true}`, the
+panel's report), the pointer gone from it for 600 ms folds it (`peek: false`), unless the typing line holds the keyboard; a
+tap of the talk key still opens it to type; docked to the side, it stays the docked console. Her questions are asked aloud
+and shown in the pill; pointing at it shows the whole preview.
 
 **Where it sits** (A24): under the bar, or **docked to the side**: a panel on the right edge, full height, 440 wide,
 that reserves its width (Hyprland lays the windows out beside it; layer Top, keyboard on demand), always the Console

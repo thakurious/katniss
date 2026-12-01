@@ -1505,7 +1505,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "draft_send",
-        what: "The draft is finished: it goes to its target (a coding prompt, a Slack message, a Jira comment) at once.",
+        what: "The draft is finished: send it to its target (a coding prompt, Slack message or Jira comment).",
         class: Class::Outside,
         args: "the draft (task_list kind draft)",
         examples: &[say("Send it."), say("That's the prompt, done.")],
@@ -1523,11 +1523,11 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "console_open",
-        what: "Open the console with keyboard focus and an input line, optionally on one tab; dock: side (windows make room) or bar.",
+        what: "Open the console with keyboard focus and an input line, optionally on one tab; dock: side (windows make room) or bar; mini: stay minimized.",
         class: Class::Local,
-        undo: Some("console_close"),
-        args: "the stream's tab, from console_show; where to dock it",
-        examples: &[say("Let me type."), say("Bring it back."), say("Dock the console to the side.")],
+        undo: Some("console_close; mini the other way"),
+        args: "the stream's tab, from console_show; where to dock it; mini true or false",
+        examples: &[say("Let me type."), say("Bring it back."), say("Dock the console to the side."), say("Stay minimized.")],
         ..BASE
     },
     Capability {
@@ -3315,7 +3315,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("forget", "memory:int, text:str"),
     ("memories", ""),
     ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
-    ("console_open", "stream:int, dock:enum(side|bar)"),
+    ("console_open", "stream:int, dock:enum(side|bar), mini:bool"),
     ("console_close", ""),
     ("console_pin", "on:bool"),
     ("console_size", "step:int, text:int, contrast:enum(high|normal)"),

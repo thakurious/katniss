@@ -123,6 +123,9 @@ pub fn set(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     })?;
     // Agents and the model switch apply to the next job; nothing here waits for a restart.
     d.set_llm(config.llm);
+    if changes.contains_key("assistant.console_mini") {
+        crate::assistant::engine::console_mini_reload();
+    }
     crate::runner::ensure_llm_jobs(d);
     let restart: Vec<&str> = changes
         .keys()

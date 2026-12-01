@@ -37,3 +37,10 @@ stamped with when it is heard.
 - **Rest costs nothing**: the shaders draw only while visible; the `FrameAnimation` runs only while something moves.
 - A click on the pill opens the Assistant view; another activity (a timer) rides in the bubble beside her.
 - Older panels (no `island-voice`) show the activity's title, subtitle and buttons, as before.
+
+**Minimized** (A28.3; `voice.mini`): every state is one line, 34 px high, as wide as its words (120-460 px), centred under
+the bar: listening, five bars at your voice's level and "Listening"; heard, your words (`islandYou`); working, a dot of her
+light and her step; speaking, her sentence as heard, its newest words in view; confirm or asking, a dot in `islandWarning`, the
+question and "say yes or no"; done, a tick and what came of it; her threads at work on the right ("2
+threads", `islandWarning` when one needs you). At rest (folded, nothing in flight) a 64 × 22 sliver of her light, 2 px,
+which stays (no time to live): the console opens from it on hover (Console, Minimized).

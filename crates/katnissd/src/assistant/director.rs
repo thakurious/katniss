@@ -1224,14 +1224,18 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         }
         // The key's sound plays with her voice off too: it is the mic opening, not her reply (A25).
         eng::chime(&d2, false);
-        let mut convs = lock(&ENGINE.convs);
-        if let Some(c) = convs.get_mut(&conv) {
-            if !c.busy {
-                let saved = c.turn.take();
-                eng::emit(c, "listening", json!({}));
-                c.turn = saved;
+        {
+            let mut convs = lock(&ENGINE.convs);
+            if let Some(c) = convs.get_mut(&conv) {
+                if !c.busy {
+                    let saved = c.turn.take();
+                    eng::emit(c, "listening", json!({}));
+                    c.turn = saved;
+                }
             }
         }
+        // The console's fresh card listens too (A28.1).
+        eng::console_listening(Some("listening"));
     });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
@@ -1718,6 +1722,10 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
                 heard: req.heard.clone(),
                 used: false,
             });
+    }
+    // Her turn is the console's fresh card from here (A28.1; not under the director's lock).
+    if req.why == Why::Person {
+        eng::console_listening(None);
     }
     *lock(&eng::FOCUS) = staging;
     let fresh = lock(&ENGINE.convs)

@@ -656,6 +656,18 @@ pub fn press(d: &Arc<Daemon>, action: &str) {
             let _ = engine::console_op(d, "console_size", &q);
             crate::assistant::engine::attention_changed();
         }
+        // Minimized or not (A28.3): `console_open {mini}`, the console's own button.
+        a if a.starts_with("mini:") => {
+            let mut q = Map::new();
+            q.insert("mini".into(), json!(a.ends_with('1')));
+            let _ = engine::console_op(d, "console_open", &q);
+        }
+        // Minimized, the pointer on her pill (peek:1) or gone from the console (peek:0): the panel's report.
+        a if a.starts_with("peek:") => {
+            let mut q = Map::new();
+            q.insert("peek".into(), json!(a.ends_with('1')));
+            let _ = engine::console_op(d, "console_state", &q);
+        }
         // Docked to the side or back under the bar (A24): `console_open {dock}`.
         a if a.starts_with("dock:") => {
             let mut q = Map::new();
@@ -824,11 +836,19 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
         let card = matches!(shape.as_str(), "card" | "console" | "overview");
         // Docked to the side, it stays until folded on purpose (A24: it can stay open all day).
         let docked = cb.as_ref().is_some_and(|c| c["dock"] == "side") && card;
+        // Minimized (A28.3): the console shows only while pointed at, typed in or docked; everything else is her pill.
+        let mini = cb.as_ref().is_some_and(|c| c["mini"] == json!(true));
+        let card = card
+            && (!mini
+                || docked
+                || cb
+                    .as_ref()
+                    .is_some_and(|c| c["peek"] == json!(true) || c["focus"] == json!(true)));
         // A tab shown or a card changed after her face folded: the console comes back (it needs no turn to show).
         // Work in flight with nothing on the Island: her folded pill comes to say so (A24 follow-up: "no indicator
         // which shows the working threads once I close the console").
         let work = crate::assistant::engine::work_in_flight();
-        if face.is_none() && !work.is_empty() && !card {
+        if face.is_none() && (!work.is_empty() || mini) && !card {
             face = Some(Face {
                 conv: 0,
                 turn: -1,
@@ -898,8 +918,21 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
                 }
             }
         }
+        // Minimized and no longer pointed at: the console's own face folds to the pill at once.
+        if mini && !card {
+            if let Some(f) = face.as_mut().filter(|f| f.turn == -1 && !f.folded) {
+                f.folded = true;
+            }
+        }
         let Some(f) = face.as_ref() else { continue };
         let mut a = activity(f, quiet(&mut dnd), &att, &work);
+        if mini {
+            a["voice"]["mini"] = json!(true);
+            // Her pill stays while minimized: it is where the console opens from.
+            if let Some(o) = a.as_object_mut() {
+                o.remove("ttl");
+            }
+        }
         if card && (!f.folded || docked) {
             if let Some(c) = &cb {
                 a["console"] = c.clone();
@@ -934,7 +967,7 @@ fn run(d: Arc<Daemon>, rx: Receiver<Event>) {
             }
             posted = Some(a);
         }
-        if f.folded && work.is_empty() {
+        if f.folded && work.is_empty() && !mini {
             // The panel drops it after its TTL; nothing more to send for this turn. (With work in flight it stays, and
             // is posted again only when what runs changes.)
             face = None;

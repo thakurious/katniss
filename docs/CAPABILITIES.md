@@ -438,12 +438,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `jira_issues` | read | — | words, status or sprint by name, label, priority, type, project key | `list_jira_issues` | "What's in my sprint?" | voice-ready |
 | `jira_issue` | read | — | the key as said (AD twelve), or found by list_jira_issues' words | `get_jira_issue` | "What's AD-12 about?" | voice-ready |
 | `jira_options` | read | — | the key | `list_jira_transitions` | "Where can AD-12 move?" | voice-ready |
-| `jira_issue_edit` | outside (runs when asked, D64) | — | the key; the fields in words (three points, high priority, two hours remaining) | `edit_jira_issue` | "Set AD-12 to three points." | voice-ready |
-| `jira_move` | outside (runs when asked, D64) | — | the key; the status by the name Jira shows | `move_jira_issue` | "Move AD-12 to in progress." | voice-ready |
-| `jira_comment` | outside (runs when asked, D64) | — | the key; the comment | `comment_on_jira` | "Comment on AD-12 that the fix is on staging." | voice-ready |
+| `jira_issue_edit` | outside | — | the key; the fields in words (three points, high priority, two hours remaining) | `edit_jira_issue` | "Set AD-12 to three points." | voice-ready |
+| `jira_move` | outside | — | the key; the status by the name Jira shows | `move_jira_issue` | "Move AD-12 to in progress." | voice-ready |
+| `jira_comment` | outside | — | the key; the comment | `comment_on_jira` | "Comment on AD-12 that the fix is on staging." | voice-ready |
 | `remote_tools` | read | — | which server: slack or jira | none | "What can you do in Jira?" | op-only |
 | `remote_read` | read | — | the server; the tool by name; its arguments | none | "Which sprints does AD have?" | op-only |
-| `remote_propose` | outside (placed writes run when asked; deletes and releases wait, D64) | — | the server; the tool by name; its arguments | none | "Create a Jira task in AD Sprint 10 for the SKU fix." | op-only |
+| `remote_propose` | outside | — | the server; the tool by name; its arguments | none | "Create a Jira task in AD Sprint 10 for the SKU fix." | op-only |
 | `post_create` | local | pending_discard of the waiting post, by the person | the text; files by name (social_media); who sees it (connections only) | none | "Draft a LinkedIn post saying I shipped the meeting recorder." | op-only |
 | `post_edit` | local | post_edit with the reply's previous values | which post, by its words (post_list text); the new text; a file by name; who sees it | none | "Add the recorder demo video to the post." | op-only |
 | `post_list` | read | — | the state; words in the post | none | "How many posts are waiting?" | op-only |
@@ -487,9 +487,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `attention_next` | local | attention_next again brings the other one round | none | none | "Next." | op-only |
 | `draft_start` | local | task_cancel drops the draft | target: the thread by its title, the person by name, or the Jira key; kind (t3, slack, jira) when unclear; text to start with | none | "New prompt for the auth thread." | op-only |
 | `draft_change` | local | draft_change set puts the old text back | the draft (task_list kind draft); op (append, replace_last, drop, set); the text; index of the part to drop (1 first, 0 last) | none | "Change the last part to use Redis." | op-only |
-| `draft_send` | outside (runs when asked, D64) | — | the draft (task_list kind draft) | none | "Send it." | op-only |
+| `draft_send` | outside | — | the draft (task_list kind draft) | none | "Send it." | op-only |
 | `console_show` | local | console_show the tab that was in front | subject in words (the Slack one, the auth thread); step 1 or -1; index; overview true | none | "Show me what happened with the Slack task." | op-only |
-| `console_open` | local | console_close | the stream's tab, from console_show; where to dock it | none | "Let me type." | op-only |
+| `console_open` | local | console_close; mini the other way | the stream's tab, from console_show; where to dock it; mini true or false | none | "Let me type." | op-only |
 | `console_close` | local | console_open | none | none | "Hide it." | op-only |
 | `console_pin` | local | console_pin the other way | on true or false | none | "Pin it." | op-only |
 | `console_size` | local | console_size the other way | step 1 (bigger) or -1 (smaller) | none | "Bigger." | op-only |
@@ -510,7 +510,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `card_read` | read | — | how many rows | none | "Read them to me." | op-only |
 | `card_select` | read | — | row: its place, 1 for the first | none | "The third one." | op-only |
 | `t3_threads` | read | — | words of the thread's title or its project | none | "Which threads are about authentication?" | op-only |
-| `t3_send` | outside (runs when asked, D64) | — | thread by its title ("the auth thread"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer) | none | "Ask the auth thread to add MFA." | op-only |
+| `t3_send` | outside | — | thread by its title ("the auth thread"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer) | none | "Ask the auth thread to add MFA." | op-only |
 | `t3_pr_merge` | system | — | the PR's number; the thread it belongs to, when known | none | "Merge PR 412." | op-only |
 | `ask` | spend | — | the question in words | none | "Ask Katniss what we decided about retries." | op-only |
 | `ask_cancel` | local | ask again | none | none | "Stop that answer." | op-only |
@@ -527,7 +527,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `t3_models` | read | — | a model and effort in words | none | "Which models can I use?" | op-only |
 | `t3_queue` | read | — | the thread by title or branch | none | "What's queued for the auth thread?" | op-only |
 | `t3_pr` | read | — | the thread by title or branch | none | "Is CI green on the auth thread's PR?" | op-only |
-| `t3_start` | outside (runs when asked, D64) | — | project, prompt, model and effort as said | none | "Start a thread in acme platform to fix the OTP retry, Opus on high, plan first." | op-only |
+| `t3_start` | outside | — | project, prompt, model and effort as said | none | "Start a thread in acme platform to fix the OTP retry, Opus on high, plan first." | op-only |
 | `t3_answer` | outside | — | the thread by title or branch; the answer as said | none | "Redis." | op-only |
 | `t3_queue_change` | outside | — | the thread by title or branch; the message by number or words | none | "Drop the second queued message." | op-only |
 | `t3_project_add` | outside | — | a folder (~/Work/foo) or a repository (owner/name) | none | "Add ~/Work/foo as a project." | op-only |

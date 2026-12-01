@@ -89,6 +89,21 @@ ShellRoot {
     {"name": "console-typed", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 6, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done"}, {"stream": 6, "title": "Mail", "glyph": "thinking", "visible": true}],
         "turns": [{"turn": 1, "heard": "any mail?", "lede": "Nothing needs you in mail today.", "state": "working", "blocks": []}]})], "wait": 900},
     {"name": "voice-error", "acts": [shell.voice({"state": "error", "text": "Jira didn't answer in time. Nothing was changed.", "buttons": [], "tone": "warning"})], "wait": 900},
+    // The deck (A28.2): three requests in one tab, the newest card in front, the others behind it.
+    {"name": "console-deck", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}],
+        "turns": [{"key": "g1", "turn": 1, "heard": "how many are open?", "lede": "Seven are open in this sprint.", "state": "done", "blocks": [], "past": true},
+                  {"key": "g2", "turn": 2, "heard": "which are mine?", "lede": "Three are yours.", "state": "done", "blocks": [], "past": true},
+                  {"key": "g3", "turn": 3, "heard": "when is my standup?", "lede": "At 4:30, in twenty minutes.", "state": "done", "blocks": []}]})], "wait": 900},
+    // A request on its way (A28.1): the fresh card listens in front of the tab's last answer.
+    {"name": "console-listening", "acts": [shell.consoleAct({"shape": "card", "width": 720, "visible": 5, "tabs": [{"stream": 5, "title": "Sprint", "glyph": "done", "visible": true}],
+        "turns": [{"key": "g3", "turn": 3, "heard": "when is my standup?", "lede": "At 4:30, in twenty minutes.", "state": "done", "blocks": []},
+                  {"key": "g4", "turn": 0, "heard": "", "lede": "", "state": "listening", "blocks": [], "fresh": true}]})], "wait": 900, "mic": true},
+    // Minimized (A28.3): her pill says what she does, in one line.
+    {"name": "voice-mini-rest", "acts": [shell.voice({"state": "done", "text": "", "folded": true, "mini": true, "buttons": []})], "wait": 900},
+    {"name": "voice-mini-listening", "acts": [shell.voice({"state": "listening", "text": "", "mini": true, "buttons": ["stop"]})], "wait": 900, "mic": true},
+    {"name": "voice-mini-working", "acts": [shell.voice({"state": "working", "text": "Asking Jira.", "steps": ["Asking Jira"], "mini": true, "working": 2,
+                                                         "work": [{"kind": "t3", "title": "Login fix", "state": "running", "minutes": 6}], "buttons": ["stop"]})], "wait": 900},
+    {"name": "voice-mini-confirm", "acts": [shell.voice({"state": "confirm", "text": "Merge PR 412 into main?", "proposal": "Merge PR 412 into main?", "mini": true, "buttons": ["send", "cancel"]})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
     {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), shell.timer(false)], "wait": 900, "mic": true},
     {"name": "voice-reduced", "acts": [shell.voice({"state": "working", "text": "Checking your todos and Jira.", "tools": [{"name": "Todos", "icon": "list-checks", "done": true}, {"name": "Jira", "icon": "ticket", "done": false}], "buttons": ["stop"]})], "reduce": true, "wait": 300}
@@ -258,10 +273,72 @@ ShellRoot {
       tc.keyClick(Qt.Key_Return)
       tc.keyClick(Qt.Key_Escape)
       tc.wait(100)
+      tc.click("minimize", tc.byIcon("minimize-2"))
       tc.click("dock", tc.byIcon("panel-right"))
       tc.click("close", tc.rightmostIcon("x"))
       console.log("HARNESS console-actions " + JSON.stringify(tc.got))
       view.action.disconnect(tc.act)
+    }
+
+    // ---- minimized (A28.3, 3B): the pointer on her pill opens the console, gone from it folds it ----
+    function test_mini_peek() {
+      view.reduceMotion = true
+      view.expandedByUser = false
+      tc.got = []
+      view.action.connect(tc.act)
+      view.activities = [shell.voice({"state": "done", "text": "", "folded": true, "mini": true, "buttons": []})]
+      tc.wait(500)
+      tc.mouseMove(view.pillItem, view.pillItem.width / 2, view.pillItem.height / 2)
+      tc.wait(400)
+      const opened = tc.got.slice()
+      // The daemon answers with the console, peeking; the pointer leaves it.
+      const c = tc.console1()
+      c.voice.mini = true
+      c.console.shape = "card"
+      c.console.focus = false
+      c.console.peek = true
+      view.activities = [c]
+      tc.wait(300)
+      tc.mouseMove(view, 5, view.height - 5)
+      tc.wait(900)
+      console.log("HARNESS mini-peek " + JSON.stringify({"opened": opened, "all": tc.got}))
+      view.action.disconnect(tc.act)
+    }
+
+    // ---- the deck (A28.2): PgUp / PgDn, Home / End and the wheel move through the cards, one at a time ----
+    function deckTurn(n, ask, lede) {
+      return {"key": "g" + n, "turn": n, "heard": ask, "lede": lede, "state": "done", "step": null, "receipts": [],
+              "blocks": [], "buttons": [], "question": null, "choices": [], "past": n < 3}
+    }
+    function test_deck() {
+      view.reduceMotion = true
+      view.expandedByUser = false
+      var c = tc.console1()
+      c.console.turns = [tc.deckTurn(1, "how many are open?", "Seven are open."), tc.deckTurn(2, "which are mine?", "Three are yours."),
+                         tc.deckTurn(3, "when is my standup?", "At 4:30.")]
+      view.activities = [c]
+      tc.wait(600)
+      var fronts = [shell.consoleProp("front", -1)]
+      view.focusConsole()
+      tc.wait(100)
+      tc.keyClick(Qt.Key_PageUp)
+      fronts.push(shell.consoleProp("front", -1))
+      tc.keyClick(Qt.Key_Home)
+      fronts.push(shell.consoleProp("front", -1))
+      tc.keyClick(Qt.Key_PageDown)
+      fronts.push(shell.consoleProp("front", -1))
+      tc.keyClick(Qt.Key_End)
+      fronts.push(shell.consoleProp("front", -1))
+      // One notch up over the card: an earlier card; a second notch at once is the same gesture, ignored.
+      var card = tc.byText("At 4:30.")
+      tc.mouseWheel(card, 10, 5, 0, 120)
+      tc.mouseWheel(card, 10, 5, 0, 120)
+      fronts.push(shell.consoleProp("front", -1))
+      tc.wait(400)
+      tc.mouseWheel(tc.byText("Three are yours."), 10, 5, 0, -120)
+      fronts.push(shell.consoleProp("front", -1))
+      console.log("HARNESS deck " + JSON.stringify({"fronts": fronts, "count": shell.consoleProp("deckCount", -1),
+                                                    "shown": !!tc.byText("At 4:30."), "behind": !!tc.byText("Seven are open.")}))
     }
   }
 
@@ -346,7 +423,10 @@ ShellRoot {
           "tabsShown": view.consoled ? (shell.consoleProp("shownTabs", []) || []).length : 0,
           "tabsAll": view.consoled ? (shell.consoleProp("tabs", []) || []).length : 0,
           "revealed": view.consoled ? (shell.consoleProp("revealed", {}) || {}) : {},
-          "rowsBuilt": view.consoled ? shell.consoleProp("rowsBuilt", -1) : -1
+          "rowsBuilt": view.consoled ? shell.consoleProp("rowsBuilt", -1) : -1,
+          "front": view.consoled ? shell.consoleProp("front", -1) : -1,
+          "deckCount": view.consoled ? shell.consoleProp("deckCount", -1) : -1,
+          "miniText": view.voiced ? String(shell.faceProp("miniText", "")) : ""
         }))
         stage.grabToImage(function (r) {
           r.saveToFile(shell.out + "/island-" + s.name + ".png")

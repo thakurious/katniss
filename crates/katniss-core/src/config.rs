@@ -466,6 +466,8 @@ pub struct Assistant {
     pub idle_secs: u64,
     /// She speaks her replies (voice and the panel); the CLI asks for it with `--speak`. Off: text only.
     pub speak: bool,
+    /// Her console stays minimized in her pill until the pointer is on it (A28.3); answers and questions don't open it.
+    pub console_mini: bool,
     /// Only the person's own voice is acted on (A17.11 part 2): a request whose voice isn't theirs is dropped, one
     /// that is close is asked again, and a spoken yes in another voice confirms nothing. Needs a voiceprint
     /// (`katniss voice enroll`); off until the person turns it on.
@@ -500,6 +502,7 @@ impl Default for Assistant {
             keep_days: 7,
             idle_secs: 180,
             speak: true,
+            console_mini: false,
             voice_check: false,
             wake_word: false,
             wake_ac_only: false,

@@ -368,9 +368,9 @@ impl Conv {
     }
 }
 
-/// How many earlier turns a tab keeps for the console, and how many it shows.
+/// How many earlier turns a tab keeps for the console, and how many it shows (A28: each is a card of the deck).
 pub(super) const PAST_KEPT: usize = 8;
-const PAST_SHOWN: usize = 4;
+const PAST_SHOWN: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Engine {
@@ -1052,6 +1052,8 @@ pub fn released(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     c.released = Some(t);
     c.last_used = t;
     drop(convs);
+    // The console's fresh card: her ears are on it (A28.1).
+    console_listening(Some("hearing"));
     // A short falling sound at once: she has it and is thinking (with her voice off too: it is the mic closing).
     if chime(d, true) {
         journal_earcon(d, conv, t, true);
@@ -4555,6 +4557,40 @@ pub(super) struct ConsoleState {
     pub(super) typed_voice: bool,
     /// What the person attached for their next typed request (A24, D59): `{path, name, kind, bytes}`.
     pub(super) attachments: Vec<Value>,
+    /// The talk key is held ("listening") or was let go and her ears are on it ("hearing"), before the turn exists:
+    /// the console shows a fresh card for it at once (A28.1: a second request showed nothing until her answer).
+    pub(super) listening: Option<(&'static str, Instant)>,
+    /// Minimized, the person points at her pill: the console opens until the pointer leaves (A28.3; the panel's
+    /// `console_state {peek}`).
+    pub(super) peek: bool,
+    /// Minimized (A28.3, `assistant.console_mini`): read from the setting once, then kept here; `None` reads it again.
+    pub(super) mini: Option<bool>,
+}
+
+/// The minimized setting was changed elsewhere (Settings): the console reads it again.
+pub fn console_mini_reload() {
+    lock(&CONSOLE).mini = None;
+    attention_changed();
+}
+
+fn mini_of(st: &mut ConsoleState) -> bool {
+    if st.mini.is_none() {
+        st.mini = DAEMON.get().map(|d| config(d).assistant.console_mini);
+    }
+    st.mini.unwrap_or(false)
+}
+
+/// The talk key's phase for the console's fresh card (A28.1): `Some("listening")` while held, `Some("hearing")` once let
+/// go, `None` when the turn starts or nothing came of it. A phase not followed up within a minute is dropped.
+pub fn console_listening(phase: Option<&'static str>) {
+    {
+        let mut st = lock(&CONSOLE);
+        match phase {
+            Some("hearing") if st.listening.is_none() => return,
+            p => st.listening = p.map(|p| (p, Instant::now())),
+        }
+    }
+    attention_changed();
 }
 
 /// Adds attachments for the next typed request (at most `attach::MAX_FILES`); how many there are now.
@@ -4743,6 +4779,7 @@ pub fn console_block() -> Value {
         .unwrap_or_default();
     let mut st = lock(&CONSOLE);
     st.shown_at.insert(vis, Instant::now());
+    let (mini, peek) = (mini_of(&mut st), st.peek);
     let convs = lock(&ENGINE.convs);
     let mut list: Vec<&Conv> = convs
         .values()
@@ -4798,76 +4835,43 @@ pub fn console_block() -> Value {
             let step = (!p.tools.is_empty()).then(
                 || json!({"text": format!("Checked {}", tools_words(&p.tools)), "live": false}),
             );
-            turns.push(json!({"turn": p.n, "heard": p.understood, "lede": p.say, "state": p.state.word(),
+            turns.push(json!({"key": format!("g{}", p.n_global), "turn": p.n, "heard": p.understood, "lede": p.say, "state": p.state.word(),
                               "reveal": null, "step": step, "blocks": super::show::public(&p.show), "past": true,
                               "question": null, "choices": [], "buttons": [], "receipts": receipts(p)}));
         }
         if let Some(t) = c.turn.as_ref() {
-            // Its own card: what it showed, the tab's live table when it made it or worked on it (filtered, sorted,
-            // rows changed), else nothing yet.
-            let has_table = t.show.iter().any(|b| b["type"] == "results");
-            let worked_card = t.tools.iter().any(|x| {
-                let n = x.rsplit("__").next().unwrap_or(x);
-                n.starts_with("card_")
-            });
-            let mut blocks: Vec<Value> = if has_table || (t.show.is_empty() && worked_card) {
-                super::show::public(&c.card)
-            } else {
-                super::show::public(&t.show)
-            };
-            for b in &blocks {
-                if b["type"] == "results" && b["columns"].as_array().is_some_and(|c| c.len() >= 5) {
-                    wide = true;
-                }
-            }
-            // The coding threads this tab follows, live (A24).
-            blocks.extend(crate::t3::live_cards(c.id));
-            for pr in &t.proposals {
-                if let Proposal::Pending { title, preview, .. } = pr {
-                    blocks.push(json!({"type": "preview", "title": title, "text": preview}));
-                } else {
-                    blocks.push(json!({"type": "preview", "title": pr.title(), "text": ""}));
-                }
-            }
-            let step = if c.busy && !t.settled {
-                json!({"text": t.steps.last().cloned().unwrap_or_else(|| "Working on it.".into()), "live": true})
-            } else if !t.tools.is_empty() {
-                let secs = t
-                    .timing
-                    .get("result_ms")
-                    .and_then(Value::as_i64)
-                    .map(|m| format!(" · {:.1} s", m as f64 / 1000.0));
-                json!({"text": format!("Checked {}{}", tools_words(&t.tools), secs.unwrap_or_default()), "live": false})
-            } else {
-                Value::Null
-            };
-            // Her words: the answer, or while she writes it, what she has written so far. When the turn speaks, only
-            // as far as her voice has got (D57 (1), amending D55 (1)): `reveal` is how much of it may show (UTF-16
-            // units); without it the panel types the text in as it comes.
-            let lede = if t.say.is_empty() {
-                t.draft.clone()
-            } else {
-                t.say.clone()
-            };
-            let reveal = t.speak.then(|| {
-                let now = Instant::now();
-                let lines: Vec<super::reveal::Heard> = t
-                    .voiced
-                    .iter()
-                    .map(|v| super::reveal::heard(&v.text, &v.track, now))
-                    .collect();
-                let finished = !c.busy
-                    && !matches!(
-                        t.state,
-                        State::Working | State::Heard | State::Listening | State::Speaking
-                    );
-                let n = super::reveal::shown(&lede, &lines, finished || t.stopped);
-                super::reveal::utf16(&lede, n)
-            });
-            turns.push(json!({"turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
-                              "reveal": reveal, "step": step, "blocks": blocks, "question": t.question,
-                              "choices": t.choices, "buttons": t.snapshot()["buttons"], "receipts": receipts(t)}));
+            turns.push(turn_json(c, t, &mut wide));
         }
+    }
+    // A request on its way (A28.1): the talk key held or let go, or her turn running in the session before she has
+    // named its topic. It is the newest card of the tab in front at once; once her topic is known it is that tab's own.
+    let running = convs
+        .values()
+        .find(|c| c.session && c.busy && c.id != vis)
+        .and_then(|c| c.turn.as_ref().map(|t| (c, t)))
+        // News she weighs at a pause isn't the person's request: it shows only if she says it, in its topic.
+        .filter(|(_, t)| t.source != "news");
+    let fresh_on = running.is_some()
+        || st.listening.is_some_and(|(p, at)| {
+            at.elapsed() < Duration::from_secs(if p == "listening" { 65 } else { 15 })
+        });
+    if fresh_on {
+        // What was in front is now behind the fresh card: an earlier turn.
+        if let Some(last) = turns.last_mut() {
+            last["past"] = json!(true);
+        }
+    }
+    if let Some((c, t)) = running {
+        turns.push(turn_json(c, t, &mut wide));
+    } else if let Some((phase, at)) = st.listening.filter(|(p, at)| {
+        at.elapsed() < Duration::from_secs(if *p == "listening" { 65 } else { 15 })
+    }) {
+        let _ = at;
+        let next = TURNS.load(std::sync::atomic::Ordering::SeqCst) + 1;
+        turns.push(json!({"key": format!("g{next}"), "turn": 0, "heard": "", "lede": "",
+                          "state": if phase == "listening" { "listening" } else { "heard" },
+                          "reveal": null, "step": null, "blocks": [], "question": null, "choices": [],
+                          "buttons": [], "receipts": [], "fresh": true}));
     }
     let has_card = turns
         .iter()
@@ -4877,7 +4881,8 @@ pub fn console_block() -> Value {
     } else if st.focus || st.pinned || st.docked {
         // Docked, it is always the console with its typing line (A24).
         "console"
-    } else if has_card || tabs.len() > 1 {
+    } else if has_card || tabs.len() > 1 || (mini && peek) {
+        // Minimized and pointed at (A28.3): the console, whatever it holds.
         "card"
     } else {
         "face"
@@ -4923,8 +4928,78 @@ pub fn console_block() -> Value {
     json!({"shape": shape, "width": width, "tabs": tabs, "visible": vis, "turns": turns, "pinned": pinned,
            "focus": focus, "overview": overview, "scroll": {"pages": scroll, "n": scroll_n},
            "dock": if docked { "side" } else { "bar" }, "text": text_scale, "contrast": contrast,
-           "typed_voice": typed_voice, "attachments": attachments, "subcommands": SUBCOMMANDS
+           "typed_voice": typed_voice, "attachments": attachments, "mini": mini, "peek": peek,
+           "subcommands": SUBCOMMANDS
                .iter().map(|(n, w)| json!({"name": n, "what": w})).collect::<Vec<_>>()})
+}
+
+/// One turn of a tab as the console shows it (A21, A24): its own card, her live step, her words as far as her voice has
+/// got, what it did. `key` stays the same while the turn moves into its topic (A28: a card of the deck keeps its place).
+fn turn_json(c: &Conv, t: &Turn, wide: &mut bool) -> Value {
+    // Its own card: what it showed, the tab's live table when it made it or worked on it (filtered, sorted,
+    // rows changed), else nothing yet.
+    let has_table = t.show.iter().any(|b| b["type"] == "results");
+    let worked_card = t.tools.iter().any(|x| {
+        let n = x.rsplit("__").next().unwrap_or(x);
+        n.starts_with("card_")
+    });
+    let mut blocks: Vec<Value> = if has_table || (t.show.is_empty() && worked_card) {
+        super::show::public(&c.card)
+    } else {
+        super::show::public(&t.show)
+    };
+    for b in &blocks {
+        if b["type"] == "results" && b["columns"].as_array().is_some_and(|c| c.len() >= 5) {
+            *wide = true;
+        }
+    }
+    // The coding threads this tab follows, live (A24).
+    blocks.extend(crate::t3::live_cards(c.id));
+    for pr in &t.proposals {
+        if let Proposal::Pending { title, preview, .. } = pr {
+            blocks.push(json!({"type": "preview", "title": title, "text": preview}));
+        } else {
+            blocks.push(json!({"type": "preview", "title": pr.title(), "text": ""}));
+        }
+    }
+    let step = if c.busy && !t.settled {
+        json!({"text": t.steps.last().cloned().unwrap_or_else(|| "Working on it.".into()), "live": true})
+    } else if !t.tools.is_empty() {
+        let secs = t
+            .timing
+            .get("result_ms")
+            .and_then(Value::as_i64)
+            .map(|m| format!(" · {:.1} s", m as f64 / 1000.0));
+        json!({"text": format!("Checked {}{}", tools_words(&t.tools), secs.unwrap_or_default()), "live": false})
+    } else {
+        Value::Null
+    };
+    // Her words: the answer, or while she writes it, what she has written so far. When the turn speaks, only
+    // as far as her voice has got (D57 (1), amending D55 (1)): `reveal` is how much of it may show (UTF-16
+    // units); without it the panel types the text in as it comes.
+    let lede = if t.say.is_empty() {
+        t.draft.clone()
+    } else {
+        t.say.clone()
+    };
+    let reveal = t.speak.then(|| {
+        let now = Instant::now();
+        let lines: Vec<super::reveal::Heard> = t
+            .voiced
+            .iter()
+            .map(|v| super::reveal::heard(&v.text, &v.track, now))
+            .collect();
+        let finished = !c.busy
+            && !matches!(
+                t.state,
+                State::Working | State::Heard | State::Listening | State::Speaking
+            );
+        let n = super::reveal::shown(&lede, &lines, finished || t.stopped);
+        super::reveal::utf16(&lede, n)
+    });
+    json!({"key": format!("g{}", t.n_global), "turn": t.n, "heard": t.understood, "lede": lede, "state": t.state.word(),
+                      "reveal": reveal, "step": step, "blocks": blocks, "question": t.question,
+                      "choices": t.choices, "buttons": t.snapshot()["buttons"], "receipts": receipts(t)})
 }
 
 /// Her subcommands (A26): what "/" offers in the typing line. Each is words she reads like any typed request (D62 (4));
@@ -5012,6 +5087,30 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
         *lock(&CONSOLE_SET) = Some(Instant::now());
     }
     let said = match op {
+        // Minimized (A28.3): her console stays her pill until pointed at; kept as the setting.
+        "console_open" if p.get("mini").and_then(Value::as_bool).is_some() => {
+            let on = p.get("mini").and_then(Value::as_bool).unwrap_or(false);
+            {
+                let mut st = lock(&CONSOLE);
+                st.mini = Some(on);
+                st.peek = false;
+                if on {
+                    st.focus = false;
+                }
+            }
+            if let Err(e) = katniss_core::settings::set(
+                &d.paths,
+                "assistant.console_mini",
+                if on { "true" } else { "false" },
+            ) {
+                eprintln!("katnissd: console_mini: {e}");
+            }
+            if on {
+                "Minimized: I'll stay in my pill. Point at it to open me.".to_string()
+            } else {
+                "The console opens again when I have something to show.".to_string()
+            }
+        }
         "console_open" => {
             if let Some(s) = p.get("stream").and_then(Value::as_i64) {
                 show_tab(s);
@@ -5300,6 +5399,16 @@ pub fn console_op(d: &Arc<Daemon>, op: &str, p: &Map<String, Value>) -> crate::o
             }
             if let Some(v) = p.get("typed_voice").and_then(Value::as_bool) {
                 lock(&CONSOLE).typed_voice = v;
+            }
+            // Minimized, the pointer on her pill or gone from the console (A28.3).
+            if let Some(v) = p.get("peek").and_then(Value::as_bool) {
+                let mut st = lock(&CONSOLE);
+                st.peek = v;
+                if v {
+                    st.hidden = false;
+                }
+                drop(st);
+                attention_changed();
             }
             return Ok(json!({}));
         }

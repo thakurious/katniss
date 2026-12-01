@@ -29,6 +29,28 @@ Item {
   readonly property string state0: root.voice && root.voice.state ? String(root.voice.state) : "listening"
   readonly property bool quiet: !!(root.voice && root.voice.quiet)
   readonly property bool folded: !!(root.voice && root.voice.folded)
+  // Minimized (A28.3; canvas "Katniss console: deck and minimized", 3A): everything she does is one line in her pill;
+  // at rest, a sliver of her light. Pointing at it opens the console (the Island's hover, `peek`).
+  readonly property bool mini: !!(root.voice && root.voice.mini)
+  readonly property bool resting: root.mini && root.folded && root.state0 === "done" && root.working === 0
+  // What the pill says now: your words while you talk, her step while she works, her sentence while she speaks, her
+  // question when she needs your yes, what came of it once done.
+  readonly property string miniText: {
+    if (root.state0 === "listening")
+      return "Listening"
+    if (root.state0 === "heard")
+      return root.voice && root.voice.heard ? String(root.voice.heard) : "Hearing you…"
+    if (root.state0 === "confirm" || root.state0 === "asking")
+      return root.voice && root.voice.proposal ? String(root.voice.proposal) : root.text
+    if (root.state0 === "working") {
+      const st = root.voice && root.voice.steps && root.voice.steps.length ? root.voice.steps[root.voice.steps.length - 1] : ""
+      return st ? String(st) : (root.text || "Working on it")
+    }
+    if (root.folded)
+      return root.working > 0 ? root.workLine : (root.title || root.text)
+    return root.spoken || root.text
+  }
+  readonly property bool miniAsks: root.state0 === "confirm" || root.state0 === "asking"
   readonly property string text: root.voice && root.voice.text ? String(root.voice.text) : ""
   readonly property var tools: root.voice && root.voice.tools ? root.voice.tools : []
   readonly property var choices: root.voice && root.voice.choices ? root.voice.choices : []
@@ -84,6 +106,8 @@ Item {
   // The first moments after the key went down: the pill widens and two motes meet.
   readonly property bool summoned: root.state0 === "listening" && root.now - root.enteredAt < 360
   readonly property string shape: {
+    if (root.mini)
+      return "mini"
     if (root.folded && (root.state0 === "done" || root.state0 === "error"))
       return root.state0 === "done" ? "folded" : "error"
     if (root.summoned)
@@ -135,8 +159,11 @@ Item {
       "error": 520
     })
   readonly property int foldedWidth: Math.max(200, Math.min(380, foldedRow.implicitWidth + Tokens.px(60)))
-  readonly property int targetWidth: Tokens.px(root.shape === "folded" ? root.foldedWidth / Tokens.scale : (root.widths[root.shape] || 540))
+  readonly property int miniWidth: root.resting ? Tokens.px(64) : Math.max(Tokens.px(120), Math.min(Tokens.px(460), Math.round(miniRow.implicitWidth) + Tokens.px(32)))
+  readonly property int targetWidth: root.shape === "mini" ? root.miniWidth : Tokens.px(root.shape === "folded" ? root.foldedWidth / Tokens.scale : (root.widths[root.shape] || 540))
   readonly property int targetHeight: {
+    if (root.shape === "mini")
+      return Tokens.px(root.resting ? 22 : 34)
     if (root.shape === "folded")
       return Tokens.px(34)
     if (root.shape === "summoned")
@@ -270,7 +297,7 @@ Item {
     // Her iris: three arcs and a dot. It turns while she works and breathes with the voice.
     Item {
       id: iris
-      visible: root.shape !== "folded"
+      visible: root.shape !== "folded" && root.shape !== "mini"
       x: Tokens.px(14)
       y: root.shape === "summoned" ? (root.height - height) / 2 : Tokens.px(14)
       width: Tokens.px(24)
@@ -359,7 +386,7 @@ Item {
 
     Column {
       id: body
-      visible: root.shape !== "folded" && root.shape !== "summoned"
+      visible: root.shape !== "folded" && root.shape !== "summoned" && root.shape !== "mini"
       x: Tokens.px(50)
       y: Tokens.px(14)
       width: root.width - x - Tokens.px(18)
@@ -689,6 +716,95 @@ Item {
           }
         }
       }
+    }
+  }
+
+  // ---- minimized (A28.3, 3A): one line, as wide as its words ----
+  Rectangle {
+    // At rest: a sliver of her light.
+    visible: root.shape === "mini" && root.resting
+    anchors.centerIn: parent
+    width: Tokens.px(26)
+    height: 2
+    radius: height / 2
+    color: Tokens.islandGlow
+    opacity: 0.6
+  }
+  Row {
+    id: miniRow
+    visible: root.shape === "mini" && !root.resting
+    x: Tokens.px(16)
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: Tokens.px(10)
+    // Listening: your voice's level in her light.
+    Row {
+      visible: root.state0 === "listening"
+      anchors.verticalCenter: parent.verticalCenter
+      height: Tokens.px(16)
+      spacing: Tokens.px(2)
+      Repeater {
+        model: [0.4, 0.85, 0.6, 1, 0.5]
+        delegate: Rectangle {
+          required property real modelData
+          y: (Tokens.px(16) - height) / 2
+          width: Tokens.px(3)
+          height: Tokens.px(4) + Math.min(1, root.micLevel) * Tokens.px(12) * modelData
+          radius: width / 2
+          color: Tokens.islandGlow
+        }
+      }
+    }
+    // Otherwise a dot: her light while she works or speaks, the warning colour when she needs your yes, a tick done.
+    Rectangle {
+      visible: root.state0 !== "listening" && !(root.folded && root.working === 0)
+      anchors.verticalCenter: parent.verticalCenter
+      width: Tokens.px(8)
+      height: width
+      radius: width / 2
+      color: root.miniAsks || root.state0 === "error" ? Tokens.islandWarning : Tokens.islandGlow
+    }
+    Icon {
+      visible: root.folded && root.working === 0
+      anchors.verticalCenter: parent.verticalCenter
+      name: "check"
+      size: Tokens.px(13)
+      color: Tokens.islandSuccess
+    }
+    Text {
+      anchors.verticalCenter: parent.verticalCenter
+      text: root.miniText
+      color: root.state0 === "heard" || root.state0 === "listening" ? Tokens.islandYou : Tokens.islandInk
+      // While she speaks the newest words stay in view.
+      elide: root.state0 === "done" && !root.folded ? Text.ElideLeft : Text.ElideRight
+      width: Math.min(implicitWidth, Tokens.px(300))
+      font.family: Type.sans
+      font.features: Type.features
+      font.pixelSize: Type.body.size
+      font.weight: Font.Medium
+    }
+    Text {
+      visible: root.miniAsks
+      anchors.verticalCenter: parent.verticalCenter
+      text: "say yes or no"
+      color: Tokens.islandWarning
+      font.family: Type.sans
+      font.pixelSize: Type.caption.size
+    }
+    // Her threads at work, on the right while something else is said.
+    Rectangle {
+      visible: root.working > 0 && !root.folded
+      anchors.verticalCenter: parent.verticalCenter
+      width: 1
+      height: Tokens.px(14)
+      color: Tokens.islandTrackHover
+    }
+    Text {
+      visible: root.working > 0 && !root.folded
+      anchors.verticalCenter: parent.verticalCenter
+      text: root.working === 1 ? "1 thread" : root.working + " threads"
+      color: root.workWaits ? Tokens.islandWarning : Tokens.islandDim
+      font.family: Type.sans
+      font.pixelSize: Type.caption.size
     }
   }
 

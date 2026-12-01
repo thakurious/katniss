@@ -15,6 +15,8 @@ for line in out.splitlines():
 actions = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS action (\{.*\})", out)]
 console_clicks = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-click (\{.*\})", out)]
 console_actions = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-actions (\[.*\])", out)), None)
+deck = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS deck (\{.*\})", out)), {})
+peek = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS mini-peek (\{.*\})", out)), {})
 chips = {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"HARNESS (\S+)-chip (\{.*\})", out)}
 noise = [l for l in out.splitlines() if "HARNESS" not in l and "Totals" not in l and "PASS" not in l and "Start testing" not in l and "Config:" not in l and "tst_" not in l]
 
@@ -50,7 +52,7 @@ checks = [
     ("console: every control clicked and key pressed sends its action (tabs, thread card, yes/no, suggestion, Undo, voice, text size, contrast, keys, a / subcommand, dock, close)",
      lambda s: console_actions == ["tab:8", "newtab", "t3open:thr-1", "t3stop:thr-1", "send", "cancel", "suggest:Show its steps",
                                    "undo:7", "typedvoice:1", "text:1", "contrast:high", "newtab", "tab:8", "closetab:7", "say:hi",
-                                   "say:/routine", "close", "dock:side", "close"] and all(c["found"] for c in console_clicks)),
+                                   "say:/routine", "close", "mini:1", "dock:side", "close"] and all(c["found"] for c in console_clicks)),
     ("done: folds to a 34 px pill with the tick", lambda s: s["voice-done"]["face"] == "folded" and s["voice-done"]["h"] == 34 and s["voice-done"]["w"] < 400 and centered(s["voice-done"])),
     ("can't: the error shape", lambda s: s["voice-error"]["face"] == "error" and s["voice-error"]["w"] == 520),
     ("another activity rides in the bubble beside her", lambda s: s["voice-split"]["bubble"] == 30 and s["voice-split"]["face"] == "listening" and centered(s["voice-split"])),
@@ -63,6 +65,18 @@ checks = [
     ("console: a card 720 wide with its table, taller than her face, centered", lambda s: s["console-card"]["console"] == "card" and s["console-card"]["w"] == 720 and s["console-card"]["h"] > 300 and centered(s["console-card"])),
     ("console: her words show only as far as her voice has said them", lambda s: 20 <= s["console-reveal"]["revealed"].get("5:3", {}).get("n", -1) <= 22),
     ("console: then go on from there to the end, markup and all", lambda s: s["console-reveal-more"]["revealed"].get("5:3", {}).get("n", -1) == 53),
+    # A28 (canvas "Katniss console: deck and minimized").
+    ("deck: one card in front, the newest; the console as tall as it", lambda s: s["console-deck"]["deckCount"] == 3 and s["console-deck"]["front"] == 2 and s["console-deck"]["h"] < 260),
+    ("deck: PgUp, Home, PgDn, End and one wheel notch each way move one card; a second notch in the same gesture doesn't",
+     lambda s: deck.get("fronts") == [2, 1, 0, 1, 2, 1, 2] and deck.get("count") == 3),
+    ("a request on its way: a fresh card listens in front of the last answer", lambda s: s["console-listening"]["deckCount"] == 2 and s["console-listening"]["front"] == 1),
+    ("minimized: the pointer on her pill opens the console (peek:1), leaving it folds it (peek:0)",
+     lambda s: peek.get("opened") == ["peek:1"] and peek.get("all", [])[-1:] == ["peek:0"]),
+    ("minimized at rest: a sliver of her light, 64 x 22", lambda s: s["voice-mini-rest"]["face"] == "mini" and s["voice-mini-rest"]["w"] == 64 and s["voice-mini-rest"]["h"] == 22),
+    ("minimized, listening: one line, 34 high", lambda s: s["voice-mini-listening"]["face"] == "mini" and s["voice-mini-listening"]["h"] == 34 and s["voice-mini-listening"]["miniText"] == "Listening"),
+    ("minimized, working: her step in the pill, her threads beside it, at most 460 wide",
+     lambda s: s["voice-mini-working"]["face"] == "mini" and s["voice-mini-working"]["miniText"] == "Asking Jira" and s["voice-mini-working"]["w"] <= 460),
+    ("minimized, she needs a yes: the question in the pill, nothing opens", lambda s: s["voice-mini-confirm"]["face"] == "mini" and s["voice-mini-confirm"]["miniText"] == "Merge PR 412 into main?" and s["voice-mini-confirm"]["console"] == ""),
     ("console: a live update of the same turn builds nothing again (no flicker)", lambda s: s["console-reveal-more"]["rowsBuilt"] == s["console-reveal"]["rowsBuilt"] >= 1),
     ("console: a turn she doesn't speak types its text in as it comes", lambda s: s["console-typed"]["revealed"].get("6:1", {}).get("n", -1) == 32),
     ("console: a preview on the visible tab", lambda s: s["console-preview"]["console"] == "card" and s["console-preview"]["h"] > 150),

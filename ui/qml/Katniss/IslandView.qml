@@ -105,8 +105,45 @@ Item {
     return -1
   }
 
+  // Minimized (A28.3, 3B): pointing at her pill opens the console (`peek:1`, after 150 ms); the pointer leaving it folds
+  // it back after 600 ms (`peek:0`), unless the typing line holds the keyboard. The daemon decides what shows (D40).
+  readonly property bool miniOn: !!(root.voice && root.voice.mini)
+  readonly property bool peeking: !!(root.consoleBlock && root.consoleBlock.peek)
+  property bool hovering: false
+  Timer {
+    id: peekOpen
+    interval: 150 // ds-allow: a hover's wait, not a motion duration
+    onTriggered: if (root.miniOn && !root.consoled && root.hovering && root.primary)
+      root.action(root.primary.id, "peek:1")
+  }
+  Timer {
+    id: peekClose
+    interval: 600 // ds-allow: a hover's wait, not a motion duration
+    onTriggered: {
+      if (!root.peeking || root.hovering || !root.primary)
+        return
+      if (consoleView.typing)
+        peekClose.restart()
+      else
+        root.action(root.primary.id, "peek:0")
+    }
+  }
+  // Opened by pointing, it folds once the pointer has gone, even if it never came over the console itself.
+  onPeekingChanged: if (root.peeking && !root.hovering)
+    peekClose.restart()
+
   // The pill and the bubble report hover here; moving from one to the other doesn't collapse.
   function hoverChanged(on) {
+    root.hovering = on
+    if (root.miniOn) {
+      if (on) {
+        peekClose.stop()
+        peekOpen.restart()
+      } else {
+        peekOpen.stop()
+        peekClose.restart()
+      }
+    }
     if (on) {
       leaveTimer.stop()
       hoverTimer.restart()
@@ -366,6 +403,7 @@ Item {
       visible: root.consoled
       block: root.consoleBlock || ({})
       voice: root.voice || ({})
+      micLevel: root.micLevel
       reduceMotion: root.reduceMotion
       onMoveBy: (dx, dy) => root.consoleMoveBy(dx, dy)
       onMoveEnd: root.consoleMoveEnd()

@@ -352,6 +352,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.console_mini",
+        "agents",
+        "Keep Katniss's console minimized",
+        "Her console stays a pill under the bar: what she hears, does and says shows in it, and her questions are asked aloud. Point at the pill to open the console; it folds again when the pointer leaves. Also the button in the console's top strip, or say \u{201c}stay minimized\u{201d}.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "assistant.voice_check",
         "agents",
         "Katniss acts only on your voice",

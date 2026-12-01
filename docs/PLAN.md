@@ -4306,4 +4306,28 @@ for the person's own turns (`director::persons_turn`); her prompt, tags (`[runs]
 `d64_threads_jira_and_slack_run_when_asked_and_deletes_still_wait` (spoken Slack DM + Jira move run once with receipts; a
 Jira delete waits and a no drops it; her reply to news waits); the a22 yes-flow tests now use Jira deletes.
 
-**(1)–(3): waiting for the human's sign-off on the designs**, then `design/system/components/Console` and the QML.
+**(1)–(3), built after the human's sign-off ("Designs look fine", 2026-12-01; branch `a28-console`):** (1) root cause: a
+spoken turn waits in her session's own conversation until her answer names its topic, and the console leaves that
+conversation out, so nothing showed; now the console shows it as a fresh card in front of the tab's last answer, and
+before the turn exists, `listening` (key held) and `hearing` (key up) cards (`engine::console_listening`); each turn carries
+a `key` (its `n_global`) kept while it moves into its topic; (2) the deck in `ConsoleView` (one card in front, eight
+behind, slivers, "N of M", the wheel, PgUp / PgDn / Home / End, the flip); (3) `assistant.console_mini` (Settings, `console_open
+{mini}`, the strip's button, "stay minimized"), `console_state {peek}` from the Island's hover, the face posted with
+`voice.mini` and never the console unless pointed at, typed in or docked, a resting pill that stays, VoiceIsland's `mini`
+shape. Tests: `a28_a_spoken_request_is_a_fresh_card_at_once_and_minimized_keeps_the_pill` (end-to-end: the listening card,
+her running turn as the same keyed card, minimized kept as the setting, peek opens and folds); island harness 51 ok (the
+deck and its keys and wheel, the listening card, four mini states, a real pointer on the pill sending `peek:1` then
+`peek:0`, the minimize button); the console on the real GPU for a minute at the live post rate. Design:
+`design/system/components/Console` (The deck, A request on its way, Minimized) and `VoiceIsland` (Minimized).
+
+### A29 Her words keep pace with her voice (the human, 2026-12-01)
+
+"Sometimes the text moves ahead and completes the sentence before voice catches up or vice versa and also sometimes the
+text has words which voice does not speak up. The animation of text streaming also is not fluid." Found in the day's
+trace: the reveal counted silence (a streamed line's lead-in, pauses) as speech; a line being made was assumed to run at
+14 characters a second (12-17 measured, one at 9.5); the player was assumed to add 90 ms, and the Bluetooth earbuds add
+172 ms more; her voice dropped every spoken sentence past the third (often her closing question) while the screen showed
+them; the console typed a word every 45 ms and cut each fade short. Built (branch `a29-sync`): `levels` follows only voiced
+frames, learns her pace from finished lines and adds the default sink's latency (PipeWire's `Latency` param, read every
+30 s); every sentence of her spoken part is said; the console types at her pace with whole fades. Trace lines are now one
+write each (two threads garbled them).

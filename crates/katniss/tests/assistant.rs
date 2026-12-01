@@ -4660,6 +4660,120 @@ fn d64_threads_jira_and_slack_run_when_asked_and_deletes_still_wait() {
     no_mismatch(&fx.root);
 }
 
+/// A28 (the human, 2026-12-01): "After my first voice command, for the subsequent commands, it shows no UI for
+/// listening or processing state". With the console open, a spoken request is a fresh card in front at once: listening
+/// while the key is held, then her live step while her turn runs in the session (before her answer names its tab), the
+/// same card (its key) once it is that tab's. Minimized (A28.3), the console stays her pill, kept as the setting, and
+/// opens only while pointed at.
+#[test]
+fn a28_a_spoken_request_is_a_fresh_card_at_once_and_minimized_keeps_the_pill() {
+    let fx = start_director("ddeck", "", STREAMS_SEED, None);
+    voice_by_lines(&fx);
+    fx.root.tape(json!([
+        {"expect": ["what's on today?"], "steps": [], "final": "topic: Today\n[calm] Two meetings."},
+        {"expect": ["and tomorrow?"], "steps": [{"sleep": 1.5}], "final": "topic: Today\n[calm] Nothing tomorrow."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "what's on today?");
+    let today = last(&ev)["conversation"].as_i64().unwrap();
+    let r = p.call("console_open", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    console_when(&fx, |c| {
+        c["visible"] == json!(today) && c["turns"].as_array().is_some_and(|t| t.len() == 1)
+    });
+    // The key held: a fresh card, listening, in front of Today's card.
+    std::fs::write(fx.root.0.join("heard.txt"), "and tomorrow?").unwrap();
+    let r = p.call("listen_start", json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    held();
+    let c = console_when(&fx, |c| {
+        c["turns"]
+            .as_array()
+            .and_then(|t| t.last())
+            .is_some_and(|t| t["state"] == "listening")
+    });
+    assert_eq!(c["turns"].as_array().map(Vec::len), Some(2), "{c}");
+    let r = p.call("listen_stop", json!({}));
+    assert_eq!(r["heard"], "and tomorrow?", "{r}");
+    // Her turn runs in the session (no topic yet): it is the card in front, with its words and her live step.
+    let c = console_when(&fx, |c| {
+        c["turns"]
+            .as_array()
+            .and_then(|t| t.last())
+            .is_some_and(|t| t["heard"] == "and tomorrow?" && t["step"]["live"] == json!(true))
+    });
+    let key = c["turns"].as_array().unwrap().last().unwrap()["key"].clone();
+    assert!(key.as_str().is_some_and(|k| k.starts_with('g')), "{c}");
+    // Answered in Today: the same card, now Today's own.
+    let c = console_when(&fx, |c| {
+        c["visible"] == json!(today)
+            && c["turns"]
+                .as_array()
+                .and_then(|t| t.last())
+                .is_some_and(|t| t["lede"] == "Nothing tomorrow.")
+    });
+    let turns = c["turns"].as_array().unwrap();
+    assert_eq!(
+        turns.last().unwrap()["key"],
+        key,
+        "the card kept its key: {c}"
+    );
+    assert_eq!(turns.len(), 2, "Today's earlier card behind it: {c}");
+    no_mismatch(&fx.root);
+
+    // Minimized: kept as the setting; the Island shows her pill, not the console.
+    let r = p.call("console_open", json!({"mini": true}));
+    assert!(
+        r["said"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Minimized")),
+        "{r}"
+    );
+    let settings =
+        std::fs::read_to_string(fx.root.0.join("config/katniss/settings.toml")).unwrap_or_default();
+    assert!(settings.contains("console_mini = true"), "{settings}");
+    let pill = |v: &Value| {
+        v["op"] == "island_post"
+            && v["activity"]["voice"]["mini"] == json!(true)
+            && v["activity"].get("console").is_none()
+    };
+    // (Every post before minimizing carried no "mini": any match is from after it.)
+    fx.panel
+        .wait_for(Duration::from_secs(5), pill)
+        .expect("her pill, minimized");
+    // Pointed at: the console opens; the pointer gone: her pill again, and it stays (no time to live).
+    let r = p.call("console_state", json!({"peek": true}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    fx.panel
+        .wait_for(Duration::from_secs(5), |v| {
+            v["op"] == "island_post" && v["activity"]["console"]["peek"] == json!(true)
+        })
+        .expect("the console while pointed at");
+    let since = fx.panel.received().len();
+    let _ = p.call("console_state", json!({"peek": false}));
+    let end = Instant::now() + Duration::from_secs(5);
+    let back = loop {
+        if let Some(v) = fx
+            .panel
+            .received()
+            .into_iter()
+            .skip(since)
+            .find(|v| pill(v))
+        {
+            break v;
+        }
+        assert!(Instant::now() < end, "her pill again, after the peek");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(back["activity"].get("ttl").is_none(), "{back}");
+    // Not minimized any more.
+    let r = p.call("console_open", json!({"mini": false}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let settings =
+        std::fs::read_to_string(fx.root.0.join("config/katniss/settings.toml")).unwrap_or_default();
+    assert!(settings.contains("console_mini = false"), "{settings}");
+}
+
 fn typed_text(p: &mut Conn, text: &str) -> (Value, Vec<Value>) {
     p.turn(
         "assistant_turn",

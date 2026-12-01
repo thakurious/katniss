@@ -15,6 +15,8 @@ Item {
   id: root
   property var block: ({})
   property var voice: ({})
+  // The person's voice level while the talk key is held (the fresh card listens, A28.1).
+  property real micLevel: 0
   property bool reduceMotion: Motion.reduceMotion
   // The most it may grow, the screen's 70 % (A21.7); the surface is sized for it.
   property int maxHeight: Tokens.px(672)
@@ -88,7 +90,13 @@ Item {
     if (!root.same(ov, root.stableOverview))
       root.stableOverview = ov
     const turns = b.turns || []
-    const keys = turns.map(t => String(b.visible) + ":" + String(t.turn))
+    // A turn's own key stays while it moves into its topic (A28: its card keeps its place in the deck).
+    const keys = turns.map(t => t.key ? String(t.key) : String(b.visible) + ":" + String(t.turn))
+    // A new request, or another tab: the deck comes back to the newest card (A28.2).
+    if (keys.length > root.turnKeys.length || String(b.visible) !== root.deckTab) {
+      root.deck = -1
+      root.deckTab = String(b.visible)
+    }
     const next = {}
     let changed = false
     for (let i = 0; i < turns.length; i++) {
@@ -105,6 +113,62 @@ Item {
     if (keys.join("|") !== root.turnKeys.join("|"))
       root.turnKeys = keys
   }
+  // ---- the deck (A28.2; canvas "Katniss console: deck and minimized", 2A-2D) ----
+  // One request and its answer fill the console; earlier ones wait behind it, newer ones in front. `deck` is the card in
+  // front (-1: the newest). Moving through it is moving inside a view (docs/VOICE.md §4): the view's own.
+  property int deck: -1
+  property string deckTab: ""
+  readonly property int deckCount: root.turnKeys.length
+  readonly property int front: root.deck < 0 || root.deck >= root.deckCount ? root.deckCount - 1 : root.deck
+  function flip(to) {
+    const n = Math.max(0, Math.min(root.deckCount - 1, to))
+    if (n === root.front || root.deckCount === 0)
+      return
+    if (root.reduceMotion) {
+      root.deck = n === root.deckCount - 1 ? -1 : n
+      return
+    }
+    flipAnim.stop()
+    flipAnim.dir = n < root.front ? -1 : 1
+    flipAnim.target = n === root.deckCount - 1 ? -1 : n
+    flipAnim.start()
+  }
+  // One notch or one swipe flips one card: a gesture flips once, then waits for the wheel to rest (a swipe never
+  // skips), and a card taller than the console scrolls inside first, flipping only from its edge.
+  property real wheelSum: 0
+  property bool wheelSpent: false
+  Timer {
+    id: wheelRest
+    interval: 220 // ds-allow: a gesture's end, not a motion duration
+    onTriggered: {
+      root.wheelSum = 0
+      root.wheelSpent = false
+    }
+  }
+  function wheel(dy) {
+    wheelRest.restart()
+    const atTop = scroller.contentY <= 1
+    const atEnd = scroller.contentY >= scroller.contentHeight - scroller.height - 1
+    // Inside a tall card: scroll it until its edge.
+    if (dy > 0 && !atTop) {
+      scroller.contentY = Math.max(0, scroller.contentY - dy)
+      root.wheelSpent = true
+      return
+    }
+    if (dy < 0 && !atEnd) {
+      scroller.contentY = Math.min(scroller.contentHeight - scroller.height, scroller.contentY - dy)
+      root.wheelSpent = true
+      return
+    }
+    if (root.wheelSpent)
+      return
+    root.wheelSum += dy
+    if (Math.abs(root.wheelSum) >= 60) {
+      root.wheelSpent = true
+      root.flip(root.front + (root.wheelSum > 0 ? -1 : 1))
+    }
+  }
+
   // Cards already shown: redrawn without their arrival (a tab switch or a filter must not replay it).
   property var seen: ({})
   function firstTime(key) {
@@ -293,6 +357,84 @@ Item {
     Accessible.name: "Move the console"
   }
 
+  // The wheel goes to the deck (A28.2): a tall card scrolls, then one notch or swipe flips one card.
+  WheelHandler {
+    target: null
+    enabled: root.shape !== "overview" && !root.prefsOpen
+    onWheel: event => root.wheel(event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2)
+  }
+
+  // Where the card in front is in the deck (A28.2): a dot each (the front one long, in her light) and "N of M".
+  Row {
+    id: deckCounter
+    z: 2
+    visible: root.deckCount > 1 && root.shape !== "overview"
+    anchors.right: miniButton.left
+    anchors.rightMargin: Tokens.px(8)
+    y: Tokens.px(12)
+    height: Tokens.px(28)
+    spacing: Tokens.px(6)
+    Row {
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Tokens.px(3)
+      Repeater {
+        model: Math.min(root.deckCount, 9)
+        delegate: Rectangle {
+          required property int index
+          readonly property bool on: index === Math.min(root.front, 8)
+          width: on ? Tokens.px(12) : Tokens.px(5)
+          height: Tokens.px(5)
+          radius: height / 2
+          color: on ? Tokens.islandGlow : Tokens.islandTrackHover
+          Behavior on width {
+            NumberAnimation {
+              duration: Motion.base
+            }
+          }
+        }
+      }
+    }
+    Text {
+      anchors.verticalCenter: parent.verticalCenter
+      text: (root.front + 1) + " of " + root.deckCount
+      color: root.secondaryInk
+      font.family: Type.mono
+      font.pixelSize: Type.caption.size
+    }
+    Accessible.role: Accessible.StaticText
+    Accessible.name: "Card " + (root.front + 1) + " of " + root.deckCount
+  }
+
+  // Minimized (A28.3, 3B): her console stays her pill until pointed at. Lit while it is on.
+  Rectangle {
+    id: miniButton
+    z: 2
+    visible: !root.fill
+    readonly property bool on: !!(root.block && root.block.mini)
+    anchors.right: seeButton.left
+    anchors.rightMargin: Tokens.px(4)
+    y: Tokens.px(12)
+    width: Tokens.px(28)
+    height: width
+    radius: width / 2
+    color: miniButton.on ? Tokens.islandGlowSoft : (miniMouse.containsMouse ? Tokens.islandTrackHover : "transparent") // ds-allow: no fill at rest
+    Icon {
+      anchors.centerIn: parent
+      name: "minimize-2"
+      size: Tokens.px(14)
+      color: miniButton.on ? Tokens.islandGlowText : root.secondaryInk
+    }
+    MouseArea {
+      id: miniMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.action(miniButton.on ? "mini:0" : "mini:1")
+    }
+    Accessible.role: Accessible.Button
+    Accessible.name: miniButton.on ? "Stop keeping the console minimized" : "Keep the console minimized"
+  }
+
   // See through it now (A24, 1A): it fades and lets clicks through until the pointer leaves it.
   Rectangle {
     id: seeButton
@@ -418,7 +560,7 @@ Item {
       // Always there, so the buttons on the right never sit on the conversation (A24).
       visible: true
       height: Tokens.px(44)
-      width: root.width - Tokens.px(172)
+      width: root.width - Tokens.px(204) - (deckCounter.visible ? deckCounter.width + Tokens.px(8) : 0)
       clip: true
       x: Tokens.px(16)
       topPadding: Tokens.px(14)
@@ -770,31 +912,141 @@ Item {
       }
     }
 
+    // The deck's edges (A28.2): earlier cards behind the one in front, two at most, as slivers narrowing away.
+    Item {
+      id: olderEdge
+      readonly property int count: Math.max(0, Math.min(2, root.front))
+      visible: root.shape !== "overview" && olderEdge.count > 0
+      width: parent.width
+      height: Tokens.px(10)
+      Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Tokens.px(2)
+        Repeater {
+          model: olderEdge.count
+          delegate: Rectangle {
+            required property int index
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: olderEdge.width - Tokens.px(60 + (1 - index) * 40)
+            height: Tokens.px(3)
+            radius: height / 2
+            color: Tokens.islandTrack
+          }
+        }
+      }
+    }
+
     // ---- the visible tab: its turn, its card ----
     Flickable {
       id: scroller
       visible: root.shape !== "overview"
       width: parent.width
-      height: root.fill ? Math.max(0, root.height - tabRow.height - inputBox.height - Tokens.px(8))
-                        : Math.min(turnCol.implicitHeight, root.maxHeight - tabRow.height - inputBox.height - Tokens.px(8))
+      readonly property real edges: (olderEdge.visible ? olderEdge.height : 0) + (newerEdge.visible ? newerEdge.height : 0)
+      height: root.fill ? Math.max(0, root.height - tabRow.height - inputBox.height - edges - Tokens.px(8))
+                        : Math.min(turnCol.implicitHeight, root.maxHeight - tabRow.height - inputBox.height - edges - Tokens.px(8))
       contentHeight: turnCol.implicitHeight
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-      // The newest stays in view (a chat: newest at the bottom), unless she was asked to scroll ("scroll up", "go to the
-      // top": `console_scroll`, hands-free).
+      // The wheel is the deck's (A28.2: it scrolls a tall card, then flips); dragging is off (a laptop's touchpad
+      // scrolls by wheel events).
+      interactive: false
+      // The newest card's end stays in view while it is written, unless she was asked to scroll ("scroll up", "go to
+      // the top": `console_scroll`, hands-free); an earlier card opens at its top.
       readonly property int pages: root.block && root.block.scroll ? root.block.scroll.pages : 0
       readonly property int asked: root.block && root.block.scroll ? root.block.scroll.n : 0
       function place() {
-        contentY = Math.max(0, contentHeight - height - pages * height * 0.8)
+        if (root.front < root.deckCount - 1)
+          contentY = 0
+        else
+          contentY = Math.max(0, contentHeight - height - pages * height * 0.8)
       }
       onContentHeightChanged: place()
       onAskedChanged: place()
+      Connections {
+        target: root
+        function onFrontChanged() {
+          scroller.place()
+        }
+      }
       Column {
         id: turnCol
         width: scroller.width
         topPadding: Tokens.px(16)
         bottomPadding: Tokens.px(16)
         spacing: Tokens.px(12)
+        // The flip (A28.2, 2C): back in time the card in front sinks and dims, the one behind rises and takes the light;
+        // forward, the reverse; the console's height follows. Reduce Motion: no flip, the card at once.
+        transform: [
+          Scale {
+            id: deckScale
+            origin.x: turnCol.width / 2
+            origin.y: 0
+          },
+          Translate {
+            id: deckShift
+          }
+        ]
+        SequentialAnimation {
+          id: flipAnim
+          property int dir: -1
+          property int target: -1
+          ParallelAnimation {
+            NumberAnimation {
+              target: deckShift
+              property: "y"
+              to: flipAnim.dir < 0 ? Tokens.px(22) : -Tokens.px(14)
+              duration: Motion.fast
+              easing.type: Easing.InQuad
+            }
+            NumberAnimation {
+              target: deckScale
+              properties: "xScale,yScale"
+              to: 0.95
+              duration: Motion.fast
+              easing.type: Easing.InQuad
+            }
+            NumberAnimation {
+              target: turnCol
+              property: "opacity"
+              to: 0.2
+              duration: Motion.fast
+              easing.type: Easing.InQuad
+            }
+          }
+          ScriptAction {
+            script: {
+              root.deck = flipAnim.target
+              deckShift.y = flipAnim.dir < 0 ? -Tokens.px(12) : Tokens.px(18)
+              deckScale.xScale = 0.96
+              deckScale.yScale = 0.96
+              turnCol.opacity = 0.5
+            }
+          }
+          ParallelAnimation {
+            NumberAnimation {
+              target: deckShift
+              property: "y"
+              to: 0
+              duration: Motion.fast
+              easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+              target: deckScale
+              properties: "xScale,yScale"
+              to: 1
+              duration: Motion.fast
+              easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+              target: turnCol
+              property: "opacity"
+              to: 1
+              duration: Motion.fast
+              easing.type: Easing.OutCubic
+            }
+          }
+        }
         Repeater {
           model: root.turnKeys
           delegate: Column {
@@ -822,19 +1074,54 @@ Item {
               root.rowsBuilt++
               turn.refresh()
             }
-            // An earlier turn of the conversation (A24): quieter, its tables folded until opened.
+            // An earlier turn of the conversation (A24). In the deck (A28.2) each is a card of its own, shown whole when
+            // it is in front, and only then.
             readonly property bool past: !!turn.t.past
-            property bool tablesOpen: false
+            property bool tablesOpen: true
             required property int index
-            opacity: turn.past && !root.highContrast ? 0.74 : 1
+            visible: turn.index === root.front
             x: Tokens.px(18)
             width: root.width - Tokens.px(36)
             spacing: Tokens.px(12)
-            Rectangle {
-              visible: turn.index > 0
-              width: turn.width
-              height: 1
-              color: Tokens.islandTrack
+            // A request on its way (A28.1, 1A): the talk key held (your voice's level in her light), then her ears on
+            // it, on a fresh card in front.
+            Row {
+              visible: turn.t.state === "listening" || (!!turn.t.fresh && turn.t.state === "heard")
+              spacing: Tokens.px(8)
+              height: Tokens.px(28)
+              Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Tokens.px(8)
+                height: width
+                radius: width / 2
+                color: Tokens.islandGlow
+              }
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: turn.t.state === "listening" ? "Listening" : "Hearing you…"
+                color: Tokens.islandGlowText
+                font.family: Type.sans
+                font.features: Type.features
+                font.pixelSize: root.sized(Type.body.size)
+                font.weight: Font.Medium
+              }
+              Row {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: turn.t.state === "listening"
+                height: Tokens.px(20)
+                spacing: Tokens.px(2)
+                Repeater {
+                  model: [0.45, 0.8, 1, 0.65, 0.9, 0.55, 0.75]
+                  delegate: Rectangle {
+                    required property real modelData
+                    y: (Tokens.px(20) - height) / 2
+                    width: Tokens.px(3)
+                    height: Tokens.px(4) + Math.min(1, root.micLevel) * Tokens.px(16) * modelData
+                    radius: width / 2
+                    color: Tokens.islandGlow
+                  }
+                }
+              }
             }
             // What you said, after your cold white tick.
             Row {
@@ -952,7 +1239,8 @@ Item {
               // line when it doesn't fit (as the wrap will put it once it is in).
               property real lastX: 0
               property real lastY: 0
-              property real lineH: root.sized(turn.past ? Type.body.lineHeight + 1 : Type.body.lineHeight + 6)
+              // Every card in front is read at the lede's size (A28.2: an earlier card is no longer a dimmed line above).
+              property real lineH: root.sized(Type.body.lineHeight + 6)
               Text {
                 id: solid
                 width: parent.width
@@ -962,7 +1250,7 @@ Item {
                 wrapMode: Text.Wrap
                 font.family: Type.sans
                 font.features: Type.features
-                font.pixelSize: root.sized(turn.past ? Type.body.size + 1 : Type.body.size + 5)
+                font.pixelSize: root.sized(Type.body.size + 5)
                 font.weight: Font.Medium
                 lineHeight: lede.lineH
                 lineHeightMode: Text.FixedHeight
@@ -1150,6 +1438,31 @@ Item {
       }
     }
 
+    // The deck's edges (A28.2): newer cards in front of the one in front, two at most, as slivers narrowing away.
+    Item {
+      id: newerEdge
+      readonly property int count: Math.max(0, Math.min(2, root.deckCount - 1 - root.front))
+      visible: root.shape !== "overview" && newerEdge.count > 0
+      width: parent.width
+      height: Tokens.px(10)
+      Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Tokens.px(2)
+        Repeater {
+          model: newerEdge.count
+          delegate: Rectangle {
+            required property int index
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: newerEdge.width - Tokens.px(60 + index * 40)
+            height: Tokens.px(3)
+            radius: height / 2
+            color: Tokens.islandTrack
+          }
+        }
+      }
+    }
+
     // ---- the typing line (A24): several lines, ↑ for the last message, @ to mention, text or voice ----
     Item {
       id: inputBox
@@ -1332,7 +1645,8 @@ Item {
           }
           // ↵ sends, Shift ↵ a new line, ↑ on an empty line brings back the last message, Tab or ↵ takes the first
           // mention offered. The person's tabs from the keyboard (A23; View-pool keys, 02-keyboard): Ctrl Shift N a new
-          // tab, Ctrl Delete (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous.
+          // tab, Ctrl Delete (with nothing typed) closes the one in front, Ctrl Tab / Ctrl Shift Tab the next / previous;
+          // the deck (A28.2): PgUp / PgDn an earlier / a newer card, Home / End (nothing typed) the first / the newest.
           Keys.onPressed: event => {
             const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
             const shift = (event.modifiers & Qt.ShiftModifier) !== 0
@@ -1348,6 +1662,14 @@ Item {
             } else if (event.key === Qt.Key_Up && input.text.length === 0 && root.sent.length) {
               input.text = root.sent[root.sent.length - 1]
               input.cursorPosition = input.text.length
+              event.accepted = true
+            } else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+              // The deck (A28.2; View pool: PgUp / PgDn a page): an earlier or a newer card.
+              root.flip(root.front + (event.key === Qt.Key_PageUp ? -1 : 1))
+              event.accepted = true
+            } else if ((event.key === Qt.Key_Home || event.key === Qt.Key_End) && input.text.length === 0 && root.deckCount > 1) {
+              // Home / End with nothing typed: the first or the newest card.
+              root.flip(event.key === Qt.Key_Home ? 0 : root.deckCount - 1)
               event.accepted = true
             } else if (ctrl && event.key === Qt.Key_V) {
               // An image or copied files on the clipboard are attached (A24); text still pastes here as usual.

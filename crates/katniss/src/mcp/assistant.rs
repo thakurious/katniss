@@ -18,8 +18,8 @@ timers, files, clipboard and system controls, and their settings. Reads run at o
 time run and can be undone. Anything that reaches another person or service, ends the session or a process, deletes, changes \
 a setting or uses the model subscription comes back as a preview or a question that waits for the person's own yes: say \
 what it will do and stop. You never confirm on your own. A tool marked [undo] runs at once and can be undone, [runs] runs at \
-once when the person asked for it (their asking is their yes: do it, then say what you did, never \"Send it?\"), [preview] makes \
-a preview the person confirms, [needs yes] waits for the person's yes. When unsure what they mean, call ask_person.";
+once when the person asked (do it, then say what you did), [preview] makes a preview the person confirms, [needs yes] \
+waits for the person's yes. When unsure what they mean, call ask_person.";
 
 /// The tool's name for a capability no agent tool reaches: the op, with the variant for ops that do several things by
 /// an argument (`meeting_forget`, `meeting_discard`); the panel's `system_run` is one tool for all its kinds.
