@@ -57,9 +57,9 @@ pub fn turn_of(conv: i64) -> Option<PhoneTurn> {
             .did
             .iter()
             .map(|d| {
-                d.undo
-                    .clone()
-                    .filter(|_| d.at.elapsed() < std::time::Duration::from_secs(super::undo::WINDOW_SECS))
+                d.undo.clone().filter(|_| {
+                    d.at.elapsed() < std::time::Duration::from_secs(super::undo::WINDOW_SECS)
+                })
             })
             .collect(),
         error: t.error.clone(),

@@ -40,6 +40,14 @@ const until = async (cond, what, ms = 5000) => {
 
 // ---- the fake daemon --------------------------------------------------------------------------------------------------------
 const CODE = "K7QM4D2X";
+// Today as the daemon draws it (no calendar): next is what is going on or waits, due is todos, a tile is a count.
+const TODAY = {
+  headline: "Two todos due or late, one overdue and one needs you.",
+  ts: Date.now(),
+  tiles: [{ value: "1 h 45", label: "logged today" }, { value: "2", label: "todos due", note: { text: "1 overdue", tone: "warning" } }],
+  next: [{ id: "timer", kind: "timer", icon: "clock", title: "Timer on Send the payout file", note: "30 min so far" }, { id: "q41", kind: "question", icon: "inbox", title: "Anna asks when payouts land. Reply with the FAQ?", note: "Slack desk", open: "q41" }],
+  due: [{ id: "t1", title: "Fix the SSO return URL", status: "overdue", key: "AD-2320" }, { id: "t2", title: "Send the payout file", status: "running" }],
+};
 function fakeDaemon(sock) {
   const subs = new Set();
   const devices = new Map(); // token -> {id, name}
@@ -112,7 +120,7 @@ function fakeDaemon(sock) {
         if (op === "todo_list") return ok(id, { said: "Two todos.", todos: [] });
         if (op === "busy_demo") return fail(id, "busy", "rate_limited", "Slow down a little. Try again in a moment.");
         if (op === "hands") return fail(id, "forbidden", "needs_laptop", "That needs your laptop.");
-        if (op === "phone_state") return ok(id, { topics: history.length ? [{ id: 7, title: "Today", turns: history }] : [], previews: [], attention: [], today: null, presence: { laptop: "online", seen: Date.now() }, settings: { notify: { ask: true, done: true, news: false, brief: false }, away_only: true, push_detail: "line", quiet: { on: false, from: "22:00", to: "07:00" }, speak_replies: false }, devices: [{ id: device, name: "phone", kind: "app", self: true }], activity: [], routines: null });
+        if (op === "phone_state") return ok(id, { topics: history.length ? [{ id: 7, title: "Today", turns: history }] : [], previews: [], attention: [], today: TODAY, presence: { laptop: "online", seen: Date.now() }, settings: { notify: { ask: true, done: true, news: false, brief: false }, away_only: true, push_detail: "line", quiet: { on: false, from: "22:00", to: "07:00" }, speak_replies: false }, devices: [{ id: device, name: "phone", kind: "app", self: true }], activity: [], routines: null });
         if (op === "phone_rename") return ok(id, { said: "Named it." });
         return fail(id, "forbidden", "needs_laptop", "That needs your laptop.");
       }
@@ -302,6 +310,13 @@ await test("away: the laptop goes quiet, the app keeps the last deck read-only w
   await page.waitForFunction(() => document.body.innerText.includes("Fix login redirect after SSO"), null, { timeout: 10000 });
   const cards = () => page.evaluate(() => (document.body.innerText.match(/\d+ of \d+/) || [""])[0]);
   assert.equal(await cards(), "1 of 1");
+  // Today from the daemon's own shape: the brief, the tiles, a row with its one accessory, a row that opens something.
+  await page.locator('.tab:has-text("Today")').click();
+  await page.waitForFunction(() => document.body.innerText.includes("Timer on Send the payout file"), null, { timeout: 5000 });
+  const today = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+  for (const w of ["Two todos due or late", "1 h 45", "logged today", "1 overdue", "30 min so far", "Slack desk", "Fix the SSO return URL", "AD-2320"]) assert.ok(today.includes(w), `Today shows ${w}: ${today}`);
+  assert.equal(await page.locator("button.today-open").count(), 1, "only the row with something behind it is a button");
+  await page.locator('.tab:has-text("Console")').click();
   await daemon.down();
   await page.waitForFunction(() => /Your laptop is asleep|Can't reach your laptop/.test(document.body.innerText), null, { timeout: 15000 });
   const away = await page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));

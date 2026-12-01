@@ -122,8 +122,10 @@ pub fn handle(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Va
 fn samples_of(mime: &str, bytes: &[u8]) -> Result<Vec<i16>, String> {
     if mime == "pcm" {
         return Ok(bytes
-            .chunks_exact(2)
-            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
             .collect());
     }
     if !matches!(mime, "mp4" | "webm") {
@@ -157,8 +159,10 @@ fn samples_of(mime: &str, bytes: &[u8]) -> Result<Vec<i16>, String> {
         return Err("I couldn't make out that recording. Hold the mic and try again.".into());
     }
     Ok(out
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| i16::from_le_bytes(*c))
         .collect())
 }
 

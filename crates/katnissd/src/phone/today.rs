@@ -82,7 +82,10 @@ pub fn headline(c: &Counts) -> String {
         } else {
             String::new()
         };
-        parts.push(format!("{} open{late}", plural(n, "Jira task", "Jira tasks")));
+        parts.push(format!(
+            "{} open{late}",
+            plural(n, "Jira task", "Jira tasks")
+        ));
     }
     if c.needs_you > 0 {
         parts.push(format!(
@@ -165,7 +168,11 @@ pub fn today(d: &Arc<Daemon>) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|x| x["due"].as_str().is_some_and(|due| !due.is_empty() && due <= day.as_str()))
+        .filter(|x| {
+            x["due"]
+                .as_str()
+                .is_some_and(|due| !due.is_empty() && due <= day.as_str())
+        })
         .collect();
     due.sort_by(|a, b| {
         (a["due"].as_str(), a["todo"].as_i64()).cmp(&(b["due"].as_str(), b["todo"].as_i64()))
@@ -215,7 +222,11 @@ pub fn today(d: &Arc<Daemon>) -> Value {
     } else {
         (None, 0)
     };
-    let routines_known = count(d, "SELECT COUNT(*) FROM routines WHERE state <> 'removed'", []);
+    let routines_known = count(
+        d,
+        "SELECT COUNT(*) FROM routines WHERE state <> 'removed'",
+        [],
+    );
     let routines_live = count(d, "SELECT COUNT(*) FROM routines WHERE state = 'live'", []);
 
     let attention = view::attention(d);
@@ -225,14 +236,19 @@ pub fn today(d: &Arc<Daemon>) -> Value {
     // ---- Next: what is going on or waiting now (no calendar, D23), at most NEXT_ROWS rows.
     let mut next: Vec<Value> = Vec::new();
     if let Some(r) = &recording {
-        let name = r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a call");
+        let name = r["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .unwrap_or("a call");
         next.push(json!({"id": "recording", "kind": "recording", "icon": "mic",
             "title": clip(&format!("Recording: {name}")), "at": r["started_at"].as_i64().unwrap_or(t) * 1000}));
     }
     if let Some(e) = &running {
         let text: String = d
             .db()
-            .query_row("SELECT text FROM todos WHERE id = ?1", [e.todo_id], |r| r.get(0))
+            .query_row("SELECT text FROM todos WHERE id = ?1", [e.todo_id], |r| {
+                r.get(0)
+            })
             .unwrap_or_default();
         next.push(json!({"id": "timer", "kind": "timer", "icon": "clock",
             "title": clip(&format!("Timer on {text}")), "note": format!("{} so far", worked(e.seconds_at(t)))}));
@@ -241,7 +257,11 @@ pub fn today(d: &Arc<Daemon>) -> Value {
     for kind in ["question", "attention", "done"] {
         for it in attention.iter().filter(|i| i["kind"] == json!(kind)) {
             // A question reads as her question (the routine's name is the accessory); a finish as the thread's name.
-            let title = if kind == "done" { &it["title"] } else { &it["headline"] };
+            let title = if kind == "done" {
+                &it["title"]
+            } else {
+                &it["headline"]
+            };
             next.push(json!({"id": it["id"], "kind": kind, "icon": "inbox", "title": clip(title.as_str().unwrap_or("")),
                 "note": if kind == "done" { Value::from("finished") } else { it["source"].clone() }, "open": it["id"]}));
         }
@@ -260,8 +280,10 @@ pub fn today(d: &Arc<Daemon>) -> Value {
         .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
         .unwrap_or_default();
     for (name, n) in held {
-        next.push(json!({"id": format!("drafts:{name}"), "kind": "drafts", "icon": "archive",
-            "title": clip(&format!("{name} has {} to look at", plural(n, "draft", "drafts")))}));
+        next.push(
+            json!({"id": format!("drafts:{name}"), "kind": "drafts", "icon": "archive",
+            "title": clip(&format!("{name} has {} to look at", plural(n, "draft", "drafts")))}),
+        );
     }
     next.truncate(NEXT_ROWS);
 
@@ -334,6 +356,9 @@ mod tests {
             headline(&c(1, 1, None, 0, 1, true)),
             "A recording is running, one todo due or late, one overdue and one needs you."
         );
-        assert_eq!(headline(&c(0, 0, Some(0), 0, 0, false)), "Nothing is due and nothing needs you.");
+        assert_eq!(
+            headline(&c(0, 0, Some(0), 0, 0, false)),
+            "Nothing is due and nothing needs you."
+        );
     }
 }

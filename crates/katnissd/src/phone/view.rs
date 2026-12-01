@@ -429,7 +429,11 @@ pub fn item(d: &Arc<Daemon>, id: &str) -> Option<Value> {
     // A coding thread's finish or a piece of news she is holding: her words and the offer, to read (nothing to press here).
     if id.starts_with('n') {
         let mut it = news(d).into_iter().find(|i| i["id"] == json!(id))?;
-        it["kind"] = json!(if it["kind"] == json!("done") { "done" } else { "news" });
+        it["kind"] = json!(if it["kind"] == json!("done") {
+            "done"
+        } else {
+            "news"
+        });
         it["fetched_at"] = json!(now() * 1000);
         return Some(it);
     }

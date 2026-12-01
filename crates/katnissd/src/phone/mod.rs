@@ -667,12 +667,7 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
                     .find(|t| t.tag == tag)
                     .map(|t| t.conv)
             }) else {
-                return fail(
-                    id,
-                    Code::NotFound,
-                    "",
-                    "There's nothing I can undo now.",
-                );
+                return fail(id, Code::NotFound, "", "There's nothing I can undo now.");
             };
             let mut q = Map::new();
             q.insert("conversation".into(), json!(conv));
@@ -767,12 +762,11 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
             let before = assistant::undo::before(d, target, &uop, &uparams);
             let mut reply = crate::server::handle(d, &r, tx);
             if reply["ok"] == json!(true) && reply.get("undo").is_none_or(Value::is_null) {
-                let inner = if op == "panel_call" {
-                    reply["result"].is_object().then(|| reply["result"].clone()).unwrap_or(reply.clone())
-                } else {
-                    reply.clone()
-                };
-                if let Some(u) = assistant::undo::recipe(target, &uop, &uparams, &inner, before.as_ref()) {
+                // A `panel_call` answers with the panel op's own fields at the top, as the op would.
+                let inner = reply.clone();
+                if let Some(u) =
+                    assistant::undo::recipe(target, &uop, &uparams, &inner, before.as_ref())
+                {
                     reply["undo"] = undo_json(&u);
                 }
             } else if reply["ok"] == json!(true) {
@@ -1064,4 +1058,44 @@ fn routine_answer(d: &Arc<Daemon>, req: &Request) -> Value {
 /// Called once at start-up: the phone's event translation follows the console's stream.
 pub fn start(d: Arc<Daemon>) {
     events::start(d);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_timer_started_from_the_app_is_cancelled_back_through_panel_call() {
+        let params = json!({"panel_op": "timer_start", "params": {"seconds": 60, "label": "tea"}})
+            .as_object()
+            .cloned()
+            .unwrap();
+        let (target, op, p) = undo_subject("panel_call", &params);
+        assert_eq!((target, op.as_str()), (Target::Panel, "timer_start"));
+        assert_eq!(p["label"], "tea");
+        // The panel answers with the timer at the top of the reply; the recipe turns that into its cancel.
+        let u = assistant::undo::recipe(
+            target,
+            &op,
+            &p,
+            &json!({"ok": true, "timer": {"id": 3}}),
+            None,
+        )
+        .expect("an undo");
+        let j = undo_json(&u);
+        assert_eq!(j["op"], "panel_call");
+        assert_eq!(
+            j["params"],
+            json!({"panel_op": "timer_cancel", "params": {"timer_id": 3}})
+        );
+        // And the verdict lets the phone press it (timers are the one part of the panel a phone may use).
+        let inner = j["params"].as_object().cloned().unwrap();
+        assert_eq!(
+            verdict_of_direct("app", "panel_call", &inner),
+            Verdict::Allow
+        );
+        // A katniss op is its own inverse by name.
+        let (t, o, _) = undo_subject("todo_add", &Map::new());
+        assert_eq!((t, o.as_str()), (Target::Katniss, "todo_add"));
+    }
 }

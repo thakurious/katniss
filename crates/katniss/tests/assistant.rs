@@ -6730,7 +6730,6 @@ fn a33_the_edge_refuses_a_bad_host_a_bad_origin_a_big_body_and_too_many_calls() 
     }
     // Later steps are answered in the closed set, with words, not a 404.
     for (m, path) in [
-        ("POST", "/v1/voice"),
         ("POST", "/v1/shortcut"),
         ("POST", "/v1/push"),
         ("DELETE", "/v1/push"),
@@ -6745,6 +6744,12 @@ fn a33_the_edge_refuses_a_bad_host_a_bad_origin_a_big_body_and_too_many_calls() 
             .as_str()
             .is_some_and(|s| s.len() > 10));
     }
+    // Voice is built (A33.8): a request that isn't a recording says so in words (400, no turn id), never a 404 or a 503.
+    let r = http(&gw, "POST", "/v1/voice", Some(&token), Some(json!({})));
+    assert_eq!(
+        (r.status, r.json()["error"]["code"].as_str()),
+        (400, Some("bad_request"))
+    );
     assert_eq!(
         http(&gw, "GET", "/v1/nothing", Some(&token), None).status,
         404
@@ -7751,8 +7756,16 @@ fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
         tiles,
         vec![
             ("logged today".to_string(), "1 h 45".to_string(), None),
-            ("Jira, open".to_string(), "2".to_string(), Some("1 overdue".to_string())),
-            ("todos due".to_string(), "3".to_string(), Some("1 overdue".to_string())),
+            (
+                "Jira, open".to_string(),
+                "2".to_string(),
+                Some("1 overdue".to_string())
+            ),
+            (
+                "todos due".to_string(),
+                "3".to_string(),
+                Some("1 overdue".to_string())
+            ),
             ("routines running".to_string(), "1".to_string(), None),
         ],
         "{today}"
@@ -7762,22 +7775,44 @@ fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| (r["kind"].as_str().unwrap().to_string(), r["title"].as_str().unwrap().to_string()))
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap().to_string(),
+                r["title"].as_str().unwrap().to_string(),
+            )
+        })
         .collect();
     assert_eq!(
         next,
         vec![
-            ("timer".to_string(), "Timer on Send the corrected payout file (card ‹redacted:card›)".to_string()),
-            ("question".to_string(), "Anna asks when payouts land. Reply with the FAQ?".to_string()),
+            (
+                "timer".to_string(),
+                "Timer on Send the corrected payout file (card ‹redacted:card›)".to_string()
+            ),
+            (
+                "question".to_string(),
+                "Anna asks when payouts land. Reply with the FAQ?".to_string()
+            ),
             ("done".to_string(), "Login fix thread".to_string()),
-            ("drafts".to_string(), "Slack desk has two drafts to look at".to_string()),
+            (
+                "drafts".to_string(),
+                "Slack desk has two drafts to look at".to_string()
+            ),
         ],
         "{today}"
     );
     for r in today["next"].as_array().unwrap() {
-        assert!(r["title"].as_str().unwrap().chars().count() <= 80, "a row is one line: {r}");
         assert!(
-            r.as_object().unwrap().keys().filter(|k| ["at", "note"].contains(&k.as_str())).count() <= 1,
+            r["title"].as_str().unwrap().chars().count() <= 80,
+            "a row is one line: {r}"
+        );
+        assert!(
+            r.as_object()
+                .unwrap()
+                .keys()
+                .filter(|k| ["at", "note"].contains(&k.as_str()))
+                .count()
+                <= 1,
             "one accessory: {r}"
         );
     }
@@ -7795,7 +7830,10 @@ fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
     // Nothing held: an empty day says so, and draws only the tile it has the data for.
     exec(root, "DELETE FROM todos; DELETE FROM time_entries; DELETE FROM jira_issues; DELETE FROM routine_events; DELETE FROM routines; DELETE FROM assistant_news");
     let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
-    assert_eq!(st["today"]["headline"], "Nothing is due and nothing needs you.");
+    assert_eq!(
+        st["today"]["headline"],
+        "Nothing is due and nothing needs you."
+    );
     let labels: Vec<&str> = st["today"]["tiles"]
         .as_array()
         .unwrap()
@@ -7820,23 +7858,49 @@ fn a41_a_local_change_from_the_app_can_be_moved_back() {
     );
     let gw = start_gateway(&fx);
     let (token, _) = pair_phone(&fx, &gw, "iPhone");
-    let status = |id: i64| fx.root.one::<String>(&format!("SELECT status FROM todos WHERE id = {id}"));
+    let status = |id: i64| {
+        fx.root
+            .one::<String>(&format!("SELECT status FROM todos WHERE id = {id}"))
+    };
     // Added: the undo drops the new one.
     let r = op(&gw, &token, "todo_add", json!({"text": "Call the bank"}));
     assert_eq!(r.status, 200, "{:?}", r.json());
     let add = r.json();
     assert_eq!(add["undo"]["op"], "todo_status", "{add}");
-    assert!(add["undo"]["until"].as_i64().unwrap() > now() * 1000, "a window to press it in");
+    assert!(
+        add["undo"]["until"].as_i64().unwrap() > now() * 1000,
+        "a window to press it in"
+    );
     let id = add["todo"]["todo"].as_i64().unwrap();
     assert_eq!(status(id), "open");
-    let u = op(&gw, &token, add["undo"]["op"].as_str().unwrap(), add["undo"]["params"].clone());
+    let u = op(
+        &gw,
+        &token,
+        add["undo"]["op"].as_str().unwrap(),
+        add["undo"]["params"].clone(),
+    );
     assert_eq!(u.status, 200, "pressing it is allowed: {:?}", u.json());
     assert_eq!(status(id), "dropped");
     // A status moved: the undo puts the old one back.
-    let r = op(&gw, &token, "todo_status", json!({"todo": 30, "status": "done"})).json();
-    assert_eq!(r["undo"]["params"], json!({"todo": 30, "status": "open"}), "{r}");
+    let r = op(
+        &gw,
+        &token,
+        "todo_status",
+        json!({"todo": 30, "status": "done"}),
+    )
+    .json();
+    assert_eq!(
+        r["undo"]["params"],
+        json!({"todo": 30, "status": "open"}),
+        "{r}"
+    );
     assert_eq!(status(30), "done");
-    op(&gw, &token, r["undo"]["op"].as_str().unwrap(), r["undo"]["params"].clone());
+    op(
+        &gw,
+        &token,
+        r["undo"]["op"].as_str().unwrap(),
+        r["undo"]["params"].clone(),
+    );
     assert_eq!(status(30), "open");
     // A timer started on a todo: the undo deletes the entry.
     let r = op(&gw, &token, "time_start", json!({"todo": 30})).json();
@@ -7845,7 +7909,10 @@ fn a41_a_local_change_from_the_app_can_be_moved_back() {
     op(&gw, &token, "time_delete", r["undo"]["params"].clone());
     assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM time_entries"), 0);
     // A read has none.
-    assert!(op(&gw, &token, "todo_list", json!({})).json().get("undo").is_none());
+    assert!(op(&gw, &token, "todo_list", json!({}))
+        .json()
+        .get("undo")
+        .is_none());
 
     // Her own change in a turn: the receipt carries the button.
     fx.root.tape_match(json!([
@@ -7854,10 +7921,18 @@ fn a41_a_local_change_from_the_app_can_be_moved_back() {
          "final": "topic: Todos\n[calm] Done: the authentication fix is marked done."}
     ]));
     let stream = sse(&gw, &token, None);
-    let r = op(&gw, &token, "assistant_turn", json!({"text": "mark the authentication fix done", "source": "phone"})).json();
+    let r = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "mark the authentication fix done", "source": "phone"}),
+    )
+    .json();
     let turn = r["turn"].as_str().unwrap().to_string();
     let rec = stream
-        .wait(60, |e, d| e == "assistant" && d["kind"] == "receipt" && d["turn"] == json!(turn))
+        .wait(60, |e, d| {
+            e == "assistant" && d["kind"] == "receipt" && d["turn"] == json!(turn)
+        })
         .expect("a receipt");
     let action = &rec.2["receipt"]["action"];
     assert_eq!(action["op"], "assistant_undo", "{}", rec.2);
@@ -7869,15 +7944,29 @@ fn a41_a_local_change_from_the_app_can_be_moved_back() {
     assert_eq!(status(30), "done");
     // The cold-start picture has the same button.
     let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
-    let t = st["topics"].as_array().unwrap().iter().flat_map(|t| t["turns"].as_array().unwrap().iter()).find(|t| t["id"] == json!(turn)).unwrap();
+    let t = st["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["turns"].as_array().unwrap().iter())
+        .find(|t| t["id"] == json!(turn))
+        .unwrap();
     assert_eq!(t["receipts"][0]["action"]["op"], "assistant_undo", "{t}");
     let u = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
     assert_eq!(u.status, 200, "{:?}", u.json());
     assert_eq!(status(30), "open", "moved back");
     let again = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
-    assert_ne!(again.status, 200, "nothing left to undo: {:?}", again.json());
+    assert_ne!(
+        again.status,
+        200,
+        "nothing left to undo: {:?}",
+        again.json()
+    );
     assert_eq!(status(30), "open");
     // A turn that isn't hers to undo (no such turn) is words, not a crash.
     let none = op(&gw, &token, "assistant_undo", json!({"turn": "nope"}));
-    assert_eq!(none.json()["error"]["message"], "There's nothing I can undo now.");
+    assert_eq!(
+        none.json()["error"]["message"],
+        "There's nothing I can undo now."
+    );
 }
