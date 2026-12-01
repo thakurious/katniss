@@ -4532,6 +4532,22 @@ katnissd  phone::gate (default-deny, the daemon decides) → the same handlers t
 - **Audit:** every phone call is logged (device, op, class, outcome, no payloads beyond the redacted op words), shown on the
   laptop (Settings → Phone → Activity) and in the phone's own Settings (last 20).
 
+**QR pairing (the human's request, 2026-12-01).** Pairing by QR instead of typing the 8-character code; the rest of A33.3 stands
+(single-use code, five-minute life, and nothing pairs until the person says yes on the laptop: the QR is only the code).
+- **The QR** encodes `https://<served-name>[:port]/#p=<CODE>`. The code is in the URL fragment, so it never reaches the gateway or a
+  log. `katniss phone pair` prints it in the terminal (the installed `qrencode`, no new dependency; without it, the URL) and can
+  write `--svg`/`--png`; the pairing op's reply carries `url` and `qr_svg` for a console card.
+- **The phone** scans it with the Camera app, which opens Safari on that address. iOS keeps a Home Screen app's storage apart from
+  Safari's, so pairing in Safari would pair the wrong place: in Safari the install page says "your pairing code came with the QR" and
+  links `/manifest.webmanifest?p=<CODE>`, whose `start_url` is `/#p=<CODE>` (served only for an 8-character code, never echoing
+  anything else, `no-store`); after Add to Home Screen the installed app opens with the code, fills it and pairs by itself
+  (showing "Waiting for your laptop…"), and clears the address. **Unverified on iOS:** that "Add to Home Screen" honours the
+  manifest's `start_url` and not the page's own address (spike Q1, an Add to Home Screen from a scanned link on the human's iPhone);
+  if it does not, the app opens at `/` and the manual 8-character entry is unchanged.
+- A wrong or expired code shows the pairing page's words with the code left to correct. A paired app ignores `#p=`.
+- Built in the front end and mock (`ui/phone`, `scripts/phone-mock-gateway.mjs`, 3 browser tests, 1 logic test); the server side
+  (manifest variant, CLI QR) is part of the gateway step.
+
 ### A33.4 What a phone may do: the gate (default-deny; one verdict per op in the registry)
 
 The capability registry (A17.2) gains a `phone` verdict per op, checked by the coverage test (V2): an op with no verdict fails the

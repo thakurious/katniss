@@ -86,3 +86,16 @@ export function lateWords(ms) {
 export function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
 }
+
+// QR pairing (PLAN A33.3): the laptop's QR is a link ending in `#p=<8-character code>`. The code is in the fragment, so it
+// never reaches the server or a log; the app reads it once and takes it out of the address bar.
+export function pairCodeFromHash(hash) {
+  const m = /^#p=([A-Za-z0-9]{8})$/.exec(String(hash || ""));
+  return m ? m[1].toUpperCase() : null;
+}
+
+// The manifest the page links, with the code, so that "Add to Home Screen" starts the installed app with it: iOS keeps a
+// Home Screen app's storage apart from Safari's, so pairing in Safari would pair the wrong place.
+export function manifestHref(code) {
+  return code && /^[A-Z0-9]{8}$/.test(code) ? `/manifest.webmanifest?p=${code}` : "/manifest.webmanifest";
+}

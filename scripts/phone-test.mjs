@@ -122,6 +122,34 @@ await test("index.html: a strict CSP, a manifest, the shell and the install hook
   assert.ok(!/ style="/.test(html), "no inline style attribute");
 });
 
+await test("QR pairing: the code is read from #p= only when it is 8 letters or digits, and the manifest carries it", async () => {
+  const { pairCodeFromHash, manifestHref } = await js("util.js");
+  assert.equal(pairCodeFromHash("#p=K7QM4D2X"), "K7QM4D2X");
+  assert.equal(pairCodeFromHash("#p=k7qm4d2x"), "K7QM4D2X");
+  for (const bad of ["", "#", "#p=", "#p=K7QM4D2", "#p=K7QM4D2XZ", "#p=K7QM-D2X", "#q=K7QM4D2X", "p=K7QM4D2X", "#p=K7QM4D2X&x=1", null, undefined]) assert.equal(pairCodeFromHash(bad), null, String(bad));
+  assert.equal(manifestHref("K7QM4D2X"), "/manifest.webmanifest?p=K7QM4D2X");
+  assert.equal(manifestHref("nope"), "/manifest.webmanifest");
+  const mock = await startMock({ speed: 0, pingMs: 60_000 });
+  try {
+    const get = async (q) => {
+      const r = await fetch(`${mock.origin}/manifest.webmanifest${q}`);
+      return { cache: r.headers.get("cache-control"), m: await r.json() };
+    };
+    const ok = await get("?p=K7QM4D2X");
+    assert.equal(ok.m.start_url, "/#p=K7QM4D2X");
+    assert.equal(ok.cache, "no-store");
+    assert.equal(ok.m.scope, "/");
+    for (const q of ["", "?p=short", "?p=K7QM4D2X9", "?p=%3Cscript%3E123", "?p=K7QM4D2X&x=<b>"]) {
+      const r = await get(q);
+      if (q === "?p=K7QM4D2X&x=<b>") assert.equal(r.m.start_url, "/#p=K7QM4D2X");
+      else assert.equal(r.m.start_url, "/", q);
+      assert.ok(!JSON.stringify(r.m).includes("<"), "nothing else of the query is echoed");
+    }
+  } finally {
+    await mock.close();
+  }
+});
+
 await test("manifest.webmanifest is generated from the same tokens", () => {
   assert.equal(readFileSync(path.join(PHONE, "manifest.webmanifest"), "utf8"), buildManifest());
 });
