@@ -40,7 +40,8 @@ Read this file at the start of **every** session.
   keys/IDs in `keywords`, dates in words; the detail says each thing once; text goes as Markdown/blocks. Keys only from
   `PANEL_KEYS`; new shapes only when the panel's `hello` lists the capability.
 - Look at what you built: `python3 -I ui/harness/check.py`, offscreen screenshots (`ui/harness/run.sh`,
-  `scripts/gallery.py`) in light and dark themes, before calling a screen done. The human signs off before gallery
+  `scripts/gallery.py`) in light and dark themes, before calling a new or reshaped screen done (a small tweak: the one
+  check that covers it). The human signs off before gallery
   baselines change. Checked also by `crates/katniss/tests/panel_ext.rs` (`rows_follow_the_design_system`).
 
 ## Every feature is voice-controllable and scriptable (D40)
@@ -56,7 +57,8 @@ are `docs/VOICE.md` (V1–V12); read them before building any feature, and check
 - `outside` and `system` actions are previews the person confirms; the model never confirms; destructive confirmations
   are enforced by the daemon. Local changes have an undo.
 - Replies carry a short `said` sentence; errors are a code from the closed set plus words; lists filter and count; slow
-  ops stream steps. A new op comes with its golden transcript or test, and one fake-model assistant test per capability.
+  ops stream steps. A new op comes with its golden transcript or test, and one fake-model assistant test per new
+  capability (a small change to an existing op needs no new one; the coverage tests still run for the crate you touched).
 - **She speaks as herself:** what the model reads (tool descriptions, capability texts, instructions, prompts) names no
   product. The tools are her own memory and abilities (`the_model_reads_no_product_names`).
 
@@ -77,7 +79,8 @@ are `docs/VOICE.md` (V1–V12); read them before building any feature, and check
 - **Privacy** (`docs/PLAN.md` §1.6, §1.10): redaction runs before every LLM call, vault write and index write; window
   titles never leave the machine, and clipboard history leaves it only through the voice assistant, for the entries the
   person asks about (D38); secret files are never read.
-- **Idempotence:** every collector and job can run twice with the same result. Prove it in tests.
+- **Idempotence:** every collector and job can run twice with the same result. Prove it with one test when you add or
+  change a collector or job.
 - **Never write outside Katniss regions** in the user's vault (§1.9).
 - **Never change a fidelity invariant** of the panel's search to make a test pass (vectors/framing, FTS tokenizer,
   normalization, search constants, prompts, fingerprints, chunking).
@@ -104,11 +107,43 @@ are `docs/VOICE.md` (V1–V12); read them before building any feature, and check
 
 - One phase per branch, small commits that say what and why, a PR (or a merge the human approves) when the phase's
   acceptance is shown.
-- Tests come with each task. Fixtures copied from this machine must be redacted and trimmed.
-- A task is done when its tests pass, CI is green, and the acceptance line in `docs/PLAN.md` is demonstrated with the
-  command and its output pasted into `PROGRESS.md`.
-- Keep `cargo fmt`, `cargo clippy -D warnings` and `qmllint` clean; `scripts/*-test.mjs` and `ui/harness/check.py` green.
+- Test what you changed, no more (next section). Fixtures copied from this machine must be redacted and trimmed.
+- A phase is done when its focused tests pass, CI is green, and the acceptance line in `docs/PLAN.md` is demonstrated with
+  the command and its output pasted into `PROGRESS.md`. A small change inside a phase is done when the tests of what it
+  touched pass.
+- Keep `cargo fmt`, `cargo clippy -D warnings` and `qmllint` clean on the code you touched; run the `scripts/*-test.mjs` and
+  `ui/harness/check.py` that cover the QML/JS you changed.
 - Report honestly: stubs, partial work and failures go in `PROGRESS.md` and in your reply.
+
+## Testing: small, scoped, once
+
+Slow and flaky checks cost more than the bugs they catch. The rules for how much to test:
+
+- **Cover only the feature that changed.** A few focused tests (usually one to three) for the behaviour you added or
+  changed, written beside it. Not every small thing needs a test: a rename, a copy or doc change, a constant, a log line,
+  a style or layout nudge, or a one-line fix that an existing test already exercises needs none. The test lists in
+  `docs/PLAN.md` describe a new feature's ceiling, not a quota for every change.
+- **No end-to-end test for a small change.** End-to-end and whole-daemon tests are for a new phase's acceptance line or a new
+  cross-process path, not for a tweak. Prefer a unit or one in-process test with the fake server.
+- **Run only the crates the diff touches.** `cargo test -p <crate>` for each crate with changed files (add
+  `--test <file>` or a name filter when you know the test); never `cargo test --workspace` for a local change: CI runs the
+  workspace. A change in a library crate also runs the crates that depend on it only when it changed a public item they use.
+  The same for the rest: the one `scripts/*-test.mjs` or harness check for the QML/JS you changed, not all of them.
+- **Run once, re-run only the failures.** Run the set one time; if something fails, re-run just that test (`cargo test -p
+  <crate> <name>`), fix, and re-run just it, then the touched crates once more at the end. Do not loop the whole suite.
+- **Never chase a failing test in a file the diff didn't touch.** If a test fails in code you did not change, check once
+  whether it fails the same on the parent commit; if it does, note it in `PROGRESS.md` as a known failure and move on. Do
+  not fix, quarantine, delete or re-tune it as part of this change.
+- **A load-sensitive failure is not a reason to re-land.** A timeout, a timing margin or a budget missed while the machine
+  is busy (a build, a check, another session) is not evidence that your change is wrong, and not a reason to redo or
+  re-land the work. Re-run that one test once when the machine is quiet; if it passes, you are done. Do not widen or
+  loosen the test to pass under load, and do not add a new timing-sensitive test: use a fake clock or an event, not a sleep.
+- **Gates stay, but only where the diff touches them.** The cosine ≥ 0.999 vector parity, the evals, the fidelity
+  invariants, `reference/`, `evals/` and the performance budgets (Non-negotiables) run when the diff touches the code they
+  guard (search math, embedding runtime, chunking, tokenizer, prompts, fingerprints); they are not rerun for unrelated
+  changes. Never weaken one to get green.
+- **Machine:** run cargo tests with `TMPDIR=~/.cache/katniss-build/test-tmp` (`/tmp` fills up), and build into a shared
+  target directory rather than a fresh one per worktree. No live model calls, as above.
 
 ## End of every session
 

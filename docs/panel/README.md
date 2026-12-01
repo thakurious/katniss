@@ -138,8 +138,12 @@ Day-to-day progress, measurements and open questions are in [PROGRESS.md](PROGRE
 
 ## Development
 
+Run what your diff touched (`cargo test -p <crate>`, the one script or harness check for the QML/JS you changed), once, and
+re-run only failures; the whole list below is what CI and a phase's acceptance run, not a local habit (CLAUDE.md,
+"Testing: small, scoped, once").
+
 ```bash
-cargo test --workspace                        # Rust: units, daemon, protocol transcripts, clipboard
+cargo test --workspace                        # Rust: units, daemon, protocol transcripts, clipboard (CI / acceptance)
 cargo clippy --workspace --all-targets -- -D warnings
 node scripts/listmerge-test.mjs               # the panel's list rules (ListMerge.js)
 node scripts/deskmodel-test.mjs               # Phase 9 view rows and formatting (DeskModel.js)

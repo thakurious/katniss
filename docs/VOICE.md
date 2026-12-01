@@ -74,7 +74,8 @@ recorded tool call (no model in tests, CLAUDE.md). Its example requests join the
 - [ ] `outside` and `system` go through a preview; nothing is sent or deleted by the model alone (V5).
 - [ ] The reply has `said`; errors are in words (V8). Lists filter and count (V9). Slow work streams steps (V10).
 - [ ] Nothing in the output that §1.10 keeps on the machine (V11).
-- [ ] Coverage test green, one fake-model assistant test per capability, examples added to the eval set (V12).
+- [ ] Coverage test green (for the crate you touched), one fake-model assistant test per *new* capability (none for a small
+      change to an existing one), examples added to the eval set (V12).
 
 ## 3. How it is enforced
 
