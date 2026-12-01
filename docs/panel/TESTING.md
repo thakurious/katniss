@@ -4,6 +4,12 @@ DigUp's own comments are a changelog of measured regression thresholds. The Linu
 same bar: **no search-math change ships without before/after evals**, and **no runtime change ships
 without the vector-parity test**.
 
+> **How much to run.** The gates below stay exactly as strict, but they run when the diff touches what they guard (search
+> math, the embedding runtime, chunking, the tokenizer, prompts, fingerprints), and in CI and phase acceptance. A change
+> elsewhere runs only the tests of the crates it touched, once, re-running just the failures; a test failing in a file the
+> diff didn't touch is noted, not chased; a timeout under machine load is not a failure of the change (CLAUDE.md, "Testing:
+> small, scoped, once"). The suites listed here are the full set for a phase, not a checklist for every commit.
+
 ## 1. Vector parity (the keystone gate) — Phase 0, permanent
 
 `Tests/LlamaRuntimeTests/ReferenceVectorTests.swift` stores reference vectors and requires **cosine
