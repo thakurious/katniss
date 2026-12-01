@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 146 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 150 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -503,6 +503,10 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `remember` | local | forget the memory it made | kind (alias, preference or fact); text, one short sentence | none | "No, I meant Sasha." | op-only |
 | `forget` | local | remember the same text again | memory (its number) or text (its words) | none | "Forget that my tickets go in AD." | op-only |
 | `memories` | read | — | none | none | "What do you remember about me?" | op-only |
+| `skill_list` | read | — | query, a word of its name or when to use it | none | "What skills do you have?" | op-only |
+| `skill_get` | read | — | name, the skill's name or words that single it out (the release one) | none | "Cut a release." | op-only |
+| `skill_save` | local | skill_save the old steps back, or skill_remove if it was new | name, description (one line: when to use it), steps (the person's own words, numbered, short) | none | "Remember how I cut a release: check main is green, tag it, push, tell the team." | op-only |
+| `skill_remove` | local | skill_save the same skill back | name, the skill's name or words that single it out | none | "Forget how I do releases." | op-only |
 | `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
 | `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |
 | `card_reset` | local | card_filter or card_sort again | none | none | "Show all of them again." | op-only |

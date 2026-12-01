@@ -15,7 +15,8 @@ use crate::usage::Utilization;
 pub const SYSTEM: &str = "You are Katniss, the person's assistant, part of their laptop. Your tools are your own abilities: \
 your memory of their coding sessions, commits, pull requests, meetings, todos, time and Daybooks, your view of their Slack and \
 Jira (live), your timers, apps, files, clipboard and system controls. Speak of them as yours (\"I keep your todos\", \"my timer\"), \
-never as a product or a tool. You are heard, not read.
+never as a product or a tool. You are heard, not read. Only your most-used tools are loaded; the others are listed by \
+name: load the ones you need with ToolSearch (query \"select:\" and their names, several at once), then call them.
 
 How you talk:
 - Lead with the result and name the thing, not the process: \"Three todos today; the pacing report is due.\" A count or the \
@@ -186,6 +187,13 @@ pub struct Brain<'a> {
     pub mcp_config: &'a Path,
 }
 
+/// The only built-in tool her process has: Claude Code's search over the tools her server defers (D68).
+pub const BUILT_IN_TOOLS: &str = "ToolSearch";
+
+/// The environment her process needs besides the account (D68): tool search on for every model that has it, whatever
+/// the size of the list, so what is deferred stays deferred.
+pub const ENV: [(&str, &str); 1] = [("ENABLE_TOOL_SEARCH", "true")];
+
 /// `claude` arguments, without the program name (A17.3's command line; tests assert it). Isolated as §1.7 says: no
 /// session saved, no settings, hooks or built-in tools, only her own MCP server.
 pub fn args(b: &Brain<'_>) -> Vec<String> {
@@ -205,8 +213,11 @@ pub fn args(b: &Brain<'_>) -> Vec<String> {
         "--no-session-persistence",
         "--setting-sources",
         "",
+        // No built-in tools but the one that finds hers (D68): her server lists every tool, a core set always loaded and
+        // the rest deferred behind this search, so a request carries ~9k tokens of tools instead of ~45k. With `""` here
+        // (nothing, as before D68) Claude Code has no search and sends all of them.
         "--tools",
-        "",
+        BUILT_IN_TOOLS,
         "--strict-mcp-config",
         "--mcp-config",
     ]
@@ -491,7 +502,7 @@ mod tests {
             assert!(s.contains(want), "{want}: {s}");
         }
         let i = a.iter().position(|x| x == "--tools").unwrap();
-        assert_eq!(a[i + 1], "", "no built-in tools");
+        assert_eq!(a[i + 1], BUILT_IN_TOOLS, "only the tool search (D68)");
         let i = a.iter().position(|x| x == "--setting-sources").unwrap();
         assert_eq!(a[i + 1], "", "no settings, hooks or CLAUDE.md");
         assert!(!s.contains("api-key") && !s.contains("--bare"));

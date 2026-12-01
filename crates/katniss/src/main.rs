@@ -26,6 +26,7 @@ mod panel_worklog;
 mod search;
 mod settings;
 mod setup;
+mod skills;
 mod social;
 mod time;
 mod todo;
@@ -382,6 +383,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: settings::SettingsCmd,
     },
+    /// Her skills: the ways you do things that she loads when a request is about one.
+    Skills {
+        #[command(subcommand)]
+        cmd: skills::SkillsCmd,
+    },
     /// Katniss's voices: list, hear one, choose one.
     Voice {
         #[command(subcommand)]
@@ -733,6 +739,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Skills { cmd } => return skills::run(cli, paths, cmd),
         Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),
         Cmd::Actions { cmd, limit, of } => {
             return hands_cli::run(cli, paths, cmd.as_ref(), *limit, of.as_deref())

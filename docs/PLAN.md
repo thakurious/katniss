@@ -4230,6 +4230,34 @@ installed or enabled by the build.
 Proposal, rails, sudo, logging and what is covered by backup: [`docs/SELF-CARE.md`](SELF-CARE.md) §10; what was built and what
 isn't verified live: §11.
 
+### A34 Tool deferral and skills (D68; built 2026-12-01 on branch `a34-defer`, not installed)
+
+**Why.** Her tool list was 275 tools, ~45k tokens of every request (88 % of its input), and she used a few dozen
+(`docs/INTELLIGENCE.md` §1 finding 6); it was at the 70 kB gate, so every new feature had to displace one. And she had no way to
+learn *how the person does* a job, only facts about it (`remember`).
+
+**Built.**
+- `katniss-llm`: her process (streams and director) gets `--tools ToolSearch` and `ENABLE_TOOL_SEARCH=true`
+  (`assistant::BUILT_IN_TOOLS`, `ENV`; `Brain::spawn` sets the environment). A line in both prompts says the other tools are
+  listed by name and loaded with `ToolSearch` (`select:` and the names).
+- `katniss mcp`: `assistant::CORE` and `Server::core`; a core tool is listed with `_meta {"anthropic/alwaysLoad": true}`.
+  Gates: `her_core_tools_stay_small` (< 26 kB), `every_core_tool_exists`, the whole list < 190 kB.
+- Skills: `katniss-core/src/skills.rs` (files, redaction, history, trash, caps, find by words), the ops in
+  `katnissd/src/assistant/skills.rs`, four capability entries, the director's message ends with the skills block, undo through
+  `undo.rs`, `katniss skills …`.
+
+**Acceptance and evidence (2026-12-01).** `cargo test` (katniss-core 133, katniss-llm 49, katnissd 274, katniss 154 + the
+assistant end-to-end incl. `d68_her_skills_are_learned_listed_loaded_changed_and_dropped`), clippy `-D warnings`, fmt. Live, her
+real tool list through `claude -p` (12 small calls on the assistant's account, Sonnet 5.5 and one on Haiku 5.5, in try-out mode
+so nothing changed): first request 45.6k → 15.1k tokens; "add a todo" → `add_todo` at once; "remember how I cut a release…" →
+`skill_save` at once; "is my keyboard locked?" → `ToolSearch select:…keyboard_status` then the tool; "hide Firefox and check
+the battery" → one `ToolSearch` for two tools, `system_now`, `apps_query`.
+
+**Not done.** First-word latency over the golden voice set and the D49 run; installing (the daemon restarts, the person's
+yes); skills in routines' cards and the streams mode; a Settings list of skills (the CLI and her voice reach them);
+seeding example skills. Next: tune `CORE` by use (it is a guess from her prompt and the work she does; the trace did not record
+tool names, so the director now writes a `tools` event to `~/.cache/katniss/trace/<day>.jsonl`; after a week count them).
+
 ## Appendix A. Edge cases checklist (each needs a test or a recorded manual check)
 
 Capture

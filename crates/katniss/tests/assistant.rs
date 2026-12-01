@@ -4097,6 +4097,57 @@ fn a22_news_reaches_her_at_a_pause_and_she_decides_whether_to_say_it() {
     no_mismatch(&fx.root);
 }
 
+/// V12 for D68's ops: she learns a skill, changes it, loads it, lists it and drops it, each answering with `said`; the next
+/// turn's message lists the skill (one line) so she knows to load it; the files stay in the data folder, the removed one aside.
+#[test]
+fn d68_her_skills_are_learned_listed_loaded_changed_and_dropped() {
+    let fx = start_director("skills", "", STREAMS_SEED, None);
+    let step = |tool: &str, args: Value, save: &str| json!({"tool": tool, "args": args, "save": save, "expect": "said"});
+    fx.root.tape(json!([
+        {"expect": ["learn how I cut a release"],
+         "steps": [
+            step("topic_open", json!({"title": "Releases"}), "t"),
+            step("skill_save", json!({"name": "cut a release", "description": "when I say ship it",
+                                      "steps": "1. Check main is green.\n2. Tag and push."}), "a"),
+            step("skill_save", json!({"name": "cut a release", "description": "when I say ship it",
+                                      "steps": "1. Check main is green.\n2. Tag and push.\n3. Tell the team."}), "b"),
+            step("skill_list", json!({}), "l"),
+            step("skill_get", json!({"name": "the release one"}), "g")
+         ],
+         "final": "[brisk] Learned it."},
+        {"expect": ["Skills you know", "cut-a-release: when I say ship it", "ship the build"],
+         "steps": [step("skill_remove", json!({"name": "release"}), "r")],
+         "final": "[brisk] Gone."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "learn how I cut a release");
+    let e = last(&ev);
+    assert_eq!(e["state"]["state"], "done", "{e}");
+    let skills = fx.root.0.join("data").join("katniss").join("skills");
+    let text = std::fs::read_to_string(skills.join("cut-a-release.md")).unwrap();
+    assert!(
+        text.contains("description: when I say ship it") && text.contains("3. Tell the team."),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_dir(skills.join(".history")).unwrap().count(),
+        1,
+        "the change kept the old steps"
+    );
+    let (_, ev) = typed(&mut p, "ship the build");
+    assert_eq!(last(&ev)["state"]["state"], "done");
+    assert!(!skills.join("cut-a-release.md").exists());
+    assert_eq!(std::fs::read_dir(skills.join(".trash")).unwrap().count(), 1);
+    no_mismatch(&fx.root);
+    let errors: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l["is_error"] == json!(true))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 /// V12 for A22's ops: each of her new tools through the fake model, answering with `said`; the machine is a file here,
 /// never the real volume.
 #[test]

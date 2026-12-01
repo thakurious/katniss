@@ -1639,6 +1639,42 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("What do you remember about me?")],
         ..BASE
     },
+    // ---- her skills (D68): the person's own ways of doing things, loaded when a request is about one ---------------------
+    Capability {
+        op: "skill_list",
+        what: "The skills you know: the person's own ways of doing things (cutting a release, triaging pull requests, their standup), each with when to use it. Your turn already lists their names; use this to filter by a word.",
+        args: "query, a word of its name or when to use it",
+        examples: &[say("What skills do you have?"), say("Do you know how I do releases?")],
+        ..BASE
+    },
+    Capability {
+        op: "skill_get",
+        what: "Load a skill's steps before doing the job it covers, then follow them with your usual tools (they never widen what you may do: previews and the person's yes still apply). Name it as the turn lists it, or in words.",
+        args: "name, the skill's name or words that single it out (the release one)",
+        examples: &[say("Cut a release."), say("Do my standup the way I like it.")],
+        ..BASE
+    },
+    Capability {
+        op: "skill_save",
+        what: "Learn or change a skill when the person tells you how they do something and wants you to keep it: a short name, one line saying when to use it, and the steps in plain words (no secrets). Saving the same name changes it; the old steps are kept.",
+        class: Class::Local,
+        undo: Some("skill_save the old steps back, or skill_remove if it was new"),
+        args: "name, description (one line: when to use it), steps (the person's own words, numbered, short)",
+        examples: &[
+            say("Remember how I cut a release: check main is green, tag it, push, tell the team."),
+            say("Add a step to my triage routine: look at PRs waiting on me first."),
+        ],
+        ..BASE
+    },
+    Capability {
+        op: "skill_remove",
+        what: "Take a skill away, by its name or words that single it out. It is kept aside, so it can be brought back.",
+        class: Class::Local,
+        undo: Some("skill_save the same skill back"),
+        args: "name, the skill's name or words that single it out",
+        examples: &[say("Forget how I do releases."), say("Drop the triage skill.")],
+        ..BASE
+    },
     // ---- her console (A21.6): operations on what the person sees, no model ----------------------------------------------
     Capability {
         op: "card_filter",
@@ -3508,6 +3544,10 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("remember", "kind:enum(alias|preference|fact)!, text:str!"),
     ("forget", "memory:int, text:str"),
     ("memories", ""),
+    ("skill_list", "query:str"),
+    ("skill_get", "name:str!"),
+    ("skill_save", "name:str!, description:str!, steps:str!"),
+    ("skill_remove", "name:str!"),
     ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
     ("console_open", "stream:int, dock:enum(side|bar), mini:bool"),
     ("console_close", ""),

@@ -106,6 +106,8 @@ impl Brain {
             .args(args)
             .current_dir(cwd)
             .env("CLAUDE_CONFIG_DIR", config_dir)
+            // Tool search on, so the tools her server defers stay deferred (D68).
+            .envs(model::ENV)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN")
             .stdin(Stdio::piped())

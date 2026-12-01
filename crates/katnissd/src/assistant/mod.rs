@@ -23,6 +23,7 @@ pub mod narrate;
 pub mod orchestra;
 pub mod reveal;
 pub mod show;
+pub mod skills;
 pub mod speech;
 pub mod stats;
 pub mod tasks;

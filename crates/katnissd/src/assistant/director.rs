@@ -1094,6 +1094,8 @@ fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) ->
     }
     m.push_str(&screen_block(d));
     m.push_str(&now_block(d));
+    // Her skills (D68): one line each at the end of the message, so the cached prefix stays the same when one changes.
+    m.push_str(&super::skills::block(&katniss_core::skills::dir(&d.paths)));
     if !notes.is_empty() {
         m.push_str("Notes:\n");
         for n in notes {
@@ -2189,6 +2191,8 @@ fn stream(
                             tool_names.insert(t.id.clone(), t.name.clone());
                         }
                         let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+                        // Which tools she reaches for, so the always-loaded core (D68) can be tuned from use.
+                        crate::trace::ev("director", "tools", json!({"names": names}));
                         let step_lines = lines.clone();
                         eng::update(
                             conv,

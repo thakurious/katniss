@@ -34,7 +34,15 @@ fn closed(op: &str) -> bool {
         .any(|p| op.starts_with(p))
         || matches!(
             op,
-            "remember" | "forget" | "memories" | "news_inject" | "config_set"
+            "remember"
+                | "forget"
+                | "memories"
+                | "skill_list"
+                | "skill_get"
+                | "skill_save"
+                | "skill_remove"
+                | "news_inject"
+                | "config_set"
         )
 }
 

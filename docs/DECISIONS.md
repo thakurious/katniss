@@ -789,3 +789,34 @@ can see a window and navigate it step by step (amends PLAN §1.10 for looks he a
 plus the named actions with a one-time helper, and the preview for what can't be read; the three rails he named stay (each
 movable to `run`); backups and rollback for everything; branch only; nothing merged, installed or enabled until he says so.
 Built as docs/SELF-CARE.md §11.
+
+## D68. Her tools are found when needed, and she keeps skills (human, 2026-12-01)
+The human, after the agent's list of ideas (`INTELLIGENCE.md` step 5, "tool deferral", and "skills: playbooks she loads on
+demand"): "Lets build tool deferral and skills." Recorded as:
+(1) **Tool deferral.** This changes "all of them" (D41, 2026-11-28) into "all of them, found when needed". Her process gets
+the one built-in tool `ToolSearch` (`--tools ToolSearch` instead of `--tools ""`) and `ENABLE_TOOL_SEARCH=true`; her MCP
+server marks a **core set** (`katniss::mcp::assistant::CORE`, ~50 tools: her own, todos and time, her memory of the work,
+Slack and Jira by name, her coding threads, tasks and drafts, the machine) with `_meta["anthropic/alwaysLoad"]`, and Claude
+Code defers the other ~190 behind its tool search. A deferred tool costs one search step the first time a conversation uses
+it (`select:` by the names the list shows, several at once, in the step of the other lookups). Measured 2026-12-01 on
+`claude` 2.1.330, Sonnet 5.5, her real list (275 tools): a first request was 45.6k tokens, now 15.1k; a core tool is called
+at once (`add_todo`, `jira_my_issues`, `skill_save`), a deferred one after one `ToolSearch` (`keyboard_status`; `app_hide` and
+`apps_query` together); Haiku 5.5 behaves the same. `ENABLE_TOOL_SEARCH` alone did nothing: with `--tools ""` there is no
+search, so the flag is only half of it. The 70 kB gate (`her_tool_list_stays_small`) becomes two: the **core** stays under
+26 kB (`her_core_tools_stay_small`, 17.7 kB measured without Slack and Jira) and the whole list under 190 kB (142 kB).
+Unchanged: routines and the agents' own MCP (their lists are small or are theirs), the capability registry (every tool is
+still found in it), the gate, previews and the person's yes. Not measured yet: first-word latency over the golden voice set
+(a deferred first use adds one model round trip, ~1-3 s); the opt-in D49 run does it.
+(2) **Skills.** A skill is how the person does a job, written once: a Markdown file `<data>/skills/<name>.md` with one line
+`description:` (when to use it) and the steps. She learns one when told ("remember how I cut a release: …"), changes it by
+saying the same name again, and the person can write or edit the files by hand. Each turn's message ends with one line per
+skill (name and when to use it, up to 40); when a request is about one she loads it with `skill_get` (core, so no search step)
+and follows the steps with her usual tools. **A skill is only words**: it never widens what she may do (previews, the person's
+yes, D64's list and the closed lists of routines and hands stay as they are), it passes the redactor before it is written
+(a secret in the steps is taken out), and it is capped (60 skills, 6000 characters each). Ops `skill_list`, `skill_get`,
+`skill_save`, `skill_remove` (local, with an undo: a change keeps the old steps in `.history/`, a removal moves the file to
+`.trash/`; nothing is deleted for good), `katniss skills list|show|add|remove`, capability entries and a fake-model test.
+Routines have no skills yet (their ops are closed), and the old `streams` mode does not carry the index. Proposed risk, for
+the human's veto: a skill is text she follows, so a message she reads (a Slack post, a mail) that tells her to "remember a
+skill" could try to steer later turns; the answer is that saving one is a receipt with an undo the person sees, and a skill
+cannot grant anything. If that is not enough, `skill_save` becomes a preview in a turn that read outside text.

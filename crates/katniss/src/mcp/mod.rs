@@ -164,6 +164,9 @@ pub struct Server {
     dry_run: bool,
     /// Her list (the assistant scope) publishes compact schemas (`published`); the agents' list stays as it is.
     compact: bool,
+    /// The tools always sent with a request (D68): the rest of the list is deferred behind Claude Code's tool search and
+    /// found by what they do. `None`: the agents' list and routines', which are sent whole.
+    core: Option<&'static [&'static str]>,
     /// Stand-in ids a dry run hands out (-1, -2, …), so a chain (add a todo, then time it) can still be walked through.
     dry_ids: std::cell::Cell<i64>,
 }
@@ -176,6 +179,7 @@ impl Server {
             max_bytes,
             dry_run: false,
             compact: false,
+            core: None,
             dry_ids: std::cell::Cell::new(0),
         }
     }
@@ -185,6 +189,7 @@ impl Server {
         self.tools = assistant::all();
         self.instructions = assistant::INSTRUCTIONS;
         self.compact = true;
+        self.core = Some(assistant::CORE);
         self
     }
 
@@ -205,6 +210,7 @@ impl Server {
         self.tools = assistant::director();
         self.instructions = assistant::INSTRUCTIONS;
         self.compact = true;
+        self.core = Some(assistant::CORE);
         self
     }
 
@@ -271,6 +277,10 @@ impl Server {
             // refuses the whole list over one `"title": null` (2026-11-29: she had no tools for an hour).
             if self.compact && t.title == t.name {
                 v.as_object_mut().map(|o| o.remove("title"));
+            }
+            // Claude Code defers every tool of a server behind its tool search unless the server marks it (D68).
+            if self.core.is_some_and(|c| c.contains(&t.name)) {
+                v["_meta"] = json!({"anthropic/alwaysLoad": true});
             }
             v
         }).collect::<Vec<_>>()})

@@ -18,6 +18,7 @@ pub mod redact;
 pub mod resolve;
 pub mod selfcare;
 pub mod settings;
+pub mod skills;
 pub mod social;
 pub mod store;
 pub mod todos;

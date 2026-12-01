@@ -546,6 +546,11 @@ pub(crate) fn handle(
         "remember" | "forget" | "memories" => {
             done(id, crate::assistant::memory::op(&d.db(), &req.op, p))
         }
+        // Her skills (D68): the person's ways of doing things, as files she loads when a request is about one.
+        "skill_list" | "skill_get" | "skill_save" | "skill_remove" => done(
+            id,
+            crate::assistant::skills::op(&katniss_core::skills::dir(&d.paths), &req.op, p),
+        ),
         "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
             done(id, crate::assistant::engine::card_op(d, &req.op, p))
         }

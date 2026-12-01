@@ -421,6 +421,75 @@ routines. Reads run at once. A tool that changes something runs only if the rout
 it runs at once (even where its description speaks of a preview), under asks first it becomes a draft the person sends, \
 and anything else is refused. Ask the person with routine_ask; note every item with routine_note.";
 
+/// The tools every request carries (D68); the rest are found with Claude Code's tool search when a request needs them.
+/// What the person does most (todos, time, her topics and console, memory, Slack and Jira by name, her coding threads,
+/// tasks and drafts), her own `ask_person`/`say`, and the tools that read her skills. A tool left out costs one search
+/// step the first time a conversation uses it; one put in costs its words on every request, so the list stays short
+/// (`her_core_tools_stay_small`). Slack and Jira tools are listed by the daemon at run time (`remote`).
+pub const CORE: &[&str] = &[
+    // Her own.
+    "ask_person",
+    "say",
+    "answer_preview",
+    "stream_note",
+    "stream_split",
+    "topic_open",
+    "topic_list",
+    "system_now",
+    "remember",
+    "memories",
+    "console_show",
+    "skill_get",
+    "skill_save",
+    // Her memory of the work.
+    "find_by_name",
+    "search_memory",
+    "get_day",
+    "project_context",
+    "list_meetings",
+    "get_meeting",
+    "live_meeting",
+    "start_recording",
+    "stop_recording",
+    "list_inbox",
+    // Todos and time.
+    "list_todos",
+    "add_todo",
+    "update_todo",
+    "set_todo_status",
+    "snooze_todo",
+    "current_timer",
+    "start_timer",
+    "stop_timer",
+    "add_time",
+    // Slack and Jira.
+    "slack_search",
+    "slack_messages",
+    "slack_dm",
+    "slack_find_user",
+    "slack_post_message",
+    "jira_my_issues",
+    "jira_get_issue",
+    "jira_search",
+    "jira_transition",
+    "jira_add_comment",
+    "jira_add_worklog",
+    // Her coding threads, tasks and drafts.
+    "coding_overview",
+    "coding_thread",
+    "coding_send",
+    "coding_start",
+    "task_list",
+    "task_watch",
+    "pending_confirm",
+    "draft_start",
+    "draft_send",
+    // The machine.
+    "search",
+    "app_launch",
+    "system_run",
+];
+
 /// The ops only the director has (A22.5): the streams' list leaves them out, and the director's leaves out the
 /// streams' own tools.
 const DIRECTOR_OPS: &[&str] = &[
@@ -678,6 +747,51 @@ mod tests {
         her_list_stays_small(director());
     }
 
+    /// What every request carries (D68): the always-loaded tools, their words and the schema, plus the instructions. This is
+    /// the old 70 kB gate's job; the rest is found by search and costs one step the first time it is used.
+    #[test]
+    fn her_core_tools_stay_small() {
+        for tools in [all(), director()] {
+            let core: Vec<&Tool> = tools.iter().filter(|t| CORE.contains(&t.name)).collect();
+            let bytes: usize = core
+                .iter()
+                .map(|t| {
+                    t.name.len()
+                        + t.description.len()
+                        + super::super::published(&t.schema).to_string().len()
+                })
+                .sum::<usize>()
+                + INSTRUCTIONS.len();
+            eprintln!(
+                "her core: {} tools, {bytes} bytes, ≈ {} tokens",
+                core.len(),
+                bytes / 4
+            );
+            assert!(
+                bytes < 26_000,
+                "{bytes} bytes: a tool added to CORE costs every request"
+            );
+        }
+    }
+
+    /// Every core name is a tool she has (Slack's and Jira's are listed by the daemon at run time).
+    #[test]
+    fn every_core_tool_exists() {
+        let live = |n: &str| n.starts_with("slack_") || n.starts_with("jira_");
+        let mut names: Vec<&str> = all().iter().map(|t| t.name).collect();
+        names.extend(director().iter().map(|t| t.name));
+        for n in CORE {
+            assert!(
+                live(n) || names.contains(n),
+                "{n} is in CORE but not a tool"
+            );
+        }
+        let mut u = CORE.to_vec();
+        u.sort_unstable();
+        u.dedup();
+        assert_eq!(u.len(), CORE.len(), "CORE names are unique");
+    }
+
     fn her_list_stays_small(tools: Vec<Tool>) {
         // What her server sends (`tools/list` in the assistant scope): name, title, description and the compact schema
         // (`published`). Measured on the raw schema before 2026-11-29, which she never reads and which left the title out.
@@ -701,9 +815,11 @@ mod tests {
             bytes,
             bytes / 4
         );
+        // The whole list is only searched, never sent (D68), so its gate is wide; what every request carries is `CORE`
+        // (`her_core_tools_stay_small`). The old gate was 70 kB for the whole list.
         assert!(
-            bytes < 70_000,
-            "{bytes} bytes (measured 55 kB on 2026-11-28)"
+            bytes < 190_000,
+            "{bytes} bytes (measured 142 kB on 2026-12-01)"
         );
         let generated: Vec<&Tool> = tools
             .iter()
