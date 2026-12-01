@@ -390,7 +390,7 @@ function settingsScreen(ctl) {
       ),
     );
   }
-  body.push(h("div", { class: "padx stack" }, h("div", { class: "bottomgap" }), h("button", { class: "btn btn-danger btn-block t-btn", type: "button", onclick: () => ((ctl.ui.sheet = { type: "remove" }), ctl.change()) }, "Remove this phone"), h("p", { class: "t-cap muted", text: "A phone can remove only itself. Lost it? Say “revoke my phone” at the laptop: it is cut off within two seconds. Also remove it in the Tailscale admin console." })));
+  body.push(h("div", { class: "padx stack" }, h("div", { class: "bottomgap" }), h("button", { class: "btn btn-danger btn-block t-btn", type: "button", onclick: () => ((ctl.ui.sheet = { type: "remove" }), ctl.change()) }, "Remove this phone"), h("p", { class: "t-cap muted", text: "A phone can remove only itself. Lost it? Say “revoke my phone” at the laptop: it is cut off within two seconds. Also remove it in the Tailscale admin console." }), h("p", { class: "t-cap muted center", text: `Version ${ctl.appVersion() || "dev"}` })));
   body.push(h("div", { class: "section t-section settings", text: "Activity" }));
   body.push(h("div", { class: "grp" }, navRow({ label: "Last 20 things this phone did", cap: "Shown on the laptop too", onclick: () => ctl.go("activity") })));
   body.push(h("p", { class: "t-cap-mono muted padx", text: "Through your tailnet only · v1" }));
