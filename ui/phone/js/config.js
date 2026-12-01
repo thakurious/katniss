@@ -2,6 +2,7 @@
 // durations come from tokens.css; scripts/ds-lint.py lets numbers live here and only here).
 
 export const PROTOCOL = 1; // GET /v1/hello's `protocol`
+export const STATE_SHARE_MS = 1000; // asks for the laptop's picture within this long of each other share one answer
 
 // Hold to talk (PLAN A33.8): up to 60 s, ~250 ms chunks, 16 kHz mono s16.
 export const VOICE = {

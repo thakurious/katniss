@@ -3,7 +3,7 @@
 // only in a view (V1), and what a phone may do is the daemon's decision, shown here, never made here (A33.4).
 import { createApi, ReachError } from "./api.js";
 import { createComposer } from "./composer.js";
-import { ITEM_ID, TOAST } from "./config.js";
+import { ITEM_ID, STATE_SHARE_MS, TOAST } from "./config.js";
 import { createEventStream } from "./events.js";
 import { createModel } from "./model.js";
 import { disablePush, enablePush, pushState, PUSH_WORDS } from "./push.js";
@@ -83,7 +83,7 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     onEvent: (ev) => {
       if (ev.event === "resync") {
         model.apply(ev);
-        refreshState();
+        refreshState({ force: true });
         return;
       }
       model.apply(ev);
@@ -126,7 +126,7 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
 
   async function onBack() {
     try {
-      await refreshState();
+      await refreshState({ force: true });
     } catch {}
     const r = await composer.onBack();
     if (r.sent) {
@@ -187,15 +187,25 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     ui.push.words = PUSH_WORDS[ui.push.state] || "";
   }
 
-  async function refreshState() {
-    const s = await api.state();
-    if (s && s.ok) {
-      model.load(s);
-      stream.setLastId(s.last_event);
-      const me = (s.devices || []).find((d) => d.self);
-      if (me) ui.device = { id: me.id, name: me.name };
-    }
-    return s;
+  // One picture of the laptop at a time: a tab tap, a resync and a redraw asking within a second share the answer (the first version
+  // asked 5 times in a second); what follows an action of the person's own asks fresh (`force`).
+  let stateFlight = null;
+  function refreshState({ force = false } = {}) {
+    if (stateFlight && !force) return stateFlight;
+    const run = (async () => {
+      const s = await api.state();
+      if (s && s.ok) {
+        model.load(s);
+        stream.setLastId(s.last_event);
+        const me = (s.devices || []).find((d) => d.self);
+        if (me) ui.device = { id: me.id, name: me.name };
+      }
+      return s;
+    })();
+    stateFlight = run;
+    const done = () => setTimeout(() => stateFlight === run && (stateFlight = null), STATE_SHARE_MS);
+    run.then(done, done);
+    return run;
   }
 
   // What iOS already knows about the microphone, where it will say (the Permissions API); otherwise it stays unknown

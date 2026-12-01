@@ -377,6 +377,42 @@ await test("QR pairing handoff: Safari stages the code, the installed app asks o
   await other.ctx.close();
 });
 
+await test("the real daemon's state (a different shape from the mock's: no ip, routines null, text blocks, string ids, a waiting preview): every tab and Settings page opens and nothing throws", async () => {
+  const fixture = readFileSync(new URL("./fixtures/phone-state-real-shape.json", import.meta.url), "utf8");
+  const { ctx, page } = await boot({ scenario: "idle" });
+  const errs = [];
+  page.on("pageerror", (e) => errs.push(e.message));
+  await page.route("**/v1/state", (r) => r.fulfill({ status: 200, contentType: "application/json", body: fixture }));
+  await page.reload();
+  await page.waitForSelector(".tabbar");
+  await page.waitForTimeout(300);
+  const current = () => page.evaluate(() => document.querySelector('.tab[aria-current="page"]')?.textContent.replace(/^\d+/, "").trim());
+  for (const tab of ["Inbox", "Today", "Settings", "Console", "Settings", "Today", "Inbox", "Console"]) {
+    await page.locator(`.tab:has-text("${tab}")`).click();
+    await page.waitForTimeout(250);
+    assert.equal(await current(), tab, `the ${tab} tab opened (errors: ${errs.join("; ")})`);
+    assert.ok(!(await page.locator(".notice-bad:has-text(\"didn't open\")").count()), `${tab} drew without the fallback`);
+  }
+  // Settings: its pages and the watch sheet
+  await page.locator('.tab:has-text("Settings")').click();
+  await page.waitForTimeout(250);
+  for (const row of ["What this phone may do", "“Ask Katniss” shortcut"]) {
+    await page.locator(`text=${row}`).first().click();
+    await page.waitForTimeout(250);
+    assert.ok(!(await page.locator(".notice-bad:has-text(\"didn't open\")").count()), `${row} drew`);
+    await page.locator(".back").first().click();
+    await page.waitForTimeout(250);
+  }
+  await page.locator("text=Notifications mirror, read-only").click();
+  await page.waitForSelector(".sheet.on");
+  await page.locator(".sheet button", { hasText: "Close" }).click();
+  // Inbox: the waiting preview opens as a card with its Yes and No
+  await page.locator('.tab:has-text("Inbox")').click();
+  await page.waitForTimeout(250);
+  assert.deepEqual(errs, [], "no page errors");
+  await ctx.close();
+});
+
 await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
   await call("/__mock/scenario?name=fresh");
   const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

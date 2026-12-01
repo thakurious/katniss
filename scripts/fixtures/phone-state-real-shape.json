@@ -1,0 +1,262 @@
+{
+ "activity": [
+  {
+   "at": 1796133977000,
+   "outcome": "ok",
+   "words": "Here is what is on your phone."
+  },
+  {
+   "at": 1796133977000,
+   "outcome": "ok",
+   "words": "Here is what is on your phone."
+  },
+  {
+   "at": 1796133870000,
+   "outcome": "ok",
+   "words": "Here is what is on your phone."
+  },
+  {
+   "at": 1796133870000,
+   "outcome": "ok",
+   "words": "Here is what is on your phone."
+  },
+  {
+   "at": 1796133869000,
+   "outcome": "ok",
+   "words": "Here is what is on your phone."
+  }
+ ],
+ "attention": [],
+ "devices": [
+  {
+   "id": "d-ed96ec",
+   "kind": "app",
+   "name": "Sample iPhone",
+   "paired": 1796133782,
+   "seen": 1796134022,
+   "self": true
+  }
+ ],
+ "ok": true,
+ "presence": {
+  "laptop": "online",
+  "seen": 1796134027000
+ },
+ "previews": [
+  {
+   "at": 1796106023000,
+   "blocks": [
+    {
+     "text": "**Save a draft in Gmail**\n\n**To:** person@example.com\n**Subject:** Re: Sample subject\n\nHi,\n\nA short sample body, so the card has something to draw.\n\n- one\n- two",
+     "type": "text"
+    }
+   ],
+   "id": "p1",
+   "leaves": "Leaves your laptop",
+   "no": {
+    "label": "No",
+    "op": "pending_discard",
+    "params": {
+     "action": "p1"
+    }
+   },
+   "op": "gmail_mail_draft",
+   "summary": "**Save a draft in Gmail**",
+   "title": "Sample title",
+   "verdict": "tap",
+   "yes": {
+    "label": "Yes",
+    "op": "pending_confirm",
+    "params": {
+     "action": "p1"
+    }
+   }
+  }
+ ],
+ "routines": null,
+ "said": "A sample of what she said.",
+ "settings": {
+  "away_only": true,
+  "notify": {
+   "ask": true,
+   "brief": false,
+   "done": true,
+   "news": false
+  },
+  "push_detail": "line",
+  "quiet": {
+   "from": "22:00",
+   "on": false,
+   "to": "Sample to"
+  },
+  "speak_replies": false
+ },
+ "today": {
+  "due": [
+   {
+    "status": "overdue",
+    "title": "Sample title"
+   },
+   {
+    "status": "overdue",
+    "title": "Sample title"
+   },
+   {
+    "key": "Sample key",
+    "status": "overdue",
+    "title": "Sample title"
+   }
+  ],
+  "headline": "3 things are open.",
+  "next": [],
+  "tiles": [
+   {
+    "label": "todos open",
+    "value": "3"
+   }
+  ],
+  "ts": 1796134027000
+ },
+ "topics": [
+  {
+   "id": 256,
+   "title": "Sample title",
+   "turns": [
+    {
+     "at": 1796103658000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "256.11",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    },
+    {
+     "at": 1796103706000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "256.12",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    },
+    {
+     "at": 1796134027000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "256.13",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    }
+   ]
+  },
+  {
+   "id": 257,
+   "title": "Sample title",
+   "turns": [
+    {
+     "at": 1796103449000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "257.22",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    },
+    {
+     "at": 1796103476000,
+     "blocks": [
+      {
+       "text": "**Save a draft in Gmail**\n\n**To:** person@example.com\n**Subject:** Re: Sample subject\n\nHi,\n\nA short sample body, so the card has something to draw.\n\n- one\n- two",
+       "type": "text"
+      }
+     ],
+     "heard": "A sample of what was heard",
+     "id": "257.23",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "news",
+     "steps": []
+    },
+    {
+     "at": 1796134027000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "257.24",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    }
+   ]
+  },
+  {
+   "id": 258,
+   "title": "Sample title",
+   "turns": [
+    {
+     "at": 1796104112000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "258.7",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    },
+    {
+     "at": 1796104154000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "258.8",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "voice",
+     "steps": []
+    },
+    {
+     "at": 1796134027000,
+     "blocks": [],
+     "heard": "A sample of what was heard",
+     "id": "258.9",
+     "phase": "done",
+     "previews": [],
+     "receipts": [],
+     "said": "A sample of what she said.",
+     "saidDone": true,
+     "source": "news",
+     "steps": []
+    }
+   ]
+  }
+ ]
+}

@@ -332,7 +332,7 @@ function settingsScreen(ctl) {
       "div",
       { class: "grp" },
       me
-        ? h("div", { class: "srow" }, icon("phone", "icon-lg"), h("span", { class: "grow t-body" }, me.name, h("span", { class: "t-cap muted", text: ["Paired " + (me.paired ? util.soft(util.day(me.paired, now)) : ""), me.seen ? `seen ${util.ago(me.seen, now) === "now" ? "now" : util.ago(me.seen, now) + " ago"}` : "", me.ip].filter((x) => x.trim()).join(" · ") })), h("span", { class: cls("status t-label", online ? "ok" : "warn") }, h("span", { class: "dot" }), online ? "Online" : "Away"))
+        ? h("div", { class: "srow" }, icon("phone", "icon-lg"), h("span", { class: "grow t-body" }, me.name, h("span", { class: "t-cap muted", text: ["Paired " + (me.paired ? util.soft(util.day(me.paired, now)) : ""), me.seen ? `seen ${util.ago(me.seen, now) === "now" ? "now" : util.ago(me.seen, now) + " ago"}` : "", me.ip].filter((x) => x && x.trim()).join(" · ") })), h("span", { class: cls("status t-label", online ? "ok" : "warn") }, h("span", { class: "dot" }), online ? "Online" : "Away"))
         : null,
       navRow({ label: "What this phone may do", cap: "Everything except your laptop's hands", onclick: () => ctl.go("may") }),
     ),
@@ -561,7 +561,25 @@ export function createApp(ctl, { root, overlay, live, env }) {
     if (prev) scrolls.set(prev.dataset.key, prev.scrollTop);
     const ctx = { meter: null };
     const screens = { console: () => consoleScreen(ctl, ctx), inbox: () => inboxScreen(ctl), today: () => todayScreen(ctl), settings: () => settingsScreen(ctl), may: () => mayScreen(ctl), siri: () => siriScreen(ctl), item: () => itemScreen(ctl), activity: () => activityScreen(ctl) };
-    const view = (screens[name] || screens.console)();
+    // A screen that can't be drawn (an answer from the laptop in a shape the app didn't expect) says so in words and leaves the way back,
+    // instead of leaving the tabs dead (found on the phone: Settings threw, and nothing else answered).
+    let view;
+    try {
+      view = (screens[name] || screens.console)();
+    } catch (e) {
+      console.error(`screen ${name}:`, e);
+      view = h(
+        "div",
+        { class: "screen" },
+        h("div", { class: "appbar" }, h("h1", { class: "t-title", text: "That screen didn't open" })),
+        h(
+          "div",
+          { class: "scroll lead" },
+          h("div", { class: "notice notice-bad", role: "alert" }, icon("ban", cls("icon-lg", "bad")), h("span", { class: "grow t-text" }, "The app couldn't draw this one. That is a fault in the app, not in your laptop. Everything else still works.", h("span", { class: "t-cap muted", text: ` (${String((e && e.message) || e).slice(0, 100)})` }))),
+          h("div", { class: "padx btn-gap" }, h("button", { class: "btn btn-lg btn-block t-btn-lg", type: "button", onclick: () => ctl.go("console") }, "Back to Console")),
+        ),
+      );
+    }
     if (name === "console") {
       bar.replaceChildren(consoleBar(ctl));
       main.replaceChildren(...view.childNodes);
