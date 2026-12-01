@@ -43,6 +43,7 @@ pub struct Config {
     pub mcp: Mcp,
     pub assistant: Assistant,
     pub routines: Routines,
+    pub phone: Phone,
     pub hands: Hands,
     pub social: Social,
     pub t3: T3,
@@ -560,6 +561,39 @@ impl Default for Hands {
     }
 }
 
+/// The phone (A33, D67): off until the person turns it on; the gateway is a separate service.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Phone {
+    /// The phone may reach her at all. Off: every phone call is refused, pairing included.
+    pub enabled: bool,
+    /// The name `tailscale serve` answers to (`laptop.tailnet.ts.net`); the gateway refuses any other `Host` and `Origin`.
+    /// Empty: only `localhost` and `127.0.0.1` (a local trial).
+    pub host: String,
+    /// Where the web app's files are served from. Empty: `<data>/phone`.
+    pub static_dir: String,
+    /// `Tailscale-User-Login` against the login recorded at pairing: `required` (the header must come and match),
+    /// `optional` (it must match when it comes: spike P0 has not shown it comes on a unix target), `off`.
+    pub login_header: String,
+    /// A typed phone request follows D58 (runs what it asks at once) instead of D64's narrower rule.
+    pub text_runs: bool,
+    /// A device token is replaced on use once it is this many days old (the old one lives five minutes more).
+    pub token_days: u32,
+}
+
+impl Default for Phone {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            static_dir: String::new(),
+            login_header: "optional".into(),
+            text_runs: false,
+            token_days: 7,
+        }
+    }
+}
+
 /// Routines (A26, D62): what she keeps doing on her own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -864,6 +898,15 @@ impl Config {
         }
         if self.jira.enabled && self.jira.jql.trim().is_empty() {
             return Err(bad("jira.jql", "is empty while Jira is enabled".into()));
+        }
+        if !["required", "optional", "off"].contains(&self.phone.login_header.as_str()) {
+            return Err(bad(
+                "phone.login_header",
+                "expected required, optional or off".into(),
+            ));
+        }
+        if !(1..=365).contains(&self.phone.token_days) {
+            return Err(bad("phone.token_days", "expected 1 to 365 days".into()));
         }
         if !(1..=90).contains(&self.jira.worklog_days) {
             return Err(bad("jira.worklog_days", "expected 1 to 90 days".into()));

@@ -12,6 +12,7 @@ pub mod links;
 pub mod meeting_text;
 pub mod meetings;
 pub mod paths;
+pub mod phone;
 pub mod project;
 pub mod proto;
 pub mod redact;

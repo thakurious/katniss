@@ -531,6 +531,22 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "phone.enabled",
+        "agents",
+        "Let my phone reach Katniss",
+        "Off: every phone request is refused, pairing too. It also needs the phone gateway service running (docs/PHONE.md). A phone can never turn this on.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
+        "phone.text_runs",
+        "agents",
+        "Typed phone requests run at once",
+        "Off: from the phone only Jira, Slack and your coding threads run when you ask (a thumb in a pocket costs more than a keypress); everything else waits for your tap. On: a typed phone request is treated like typing at the laptop.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "routines.paused",
         "agents",
         "Pause every routine",
