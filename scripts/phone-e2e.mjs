@@ -97,104 +97,36 @@ await test("service worker: installs, caches the shell and nothing from /v1, and
   await ctx.close();
 });
 
-await test("hold to talk in a real browser: the worklet sends 16 kHz PCM in order, release makes a turn, she answers", async () => {
+await test("tap to talk in a real browser: a tap starts her listening, the arrow sends, the worklet sends 16 kHz PCM in order, she answers", async () => {
   const { ctx, page } = await boot({ permissions: ["microphone"] });
-  const box = await page.locator(".composer .round").boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
+  await page.locator(".composer .mic").click();
   await page.waitForSelector('.composer[data-mode="listening"]', { timeout: 5000 });
   await page.waitForTimeout(1600);
   assert.match(await page.locator(".card .listening").innerText(), /Listening/);
-  await page.mouse.up();
+  assert.match(await page.locator(".composer .rec").innerText(), /Listening\s+0?0:0\d/);
+  assert.equal(await page.locator(".composer .mic").getAttribute("aria-label"), "Send recording");
+  await page.locator(".composer .mic").click();
   await page.waitForFunction(() => document.body.innerText.includes("At 4:30, in twenty minutes"), null, { timeout: 8000 });
   const v = (await state()).voices[0];
   assert.equal(v.mime, "audio/L16;rate=16000;channels=1", "the worklet path, not the MediaRecorder fallback");
   assert.ok(v.final && v.bytes > 16000 * 2 * 1.0, `about 1.6 s of audio expected, got ${v.bytes} bytes`);
   assert.ok(v.bytes < 16000 * 2 * 4);
   assert.deepEqual(v.seqs.slice(0, 5), [0, 1, 2, 3, 4].slice(0, v.seqs.length >= 5 ? 5 : v.seqs.length));
-  // the microphone is let go on release (iOS relaunch bug): no live track remains
-  const live = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).length >= 0);
-  assert.ok(live);
+  assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0, "not listening any more");
   assert.deepEqual(await cspOf(page), []);
   await ctx.close();
 });
 
-await test("slide to cancel: nothing is sent", async () => {
+await test("cancel: the x throws the recording away and nothing is sent", async () => {
   const { ctx, page } = await boot({ permissions: ["microphone"] });
-  const box = await page.locator(".composer .round").boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
+  await page.locator(".composer .mic").click();
   await page.waitForSelector('.composer[data-mode="listening"]');
   await page.waitForTimeout(500);
-  await page.mouse.move(10, box.y + 20, { steps: 6 });
-  await page.mouse.up();
+  await page.locator(".composer .cancel").click();
   await page.waitForTimeout(400);
   const s = await state();
   assert.equal(s.voices.length, 0);
   assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0);
-  await ctx.close();
-});
-
-// Real touches (Chromium's touch input through CDP, which honours touch-action and delivers a touch's end to where it began), not the mouse.
-async function touchRig(page, ctx) {
-  const cdp = await ctx.newCDPSession(page);
-  const t = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] });
-  const box = await page.locator(".composer .round").boundingBox();
-  return { t, x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-await test("hold to talk with a real touch: a long press records and the lift sends it, though the page redraws under the finger", async () => {
-  const { ctx, page } = await boot({ permissions: ["microphone"] });
-  const { t, x, y } = await touchRig(page, ctx);
-  await t("touchStart", x, y);
-  await page.waitForSelector('.composer[data-mode="listening"]', { timeout: 5000 });
-  await page.waitForTimeout(1500);
-  assert.match(await page.locator(".card .listening").innerText(), /Listening/);
-  await t("touchEnd");
-  await page.waitForFunction(() => document.body.innerText.includes("At 4:30, in twenty minutes"), null, { timeout: 8000 });
-  assert.equal((await state()).voices[0].final, true);
-  assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0, "not listening any more");
-  await ctx.close();
-});
-
-await test("slide to cancel with a real touch: the button turns red, and the lift sends nothing", async () => {
-  const { ctx, page } = await boot({ permissions: ["microphone"] });
-  const before = (await state()).voices.length;
-  const { t, x, y } = await touchRig(page, ctx);
-  await t("touchStart", x, y);
-  await page.waitForSelector('.composer[data-mode="listening"]');
-  await page.waitForTimeout(500);
-  const pos = await page.locator(".composer .round").boundingBox();
-  const cx = pos.x + pos.width / 2;
-  for (let i = 1; i <= 8; i++) await t("touchMove", cx - i * 20, pos.y + pos.height / 2);
-  await page.waitForSelector(".round.cancelling", { timeout: 2000 });
-  await t("touchEnd");
-  await page.waitForTimeout(500);
-  assert.equal((await state()).voices.length, before, "nothing was sent");
-  assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0);
-  await ctx.close();
-});
-
-await test("the first press asks for the microphone and the finger is lifted during the question: the recording is dropped, not left running", async () => {
-  const { ctx, page } = await boot({ permissions: ["microphone"] });
-  await page.addInitScript(() => {
-    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (c) => {
-      await new Promise((r) => setTimeout(r, 900));
-      return real(c);
-    };
-  });
-  await page.reload();
-  await page.waitForSelector(".composer .round");
-  const before = (await state()).voices.length;
-  const { t, x, y } = await touchRig(page, ctx);
-  await t("touchStart", x, y);
-  await page.waitForTimeout(300);
-  await t("touchEnd");
-  await page.waitForTimeout(2000);
-  assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0, "not recording");
-  assert.match(await page.locator(".toast").innerText(), /Hold the mic/);
-  assert.equal((await state()).voices.length, before);
   await ctx.close();
 });
 
@@ -203,12 +135,10 @@ await test("a microphone that is blocked says so in words", async () => {
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("x"), { name: "NotAllowedError" }));
   });
-  const box = await page.locator(".composer .round").boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
+  await page.locator(".composer .mic").click();
   await page.waitForSelector(".toast", { timeout: 4000 });
   assert.match(await page.locator(".toast").innerText(), /microphone is blocked/i);
-  await page.mouse.up();
+  assert.match(await page.locator(".toast").innerText(), /tap the mic/i);
   await ctx.close();
 });
 
@@ -473,6 +403,39 @@ await test("the real daemon's state (a different shape from the mock's: no ip, r
   await page.locator('.tab:has-text("Inbox")').click();
   await page.waitForTimeout(250);
   assert.deepEqual(errs, [], "no page errors");
+  await ctx.close();
+});
+
+await test("the microphone is asked for once: a second recording does not ask again, and the controls can't be selected", async () => {
+  const { ctx, page } = await boot({ permissions: ["microphone"] });
+  await page.evaluate(() => {
+    window.__asked = 0;
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => (window.__asked++, new Promise((r) => setTimeout(r, 700)).then(() => real(c)));
+  });
+  const before = (await state()).voices.length;
+  const box = await page.locator(".composer .mic").boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('.composer[data-mode="listening"]');
+  assert.match(await page.locator(".composer .rec").innerText(), /Allow the microphone/, "says what it is waiting for");
+  await page.waitForFunction(() => /Listening/.test(document.querySelector(".composer .rec")?.innerText || ""), null, { timeout: 4000 });
+  await page.waitForTimeout(700);
+  const box2 = await page.locator(".composer .mic").boundingBox();
+  await page.touchscreen.tap(box2.x + box2.width / 2, box2.y + box2.height / 2);
+  await page.waitForFunction(() => document.body.innerText.includes("At 4:30, in twenty minutes"), null, { timeout: 8000 });
+  await page.locator(".composer .mic").click();
+  await page.waitForSelector('.composer[data-mode="listening"]');
+  await page.waitForFunction(() => /Listening/.test(document.querySelector(".composer .rec")?.innerText || ""), null, { timeout: 2000 });
+  assert.equal(await page.evaluate(() => window.__asked), 1, "asked once");
+  await page.locator(".composer .cancel").click();
+  assert.equal((await state()).voices.length, before + 1);
+  const sel = await page.evaluate(() => {
+    const us = (e) => getComputedStyle(e).userSelect;
+    return { round: us(document.querySelector(".composer .mic")), tab: us(document.querySelector(".tab")), input: us(document.querySelector(".composer input")) };
+  });
+  assert.equal(sel.round, "none");
+  assert.equal(sel.tab, "none");
+  assert.equal(sel.input, "text");
   await ctx.close();
 });
 

@@ -242,6 +242,7 @@ export function deck(ctl) {
       h("span", { class: "listening t-answer" }, h("span", { class: "dot" }), "Listening"),
       h("div", { class: "meter", "aria-hidden": "true" }, bars),
       timer,
+      h("span", { class: "t-body", text: "Talk, then tap the arrow to send. The ✕ throws it away." }),
       h("span", { class: "t-cap muted", text: "Your voice goes to your laptop's own ears over the tailnet. Not to Apple, not to a cloud." }),
     );
   } else if (front) {
@@ -304,110 +305,32 @@ function attachSwipe(card, ctl, d) {
 
 // Press and hold records, release sends, sliding left cancels. A short tap latches it on (one hand, VoiceOver, a
 // keyboard): tap again to send. The button stays one element through all of it so the pointer isn't lost.
-export function attachHold(btn, ctl, { after } = {}) {
-  let t0 = 0;
-  let x0 = 0;
-  let down = false;
-  let pid = null;
-  let cancelling = false;
-  // The press can end before the microphone has started (the first time, iOS asks for permission and the finger is lifted during the
-  // question): a release that comes first is remembered and the recording, once it starts, is dropped, not left running.
-  let starting = false;
-  let releasedEarly = false;
-  const finish = guard(ctl, async () => {
-    const r = await ctl.holdEnd();
-    if (after) after(r);
-  });
-  const off = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", up);
-  };
-  function move(e) {
-    if (!down || e.pointerId !== pid) return;
-    const now = e.clientX - x0 < -VOICE.cancelDrag;
-    if (now !== cancelling) {
-      cancelling = now;
-      btn.classList.toggle("cancelling", now);
-    }
-  }
-  function up(e) {
-    if (!down || e.pointerId !== pid) return;
-    down = false;
-    off();
-    btn.classList.remove("cancelling");
-    if (starting) {
-      releasedEarly = true;
+export function talk(ctl, { after } = {}) {
+  // One tap starts her listening; the next sends it (a cancel button throws it away). No holding: iOS asks for the microphone in a
+  // Home Screen app and a held finger is interrupted by the question, and a long press selects text.
+  return guard(ctl, async () => {
+    const st = ctl.ui.voice.state;
+    if (st === "starting" || st === "sending") return;
+    if (st === "listening") {
+      const r = await ctl.holdEnd();
+      if (after) after(r);
       return;
     }
-    if (e.type === "pointercancel" || cancelling) {
-      ctl.holdCancel();
-      return;
-    }
-    if (Date.now() - t0 < VOICE.tapMs) {
-      ctl.ui.voice.latched = true;
-      ctl.change();
-      return;
-    }
-    finish();
-  }
-  btn.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    e.preventDefault();
-    if (ctl.ui.voice.state === "listening" && ctl.ui.voice.latched) {
-      down = false;
-      ctl.ui.voice.latched = false;
-      finish();
-      return;
-    }
-    down = true;
-    pid = e.pointerId;
-    cancelling = false;
-    releasedEarly = false;
-    t0 = Date.now();
-    x0 = e.clientX;
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {}
-    // on the window too, so the release is heard wherever the finger ends up and whatever the page does to the button meanwhile
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-    starting = true;
-    guard(ctl, () => ctl.holdStart())().then((r) => {
-      starting = false;
-      if (r && r.error) {
-        down = false;
-        off();
-        return;
-      }
-      if (releasedEarly) {
-        releasedEarly = false;
-        ctl.holdCancel();
-        ctl.toast("Hold the mic and talk. Let go to send.");
-      }
-    });
-  });
-  btn.addEventListener("contextmenu", (e) => e.preventDefault());
-  // a keyboard or an assistive tap (no pointer): the first starts, the second sends
-  btn.addEventListener("click", (e) => {
-    if (e.detail !== 0) return;
-    if (ctl.ui.voice.state === "listening") finish();
-    else guard(ctl, () => ctl.holdStart())().then(() => {
-      ctl.ui.voice.latched = true;
-      ctl.change();
-    });
+    await ctl.holdStart();
   });
 }
 
-// ---- the composer: a typed request or hold to talk, one element for both -----------------------------------------
+// ---- the composer: a typed request or tap to talk, one element for both -----------------------------------------
 
 export function createComposer(ctl) {
   const input = h("input", { class: "field t-input", type: "text", placeholder: "Ask Katniss", "aria-label": "Ask Katniss", enterkeyhint: "send", autocomplete: "off", autocapitalize: "sentences", autocorrect: "on", spellcheck: "true" });
-  const mic = h("button", { class: "round", type: "button", "aria-label": "Hold to talk" });
-  const left = h("span", { class: "cap cap-left t-cap" }, icon("back", "icon-md"), "Slide to cancel");
-  const right = h("span", { class: "cap cap-right t-cap", text: "Release to send" });
-  const form = h("form", { class: "composer", autocomplete: "off" }, left, input, mic, right);
+  const mic = h("button", { class: "round mic", type: "button", "aria-label": "Talk to Katniss" });
+  // While she listens: a cancel button, what is happening and for how long, and the mic becomes the send button.
+  const cancel = h("button", { class: "round round-quiet cancel", type: "button", "aria-label": "Cancel recording", onclick: guard(ctl, () => ctl.holdCancel()) }, icon("x", "icon-lg"));
+  const recLabel = h("span", { class: "t-body-strong", text: "Listening" });
+  const recTime = h("span", { class: "t-mono muted", text: "0:00" });
+  const rec = h("span", { class: "rec", role: "status" }, h("span", { class: "dot working" }), recLabel, recTime);
+  const form = h("form", { class: "composer", autocomplete: "off" }, cancel, rec, input, mic);
   const send = guard(ctl, async () => {
     const text = input.value.trim();
     if (!text) return;
@@ -425,10 +348,11 @@ export function createComposer(ctl) {
     ctl.composer.setDraft(input.value);
     sync();
   });
-  attachHold(mic, ctl, { after: () => ctl.go("console") });
-  // when typed text is waiting the round button sends it; tapping it with nothing typed is a hold
+  const toggle = talk(ctl, { after: () => ctl.go("console") });
+  // one round button: with typed text it sends the text; otherwise a tap starts her listening, and while she listens a tap sends it
   mic.addEventListener("click", (e) => {
-    if (e.detail !== 0 && input.value.trim() && ctl.ui.voice.state === "idle") send();
+    if (ctl.ui.voice.state === "idle" && input.value.trim()) return void send();
+    toggle(e);
   });
 
   function sync() {
@@ -436,19 +360,21 @@ export function createComposer(ctl) {
     const listening = ctl.ui.voice.state === "listening" || ctl.ui.voice.state === "starting";
     form.dataset.mode = listening ? "listening" : "idle";
     // the icon is swapped only when it is a different one: the button is held for seconds and the page redraws around it
-    const glyph = `${typed && !listening ? "arrow-up" : "mic"} ${listening ? "icon-xl" : "icon-lg"}`;
+    const sendIcon = listening || typed;
+    const glyph = `${sendIcon ? "arrow-up" : "mic"} ${listening ? "icon-xl" : "icon-lg"}`;
     if (mic.dataset.glyph !== glyph) {
       mic.dataset.glyph = glyph;
-      mic.replaceChildren(icon(typed && !listening ? "arrow-up" : "mic", listening ? "icon-xl" : "icon-lg"));
+      mic.replaceChildren(icon(sendIcon ? "arrow-up" : "mic", listening ? "icon-xl" : "icon-lg"));
     }
-    mic.classList.toggle("round-primary", typed && !listening);
-    mic.setAttribute("aria-label", listening ? (ctl.ui.voice.latched ? "Tap to send" : "Release to send") : typed ? "Send" : "Hold to talk");
-    right.textContent = ctl.ui.voice.latched ? "Tap to send" : "Release to send";
+    mic.classList.toggle("round-primary", sendIcon);
+    mic.setAttribute("aria-label", ctl.ui.voice.state === "starting" ? "Waiting for the microphone" : listening ? "Send recording" : typed ? "Send" : "Talk to Katniss");
+    recLabel.textContent = ctl.ui.voice.state === "starting" ? "Allow the microphone…" : "Listening";
+    recTime.hidden = ctl.ui.voice.state === "starting";
     const away = ctl.ui.conn !== "online" && ctl.ui.conn !== "connecting";
-    mic.setAttribute("aria-disabled", away ? "true" : "false");
+    mic.setAttribute("aria-disabled", away || ctl.ui.voice.state === "starting" ? "true" : "false");
     if (ctl.composer.state.draft !== input.value && document.activeElement !== input) input.value = ctl.composer.state.draft;
   }
-  return { el: form, input, mic, sync };
+  return { el: form, input, mic, sync, setTime: (t) => (recTime.textContent = t) };
 }
 
 // ---- toast ----------------------------------------------------------------------------------------------------

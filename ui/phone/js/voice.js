@@ -1,18 +1,19 @@
-// Hold to talk (PLAN A33.8): record on the phone, send to the laptop's own ears. The microphone is opened on the
-// press (iOS wants a tap for it) and every track is stopped on release (an iOS web app that keeps the stream open
-// has been reported to fail to record on its next launch). 16 kHz mono s16 through an AudioWorklet, in ~250 ms
-// pieces while held; MediaRecorder (audio/mp4, AAC) when the worklet can't run; otherwise she says so in words and
-// the keyboard's own dictation key (Apple's, not ours) is the way. Nothing here is stored.
+// Tap to talk (PLAN A33.8): record on the phone, send to the laptop's own ears. A tap starts it (iOS wants a tap for the
+// microphone), a second tap sends, a cancel throws it away. iOS asks for the microphone at every getUserMedia in a Home Screen
+// app, so the stream is kept for a couple of minutes after a recording (muted: nothing is captured) and let go when the page is
+// hidden or the time is up (an iOS web app that keeps it across a relaunch has been reported to fail to record). 16 kHz mono
+// s16 through an AudioWorklet, in ~250 ms pieces; MediaRecorder (audio/mp4, AAC) when the worklet can't run; otherwise she says so
+// in words and the keyboard's own dictation key (Apple's, not ours) is the way. Nothing here is stored.
 import { VOICE } from "./config.js";
 import { uuid } from "./util.js";
 
 export const WORDS = {
-  denied: "The microphone is blocked for Katniss. Allow it in iOS Settings, then hold the mic again.",
+  denied: "The microphone is blocked for Katniss. Allow it in iOS Settings, then tap the mic again.",
   none: "This phone has no microphone I can use. Type your request instead.",
   unsupported: "This phone can't record inside the app. Type your request, or use the keyboard's dictation key.",
   failed: "I couldn't start the microphone. Type your request, or try again.",
-  send: "I couldn't send that recording. Hold the mic and try again.",
-  short: "That was too short. Hold the mic while you talk.",
+  send: "I couldn't send that recording. Tap the mic and try again.",
+  short: "That was too short. Tap the mic, talk, then tap send.",
 };
 
 export function micError(e) {
@@ -78,7 +79,18 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
     return uploads;
   }
 
-  function stopTracks() {
+  let warmTimer = null;
+  // The stream is let go: the microphone's indicator goes out and the next tap asks iOS again.
+  function releaseStream() {
+    if (warmTimer) clearTimer(warmTimer);
+    warmTimer = null;
+    try {
+      if (stream) for (const t of stream.getTracks()) t.stop();
+    } catch {}
+    stream = null;
+  }
+  // A recording is over: the worklet and the audio context go, the stream stays (muted) for `warmMs` so the next tap does not ask again.
+  function endRecording({ keep = true } = {}) {
     try {
       if (node) {
         node.port.postMessage("stop");
@@ -86,15 +98,19 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
       }
     } catch {}
     try {
-      if (stream) for (const t of stream.getTracks()) t.stop();
-    } catch {}
-    try {
       if (ctx && ctx.state !== "closed") ctx.close();
     } catch {}
-    stream = ctx = node = null;
+    ctx = node = null;
     if (maxTimer) clearTimer(maxTimer);
     maxTimer = null;
+    if (!keep || !stream) return releaseStream();
+    try {
+      for (const t of stream.getTracks()) t.enabled = false;
+    } catch {}
+    if (warmTimer) clearTimer(warmTimer);
+    warmTimer = setTimer(releaseStream, VOICE.warmMs);
   }
+  const stopTracks = () => endRecording({ keep: false });
 
   async function openPcm() {
     if (!env.AudioContext || !env.AudioWorkletNode) throw new Error("no worklet");
@@ -176,13 +192,21 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
       } catch {
         ctx = null;
       }
-      try {
-        stream = await env.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-      } catch (e) {
-        stopTracks();
-        const error = micError(e);
-        set("error", error);
-        return { error };
+      if (warmTimer) clearTimer(warmTimer);
+      warmTimer = null;
+      const live = stream && stream.getTracks().length > 0 && stream.getTracks().every((t) => t.readyState !== "ended");
+      if (live) {
+        for (const t of stream.getTracks()) t.enabled = true;
+      } else {
+        stream = null;
+        try {
+          stream = await env.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+        } catch (e) {
+          stopTracks();
+          const error = micError(e);
+          set("error", error);
+          return { error };
+        }
       }
       if (aborted) {
         stopTracks();
@@ -227,7 +251,7 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
           upload(concat(pending).buffer);
           pending = [];
         }
-        stopTracks();
+        endRecording();
         recorder = null;
         if (heldFor < 300) {
           await upload(new ArrayBuffer(0), { cancel: true });
@@ -262,13 +286,21 @@ export function createVoice({ api, env, onState = () => {}, onLevel = () => {}, 
         recorder = null;
       }
       const wasListening = v.state === "listening";
-      stopTracks();
+      endRecording();
       pending = [];
       set("idle");
       if (wasListening) await upload(new ArrayBuffer(0), { cancel: true });
     },
     clearError() {
       if (v.state === "error") set("idle");
+    },
+    // The page is hidden (iOS may suspend it): let the microphone go at once, whatever the idle time left.
+    release() {
+      if (v.state === "listening") return;
+      releaseStream();
+    },
+    get warm() {
+      return !!stream;
     },
   };
 

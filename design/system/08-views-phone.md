@@ -42,7 +42,7 @@ the two screen-reader buttons, not a target).
 | 1B | **Pair** | eight cells for the code (a hidden field takes the typing; the 5th cell starts after a dash), *Pair* enabled at 8 characters, "Waiting for your laptop…" while the laptop's own yes is awaited, the error in words, "What happens next". "This phone was removed." shows here after a revocation |
 | 1C | **Almost done** | "paired this phone as “<name>”"; the name (renamed through `phone_rename`), Notifications (a tap asks iOS; "Allowed" when granted; the reason in words when it can't), Microphone (a tap opens it once and stops it), *Open Katniss*, *Skip for now* |
 | 2A | **Console** | app bar (her mark, "Katniss", the connection pill), topic chips (+ starts a new topic), the **deck**, the composer, the tabs |
-| 2B | Listening | the deck gains a card "Listening" with her light's level, the timer "00:07 · up to 60 s"; the mic becomes the 88 px hold button with *Slide to cancel* and *Release to send* |
+| 2B | Listening | the deck gains a card "Listening" with her light's level, the timer and "Talk, then tap the arrow to send. The ✕ throws it away."; **changed from the canvas (tap to talk, below)**: the composer becomes ✕ · "Listening 00:07" · the arrow (send) |
 | 2C | Working | the front card: what she heard (a check), the live step in her amber ("Asking Jira · moving AD-2340 1.4 s"), finished steps, a skeleton, "Her words type in here…"; the composer is replaced by *Stop* |
 | 2D | Receipts | what ran (D64) with *Move back* / *Edit* / *Open*, her line, "Coding threads, Jira and Slack run when you ask…" |
 | 3A | **Tap confirm** | a bottom sheet over the console: title, "Leaves your laptop", the preview whole, *No* / *Yes*, "Your tap is the yes…" |
@@ -50,7 +50,7 @@ the two screen-reader buttons, not a target).
 | 3C | **Refusal** | her line in words, the amber "Nothing ran." box, *Leave a note on the laptop*, the daemon's own "Only at your laptop" list |
 | 3D | **Away** | "Your laptop is asleep." (with "Last seen at HH:MM" when this phone has seen it), the draft with *Send when it's back*, and "Or this phone is off the tailnet" with *Try again* |
 | 4A | **Inbox** | "Needs you" (routine questions, her asks, a thread's question, previews waiting) newest first, one tap answers; "Done while you were out" |
-| 4B | **Item** | opened from the Inbox or a notification: fetched now (`GET /v1/item/<id>`), her question, what was said, what she would send, *No* / *Yes*, *Hold to say something else* |
+| 4B | **Item** | opened from the Inbox or a notification: fetched now (`GET /v1/item/<id>`), her question, what was said, what she would send, *No* / *Yes*, *Say something else* |
 | 4C | **Today** | the brief as one card, four tiles, Next, Due today |
 | 4D | Push on the lock screen | **not an app screen** (iOS draws it); its payload rules are in § Push and are tested in `scripts/phone-test.mjs` |
 | 5A | **Settings** | this phone, notifications by kind, "only when I'm away", what the lock screen shows, quiet hours, the test push, voice, Siri and Watch, paired devices, *Remove this phone*, Activity |
@@ -82,7 +82,7 @@ arrives first).
 | Ctrl 1–9 (chips) | the topic chips and the suggestion chips |
 | ConfirmSheet | the bottom sheet; **slide** for the irreversible ones |
 | Toast | above the composer: 2 s, or 6 s with *Undo* or a failure |
-| the talk key | **hold** the mic; slide left to cancel; a **tap** (< 250 ms) or a screen reader's activation starts it **latched** (tap again to send) |
+| the talk key | **tap** the mic to start, **tap the arrow** to send, **tap ✕** to throw it away (no holding, no sliding: see "Voice in") |
 | Tab / ↑↓ | native focus order; every control is a real `<button>` or `<input>` |
 
 ## Verdict → UI
@@ -139,11 +139,25 @@ worker (`sw.js`, logic in `js/sw-logic.js`) handles `push` and `notificationclic
 
 ## Voice in (A33.8)
 
-Hold: `getUserMedia` on the press (the `AudioContext` is created in the same gesture, before the prompt is awaited), an
-`AudioWorklet` (`js/pcm-worklet.js`) resamples to 16 kHz mono s16 and the page posts ~250 ms pieces to `POST /v1/voice` while held (≤ 60 s;
-2 MB); every track is stopped on release. `MediaRecorder` (`audio/mp4`) when the worklet can't run. Errors are words: blocked ("The
-microphone is blocked for Katniss. Allow it in iOS Settings…"), none, can't record in the app ("…use the keyboard's dictation key"), too
+**Tap to talk, not hold to talk (changed after the first test on an iPhone, 2026-12-01).** Holding failed three ways on a real phone: a
+Home Screen app asks for the microphone at every `getUserMedia`, so the first press was spent on the question and the release was lost
+(she kept recording); a long press selected the caption and offered Copy; and the 88 px hold button, "slide to cancel" and "release to
+send" were a lot to learn. Now: a **tap** on the mic asks (once) and starts her listening; the composer shows **✕** (cancel), "Listening
+00:07" with her light, and the round button turned into the **arrow** (send); the deck's card says "Talk, then tap the arrow to send. The ✕
+throws it away." A tap while the question is up does nothing (the label says "Allow the microphone…"). Up to 60 s, then it sends itself.
+Screen readers get the same three buttons.
+
+`getUserMedia` on the tap (the `AudioContext` is created in the same gesture, before the prompt is awaited), an `AudioWorklet`
+(`js/pcm-worklet.js`) resamples to 16 kHz mono s16 and the page posts ~250 ms pieces to `POST /v1/voice` while she listens (≤ 60 s; 2 MB).
+**The microphone is asked for once, not at every tap:** after a recording the stream is kept, muted (`track.enabled = false`: nothing is
+captured), for two minutes (`VOICE.warmMs`), then let go; it is let go at once when the page is hidden (`visibilitychange`, `pagehide`),
+because an iOS web app that holds the stream across a relaunch has been reported to fail to record. While it is kept iOS may keep its
+microphone indicator on. `MediaRecorder` (`audio/mp4`) when the worklet can't run. Errors are words: blocked ("The microphone is blocked
+for Katniss. Allow it in iOS Settings, then tap the mic again."), none, can't record in the app ("…use the keyboard's dictation key"), too
 short, couldn't send. **Not verified on an iPhone** (spike P2).
+
+**Nothing in the controls is selectable** (`user-select: none`, no callout), so a long press never offers Copy; a field, her words and a
+preview's text stay selectable.
 
 ## Copy
 
@@ -191,7 +205,7 @@ once." · "That's already been dealt with." · dates "Today", "Tue 1 Dec", times
 4. **Rows wrap** (the board's Jira rows run to two lines) where the design system's list rows are one line: a title cut to "…" loses the
    point of a task on a phone.
 5. **A tap on the round button with text typed sends it** (it turns into an arrow); the board only has the mic. A tap with nothing typed
-   latches hold-to-talk on (VoiceOver, one hand).
+   starts her listening (tap to talk replaced hold to talk: see "Voice in").
 6. **"(D64)"** is not shown in the receipts' foot line: a decision number means nothing to the person.
 7. **Away hides the deck**: the board shows the banner, the draft and the tailnet card; A33.9 also says the last deck stays read-only,
    which is not built yet (open question).

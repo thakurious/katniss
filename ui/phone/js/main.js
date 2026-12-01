@@ -87,7 +87,9 @@ ctl.boot().then(schedule, schedule);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") ctl.onVisible();
+  else ctl.releaseMic();
 });
+window.addEventListener("pagehide", () => ctl.releaseMic());
 window.addEventListener("pageshow", (e) => e.persisted && ctl.onVisible());
 window.addEventListener("online", () => ctl.onOnline());
 
