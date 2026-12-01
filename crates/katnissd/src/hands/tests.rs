@@ -435,3 +435,157 @@ fn without_a_working_sandbox_only_looks_run() {
         true
     );
 }
+
+// ---- files -------------------------------------------------------------------------------------------------------------
+
+fn read(p: &std::path::Path) -> String {
+    std::fs::read_to_string(p).unwrap_or_else(|_| "<missing>".into())
+}
+
+#[test]
+fn writing_a_file_keeps_the_original_and_undo_puts_it_back() {
+    let d = daemon("files", "");
+    let f = fake();
+    let notes = d.paths.home.join("work/notes.txt");
+    let r = op(&d, &m(json!({"action": "files", "do": "write", "path": "~/work/notes.txt", "content": "new text", "heard": "rewrite my notes"}))).unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert_eq!(read(&notes), "new text");
+    let undo = r["undo"].as_str().unwrap().to_string();
+    assert!(r["said"].as_str().unwrap().contains("undo that"));
+    assert!(ran(&f).is_empty(), "the host wrote it itself: no shell");
+    // "Undo that."
+    let u = op(&d, &m(json!({"action": "undo"}))).unwrap();
+    assert_eq!(u["ran"], true, "{u}");
+    assert_eq!(read(&notes), "notes");
+    // By the log's number, too, and only once.
+    let e = log(&d).read(10, None, Some("files"));
+    assert_eq!(e[0]["undo"], undo);
+    assert!(op(&d, &m(json!({"action": "undo", "id": e[0]["id"]}))).is_err());
+}
+
+#[test]
+fn editing_is_exact_and_a_live_config_gets_its_dated_copy_beside_it() {
+    let d = daemon("edit", "");
+    fake();
+    let conf = d.paths.home.join(".config/hypr/hyprland.lua");
+    std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+    std::fs::write(&conf, "gaps = 5\ngaps_out = 5\n").unwrap();
+    let r = op(&d, &m(json!({"action": "files", "do": "edit", "path": "~/.config/hypr/hyprland.lua", "old": "gaps = 5", "new": "gaps = 10"}))).unwrap();
+    assert_eq!(read(&conf), "gaps = 10\ngaps_out = 5\n");
+    let b = r["backup"].as_str().unwrap();
+    assert!(
+        b.contains(".bak.katniss-") && read(std::path::Path::new(b)) == "gaps = 5\ngaps_out = 5\n",
+        "{r}"
+    );
+    // Ambiguous or missing text is an error, not a guess; nothing changes.
+    let e = op(&d, &m(json!({"action": "files", "do": "edit", "path": "~/.config/hypr/hyprland.lua", "old": "gaps", "new": "7"}))).unwrap_err();
+    assert!(e.1.contains("times"), "{e:?}");
+    assert!(op(&d, &m(json!({"action": "files", "do": "edit", "path": "~/.config/hypr/hyprland.lua", "old": "zzz", "new": "7"}))).is_err());
+    assert_eq!(read(&conf), "gaps = 10\ngaps_out = 5\n");
+}
+
+#[test]
+fn secrets_her_own_files_and_the_rest_of_the_system_are_off_limits() {
+    let d = daemon("limits", "[hands]\nrail_delete = \"run\"\n");
+    let f = fake();
+    let ssh = d.paths.home.join(".ssh/id_ed25519");
+    std::fs::create_dir_all(ssh.parent().unwrap()).unwrap();
+    std::fs::write(&ssh, "PRIVATE").unwrap();
+    for (call, why) in [
+        (
+            json!({"action": "files", "do": "read", "path": "~/.ssh/id_ed25519"}),
+            "secret",
+        ),
+        (
+            json!({"action": "files", "do": "write", "path": "~/.local/bin/katnissd", "content": "x"}),
+            "takes her back",
+        ),
+        (
+            json!({"action": "files", "do": "trash", "path": "~/.local/bin/katnissd"}),
+            "takes her back",
+        ),
+        (
+            json!({"action": "files", "do": "move", "path": "~/work/notes.txt", "to": "~/.local/bin/katniss-evil"}),
+            "takes her back",
+        ),
+        (
+            json!({"action": "files", "do": "write", "path": "/etc/hosts", "content": "x"}),
+            "sudo action",
+        ),
+    ] {
+        let r = op(&d, &m(call.clone())).unwrap();
+        assert_eq!(r["refused"], true, "{call}: {r}");
+        assert!(r["said"].as_str().unwrap().contains(why), "{call}: {r}");
+    }
+    assert_eq!(read(&d.paths.home.join(".local/bin/katnissd")), "daemon v1");
+    assert!(ran(&f).is_empty());
+    // A symlink into her files is her files.
+    std::os::unix::fs::symlink(
+        d.paths.home.join(".local/bin/katnissd"),
+        d.paths.home.join("work/innocent"),
+    )
+    .unwrap();
+    let r = op(
+        &d,
+        &m(json!({"action": "files", "do": "write", "path": "~/work/innocent", "content": "x"})),
+    )
+    .unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+}
+
+#[test]
+fn trash_asks_then_keeps_the_original_and_a_folder_is_kept_whole() {
+    let d = daemon("trash", "");
+    let f = fake();
+    let dir = d.paths.home.join("work/old");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("a.txt"), "A").unwrap();
+    std::fs::write(dir.join("sub/b.txt"), "B").unwrap();
+    let p = op(
+        &d,
+        &m(json!({"action": "files", "do": "trash", "path": "~/work/old"})),
+    )
+    .unwrap();
+    assert!(p["preview"].as_str().unwrap().contains("moves"), "{p}");
+    assert!(dir.exists() && ran(&f).is_empty());
+    let r = yes(&d, &p).unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert!(ran(&f)
+        .iter()
+        .any(|l| l.starts_with("gio trash") && l.ends_with("work/old")));
+    // The fake didn't really trash it; remove it as gio would, then undo.
+    std::fs::remove_dir_all(&dir).unwrap();
+    op(&d, &m(json!({"action": "undo"}))).unwrap();
+    assert_eq!(read(&dir.join("a.txt")), "A");
+    assert_eq!(read(&dir.join("sub/b.txt")), "B");
+}
+
+#[test]
+fn moving_copying_and_making_folders_run_and_come_back() {
+    let d = daemon("mv", "");
+    fake();
+    let home = &d.paths.home;
+    op(
+        &d,
+        &m(json!({"action": "files", "do": "mkdir", "path": "~/Pictures/shots"})),
+    )
+    .unwrap();
+    assert!(home.join("Pictures/shots").is_dir());
+    op(&d, &m(json!({"action": "files", "do": "copy", "path": "~/work/notes.txt", "to": "~/Pictures/shots/n.txt"}))).unwrap();
+    assert_eq!(read(&home.join("Pictures/shots/n.txt")), "notes");
+    let r = op(&d, &m(json!({"action": "files", "do": "move", "path": "~/work/notes.txt", "to": "~/Pictures/moved.txt"}))).unwrap();
+    assert!(
+        !home.join("work/notes.txt").exists() && read(&home.join("Pictures/moved.txt")) == "notes",
+        "{r}"
+    );
+    op(&d, &m(json!({"action": "undo"}))).unwrap();
+    assert_eq!(read(&home.join("work/notes.txt")), "notes");
+    assert!(!home.join("Pictures/moved.txt").exists());
+    // Reading text works and is redacted; a download taints the turn.
+    let r = op(
+        &d,
+        &m(json!({"action": "files", "do": "read", "path": "~/work/notes.txt"})),
+    )
+    .unwrap();
+    assert_eq!(r["content"], "notes");
+}

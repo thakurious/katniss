@@ -87,6 +87,7 @@ impl Protect {
             home.join(".config/katniss"),
             home.join(".local/share/katniss/safe"),
             home.join(".local/share/katniss/actions"),
+            home.join(".local/share/katniss/actions.jsonl"),
             PathBuf::from("/usr/local/lib/katniss"),
             PathBuf::from("/etc/sudoers"),
             PathBuf::from("/etc/sudoers.d"),

@@ -1928,6 +1928,24 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Open Claude in the katniss folder."), say("Ask Claude to summarize this repo.")],
         ..BASE
     },
+    Capability {
+        op: "hands",
+        variant: Some("files"),
+        what: "Read, write, edit, copy, move, make folders and trash files in the person's home. Originals are kept for undo; secret files are never read; her own files are off limits; trash asks first.",
+        class: Class::Outside,
+        args: "read|write|edit|copy|move|mkdir|trash; the path; to; content; old and new text for an edit",
+        examples: &[say("Make a notes file with today's plan."), say("Change the font size in my terminal config."), say("Move that screenshot to Pictures.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("undo"),
+        what: "Put back what a file action changed (the newest by default). A file changed again since is kept aside, never overwritten unseen.",
+        class: Class::Outside,
+        args: "which action, by its number or none for the newest",
+        examples: &[say("Undo that."), say("Put the config back how it was.")],
+        ..BASE
+    },
     // ---- Self-care (A31, D65): her backups, repairs and changes to herself ----
     Capability {
         op: "heal",
@@ -3485,6 +3503,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("hands{windows}", "action:enum(windows)!, do:enum(list|focus|move|workspace|float|close), target:str, workspace:int, mode:enum(toggle|on|off)"),
     ("hands{shell}", "action:enum(shell)!, command:str!, cwd:str, timeout:int"),
     ("hands{run}", "action:enum(run)!, app:str, program:str, args:list, cwd:str, wait:bool"),
+    ("hands{files}", "action:enum(files)!, do:enum(read|write|edit|copy|move|mkdir|trash)!, path:str!, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),
+    ("hands{undo}", "action:enum(undo)!, id:any"),
     ("hands{claude}", "action:enum(claude)!, mode:enum(terminal|headless|thread), prompt:str, cwd:str"),
     ("heal{status}", "action:enum(status)!"),
     ("heal{diagnose}", "action:enum(diagnose)!"),

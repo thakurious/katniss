@@ -4,6 +4,7 @@
 //! tested with a fake, never against the real machine).
 
 pub mod exec;
+pub mod files;
 pub mod log;
 pub mod policy;
 pub mod sandbox;
@@ -24,6 +25,12 @@ pub enum Error {
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
+        Error::Io(e.to_string())
+    }
+}
+
+impl From<katniss_safe::Error> for Error {
+    fn from(e: katniss_safe::Error) -> Self {
         Error::Io(e.to_string())
     }
 }

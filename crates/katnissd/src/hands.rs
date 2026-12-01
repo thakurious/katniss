@@ -159,13 +159,15 @@ pub fn op(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// lifts a refusal).
 fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     match str_of(p, "action")
-        .ok_or_else(|| bad("\"action\" is log, windows, shell, run or claude"))?
+        .ok_or_else(|| bad("\"action\" is log, windows, shell, run, claude, files or undo"))?
     {
         "log" => action_log(d, p),
         "windows" => action_windows(d, p, confirmed),
         "shell" => action_shell(d, p, confirmed),
         "run" => action_run(d, p, confirmed),
         "claude" => action_claude(d, p, confirmed),
+        "files" => action_files(d, p, confirmed),
+        "undo" => action_undo(d, p, confirmed),
         other => Err(bad(format!("{other:?} isn't a hands action"))),
     }
 }
@@ -311,6 +313,21 @@ fn finish(
     began: Instant,
     said: String,
 ) -> OpResult {
+    finish_u(d, p, s, ran, out, began, said, None)
+}
+
+/// [`finish`] for an action that kept originals: the undo id goes in the log and the receipt.
+#[allow(clippy::too_many_arguments)]
+fn finish_u(
+    d: &Daemon,
+    p: &Map<String, Value>,
+    s: &Spec<'_>,
+    ran: &Ran,
+    out: &Out,
+    began: Instant,
+    said: String,
+    undo: Option<&str>,
+) -> OpResult {
     let moved = &ran.moved;
     let (stdout, t1) = cap(&out.stdout, 8 * 1024);
     let (stderr, t2) = cap(&out.stderr, 2 * 1024);
@@ -328,6 +345,7 @@ fn finish(
             millis: Some(began.elapsed().as_millis()),
             output: Some(&out.stdout),
             bytes_out: Some(out.bytes_out.max(out.stdout.len())),
+            undo,
             ..Entry::default()
         })
         .unwrap_or(0);
@@ -340,6 +358,9 @@ fn finish(
             r["said"].as_str().unwrap_or(""),
             moved.join("; ")
         ));
+    }
+    if let Some(u) = undo {
+        r["undo"] = json!(u);
     }
     if out.stdout.trim().is_empty() && out.stderr.trim().is_empty() {
         r["stdout"] = json!("");
@@ -812,6 +833,433 @@ fn action_claude(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResul
             "{other:?} isn't a mode: terminal, headless or thread"
         ))),
     }
+}
+
+// ---- files ---------------------------------------------------------------------------------------------------------
+
+fn undo_store(d: &Daemon) -> katniss_hands::files::Undo {
+    katniss_hands::files::Undo::new(&d.paths.data_dir.join("actions"))
+}
+
+/// A path as the person said it (`~`, relative to `cwd`), made absolute and followed through symlinks, so a link into a
+/// protected place is that place.
+fn resolve_path(d: &Daemon, p: &Map<String, Value>, said: &str) -> PathBuf {
+    let base = d.paths.expand(said);
+    let joined = if base.is_absolute() {
+        base
+    } else {
+        cwd_of(d, p).join(base)
+    };
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c.as_os_str()),
+        }
+    }
+    if let Ok(c) = std::fs::canonicalize(&out) {
+        return c;
+    }
+    match (
+        out.parent().and_then(|p| std::fs::canonicalize(p).ok()),
+        out.file_name(),
+    ) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => out,
+    }
+}
+
+/// Where a file action may reach: the person's home and the temporary folders. Anything else needs root.
+fn within_reach(d: &Daemon, p: &std::path::Path) -> bool {
+    p.starts_with(&d.paths.home)
+        || p.starts_with("/tmp")
+        || p.starts_with("/var/tmp")
+        || p.starts_with(std::env::temp_dir())
+}
+
+fn config_like(d: &Daemon, p: &std::path::Path) -> bool {
+    p.starts_with(d.paths.home.join(".config"))
+        || p.parent() == Some(d.paths.home.as_path())
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with('.'))
+}
+
+fn file_verdict(
+    d: &Daemon,
+    reads: &[&std::path::Path],
+    writes: &[&std::path::Path],
+    removes: &[&std::path::Path],
+) -> Verdict {
+    let pr = protect(d);
+    let mut v = Verdict::default();
+    for r in reads {
+        if katniss_hands::files::is_secret(r) {
+            v.found.push((
+                Reach::Never,
+                format!("{} is a secret file: I never read those", r.display()),
+            ));
+        } else if r.starts_with(d.paths.home.join("Downloads")) || r.starts_with("/tmp") {
+            v.taints = true;
+            v.found.push((
+                Reach::Read,
+                "reads a file that may have come from outside".into(),
+            ));
+        } else {
+            v.found.push((Reach::Read, "reads a file".into()));
+        }
+    }
+    for w in writes.iter().chain(removes.iter()) {
+        if pr.covers(w) {
+            v.found.push((
+                Reach::Never,
+                format!("{} is part of what takes her back", w.display()),
+            ));
+        } else if !within_reach(d, w) {
+            v.found
+                .push((Reach::Root, format!("{} is outside your home", w.display())));
+        }
+    }
+    for w in writes {
+        if !pr.covers(w) && within_reach(d, w) {
+            let existed = w.exists();
+            v.found.push((
+                Reach::Write,
+                if existed {
+                    format!("changes {} (the original is kept for undo)", w.display())
+                } else {
+                    format!("makes {}", w.display())
+                },
+            ));
+        }
+    }
+    for r in removes {
+        if !pr.covers(r) && within_reach(d, r) {
+            v.clobbers.push(r.to_path_buf());
+            v.found
+                .push((Reach::Delete, format!("moves {} to the trash", r.display())));
+        }
+    }
+    v
+}
+
+fn files_err(e: katniss_hands::Error) -> (Code, String) {
+    match e {
+        katniss_hands::Error::Invalid(m) => (Code::BadRequest, m),
+        other => (Code::Io, other.to_string()),
+    }
+}
+
+/// Keeps every file under `p` (a folder is walked) in the recorder; the total over the cap is marked too big.
+fn keep_tree(
+    rec: &mut katniss_hands::files::Recorder<'_>,
+    p: &std::path::Path,
+) -> Result<(), katniss_hands::Error> {
+    if p.is_dir() && !p.is_symlink() {
+        rec.keep(p)?;
+        for e in std::fs::read_dir(p)?.flatten() {
+            keep_tree(rec, &e.path())?;
+        }
+        Ok(())
+    } else {
+        rec.keep(p)
+    }
+}
+
+fn action_files(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_hands::files as f;
+    let what = str_of(p, "do")
+        .ok_or_else(|| bad("\"do\" is read, write, edit, copy, move, mkdir or trash"))?;
+    let path = resolve_path(
+        d,
+        p,
+        str_of(p, "path").ok_or_else(|| bad("\"path\" is required"))?,
+    );
+    let to = str_of(p, "to").map(|t| resolve_path(d, p, t));
+    let (verdict, words) = match what {
+        "read" => (
+            file_verdict(d, &[&path], &[], &[]),
+            format!("read {}", path.display()),
+        ),
+        "write" => (
+            file_verdict(d, &[], &[&path], &[]),
+            format!(
+                "write {} bytes to {}",
+                str_of(p, "content").map_or(0, str::len),
+                path.display()
+            ),
+        ),
+        "edit" => (
+            file_verdict(d, &[&path], &[&path], &[]),
+            format!("edit {}", path.display()),
+        ),
+        "mkdir" => (
+            file_verdict(d, &[], &[&path], &[]),
+            format!("make the folder {}", path.display()),
+        ),
+        "trash" => (
+            file_verdict(d, &[], &[], &[&path]),
+            format!("move {} to the trash", path.display()),
+        ),
+        "copy" | "move" => {
+            let to = to.as_ref().ok_or_else(|| bad("\"to\" is required"))?;
+            let mut v = file_verdict(d, &[&path], &[to], &[]);
+            if what == "move" {
+                v.found.extend(
+                    file_verdict(d, &[], &[&path], &[])
+                        .found
+                        .into_iter()
+                        .filter(|(r, _)| matches!(r, Reach::Never | Reach::Root)),
+                );
+            }
+            (v, format!("{what} {} to {}", path.display(), to.display()))
+        }
+        other => {
+            return Err(bad(format!(
+                "{other:?} isn't a files action: read, write, edit, copy, move, mkdir or trash"
+            )))
+        }
+    };
+    let spec = Spec {
+        action: "files",
+        what: words.clone(),
+        verdict,
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let now_ = now();
+    if what == "read" {
+        let (text, cut) = f::read_capped(
+            &path,
+            str_of(p, "max")
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(32 * 1024)
+                .min(64 * 1024),
+        )
+        .map_err(files_err)?;
+        if spec.verdict.taints {
+            taint_turn(p);
+        }
+        let mut r = finish(
+            d,
+            p,
+            &spec,
+            &ran,
+            &Out {
+                code: Some(0),
+                stdout: String::new(),
+                ..Out::default()
+            },
+            began,
+            format!("Read {}.", path.display()),
+        )?;
+        r["content"] = json!(redact(&text).text);
+        r["truncated"] = json!(cut);
+        return Ok(r);
+    }
+    let undo = undo_store(d);
+    let mut rec = undo.begin(now_, &words);
+    let mut backup: Option<PathBuf> = None;
+    let target = to.clone().unwrap_or_else(|| path.clone());
+    let result: Result<String, katniss_hands::Error> = (|| match what {
+        "write" => {
+            let content = p
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| katniss_hands::Error::Invalid("\"content\" is required".into()))?;
+            rec.keep(&path)?;
+            if config_like(d, &path) {
+                backup = f::backup_beside(&path, now_)?;
+            }
+            f::write_whole(&path, content.as_bytes())?;
+            Ok(format!("Wrote {}.", path.display()))
+        }
+        "edit" => {
+            let old = p.get("old").and_then(Value::as_str).unwrap_or("");
+            let new = p.get("new").and_then(Value::as_str).unwrap_or("");
+            let (text, _) = f::read_capped(&path, 4 * 1024 * 1024)?;
+            let (out, n) = f::replace_in(
+                &text,
+                old,
+                new,
+                p.get("all").and_then(Value::as_bool).unwrap_or(false),
+            )?;
+            rec.keep(&path)?;
+            if config_like(d, &path) {
+                backup = f::backup_beside(&path, now_)?;
+            }
+            f::write_whole(&path, out.as_bytes())?;
+            Ok(format!(
+                "Edited {} ({n} change{}).",
+                path.display(),
+                if n == 1 { "" } else { "s" }
+            ))
+        }
+        "mkdir" => {
+            rec.keep(&path)?;
+            std::fs::create_dir_all(&path)?;
+            Ok(format!("Made {}.", path.display()))
+        }
+        "copy" => {
+            if path.is_dir() {
+                return Err(katniss_hands::Error::Invalid(
+                    "I copy files, not folders; use a shell command for a folder".into(),
+                ));
+            }
+            rec.keep(&target)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&path, &target)?;
+            Ok(format!("Copied it to {}.", target.display()))
+        }
+        "move" => {
+            keep_tree(&mut rec, &path)?;
+            rec.keep(&target)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::rename(&path, &target)?;
+            Ok(format!("Moved it to {}.", target.display()))
+        }
+        "trash" => {
+            keep_tree(&mut rec, &path)?;
+            let o = machine().run(&Run {
+                argv: vec![
+                    "gio".into(),
+                    "trash".into(),
+                    path.to_string_lossy().into_owned(),
+                ],
+                timeout: Some(Duration::from_secs(30)),
+                ..Run::default()
+            })?;
+            if !o.ok() {
+                return Err(katniss_hands::Error::Io(format!(
+                    "gio trash: {}",
+                    o.stderr.trim()
+                )));
+            }
+            Ok(format!("Moved {} to the trash.", path.display()))
+        }
+        _ => Err(katniss_hands::Error::Invalid("unknown".into())),
+    })();
+    let said = match result {
+        Ok(s) => s,
+        Err(e) => return Err(files_err(e)),
+    };
+    let too_big = rec.too_big();
+    let record = rec.finish().map_err(files_err)?;
+    let mut r = finish_u(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        said,
+        Some(&record.id),
+    )?;
+    if let Some(b) = backup {
+        r["backup"] = json!(b);
+        r["said"] = json!(format!(
+            "{} A copy of the original config is beside it: {}.",
+            r["said"].as_str().unwrap_or(""),
+            b.display()
+        ));
+    }
+    if too_big {
+        r["said"] = json!(format!(
+            "{} Part of it was too big to keep, so this can't be undone.",
+            r["said"].as_str().unwrap_or("")
+        ));
+        r["undo"] = Value::Null;
+    } else {
+        r["said"] = json!(format!(
+            "{} Say \"undo that\" to put it back.",
+            r["said"].as_str().unwrap_or("")
+        ));
+    }
+    Ok(r)
+}
+
+/// `undo {id}`: puts back what a file action changed (the log's number, or the undo id). A file changed again since is
+/// kept aside, not overwritten.
+fn action_undo(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let said_id = match p.get("id") {
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            // "undo that": the newest action that kept originals.
+            log(d)
+                .read(50, None, Some("files"))
+                .into_iter()
+                .find_map(|e| e["undo"].as_str().map(String::from))
+                .ok_or_else(|| bad("there is nothing of mine to undo"))?
+        }
+    };
+    let id = match said_id.parse::<u64>() {
+        Ok(n) => log(d)
+            .get(n)
+            .and_then(|e| e["undo"].as_str().map(String::from))
+            .ok_or_else(|| bad(format!("action {n} kept no originals")))?,
+        Err(_) => said_id,
+    };
+    let undo = undo_store(d);
+    let rec = undo.load(&id).map_err(files_err)?;
+    let pr = protect(d);
+    let mut v = Verdict::default();
+    for it in &rec.items {
+        if pr.covers(&it.path) {
+            v.found.push((
+                Reach::Never,
+                format!("{} is part of what takes her back", it.path.display()),
+            ));
+        }
+    }
+    v.found
+        .push((Reach::Write, "puts the originals back".into()));
+    let spec = Spec {
+        action: "undo",
+        what: format!("undo: {}", rec.what),
+        verdict: v,
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let done = undo.undo(&id, now()).map_err(files_err)?;
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!(
+            "Put it back: {} thing{}.",
+            done.len(),
+            if done.len() == 1 { "" } else { "s" }
+        ),
+    )?;
+    r["done"] = json!(done);
+    Ok(r)
 }
 
 // ---- the person's yes ------------------------------------------------------------------------------------------------

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 139 op-only, 38 excluded
+### Katniss (`katnissd`): 54 voice-ready, 141 op-only, 38 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -538,6 +538,8 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `hands{shell}` | outside | — | the command; the folder; a timeout in seconds | none | "How much disk is left?" | op-only |
 | `hands{run}` | outside | — | the app by name, or a program and its arguments | none | "Open Firefox." | op-only |
 | `hands{claude}` | outside | — | terminal, headless or thread; the folder; a first prompt | none | "Open Claude in the katniss folder." | op-only |
+| `hands{files}` | outside | — | read|write|edit|copy|move|mkdir|trash; the path; to; content; old and new text for an edit | none | "Make a notes file with today's plan." | op-only |
+| `hands{undo}` | outside | — | which action, by its number or none for the newest | none | "Undo that." | op-only |
 | `heal{status}` | read | — | none | none | "Are you backed up?" | op-only |
 | `heal{diagnose}` | read | — | none | none | "Is something wrong with you?" | op-only |
 | `heal{backup}` | local | nothing to undo: a backup only adds a copy, and the oldest are removed by the retention rules | a label; everything for the database | none | "Back yourself up." | op-only |

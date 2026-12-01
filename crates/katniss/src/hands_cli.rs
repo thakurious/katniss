@@ -11,6 +11,8 @@ use katniss_hands::log::ActionLog;
 pub enum ActionsCmd {
     /// One action in full.
     Show { id: u64 },
+    /// Put back what a file action changed (its undo id from `show`, or the action's number).
+    Undo { id: String },
 }
 
 fn now() -> i64 {
@@ -35,6 +37,22 @@ pub fn run(
             crate::print(cli.json, &e, || {
                 format!("{}\n", serde_json::to_string_pretty(&e).unwrap_or_default())
             });
+        }
+        Some(ActionsCmd::Undo { id }) => {
+            let undo = katniss_hands::files::Undo::new(&paths.data_dir.join("actions"));
+            let uid = match id.parse::<u64>() {
+                Ok(n) => log
+                    .get(n)
+                    .and_then(|e| e["undo"].as_str().map(String::from))
+                    .ok_or_else(|| anyhow::anyhow!("action {n} kept no originals"))?,
+                Err(_) => id.clone(),
+            };
+            let done = undo.undo(&uid, now()).map_err(|e| anyhow::anyhow!("{e}"))?;
+            crate::print(
+                cli.json,
+                &serde_json::json!({"undone": uid, "done": done}),
+                || done.iter().map(|d| format!("{d}\n")).collect(),
+            );
         }
         None => {
             let v = log.read(limit, None, of);

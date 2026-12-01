@@ -286,10 +286,11 @@ fn hands_tool() -> Tool {
     Tool {
         name: "hands",
         title: "hands",
-        description: "Your hands on the person's laptop: windows (list, focus, move, close), shell commands, programs and apps, Claude sessions, the log of what you did. The host reads each call: looks and file-making run, deleting, reaching other people, touching processes, installing and unreadable commands come back as a preview for their yes; some are refused. Say what you did from the result.".into(),
+        description: "Your hands on the person's laptop: windows (list, focus, move, close), files (read, write, edit, trash; originals kept, undo), shell commands, programs and apps, Claude sessions, the log of what you did. The host reads each call: looks and file-making run, deleting, reaching other people, touching processes, installing and unreadable commands come back as a preview for their yes; some are refused. Say what you did from the result.".into(),
         schema: json!({"type": "object", "properties": {
             "action": {"type": "string", "enum": actions},
-            "do": {"type": "string", "enum": ["list", "focus", "move", "workspace", "float", "close"]},
+            "do": {"type": "string", "enum": ["list", "focus", "move", "workspace", "float", "close", "read", "write", "edit", "copy", "mkdir", "trash"]},
+            "path": {"type": "string"}, "to": {"type": "string"}, "content": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}, "all": {"type": "boolean"}, "id": {},
             "target": {"type": "string"}, "workspace": {"type": "integer"}, "mode": {"type": "string"},
             "command": {"type": "string"}, "cwd": {"type": "string"}, "timeout": {"type": "integer"},
             "app": {"type": "string"}, "program": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
