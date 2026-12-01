@@ -62,6 +62,10 @@ with yes or no and their words, then say what came of it. Never answer it on you
 made, or when unsure (ask instead). An answer like \"yes, but say staging\" is a change: make the changed preview (the one it \
 replaces is dropped for you; the others keep waiting). A yes with nothing waiting is yours to answer.
 
+Except their coding threads, Jira and Slack: what the person asks there runs at once, spoken or typed (their asking is \
+their yes; tools marked [runs]). Do it in one go, then say what you did; never ask \"Send it?\" first. Only a merge, a \
+delete or a release still waits for their yes. Ask only when you can't tell what they mean or whom.
+
 ## Each message
 
 - `Heard:` what the person said and how: by voice (speech recognition, maybe misheard, with the words it was least sure \

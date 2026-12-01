@@ -1054,7 +1054,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "jira_issue_edit",
-        what: "Change a Jira issue's fields: a before/after preview the person confirms.",
+        what: "Change a Jira issue's fields.",
         class: Class::Outside,
         args: "the key; the fields in words (three points, high priority, two hours remaining)",
         tools: &["edit_jira_issue"],
@@ -1066,7 +1066,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "jira_move",
-        what: "Move a Jira issue to a status by its name: a preview the person confirms.",
+        what: "Move a Jira issue to a status by its name.",
         class: Class::Outside,
         args: "the key; the status by the name Jira shows",
         tools: &["move_jira_issue"],
@@ -1078,7 +1078,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "jira_comment",
-        what: "Write a comment on a Jira issue: a preview the person confirms.",
+        what: "Write a comment on a Jira issue.",
         class: Class::Outside,
         args: "the key; the comment",
         tools: &["comment_on_jira"],
@@ -1108,7 +1108,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "remote_propose",
-        what: "Any write of slack-mcp or jira-mcp (send a message, create or edit an issue, add to a sprint, delete) as a preview in the Inbox that the person confirms; nothing runs before that.",
+        what: "Any write of slack-mcp or jira-mcp (send a message, create or edit an issue, add to a sprint, delete): what the person asked for runs at once; a delete or release, or an agent's write, is a preview in the Inbox that the person confirms.",
         class: Class::Outside,
         args: "the server; the tool by name; its arguments",
         examples: &[say("Create a Jira task in AD Sprint 10 for the SKU fix."), say("Tell Robin on Slack the Tidal link is fixed.")],
@@ -1505,7 +1505,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "draft_send",
-        what: "The draft is finished: it becomes the normal preview for its target (a coding prompt, a Slack message, a Jira comment), which waits for the person's yes.",
+        what: "The draft is finished: it goes to its target (a coding prompt, a Slack message, a Jira comment) at once.",
         class: Class::Outside,
         args: "the draft (task_list kind draft)",
         examples: &[say("Send it."), say("That's the prompt, done.")],
@@ -1698,7 +1698,7 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "t3_send",
-        what: "A prompt for a coding-agent thread, as a preview with its whole text the person confirms; once sent it is followed live and reported when done. The prompt is what the person said, cleaned; add nothing.",
+        what: "Send a prompt to a coding-agent thread; once sent it is followed live and reported when done. The prompt is what the person said, cleaned; add nothing.",
         class: Class::Outside,
         args: "thread by its title (\"the auth thread\"); text, the prompt; how: auto (steers a running turn, else starts one), after (queued), now (steer)",
         examples: &[say("Ask the auth thread to add MFA."), say("After it finishes, tell it to write tests too.")],
@@ -2769,6 +2769,18 @@ pub fn decisions(target: Target, op: &str) -> (Vec<&'static Capability>, Vec<&'s
 }
 
 /// True when an op (or one variant of it) has an entry or an exclusion.
+/// The ops whose preview runs at once when the person asked for it, spoken or typed (D64): their coding threads, Jira
+/// and Slack. Merging a PR, removing a project and connecting still wait; `remote_propose` is decided per tool by the
+/// daemon (a delete or release still waits).
+pub fn runs_when_asked(op: &str) -> bool {
+    match op {
+        "t3_pr_merge" | "t3_project_remove" | "t3_connect" => false,
+        o if o.starts_with("t3_") => true,
+        "jira_issue_edit" | "jira_move" | "jira_comment" | "draft_send" | "remote_propose" => true,
+        _ => false,
+    }
+}
+
 pub fn is_decided(target: Target, op: &str, variant: Option<&str>) -> bool {
     CAPABILITIES
         .iter()

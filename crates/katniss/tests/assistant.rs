@@ -3654,6 +3654,26 @@ fn start_director(name: &str, extra: &str, seed: &str, speaker: Option<&str>) ->
     )
 }
 
+/// Jira on, over the fake jira-mcp, for a director test named `name` (its calls in `<root>/jira/calls.log`).
+fn jira_on(name: &str) -> String {
+    format!(
+        "[jira]\nenabled = true\nwrite_back = true\nuv_bin = \"{FAKE_MCP}\"\nmcp_dir = \"{}\"\n",
+        PathBuf::from(format!("/tmp/alma-{name}-{}", std::process::id()))
+            .join("jira")
+            .display()
+    )
+}
+
+/// The fake jira-mcp's calls of `tool`, as "<tool> <args>".
+fn jira_did(root: &Root, tool: &str) -> Vec<String> {
+    std::fs::read_to_string(root.0.join("jira/calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with(&format!("{tool} ")))
+        .map(String::from)
+        .collect()
+}
+
 fn typed(p: &mut Conn, text: &str) -> (Value, Vec<Value>) {
     p.turn(
         "assistant_turn",
@@ -3802,24 +3822,25 @@ fn a22_her_topic_line_makes_the_tab_and_going_back_continues_there() {
 /// (she says what came of it); a yes with nothing waiting is hers to answer; she never confirms.
 #[test]
 fn a22_a_bare_yes_runs_the_preview_in_front_and_she_says_what_came_of_it() {
-    let fx = start_director("dgate", "", STREAMS_SEED, None);
+    // A delete still waits for the person's yes (D64 runs their other Jira, Slack and thread requests at once).
+    let fx = start_director("dgate", &jira_on("dgate"), STREAMS_SEED, None);
     fx.root.tape(json!([
-        {"expect": ["tell Jazer on Slack I'm on it"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"},
+        {"expect": ["delete AD-12, it was a duplicate"],
+         "steps": [{"tool": "jira_delete_issue", "args": {"issue_key": "AD-12"}, "expect": "preview"},
                    {"tool": "pending_confirm", "args": {"action": 1}}],
-         "final": "topic: Jazer\n[calm] I'll tell Jazer you're on it. Send it?"},
+         "final": "topic: Jazer\n[calm] I'll delete AD-12 for good. Delete it?"},
         {"expect": ["Heard (typed): \"yes\"", "The person said yes in topic"],
-         "steps": [], "final": "topic: Jazer\n[pleased] Sent to Jazer."},
+         "steps": [], "final": "topic: Jazer\n[pleased] Deleted AD-12."},
         {"expect": ["Heard (typed): \"yes\""],
          "steps": [], "final": "topic: Jazer\n[calm] Nothing is waiting now."}
     ]));
     let mut p = Conn::person(&fx);
-    let (_, ev) = typed(&mut p, "tell Jazer on Slack I'm on it");
+    let (_, ev) = typed(&mut p, "delete AD-12, it was a duplicate");
     let e = last(&ev);
     assert_eq!(e["state"]["state"], "confirm", "{e}");
     let jazer = e["conversation"].as_i64().unwrap();
     assert_eq!(
-        slack_sent(&fx.root, "U07JAZER"),
+        jira_did(&fx.root, "jira_delete_issue").len(),
         0,
         "her own confirm only joined the preview"
     );
@@ -3837,18 +3858,18 @@ fn a22_a_bare_yes_runs_the_preview_in_front_and_she_says_what_came_of_it() {
         "{r}"
     );
     assert_eq!(
-        slack_sent(&fx.root, "U07JAZER"),
+        jira_did(&fx.root, "jira_delete_issue").len(),
         1,
-        "sent once, by the host"
+        "deleted once, by the host"
     );
     let e = last(&ev);
-    assert_eq!(e["say"], "Sent to Jazer.", "she says the outcome: {e}");
+    assert_eq!(e["say"], "Deleted AD-12.", "she says the outcome: {e}");
     let (r, _) = typed(&mut p, "yes");
     assert!(
         r.get("results").is_none(),
         "nothing waits: the yes went to her: {r}"
     );
-    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
+    assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
     no_mismatch(&fx.root);
 }
 
@@ -3856,20 +3877,20 @@ fn a22_a_bare_yes_runs_the_preview_in_front_and_she_says_what_came_of_it() {
 /// sends only the new one.
 #[test]
 fn a22_yes_but_changes_the_preview_and_only_the_new_one_is_sent() {
-    let fx = start_director("dchange", "", STREAMS_SEED, None);
+    let fx = start_director("dchange", &jira_on("dchange"), STREAMS_SEED, None);
     fx.root.tape(json!([
-        {"expect": ["tell Jazer the deploy is done"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done."}, "expect": "preview"}],
-         "final": "topic: Deploy\n[calm] I'll tell Jazer the deploy is done. Send it?"},
-        {"expect": ["yes but say it's on staging", "Waiting in topic"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "The deploy is done on staging."}, "expect": "preview"}],
-         "final": "topic: Deploy\n[calm] Changed to staging. Send it?"},
-        {"expect": ["The person said yes"], "steps": [], "final": "topic: Deploy\n[pleased] Sent."}
+        {"expect": ["delete my worklog on AD-12"],
+         "steps": [{"tool": "jira_delete_worklog", "args": {"issue_key": "AD-12", "worklog_id": "101"}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] I'll delete Monday's worklog on AD-12. Delete it?"},
+        {"expect": ["yes but the one from Tuesday", "Waiting in topic"],
+         "steps": [{"tool": "jira_delete_worklog", "args": {"issue_key": "AD-12", "worklog_id": "102"}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] Tuesday's then. Delete it?"},
+        {"expect": ["The person said yes"], "steps": [], "final": "topic: Deploy\n[pleased] Deleted."}
     ]));
     let mut p = Conn::person(&fx);
-    let (_, ev) = typed(&mut p, "tell Jazer the deploy is done");
+    let (_, ev) = typed(&mut p, "delete my worklog on AD-12");
     assert_eq!(last(&ev)["state"]["state"], "confirm");
-    let (_, ev) = typed(&mut p, "yes but say it's on staging");
+    let (_, ev) = typed(&mut p, "yes but the one from Tuesday");
     let e = last(&ev);
     assert_eq!(e["state"]["state"], "confirm", "{e}");
     assert_eq!(
@@ -3879,14 +3900,9 @@ fn a22_yes_but_changes_the_preview_and_only_the_new_one_is_sent() {
     );
     let (r, _) = typed(&mut p, "yes");
     assert_eq!(r["results"].as_array().map(Vec::len), Some(1), "{r}");
-    let sent: Vec<String> = fx
-        .root
-        .slack_calls()
-        .into_iter()
-        .filter(|c| c.starts_with("slack_dm "))
-        .collect();
+    let sent = jira_did(&fx.root, "jira_delete_worklog");
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].contains("staging"), "{sent:?}");
+    assert!(sent[0].contains("102"), "{sent:?}");
     assert_eq!(
         fx.root
             .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'"),
@@ -4140,16 +4156,16 @@ fn a22_her_new_tools_answer_with_said() {
 /// whisper's doubt; a spoken bare no answers the preview in front with no model call.
 #[test]
 fn a22_spoken_requests_reach_her_as_heard() {
-    let fx = start_director("dvoice", "", STREAMS_SEED, None);
+    let fx = start_director("dvoice", &jira_on("dvoice"), STREAMS_SEED, None);
     voice_by_lines(&fx);
     fx.root.tape(json!([
-        {"expect": ["Heard (by voice; speech recognition, may be misheard): \"Did Juser message me on Slack today?\""],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "Did you message me?"}, "expect": "preview"}],
-         "final": "topic: Jazer\n[calm] Jazer, I take it. Ask him if he messaged you?"}
+        {"expect": ["Heard (by voice; speech recognition, may be misheard): \"Delete Juser's test issue AD-12.\""],
+         "steps": [{"tool": "jira_delete_issue", "args": {"issue_key": "AD-12"}, "expect": "preview"}],
+         "final": "topic: Jazer\n[calm] Jazer's test issue, I take it. Delete AD-12 for good?"}
     ]));
     let mut p = Conn::person(&fx);
     let mut sub = Conn::subscriber(&fx);
-    speak(&mut p, &fx, 0, "Did Juser message me on Slack today?");
+    speak(&mut p, &fx, 0, "Delete Juser's test issue AD-12.");
     sub.wait_event(15, |v| {
         v["event"] == "assistant" && v["state"]["state"] == "confirm"
     })
@@ -4164,7 +4180,7 @@ fn a22_spoken_requests_reach_her_as_heard() {
         assert!(Instant::now() < end, "the spoken no dropped nothing");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0);
+    assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 0);
     no_mismatch(&fx.root);
 }
 
@@ -4432,22 +4448,22 @@ fn a22_bigger_and_hidden_stay_done_when_her_turn_moves_into_its_topic() {
 /// made herself.
 #[test]
 fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
-    let fx = start_director("danswer", "", STREAMS_SEED, None);
+    let fx = start_director("danswer", &jira_on("danswer"), STREAMS_SEED, None);
     fx.root.tape(json!([
-        {"expect": ["tell Jazer on Slack I'm on it"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"}],
-         "final": "topic: Jazer\n[calm] I'll tell Jazer you're on it. Send it?"},
+        {"expect": ["delete my last comment on AD-12"],
+         "steps": [{"tool": "jira_delete_comment", "args": {"issue_key": "AD-12", "comment_id": "7"}, "expect": "preview"}],
+         "final": "topic: Jazer\n[calm] I'll delete your last comment on AD-12. Delete it?"},
         {"expect": ["Heard (typed): \"yes good\"", "call answer_preview"],
          "steps": [{"tool": "answer_preview", "args": {"yes": true, "heard": "yes good"}, "expect": "results"},
                    {"tool": "answer_preview", "args": {"yes": true, "heard": "yes good"}, "expect": "answered it already"}],
-         "final": "topic: Jazer\n[pleased] Sent to Jazer."},
-        {"expect": ["now tell him it's done"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "It's done."}, "expect": "preview"},
-                   {"tool": "answer_preview", "args": {"yes": true, "heard": "now tell him it's done"}, "expect": "Nothing waited"}],
-         "final": "topic: Jazer\n[calm] I'll tell Jazer it's done. Send it?"}
+         "final": "topic: Jazer\n[pleased] Deleted it."},
+        {"expect": ["now delete the one before it"],
+         "steps": [{"tool": "jira_delete_comment", "args": {"issue_key": "AD-12", "comment_id": "6"}, "expect": "preview"},
+                   {"tool": "answer_preview", "args": {"yes": true, "heard": "now delete the one before it"}, "expect": "Nothing waited"}],
+         "final": "topic: Jazer\n[calm] I'll delete the one before it. Delete it?"}
     ]));
     let mut p = Conn::person(&fx);
-    let (_, ev) = typed(&mut p, "tell Jazer on Slack I'm on it");
+    let (_, ev) = typed(&mut p, "delete my last comment on AD-12");
     assert_eq!(last(&ev)["state"]["state"], "confirm");
     let (r, ev) = typed(&mut p, "yes good");
     assert!(
@@ -4455,9 +4471,13 @@ fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
         "not a bare yes: hers to read: {r}"
     );
     let e = last(&ev);
-    assert_eq!(e["say"], "Sent to Jazer.", "{e}");
+    assert_eq!(e["say"], "Deleted it.", "{e}");
     assert_eq!(e["state"]["state"], "done", "{e}");
-    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "sent once");
+    assert_eq!(
+        jira_did(&fx.root, "jira_delete_comment").len(),
+        1,
+        "deleted once"
+    );
     // The turn is saved just after its last event.
     let end = Instant::now() + Duration::from_secs(5);
     let kept: String = loop {
@@ -4475,16 +4495,16 @@ fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
         kept.contains("yes good"),
         "her reading is kept with the turn: {kept}"
     );
-    let (_, ev) = typed(&mut p, "now tell him it's done");
+    let (_, ev) = typed(&mut p, "now delete the one before it");
     assert_eq!(
         last(&ev)["state"]["state"],
         "confirm",
         "her own preview still waits for the person"
     );
     assert_eq!(
-        slack_sent(&fx.root, "U07JAZER"),
+        jira_did(&fx.root, "jira_delete_comment").len(),
         1,
-        "she couldn't send it herself"
+        "she couldn't delete it herself"
     );
     no_mismatch(&fx.root);
 }
@@ -4493,23 +4513,23 @@ fn a22_she_answers_the_preview_in_front_from_the_persons_own_words() {
 /// only the one replaced (the same kind of preview) is dropped; then their words send only one of those waiting.
 #[test]
 fn a22_a_changed_preview_replaces_only_its_own_and_some_can_be_answered() {
-    let fx = start_director("dkeep", "", STREAMS_SEED, None);
+    let fx = start_director("dkeep", &jira_on("dkeep"), STREAMS_SEED, None);
     fx.root.tape(json!([
-        {"expect": ["tell Jazer I'm on it and post in general that the deploy is done"],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "preview"},
-                   {"tool": "slack_post_message", "args": {"channel": "C0GENERAL", "text": "The deploy is done."}, "expect": "preview"}],
-         "final": "topic: Deploy\n[calm] A message to Jazer and a post in general. Send them?"},
-        {"expect": ["make the Jazer one say I'm on it now, and keep the post", "Waiting in topic", "1) ", "2) "],
-         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it now."}, "expect": "preview"}],
-         "final": "topic: Deploy\n[calm] Changed the message to Jazer; the post still waits. Send them?"},
-        {"expect": ["send only the post for now", "Waiting in topic"],
-         "steps": [{"tool": "answer_preview", "args": {"yes": true, "heard": "send only the post for now", "which": [1]}, "expect": "results"}],
-         "final": "topic: Deploy\n[pleased] Posted in general; the message to Jazer still waits."}
+        {"expect": ["delete Monday's worklog on AD-12 and my last comment there"],
+         "steps": [{"tool": "jira_delete_worklog", "args": {"issue_key": "AD-12", "worklog_id": "101"}, "expect": "preview"},
+                   {"tool": "jira_delete_comment", "args": {"issue_key": "AD-12", "comment_id": "7"}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] A worklog and a comment on AD-12. Delete them?"},
+        {"expect": ["make it Tuesday's worklog, and keep the comment one", "Waiting in topic", "1) ", "2) "],
+         "steps": [{"tool": "jira_delete_worklog", "args": {"issue_key": "AD-12", "worklog_id": "102"}, "expect": "preview"}],
+         "final": "topic: Deploy\n[calm] Tuesday's worklog now; the comment still waits. Delete them?"},
+        {"expect": ["delete only the comment for now", "Waiting in topic"],
+         "steps": [{"tool": "answer_preview", "args": {"yes": true, "heard": "delete only the comment for now", "which": [1]}, "expect": "results"}],
+         "final": "topic: Deploy\n[pleased] Deleted the comment; the worklog still waits."}
     ]));
     let mut p = Conn::person(&fx);
     let (_, ev) = typed(
         &mut p,
-        "tell Jazer I'm on it and post in general that the deploy is done",
+        "delete Monday's worklog on AD-12 and my last comment there",
     );
     assert_eq!(
         last(&ev)["proposals"].as_array().map(Vec::len),
@@ -4519,7 +4539,7 @@ fn a22_a_changed_preview_replaces_only_its_own_and_some_can_be_answered() {
     );
     let (_, ev) = typed(
         &mut p,
-        "make the Jazer one say I'm on it now, and keep the post",
+        "make it Tuesday's worklog, and keep the comment one",
     );
     let e = last(&ev);
     let titles: Vec<String> = e["proposals"]
@@ -4531,41 +4551,112 @@ fn a22_a_changed_preview_replaces_only_its_own_and_some_can_be_answered() {
     assert_eq!(
         titles.len(),
         2,
-        "the post kept, the old message replaced: {e}"
+        "the comment kept, the old worklog replaced: {e}"
     );
     assert_eq!(
-        titles.iter().filter(|t| t.starts_with("Post in")).count(),
+        titles
+            .iter()
+            .filter(|t| t.starts_with("Delete a comment"))
+            .count(),
         1,
         "{titles:?}"
     );
     assert_eq!(
         fx.root.one::<i64>(
-            "SELECT COUNT(*) FROM pending_actions WHERE state = 'discarded' AND title LIKE 'Message%'"
+            "SELECT COUNT(*) FROM pending_actions WHERE state = 'discarded' AND title LIKE 'Delete a worklog%'"
         ),
         1,
-        "only the old message was dropped"
+        "only the old worklog was dropped"
     );
-    let (_, ev) = typed(&mut p, "send only the post for now");
+    let (_, ev) = typed(&mut p, "delete only the comment for now");
     let e = last(&ev);
-    let posts = fx
-        .root
-        .slack_calls()
-        .into_iter()
-        .filter(|c| c.starts_with("slack_post_message "))
-        .count();
-    let dms = fx
-        .root
-        .slack_calls()
-        .into_iter()
-        .filter(|c| c.starts_with("slack_dm "))
-        .count();
-    assert_eq!((posts, dms), (1, 0), "only the post went: {e}");
+    let comments = jira_did(&fx.root, "jira_delete_comment").len();
+    let worklogs = jira_did(&fx.root, "jira_delete_worklog").len();
+    assert_eq!((comments, worklogs), (1, 0), "only the comment went: {e}");
+    assert_eq!(
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM pending_actions WHERE state = 'pending' AND title LIKE 'Delete a worklog%'"
+        ),
+        1,
+        "the worklog still waits"
+    );
+    no_mismatch(&fx.root);
+}
+
+/// D64 (the human, 2026-12-01): what the person asks of their coding threads, Jira and Slack runs at once, spoken or
+/// typed, with a receipt; a Jira delete still waits for their yes; news she reports never sends anything unasked.
+#[test]
+fn d64_threads_jira_and_slack_run_when_asked_and_deletes_still_wait() {
+    let fx = start_director("dasked", &jira_on("dasked"), STREAMS_SEED, None);
+    voice_by_lines(&fx);
+    fx.root.tape(json!([
+        {"expect": ["Heard (by voice; speech recognition, may be misheard): \"Tell Jazer on Slack I'm on it and move AD-12 to done.\""],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07JAZER", "text": "I'm on it."}, "expect": "They asked for it, so it ran at once"},
+                   {"tool": "jira_transition", "args": {"issue_key": "AD-12", "transition": "Done"}, "expect": "ran at once"}],
+         "final": "topic: Jazer\n[calm] Told Jazer, and AD-12 is done."},
+        {"expect": ["delete AD-12 for good"],
+         "steps": [{"tool": "jira_delete_issue", "args": {"issue_key": "AD-12"}, "expect": "preview"}],
+         "final": "topic: Jazer\n[calm] I'll delete AD-12 for good. Delete it?"},
+        {"expect": ["Heard (typed): \"no\""], "steps": [], "final": "topic: Jazer\n[calm] Kept."},
+        {"expect": ["News, at a pause", "Robin asked about the release"],
+         "steps": [{"tool": "slack_dm", "args": {"user": "U07ROBIN", "text": "It ships Friday."}, "expect": "preview"}],
+         "final": "topic: Robin\n[calm] Robin asked about the release; I wrote him a reply. Send it?"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let mut sub = Conn::subscriber(&fx);
+    speak(
+        &mut p,
+        &fx,
+        0,
+        "Tell Jazer on Slack I'm on it and move AD-12 to done.",
+    );
+    sub.wait_event(15, |v| {
+        v["event"] == "assistant" && v["state"]["state"] == "done"
+    })
+    .expect("done, with nothing waiting");
+    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "sent once, no yes");
+    assert_eq!(jira_did(&fx.root, "jira_transition").len(), 1, "moved once");
     assert_eq!(
         fx.root
-            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending' AND title LIKE 'Message%'"),
-        1,
-        "the message still waits"
+            .one::<i64>("SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'"),
+        0
     );
+    let end = Instant::now() + Duration::from_secs(5);
+    let ran: String = loop {
+        let n: i64 = fx
+            .root
+            .one("SELECT COUNT(*) FROM assistant_turns WHERE timing LIKE '%ran_typed%'");
+        if n > 0 || Instant::now() > end {
+            break fx.root.one(
+                "SELECT timing FROM assistant_turns WHERE timing LIKE '%ran_typed%' ORDER BY id DESC LIMIT 1",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        ran.contains("Message U07JAZER") && ran.contains("Move AD-12"),
+        "a receipt for each: {ran}"
+    );
+    // A delete still asks, and a no drops it.
+    let (_, ev) = typed(&mut p, "delete AD-12 for good");
+    assert_eq!(last(&ev)["state"]["state"], "confirm", "{}", last(&ev));
+    let (_, _) = typed(&mut p, "no");
+    assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 0);
+    // News at a pause isn't the person asking: her reply waits for their yes.
+    let r = p.call(
+        "news_inject",
+        json!({"said": "Robin asked about the release.", "priority": "info", "event": "robin-1"}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(15);
+    while fx.root.one::<i64>(
+        "SELECT COUNT(*) FROM pending_actions WHERE state = 'pending' AND title LIKE 'Message U07ROBIN%'",
+    ) == 0
+    {
+        assert!(Instant::now() < end, "her reply to the news never waited");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(slack_sent(&fx.root, "U07ROBIN"), 0, "nothing sent unasked");
     no_mismatch(&fx.root);
 }
 

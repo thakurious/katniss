@@ -4287,3 +4287,23 @@ Prompts live in `crates/katniss-llm/prompts/*.md` with a version header; changin
 version, which is stored on every output so re-generation can be targeted. Each prompt file has:
 purpose, inputs, the output schema, rules (cite, never invent, absolute dates, user's language mix),
 and two worked examples taken from fixtures. Write them in A3/A6 with the golden tests.
+
+### A28 The console as a deck, every request seen, minimized mode; T3, Jira and Slack without a yes (D64; 2026-12-01)
+
+The human's asks (2026-12-01): (1) after the first voice command, later ones show no listening or working state in the
+console (only the folded Working pill shows it); (2) one request and its reply take the whole console, the console sizes
+to the reply, and scrolling flips back through earlier request/reply screens like an animated deck of cards; (3) a
+**minimized** mode: the console stays in the Island pill (merged with the Working pill) until the pointer is on it, opens
+on hover, folds when the pointer leaves, and asks and approvals don't open it (she says them); (4) no approval gate for
+T3 threads, Jira and Slack (D64). Designs first, on the canvas "Katniss console: deck and minimized" (Claude Design,
+a private Claude Design canvas): 1 (today), 1A listening on a fresh card, 1B working on it, 2A–2D the
+deck (sizes, a long card scrolling inside first, the flip frame by frame, a playable deck), 3A the pill's states, 3B open
+on hover, 3C a question while minimized, 4 the receipts of what ran.
+
+**(4), D64, built (branch `a28-no-gate`):** `assistant::runs_when_asked` (the op list in `capabilities::runs_when_asked`,
+placed jira-mcp/slack-mcp writes in `remote::runs_when_asked`) joins D58's text-mode path in `server::assistant_call`
+for the person's own turns (`director::persons_turn`); her prompt, tags (`[runs]`) and tool words say it. Test
+`d64_threads_jira_and_slack_run_when_asked_and_deletes_still_wait` (spoken Slack DM + Jira move run once with receipts; a
+Jira delete waits and a no drops it; her reply to news waits); the a22 yes-flow tests now use Jira deletes.
+
+**(1)–(3): waiting for the human's sign-off on the designs**, then `design/system/components/Console` and the QML.

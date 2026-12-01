@@ -17,7 +17,8 @@ pub const INSTRUCTIONS: &str = "These tools are your own abilities on the person
 timers, files, clipboard and system controls, and their settings. Reads run at once. Changes to their own todos, timers and \
 time run and can be undone. Anything that reaches another person or service, ends the session or a process, deletes, changes \
 a setting or uses the model subscription comes back as a preview or a question that waits for the person's own yes: say \
-what it will do and stop. You never confirm on your own. A tool marked [undo] runs at once and can be undone, [preview] makes \
+what it will do and stop. You never confirm on your own. A tool marked [undo] runs at once and can be undone, [runs] runs at \
+once when the person asked for it (their asking is their yes: do it, then say what you did, never \"Send it?\"), [preview] makes \
 a preview the person confirms, [needs yes] waits for the person's yes. When unsure what they mean, call ask_person.";
 
 /// The tool's name for a capability no agent tool reaches: the op, with the variant for ops that do several things by
@@ -34,8 +35,11 @@ fn name_of(c: &Capability) -> String {
     }
 }
 
-fn reach(class: CapClass) -> &'static str {
-    match class {
+fn reach(c: &Capability) -> &'static str {
+    if c.class != CapClass::Read && caps::runs_when_asked(c.op) {
+        return " [runs]";
+    }
+    match c.class {
         CapClass::Read => "",
         // Said once in INSTRUCTIONS; every tool re-reads its tag on each request (the list's budget, 2026-11-29).
         CapClass::Local => " [undo]",
@@ -83,15 +87,15 @@ fn generated(c: &'static Capability, siblings: &[&'static Capability]) -> Tool {
             description.push_str(&format!(
                 " {}:{}",
                 s.variant.unwrap_or("other"),
-                if reach(s.class).is_empty() {
+                if reach(s).is_empty() {
                     " runs."
                 } else {
-                    reach(s.class)
+                    reach(s)
                 }
             ));
         }
     } else {
-        description.push_str(reach(c.class));
+        description.push_str(reach(c));
     }
     if !matches!(c.args, "" | "none") {
         description.push_str(&format!(" Say: {}.", c.args.trim_end_matches('.')));

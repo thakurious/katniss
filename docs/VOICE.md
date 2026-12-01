@@ -35,7 +35,8 @@ from it or while it is on screen, so "mark this done" or "send this to Jazer" ac
 data, can be undone), `outside` (reaches another person or service: Slack, mail, Jira, social), `system` (the session or a process:
 shutting down, ending a process, deleting), `spend` (uses the model subscription), `person-only` (settings, sign-ins, purges, confirming).
 `outside` and `system` actions are previews (a pending action or an A16 diff) that the person confirms with ↵, a click or a spoken
-yes matched by the host (D31); the model never confirms. `spend` says the call count before it runs. `person-only` is never an MCP tool for agents; for the voice assistant it is a
+yes matched by the host (D31); the model never confirms. Exceptions: what the person types runs at once (D58), and what the person
+asks of their coding threads, Jira and Slack runs at once, spoken too, except merges, deletes and releases (D64). `spend` says the call count before it runs. `person-only` is never an MCP tool for agents; for the voice assistant it is a
 `system` capability the person confirms (D41).
 
 **V6. Local changes can be undone.** Every `local` capability names its undo (an inverse op, or the previous value it restores), and the

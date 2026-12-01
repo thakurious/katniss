@@ -121,6 +121,9 @@ struct Dir {
     gate: Option<Gate>,
     /// The running turn was typed in text mode (A23, D58).
     text: bool,
+    /// The running turn is the person's own request (not news, an outcome or a routine's report): what it asks of
+    /// their coding threads, Jira and Slack runs without a yes (D64).
+    person: bool,
 }
 
 static DIR: LazyLock<Mutex<Dir>> = LazyLock::new(Default::default);
@@ -766,6 +769,12 @@ pub fn new_tab(d: &Arc<Daemon>, title: Option<&str>) -> Result<i64, String> {
 pub fn text_turn() -> bool {
     let g = lock(&DIR);
     g.running.is_some() && g.text
+}
+
+/// The running turn is the person's own request, spoken or typed (D64): news she reports never runs anything unasked.
+pub fn persons_turn() -> bool {
+    let g = lock(&DIR);
+    g.running.is_some() && g.person
 }
 
 /// A tab not named yet (a new tab, the host's "Conversation") takes `title`.
@@ -1698,6 +1707,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.carried.clear();
         // Only the person's own words may answer what waited (not news, not an outcome she reports).
         g.text = req.text;
+        g.person = req.why == Why::Person;
         g.gate = req
             .gate
             .clone()
@@ -1764,6 +1774,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.carried.clear();
         g.gate = None;
         g.text = false;
+        g.person = false;
     }
     eng::attention_changed();
 }

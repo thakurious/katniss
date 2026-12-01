@@ -675,9 +675,14 @@ fn assistant_call(
             "In text mode the person opens, switches and closes tabs; work in the tab in front.",
         );
     }
+    // Asked of their coding threads, Jira or Slack (D64): it runs without a yes, spoken too.
+    let asked = crate::assistant::director::persons_turn()
+        && crate::assistant::runs_when_asked(target, &op, &params);
+    let at_once = text || asked;
+    let why = if text { "text_mode_ran" } else { "asked_ran" };
     let gated = match gate(target, &op, &params) {
-        Gate::Confirm(..) if text => {
-            crate::trace::ev("director", "text_mode_ran", json!({"op": op, "held": true}));
+        Gate::Confirm(..) if at_once => {
+            crate::trace::ev("director", why, json!({"op": op, "held": true}));
             Gate::Run
         }
         g => g,
@@ -686,21 +691,24 @@ fn assistant_call(
         Gate::Run => {
             let before = undo::before(d, target, &op, &params);
             let mut reply = handle(d, req, tx);
-            if text {
-                // A preview it made is the person's to run: their typing was their yes.
+            if at_once {
+                // A preview it made is the person's to run: their typing, or their asking for it, was their yes.
                 let made = engine::proposals_of(target, &op, &params, &reply);
                 if !made.is_empty() {
                     let done = engine::run_answer(d, true, &made);
                     crate::trace::ev(
                         "director",
-                        "text_mode_ran",
+                        why,
                         json!({"op": op, "titles": done.titles, "failed": done.failed}),
                     );
                     engine::ran_typed(conv, &done.titles, &done.words);
-                    let note = if done.failed {
-                        "Typed in text mode: it ran at once, and failed (see results)."
-                    } else {
-                        "Typed in text mode: it ran at once (no preview waits)."
+                    let note = match (text, done.failed) {
+                        (true, true) => "Typed in text mode: it ran at once, and failed (see results).",
+                        (true, false) => "Typed in text mode: it ran at once (no preview waits).",
+                        (false, true) => "They asked for it, so it ran at once, and failed (see results).",
+                        (false, false) => {
+                            "They asked for it, so it ran at once (no preview waits): say what you did."
+                        }
                     };
                     return proto::ok(
                         req.id,

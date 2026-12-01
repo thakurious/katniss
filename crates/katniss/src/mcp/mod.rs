@@ -217,6 +217,19 @@ impl Server {
         self
     }
 
+    /// Her own Slack and Jira writes run when the person asked for them (D64): their words say so instead of "nothing is
+    /// sent". A delete or release keeps its preview; an agent's tools (no assistant) keep every preview.
+    fn asked_runs(mut self) -> Self {
+        const PREVIEW: &str =
+            " NOTHING IS SENT: this makes a preview that waits for the person's confirmation.";
+        for t in &mut self.tools {
+            if let Some(head) = t.description.strip_suffix(PREVIEW) {
+                t.description = format!("{head} [runs]");
+            }
+        }
+        self
+    }
+
     /// Adds the live Slack and Jira tools (D42) the daemon lists.
     pub fn with_remote(mut self, backend: &mut dyn Backend) -> Self {
         let taken: Vec<&'static str> = self.tools.iter().map(|t| t.name).collect();
@@ -455,11 +468,17 @@ pub fn run(
     let stdout = std::io::stdout();
     if dry_run {
         let mut backend = DryRun::over(daemon, paths);
-        let server = server.with_remote(&mut backend).dry_run();
+        let mut server = server.with_remote(&mut backend).dry_run();
+        if assistant.is_some() {
+            server = server.asked_runs();
+        }
         serve(&server, &mut backend, &mut stdin.lock(), &mut stdout.lock())?;
     } else {
         let mut daemon = daemon;
-        let server = server.with_remote(&mut daemon);
+        let mut server = server.with_remote(&mut daemon);
+        if assistant.is_some() {
+            server = server.asked_runs();
+        }
         serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
     }
     Ok(std::process::ExitCode::SUCCESS)

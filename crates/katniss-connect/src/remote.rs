@@ -523,6 +523,18 @@ fn tool_of(r: Remote, p: &Map<String, Value>) -> Result<&str, String> {
     Ok(t)
 }
 
+/// A write the person asked her for runs at once, spoken or typed (D64): a write Katniss has placed (`Outside`), never a
+/// delete or a release (`System`) and never a tool it hasn't placed (an agent's proposal still waits in the Inbox).
+pub fn runs_when_asked(p: &Map<String, Value>) -> bool {
+    let Ok(r) = server_of(p) else { return false };
+    let Ok(tool) = tool_of(r, p) else {
+        return false;
+    };
+    known(r)
+        .iter()
+        .any(|(n, c)| *n == tool && *c == Class::Outside)
+}
+
 fn args_of(p: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     match p.get("args") {
         None | Some(Value::Null) => Ok(Map::new()),

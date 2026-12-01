@@ -108,6 +108,20 @@ pub fn gate(target: Target, op: &str, p: &Map<String, Value>) -> Gate {
     }
 }
 
+/// What the person asks of their coding threads, Jira and Slack runs without a yes, spoken or typed (D64, the human,
+/// 2026-12-01: "remove the approval gate fully … it should do what I ask it to do in one go"): its preview runs at once as
+/// their yes would run it, and a receipt says what it did. Still asked first: merging a PR, removing a project or
+/// connecting, and a Jira delete or release (`remote::runs_when_asked`). Mail and everything else keep their preview.
+pub fn runs_when_asked(target: Target, op: &str, p: &Map<String, Value>) -> bool {
+    if target != Target::Katniss {
+        return false;
+    }
+    match op {
+        "remote_propose" => katniss_connect::remote::runs_when_asked(p),
+        o => caps::runs_when_asked(o),
+    }
+}
+
 fn question(c: &Capability, extra: &str) -> String {
     let what = c
         .what

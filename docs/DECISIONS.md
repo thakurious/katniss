@@ -737,3 +737,21 @@ by the warm helper beside the base voice; `[happy]`, `[sarcastic]`, `[concerned]
 with Chatterbox. Measured (12-01): first audio 24-41 ms in every mood; against base Delia (175 Hz, range 3.6 st) happy
 195 Hz / 4.9 st, sarcastic 4.8 st, concerned lower and slower, hushed 145 Hz / 2.2 st; CAM++ similarity to stock Delia
 0.64-0.71 (stock 0.81).
+
+## D64. Her coding threads, Jira and Slack run when the person asks, without a yes (human, 2026-12-01)
+The human: "For t3 code threads, jira, slack - remove the approval gate fully, as it is fully local, approving every
+change is tiresome, it should do what I ask it to do in one go. Since all three of them are also reversible if anything
+goes wrong, there is not much danger there." Recorded as: (1) in a turn that is **the person's own request** (spoken,
+typed or clicked; not news she reports, not the outcome of a yes, not a routine), what she asks of their **coding
+threads** (every `t3_*` op: send, start, answer, queue changes, PR replies, CI re-runs, organize, rename, stop …),
+**Jira** (`jira_issue_edit`, `jira_move`, `jira_comment`, and every placed jira-mcp write) and **Slack** (every placed
+slack-mcp write: post, DM, upload), and `draft_send` (whose targets are those three), runs at once: the preview it makes
+runs as the person's yes would run it (the path D58 built for text mode), she is told "it ran at once", and a receipt
+under the turn says what was sent (`ran_typed`); (2) **still asked first**, because they can't be taken back: merging a
+PR (`t3_pr_merge`), removing a T3 project or connecting (`t3_project_remove`, `t3_connect`), a Jira delete or release
+(`jira_delete_*`, `jira_release_version`), and a jira-mcp or slack-mcp tool Katniss hasn't placed; mail, LinkedIn,
+settings and the session keep their previews; (3) what she starts unasked (her reply to news, a follow-up she offers)
+still waits for the person's yes; (4) coding agents using Katniss's MCP keep every preview (D25); routines keep their
+cards (D62). Her prompt, her tool tags (`[runs]`) and the tools' words say so. Amends D31 and V5 for these three; the
+agent proposed the exceptions in (2)–(4), stated to the human for a veto. Mishearing is the accepted risk: a misheard
+name can now reach the wrong person on Slack (the human weighed it as reversible).
