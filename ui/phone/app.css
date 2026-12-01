@@ -443,5 +443,5 @@ strong { font-weight: var(--weight-strong); }
 }
 
 /* the deck while the laptop is away: the last picture, nothing to press (A33.9) */
-.deck-readonly { opacity: 0.72; margin-top: var(--sp-2); min-height: 22rem; position: relative; display: flex; flex-direction: column; }
+.deck-readonly { opacity: 0.72; margin-top: var(--sp-2); position: relative; display: flex; flex-direction: column; }
 .deck-readonly .btn, .deck-readonly .chip { pointer-events: none; }

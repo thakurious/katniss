@@ -659,6 +659,25 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
     match req.op.as_str() {
         "assistant_turn" => turn(d, req, tx, dev),
         "phone_voice" => voice::handle(d, req, tx, dev),
+        // The receipt's Undo (V6): the turn's own changes, while the window is open. The phone names the turn, not a conversation.
+        "assistant_undo" => {
+            let Some(conv) = s("turn").and_then(|tag| {
+                assistant::phone_view::all_turns()
+                    .into_iter()
+                    .find(|t| t.tag == tag)
+                    .map(|t| t.conv)
+            }) else {
+                return fail(
+                    id,
+                    Code::NotFound,
+                    "",
+                    "There's nothing I can undo now.",
+                );
+            };
+            let mut q = Map::new();
+            q.insert("conversation".into(), json!(conv));
+            assistant::engine::undo_op(d, id, &q)
+        }
         "assistant_stop" => {
             let r = assistant::engine::stop(d, &Map::new());
             proto::ok(
@@ -742,7 +761,29 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
             let mut r = req.clone();
             r.params
                 .insert("created_by".into(), json!(format!("phone:{}", dev.id)));
-            crate::server::handle(d, &r, tx)
+            // A local change made from the app says how to take it back, as her own do (V6): the inverse is read before the
+            // change runs (a status), worked out from its answer, and offered for 30 seconds.
+            let (target, uop, uparams) = undo_subject(op, &req.params);
+            let before = assistant::undo::before(d, target, &uop, &uparams);
+            let mut reply = crate::server::handle(d, &r, tx);
+            if reply["ok"] == json!(true) && reply.get("undo").is_none_or(Value::is_null) {
+                let inner = if op == "panel_call" {
+                    reply["result"].is_object().then(|| reply["result"].clone()).unwrap_or(reply.clone())
+                } else {
+                    reply.clone()
+                };
+                if let Some(u) = assistant::undo::recipe(target, &uop, &uparams, &inner, before.as_ref()) {
+                    reply["undo"] = undo_json(&u);
+                }
+            } else if reply["ok"] == json!(true) {
+                // The op said its own inverse (the director's and T3's local changes): the phone gets it in the same shape.
+                let u = reply["undo"].clone();
+                if let Some(o) = u["op"].as_str() {
+                    reply["undo"] = json!({"label": u["label"].as_str().unwrap_or("Undo"), "op": o,
+                        "params": u["params"], "until": (now() + assistant::undo::WINDOW_SECS as i64) * 1000});
+                }
+            }
+            reply
         }
         v @ (Verdict::Tap | Verdict::Slide) => {
             let mut r = req.clone();
@@ -797,6 +838,35 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
             )
         }
     }
+}
+
+/// Which op the undo of a direct call is worked out from: the op itself, or the panel op inside a `panel_call`.
+fn undo_subject(op: &str, params: &Map<String, Value>) -> (Target, String, Map<String, Value>) {
+    if op == "panel_call" {
+        let inner = params
+            .get("panel_op")
+            .or_else(|| params.get("op"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let p = params
+            .get("params")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        return (Target::Panel, inner.to_string(), p);
+    }
+    (Target::Katniss, op.to_string(), params.clone())
+}
+
+/// An undo as the app presses it: `{label, op, params, until}`. A panel op's inverse goes back through `panel_call`.
+fn undo_json(u: &assistant::undo::Undo) -> Value {
+    let (op, params) = if u.target == Target::Panel {
+        ("panel_call", json!({"panel_op": u.op, "params": u.params}))
+    } else {
+        (u.op.as_str(), u.params.clone())
+    };
+    json!({"label": "Undo", "what": u.label, "op": op, "params": params,
+           "until": (now() + assistant::undo::WINDOW_SECS as i64) * 1000})
 }
 
 /// `assistant_turn {text, topic?, source}`: a typed request. The reply is at once; her work arrives on the stream.

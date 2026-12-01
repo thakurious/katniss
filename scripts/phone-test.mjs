@@ -730,6 +730,32 @@ await test("a typed request: a card at once, then her steps, her words, the card
   await close();
 });
 
+await test("undo (V6): a local change from the app puts Undo on its toast, a receipt's button undoes once and then is gone", async () => {
+  const { g, ctl, close } = await rig();
+  await ctl.boot();
+  await until(() => ctl.ui.conn === "online", "online");
+  const r = await ctl.press({ label: "Done", op: "set_todo_status", params: { todo: 30, status: "done" } });
+  assert.equal(r.ok, true);
+  assert.equal(ctl.ui.toast.text, "Marked it done.");
+  assert.equal(ctl.ui.toast.undo.op, "set_todo_status");
+  assert.deepEqual(ctl.ui.toast.undo.params, { todo: 30, status: "open" });
+  // Pressing the toast's Undo is an ordinary op: the todo is open again.
+  const back = await ctl.press(ctl.ui.toast.undo);
+  assert.equal(back.ok, true);
+  assert.equal((await mockState(g)).executed.set_todo_status, 2);
+  // A receipt's own button (the turn's changes): once, then no button.
+  const m = ctl.model;
+  m.apply({ id: 9001, event: "assistant", data: { kind: "turn", topic: 7, turn: 301, heard: "mark it done", source: "phone" } });
+  m.apply({ id: 9002, event: "assistant", data: { kind: "receipt", topic: 7, turn: 301, receipt: { id: "r-301-0", title: "Marked it done", detail: "the todo back to open", action: { label: "Undo", op: "assistant_undo", params: { turn: 301 } } } } });
+  const t = Object.values(m.data.turns).find((x) => x.id === 301);
+  assert.equal(t.receipts[0].action.label, "Undo");
+  const u = await ctl.press(t.receipts[0].action);
+  assert.equal(u.ok, true);
+  assert.equal(t.receipts[0].action, undefined, "the button is gone once it has been pressed");
+  assert.equal((await mockState(g)).executed.assistant_undo, 1);
+  await close();
+});
+
 await test("a preview needs a tap: Yes runs the confirm op once; a second Yes finds it already done", async () => {
   const { g, ctl, close } = await rig({ scenario: "confirm" });
   await ctl.boot();

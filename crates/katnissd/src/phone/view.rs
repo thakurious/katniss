@@ -257,6 +257,18 @@ pub fn said_of(t: &pv::PhoneTurn) -> String {
     }
 }
 
+/// One receipt of a turn: what ran, and while it can still be taken back (30 s, V6) a button that does it. The words are
+/// "Move back" for a status put back and "Undo" for the rest; the op is the phone's own `assistant_undo {turn}`.
+pub fn receipt(tag: &str, i: usize, title: &str, undo: Option<&str>) -> Value {
+    let mut r = json!({"id": format!("r-{tag}-{i}"), "title": title});
+    if let Some(label) = undo {
+        r["detail"] = json!(label);
+        r["action"] = json!({"label": if label.contains(" back to ") { "Move back" } else { "Undo" },
+            "op": "assistant_undo", "params": {"turn": tag}});
+    }
+    r
+}
+
 /// A live turn as the phone's `Turn`.
 pub fn turn_json(t: &pv::PhoneTurn, at_ms: i64) -> Value {
     let said = said_of(t);
@@ -266,7 +278,7 @@ pub fn turn_json(t: &pv::PhoneTurn, at_ms: i64) -> Value {
         "phase": if ended { phase_of(t.state) } else if said.is_empty() { "working" } else { "saying" },
         "steps": t.steps.iter().enumerate().map(|(n, s)| json!({"n": n, "text": s, "ms": null, "done": ended || n + 1 < t.steps.len()})).collect::<Vec<_>>(),
         "blocks": blocks_for(t),
-        "receipts": t.did.iter().enumerate().map(|(i, s)| json!({"id": format!("r-{}-{i}", t.tag), "title": s})).collect::<Vec<_>>(),
+        "receipts": t.did.iter().enumerate().map(|(i, s)| receipt(&t.tag, i, s, t.did_undo.get(i).and_then(Option::as_deref))).collect::<Vec<_>>(),
         "previews": t.proposals.iter().map(pv::preview_id).collect::<Vec<_>>(),
         "at": at_ms,
     });
@@ -301,7 +313,7 @@ fn topics(d: &Daemon) -> Vec<Value> {
                         let blocks = show.as_array().map(|a| blocks_of(a)).unwrap_or_default();
                         Ok(json!({"id": tag, "heard": r.get::<_, String>(3)?, "source": r.get::<_, String>(2)?, "said": said,
                             "saidDone": true, "phase": phase_of(&state), "steps": [], "blocks": blocks,
-                            "receipts": detail["did"].as_array().into_iter().flatten().enumerate().filter_map(|(i, x)| Some(json!({"id": format!("r-{conv}-{n}-{i}"), "title": x.as_str()?}))).collect::<Vec<_>>(),
+                            "receipts": detail["did"].as_array().into_iter().flatten().enumerate().filter_map(|(i, x)| Some(json!({"id": format!("r-{conv}-{n}-{i}"), "title": x.as_str().or_else(|| x["said"].as_str())?}))).collect::<Vec<_>>(),
                             "previews": [], "at": at * 1000}))
                     })
                     .map(|r| r.flatten().collect())

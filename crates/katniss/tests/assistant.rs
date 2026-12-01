@@ -7806,3 +7806,78 @@ fn a41_today_is_the_brief_from_what_the_laptop_holds_with_no_calendar() {
     assert!(st["today"]["next"].as_array().unwrap().is_empty());
     assert!(st["today"]["due"].as_array().unwrap().is_empty());
 }
+
+/// V6 from the phone (the earlier step's known gap): a local change the app asks for directly (a todo added, a status moved, a timer
+/// started) returns its `undo` as an op the app can press for 30 seconds, and a change she made in a turn has its receipt's Undo
+/// button, which names the turn. Both put the data back; a second press finds nothing to undo.
+#[test]
+fn a41_a_local_change_from_the_app_can_be_moved_back() {
+    let fx = start_director(
+        "ph-undo",
+        &phone_on(),
+        &format!("{PHONE_SEED}\nINSERT INTO todos(id, text, owner, status, created_at, updated_at) VALUES(30, 'Fix the authentication redirect', 'me', 'open', 0, 0);"),
+        None,
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let status = |id: i64| fx.root.one::<String>(&format!("SELECT status FROM todos WHERE id = {id}"));
+    // Added: the undo drops the new one.
+    let r = op(&gw, &token, "todo_add", json!({"text": "Call the bank"}));
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let add = r.json();
+    assert_eq!(add["undo"]["op"], "todo_status", "{add}");
+    assert!(add["undo"]["until"].as_i64().unwrap() > now() * 1000, "a window to press it in");
+    let id = add["todo"]["todo"].as_i64().unwrap();
+    assert_eq!(status(id), "open");
+    let u = op(&gw, &token, add["undo"]["op"].as_str().unwrap(), add["undo"]["params"].clone());
+    assert_eq!(u.status, 200, "pressing it is allowed: {:?}", u.json());
+    assert_eq!(status(id), "dropped");
+    // A status moved: the undo puts the old one back.
+    let r = op(&gw, &token, "todo_status", json!({"todo": 30, "status": "done"})).json();
+    assert_eq!(r["undo"]["params"], json!({"todo": 30, "status": "open"}), "{r}");
+    assert_eq!(status(30), "done");
+    op(&gw, &token, r["undo"]["op"].as_str().unwrap(), r["undo"]["params"].clone());
+    assert_eq!(status(30), "open");
+    // A timer started on a todo: the undo deletes the entry.
+    let r = op(&gw, &token, "time_start", json!({"todo": 30})).json();
+    assert_eq!(r["undo"]["op"], "time_delete", "{r}");
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM time_entries"), 1);
+    op(&gw, &token, "time_delete", r["undo"]["params"].clone());
+    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM time_entries"), 0);
+    // A read has none.
+    assert!(op(&gw, &token, "todo_list", json!({})).json().get("undo").is_none());
+
+    // Her own change in a turn: the receipt carries the button.
+    fx.root.tape_match(json!([
+        {"expect": ["mark the authentication fix done", "from the person's phone"],
+         "steps": [{"tool": "set_todo_status", "args": {"todo": 30, "status": "done"}, "expect": "done"}],
+         "final": "topic: Todos\n[calm] Done: the authentication fix is marked done."}
+    ]));
+    let stream = sse(&gw, &token, None);
+    let r = op(&gw, &token, "assistant_turn", json!({"text": "mark the authentication fix done", "source": "phone"})).json();
+    let turn = r["turn"].as_str().unwrap().to_string();
+    let rec = stream
+        .wait(60, |e, d| e == "assistant" && d["kind"] == "receipt" && d["turn"] == json!(turn))
+        .expect("a receipt");
+    let action = &rec.2["receipt"]["action"];
+    assert_eq!(action["op"], "assistant_undo", "{}", rec.2);
+    assert_eq!(action["params"]["turn"], json!(turn));
+    assert!(
+        ["Undo", "Move back"].contains(&action["label"].as_str().unwrap()),
+        "{action}"
+    );
+    assert_eq!(status(30), "done");
+    // The cold-start picture has the same button.
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let t = st["topics"].as_array().unwrap().iter().flat_map(|t| t["turns"].as_array().unwrap().iter()).find(|t| t["id"] == json!(turn)).unwrap();
+    assert_eq!(t["receipts"][0]["action"]["op"], "assistant_undo", "{t}");
+    let u = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
+    assert_eq!(u.status, 200, "{:?}", u.json());
+    assert_eq!(status(30), "open", "moved back");
+    let again = op(&gw, &token, "assistant_undo", json!({"turn": turn}));
+    assert_ne!(again.status, 200, "nothing left to undo: {:?}", again.json());
+    assert_eq!(status(30), "open");
+    // A turn that isn't hers to undo (no such turn) is words, not a crash.
+    let none = op(&gw, &token, "assistant_undo", json!({"turn": "nope"}));
+    assert_eq!(none.json()["error"]["message"], "There's nothing I can undo now.");
+}

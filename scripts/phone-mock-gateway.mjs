@@ -221,6 +221,7 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
   };
   const ok = (extra = {}) => ({ status: 200, body: { ok: true, ...extra } });
   const fail = (code, message, extra = {}) => ({ status: STATUS[code] || 400, body: { ok: false, error: { code, message, ...extra } } });
+  const undoable = new Set(["301"]); // the turns whose receipts still have their Undo (the scenario's)
   const ran = (op) => {
     executed[op] = (executed[op] || 0) + 1;
   };
@@ -258,7 +259,15 @@ export async function startMock({ port = 0, scenario = "idle", speed = 1, pairDe
         return ok({ said: "You have five open tasks, one of them overdue.", todos: S.today.due });
       case "get_day":
         return ok({ said: S.today.headline, today: S.today });
+      // A local change from the app says how to take it back (V6), as the real daemon does.
       case "set_todo_status":
+        ran(op);
+        return ok({ said: "Marked it done.", undo: { label: "Undo", op: "set_todo_status", params: { todo: params.todo, status: "open" }, until: Date.now() + 30_000 } });
+      case "assistant_undo":
+        if (!undoable.has(String(params.turn))) return fail("not_found", "There's nothing I can undo now.");
+        undoable.delete(String(params.turn));
+        ran(op);
+        return ok({ said: "Undone: the todo back to open." });
       case "jira_move":
         ran(op);
         return ok({ said: `Moved ${params.issue || "it"} to ${params.to || "that"}.` });
