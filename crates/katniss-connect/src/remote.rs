@@ -618,8 +618,31 @@ pub fn op_read(
         ));
     }
     let mut c = Conn::reading(r, &launch(cfg, paths, r)).map_err(|e| e.to_string())?;
-    c.read(tool, &args).map_err(|e| e.to_string())
+    let mut v = c.read(tool, &args).map_err(|e| e.to_string())?;
+    drop(c);
+    if r == Remote::Slack && ENRICHED.contains(&tool) {
+        // Files and rich blocks (tables, lists) of the messages, with the same Slack session; the plain answer is kept
+        // if this fails, with the reason beside it.
+        let files = crate::slack_files::Files::new(cfg, paths);
+        if let Err(e) = crate::slack_files::enrich_read(&files, tool, &args, &mut v) {
+            match v.as_object_mut() {
+                Some(o) => {
+                    o.insert("rich_error".into(), json!(e));
+                }
+                None => eprintln!("katniss: Slack files and blocks not read: {e}"),
+            }
+        }
+    }
+    Ok(v)
 }
+
+/// The Slack reads whose messages can carry files and rich blocks.
+const ENRICHED: &[&str] = &[
+    "slack_history",
+    "slack_messages",
+    "slack_replies",
+    "slack_search",
+];
 
 /// Arguments in the form the server takes, so the preview shows what will be sent: a Jira worklog's `started` is
 /// `2026-11-30T11:02:00.000+0530`; a time without milliseconds or an offset (as the model writes it, read in the

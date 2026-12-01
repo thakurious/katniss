@@ -19,6 +19,7 @@ pub mod remote;
 pub mod secrets;
 pub mod slack;
 pub mod slack_footer;
+pub mod slack_files;
 pub mod t3;
 pub mod t3_signin;
 pub mod t3_tools;
