@@ -43,4 +43,6 @@ the bar: listening, five bars at your voice's level and "Listening"; heard, your
 light and her step; speaking, her sentence as heard, its newest words in view; confirm or asking, a dot in `islandWarning`, the
 question and "say yes or no"; done, a tick and what came of it; her threads at work on the right ("2
 threads", `islandWarning` when one needs you). At rest (folded, nothing in flight) a 64 × 22 sliver of her light, 2 px,
-which stays (no time to live): the console opens from it on hover (Console, Minimized).
+which stays (no time to live): the console opens from it on hover (Console, Minimized), except while something waits for the
+person (a Review row under the pill): then hover opens nothing, a click on her face does, and the pointer on a row neither opens
+the console nor lets a peek fold from under the button (todo 730).

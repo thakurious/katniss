@@ -371,3 +371,191 @@ fn a_dry_run_stores_and_sends_nothing_and_secrets_are_refused() {
     assert!(e.contains("secret"), "{e}");
     assert!(fx.calls().is_empty());
 }
+
+// ---- files and rich blocks of Slack messages (read-only) --------------------------------------------------------
+
+impl Fx {
+    fn raw(&self, v: Value) {
+        std::fs::write(self.dir.join("raw.json"), v.to_string()).unwrap();
+    }
+    fn helper_calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("helper.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+fn table_block() -> Value {
+    let raw = |t: &str| json!({"type": "raw_text", "text": t});
+    json!([{"type": "table", "rows": [
+        [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Source", "style": {"bold": true}}]}]}, raw("Cost")],
+        [raw("StopForumSpam"), raw("Free")]]}])
+}
+
+fn file(id: &str, name: &str, mime: &str) -> Value {
+    json!({"id": id, "name": name, "mimetype": mime, "size": 20, "original_w": 10, "original_h": 10,
+           "permalink": format!("https://x.slack.com/files/U1/{id}/{name}"),
+           "url_private": format!("https://files.slack.com/files-pri/T-{id}/{name}")})
+}
+
+#[test]
+fn slack_reads_carry_their_files_and_tables_read_only() {
+    let fx = Fx::new("slackfiles");
+    fx.answers(json!({"slack_messages": {"channel": "D1", "has_more": false, "next_cursor": null, "messages": [
+        {"ts": "1.000001", "text": "This message contains interactive elements."},
+        {"ts": "2.000001", "text": "", "files": [{"name": "shot.png", "mimetype": "image/png"}, {"name": ".env"}]},
+        {"ts": "3.000001", "text": "notes", "files": [{"name": "notes.txt"}]},
+        {"ts": "4.000001", "text": "just words"}]}}));
+    let mut snippet = file("F3", "notes.txt", "text/plain");
+    snippet["mode"] = json!("snippet");
+    fx.raw(json!({"messages": {
+        "1.000001": {"text": "x", "blocks": table_block()},
+        "2.000001": {"files": [file("F1", "shot.png", "image/png"), file("F2", ".env", "text/plain")]},
+        "3.000001": {"files": [snippet]},
+        "4.000001": {"text": "just words", "blocks": [{"type": "rich_text", "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": "just words"}]}]}]}},
+        "blobs": {"F1": "not really a png", "F3": "line one\nthe key is xoxb-123456789012-abcdefabcdef\n"}}));
+
+    let v = remote::op_read(
+        &fx.cfg,
+        &fx.paths,
+        &obj(json!({"server": "slack", "tool": "slack_messages", "args": {"channel": "D1"}})),
+    )
+    .unwrap();
+    let m = &v["messages"];
+    // The table behind Slack's placeholder is the message: a Markdown table.
+    assert_eq!(
+        m[0]["rich_text"],
+        "| Source | Cost |\n| --- | --- |\n| StopForumSpam | Free |"
+    );
+    // The screenshot is on disk in a private folder; the secret-looking file was never asked for.
+    let path = m[1]["files"][0]["path"].as_str().unwrap();
+    assert!(
+        path.starts_with(fx.paths.cache_dir.join("slack-files").to_str().unwrap()),
+        "{path}"
+    );
+    assert!(std::path::Path::new(path).is_file());
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(std::path::Path::new(path)), 0o600);
+        assert_eq!(mode(&fx.paths.cache_dir.join("slack-files")), 0o700);
+    }
+    assert!(m[1]["files"][0]["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("image/png, 10×10"));
+    assert!(
+        m[1]["files"][1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("secret file"),
+        "{}",
+        m[1]["files"][1]
+    );
+    assert!(m[1]["files"][1].get("path").is_none());
+    // A snippet's text is read, redacted.
+    let text = m[2]["files"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("line one") && !text.contains("xoxb-123456789012"),
+        "{text}"
+    );
+    // Blocks that only repeat the words add nothing.
+    assert!(m[3].get("rich_text").is_none(), "{}", m[3]);
+    assert!(v.get("rich_error").is_none());
+
+    // One look at Slack for the messages, one download for the files, both through the read-only switch.
+    let calls = fx.helper_calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls.iter().all(|c| c.contains("readonly=1")), "{calls:?}");
+    assert!(
+        calls[0].starts_with("fetch ") && calls[1].starts_with("download "),
+        "{calls:?}"
+    );
+    assert!(
+        calls[1].contains("F1") && calls[1].contains("F3") && !calls[1].contains("F2"),
+        "{calls:?}"
+    );
+    assert!(!fx.calls().iter().any(|c| c.starts_with("slack_post")
+        || c.starts_with("slack_dm")
+        || c.starts_with("slack_upload")));
+}
+
+#[test]
+fn history_replies_and_search_are_enriched_too_and_a_reply_is_asked_by_its_thread() {
+    let fx = Fx::new("slackshapes");
+    fx.answers(json!({
+        "slack_history": [{"ts": "1.000001", "user": "U1", "text": "This message contains interactive elements.", "files": []}],
+        "slack_replies": {"channel": "C1", "thread_ts": "5.000001", "messages": [
+            {"ts": "5.000001", "text": "parent"}, {"ts": "6.000001", "thread_ts": "5.000001", "text": "This message contains interactive elements."}]},
+        "slack_search": {"total": 1, "matches": [{"ts": "6.000001", "channel": {"id": "C1"}, "text": "This message contains interactive elements.",
+            "permalink": "https://x.slack.com/archives/C1/p6000001?thread_ts=5.000001&cid=C1"}]}}));
+    fx.raw(json!({"messages": {
+        "1.000001": {"blocks": table_block()}, "5.000001": {"text": "parent"}, "6.000001": {"blocks": table_block()}}, "blobs": {}}));
+    let read = |tool: &str, args: Value| {
+        remote::op_read(
+            &fx.cfg,
+            &fx.paths,
+            &obj(json!({"server": "slack", "tool": tool, "args": args})),
+        )
+        .unwrap()
+    };
+    let h = read("slack_history", json!({"channel": "D1", "limit": 5}));
+    assert!(
+        h[0]["rich_text"]
+            .as_str()
+            .unwrap()
+            .starts_with("| Source | Cost |"),
+        "{h}"
+    );
+    let r = read(
+        "slack_replies",
+        json!({"channel": "C1", "thread_ts": "5.000001"}),
+    );
+    assert!(r["messages"][0].get("rich_text").is_none());
+    assert!(r["messages"][1]["rich_text"]
+        .as_str()
+        .unwrap()
+        .contains("StopForumSpam"));
+    let s = read("slack_search", json!({"query": "fraud"}));
+    assert!(
+        s["matches"][0]["rich_text"]
+            .as_str()
+            .unwrap()
+            .contains("StopForumSpam"),
+        "{s}"
+    );
+    let calls = fx.helper_calls();
+    assert!(
+        calls.iter().any(|c| c.contains(r#""channel": "D1""#)),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .filter(|c| c.contains(r#""thread_ts": "5.000001""#))
+            .count()
+            >= 2,
+        "a reply is looked up in its thread (from its permalink in a search): {calls:?}"
+    );
+}
+
+#[test]
+fn when_slack_cant_be_reached_the_plain_answer_is_kept_with_the_reason() {
+    let fx = Fx::new("slacksignedout");
+    fx.answers(json!({"slack_messages": {"channel": "D1", "messages": [{"ts": "1.000001", "text": "hi"}]}}));
+    std::fs::write(fx.dir.join("signed_out"), "").unwrap();
+    let v = remote::op_read(
+        &fx.cfg,
+        &fx.paths,
+        &obj(json!({"server": "slack", "tool": "slack_messages", "args": {"channel": "D1"}})),
+    )
+    .unwrap();
+    assert_eq!(v["messages"][0]["text"], "hi");
+    assert!(
+        v["rich_error"].as_str().unwrap().contains("not signed in"),
+        "{v}"
+    );
+}

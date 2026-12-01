@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
+use katniss_connect::remote::Launch;
 use katniss_connect::slack::{self, Slack};
+use katniss_connect::slack_files::Files;
 use katniss_core::integrations as integ;
 use serde_json::{json, Value};
 
@@ -36,6 +38,34 @@ impl Fx {
             ],
         )
         .unwrap()
+    }
+    /// Katniss's Slack helper, played by the fake server in its helper mode (`raw.json` is what Slack holds).
+    fn files(&self) -> Files {
+        let fake = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fake_remote_mcp.py"
+        );
+        Files::with_launch(
+            Launch {
+                program: fake.into(),
+                args: vec![
+                    "run".into(),
+                    "--directory".into(),
+                    self.dir.display().to_string(),
+                    "python".into(),
+                ],
+            },
+            self.dir.join("cache").join("slack-files"),
+        )
+    }
+    fn raw(&self, v: Value) {
+        std::fs::write(self.dir.join("raw.json"), v.to_string()).unwrap();
+    }
+    fn helper_calls(&self) -> usize {
+        std::fs::read_to_string(self.dir.join("helper.log"))
+            .unwrap_or_default()
+            .lines()
+            .count()
     }
     fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.dir.join("calls.log"))
@@ -209,4 +239,106 @@ fn a_signed_out_slack_is_a_reason_in_the_card_not_a_crash() {
     assert!(e.to_string().contains("not signed in"));
     let (_, err) = integ::health(&c, "slack").unwrap();
     assert!(err.unwrap().contains("not signed in"));
+}
+
+fn table() -> Value {
+    json!([{"type": "table", "rows": [
+        [{"type": "raw_text", "text": "Source"}, {"type": "raw_text", "text": "Cost"}],
+        [{"type": "raw_text", "text": "StopForumSpam"}, {"type": "raw_text", "text": "Free"}]]}])
+}
+
+fn text_of(c: &rusqlite::Connection, ts: &str) -> String {
+    c.query_row("SELECT text FROM slack_messages WHERE ts=?1", [ts], |r| {
+        r.get(0)
+    })
+    .unwrap()
+}
+
+#[test]
+fn the_stored_copy_keeps_tables_and_files_once_and_a_failed_run_is_made_up_next_time() {
+    let fx = Fx::new("rich");
+    let mut d = world(vec![]);
+    d["messages"]["C1"][2]["text"] = json!("This message contains interactive elements.");
+    d["messages"]["C1"][1]["text"] = json!("");
+    fx.data(d);
+    let mut snippet = json!({"id": "F1", "name": "notes.txt", "mimetype": "text/plain", "mode": "snippet", "size": 9,
+        "permalink": "https://x.slack.com/files/U1/F1/notes.txt", "url_private": "https://files.slack.com/files-pri/T-F1/notes.txt"});
+    snippet["filetype"] = json!("text");
+    fx.raw(json!({"messages": {
+        "1764000200.000100": {"files": [snippet]},
+        "1764000300.000100": {"blocks": table()}},
+        "blobs": {"F1": "call me xoxb-123456789012-abcdefabcdef"}}));
+    let c = katniss_core::db::open_in_memory().unwrap();
+    integ::select(&c, "slack", "channel", "C1", "#dev", None, 1).unwrap();
+    let mut s = fx.slack();
+    let files = fx.files();
+
+    // Slack signed out for the helper: the messages are stored plain and nothing is lost.
+    std::fs::write(fx.dir.join("signed_out"), "").unwrap();
+    let r = slack::sync_with(&c, &mut s, Some(&files), 3, NOW).unwrap();
+    assert_eq!((r.new_messages, r.failed), (3, 0));
+    assert!(!text_of(&c, "1764000300.000100").contains("StopForumSpam"));
+
+    // Next run, the helper works: the messages stored before are made up (the person's table, the file's text).
+    std::fs::remove_file(fx.dir.join("signed_out")).unwrap();
+    slack::sync_with(&c, &mut s, Some(&files), 3, NOW + 60).unwrap();
+    let t = text_of(&c, "1764000300.000100");
+    assert!(
+        t.starts_with(
+            "This message contains interactive elements.\n\n[rich content]\n| Source | Cost |"
+        ),
+        "{t}"
+    );
+    assert!(t.contains("| StopForumSpam | Free |"));
+    let f = text_of(&c, "1764000200.000100");
+    assert!(f.contains("📎 notes.txt (text/plain"), "{f}");
+    assert!(f.contains("/cache/slack-files/F1-notes.txt"), "{f}");
+    assert!(
+        f.contains("call me") && !f.contains("xoxb-123456789012"),
+        "tokens are redacted: {f}"
+    );
+    assert_eq!(
+        text_of(&c, "1764000100.000100")
+            .matches("[rich content]")
+            .count(),
+        0
+    );
+
+    // Idempotent: more runs add nothing and don't ask Slack again.
+    let (before, rows) = (fx.helper_calls(), text_of(&c, "1764000300.000100"));
+    slack::sync_with(&c, &mut s, Some(&files), 3, NOW + 120).unwrap();
+    slack::sync_with(&c, &mut s, Some(&files), 3, NOW + 180).unwrap();
+    assert_eq!(fx.helper_calls(), before);
+    assert_eq!(text_of(&c, "1764000300.000100"), rows);
+    assert_eq!(rows.matches("[rich content]").count(), 1);
+    assert!(fx
+        .calls()
+        .iter()
+        .all(|n| !n.starts_with("slack_post") && n != "slack_dm" && n != "slack_upload"));
+
+    // A message that arrives later is read when it is stored.
+    let mut d = world(vec![]);
+    d["messages"]["C1"]
+        .as_array_mut()
+        .unwrap()
+        .push(msg("1764000350.000100", "U3", "see table"));
+    fx.data(d);
+    let mut raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(fx.dir.join("raw.json")).unwrap()).unwrap();
+    raw["messages"]["1764000350.000100"] = json!({"blocks": table()});
+    fx.raw(raw);
+    slack::sync_with(&c, &mut s, Some(&files), 3, NOW + 240).unwrap();
+    assert!(text_of(&c, "1764000350.000100").starts_with("see table\n\n[rich content]\n| Source"));
+}
+
+#[test]
+fn without_the_helper_the_sync_is_what_it_was() {
+    let fx = Fx::new("plain");
+    fx.data(world(vec![]));
+    let c = katniss_core::db::open_in_memory().unwrap();
+    integ::select(&c, "slack", "channel", "C1", "#dev", None, 1).unwrap();
+    let mut s = fx.slack();
+    slack::sync(&c, &mut s, 3, NOW).unwrap();
+    assert_eq!(fx.helper_calls(), 0);
+    assert_eq!(text_of(&c, "1764000300.000100"), "lunch?");
 }

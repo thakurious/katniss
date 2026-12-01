@@ -353,6 +353,44 @@ ShellRoot {
       view.action.disconnect(tc.act)
     }
 
+    // ---- Review is reachable (todo 730, live 2026-12-01): pointing at her minimized pill or at the Review row did not
+    // open the 700 px console (which threw the row out of reach), and Review pressed after the pointer came over it ----
+    function test_review_hover() {
+      view.reduceMotion = true
+      view.expandedByUser = false
+      tc.got = []
+      view.action.connect(tc.act)
+      view.activities = [shell.voice({"state": "done", "text": "", "folded": true, "mini": true, "buttons": []}), shell.review()]
+      tc.wait(500)
+      tc.mouseMove(view.pillItem, view.pillItem.width / 2, view.pillItem.height / 2)
+      tc.wait(500)
+      const onPill = tc.got.slice()
+      const review = tc.byText("Review")
+      tc.mouseMove(review, review.width / 2, review.height / 2)
+      tc.wait(500)
+      const onRow = tc.got.slice()
+      const y0 = Math.round(view.waitingItem.y)
+      tc.mouseClick(review)
+      tc.wait(100)
+      // The console already peeks (opened before the notice came); the pointer on the row keeps it there instead of
+      // folding it out from under the button, and the button can still be pressed.
+      const c = tc.console1()
+      c.voice.mini = true
+      c.console.shape = "card"
+      c.console.focus = false
+      c.console.peek = true
+      view.activities = [c, shell.review()]
+      tc.wait(300)
+      const row = tc.byText("Later")
+      tc.mouseMove(row, row.width / 2, row.height / 2)
+      tc.wait(900)
+      const peekOpenOnRow = tc.got.slice()
+      tc.mouseMove(view, 5, view.height - 5)
+      tc.wait(900)
+      console.log("HARNESS review-hover " + JSON.stringify({"onPill": onPill, "onRow": onRow, "rowY": y0, "onRowWhilePeeking": peekOpenOnRow, "afterLeaving": tc.got}))
+      view.action.disconnect(tc.act)
+    }
+
     // ---- the deck (A28.2): PgUp / PgDn, Home / End and the wheel move through the cards, one at a time ----
     function deckTurn(n, ask, lede) {
       return {"key": "g" + n, "turn": n, "heard": ask, "lede": lede, "state": "done", "step": null, "receipts": [],
