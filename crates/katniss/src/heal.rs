@@ -61,6 +61,8 @@ pub enum HealCmd {
         #[arg(long, default_value = "person")]
         who: String,
     },
+    /// Free a change stuck "applying" because its process died (nothing is running it); it is marked abandoned.
+    Recover { change: String },
     /// One pass of the watchdog (from the timer): restores last good only if she is down and the files differ.
     Watch,
     /// Remove old backups by the retention rules.
@@ -305,13 +307,34 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 cfg: config(*probation),
                 who,
             };
-            let out = apply::apply(&ctx, &mut c)?;
+            // This runs detached, so nobody reads its output: say a failure out loud instead of dying silently.
+            let out = match apply::apply(&ctx, &mut c) {
+                Ok(out) => out,
+                Err(e) => {
+                    h.notify(
+                        "Katniss could not apply the update",
+                        &format!("{e}: {}", c.goal),
+                    );
+                    return Err(e.into());
+                }
+            };
             crate::print(cli.json, &serde_json::to_value(&out)?, || {
                 format!("{out:?}\n")
             });
             if !matches!(out, apply::Outcome::Confirmed { .. }) {
                 return Ok(ExitCode::from(3));
             }
+        }
+        HealCmd::Recover { change } => {
+            let mut c = Change::load(&store, change)?;
+            let swapped = apply::recover(&store, now(), &mut c)?;
+            crate::print(cli.json, &selfcare::change_json(&c, now()), || {
+                format!(
+                    "{} is abandoned: its apply had stopped before it finished ({swapped} of {} files were already in place).\n",
+                    c.id,
+                    c.staged.len()
+                )
+            });
         }
         HealCmd::Watch => {
             let h = host(paths);

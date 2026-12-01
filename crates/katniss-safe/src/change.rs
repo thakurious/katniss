@@ -154,6 +154,20 @@ impl Change {
         }
     }
 
+    /// An apply whose process died leaves the change "applying" for ever; this is the one way out (`apply::recover`).
+    pub fn interrupt(&mut self, at: i64, note: &str) -> Result<()> {
+        if self.state != State::Applying {
+            return Err(Error::Invalid(format!(
+                "a change that is {} isn't mid-apply",
+                self.state.word()
+            )));
+        }
+        self.state = State::Abandoned;
+        self.updated_at = at;
+        self.history.push((at, State::Abandoned, note.to_string()));
+        Ok(())
+    }
+
     pub fn advance(&mut self, to: State, at: i64, note: &str) -> Result<()> {
         if !self.state.may_become(to) {
             return Err(Error::Invalid(format!(
