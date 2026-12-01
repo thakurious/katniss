@@ -30,7 +30,7 @@ impl Fx {
                 r#"import json, os
 class SlackError(RuntimeError):
     pass
-READ = {{"conversations.history", "conversations.replies"}}
+READ = {{"conversations.history", "conversations.replies", "files.info"}}
 class SlackClient:
     def _headers(self):
         return {{"Authorization": "Bearer xoxc-SECRET", "Cookie": "d=xoxd-SECRET"}}
@@ -41,6 +41,8 @@ class SlackClient:
         if method not in READ:
             raise SlackError(method + " is refused: read-only")
         msgs = json.load(open({data:?}))
+        if method == "files.info":
+            return {{"ok": True, "file": msgs}}
         return {{"ok": True, "messages": msgs, "response_metadata": {{}}}}
 "#,
                 log = dir.join("calls.log").display().to_string(),
@@ -192,5 +194,65 @@ fn a_file_name_cannot_leave_its_folder() {
     assert!(
         names.iter().all(|n| !n.contains('/') && n != ".."),
         "{names:?}"
+    );
+}
+
+#[test]
+fn a_file_is_looked_up_by_id_with_the_messages_it_was_shared_in_and_nothing_else_is_asked() {
+    let fx = Fx::new("info");
+    fx.slack(json!({"id": "F1", "name": "a.pdf", "mimetype": "application/pdf", "size": 12,
+        "url_private_download": "https://files.slack.com/files-pri/T-F1/download/a.pdf", "thumb_360": "no",
+        "shares": {"private": {"D1": [{"ts": "10.000001", "thread_ts": "9.000001"}]},
+                   "public": {"C1": [{"ts": "11.000001"}]}}}));
+    let v = fx.run("info", json!({"file": "F1"}));
+    assert_eq!(v["file"]["name"], "a.pdf");
+    assert!(
+        v["file"].get("thumb_360").is_none(),
+        "only the useful fields are kept"
+    );
+    assert_eq!(v["shares"].as_array().unwrap().len(), 2);
+    assert!(v["shares"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["channel"] == "D1" && s["ts"] == "10.000001" && s["thread_ts"] == "9.000001"));
+    assert_eq!(fx.calls(), vec![r#"files.info {"file": "F1"}"#.to_string()]);
+    // The id is cleaned: nothing but letters and digits reaches Slack.
+    fx.run("info", json!({"file": "F1&token=x"}));
+    assert_eq!(fx.calls()[1], r#"files.info {"file": "F1tokenx"}"#);
+}
+
+#[test]
+fn the_token_verdict_comes_from_slacks_scope_header_or_a_probe() {
+    let fx = Fx::new("verdict");
+    let out = Command::new("python3")
+        .arg("-c")
+        .arg(format!(
+            "import sys, runpy, json; sys.path.insert(0, {stub:?}); m = runpy.run_path({helper:?}); v = m['scope_verdict']; \
+             print(json.dumps([v('channels:history, files:read', None), v('channels:history', 'ratelimited'), v(None, None), \
+             v(None, 'missing_scope'), v(None, 'ratelimited'), v('apps,client,identify,post,read', None), \
+             v('channels:history', 'missing_scope')]))",
+            stub = fx.dir.join("stub").display().to_string(),
+            helper = fx.helper(),
+        ))
+        .output()
+        .unwrap();
+    let v: Vec<Value> = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(v[0]["files_read"], true);
+    assert_eq!(v[0]["scopes"], json!(["channels:history", "files:read"]));
+    assert_eq!(
+        v[1]["files_read"], false,
+        "a scope list without files:read, the probe inconclusive"
+    );
+    assert_eq!(
+        v[2]["files_read"], true,
+        "a desktop session sends no list; the probe worked"
+    );
+    assert_eq!(v[3]["files_read"], false);
+    assert_eq!(
+        v[4]["files_read"],
+        Value::Null,
+        "an unrelated error says nothing"
     );
 }

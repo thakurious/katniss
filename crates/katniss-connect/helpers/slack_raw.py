@@ -3,11 +3,15 @@
 
 Runs inside the human's own `slack-mcp` environment (`uv run --directory <server_dir> python slack_raw.py <op>`), so it
 uses the same signed-in Slack session as `slack-mcp` and nothing else: no new login, no token ever printed or returned.
-It can only READ: `conversations.history`, `conversations.replies` and a GET of a file's private URL. Request on stdin
-(JSON), answer on stdout (JSON, one line).
+It can only READ: `conversations.history`, `conversations.replies`, `files.info`, `files.list` (a probe of the token's
+`files:read`), `auth.test` and a GET of a file's private URL. Request on stdin (JSON), answer on stdout (JSON, one line).
 
   fetch     {"channel": "D1", "items": [{"ts": "1.0", "thread_ts": null}]}
             -> {"messages": {"<ts>": {"blocks": [...], "attachments": [...], "files": [...], "text": "..."}}}
+  info      {"file": "F1"}
+            -> {"file": {...the useful fields...}, "shares": [{"channel": "D1", "ts": "1.0", "thread_ts": null}]}
+  scopes    {}
+            -> {"token_kind": "xoxc", "scopes": ["files:read", ...] | null, "files_read": true | false | null, "error": "..."}
   download  {"dir": "/private/cache", "max_bytes": 26214400, "files": [{"id": "F1", "name": "a.png", "url": "https://files.slack.com/..."}]}
             -> {"files": {"<id>": {"path": "...", "bytes": 12} | {"error": "..."}}}
 """
@@ -21,8 +25,12 @@ import urllib.request
 
 os.environ["SLACK_MCP_READONLY"] = "1"  # the client then refuses any method outside its read list, whatever we call
 
+import slack_mcp.client as _client  # noqa: E402
 from slack_mcp.client import SlackClient, SlackError  # noqa: E402
 from slack_mcp.session import SessionError  # noqa: E402
+
+# Two more reads, both of the files the person's own session can already see (the write refusal stays for everything else).
+_client.READ_METHODS = frozenset(set(getattr(_client, "READ_METHODS", ())) | {"files.info", "files.list"})
 
 FILE_KEYS = ("id", "name", "title", "mimetype", "filetype", "size", "url_private", "url_private_download",
              "original_w", "original_h", "permalink", "mode", "preview", "file_access", "is_external")
@@ -45,6 +53,59 @@ def slim(msg):
         out["files"] = [{k: f[k] for k in FILE_KEYS if f.get(k) is not None} for f in msg["files"]]
     if msg.get("attachments"):
         out["attachments"] = [{k: a[k] for k in ATTACHMENT_KEYS if a.get(k) is not None} for a in msg["attachments"]]
+    return out
+
+
+def info(c, req):
+    fid = re.sub(r"[^A-Za-z0-9]", "", req.get("file") or "")
+    if not fid:
+        raise SlackError("no file id")
+    f = c.call("files.info", {"file": fid}).get("file") or {}
+    out = {k: f[k] for k in FILE_KEYS + ("created", "user") if f.get(k) is not None}
+    shares = []
+    for kind in ("public", "private"):
+        for channel, items in ((f.get("shares") or {}).get(kind) or {}).items():
+            for it in items or []:
+                shares.append({"channel": channel, "ts": it.get("ts"), "thread_ts": it.get("thread_ts")})
+    return {"file": out, "shares": shares}
+
+
+def scope_verdict(header, probe_error):
+    """What the token can do with files: the probe (a `files.list` that worked or did not) decides; Slack's X-OAuth-Scopes
+    header is only the fallback when the probe failed for another reason. A signed-in desktop session lists the classic
+    scopes (`client`, `read`, `post`, …), of which `read` covers files; a granular token needs `files:read`."""
+    scopes = sorted(x.strip() for x in header.split(",") if x.strip()) if header else None
+    if probe_error is None:
+        files_read = True
+    elif probe_error in ("missing_scope", "not_allowed_token_type", "no_permission", "access_denied"):
+        files_read = False
+    elif scopes is not None:
+        files_read = bool({"files:read", "read", "client", "admin"} & set(scopes))
+    else:
+        files_read = None
+    out = {"scopes": scopes, "files_read": files_read}
+    if probe_error is not None:
+        out["error"] = probe_error
+    return out
+
+
+def scopes(c, req):
+    headers = dict(c._headers())
+    headers["Content-Type"] = "application/x-www-form-urlencoded"
+    request = urllib.request.Request("https://slack.com/api/auth.test", data=b"", headers=headers, method="POST")
+    with urllib.request.urlopen(request, timeout=30) as resp:
+        header = resp.headers.get("X-OAuth-Scopes")
+        payload = json.loads(resp.read().decode())
+    if not payload.get("ok"):
+        raise SlackError(payload.get("error") or "auth.test failed")
+    probe_error = None
+    try:
+        c.call("files.list", {"count": "1"})
+    except SlackError as e:
+        probe_error = str((getattr(e, "payload", None) or {}).get("error") or e)[:100]
+    out = scope_verdict(header, probe_error)
+    # Only the kind of token (xoxc = the desktop session, xoxb = an app's bot, xoxp = a user token), never the token.
+    out["token_kind"] = str(getattr(getattr(c, "session", None), "token", "") or "").split("-")[0][:4] or None
     return out
 
 
@@ -155,6 +216,10 @@ def main():
             res = fetch(c, req)
         elif op == "download":
             res = download(c, req)
+        elif op == "info":
+            res = info(c, req)
+        elif op == "scopes":
+            res = scopes(c, req)
         else:
             raise SlackError(f"unknown op {op!r}")
         print(json.dumps(res))

@@ -11,4 +11,4 @@ pub mod search;
 pub mod sync;
 
 pub use search::{hybrid, recent, search, Filters, Hit};
-pub use sync::{sync, Stats};
+pub use sync::{sync, sync_with, Stats};

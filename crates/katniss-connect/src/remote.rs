@@ -156,9 +156,18 @@ pub fn known(r: Remote) -> &'static [(&'static str, Class)] {
     }
 }
 
+/// Tools Katniss has of her own beside a server's (Slack's files: download, read, check), run here and not by the server.
+const OWN: &[(&str, Class)] = &[
+    (crate::slack_file_tools::DOWNLOAD, Class::Local),
+    (crate::slack_file_tools::READ, Class::Read),
+    (crate::slack_file_tools::CHECK, Class::Read),
+];
+
 pub fn class_of(r: Remote, tool: &str) -> Class {
+    let own: &[(&str, Class)] = if r == Remote::Slack { OWN } else { &[] };
     known(r)
         .iter()
+        .chain(own.iter())
         .find(|(n, _)| *n == tool)
         .map_or(Class::Outside, |(_, c)| *c)
 }
@@ -598,6 +607,10 @@ pub fn op_tools(
             t
         }
     };
+    let mut tools = tools;
+    if r == Remote::Slack {
+        tools.extend(crate::slack_file_tools::descriptors());
+    }
     Ok(json!({"server": r.name(), "tools": tools, "write_back": write_back(cfg, r)}))
 }
 
@@ -616,6 +629,9 @@ pub fn op_read(
             "{tool} changes {}: ask for it as a preview (remote_propose), the person confirms it",
             r.label()
         ));
+    }
+    if r == Remote::Slack && crate::slack_file_tools::is_own(tool) {
+        return crate::slack_file_tools::run(cfg, paths, tool, &args);
     }
     let mut c = Conn::reading(r, &launch(cfg, paths, r)).map_err(|e| e.to_string())?;
     let mut v = c.read(tool, &args).map_err(|e| e.to_string())?;

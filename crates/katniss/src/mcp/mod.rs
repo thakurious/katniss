@@ -526,21 +526,40 @@ pub fn run(
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-/// A screenshot her hands took (D66): the picture itself, as an image the model sees. Only a file in her own `shots` folder
-/// is ever read this way, never a path a model names.
+/// A picture she may look at (D66): a screenshot her hands took, or an image downloaded from Slack on request. The picture
+/// itself becomes an image the model sees. Only a file in one of those two folders is ever read this way, never a path a
+/// model names: her `shots` folder (PNG), and `slack-files` beside it (PNG, JPEG, GIF or WebP).
 fn image_block(v: &Value, shots: &std::path::Path) -> Option<Value> {
     use base64::Engine;
     let path = std::path::PathBuf::from(v["image_path"].as_str()?);
     let real = std::fs::canonicalize(&path).ok()?;
-    if !real.starts_with(std::fs::canonicalize(shots).ok()?) || real.extension()? != "png" {
+    let ext = real.extension()?.to_str()?.to_ascii_lowercase();
+    // `<data>/actions/shots` → `<data>/slack-files`
+    let slack = shots
+        .parent()
+        .and_then(|a| a.parent())
+        .map(|d| d.join("slack-files"));
+    let in_dir =
+        |dir: &std::path::Path| std::fs::canonicalize(dir).is_ok_and(|d| real.starts_with(d));
+    let mime = if in_dir(shots) && ext == "png" {
+        "image/png"
+    } else if slack.as_deref().is_some_and(in_dir) {
+        match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => return None,
+        }
+    } else {
         return None;
-    }
+    };
     let bytes = std::fs::read(real).ok()?;
     if bytes.len() > 8 * 1024 * 1024 {
         return None;
     }
     Some(
-        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mimeType": "image/png"}),
+        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mimeType": mime}),
     )
 }
 
@@ -601,5 +620,31 @@ mod image_tests {
             );
         }
         assert!(image_block(&json!({"said": "no picture"}), &shots).is_none());
+    }
+
+    #[test]
+    fn an_image_downloaded_from_slack_is_attached_by_its_own_type_and_nothing_else_beside_it() {
+        let data = std::env::temp_dir().join(format!("mcp-slack-image-{}", std::process::id()));
+        let shots = data.join("actions/shots");
+        let files = data.join("slack-files/D1/1.000001");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("F1-a.jpg"), [0xff, 0xd8, 0xff]).unwrap();
+        std::fs::write(files.join("F1-a.pdf"), "%PDF").unwrap();
+        std::fs::write(data.join("katniss.sqlite"), [137, 80, 78, 71]).unwrap();
+        let jpeg = image_block(&json!({"image_path": files.join("F1-a.jpg")}), &shots).unwrap();
+        assert_eq!(jpeg["mimeType"], "image/jpeg");
+        for p in [
+            files.join("F1-a.pdf"),
+            data.join("katniss.sqlite"),
+            files.join("../../../katniss.sqlite"),
+        ] {
+            assert!(
+                image_block(&json!({"image_path": p}), &shots).is_none(),
+                "{}",
+                p.display()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

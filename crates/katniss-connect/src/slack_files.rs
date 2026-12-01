@@ -274,6 +274,8 @@ pub fn flatten_attachments(atts: &[Value]) -> String {
 /// One file of a message, as returned and stored.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FileInfo {
+    /// Slack's id of the file (`F0…`): what `slack_file_download` and `slack_file_read` take.
+    pub id: String,
     pub name: String,
     pub mimetype: String,
     pub permalink: String,
@@ -291,6 +293,9 @@ pub struct FileInfo {
 impl FileInfo {
     pub fn to_json(&self) -> Value {
         let mut o = Map::new();
+        if !self.id.is_empty() {
+            o.insert("id".into(), json!(self.id));
+        }
         o.insert("name".into(), json!(self.name));
         o.insert("mimetype".into(), json!(self.mimetype));
         o.insert("permalink".into(), json!(self.permalink));
@@ -381,7 +386,7 @@ impl Files {
     }
 
     /// Runs one helper op; its answer is JSON, `{"ok": false, "error"}` is an error.
-    fn call(&self, op: &str, req: &Value) -> Result<Value, String> {
+    pub(crate) fn call(&self, op: &str, req: &Value) -> Result<Value, String> {
         self.ensure_dirs()?;
         let mut child = Command::new(&self.launch.program)
             .args(&self.launch.args)
@@ -530,6 +535,7 @@ fn prune(dir: &Path) {
 fn file_info(raw: &Value, got: Option<&Value>, refused: Option<&String>) -> FileInfo {
     let name = s(&raw["name"]).to_string();
     let mut fi = FileInfo {
+        id: s(&raw["id"]).to_string(),
         mimetype: s(&raw["mimetype"]).to_string(),
         permalink: s(&raw["permalink"]).to_string(),
         error: refused.cloned(),
@@ -594,7 +600,7 @@ fn cap(t: &str) -> String {
 }
 
 /// Runs a program and returns its output, or `None` when it fails or takes longer than `TOOL_TIMEOUT`.
-fn run_text(program: &str, args: &[&std::ffi::OsStr]) -> Option<String> {
+pub(crate) fn run_text(program: &str, args: &[&std::ffi::OsStr]) -> Option<String> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -742,8 +748,12 @@ fn extra(text: &str, already_in_answer: &[&str], rich: &Rich) -> String {
     parts.join("\n\n")
 }
 
+/// How much of a file's text one message's answer carries: the whole answer is cut to fit, so a message with six PDFs
+/// must not spend it all on the first (the rest is read with `slack_file_read`, by the file's id).
+const INLINE_TEXT: usize = 3000;
+
 /// Puts a message's rich content into the answer's message: `rich_text` (when it adds words) and `files` (each with
-/// its path, description and text).
+/// its id, path, description and the start of its text).
 fn merge(m: &mut Value, rich: &Rich) {
     let atts: Vec<&str> = arr(&m["attachments"]).iter().map(s).collect();
     let more = extra(s(&m["text"]), &atts, rich);
@@ -751,7 +761,20 @@ fn merge(m: &mut Value, rich: &Rich) {
         m["rich_text"] = json!(more);
     }
     if !rich.files.is_empty() {
-        m["files"] = Value::Array(rich.files.iter().map(FileInfo::to_json).collect());
+        let each = (INLINE_TEXT / rich.files.len()).max(300);
+        m["files"] = Value::Array(
+            rich.files
+                .iter()
+                .map(|f| {
+                    let mut j = f.to_json();
+                    if let Some(t) = f.text.as_deref().filter(|t| t.chars().count() > each) {
+                        j["text"] = json!(format!("{}…", t.chars().take(each).collect::<String>()));
+                        j["text_cut"] = json!("read the rest with slack_file_read (by this id)");
+                    }
+                    j
+                })
+                .collect(),
+        );
     }
 }
 
@@ -996,6 +1019,53 @@ mod tests {
             "\n\n[rich content]\n📎 a.png (image/png, 10×10; text: “hi”) → /c/F1-a.png\nhi"
         );
         assert_eq!(render_for_store("plain", &Rich::default()), "");
+    }
+
+    #[test]
+    fn six_long_files_in_one_message_share_the_answer_and_each_keeps_its_id() {
+        let files: Vec<FileInfo> = (1..=6)
+            .map(|n| FileInfo {
+                id: format!("F{n}"),
+                name: format!("agreement-{n}.pdf"),
+                text: Some("word ".repeat(1200)),
+                ..Default::default()
+            })
+            .collect();
+        let mut m = json!({"ts": "1.0", "text": ""});
+        merge(
+            &mut m,
+            &Rich {
+                files,
+                ..Default::default()
+            },
+        );
+        let shown = m["files"].as_array().unwrap();
+        assert_eq!(shown.len(), 6);
+        assert_eq!(shown[5]["id"], "F6");
+        let total: usize = shown
+            .iter()
+            .map(|f| f["text"].as_str().unwrap().len())
+            .sum();
+        assert!(total < 4000, "{total}");
+        assert!(shown
+            .iter()
+            .all(|f| f["text_cut"].as_str().unwrap().contains("slack_file_read")));
+        // A short text is whole and says nothing about being cut.
+        let mut one = json!({"ts": "1.0", "text": ""});
+        let short = FileInfo {
+            id: "F1".into(),
+            text: Some("hi".into()),
+            ..Default::default()
+        };
+        merge(
+            &mut one,
+            &Rich {
+                files: vec![short],
+                ..Default::default()
+            },
+        );
+        assert_eq!(one["files"][0]["text"], "hi");
+        assert!(one["files"][0].get("text_cut").is_none());
     }
 
     #[test]

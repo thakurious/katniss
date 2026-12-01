@@ -32,6 +32,13 @@ struct Entity {
 }
 
 pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
+    sync_with(conn, None)
+}
+
+/// [`sync`] and, when `files` is the folder of files downloaded from Slack (`katniss_core::slackfiles`), those too: each
+/// one with a text found in it becomes a `file` entity. Without the folder the `file` chunks are left alone (a sync that
+/// can't see the folder must not forget them).
+pub fn sync_with(conn: &Connection, files: Option<&std::path::Path>) -> rusqlite::Result<Stats> {
     let mut stats = Stats::default();
     let tx = conn.unchecked_transaction()?;
     let mut live: Vec<(&'static str, String)> = Vec::new();
@@ -41,6 +48,7 @@ pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
         .chain(prs(&tx)?)
         .chain(todos(&tx)?)
         .chain(meetings(&tx)?)
+        .chain(files.map(slack_files).unwrap_or_default())
     {
         live.push((e.kind, e.id.clone()));
         apply(&tx, &e, &mut stats)?;
@@ -56,6 +64,9 @@ pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
     let live: std::collections::HashSet<(&str, &str)> =
         live.iter().map(|(k, i)| (*k, i.as_str())).collect();
     for (kind, id) in known {
+        if kind == "file" && files.is_none() {
+            continue;
+        }
         if !live.contains(&(kind.as_str(), id.as_str())) {
             tx.execute(
                 "DELETE FROM chunks WHERE entity_type=?1 AND entity_id=?2",
@@ -341,6 +352,41 @@ fn meetings(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {
         });
     }
     Ok(out)
+}
+
+/// The most text of one downloaded file that is indexed, in characters (about 70 chunks).
+const MAX_FILE_CHARS: usize = 80_000;
+
+/// Files downloaded from Slack on request: the text found in each, with where it came from. Read from the folder, so the
+/// index needs no table of them, and a deleted file drops out at the next sync.
+fn slack_files(root: &std::path::Path) -> Vec<Entity> {
+    katniss_core::slackfiles::all_with_text(root)
+        .into_iter()
+        .map(|f| {
+            let m = &f.meta;
+            let body = f.pages.join("\n\n");
+            let body: String = body.chars().take(MAX_FILE_CHARS).collect();
+            let title = if m.title.trim().is_empty() || m.title == m.name {
+                m.name.clone()
+            } else {
+                format!("{} ({})", m.title, m.name)
+            };
+            Entity {
+                kind: "file",
+                id: format!("{}/{}/{}", m.channel, m.ts, m.id),
+                project_id: None,
+                ts: m.secs(),
+                title: title.clone(),
+                text: format!(
+                    "{title}\nA file from Slack ({}), sent in conversation {} (message {}). Saved at {}.\n\n{body}\n",
+                    if m.mimetype.is_empty() { "unknown type" } else { &m.mimetype },
+                    m.channel,
+                    m.ts,
+                    f.path.display(),
+                ),
+            }
+        })
+        .collect()
 }
 
 fn commits(conn: &Connection) -> rusqlite::Result<Vec<Entity>> {

@@ -32,7 +32,9 @@ impl Handler for IndexHandler {
         // Follow-ups of recent sessions are offered as suggested todos (the human says yes in Katniss).
         katniss_core::todos::suggest_from_sessions(&conn, now(), 10, 40)
             .map_err(|e| e.to_string())?;
-        katniss_index::sync(&conn).map_err(|e| e.to_string())?;
+        // Files downloaded from Slack on request are found by meaning too.
+        katniss_index::sync_with(&conn, Some(&katniss_core::slackfiles::root(&self.d.paths)))
+            .map_err(|e| e.to_string())?;
         Ok(Outcome::Again(now() + EVERY_SECS))
     }
 }

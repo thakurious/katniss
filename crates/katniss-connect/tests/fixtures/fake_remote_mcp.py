@@ -7,6 +7,7 @@ With SLACK_MCP_READONLY=1 it lists no write tools and refuses them, as the real 
 Started as `run --directory <dir> python <helper> <op>` it is Katniss's Slack helper instead (crates/katniss-connect/
 helpers/slack_raw.py): `fetch` answers <dir>/raw.json["messages"][ts], `download` writes <dir>/raw.json["blobs"][file id]
 into the folder asked for, and every request is appended to <dir>/helper.log with the read-only switch it was started with.
+`info` answers <dir>/raw.json["files"][file id] ({"file": ..., "shares": [...]}) and `scopes` <dir>/raw.json["scopes"].
 A <dir>/signed_out file makes it answer as the real one does with Slack Desktop signed out."""
 import json, os, stat, sys
 
@@ -23,14 +24,24 @@ if server == "python":
     if op == "fetch":
         want = {i["ts"] for i in req["items"]}
         print(json.dumps({"messages": {k: v for k, v in raw["messages"].items() if k in want}}))
+    elif op == "info":
+        print(json.dumps(raw["files"].get(req["file"]) or {"ok": False, "error": "file_not_found"}))
+    elif op == "scopes":
+        print(json.dumps(raw["scopes"]))
     else:
         os.makedirs(req["dir"], mode=0o700, exist_ok=True)
         out = {}
         for f in req["files"]:
             path = os.path.join(req["dir"], f["id"] + "-" + f["name"])
+            blob = raw["blobs"].get(f["id"], "")
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as fh:
-                fh.write(raw["blobs"].get(f["id"], ""))
+            if isinstance(blob, dict):  # {"b64": ...}: bytes
+                import base64
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(base64.b64decode(blob["b64"]))
+            else:
+                with os.fdopen(fd, "w") as fh:
+                    fh.write(blob)
             out[f["id"]] = {"path": path, "bytes": os.path.getsize(path)}
         print(json.dumps({"files": out}))
     sys.exit(0)
