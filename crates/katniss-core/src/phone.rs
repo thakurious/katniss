@@ -934,9 +934,12 @@ pub enum Idem {
     Busy,
 }
 
+/// When a key was first seen and, once it finished, the reply to replay.
+type IdemEntry = (i64, Option<Value>);
+
 #[derive(Default)]
 pub struct IdemTable {
-    seen: Mutex<HashMap<(String, String), (i64, Option<Value>)>>,
+    seen: Mutex<HashMap<(String, String), IdemEntry>>,
 }
 
 impl IdemTable {

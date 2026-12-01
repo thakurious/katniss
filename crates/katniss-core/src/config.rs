@@ -570,6 +570,9 @@ pub struct Phone {
     /// The name `tailscale serve` answers to (`laptop.tailnet.ts.net`); the gateway refuses any other `Host` and `Origin`.
     /// Empty: only `localhost` and `127.0.0.1` (a local trial).
     pub host: String,
+    /// More names the gateway answers to (a second tailnet name, `localhost` for a trial through a unix socket): the same
+    /// checks as `host`, so the list is also what `Origin` may be.
+    pub allow_hosts: Vec<String>,
     /// Where the web app's files are served from. Empty: `<data>/phone`.
     pub static_dir: String,
     /// `Tailscale-User-Login` against the login recorded at pairing: `required` (the header must come and match),
@@ -586,6 +589,7 @@ impl Default for Phone {
         Self {
             enabled: false,
             host: String::new(),
+            allow_hosts: Vec::new(),
             static_dir: String::new(),
             login_header: "optional".into(),
             text_runs: false,

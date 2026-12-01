@@ -13,6 +13,7 @@ members = [
     "crates/katniss-audio",
     "crates/katniss-panel-link",
     "crates/katnissd",
+    "crates/katniss-gateway",
     "crates/katniss",
     "crates/katniss-panel-core",
     "crates/katniss-panel-proto",
@@ -53,6 +54,11 @@ thiserror = "2"
 anyhow = "1"
 regex = "1"
 sha2 = "0.10"
+# The phone gateway (A33.14): hyper as a small HTTP/1 server on a unix socket. Already in Cargo.lock (reqwest's stack); the human approved
+# making these direct dependencies 2026-12-01.
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
 half = "2"
 base64 = "0.22"
 # Blocking client: LLM jobs run on plain threads (A3.1).

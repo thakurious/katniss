@@ -206,6 +206,12 @@ impl Server {
         self
     }
 
+    /// Adds the tool for the person's phone (`phone.enabled`, A33.6).
+    pub fn with_phone(mut self) -> Self {
+        self.tools.extend(assistant::phone());
+        self
+    }
+
     pub fn director(mut self) -> Self {
         self.tools = assistant::director();
         self.instructions = assistant::INSTRUCTIONS;
@@ -491,6 +497,9 @@ pub fn run(
         }
         if config.assistant.system_control {
             server = server.with_system_control();
+        }
+        if config.phone.enabled {
+            server = server.with_phone();
         }
     }
     let daemon = match assistant {

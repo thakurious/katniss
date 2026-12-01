@@ -364,7 +364,7 @@ fn pair_reply(d: &Daemon) -> crate::ops::OpResult {
         core::issue_code(&d.db(), now()).map_err(|e| (Code::Internal, e.to_string()))?;
     let cfg = config(d);
     let url = served_url(&cfg).map(|u| format!("{u}/#p={code}"));
-    let qr = url.as_deref().and_then(|u| qr_svg(u));
+    let qr = url.as_deref().and_then(qr_svg);
     Ok(
         json!({"code": code, "shown": core::show_code(&code), "expires_at": ends, "url": url, "qr_svg": qr,
               "said": format!("Your code is {}. It works for five minutes, once. When the phone sends it I will ask you to allow it.", core::show_code(&code))}),

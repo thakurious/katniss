@@ -341,6 +341,37 @@ check runs in the background, drop discards a change."
     }
 }
 
+/// The tool for the person's phone, added to her list only when `phone.enabled` is on.
+pub fn phone() -> Vec<Tool> {
+    vec![phone_tool()]
+}
+
+/// `phone {action, …}` (PLAN A33.6, D67): one tool for pairing and looking after the person's phone. Revoking is held for
+/// their yes; the phone's own requests never come through here (the daemon gates them by verdict).
+fn phone_tool() -> Tool {
+    let actions: Vec<&str> = caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Katniss && c.op == "phone")
+        .filter_map(|c| c.variant)
+        .collect();
+    Tool {
+        name: "phone",
+        title: "phone",
+        description: "The person's phone: pair makes a one-time code to show on the laptop (it lives five minutes; the person then allows the phone themselves); list shows paired phones and any waiting for their yes; revoke removes one (held for their yes); pause and resume stop and allow the phone for a while; state, set, rename, test and token are the phone's own settings. Say the code aloud only if they ask.".into(),
+        schema: json!({"type": "object", "properties": {
+            "action": {"type": "string", "enum": actions},
+            "device": {"type": "string"},
+            "minutes": {"type": "integer"},
+            "key": {"type": "string"},
+            "value": {},
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": ["shortcut"]}},
+            "required": ["action"], "additionalProperties": false}),
+        class: Class::Write,
+        run: Box::new(|b, args| b.call("phone", Value::Object(args.clone()))),
+    }
+}
+
 /// The tools a routine's run has (A26.5): hers, without her console, voice, memory, settings or routines; plus its own
 /// three.
 pub fn routine() -> Vec<Tool> {
@@ -353,6 +384,7 @@ pub fn routine() -> Vec<Tool> {
                 | "routine"
                 | "heal"
                 | "hands"
+                | "phone"
                 | "remember"
                 | "forget"
                 | "memories"
@@ -548,7 +580,7 @@ fn generated_all(director: bool) -> Vec<Tool> {
         // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
         // Katniss's other variants are each their own.
         let key = match (c.target, c.op) {
-            (Target::Panel, _) | (Target::Katniss, "routine" | "heal" | "hands") => {
+            (Target::Panel, _) | (Target::Katniss, "routine" | "heal" | "hands" | "phone") => {
                 (c.target, c.op, None)
             }
             (Target::Katniss, _) => (c.target, c.op, c.variant),
@@ -564,6 +596,7 @@ fn generated_all(director: bool) -> Vec<Tool> {
         // Offered only when the person turned self-care on (`self_care()`): her tool list is at its budget.
         if (c.target, c.op) == (Target::Katniss, "heal")
             || (c.target, c.op) == (Target::Katniss, "hands")
+            || (c.target, c.op) == (Target::Katniss, "phone")
         {
             continue;
         }
@@ -610,6 +643,7 @@ mod tests {
         // The tool for her own care is offered only when the person turns it on, and is still one of her tools.
         tools.extend(self_care());
         tools.extend(system_control());
+        tools.extend(phone());
         let mut names: Vec<&str> = tools.iter().map(|t| t.name).collect();
         names.sort_unstable();
         let n = names.len();
@@ -649,7 +683,7 @@ mod tests {
                 if c.op == "system_run" {
                     args.insert("command_id".into(), json!("night-light"));
                 }
-                if c.op == "heal" || c.op == "hands" {
+                if c.op == "heal" || c.op == "hands" || c.op == "phone" {
                     args.insert("action".into(), json!(c.variant));
                 }
                 let _ = (t.run)(&mut b, &args);
@@ -657,7 +691,9 @@ mod tests {
                     Target::Katniss => {
                         op == c.op
                             && match (c.op, c.variant) {
-                                ("meeting_do" | "heal" | "hands", Some(v)) => p["action"] == v,
+                                ("meeting_do" | "heal" | "hands" | "phone", Some(v)) => {
+                                    p["action"] == v
+                                }
                                 ("meeting_stop", Some(_)) => p["discard"] == true,
                                 _ => true,
                             }
