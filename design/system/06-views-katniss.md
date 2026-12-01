@@ -224,8 +224,15 @@ Designed on the canvas "Katniss routines" (a private Claude Design canvas, 3A–
   from the daemon (`routine versions`). Opened by the last numbered action, "Rules and history".
 - **Settings → Agents**: "Pause every routine", "Model requests a day for routines", and last, **Your routines** (Acc.
   "N need you" `warn`, the count; ↵ opens the manager).
-- **The bar widget**: while any routine is live and nothing records, a 1 px `accent` ring at 60 % around its microphone;
-  its tooltip adds "· N routines live, M waiting for you". Read once a minute; nothing animates.
+- **The bar widget** (A30, the canvas "Katniss console: deck and minimized", 5A/5B): her mark (her face's iris: three 88°
+  arcs, 32° gaps, a dot; drawn as a vector in a 21 px clipped box so the bar measures fixed bounds) replaces the
+  microphone, beside the clock (the bar's `centerBegin`, last, so it grows away from the clock). At rest the bar's text
+  colour; a routine live: the dot in `accent`; a routine working (`routines.running` on the meeting events): arcs and
+  dot in `accent`, the arcs turning (`Style.duration(1600)` a turn, render thread), the tooltip naming it; something
+  waiting for the person: the dot `urgent` and the count; recording: `urgent`, the time, then the meters (their own room
+  right of the button); processing: the step in `accent`, the arcs turning; unreachable: dimmed. Colours as
+  `Commons.Color`, as Omarchy's widgets reach them. (The old 1 px ring did show, live; it only ever meant "a routine is
+  live", never "working", and was easy to miss.)
 
 ## Island activities (Katniss)
 

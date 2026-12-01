@@ -190,6 +190,8 @@ pub fn live(d: &Daemon) -> Value {
     v["auto_started"] = json!(l.auto_started);
     v["announced"] = json!(l.announced);
     v["error"] = json!(l.error);
+    // Her routines, for the bar's mark (A30): live, running now, waiting for the person.
+    v["routines"] = crate::routines::bar_state();
     v
 }
 

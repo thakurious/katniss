@@ -119,6 +119,8 @@ Item {
   property int deck: -1
   property string deckTab: ""
   readonly property int deckCount: root.turnKeys.length
+  // For the harness: the deck's wheel takes a touchpad's scroll too.
+  readonly property bool wheelTakesTouchpad: (deckWheel.acceptedDevices & PointerDevice.TouchPad) !== 0
   readonly property int front: root.deck < 0 || root.deck >= root.deckCount ? root.deckCount - 1 : root.deck
   function flip(to) {
     const n = Math.max(0, Math.min(root.deckCount - 1, to))
@@ -362,7 +364,11 @@ Item {
 
   // The wheel goes to the deck (A28.2): a tall card scrolls, then one notch or swipe flips one card.
   WheelHandler {
+    id: deckWheel
     target: null
+    // A touchpad too (live, 2026-12-01: "I can't use scroll, i am using touchpad"): a WheelHandler takes only a mouse's
+    // wheel unless told (acceptedDevices is Mouse by default, checked on Quickshell 0.3.2 / Qt 6.12).
+    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     enabled: root.shape !== "overview" && !root.prefsOpen
     onWheel: event => root.wheel(event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2)
   }
