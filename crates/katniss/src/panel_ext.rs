@@ -1294,6 +1294,11 @@ pub struct Ext {
     clear_next: std::sync::atomic::AtomicBool,
     /// Meetings the Island has already bounced for (it bounces once per meeting).
     alerted: Mutex<std::collections::HashSet<String>>,
+    /// Meetings whose review notice the person put off ("Later"); it is not posted again for them, and the meeting
+    /// stays in the Meetings view to review.
+    review_later: Mutex<std::collections::HashSet<String>>,
+    /// The meeting the posted review notice is for.
+    review_shown: Mutex<Option<String>>,
 }
 
 fn now_secs() -> i64 {
@@ -3794,7 +3799,7 @@ impl Ext {
             ("katniss-recording", "discard") => {
                 self.island_post(
                     json!({"id": "katniss-discard", "icon": "trash-2", "priority": 95, "alert": true,
-                        "title": "Discard this recording?", "subtitle": "The audio is deleted and nothing is kept", "ttl": 20,
+                        "title": "Discard this recording?", "subtitle": "The audio is deleted and nothing is kept", "needs_you": true,
                         "actions": [{"id": "discard-yes", "label": "Discard", "danger": true}, {"id": "keep", "label": "Keep"}]}),
                 );
             }
@@ -3805,6 +3810,22 @@ impl Ext {
                 }
             }
             ("katniss-discard", "keep") => dismiss("katniss-discard"),
+            // "Later" on the review notice: the Island drops it (the panel does, for any dismiss) and it isn't posted
+            // again for this meeting.
+            ("katniss-review", "dismiss") => {
+                if let Some(id) = self
+                    .review_shown
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    self.review_later
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(id);
+                }
+                dismiss("katniss-review");
+            }
             ("katniss-timer", "stop") => {
                 match self.dcall("time_stop", json!({})) {
                     Ok(v) if v["entry"].is_object() => {
@@ -3838,12 +3859,18 @@ impl Ext {
             .ok()
             .and_then(|v| v["items"].as_array().cloned())
             .unwrap_or_default();
-        match crate::panel_meetings::review_notice(&items, now_secs()) {
+        let later = self
+            .review_later
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match crate::panel_meetings::review_notice_unless_later(&items, &later, now_secs()) {
             Some(mut a) => {
                 let key = a["actions"][0]["opens"]["params"]["review"]
                     .as_str()
                     .unwrap_or("")
                     .to_string();
+                *self.review_shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
                 if self
                     .alerted
                     .lock()
@@ -3855,6 +3882,7 @@ impl Ext {
                 self.island_post(a);
             }
             None => {
+                *self.review_shown.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let _ = self
                     .panel
                     .send("island_dismiss", json!({"activity_id": "katniss-review"}));
@@ -4003,6 +4031,8 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         gen: std::sync::atomic::AtomicU64::new(1),
         reminded: Mutex::new(None),
         alerted: Mutex::new(Default::default()),
+        review_later: Mutex::new(Default::default()),
+        review_shown: Mutex::new(None),
         undo: Mutex::new(None),
         clear_next: std::sync::atomic::AtomicBool::new(false),
         clock: katniss_core::day::DayClock::new(

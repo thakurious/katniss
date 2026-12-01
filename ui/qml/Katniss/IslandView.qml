@@ -33,7 +33,39 @@ Item {
   readonly property alias actionChips: actionRepeater
 
   readonly property var primary: activities.length ? activities[0] : null
-  readonly property var second: activities.length > 1 ? activities[1] : null
+  // The others, split in two: what is carried in its own row under the pill (below), and the rest, which keep the
+  // bubble beside it. Nothing that has a button is ever only a bubble behind her face (todo 730: a finished meeting's
+  // Review button sat under her working activity and could not be pressed).
+  //   - an activity that `needs_you` (a Review button, a question, a preview) always gets a row;
+  //   - while her face (or console) is the first activity, so does every other one that has a button, since a bubble
+  //     can't be pressed there.
+  readonly property var waiting: {
+    const out = []
+    for (let i = 1; i < root.activities.length; i++) {
+      const a = root.activities[i]
+      if (a.needs_you === true || (root.voiced && a.actions && a.actions.length > 0))
+        out.push(a)
+    }
+    return out
+  }
+  readonly property var rest: root.activities.slice(1).filter(function (a) {
+    return root.waiting.indexOf(a) < 0
+  })
+  readonly property var second: root.rest.length ? root.rest[0] : null
+  // At most this many rows; the rest are counted ("+N more") and come up as these are dealt with.
+  readonly property int waitingMax: 3
+  readonly property var waitingShown: root.waiting.slice(0, root.waitingMax)
+  // Something truly waits for the person: her working activity gives way (below).
+  readonly property bool needy: root.waiting.some(function (a) {
+    return a.needs_you === true
+  })
+  // Her face shrinks to its one line (the minimized form) while something waits, so both fit and neither hides the
+  // other. Not when she herself waits for a yes or a choice, can't do it, or holds a button (Undo): that is what the
+  // person must see first, and the rows sit beneath it.
+  readonly property bool faceShrunk: root.voiced && root.needy && ["confirm", "asking", "error"].indexOf(String(root.voice.state)) < 0
+                                     && !(root.primary.actions || []).some(function (a) {
+                                       return a.id !== "stop"
+                                     })
   // The first activity carries her face (`island-voice`): the pill becomes the VoiceIsland.
   readonly property var voice: root.primary && root.primary.voice ? root.primary.voice : null
   readonly property bool voiced: root.voice !== null
@@ -48,7 +80,7 @@ Item {
   readonly property bool consoled: root.consoleBlock !== null && ["card", "console", "overview"].indexOf(String(root.consoleBlock.shape)) >= 0
                                    && !(root.voice && root.voice.folded) && !root.docked
   readonly property bool consoleFocus: root.consoled && root.consoleBlock.shape === "console"
-  readonly property int more: Math.max(0, activities.length - 2)
+  readonly property int more: Math.max(0, root.rest.length - 1)
   readonly property bool expanded: root.primary !== null && !root.voiced && (root.expandedByUser || root.hoverExpanded || root.alertId.length > 0)
   readonly property string mode: !root.primary ? "hidden" : (root.voiced ? "voice" : (root.expanded ? "expanded" : (root.second ? "split" : "compact")))
   readonly property bool counting: {
@@ -66,6 +98,8 @@ Item {
   }
   readonly property bool consoleTyping: consoleView.typing
   readonly property alias bubbleItem: bubble
+  // The rows of what waits for the person, under the pill (the Island's input mask includes them).
+  readonly property alias waitingItem: waitingCol
 
   readonly property color fill: "#0b0b0d"
   readonly property color ink: "#f4f4f5"
@@ -84,7 +118,11 @@ Item {
   implicitWidth: Math.max(root.expandedWidth + 40, Tokens.px(root.consoled ? 880 : 600) + 80)
   // The surface is the largest state's size (a resize each spring frame would cost a configure each time); the console
   // grows it once, to the screen's 70 %.
-  implicitHeight: root.consoled ? Tokens.px(700) : 240
+  // Under the pill, room for the rows that wait for the person (their largest count), so the surface never resizes as
+  // they come and go.
+  readonly property int waitingRoom: root.waitingMax * (root.waitingRowHeight + 6) + 24
+  readonly property int waitingRowHeight: 44
+  implicitHeight: (root.consoled ? Tokens.px(700) : 240) + root.waitingRoom
 
   function valueOf(a) {
     if (!a)
@@ -418,6 +456,7 @@ Item {
       anchors.fill: parent
       visible: root.voiced && !root.consoled
       voice: root.voice || ({})
+      shrunk: root.faceShrunk
       title: root.primary ? root.primary.title : ""
       actions: root.primary && root.primary.actions ? root.primary.actions : []
       micLevel: root.micLevel
@@ -546,7 +585,7 @@ Item {
       }
 
       Repeater {
-        model: root.activities.slice(1, 3)
+        model: root.rest.slice(0, 2)
         delegate: Item {
           id: line
           required property var modelData
@@ -592,6 +631,115 @@ Item {
           }
         }
       }
+    }
+  }
+
+  // ---- what waits for the person: one row each under the pill, always pressable
+  Column {
+    id: waitingCol
+    width: Math.min(root.width, 460)
+    // Under the pill, wherever its spring has taken it.
+    x: (root.width - width) / 2
+    y: pill.y + pill.height + 6
+    spacing: 6
+    visible: root.mode !== "hidden" && root.waiting.length > 0
+    Repeater {
+      id: waitingRepeater
+      model: root.waitingShown
+      delegate: Rectangle {
+        id: wrow
+        required property var modelData
+        readonly property var acts: wrow.modelData.actions || []
+        width: waitingCol.width
+        height: root.waitingRowHeight
+        radius: 16
+        color: root.fill
+        border.width: wrow.modelData.needs_you === true ? 1 : 0
+        border.color: Qt.rgba(1, 1, 1, 0.14)
+        Icon {
+          id: wicon
+          anchors.left: parent.left
+          anchors.leftMargin: 14
+          anchors.verticalCenter: parent.verticalCenter
+          name: root.iconName(wrow.modelData)
+          size: 16
+          color: root.ink
+        }
+        Row {
+          id: wbuttons
+          anchors.right: parent.right
+          anchors.rightMargin: 10
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: 6
+          Repeater {
+            model: wrow.acts
+            delegate: Rectangle {
+              id: wchip
+              required property var modelData
+              required property int index
+              readonly property bool first: wchip.index === 0
+              width: wlabel.implicitWidth + 22
+              height: 26
+              radius: 13
+              color: wchip.modelData.danger ? (wbtn.containsMouse ? Qt.rgba(1, 120 / 255, 110 / 255, 0.3) : root.dangerFill) : Qt.rgba(1, 1, 1, wbtn.containsMouse ? 0.22 : (wchip.first ? 0.14 : 0.07))
+              Text {
+                id: wlabel
+                anchors.centerIn: parent
+                text: wchip.modelData.label
+                color: wchip.modelData.danger ? root.dangerInk : (wchip.first ? root.ink : root.dim)
+                font.family: Type.sans
+                font.features: Type.features
+                font.pixelSize: 12
+                font.weight: Font.Medium
+              }
+              MouseArea {
+                id: wbtn
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.action(wrow.modelData.id, wchip.modelData.id)
+              }
+            }
+          }
+        }
+        Column {
+          anchors.left: wicon.right
+          anchors.leftMargin: 10
+          anchors.right: wbuttons.left
+          anchors.rightMargin: 10
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: 1
+          Text {
+            width: parent.width
+            text: wrow.modelData.title
+            color: root.ink
+            font.family: Type.sans
+            font.features: Type.features
+            font.pixelSize: 12
+            font.weight: Font.Medium
+            elide: Text.ElideRight
+          }
+          Text {
+            width: parent.width
+            visible: text.length > 0
+            text: wrow.modelData.subtitle || root.valueOf(wrow.modelData)
+            color: root.dim
+            font.family: Type.sans
+            font.features: Type.features
+            font.pixelSize: 11
+            elide: Text.ElideRight
+          }
+        }
+      }
+    }
+    Text {
+      visible: root.waiting.length > root.waitingMax
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      text: "+" + (root.waiting.length - root.waitingMax) + " more waiting"
+      color: root.dim
+      font.family: Type.sans
+      font.pixelSize: 11
     }
   }
 

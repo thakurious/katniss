@@ -35,7 +35,7 @@ stamped with when it is heard.
 - **Quiet** (Do Not Disturb, a recorded call): text only, no light, no sound. **Reduce Motion**: the ribbon is a still
   line whose brightness steps with the level; the comet is a still edge; no shake, no motes.
 - **Rest costs nothing**: the shaders draw only while visible; the `FrameAnimation` runs only while something moves.
-- A click on the pill opens the Assistant view; another activity (a timer) rides in the bubble beside her.
+- A click on the pill opens the Assistant view; another activity without buttons rides in the bubble beside her, one with buttons (a timer, the meeting review) in its own row under her, and while something `needs_you` she shrinks to her one line (see `Island`).
 - Older panels (no `island-voice`) show the activity's title, subtitle and buttons, as before.
 
 **Minimized** (A28.3; `voice.mini`): every state is one line, 34 px high, as wide as its words (120-460 px), centred under
