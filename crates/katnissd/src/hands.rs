@@ -1524,6 +1524,25 @@ fn action_screen(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResul
 
 // ---- root ----------------------------------------------------------------------------------------------------------
 
+/// Root calls are started by the user's systemd manager, not as children of this daemon: its unit sets
+/// `NoNewPrivileges=yes` (kept), and with that flag `sudo` and `pkexec` can't escalate. `--pipe --wait` brings the output
+/// and the exit code back.
+fn via_manager(argv: Vec<String>) -> Vec<String> {
+    [
+        "systemd-run",
+        "--user",
+        "--pipe",
+        "--wait",
+        "--quiet",
+        "--collect",
+        "--",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(argv)
+    .collect()
+}
+
 fn helper_installed() -> bool {
     #[cfg(test)]
     {
@@ -1637,7 +1656,7 @@ fn action_root(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult 
     argv.extend(args);
     let out = machine()
         .run(&Run {
-            argv,
+            argv: via_manager(argv),
             timeout: Some(Duration::from_secs(300)),
             ..Run::default()
         })
@@ -1685,12 +1704,12 @@ fn action_sudo(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult 
     let began = Instant::now();
     let out = machine()
         .run(&Run {
-            argv: vec![
+            argv: via_manager(vec![
                 "pkexec".into(),
                 "/usr/bin/bash".into(),
                 "-c".into(),
                 line.to_string(),
-            ],
+            ]),
             cwd: Some(cwd),
             timeout: Some(Duration::from_secs(300)),
             ..Run::default()

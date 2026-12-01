@@ -800,7 +800,7 @@ fn named_root_actions_need_the_helper_and_the_helper_checks_again() {
     assert_eq!(r["ran"], true, "{r}");
     assert_eq!(
         ran(&f),
-        vec!["sudo -n /usr/local/lib/katniss/katniss-root journal --lines 20"]
+        vec!["systemd-run --user --pipe --wait --quiet --collect -- sudo -n /usr/local/lib/katniss/katniss-root journal --lines 20"]
     );
     // Restarting a service is a process rail; installing is an install rail: previews first.
     let p = op(&d, &m(json!({"action": "root", "kind": "service", "verb": "restart", "unit": "bluetooth.service"}))).unwrap();
@@ -821,11 +821,11 @@ fn named_root_actions_need_the_helper_and_the_helper_checks_again() {
     yes(&d, &p).unwrap();
     assert_eq!(
         ran(&f).last().unwrap(),
-        "sudo -n /usr/local/lib/katniss/katniss-root service restart bluetooth.service"
+        "systemd-run --user --pipe --wait --quiet --collect -- sudo -n /usr/local/lib/katniss/katniss-root service restart bluetooth.service"
     );
     // sudo's own "no" (the sudoers line is missing) is said in words, not as an exit code.
     f.answer(
-        "sudo -n",
+        "systemd-run",
         Out {
             code: Some(1),
             stderr: "sudo: a password is required".into(),
@@ -841,7 +841,7 @@ fn named_root_actions_need_the_helper_and_the_helper_checks_again() {
         "{r}"
     );
     f.answer(
-        "sudo -n",
+        "systemd-run",
         Out {
             code: Some(0),
             ..Out::default()
@@ -887,19 +887,31 @@ fn any_other_root_command_is_a_preview_and_runs_through_pkexec_so_the_password_i
         .lock()
         .unwrap()
         .iter()
-        .find(|c| c.argv[0] == "pkexec")
+        .find(|c| c.argv.iter().any(|a| a == "pkexec"))
         .cloned()
         .unwrap();
     assert_eq!(
         call.argv,
-        ["pkexec", "/usr/bin/bash", "-c", "pacman -Syu --noconfirm"]
+        [
+            "systemd-run",
+            "--user",
+            "--pipe",
+            "--wait",
+            "--quiet",
+            "--collect",
+            "--",
+            "pkexec",
+            "/usr/bin/bash",
+            "-c",
+            "pacman -Syu --noconfirm"
+        ]
     );
     assert!(call.stdin.is_none());
     assert_eq!(log(&d).read(1, None, None)[0]["tier"], "ran_after_yes");
     // A dismissed dialog is said, not hidden.
     let f = fake();
     f.answer(
-        "pkexec",
+        "systemd-run",
         Out {
             code: Some(126),
             ..Out::default()
