@@ -823,6 +823,30 @@ fn named_root_actions_need_the_helper_and_the_helper_checks_again() {
         ran(&f).last().unwrap(),
         "sudo -n /usr/local/lib/katniss/katniss-root service restart bluetooth.service"
     );
+    // sudo's own "no" (the sudoers line is missing) is said in words, not as an exit code.
+    f.answer(
+        "sudo -n",
+        Out {
+            code: Some(1),
+            stderr: "sudo: a password is required".into(),
+            ..Out::default()
+        },
+    );
+    let r = op(&d, &m(json!({"action": "root", "kind": "journal"}))).unwrap();
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .contains("permission line isn't there"),
+        "{r}"
+    );
+    f.answer(
+        "sudo -n",
+        Out {
+            code: Some(0),
+            ..Out::default()
+        },
+    );
     // What the helper would refuse is refused here before it is asked.
     for call in [
         json!({"action": "root", "kind": "service", "verb": "restart", "unit": "katnissd.service"}),

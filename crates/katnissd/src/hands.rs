@@ -1531,8 +1531,8 @@ fn helper_installed() -> bool {
     }
     #[cfg(not(test))]
     {
+        // /etc/sudoers.d is root-only: the line can't be seen from here, so a missing one shows up as sudo's own answer below.
         std::path::Path::new(katniss_root::HELPER_PATH).is_file()
-            && std::path::Path::new(katniss_root::SUDOERS_PATH).exists()
     }
 }
 
@@ -1644,6 +1644,8 @@ fn action_root(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult 
         .map_err(|e| (Code::Io, e.to_string()))?;
     let said = if out.ok() {
         format!("Done: {}.", action.words())
+    } else if out.stderr.contains("password is required") || out.stderr.contains("not allowed") {
+        "Root says no: its permission line isn't there. Run `katniss setup root` and type your password in the system's dialog.".to_string()
     } else {
         format!(
             "That failed (exit {}).",

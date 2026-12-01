@@ -1030,7 +1030,10 @@ mod tests {
     #[test]
     fn a_running_routine_is_named_for_the_bar_until_its_run_ends() {
         running().lock().unwrap().insert(9_901);
-        names().lock().unwrap().insert(9_901, "Slack product issues".into());
+        names()
+            .lock()
+            .unwrap()
+            .insert(9_901, "Slack product issues".into());
         assert!(running_names().contains(&"Slack product issues".to_string()));
         assert_eq!(
             super::super::bar_state()["running"],
