@@ -722,9 +722,9 @@ fn assistant_call(
         (Target::Katniss, req.op.clone(), req.params.clone())
     };
     // A turn from the phone (A33.4): what only the laptop may do is refused when she calls it, with the words the phone shows.
-    if target == Target::Katniss
-        && crate::assistant::director::phone_turn()
-        && crate::phone::verdict_of_call(&op, &params) == katniss_core::phone::Verdict::Laptop
+    if crate::assistant::director::phone_turn()
+        && crate::phone::verdict_of_target(target, &op, &params)
+            == katniss_core::phone::Verdict::Laptop
     {
         return proto::err_reason(
             Some(req.id),

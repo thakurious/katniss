@@ -71,22 +71,33 @@ fn qr(args: &[&str], text: &str) -> Option<std::process::Output> {
 pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<ExitCode> {
     let mut c = Client::connect(&paths.socket())?;
     match cmd {
-        PhoneCmd::Pair { svg, png, no_wait } => return pair(cli, &mut c, svg.as_deref(), png.as_deref(), *no_wait),
+        PhoneCmd::Pair { svg, png, no_wait } => {
+            return pair(cli, &mut c, svg.as_deref(), png.as_deref(), *no_wait)
+        }
         PhoneCmd::Approve { pairing, no } => {
             let id = match pairing {
                 Some(p) => *p,
                 None => {
                     let l = c.call("phone", json!({"action": "list"}))?;
-                    let ids: Vec<i64> = l["asking"].as_array().into_iter().flatten().filter_map(|a| a["pairing"].as_i64()).collect();
+                    let ids: Vec<i64> = l["asking"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| a["pairing"].as_i64())
+                        .collect();
                     match ids.as_slice() {
                         [one] => *one,
                         [] => bail!("no phone is waiting for your yes"),
-                        _ => bail!("more than one phone is waiting: name it (`katniss phone list`)"),
+                        _ => {
+                            bail!("more than one phone is waiting: name it (`katniss phone list`)")
+                        }
                     }
                 }
             };
             let r = c.call("phone_approve", json!({"pairing": id, "yes": !no}))?;
-            crate::print(cli.json, &r, || format!("{}\n", r["said"].as_str().unwrap_or("Done.")));
+            crate::print(cli.json, &r, || {
+                format!("{}\n", r["said"].as_str().unwrap_or("Done."))
+            });
         }
         PhoneCmd::List => {
             let r = c.call("phone", json!({"action": "list"}))?;
@@ -94,7 +105,9 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<Ex
         }
         PhoneCmd::Revoke { device } => {
             let r = c.call("phone", json!({"action": "revoke", "device": device}))?;
-            crate::print(cli.json, &r, || format!("{}\n", r["said"].as_str().unwrap_or("Removed.")));
+            crate::print(cli.json, &r, || {
+                format!("{}\n", r["said"].as_str().unwrap_or("Removed."))
+            });
         }
         PhoneCmd::Status => {
             let r = c.call("phone", json!({"action": "list"}))?;
@@ -109,8 +122,16 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<Ex
                 format!(
                     "phone.enabled: {}\nserved name: {}\ngateway: {} ({})\n{}",
                     cfg.phone.enabled,
-                    if cfg.phone.host.is_empty() { "(not set: only localhost)" } else { &cfg.phone.host },
-                    if up { "running" } else { "not running (systemctl --user start katniss-gateway)" },
+                    if cfg.phone.host.is_empty() {
+                        "(not set: only localhost)"
+                    } else {
+                        &cfg.phone.host
+                    },
+                    if up {
+                        "running"
+                    } else {
+                        "not running (systemctl --user start katniss-gateway)"
+                    },
                     sock.display(),
                     list_text(&r)
                 )
@@ -118,11 +139,15 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &PhoneCmd) -> anyhow::Result<Ex
         }
         PhoneCmd::Pause { minutes } => {
             let r = c.call("phone", json!({"action": "pause", "minutes": minutes}))?;
-            crate::print(cli.json, &r, || format!("{}\n", r["said"].as_str().unwrap_or("Paused.")));
+            crate::print(cli.json, &r, || {
+                format!("{}\n", r["said"].as_str().unwrap_or("Paused."))
+            });
         }
         PhoneCmd::Resume => {
             let r = c.call("phone", json!({"action": "resume"}))?;
-            crate::print(cli.json, &r, || format!("{}\n", r["said"].as_str().unwrap_or("Resumed.")));
+            crate::print(cli.json, &r, || {
+                format!("{}\n", r["said"].as_str().unwrap_or("Resumed."))
+            });
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -136,13 +161,19 @@ fn list_text(r: &Value) -> String {
             d["id"].as_str().unwrap_or(""),
             d["name"].as_str().unwrap_or(""),
             d["kind"].as_str().unwrap_or(""),
-            d["seen"].as_i64().map_or("never".to_string(), |t| format!("{t} (unix time)"))
+            d["seen"]
+                .as_i64()
+                .map_or("never".to_string(), |t| format!("{t} (unix time)"))
         ));
     }
     for a in r["asking"].as_array().into_iter().flatten() {
         out.push_str(&format!(
             "waiting for your yes: #{} {} ({} {})   `katniss phone approve {}`\n",
-            a["pairing"], a["name"].as_str().unwrap_or(""), a["login"].as_str().unwrap_or(""), a["ip"].as_str().unwrap_or(""), a["pairing"]
+            a["pairing"],
+            a["name"].as_str().unwrap_or(""),
+            a["login"].as_str().unwrap_or(""),
+            a["ip"].as_str().unwrap_or(""),
+            a["pairing"]
         ));
     }
     if out.is_empty() {
@@ -154,7 +185,13 @@ fn list_text(r: &Value) -> String {
     out
 }
 
-fn pair(cli: &crate::Cli, c: &mut Client, svg: Option<&std::path::Path>, png: Option<&std::path::Path>, no_wait: bool) -> anyhow::Result<ExitCode> {
+fn pair(
+    cli: &crate::Cli,
+    c: &mut Client,
+    svg: Option<&std::path::Path>,
+    png: Option<&std::path::Path>,
+    no_wait: bool,
+) -> anyhow::Result<ExitCode> {
     let r = c.call("phone", json!({"action": "pair"}))?;
     let code = r["shown"].as_str().unwrap_or("").to_string();
     let url = r["url"].as_str().map(str::to_string);
@@ -174,7 +211,9 @@ fn pair(cli: &crate::Cli, c: &mut Client, svg: Option<&std::path::Path>, png: Op
         }
     }
     if let (Some(u), Some(path)) = (&url, svg) {
-        match r["qr_svg"].as_str().map(str::to_string).or_else(|| qr(&["-t", "SVG", "-o", "-"], u).map(|o| String::from_utf8_lossy(&o.stdout).to_string())) {
+        match r["qr_svg"].as_str().map(str::to_string).or_else(|| {
+            qr(&["-t", "SVG", "-o", "-"], u).map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        }) {
             Some(s) => {
                 std::fs::write(path, s)?;
                 println!("QR written to {}", path.display());
@@ -183,8 +222,21 @@ fn pair(cli: &crate::Cli, c: &mut Client, svg: Option<&std::path::Path>, png: Op
         }
     }
     if let (Some(u), Some(path)) = (&url, png) {
-        let ok = Command::new(qrencode()).args(["-t", "PNG", "-o"]).arg(path).arg(u).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        println!("{}", if ok { format!("QR written to {}", path.display()) } else { "Couldn't write the PNG: qrencode isn't installed.".into() });
+        let ok = Command::new(qrencode())
+            .args(["-t", "PNG", "-o"])
+            .arg(path)
+            .arg(u)
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        println!(
+            "{}",
+            if ok {
+                format!("QR written to {}", path.display())
+            } else {
+                "Couldn't write the PNG: qrencode isn't installed.".into()
+            }
+        );
     }
     if (svg.is_some() || png.is_some()) && url.is_none() {
         println!("No QR image: set phone.host (the name `tailscale serve` answers to) first.");
@@ -199,7 +251,12 @@ fn pair(cli: &crate::Cli, c: &mut Client, svg: Option<&std::path::Path>, png: Op
         let l = c.call("phone", json!({"action": "list"}))?;
         if let Some(a) = l["asking"].as_array().and_then(|a| a.first()) {
             let id = a["pairing"].as_i64().unwrap_or(0);
-            print!("A phone named {} is pairing from {} {}. Allow? [y/N] ", a["name"].as_str().unwrap_or("?"), a["login"].as_str().unwrap_or(""), a["ip"].as_str().unwrap_or(""));
+            print!(
+                "A phone named {} is pairing from {} {}. Allow? [y/N] ",
+                a["name"].as_str().unwrap_or("?"),
+                a["login"].as_str().unwrap_or(""),
+                a["ip"].as_str().unwrap_or("")
+            );
             std::io::stdout().flush()?;
             let mut line = String::new();
             std::io::stdin().lock().read_line(&mut line)?;

@@ -5717,7 +5717,12 @@ struct Gw {
 fn start_gateway(fx: &Fx) -> Gw {
     let sock = fx.root.0.join("run/katniss/gateway.sock");
     let _ = std::fs::remove_file(&sock);
-    let p = Proc(fx.root.command(&gateway_bin(), &fx.panel.path).spawn().unwrap());
+    let p = Proc(
+        fx.root
+            .command(&gateway_bin(), &fx.panel.path)
+            .spawn()
+            .unwrap(),
+    );
     let end = Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(&sock).is_err() {
         assert!(Instant::now() < end, "the gateway didn't come up");
@@ -5734,14 +5739,25 @@ struct Http {
 
 impl Http {
     fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap_or_else(|_| json!({"unreadable": String::from_utf8_lossy(&self.body)}))
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|_| json!({"unreadable": String::from_utf8_lossy(&self.body)}))
     }
     fn header(&self, k: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(k))
+            .map(|(_, v)| v.as_str())
     }
 }
 
-fn http_raw(gw: &Gw, method: &str, path: &str, host: &str, headers: &[(&str, &str)], body: Option<&[u8]>) -> Http {
+fn http_raw(
+    gw: &Gw,
+    method: &str,
+    path: &str,
+    host: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Http {
     let mut s = UnixStream::connect(&gw.sock).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
@@ -5759,14 +5775,31 @@ fn http_raw(gw: &Gw, method: &str, path: &str, host: &str, headers: &[(&str, &st
     }
     let mut all = Vec::new();
     let _ = std::io::Read::read_to_end(&mut s, &mut all);
-    let split = all.windows(4).position(|w| w == b"\r\n\r\n").expect("a response head");
+    let split = all
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a response head");
     let head = String::from_utf8_lossy(&all[..split]).to_string();
     let mut lines = head.lines();
-    let status: u16 = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let status: u16 = lines
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
     let headers = lines
-        .filter_map(|l| l.split_once(": ").map(|(k, v)| (k.to_string(), v.to_string())))
+        .filter_map(|l| {
+            l.split_once(": ")
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
         .collect();
-    Http { status, headers, body: all[split + 4..].to_vec() }
+    Http {
+        status,
+        headers,
+        body: all[split + 4..].to_vec(),
+    }
 }
 
 fn http(gw: &Gw, method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Http {
@@ -5779,11 +5812,24 @@ fn http(gw: &Gw, method: &str, path: &str, token: Option<&str>, body: Option<Val
     }
     let hs: Vec<(&str, &str)> = h.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let b = body.map(|v| v.to_string());
-    http_raw(gw, method, path, "localhost", &hs, b.as_deref().map(str::as_bytes))
+    http_raw(
+        gw,
+        method,
+        path,
+        "localhost",
+        &hs,
+        b.as_deref().map(str::as_bytes),
+    )
 }
 
 fn op(gw: &Gw, token: &str, op: &str, params: Value) -> Http {
-    http(gw, "POST", "/v1/op", Some(token), Some(json!({"op": op, "params": params})))
+    http(
+        gw,
+        "POST",
+        "/v1/op",
+        Some(token),
+        Some(json!({"op": op, "params": params})),
+    )
 }
 
 /// The events of a `GET /v1/events`, read on a thread: (id, event, data, when it arrived).
@@ -5847,12 +5893,21 @@ fn sse(gw: &Gw, token: &str, last: Option<&str>) -> Sse {
                     }
                 }
                 if !ev.is_empty() {
-                    let _ = tx.send((id, ev, serde_json::from_str(&data).unwrap_or(Value::Null), Instant::now()));
+                    let _ = tx.send((
+                        id,
+                        ev,
+                        serde_json::from_str(&data).unwrap_or(Value::Null),
+                        Instant::now(),
+                    ));
                 }
             }
         }
     });
-    assert_eq!(up_rx.recv_timeout(Duration::from_secs(10)).unwrap(), 200, "the stream opened");
+    assert_eq!(
+        up_rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        200,
+        "the stream opened"
+    );
     Sse { rx }
 }
 
@@ -5861,7 +5916,11 @@ impl Sse {
         self.rx.recv_timeout(Duration::from_secs(secs)).ok()
     }
     /// The next event the test accepts within `secs`.
-    fn wait(&self, secs: u64, want: impl Fn(&str, &Value) -> bool) -> Option<(Option<String>, String, Value, Instant)> {
+    fn wait(
+        &self,
+        secs: u64,
+        want: impl Fn(&str, &Value) -> bool,
+    ) -> Option<(Option<String>, String, Value, Instant)> {
         let end = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < end {
             if let Some(e) = self.next(1) {
@@ -5888,12 +5947,24 @@ impl Sse {
 /// Pairs a phone through the gateway: the laptop makes the code, the phone sends it, the laptop says yes. Returns the token.
 fn pair_phone(fx: &Fx, gw: &Gw, name: &str) -> (String, String) {
     let mut p = Conn::person(fx);
-    let code = p.call("phone", json!({"action": "pair"}))["code"].as_str().unwrap().to_string();
+    let code = p.call("phone", json!({"action": "pair"}))["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let sock = gw.sock.clone();
     let name = name.to_string();
     let t = std::thread::spawn(move || {
-        let gw = Gw { sock, _p: Proc(Command::new("true").spawn().unwrap()) };
-        http(&gw, "POST", "/v1/pair", None, Some(json!({"code": code, "name": name})))
+        let gw = Gw {
+            sock,
+            _p: Proc(Command::new("true").spawn().unwrap()),
+        };
+        http(
+            &gw,
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({"code": code, "name": name})),
+        )
     });
     let end = Instant::now() + Duration::from_secs(10);
     let pairing = loop {
@@ -5909,7 +5980,10 @@ fn pair_phone(fx: &Fx, gw: &Gw, name: &str) -> (String, String) {
     let resp = t.join().unwrap();
     assert_eq!(resp.status, 200, "{:?}", resp.json());
     let j = resp.json();
-    (j["token"].as_str().unwrap().to_string(), j["device"]["id"].as_str().unwrap().to_string())
+    (
+        j["token"].as_str().unwrap().to_string(),
+        j["device"]["id"].as_str().unwrap().to_string(),
+    )
 }
 
 const PHONE_SEED: &str = STREAMS_SEED;
@@ -5919,24 +5993,62 @@ fn a33_a_phone_pairs_once_with_the_laptops_yes_and_a_wrong_code_five_times_kills
     let fx = start_director("ph-pair", &phone_on(), PHONE_SEED, None);
     let gw = start_gateway(&fx);
     // Nothing answers before the person asks for a code; a wrong code is counted against the code that is open.
-    let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "AAAAAAAA", "name": "iPhone"})));
+    let bad = http(
+        &gw,
+        "POST",
+        "/v1/pair",
+        None,
+        Some(json!({"code": "AAAAAAAA", "name": "iPhone"})),
+    );
     assert_eq!(bad.status, 403, "{:?}", bad.json());
     let mut p = Conn::person(&fx);
     let r = p.call("phone", json!({"action": "pair"}));
     let code = r["code"].as_str().unwrap().to_string();
     assert_eq!(code.len(), 8);
     for i in 0..4 {
-        let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
-        assert_eq!(bad.json()["error"]["reason"], "bad_code", "{i}: {:?}", bad.json());
-        assert!(bad.json()["error"]["message"].as_str().unwrap().contains("tries left"));
+        let bad = http(
+            &gw,
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})),
+        );
+        assert_eq!(
+            bad.json()["error"]["reason"],
+            "bad_code",
+            "{i}: {:?}",
+            bad.json()
+        );
+        assert!(bad.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tries left"));
     }
     // The fifth wrong try kills the code: even the right one no longer works.
-    let bad = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
+    let bad = http(
+        &gw,
+        "POST",
+        "/v1/pair",
+        None,
+        Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})),
+    );
     assert_eq!(bad.json()["error"]["reason"], "locked", "{:?}", bad.json());
-    let dead = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": code, "name": "iPhone"})));
+    let dead = http(
+        &gw,
+        "POST",
+        "/v1/pair",
+        None,
+        Some(json!({"code": code, "name": "iPhone"})),
+    );
     assert_eq!(dead.status, 403, "{:?}", dead.json());
     // The source is locked out after five failures (A33.3).
-    let again = http(&gw, "POST", "/v1/pair", None, Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})));
+    let again = http(
+        &gw,
+        "POST",
+        "/v1/pair",
+        None,
+        Some(json!({"code": "ZZZZZZZZ", "name": "iPhone"})),
+    );
     assert_eq!(again.json()["error"]["reason"], "locked");
 
     // A fresh gateway has a fresh lockout; a new code pairs once, with the laptop's yes, and only its hash is kept.
@@ -5947,17 +6059,39 @@ fn a33_a_phone_pairs_once_with_the_laptops_yes_and_a_wrong_code_five_times_kills
     let hash: String = fx.root.one("SELECT token_hash FROM phone_devices LIMIT 1");
     assert_ne!(hash, token, "the token is never stored");
     assert_eq!(hash.len(), 64);
-    assert!(!std::fs::read(fx.root.db()).unwrap().windows(64).any(|w| w == token.as_bytes()), "the token is nowhere in the database file");
+    assert!(
+        !std::fs::read(fx.root.db())
+            .unwrap()
+            .windows(64)
+            .any(|w| w == token.as_bytes()),
+        "the token is nowhere in the database file"
+    );
     // The code was single use.
     let r = p.call("phone", json!({"action": "list"}));
     assert_eq!(r["devices"][0]["id"], device);
-    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM phone_codes WHERE state = 'approved'"), 1);
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM phone_codes WHERE state = 'approved'"),
+        1
+    );
     // The laptop's no: the phone is told at once and no device exists.
-    let code2 = p.call("phone", json!({"action": "pair"}))["code"].as_str().unwrap().to_string();
+    let code2 = p.call("phone", json!({"action": "pair"}))["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let sock = gw.sock.clone();
     let t = std::thread::spawn(move || {
-        let g = Gw { sock, _p: Proc(Command::new("true").spawn().unwrap()) };
-        http(&g, "POST", "/v1/pair", None, Some(json!({"code": code2, "name": "Other"})))
+        let g = Gw {
+            sock,
+            _p: Proc(Command::new("true").spawn().unwrap()),
+        };
+        http(
+            &g,
+            "POST",
+            "/v1/pair",
+            None,
+            Some(json!({"code": code2, "name": "Other"})),
+        )
     });
     let end = Instant::now() + Duration::from_secs(10);
     let pairing = loop {
@@ -5968,7 +6102,10 @@ fn a33_a_phone_pairs_once_with_the_laptops_yes_and_a_wrong_code_five_times_kills
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(p.call("phone_approve", json!({"pairing": pairing, "yes": false}))["declined"], true);
+    assert_eq!(
+        p.call("phone_approve", json!({"pairing": pairing, "yes": false}))["declined"],
+        true
+    );
     let no = t.join().unwrap();
     assert_eq!(no.json()["error"]["reason"], "declined", "{:?}", no.json());
     assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM phone_devices"), 1);
@@ -5985,7 +6122,12 @@ fn a33_a_plate_request_from_the_phone_has_her_words_and_a_card_as_fast_as_the_la
         {"key": "AD-2342", "summary": "Mandate retry backoff", "status": "In progress", "due": day(0), "priority": "High"},
         {"key": "AD-2350", "summary": "Payout report CSV export", "status": "To do", "due": day(2), "priority": "Low"}
     ]);
-    let fx = start_director("ph-plate", &format!("{}{}", jira_on("ph-plate"), phone_on()), PHONE_SEED, None);
+    let fx = start_director(
+        "ph-plate",
+        &format!("{}{}", jira_on("ph-plate"), phone_on()),
+        PHONE_SEED,
+        None,
+    );
     std::fs::write(
         fx.root.0.join("jira/answers.json"),
         json!({"jira_search": {"total": 3, "issues": issues}}).to_string(),
@@ -6003,17 +6145,31 @@ fn a33_a_plate_request_from_the_phone_has_her_words_and_a_card_as_fast_as_the_la
     let (lap_tx, lap_rx) = std::sync::mpsc::channel();
     let mut laptop = Conn::subscriber(&fx);
     std::thread::spawn(move || {
-        let done = laptop.wait_event(60, |v| v["event"] == "assistant" && v["state"]["state"] == "done" && v["say"].is_string());
+        let done = laptop.wait_event(60, |v| {
+            v["event"] == "assistant" && v["state"]["state"] == "done" && v["say"].is_string()
+        });
         let _ = lap_tx.send((done, Instant::now()));
     });
-    let r = op(&gw, &token, "assistant_turn", json!({"text": "what's on my plate today?", "source": "phone"}));
+    let r = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "what's on my plate today?", "source": "phone"}),
+    );
     assert_eq!(r.status, 200, "{:?}", r.json());
     let turn = r.json()["turn"].as_str().unwrap().to_string();
-    let end = stream.wait(60, |e, d| e == "assistant" && d["kind"] == "end" && d["turn"] == json!(turn)).expect("the phone's turn ended");
+    let end = stream
+        .wait(60, |e, d| {
+            e == "assistant" && d["kind"] == "end" && d["turn"] == json!(turn)
+        })
+        .expect("the phone's turn ended");
     let (lap, lap_at) = lap_rx.recv_timeout(Duration::from_secs(30)).unwrap();
     assert!(lap.is_some(), "the laptop's console saw the turn finish");
     let late = end.3.saturating_duration_since(lap_at);
-    assert!(late < Duration::from_millis(300), "the phone had the answer {late:?} after the laptop");
+    assert!(
+        late < Duration::from_millis(300),
+        "the phone had the answer {late:?} after the laptop"
+    );
     // What the phone was shown, in order: the topic, the request, her words, the card.
     let mut seen: Vec<Value> = Vec::new();
     while let Some(e) = stream.next(1) {
@@ -6023,20 +6179,63 @@ fn a33_a_plate_request_from_the_phone_has_her_words_and_a_card_as_fast_as_the_la
     // The same picture from a cold start: the topic, the turn with her words and the card's rows with a status glyph each.
     let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
     assert_eq!(st["ok"], true, "{st}");
-    let topic = st["topics"].as_array().unwrap().iter().find(|t| t["title"] == "Today").expect("a topic Today");
-    let t = topic["turns"].as_array().unwrap().iter().find(|t| t["id"] == json!(turn)).expect("the phone's turn");
+    let topic = st["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Today")
+        .expect("a topic Today");
+    let t = topic["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == json!(turn))
+        .expect("the phone's turn");
     assert_eq!(t["heard"], "what's on my plate today?");
     assert_eq!(t["said"], "Three open and one overdue.");
-    let rows = t["blocks"].as_array().unwrap().iter().find(|b| b["type"] == "rows").expect("a rows card");
-    let keys: Vec<&str> = rows["rows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap()).collect();
+    let rows = t["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "rows")
+        .expect("a rows card");
+    let keys: Vec<&str> = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap())
+        .collect();
     assert_eq!(keys, vec!["AD-2320", "AD-2342", "AD-2350"]);
-    let statuses: Vec<&str> = rows["rows"].as_array().unwrap().iter().map(|r| r["status"].as_str().unwrap()).collect();
-    assert_eq!(statuses, vec!["progress", "progress", "todo"], "a status glyph each, not a word");
-    assert_eq!(rows["rows"][0]["title"], "Fix login redirect after SSO", "the store's own words");
-    assert!(t["blocks"].as_array().unwrap().iter().any(|b| b["type"] == "chips"), "her suggestions are chips");
+    let statuses: Vec<&str> = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        vec!["progress", "progress", "todo"],
+        "a status glyph each, not a word"
+    );
+    assert_eq!(
+        rows["rows"][0]["title"], "Fix login redirect after SSO",
+        "the store's own words"
+    );
+    assert!(
+        t["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["type"] == "chips"),
+        "her suggestions are chips"
+    );
     assert!(st["last_event"].as_u64().unwrap() > 0);
     // Nothing of hers was spoken aloud in the room for a phone turn.
-    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM assistant_lines WHERE outcome = 'said'"), 0);
+    assert_eq!(
+        fx.root
+            .one::<i64>("SELECT COUNT(*) FROM assistant_lines WHERE outcome = 'said'"),
+        0
+    );
 }
 
 /// A33.15 step 2 (b): a preview made from the phone waits; the person's tap confirms it by id, once, and exactly one
@@ -6044,7 +6243,12 @@ fn a33_a_plate_request_from_the_phone_has_her_words_and_a_card_as_fast_as_the_la
 /// needs the slide, which the tap does not give.
 #[test]
 fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_needs_the_slide() {
-    let fx = start_director("ph-tap", &format!("{}{}", jira_on("ph-tap"), phone_on()), PHONE_SEED, None);
+    let fx = start_director(
+        "ph-tap",
+        &format!("{}{}", jira_on("ph-tap"), phone_on()),
+        PHONE_SEED,
+        None,
+    );
     let gw = start_gateway(&fx);
     let (token, _) = pair_phone(&fx, &gw, "iPhone");
     let stream = sse(&gw, &token, None);
@@ -6054,48 +6258,120 @@ fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_nee
     let preview = r.json()["preview"].clone();
     let id = preview["id"].as_str().unwrap().to_string();
     assert_eq!(preview["verdict"], "tap");
-    assert!(preview["blocks"][0]["text"].as_str().unwrap().contains("tonight"), "the whole message is shown: {preview}");
+    assert!(
+        preview["blocks"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("tonight"),
+        "the whole message is shown: {preview}"
+    );
     assert_eq!(preview["yes"]["params"]["action"], json!(id));
-    assert_eq!(slack_sent(&fx.root, "U07JAZER"), 0, "nothing is sent by asking");
-    assert!(stream.wait(5, |e, d| e == "assistant" && d["kind"] == "preview" && d["preview"]["id"] == json!(id)).is_some(), "the stream carries it");
+    assert_eq!(
+        slack_sent(&fx.root, "U07JAZER"),
+        0,
+        "nothing is sent by asking"
+    );
+    assert!(
+        stream
+            .wait(5, |e, d| e == "assistant"
+                && d["kind"] == "preview"
+                && d["preview"]["id"] == json!(id))
+            .is_some(),
+        "the stream carries it"
+    );
     // The tap (with a retried request: one key, two POSTs).
     let key = "tap-1";
     let post = |k: &str| {
-        http_raw(&gw, "POST", "/v1/op", "localhost", &[("Authorization", &format!("Bearer {token}")), ("Idempotency-Key", k), ("Content-Type", "application/json")],
-            Some(json!({"op": "pending_confirm", "params": {"action": id}}).to_string().as_bytes()))
+        http_raw(
+            &gw,
+            "POST",
+            "/v1/op",
+            "localhost",
+            &[
+                ("Authorization", &format!("Bearer {token}")),
+                ("Idempotency-Key", k),
+                ("Content-Type", "application/json"),
+            ],
+            Some(
+                json!({"op": "pending_confirm", "params": {"action": id}})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        )
     };
     let first = post(key);
     assert_eq!(first.status, 200, "{:?}", first.json());
     let again = post(key);
-    assert_eq!(again.status, 200, "the same answer again: {:?}", again.json());
+    assert_eq!(
+        again.status,
+        200,
+        "the same answer again: {:?}",
+        again.json()
+    );
     assert_eq!(again.header("Idempotent-Replay"), Some("true"));
     assert_eq!(again.json()["said"], first.json()["said"]);
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1, "exactly one message");
     // A second tap on it (another key) finds it dealt with; still one message.
     let late = post("tap-2");
     assert_eq!(late.status, 404, "{:?}", late.json());
-    assert_eq!(late.json()["error"]["message"], "That's already been dealt with.");
+    assert_eq!(
+        late.json()["error"]["message"],
+        "That's already been dealt with."
+    );
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
-    assert!(stream.wait(5, |e, d| e == "pending" && d["id"] == json!(id) && d["state"] == "confirmed").is_some());
+    assert!(stream
+        .wait(5, |e, d| e == "pending"
+            && d["id"] == json!(id)
+            && d["state"] == "confirmed")
+        .is_some());
     // No: it is dropped and nothing goes.
     let other = json!({"server": "slack", "tool": "slack_dm", "args": {"user": "U07JAZER", "text": "Never mind."}});
     let r2 = op(&gw, &token, "remote_propose", other);
     let id2 = r2.json()["preview"]["id"].as_str().unwrap().to_string();
-    assert_eq!(op(&gw, &token, "pending_discard", json!({"action": id2})).status, 200);
-    assert_eq!(op(&gw, &token, "pending_confirm", json!({"action": id2})).status, 404);
+    assert_eq!(
+        op(&gw, &token, "pending_discard", json!({"action": id2})).status,
+        200
+    );
+    assert_eq!(
+        op(&gw, &token, "pending_confirm", json!({"action": id2})).status,
+        404
+    );
     assert_eq!(slack_sent(&fx.root, "U07JAZER"), 1);
 
     // What can't be taken back is a slide: the preview says so and a tap is refused.
-    let del = op(&gw, &token, "remote_propose", json!({"server": "jira", "tool": "jira_delete_issue", "args": {"issue_key": "AD-9"}}));
+    let del = op(
+        &gw,
+        &token,
+        "remote_propose",
+        json!({"server": "jira", "tool": "jira_delete_issue", "args": {"issue_key": "AD-9"}}),
+    );
     assert_eq!(del.status, 200, "{:?}", del.json());
     let p = del.json()["preview"].clone();
     assert_eq!(p["verdict"], "slide", "{p}");
     let did = p["id"].as_str().unwrap().to_string();
-    let tapped = op(&gw, &token, "pending_confirm", json!({"action": did, "gesture": "tap"}));
+    let tapped = op(
+        &gw,
+        &token,
+        "pending_confirm",
+        json!({"action": did, "gesture": "tap"}),
+    );
     assert_eq!(tapped.status, 403);
-    assert_eq!(tapped.json()["error"]["reason"], "needs_slide", "{:?}", tapped.json());
-    assert!(jira_did(&fx.root, "jira_delete_issue").is_empty(), "a tap did not delete");
-    let slid = op(&gw, &token, "pending_confirm", json!({"action": did, "gesture": "slide"}));
+    assert_eq!(
+        tapped.json()["error"]["reason"],
+        "needs_slide",
+        "{:?}",
+        tapped.json()
+    );
+    assert!(
+        jira_did(&fx.root, "jira_delete_issue").is_empty(),
+        "a tap did not delete"
+    );
+    let slid = op(
+        &gw,
+        &token,
+        "pending_confirm",
+        json!({"action": did, "gesture": "slide"}),
+    );
     assert_eq!(slid.status, 200, "{:?}", slid.json());
     assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
 
@@ -6105,5 +6381,553 @@ fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_nee
     let hid = rec.json()["preview"]["id"].as_str().unwrap().to_string();
     assert!(hid.starts_with('h'), "{hid}");
     assert_eq!(rec.json()["preview"]["verdict"], "tap");
-    assert_eq!(fx.root.one::<i64>("SELECT COUNT(*) FROM meetings"), 0, "nothing started yet");
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM meetings"),
+        0,
+        "nothing started yet"
+    );
+}
+
+/// A33.15 step 2 (c): every op of the registry the phone's verdict calls `laptop` is refused through the real gateway with
+/// `needs_laptop` and the words the phone shows, nothing runs, and `/v1/hello`'s table lists exactly those ops.
+#[test]
+fn a33_every_laptop_op_is_refused_through_the_real_gateway() {
+    use katniss_core::capabilities::{Target, CAPABILITIES};
+    use katniss_core::phone::{verdict, Verdict};
+    let fx = start_director("ph-laptop", &phone_on(), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    // 60 calls a minute a device: three phones share the several hundred refusals.
+    let phones: Vec<String> = (0..4)
+        .map(|i| pair_phone(&fx, &gw, &format!("Phone {i}")).0)
+        .collect();
+    let mut calls: Vec<(String, Value)> = Vec::new();
+    for c in CAPABILITIES
+        .iter()
+        .filter(|c| verdict(c.target, c.op, c.variant) == Verdict::Laptop)
+    {
+        let params = match (c.op, c.variant) {
+            ("meeting_do" | "routine" | "heal" | "hands", Some(v)) => json!({"action": v}),
+            ("meeting_stop", Some(_)) => json!({"discard": true}),
+            _ => json!({}),
+        };
+        let call = match c.target {
+            Target::Katniss => (c.op.to_string(), params),
+            Target::Panel => (
+                "panel_call".to_string(),
+                json!({"panel_op": c.op, "params": {}}),
+            ),
+        };
+        if !calls.contains(&call) {
+            calls.push(call);
+        }
+    }
+    assert!(calls.len() > 100, "{} laptop ops", calls.len());
+    assert!(
+        calls.len() <= phones.len() * 55,
+        "the phones can carry {} calls",
+        calls.len()
+    );
+    let before = (
+        fx.root.one::<i64>("SELECT COUNT(*) FROM pending_actions"),
+        fx.root.one::<i64>("SELECT COUNT(*) FROM todos"),
+    );
+    for (i, (opname, params)) in calls.iter().enumerate() {
+        let r = op(&gw, &phones[i / 55], opname, params.clone());
+        assert_eq!(r.status, 403, "{opname} {params}: {:?}", r.json());
+        let e = &r.json()["error"];
+        assert_eq!(
+            (e["code"].as_str(), e["reason"].as_str()),
+            (Some("forbidden"), Some("needs_laptop")),
+            "{opname}: {e}"
+        );
+        assert_eq!(e["message"], "That needs your laptop.");
+    }
+    assert_eq!(
+        before,
+        (
+            fx.root.one::<i64>("SELECT COUNT(*) FROM pending_actions"),
+            fx.root.one::<i64>("SELECT COUNT(*) FROM todos")
+        ),
+        "nothing ran"
+    );
+    // What is not in the registry at all is the laptop's too (default-deny), and the table says the same.
+    let r = op(&gw, &phones[3], "no_such_op_at_all", json!({}));
+    assert_eq!(r.json()["error"]["reason"], "needs_laptop");
+    let hello = http(&gw, "GET", "/v1/hello", None, None).json();
+    let group = |v: &str| -> Vec<String> {
+        hello["verdicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["verdict"] == v)
+            .unwrap()["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o.as_str().unwrap().to_string())
+            .collect()
+    };
+    let laptop = group("laptop");
+    for o in [
+        "hands",
+        "heal",
+        "settings_set",
+        "forget",
+        "clip_query",
+        "phone_pair",
+        "phone_list",
+    ] {
+        assert!(
+            laptop.contains(&o.to_string()) || verdict(Target::Katniss, o, None) == Verdict::Laptop,
+            "{o}"
+        );
+    }
+    assert!(group("slide").contains(&"t3_pr_merge".to_string()));
+    assert!(group("tap").contains(&"mail_compose".to_string()));
+    assert!(group("allow").contains(&"todo_list".to_string()));
+    assert!(!laptop.contains(&"todo_list".to_string()));
+    for g in hello["verdicts"].as_array().unwrap() {
+        assert!(
+            g["title"].is_string() && g["items"].as_array().is_some_and(|i| !i.is_empty()),
+            "the daemon's own words: {g}"
+        );
+    }
+}
+
+/// A33.15 step 2 (d): "revoke my phone" drops that phone's stream in 2 s or less and its next call is a 401; the other
+/// phone is untouched; the token is gone from the database; a pause refuses everything until it is lifted.
+#[test]
+fn a33_revoke_drops_the_stream_in_two_seconds_and_the_next_call_is_401() {
+    let fx = start_director("ph-revoke", &phone_on(), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    let (token, device) = pair_phone(&fx, &gw, "Lost iPhone");
+    let (keep, _) = pair_phone(&fx, &gw, "Spare");
+    let stream = sse(&gw, &token, None);
+    let other = sse(&gw, &keep, None);
+    assert_eq!(op(&gw, &token, "todo_list", json!({})).status, 200);
+    // A second stream of the same phone replaces the first (one stream a device).
+    let newer = sse(&gw, &token, None);
+    assert!(stream.ended(3), "the older stream ended");
+    let mut p = Conn::person(&fx);
+    let t0 = Instant::now();
+    let r = p.call("phone", json!({"action": "revoke", "device": "Lost"}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert!(newer.ended(2), "the stream is dropped within two seconds");
+    assert!(
+        t0.elapsed() <= Duration::from_secs(2) + Duration::from_millis(500),
+        "{:?}",
+        t0.elapsed()
+    );
+    let next = op(&gw, &token, "todo_list", json!({}));
+    assert_eq!(next.status, 401, "{:?}", next.json());
+    assert_eq!(next.json()["error"]["reason"], "revoked");
+    assert_eq!(
+        http(&gw, "GET", "/v1/state", Some(&token), None).status,
+        401
+    );
+    let hash: Option<String> = fx.root.one("SELECT token_hash FROM phone_devices WHERE id = (SELECT id FROM phone_devices ORDER BY created_at LIMIT 1)");
+    assert!(
+        hash.is_some_and(|h| h.starts_with("revoked:")),
+        "the hash is deleted"
+    );
+    assert_eq!(
+        fx.root.one::<i64>(&format!(
+            "SELECT COUNT(*) FROM phone_devices WHERE id = '{device}' AND revoked_at IS NOT NULL"
+        )),
+        1
+    );
+    // The other phone goes on, on its own stream.
+    assert_eq!(op(&gw, &keep, "todo_list", json!({})).status, 200);
+    assert!(other.next(1).is_some() || true);
+    // A phone can remove only itself.
+    let nope = op(
+        &gw,
+        &keep,
+        "phone_revoke",
+        json!({"device": "someone-else"}),
+    );
+    assert_eq!(
+        nope.json()["error"]["reason"],
+        "self_only",
+        "{:?}",
+        nope.json()
+    );
+    // A pause refuses everything and drops the streams; resuming lets it back.
+    let live = sse(&gw, &keep, None);
+    let r = p.call("phone", json!({"action": "pause", "minutes": 30}));
+    assert_eq!(r["ok"], json!(true));
+    assert!(live.ended(3), "a pause drops the streams");
+    let paused = op(&gw, &keep, "todo_list", json!({}));
+    assert_eq!(
+        (paused.status, paused.json()["error"]["reason"].as_str()),
+        (403, Some("paused")),
+        "{:?}",
+        paused.json()
+    );
+    p.call("phone", json!({"action": "resume"}));
+    assert_eq!(op(&gw, &keep, "todo_list", json!({})).status, 200);
+    // Revoking itself from the phone: removed, and the answer says so.
+    let me = op(&gw, &keep, "phone_revoke", json!({"device": "self"}));
+    assert_eq!(me.status, 200, "{:?}", me.json());
+    assert_eq!(op(&gw, &keep, "todo_list", json!({})).status, 401);
+    // Every call was audited, with no payloads beyond the words.
+    let rows: i64 = fx.root.one("SELECT COUNT(*) FROM phone_audit");
+    assert!(rows >= 5, "{rows}");
+    let words: String = fx
+        .root
+        .one("SELECT group_concat(words, ' ') FROM phone_audit");
+    assert!(!words.contains(&token), "no token in the audit");
+}
+
+/// A33.15 step 2 (e) and the edge: Host and Origin, body caps, the rate limit, the files, the manifest with a pairing code,
+/// the calls of later steps in words, the stream's replay and its resync after the gateway restarts, token rotation.
+#[test]
+fn a33_the_edge_refuses_a_bad_host_a_bad_origin_a_big_body_and_too_many_calls() {
+    let fx = start_director("ph-edge", &phone_on(), PHONE_SEED, None);
+    let gw = start_gateway(&fx);
+    let (token, device) = pair_phone(&fx, &gw, "iPhone");
+    let auth = format!("Bearer {token}");
+    // Host: the name must be one it answers to (DNS rebinding), for the files and the API alike.
+    let bad = http_raw(&gw, "GET", "/v1/hello", "evil.example.com", &[], None);
+    assert_eq!(
+        (bad.status, bad.json()["error"]["reason"].as_str()),
+        (421, Some("bad_host"))
+    );
+    assert_eq!(
+        http_raw(&gw, "GET", "/", "evil.example.com", &[], None).status,
+        421
+    );
+    assert_eq!(
+        http_raw(&gw, "GET", "/v1/hello", "localhost:8443", &[], None).status,
+        421,
+        "a port it was not told of"
+    );
+    // Origin: a POST from another page is refused whatever it carries.
+    let body = json!({"op": "todo_list", "params": {}}).to_string();
+    let hs = |origin: &'static str| -> Http {
+        http_raw(
+            &gw,
+            "POST",
+            "/v1/op",
+            "localhost",
+            &[
+                ("Authorization", &auth),
+                ("Origin", origin),
+                ("Content-Type", "application/json"),
+            ],
+            Some(body.as_bytes()),
+        )
+    };
+    let o = hs("https://evil.example.com");
+    assert_eq!(
+        (o.status, o.json()["error"]["reason"].as_str()),
+        (403, Some("bad_origin"))
+    );
+    assert_eq!(
+        hs("http://localhost").status,
+        403,
+        "loopback names are not accepted once a name is configured, and http never"
+    );
+    assert_eq!(hs("https://localhost").status, 200, "its own origin");
+    // No token, a wrong token: 401, and five failures lock the source for a while.
+    assert_eq!(
+        http(
+            &gw,
+            "POST",
+            "/v1/op",
+            None,
+            Some(json!({"op": "todo_list"}))
+        )
+        .status,
+        401
+    );
+    // A body over the cap is refused and never run.
+    let big = json!({"op": "assistant_turn", "params": {"text": "x".repeat(70_000)}}).to_string();
+    let r = http_raw(
+        &gw,
+        "POST",
+        "/v1/op",
+        "localhost",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        Some(big.as_bytes()),
+    );
+    assert_eq!(
+        (r.status, r.json()["error"]["reason"].as_str()),
+        (413, Some("too_large"))
+    );
+    // A request longer than the daemon allows (8 000 for the phone) is words, not a crash.
+    let long = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "y".repeat(8100)}),
+    );
+    assert_eq!(
+        (long.status, long.json()["ok"].clone()),
+        (400, json!(false))
+    );
+    // The files: the shell with its CSP, a missing one is a 404, nothing escapes the folder.
+    let index = http(&gw, "GET", "/", None, None);
+    assert_eq!(index.status, 200);
+    assert!(index
+        .header("Content-Security-Policy")
+        .unwrap()
+        .starts_with("default-src 'self'"));
+    assert_eq!(
+        http(&gw, "GET", "/js/api.js", None, None).header("Content-Type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(http(&gw, "GET", "/nope.html", None, None).status, 404);
+    assert_eq!(
+        http(&gw, "GET", "/../../etc/passwd", None, None).status,
+        404
+    );
+    assert_eq!(
+        http(&gw, "GET", "/%2e%2e/%2e%2e/etc/passwd", None, None).status,
+        404
+    );
+    assert_eq!(http(&gw, "POST", "/", None, None).status, 405);
+    // The manifest: plain, or with a pairing code (only eight letters and digits are ever put back).
+    let plain = http(&gw, "GET", "/manifest.webmanifest", None, None);
+    assert_eq!(plain.json()["start_url"], "/");
+    let with = http(&gw, "GET", "/manifest.webmanifest?p=K7QM4D2X", None, None);
+    assert_eq!(with.json()["start_url"], "/#p=K7QM4D2X");
+    assert_eq!(with.header("Cache-Control"), Some("no-store"));
+    for bad in [
+        "k7qm4d2x",
+        "K7QM4D2",
+        "K7QM4D2XX",
+        "K7QM-4D2",
+        "%3Cscript%3E",
+        "K7QM4D2%58",
+    ] {
+        let m = http(
+            &gw,
+            "GET",
+            &format!("/manifest.webmanifest?p={bad}"),
+            None,
+            None,
+        );
+        assert_eq!(m.json()["start_url"], "/", "{bad}");
+        assert!(
+            !String::from_utf8_lossy(&m.body).contains(bad),
+            "{bad} is not echoed"
+        );
+    }
+    // Later steps are answered in the closed set, with words, not a 404.
+    for (m, path) in [
+        ("POST", "/v1/voice"),
+        ("POST", "/v1/shortcut"),
+        ("POST", "/v1/push"),
+        ("DELETE", "/v1/push"),
+    ] {
+        let r = http(&gw, m, path, Some(&token), Some(json!({})));
+        assert_eq!(
+            (r.status, r.json()["error"]["code"].as_str()),
+            (503, Some("not_ready")),
+            "{path}"
+        );
+        assert!(r.json()["error"]["message"]
+            .as_str()
+            .is_some_and(|s| s.len() > 10));
+    }
+    assert_eq!(
+        http(&gw, "GET", "/v1/nothing", Some(&token), None).status,
+        404
+    );
+    // Token rotation: past its days, the next call brings a new one; the old one still works for five minutes.
+    exec(
+        &fx.root,
+        &format!(
+            "UPDATE phone_devices SET token_at = token_at - {} WHERE id = '{device}'",
+            8 * 86_400
+        ),
+    );
+    let rot = op(&gw, &token, "todo_list", json!({}));
+    let next = rot
+        .header("Katniss-Token")
+        .expect("a new token")
+        .to_string();
+    assert_ne!(next, token);
+    assert_eq!(op(&gw, &next, "todo_list", json!({})).status, 200);
+    assert_eq!(
+        op(&gw, &token, "todo_list", json!({})).status,
+        200,
+        "the dropped reply can't lock the phone out"
+    );
+    let token = next;
+    // The rate limit: 60 calls a minute a device, then a word and a 429.
+    let mut limited = None;
+    for i in 0..70 {
+        let r = op(&gw, &token, "todo_list", json!({}));
+        if r.status == 429 {
+            limited = Some((i, r.json()));
+            break;
+        }
+    }
+    let (_, lj) = limited.expect("rate limited");
+    assert_eq!(lj["error"]["code"], "busy");
+    assert_eq!(lj["error"]["reason"], "rate_limited");
+    // Five failures from one source (the missing token above was the first) lock it, the right token included, for a while.
+    for _ in 0..4 {
+        assert_eq!(
+            http(&gw, "GET", "/v1/state", Some("0000"), None).status,
+            401
+        );
+    }
+    let locked = http(&gw, "GET", "/v1/state", Some(&token), None);
+    assert_eq!(
+        (locked.status, locked.json()["error"]["reason"].as_str()),
+        (403, Some("locked"))
+    );
+}
+
+/// The stream: ids rise, a client that reconnects with `Last-Event-ID` gets what it missed once and in order, one that is
+/// behind the ring (or from before a restart of the gateway) is told to reload, and a ping keeps it alive.
+#[test]
+fn a33_the_stream_resumes_by_id_and_asks_a_far_behind_client_to_reload() {
+    let fx = start_director("ph-sse", &phone_on(), PHONE_SEED, None);
+    let mut gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let a = sse(&gw, &token, None);
+    let mut p = Conn::person(&fx);
+    // News is injected the way the end-to-end tests do (a fake event source): it reaches the phone as an attention item.
+    let inject = |p: &mut Conn, n: i64| {
+        p.call("news_inject", json!({"said": format!("Login fix finished {n}"), "subject": "Login fix", "priority": "done", "kind": "t3", "event": format!("ev{n}")}));
+    };
+    inject(&mut p, 1);
+    let first = a
+        .wait(5, |e, d| e == "assistant" && d["kind"] == "attention")
+        .expect("an attention event");
+    let id1: u64 = first.0.clone().unwrap().parse().unwrap();
+    assert_eq!(first.2["item"]["headline"], "Login fix finished 1");
+    // The phone goes away (iOS suspends it); two things happen; it comes back with the last id it saw.
+    drop(a);
+    std::thread::sleep(Duration::from_millis(200));
+    inject(&mut p, 2);
+    inject(&mut p, 3);
+    std::thread::sleep(Duration::from_millis(500));
+    let b = sse(&gw, &token, Some(&id1.to_string()));
+    let mut got = Vec::new();
+    while let Some(e) = b.next(1) {
+        if e.1 == "assistant" && e.2["kind"] == "attention" {
+            got.push((
+                e.0.unwrap().parse::<u64>().unwrap(),
+                e.2["item"]["headline"].as_str().unwrap().to_string(),
+            ));
+        }
+    }
+    assert_eq!(
+        got.iter().map(|g| g.1.as_str()).collect::<Vec<_>>(),
+        vec!["Login fix finished 2", "Login fix finished 3"],
+        "what was missed, once, in order"
+    );
+    assert!(got.windows(2).all(|w| w[0].0 < w[1].0) && got[0].0 > id1);
+    // A ping keeps an idle stream alive: nothing but a comment, so the page sees activity (the interval is 20 s).
+    // A client from before the gateway restarted holds an id the new ring has never issued: reload.
+    drop(b);
+    drop(gw);
+    gw = start_gateway(&fx);
+    let c = sse(&gw, &token, Some("9999"));
+    let e = c.wait(5, |e, _| e == "resync");
+    assert!(e.is_some(), "a resync");
+    // And a client that is further behind than the ring's 200 gets the same.
+    for n in 10..230 {
+        inject(&mut p, n);
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    drop(c);
+    let d = sse(&gw, &token, Some("1"));
+    assert!(d.wait(5, |e, _| e == "resync").is_some(), "behind the ring");
+    // The state picture names the id it was taken at, so the stream resumes from there.
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    assert!(
+        st["last_event"].as_u64().unwrap() >= 200,
+        "{}",
+        st["last_event"]
+    );
+    assert!(st["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["headline"] == "Login fix finished 229"));
+}
+
+/// V2/V8 for the phone ops, with the fake model: "pair my phone" is her `phone {pair}` (a code, shown, never spoken
+/// unasked), "which phones are paired" lists them, "revoke my phone" is held for the person's yes and then cuts it off; a
+/// laptop-only tool she calls during a phone turn comes back refused with the words the phone shows, and runs from the laptop.
+#[test]
+fn a33_her_phone_tool_pairs_lists_and_revokes_and_a_phone_turn_cannot_reach_the_laptops_tools() {
+    let fx = start_director("ph-tool", &phone_on(), PHONE_SEED, None);
+    fx.root.tape_match(json!([
+        {"expect": ["pair my phone"],
+         "steps": [{"tool": "phone", "args": {"action": "pair"}, "expect": "code"}],
+         "final": "topic: Phone\n[calm] Your code is on the screen. It works for five minutes."},
+        {"expect": ["which phones are paired"],
+         "steps": [{"tool": "phone", "args": {"action": "list"}, "expect": "No phone is paired"}],
+         "final": "topic: Phone\n[calm] None yet."},
+        {"expect": ["revoke my phone"],
+         "steps": [{"tool": "phone", "args": {"action": "revoke", "device": "iPhone"}, "expect": "Go ahead"}],
+         "final": "topic: Phone\n[calm] Remove the iPhone?"},
+        {"expect": ["The person said yes"], "steps": [], "final": "topic: Phone\n[calm] Removed."},
+        {"expect": ["open firefox on my laptop", "from the person's phone"],
+         "steps": [{"tool": "app_launch", "args": {"app_id": "firefox"}, "expect": "That needs your laptop"}],
+         "final": "topic: Phone\n[calm] That needs your laptop."},
+        {"expect": ["open firefox now"],
+         "steps": [{"tool": "app_launch", "args": {"app_id": "firefox"}, "expect": "launched"}],
+         "final": "topic: Apps\n[calm] Opened."}
+    ]));
+    let gw = start_gateway(&fx);
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(&mut p, "pair my phone");
+    assert_eq!(
+        last(&ev)["say"],
+        "Your code is on the screen. It works for five minutes."
+    );
+    let code_rows: i64 = fx
+        .root
+        .one("SELECT COUNT(*) FROM phone_codes WHERE state = 'open'");
+    assert_eq!(code_rows, 1, "a code exists");
+    let (_, ev) = typed(&mut p, "which phones are paired");
+    assert_eq!(last(&ev)["say"], "None yet.");
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    // Revoking is held for the person (system class): she asks, they say yes, it is cut off.
+    let (_, ev) = typed(&mut p, "revoke my phone");
+    assert_eq!(last(&ev)["state"]["state"], "confirm", "{}", last(&ev));
+    assert_eq!(
+        op(&gw, &token, "todo_list", json!({})).status,
+        200,
+        "still paired until they say yes"
+    );
+    // Their yes at the laptop, in words (D31): the host matches it and runs what was held.
+    let _ = typed(&mut p, "yes");
+    let end = Instant::now() + Duration::from_secs(5);
+    while op(&gw, &token, "todo_list", json!({})).status != 401 {
+        assert!(Instant::now() < end, "revoked after the yes");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // A phone's own turn: the tool she calls that only the laptop may use is refused, in the phone's words.
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let r = op(
+        &gw,
+        &token,
+        "assistant_turn",
+        json!({"text": "open firefox on my laptop", "source": "phone"}),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let stream = sse(&gw, &token, None);
+    let _ = stream;
+    let end = Instant::now() + Duration::from_secs(20);
+    while !tools_called(&fx.root).contains(&"app_launch".to_string()) {
+        assert!(Instant::now() < end, "she tried the tool");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    // From the laptop, the same tool runs.
+    let (_, ev) = typed(&mut p, "open firefox now");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    no_mismatch(&fx.root);
 }

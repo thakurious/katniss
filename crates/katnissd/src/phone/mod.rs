@@ -79,7 +79,15 @@ pub fn redact_value(v: &mut Value) {
 
 // ---- who may call, and the verdict ---------------------------------------------------------------------------------------
 
-/// The verdict of a call she makes during a phone turn: by its capability (with its variant), default-deny.
+/// The verdict of a call she makes during a phone turn, Katniss's op or the panel's.
+pub fn verdict_of_target(target: Target, op: &str, params: &Map<String, Value>) -> Verdict {
+    match target {
+        Target::Katniss => verdict_of_call(op, params),
+        Target::Panel => core::verdict(Target::Panel, op, None),
+    }
+}
+
+/// The verdict of a call by its capability (with its variant), default-deny.
 pub fn verdict_of_call(op: &str, params: &Map<String, Value>) -> Verdict {
     let c = assistant::capability_of(Target::Katniss, op, params);
     match c {
@@ -701,7 +709,8 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
         }
         v @ (Verdict::Tap | Verdict::Slide) => {
             let mut r = req.clone();
-            r.params.insert("created_by".into(), json!(format!("phone:{}", dev.id)));
+            r.params
+                .insert("created_by".into(), json!(format!("phone:{}", dev.id)));
             // An op that makes its own preview (mail, Slack, Jira: class `outside`) is run to make it, and the preview
             // waits; any other (a recording, a merge) is not run at all: it is held, and runs only with the person's answer.
             let makes_preview = op == "remote_propose"
@@ -726,7 +735,11 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
                 let mut params = req.params.clone();
                 params.remove("created_by");
                 let held = assistant::hold(0, Target::Katniss, op, params, q.clone());
-                (format!("h{}", held["held"].as_u64().unwrap_or(0)), q.clone(), q)
+                (
+                    format!("h{}", held["held"].as_u64().unwrap_or(0)),
+                    q.clone(),
+                    q,
+                )
             };
             let slide = v == Verdict::Slide || core::irreversible(op);
             let preview = view::preview(
@@ -737,7 +750,10 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
                 &text,
                 Some("Leaves your laptop"),
             );
-            broadcast("assistant", json!({"kind": "preview", "preview": preview.clone()}));
+            broadcast(
+                "assistant",
+                json!({"kind": "preview", "preview": preview.clone()}),
+            );
             proto::ok(
                 id,
                 json!({"preview": preview, "said": if slide { "That can't be taken back, so I need your slide." } else { "I wrote it. Look it over, then tap Yes." }}),
