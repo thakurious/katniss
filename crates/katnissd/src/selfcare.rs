@@ -73,14 +73,36 @@ fn detached(d: &Daemon, program: Option<&str>, args: &[&str], log: &str) -> Resu
         .map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let bin = cli_bin();
+    // Its own scope, not just its own session: `setsid` leaves the process in this daemon's service, and systemd kills
+    // everything in the service when it is stopped, so an apply (which stops the daemon) killed itself half way.
     let mut c = Command::new("setsid");
-    c.arg("-f");
+    c.arg("-f").args([
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        &format!("--unit=katniss-{log}-{}", unit_suffix()),
+        "--",
+    ]);
     match program {
         Some(p) => c.arg(p).args(args),
         None => c.arg(&bin).args(args),
     };
     c.stdin(Stdio::null()).stdout(out).stderr(err);
     c.spawn().map(|_| ()).map_err(|e| format!("setsid: {e}"))
+}
+
+/// A name that two starts in the same second don't share.
+fn unit_suffix() -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{t:x}")
+}
+
+/// What the apply or rollback that holds the lock is doing, when its process is alive.
+fn busy_with(d: &Daemon) -> Option<String> {
+    katniss_safe::apply::Lock::what(&store(d), now())
 }
 
 fn store(d: &Daemon) -> katniss_safe::store::Store {
@@ -565,6 +587,10 @@ pub fn apply(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         Ok(c) => c,
         Err(r) => return Ok(r),
     };
+    if let Some(what) = busy_with(d) {
+        return Ok(json!({"found": false, "code": "busy",
+                         "said": format!("I can't apply \u{201c}{}\u{201d} yet: another change is in progress ({what}).", c.goal)}));
+    }
     if let Err(e) = c.can_apply() {
         return Ok(json!({"found": false, "code": "not_verified",
                          "said": format!("I can't apply \u{201c}{}\u{201d} yet: {e}. Ask me to check it first.", c.goal)}));
@@ -652,6 +678,10 @@ pub(crate) fn confirmed_with(
                 .map_err(|e| e.to_string())?
                 .can_apply()
                 .map_err(|e| format!("not_verified: {e}"))?;
+            // The process would refuse and nobody would see it: say so at the yes.
+            if let Some(what) = busy_with(d) {
+                return Err(format!("busy: another change is in progress ({what})"));
+            }
             detached(
                 d,
                 None,

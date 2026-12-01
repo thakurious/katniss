@@ -95,7 +95,13 @@ itself a change (it takes a snapshot of what it replaces first, so a rollback ca
 ## 5. The apply protocol and the automatic way back
 
 Run by the **`katniss` CLI as its own process** (`katniss heal apply <change>`), started detached by the daemon after your
-yes, because the daemon is among the things it restarts:
+yes, because the daemon is among the things it restarts. It is started in **its own systemd scope** (`systemd-run --user
+--scope`, not only `setsid`): a process left in the daemon's service is killed when systemd stops that service, which is
+what step 3 does (found live 2026-12-01: the first real apply died at the stop and left a lock behind). The lock
+(`safe/busy`) records the process id, so a lock whose process is gone is stale at once (two hours for old-format locks);
+if an apply dies anyway the change stays "applying", and `katniss heal recover <change>` marks it abandoned (it says how
+many staged files were already in place; the backup it took is still there). The daemon refuses an apply in words while a
+live one holds the lock, and the CLI sends a desktop notification when an apply fails before it starts:
 
 1. Take the **pre-change snapshot** (code + data), verify every blob's hash.
 2. **Stage** the new files next to their targets (`<name>.katniss-new`), same filesystem, mode set, hash checked.

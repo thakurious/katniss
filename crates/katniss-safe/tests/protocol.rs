@@ -822,6 +822,57 @@ fn one_change_at_a_time() {
 }
 
 #[test]
+fn a_lock_whose_process_died_is_stale_at_once_and_a_stuck_apply_can_be_freed() {
+    let b = sandbox("deadlock");
+    let host = Fake::new(|| Ok(()));
+    let now = host.now();
+    let busy = b.store.root.join("busy");
+    // What the first live apply left: its process was killed, the file stayed.
+    let mut c = verified(&b, "daemon v2");
+    c.advance(State::Applying, now, "snapshot taken").unwrap();
+    c.save(&b.store).unwrap();
+    put(
+        &busy,
+        &format!("{now} pid=4294967290 applying {}", c.id),
+        0o600,
+    );
+    assert!(!apply::Lock::held(&b.store, now), "no such process");
+    // A live owner (this process) still holds it, and then the change can't be freed.
+    put(
+        &busy,
+        &format!("{now} pid={} applying {}", std::process::id(), c.id),
+        0o600,
+    );
+    assert!(apply::Lock::held(&b.store, now));
+    assert!(apply::recover(&b.store, now, &mut c)
+        .unwrap_err()
+        .to_string()
+        .contains("still running"));
+    // An older lock without a pid is trusted for two hours only.
+    put(&busy, &format!("{now} applying {}", c.id), 0o600);
+    assert!(apply::Lock::held(&b.store, now + 3600));
+    assert!(!apply::Lock::held(&b.store, now + 7201));
+    // Dead owner: the change is freed, the stale lock goes, and the journal says so.
+    put(
+        &busy,
+        &format!("{now} pid=4294967290 applying {}", c.id),
+        0o600,
+    );
+    assert_eq!(apply::recover(&b.store, now, &mut c).unwrap(), 0);
+    assert_eq!(c.state, State::Abandoned);
+    assert!(!busy.exists());
+    assert_eq!(
+        Change::load(&b.store, &c.id).unwrap().state,
+        State::Abandoned
+    );
+    assert!(b.store.journal_tail(1)[0]["event"] == "apply_interrupted");
+    assert!(
+        apply::recover(&b.store, now, &mut c).is_err(),
+        "only a change that is applying"
+    );
+}
+
+#[test]
 fn going_back_on_request_keeps_a_way_to_go_forward_again() {
     let b = sandbox("goback");
     let old = snap(&b, "good", true, 1_800_000_000);

@@ -272,6 +272,25 @@ fn an_unchecked_change_cannot_even_be_offered_and_a_checked_one_is_a_preview_wit
 }
 
 #[test]
+fn an_apply_is_refused_in_words_while_another_holds_the_lock_instead_of_failing_unseen() {
+    let d = daemon("apply-busy");
+    recording();
+    sample_change(&d, State::Verified);
+    let p = apply(&d, &m(json!({}))).unwrap();
+    assert!(p.get("action").is_some(), "a preview while nothing runs");
+    let _held = katniss_safe::apply::Lock::take(&store(&d), now(), "applying c-other").unwrap();
+    let r = apply(&d, &m(json!({}))).unwrap();
+    assert_eq!(r["code"], "busy", "{r}");
+    assert!(
+        r["said"].as_str().unwrap().contains("applying c-other"),
+        "{r}"
+    );
+    let e = confirm(&d, None, &p).unwrap_err();
+    assert!(e.starts_with("busy:"), "{e}");
+    assert!(spawned().is_empty(), "nothing was started");
+}
+
+#[test]
 fn the_apply_is_checked_again_at_the_yes_in_case_the_change_was_abandoned_meanwhile() {
     let d = daemon("apply3");
     recording();

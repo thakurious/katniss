@@ -64,42 +64,79 @@ pub enum Outcome {
     RestoreFailed { snapshot: String, reason: String },
 }
 
-/// One apply or rollback at a time (and the watchdog stays out of it): a lock file that names its owner.
+/// One apply or rollback at a time (and the watchdog stays out of it): a lock file that names its owner, as
+/// `<unix time> pid=<pid> <what>`. A lock whose process is gone is stale at once; one without a pid (an older build wrote
+/// those) or whose pid can't be told apart from a reused one is stale after two hours.
 pub struct Lock {
     path: PathBuf,
+}
+
+/// What a lock file says: when it was taken, by which process (if it says), and for what.
+struct Held {
+    at: i64,
+    pid: Option<u32>,
+    what: String,
+}
+
+impl Held {
+    fn parse(text: &str) -> Held {
+        let mut words = text.split_whitespace();
+        let at = words.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let rest: Vec<&str> = words.collect();
+        let pid = rest
+            .first()
+            .and_then(|w| w.strip_prefix("pid="))
+            .and_then(|p| p.parse().ok());
+        let skip = usize::from(pid.is_some());
+        Held {
+            at,
+            pid,
+            what: rest[skip.min(rest.len())..].join(" "),
+        }
+    }
+
+    /// The owner is still going: its process exists, or (no pid recorded) the lock is young.
+    fn live(&self, now: i64) -> bool {
+        if now - self.at >= 7200 {
+            return false;
+        }
+        match self.pid {
+            Some(pid) => Path::new(&format!("/proc/{pid}")).exists(),
+            None => true,
+        }
+    }
+}
+
+fn holder(store: &Store, now: i64) -> Option<Held> {
+    let text = std::fs::read_to_string(store.root.join("busy")).ok()?;
+    Some(Held::parse(&text)).filter(|h| h.live(now))
 }
 
 impl Lock {
     pub fn take(store: &Store, now: i64, what: &str) -> Result<Lock> {
         store.open()?;
         let path = store.root.join("busy");
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let at: i64 = text
-                .split_whitespace()
-                .next()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            // A lock older than two hours belongs to a process that died.
-            if now - at < 7200 {
-                return Err(Error::Invalid(format!(
-                    "another change is in progress ({})",
-                    text.trim().split_once(' ').map_or("", |x| x.1)
-                )));
-            }
+        if let Some(h) = holder(store, now) {
+            return Err(Error::Invalid(format!(
+                "another change is in progress ({})",
+                h.what
+            )));
         }
-        store.write_atomic(&path, format!("{now} {what}").as_bytes(), 0o600)?;
+        store.write_atomic(
+            &path,
+            format!("{now} pid={} {what}", std::process::id()).as_bytes(),
+            0o600,
+        )?;
         Ok(Lock { path })
     }
 
     pub fn held(store: &Store, now: i64) -> bool {
-        std::fs::read_to_string(store.root.join("busy"))
-            .ok()
-            .and_then(|t| {
-                t.split_whitespace()
-                    .next()
-                    .and_then(|s| s.parse::<i64>().ok())
-            })
-            .is_some_and(|at| now - at < 7200)
+        holder(store, now).is_some()
+    }
+
+    /// What the live holder is doing, if someone holds the lock.
+    pub fn what(store: &Store, now: i64) -> Option<String> {
+        holder(store, now).map(|h| h.what)
     }
 }
 
@@ -333,6 +370,51 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
         snapshot: pre,
         trusted,
     })
+}
+
+/// A change stuck in "applying" because its process died (killed, the machine went down): nothing is running it, so the
+/// protocol can never finish it. Marks it abandoned and says how many staged files had already been swapped in; the
+/// snapshot it took first is still there for `katniss heal restore`. Refuses while the apply's process is alive.
+pub fn recover(store: &Store, now: i64, change: &mut Change) -> Result<usize> {
+    if change.state != State::Applying {
+        return Err(Error::Invalid(format!(
+            "this change is {}, not stuck applying",
+            change.state.word()
+        )));
+    }
+    if let Some(what) = Lock::what(store, now) {
+        if what.contains(&change.id) {
+            return Err(Error::Invalid(format!("it is still running ({what})")));
+        }
+    }
+    let swapped = change
+        .staged
+        .iter()
+        .filter(|f| hash_file(&f.target).is_ok_and(|h| h == f.sha256))
+        .count();
+    change.interrupt(
+        now,
+        &format!(
+            "the apply stopped before it finished; {swapped} of {} files were already in place{}",
+            change.staged.len(),
+            change
+                .snapshot
+                .as_deref()
+                .map_or(String::new(), |s| format!("; backup {s}"))
+        ),
+    )?;
+    change.save(store)?;
+    // The dead apply's lock, if it is still there and names this change.
+    let busy = store.root.join("busy");
+    if std::fs::read_to_string(&busy).is_ok_and(|t| t.contains(&change.id)) {
+        let _ = std::fs::remove_file(&busy);
+    }
+    store.journal(
+        now,
+        "apply_interrupted",
+        json!({"change": change.id, "swapped": swapped}),
+    );
+    Ok(swapped)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
