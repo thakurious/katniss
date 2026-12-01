@@ -496,6 +496,7 @@ export function createApp(ctl, { root, overlay, live, env }) {
   const sheets = createSheets(ctl, sheetHost, (t) => t && (live.textContent = t));
 
   let mode = null;
+  let lastName = null;
   let meter = null;
   let hist = Array.from({ length: 20 }, () => 0);
   let ticker = null;
@@ -554,8 +555,10 @@ export function createApp(ctl, { root, overlay, live, env }) {
     const sc = main.querySelector(".scroll");
     if (sc) {
       sc.dataset.key = name;
-      if (scrolls.has(name)) sc.scrollTop = scrolls.get(name);
+      // A screen opens at its top; only a redraw of the screen already showing keeps its place.
+      if (name === lastName && scrolls.has(name)) sc.scrollTop = scrolls.get(name);
     }
+    lastName = name;
     meter = ctx.meter;
     if (meter) meter.bars.forEach((b, i) => b.style.setProperty("--level", String(Math.max(0.12, hist[i]))));
     const isConsole = name === "console";

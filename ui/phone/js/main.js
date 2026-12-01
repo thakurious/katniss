@@ -38,6 +38,24 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", the
 const ctl = createController({ env });
 const app = createApp(ctl, { root: document.getElementById("app"), overlay: document.getElementById("overlay"), live: document.getElementById("live"), env });
 
+// No zoom: a pinch or a double tap would leave the page panned sideways with its sheets cut off. (The viewport tag and
+// `touch-action: manipulation` say it too; iOS only honours the gesture events in every case.)
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+
+// The app is exactly as big as what is visible: with the keyboard up it ends above the keyboard and the header stays
+// on screen (the page itself never scrolls, so iOS would otherwise pan the whole layout to reach the field).
+const vv = window.visualViewport;
+if (vv) {
+  const fit = () => {
+    const st = document.documentElement.style;
+    st.setProperty("--vvh", `${Math.round(vv.height)}px`); // ds-allow: the visible height is measured, not designed
+    st.setProperty("--vvt", `${Math.round(vv.offsetTop)}px`); // ds-allow: the visible top is measured, not designed
+  };
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+  fit();
+}
+
 let queued = false;
 const schedule = () => {
   if (queued) return;
