@@ -308,43 +308,38 @@ export function attachHold(btn, ctl, { after } = {}) {
   let t0 = 0;
   let x0 = 0;
   let down = false;
+  let pid = null;
   let cancelling = false;
+  // The press can end before the microphone has started (the first time, iOS asks for permission and the finger is lifted during the
+  // question): a release that comes first is remembered and the recording, once it starts, is dropped, not left running.
+  let starting = false;
+  let releasedEarly = false;
   const finish = guard(ctl, async () => {
     const r = await ctl.holdEnd();
     if (after) after(r);
   });
-  btn.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    e.preventDefault();
-    if (ctl.ui.voice.state === "listening" && ctl.ui.voice.latched) {
-      down = false;
-      ctl.ui.voice.latched = false;
-      finish();
-      return;
-    }
-    down = true;
-    cancelling = false;
-    t0 = Date.now();
-    x0 = e.clientX;
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {}
-    guard(ctl, () => ctl.holdStart())().then((r) => {
-      if (r && r.error) down = false;
-    });
-  });
-  btn.addEventListener("pointermove", (e) => {
-    if (!down) return;
+  const off = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+  };
+  function move(e) {
+    if (!down || e.pointerId !== pid) return;
     const now = e.clientX - x0 < -VOICE.cancelDrag;
     if (now !== cancelling) {
       cancelling = now;
       btn.classList.toggle("cancelling", now);
     }
-  });
-  const up = (e) => {
-    if (!down) return;
+  }
+  function up(e) {
+    if (!down || e.pointerId !== pid) return;
     down = false;
+    off();
     btn.classList.remove("cancelling");
+    if (starting) {
+      releasedEarly = true;
+      return;
+    }
     if (e.type === "pointercancel" || cancelling) {
       ctl.holdCancel();
       return;
@@ -355,9 +350,44 @@ export function attachHold(btn, ctl, { after } = {}) {
       return;
     }
     finish();
-  };
-  btn.addEventListener("pointerup", up);
-  btn.addEventListener("pointercancel", up);
+  }
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    if (ctl.ui.voice.state === "listening" && ctl.ui.voice.latched) {
+      down = false;
+      ctl.ui.voice.latched = false;
+      finish();
+      return;
+    }
+    down = true;
+    pid = e.pointerId;
+    cancelling = false;
+    releasedEarly = false;
+    t0 = Date.now();
+    x0 = e.clientX;
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {}
+    // on the window too, so the release is heard wherever the finger ends up and whatever the page does to the button meanwhile
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    starting = true;
+    guard(ctl, () => ctl.holdStart())().then((r) => {
+      starting = false;
+      if (r && r.error) {
+        down = false;
+        off();
+        return;
+      }
+      if (releasedEarly) {
+        releasedEarly = false;
+        ctl.holdCancel();
+        ctl.toast("Hold the mic and talk. Let go to send.");
+      }
+    });
+  });
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
   // a keyboard or an assistive tap (no pointer): the first starts, the second sends
   btn.addEventListener("click", (e) => {
@@ -405,7 +435,12 @@ export function createComposer(ctl) {
     const typed = input.value.trim().length > 0;
     const listening = ctl.ui.voice.state === "listening" || ctl.ui.voice.state === "starting";
     form.dataset.mode = listening ? "listening" : "idle";
-    mic.replaceChildren(icon(typed && !listening ? "arrow-up" : "mic", listening ? "icon-xl" : "icon-lg"));
+    // the icon is swapped only when it is a different one: the button is held for seconds and the page redraws around it
+    const glyph = `${typed && !listening ? "arrow-up" : "mic"} ${listening ? "icon-xl" : "icon-lg"}`;
+    if (mic.dataset.glyph !== glyph) {
+      mic.dataset.glyph = glyph;
+      mic.replaceChildren(icon(typed && !listening ? "arrow-up" : "mic", listening ? "icon-xl" : "icon-lg"));
+    }
     mic.classList.toggle("round-primary", typed && !listening);
     mic.setAttribute("aria-label", listening ? (ctl.ui.voice.latched ? "Tap to send" : "Release to send") : typed ? "Send" : "Hold to talk");
     right.textContent = ctl.ui.voice.latched ? "Tap to send" : "Release to send";
