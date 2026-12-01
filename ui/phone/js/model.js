@@ -80,6 +80,19 @@ export function createModel({ now = () => Date.now() } = {}) {
     const t = ensureTurn(d.turn, d.topic);
     switch (kind) {
       case "turn":
+        // Her turn starts in no topic and moves into the one she names: the card follows it.
+        if (d.topic !== undefined && String(t.topic) !== String(d.topic)) {
+          const from = topic(t.topic);
+          if (from) from.turns = from.turns.filter((x) => String(x) !== String(t.id));
+          t.topic = d.topic;
+          const to = ensureTopic(d.topic);
+          if (!to.turns.includes(t.id)) to.turns.push(t.id);
+          delete m.front[d.topic];
+          // The person was looking at the topic the request started in: they follow it to where it landed.
+          if (String(m.activeTopic) === String(from ? from.id : "local")) m.activeTopic = d.topic;
+          const ph = topic("local");
+          if (ph && !ph.turns.length) m.topics = m.topics.filter((x) => x !== ph);
+        }
         t.heard = d.heard ?? t.heard;
         t.source = d.source ?? t.source;
         if (t.phase === "listening" || t.phase === "hearing" || t.phase === "sending") t.phase = "working";

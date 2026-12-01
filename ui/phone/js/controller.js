@@ -412,7 +412,9 @@ export function createController({ fetch: f = globalThis.fetch.bind(globalThis),
     if (answer === "yes" && mode === "slide" && gesture !== "slide") {
       return { ok: false, error: { code: "forbidden", reason: "needs_slide", message: "Slide to confirm this one." } };
     }
-    const r = await runOp(step.op, step.params || {}, { quiet: true });
+    // The daemon decides what a tap may confirm: it is told which gesture this was (a slide-only preview refuses a tap there too).
+    const params = answer === "yes" ? { ...(step.params || {}), gesture } : step.params || {};
+    const r = await runOp(step.op, params, { quiet: true });
     if (r && r.ok) {
       ui.sheet = null;
       toast(r.said || (answer === "yes" ? "Done." : "Dropped it."), { tone: "ok", undo: r.undo || null });

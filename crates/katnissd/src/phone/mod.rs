@@ -319,6 +319,9 @@ pub fn approve(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult 
         ));
     };
     let yes = p.get("yes").and_then(Value::as_bool).unwrap_or(true);
+    // The token is kept under this lock from the moment the device exists, so a phone polling for the outcome that sees
+    // "approved" always finds it (it waits for the lock rather than for a token that isn't stored yet).
+    let mut minted = lock(&PHONE.minted);
     let r = core::answer(&d.db(), pid, yes, now()).map_err(|e| (Code::BadRequest, e))?;
     if let Some(h) = lock(&PHONE.asks).remove(&pid) {
         let _ = assistant::take(h);
@@ -326,7 +329,8 @@ pub fn approve(d: &Arc<Daemon>, p: &Map<String, Value>) -> crate::ops::OpResult 
     assistant::engine::attention_changed();
     match r {
         Some((dev, token)) => {
-            lock(&PHONE.minted).insert(pid, (dev.clone(), token, now()));
+            minted.insert(pid, (dev.clone(), token, now()));
+            drop(minted);
             Ok(json!({"device": dev.to_json(None), "said": format!("{} is paired.", dev.name)}))
         }
         None => Ok(json!({"declined": true, "said": "I told the phone no."})),

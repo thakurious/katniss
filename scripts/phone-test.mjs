@@ -502,6 +502,31 @@ await test("a single stream per device: a new one replaces the old", async () =>
 
 // ---- the deck model --------------------------------------------------------------------------------------------------
 
+await test("a request starts in no topic and its card follows the turn into the topic she names", () => {
+  const m = createModel();
+  const local = m.startLocal({ text: "what's on my plate today?" });
+  m.adopt(local, "p7", undefined);
+  assert.ok(m.topic("local"), "a placeholder holds it until she names the topic");
+  m.apply({ id: 1, event: "assistant", data: { kind: "topic", topic: { id: 5, title: "Today" } } });
+  m.apply({ id: 2, event: "assistant", data: { kind: "turn", topic: 5, turn: "p7", heard: "what's on my plate today?", source: "phone" } });
+  assert.deepEqual(m.topic(5).turns, ["p7"]);
+  assert.equal(m.topic("local"), undefined, "the placeholder goes");
+  assert.equal(m.data.activeTopic, 5, "the view follows the request to its topic");
+  assert.equal(m.data.turns.p7.topic, 5);
+  m.apply({ id: 3, event: "assistant", data: { kind: "say", topic: 5, turn: "p7", text: "Three open.", done: true } });
+  assert.equal(m.deck(5).cards[0].said, "Three open.");
+});
+
+await test("a yes on a preview carries the gesture, so the daemon can refuse a tap on what needs a slide", async () => {
+  const sent = [];
+  const { ctl, close } = await rig({ scenario: "slide", fetchWrap: (f) => (u, i) => { if (String(u).endsWith("/v1/op")) sent.push(JSON.parse(i.body)); return f(u, i); } });
+  await ctl.boot();
+  await until(() => ctl.model.previewById(9), "preview 9");
+  await ctl.answerPreview(ctl.model.previewById(9), "yes", "slide");
+  assert.equal(sent.find((b) => b.op === "pending_confirm").params.gesture, "slide");
+  await close();
+});
+
 await test("model: a request's states in order, her words typed in, a card and a receipt", () => {
   const m = createModel();
   const a = (id, kind, extra) => m.apply({ id: String(id), event: "assistant", data: { kind, topic: 1, turn: 10, ...extra } });
