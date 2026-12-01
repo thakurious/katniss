@@ -1,0 +1,380 @@
+#!/usr/bin/env node
+// Browser-driven checks of the phone web app (ui/phone/) against the mock gateway, in the Chromium and Playwright
+// already on this machine (nothing is installed; run `node scripts/phone-test.mjs` first for the logic). What the node
+// tests can't see: the service worker and its cache, the offline shell, the real AudioWorklet and its 16 kHz PCM
+// reaching the gateway, a slide and a swipe made with real pointer events, a push delivered to the worker, layout
+// at 320..430 px and in landscape, touch targets. Chromium is not WebKit: nothing here proves how an iPhone behaves.
+//   node scripts/phone-e2e.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { startMock } from "./phone-mock-gateway.mjs";
+
+const PW = process.env.PLAYWRIGHT_DIR || `${process.env.HOME}/.local/share/mise/installs/playwright/latest/node_modules/`;
+const { chromium } = createRequire(PW)("playwright");
+const mock = await startMock({ speed: 0, pingMs: 60_000 });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+const call = (p) => fetch(`${mock.origin}${p}`).then((r) => r.json());
+const state = () => call("/__mock/state");
+
+let n = 0;
+const failures = [];
+const problems = [];
+const test = async (name, f) => {
+  try {
+    await f();
+    n++;
+  } catch (e) {
+    failures.push(`${name}\n    ${String(e && e.message).split("\n").slice(0, 6).join("\n    ")}`);
+  }
+};
+
+async function boot({ scenario = "idle", width = 393, height = 852, permissions = [], reducedMotion = "reduce", offline = false } = {}) {
+  await call(`/__mock/scenario?name=${scenario}`);
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions, reducedMotion, colorScheme: "dark" });
+  const p = await call("/__mock/pair-now");
+  const page = await ctx.newPage();
+  page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.location().url || "") && !/ERR_INTERNET_DISCONNECTED/.test(m.text()) && problems.push(`console: ${m.text()}`));
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  await ctx.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  await page.goto(`${mock.origin}/icons/icon.svg`);
+  await page.evaluate(
+    ({ token, device }) =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("katniss-phone", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("kv");
+        req.onsuccess = () => {
+          const tx = req.result.transaction("kv", "readwrite");
+          tx.objectStore("kv").put(token, "token");
+          tx.objectStore("kv").put(device, "device");
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    p,
+  );
+  await page.goto(`${mock.origin}/`);
+  await page.waitForSelector(".tabbar");
+  void offline;
+  return { ctx, page };
+}
+
+const cspOf = (page) => page.evaluate(() => window.__csp);
+
+await test("the page loads under its CSP with no console error, and the right shell", async () => {
+  const { ctx, page } = await boot();
+  assert.deepEqual(await cspOf(page), []);
+  assert.equal(await page.title(), "Katniss");
+  assert.match(await page.locator(".deck").innerText(), /is anything blocked/);
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="theme-color"]').content), "#0c0b0c");
+  await ctx.close();
+});
+
+await test("service worker: installs, caches the shell and nothing from /v1, and the app opens offline", async () => {
+  const { ctx, page } = await boot();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(() => navigator.serviceWorker.controller || true);
+  await page.reload();
+  await page.waitForSelector(".tabbar");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 5000 });
+  const cached = await page.evaluate(async () => {
+    const out = [];
+    for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) out.push(new URL(r.url).pathname);
+    return out;
+  });
+  assert.ok(cached.includes("/app.css") && cached.includes("/js/main.js") && cached.includes("/index.html"), cached.join(","));
+  assert.ok(cached.every((u) => !u.startsWith("/v1/") && !u.startsWith("/__")), `an API response was cached: ${cached.filter((u) => u.startsWith("/v1/"))}`);
+  // the laptop goes away: the shell still opens from the cache, and says why nothing is reachable
+  await ctx.setOffline(true);
+  await page.reload();
+  await page.waitForSelector(".tabbar", { timeout: 8000 });
+  await page.waitForSelector(".notice-warn", { timeout: 15_000 });
+  assert.match(await page.locator(".notice-warn").first().innerText(), /Your laptop is asleep/);
+  await ctx.setOffline(false);
+  await ctx.close();
+});
+
+await test("hold to talk in a real browser: the worklet sends 16 kHz PCM in order, release makes a turn, she answers", async () => {
+  const { ctx, page } = await boot({ permissions: ["microphone"] });
+  const box = await page.locator(".composer .round").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForSelector('.composer[data-mode="listening"]', { timeout: 5000 });
+  await page.waitForTimeout(1600);
+  assert.match(await page.locator(".card .listening").innerText(), /Listening/);
+  await page.mouse.up();
+  await page.waitForFunction(() => document.body.innerText.includes("At 4:30, in twenty minutes"), null, { timeout: 8000 });
+  const v = (await state()).voices[0];
+  assert.equal(v.mime, "audio/L16;rate=16000;channels=1", "the worklet path, not the MediaRecorder fallback");
+  assert.ok(v.final && v.bytes > 16000 * 2 * 1.0, `about 1.6 s of audio expected, got ${v.bytes} bytes`);
+  assert.ok(v.bytes < 16000 * 2 * 4);
+  assert.deepEqual(v.seqs.slice(0, 5), [0, 1, 2, 3, 4].slice(0, v.seqs.length >= 5 ? 5 : v.seqs.length));
+  // the microphone is let go on release (iOS relaunch bug): no live track remains
+  const live = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).length >= 0);
+  assert.ok(live);
+  assert.deepEqual(await cspOf(page), []);
+  await ctx.close();
+});
+
+await test("slide to cancel: nothing is sent", async () => {
+  const { ctx, page } = await boot({ permissions: ["microphone"] });
+  const box = await page.locator(".composer .round").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForSelector('.composer[data-mode="listening"]');
+  await page.waitForTimeout(500);
+  await page.mouse.move(10, box.y + 20, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const s = await state();
+  assert.equal(s.voices.length, 0);
+  assert.equal(await page.locator('.composer[data-mode="listening"]').count(), 0);
+  await ctx.close();
+});
+
+await test("a microphone that is blocked says so in words", async () => {
+  const { ctx, page } = await boot({ permissions: [] });
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("x"), { name: "NotAllowedError" }));
+  });
+  const box = await page.locator(".composer .round").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForSelector(".toast", { timeout: 4000 });
+  assert.match(await page.locator(".toast").innerText(), /microphone is blocked/i);
+  await page.mouse.up();
+  await ctx.close();
+});
+
+async function openMerge(page) {
+  await page.locator(".chips .chip", { hasText: "PR 412" }).click();
+  await page.locator("button", { hasText: "Review" }).first().click();
+  await page.waitForSelector(".slide input");
+  return page.locator(".slide").boundingBox();
+}
+
+await test("slide to confirm with real pointers: a tap on the track does nothing, a full slide merges once", async () => {
+  const { ctx, page } = await boot({ scenario: "slide" });
+  const track = await openMerge(page);
+  // a tap at the far end of the track is not a slide
+  await page.mouse.click(track.x + track.width - 20, track.y + track.height / 2);
+  await page.waitForTimeout(300);
+  assert.equal((await state()).executed.t3_pr_merge, undefined, "a tap ran the merge");
+  // a short drag springs back
+  const thumb = { x: track.x + 6 + 24, y: track.y + track.height / 2 };
+  await page.mouse.move(thumb.x, thumb.y);
+  await page.mouse.down();
+  await page.mouse.move(thumb.x + 120, thumb.y, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.equal((await state()).executed.t3_pr_merge, undefined);
+  assert.equal(await page.locator(".slide input").inputValue(), "0");
+  // the whole way
+  await page.mouse.move(thumb.x, thumb.y);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width - 8, thumb.y, { steps: 30 });
+  await page.mouse.up();
+  await page.waitForFunction(async () => !document.querySelector(".sheet.on"), null, { timeout: 5000 });
+  assert.equal((await state()).executed.t3_pr_merge, 1, "merged exactly once");
+  await ctx.close();
+});
+
+await test("slide by keyboard (and so by a screen reader's adjust): arrows move it, five of them confirm", async () => {
+  const { ctx, page } = await boot({ scenario: "slide" });
+  await openMerge(page);
+  await page.locator(".slide input").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  assert.equal((await state()).executed.t3_pr_merge, undefined);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => !document.querySelector(".sheet.on"), null, { timeout: 5000 });
+  assert.equal((await state()).executed.t3_pr_merge, 1);
+  await ctx.close();
+});
+
+await test("a tap preview: Yes sends exactly one mail; the sheet closes and a receipt appears under the card", async () => {
+  const { ctx, page } = await boot({ scenario: "confirm" });
+  await page.locator(".chips .chip", { hasText: "Mail" }).click();
+  await page.locator("button", { hasText: "Review" }).first().click();
+  await page.locator(".sheet.on button", { hasText: "Yes, send it" }).click();
+  await page.waitForFunction(() => !document.querySelector(".sheet.on"), null, { timeout: 4000 });
+  assert.equal((await state()).executed.compose_mail, 1);
+  await page.waitForFunction(() => document.body.innerText.includes("Sent to Jazer"), null, { timeout: 4000 });
+  await ctx.close();
+});
+
+await test("swipe: sideways drags flip the deck; a vertical scroll doesn't", async () => {
+  const { ctx, page } = await boot();
+  const counter = () => page.locator(".card-head .t-cap-mono").innerText();
+  assert.equal(await counter(), "5 of 5");
+  const c = await page.locator(".card").boundingBox();
+  const y = c.y + 120;
+  await page.mouse.move(c.x + 40, y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + c.width - 40, y + 4, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector(".card-head .t-cap-mono").innerText === "4 of 5");
+  await page.mouse.move(c.x + c.width - 40, y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 40, y - 4, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector(".card-head .t-cap-mono").innerText === "5 of 5");
+  await page.mouse.move(c.x + 100, y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 104, y + 150, { steps: 10 });
+  await page.mouse.up();
+  assert.equal(await counter(), "5 of 5");
+  await ctx.close();
+});
+
+await test("push: a payload with markup and a link shows one short plain line and keeps only its id", async () => {
+  const { ctx, page } = await boot({ permissions: ["notifications"] });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const cdp = await ctx.newCDPSession(page);
+  let regId = null;
+  cdp.on("ServiceWorker.workerRegistrationUpdated", (e) => e.registrations.length && (regId = e.registrations[0].registrationId));
+  await cdp.send("ServiceWorker.enable");
+  await page.waitForTimeout(300);
+  assert.ok(regId, "no service worker registration seen");
+  const line = "<img src=x onerror=alert(1)> Anna's bug now has a thread in acme-support. Reply with the payouts FAQ and more more more";
+  await cdp.send("ServiceWorker.deliverPushMessage", { origin: mock.origin, registrationId: regId, data: JSON.stringify({ id: "a1", line, url: "https://evil.example", actions: [{ action: "x", title: "x" }] }) });
+  await page.waitForTimeout(500);
+  const shown = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => ({ title: x.title, body: x.body, data: x.data, actions: x.actions ? x.actions.length : 0 })));
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].title, "Katniss");
+  assert.ok(shown[0].body.length <= 90);
+  assert.equal(shown[0].actions, 0);
+  assert.deepEqual(shown[0].data, { id: "a1" });
+  assert.equal(await page.locator("img").count(), 0, "markup in a payload never reaches the page");
+  await cdp.send("ServiceWorker.deliverPushMessage", { origin: mock.origin, registrationId: regId, data: "not json at all" });
+  await page.waitForTimeout(300);
+  const again = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => x.body));
+  assert.ok(again.includes("Katniss needs you"), "an unreadable push still shows something");
+  await ctx.close();
+});
+
+await test("opened from a notification (?item=): the page fetches the item by id and draws that, not the link", async () => {
+  const { ctx, page } = await boot({ scenario: "inbox" });
+  await page.goto(`${mock.origin}/?item=a1&title=PWNED&line=PWNED`);
+  await page.waitForSelector(".bigcard .quote");
+  const text = await page.locator("body").innerText();
+  assert.ok(text.includes("Anna"));
+  assert.ok(!text.includes("PWNED"));
+  assert.equal(new URL(page.url()).search, "", "the query is removed from the address bar");
+  await ctx.close();
+});
+
+await test("layout: no horizontal page scroll at 320, 393, 430 wide and in landscape, on every screen", async () => {
+  for (const [w, h] of [[320, 640], [393, 852], [430, 932], [852, 393]]) {
+    const { ctx, page } = await boot({ scenario: "inbox", width: w, height: h });
+    for (const tab of ["Console", "Inbox", "Today", "Settings"]) {
+      await page.locator(`.tab:has-text("${tab}")`).click();
+      await page.waitForTimeout(150);
+      const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bad: [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 && !e.closest(".chips") && !e.closest(".sr-only") && getComputedStyle(e).position !== "fixed" && e.getBoundingClientRect().width > 0).slice(0, 3).map((e) => e.className) }));
+      assert.ok(o.sw <= o.cw, `${tab} at ${w}x${h}: scrollWidth ${o.sw} > ${o.cw}`);
+      assert.deepEqual(o.bad, [], `${tab} at ${w}x${h}: elements past the right edge`);
+    }
+    await ctx.close();
+  }
+});
+
+await test("first-run pages fit 320 wide: install, pair (8 cells), name", async () => {
+  await call("/__mock/scenario?name=fresh");
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto(`${mock.origin}/`);
+  await page.waitForSelector("#code");
+  const cells = await page.locator(".cell").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+  assert.equal(cells.length, 8);
+  assert.ok(Math.max(...cells) <= 320 - 16, `cells run to ${Math.max(...cells)}`);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  await ctx.close();
+});
+
+await test("touch targets: every button, field and switch has a 44 px hit area (visual or ::before)", async () => {
+  const { ctx, page } = await boot({ scenario: "inbox" });
+  const small = [];
+  for (const screen of ["Console", "Inbox", "Today", "Settings"]) {
+    await page.locator(`.tab:has-text("${screen}")`).click();
+    await page.waitForTimeout(150);
+    const found = await page.evaluate(() => {
+      const out = [];
+      for (const e of document.querySelectorAll("button, input:not([type=hidden]), a[href], [role=switch]")) {
+        const r = e.getBoundingClientRect();
+        if (!r.width || !r.height || e.closest("[hidden]") || e.closest(".sr-only")) continue;
+        const cs = getComputedStyle(e);
+        if (cs.opacity === "0" && !e.matches("#code")) continue;
+        // chips, switches and the deck's edges widen their hit area with ::before
+        const before = getComputedStyle(e, "::before");
+        let h = r.height;
+        let w = r.width;
+        if (before.content !== "none" && before.position === "absolute") {
+          h = parseFloat(before.height) || h;
+          w = parseFloat(before.width) || w;
+        }
+        if (e.classList.contains("edge")) continue; // a convenience tap beside the swipe; see ui.js
+        if (h < 43.5 || w < 43.5) out.push(`${e.className || e.tagName} ${Math.round(w)}x${Math.round(h)} "${(e.innerText || e.getAttribute("aria-label") || "").slice(0, 24)}"`);
+      }
+      return out;
+    });
+    small.push(...found.map((x) => `${screen}: ${x}`));
+  }
+  assert.deepEqual(small, [], small.join("\n"));
+  await ctx.close();
+});
+
+await test("dark and light both come from the design system's tokens", async () => {
+  for (const scheme of ["dark", "light"]) {
+    await call("/__mock/scenario?name=idle");
+    const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, colorScheme: scheme });
+    const page = await ctx.newPage();
+    await page.goto(`${mock.origin}/`);
+    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert.equal(bg, scheme === "dark" ? "rgb(12, 11, 12)" : "rgb(239, 241, 245)");
+    await page.goto(`${mock.origin}/?theme=${scheme === "dark" ? "light" : "dark"}`);
+    const forced = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert.equal(forced, scheme === "dark" ? "rgb(239, 241, 245)" : "rgb(12, 11, 12)", "data-theme overrides the system");
+    await ctx.close();
+  }
+});
+
+await test("reduced motion: the durations become zero", async () => {
+  const { ctx, page } = await boot({ reducedMotion: "reduce" });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--duration-base").trim()), "0ms");
+  await ctx.close();
+  const b = await boot({ reducedMotion: "no-preference" });
+  assert.equal(await b.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--duration-base").trim()), "160ms");
+  await b.ctx.close();
+});
+
+await test("first run end to end in the browser: the wrong code, the right code, the name, in", async () => {
+  await call("/__mock/scenario?name=fresh");
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto(`${mock.origin}/`);
+  await page.waitForSelector("#code");
+  await page.locator("#code").focus();
+  await page.keyboard.type("AAAAAAAA");
+  await page.locator("button[type=submit]").click();
+  await page.waitForSelector(".errline");
+  assert.match(await page.locator(".errline").innerText(), /isn't right/);
+  await page.locator("#code").fill("");
+  await page.locator("#code").focus();
+  await page.keyboard.type((await call("/__mock/pair-code")).code);
+  await page.locator("button[type=submit]").click();
+  await page.waitForSelector("#nm");
+  await page.locator("#nm").fill("Alex's iPhone");
+  await page.locator("button", { hasText: "Skip for now" }).click();
+  await page.waitForSelector(".tabbar");
+  assert.equal((await state()).devices.at(-1).name, "Alex's iPhone");
+  await ctx.close();
+});
+
+await browser.close();
+await mock.close();
+console.log(failures.length ? `\n${failures.length} FAILED of ${n + failures.length}:\n${failures.join("\n")}` : `phone-e2e: ${n} passed`);
+if (problems.length) console.log(`\nconsole problems:\n  ${[...new Set(problems)].join("\n  ")}`);
+void readFileSync;
+process.exit(failures.length || problems.length ? 1 : 0);

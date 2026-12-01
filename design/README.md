@@ -26,6 +26,11 @@
   components and protocol shapes only; spec in `system/06-views-katniss.md` §Posts.
 - **Batched Prose**: a long note draws its first 24 blocks at once and the rest in batches (`BENCHMARKS.md`, detail swap).
 
+- **The phone** (2026-12-01, PLAN A33/A35, D67): `system/08-views-phone.md` (screens, states, touch equivalents of the keys, the
+  verdict-to-UI mapping, copy, the wire shapes the front end relies on) and `system/tokens-phone.json` (the thumb scale, her amber and the
+  phone's type, in rem), merged with `tokens.json` into `ui/phone/tokens.css` by `scripts/phone-tokens.mjs`. `scripts/ds-lint.py --phone`
+  fails on a literal in `ui/phone/`. Canvas: a private Claude Design canvas.
+
 ## Spec → code
 
 | Design system | QML (`ui/qml/Katniss/`) |
@@ -51,6 +56,7 @@
 | CalcCard | `CalcCard.qml` |
 | ImageGrid | `ClipboardView.qml` (grid), `ThemesView.qml`, extension `layout: "grid"` in `ExtensionView.qml` |
 | Island | `Island.qml`, `IslandView.qml` (its own fixed palette) |
+| The phone (A33): console, deck, sheets, Inbox, Today, Settings | `ui/phone/` (`index.html`, `app.css`, `js/*.js`, `sw.js`), tokens from `system/tokens*.json` |
 | VoiceIsland (her face, A17.12) | `VoiceIsland.qml`, `shaders/ribbon.frag`, `shaders/edge.frag` (+ `.qsb`, built with `/usr/lib/qt6/bin/qsb --glsl "100 es,120,150" --hlsl 50 --msl 12`); her filament in the panel: `VoiceFilament.qml` in `QueryField.qml` |
 
 ## Rules for new UI (checked)
