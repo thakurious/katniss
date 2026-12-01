@@ -212,7 +212,8 @@ fn pair(
     }
     if let (Some(u), Some(path)) = (&url, svg) {
         // This terminal's own qrencode first; the daemon's picture (in the reply) when there is none here.
-        let own = qr(&["-t", "SVG", "-o", "-"], u).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+        let own = qr(&["-t", "SVG", "-o", "-"], u)
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string());
         match own.or_else(|| r["qr_svg"].as_str().map(str::to_string)) {
             Some(s) => {
                 std::fs::write(path, s)?;

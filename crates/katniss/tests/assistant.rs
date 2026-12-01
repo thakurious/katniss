@@ -6271,6 +6271,16 @@ fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_nee
         0,
         "nothing is sent by asking"
     );
+    // Opened from a notification, the item is fetched by id: what she would send, and the two answers.
+    let it = http(&gw, "GET", &format!("/v1/item/{id}"), Some(&token), None).json();
+    assert!(
+        it["item"]["would"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("tonight"),
+        "{it}"
+    );
+    assert_eq!(it["item"]["buttons"][1]["params"]["action"], json!(id));
     assert!(
         stream
             .wait(5, |e, d| e == "assistant"
@@ -6948,45 +6958,107 @@ fn a33_the_cli_pairs_with_a_qr_and_says_so_when_qrencode_is_missing() {
         "#!/bin/sh\nfmt=\"\"; out=\"\"\nwhile [ $# -gt 1 ]; do case \"$1\" in -t) fmt=\"$2\"; shift;; -o) out=\"$2\"; shift;; esac; shift; done\ntext=\"$1\"\ncase \"$fmt\" in SVG) body=\"<svg>$text</svg>\";; PNG) body=\"PNG:$text\";; *) body=\"QRBLOCK:$text\";; esac\nif [ -n \"$out\" ] && [ \"$out\" != \"-\" ]; then printf '%s' \"$body\" > \"$out\"; else printf '%s\\n' \"$body\"; fi\n",
     )
     .unwrap();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&fake).unwrap().permissions(), 0o755);
+    std::os::unix::fs::PermissionsExt::set_mode(
+        &mut std::fs::metadata(&fake).unwrap().permissions(),
+        0o755,
+    );
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let katniss = |args: &[&str], qr: &Path, stdin: Option<&str>| -> (String, bool) {
-        let mut c = fx.root.command(Path::new(env!("CARGO_BIN_EXE_katniss")), &fx.panel.path);
-        c.args(args).env("KATNISS_QRENCODE_BIN", qr).stdout(Stdio::piped()).stdin(Stdio::piped());
+        let mut c = fx
+            .root
+            .command(Path::new(env!("CARGO_BIN_EXE_katniss")), &fx.panel.path);
+        c.args(args)
+            .env("KATNISS_QRENCODE_BIN", qr)
+            .stdout(Stdio::piped())
+            .stdin(Stdio::piped());
         let mut child = c.spawn().unwrap();
         if let Some(s) = stdin {
-            child.stdin.as_mut().unwrap().write_all(s.as_bytes()).unwrap();
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(s.as_bytes())
+                .unwrap();
         }
         drop(child.stdin.take());
         let out = child.wait_with_output().unwrap();
-        (String::from_utf8_lossy(&out.stdout).to_string(), out.status.success())
+        (
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            out.status.success(),
+        )
     };
     let svg = fx.root.0.join("pair.svg");
     let png = fx.root.0.join("pair.png");
-    let (out, ok) = katniss(&["phone", "pair", "--no-wait", "--svg", svg.to_str().unwrap(), "--png", png.to_str().unwrap()], &fake, None);
+    let (out, ok) = katniss(
+        &[
+            "phone",
+            "pair",
+            "--no-wait",
+            "--svg",
+            svg.to_str().unwrap(),
+            "--png",
+            png.to_str().unwrap(),
+        ],
+        &fake,
+        None,
+    );
     assert!(ok, "{out}");
-    let code: String = out.split("Pairing code: ").nth(1).unwrap().chars().take(9).collect();
+    let code: String = out
+        .split("Pairing code: ")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take(9)
+        .collect();
     let raw = code.replace('-', "");
     assert_eq!(raw.len(), 8, "{out}");
     let url = format!("https://laptop.tail1234.ts.net:8443/#p={raw}");
-    assert!(out.contains(&url), "the link carries the code in the fragment: {out}");
-    assert!(out.contains(&format!("QRBLOCK:{url}")), "the QR is drawn in the terminal: {out}");
-    assert_eq!(std::fs::read_to_string(&svg).unwrap().trim(), format!("<svg>{url}</svg>"));
+    assert!(
+        out.contains(&url),
+        "the link carries the code in the fragment: {out}"
+    );
+    assert!(
+        out.contains(&format!("QRBLOCK:{url}")),
+        "the QR is drawn in the terminal: {out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&svg).unwrap().trim(),
+        format!("<svg>{url}</svg>")
+    );
     assert_eq!(std::fs::read_to_string(&png).unwrap(), format!("PNG:{url}"));
     // The op's reply carries the link and the SVG for a card or the panel (and the code is in the fragment, never a query).
     let mut p = Conn::person(&fx);
     std::env::set_var("KATNISS_QRENCODE_BIN", &fake);
     let r = p.call("phone", json!({"action": "pair"}));
     std::env::remove_var("KATNISS_QRENCODE_BIN");
-    assert!(r["url"].as_str().unwrap().starts_with("https://laptop.tail1234.ts.net:8443/#p="), "{r}");
+    assert!(
+        r["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://laptop.tail1234.ts.net:8443/#p="),
+        "{r}"
+    );
     assert!(!r["url"].as_str().unwrap().contains('?'));
     // No qrencode: the link and the code are printed and the tool is named.
-    let (out, ok) = katniss(&["phone", "pair", "--no-wait"], Path::new("/nonexistent/qrencode"), None);
+    let (out, ok) = katniss(
+        &["phone", "pair", "--no-wait"],
+        Path::new("/nonexistent/qrencode"),
+        None,
+    );
     assert!(ok);
-    assert!(out.contains("qrencode isn't installed") && out.contains("https://laptop.tail1234.ts.net:8443/#p="), "{out}");
+    assert!(
+        out.contains("qrencode isn't installed")
+            && out.contains("https://laptop.tail1234.ts.net:8443/#p="),
+        "{out}"
+    );
     // The laptop's yes, typed at the terminal: wait, a phone claims the code, `y` allows it.
-    let mut c = fx.root.command(Path::new(env!("CARGO_BIN_EXE_katniss")), &fx.panel.path);
-    c.args(["phone", "pair"]).env("KATNISS_QRENCODE_BIN", &fake).stdout(Stdio::piped()).stdin(Stdio::piped());
+    let mut c = fx
+        .root
+        .command(Path::new(env!("CARGO_BIN_EXE_katniss")), &fx.panel.path);
+    c.args(["phone", "pair"])
+        .env("KATNISS_QRENCODE_BIN", &fake)
+        .stdout(Stdio::piped())
+        .stdin(Stdio::piped());
     let mut child = c.spawn().unwrap();
     let mut seen = String::new();
     let mut r = BufReader::new(child.stdout.take().unwrap());
@@ -6996,18 +7068,35 @@ fn a33_the_cli_pairs_with_a_qr_and_says_so_when_qrencode_is_missing() {
         assert!(r.read_line(&mut line).unwrap() > 0, "{seen}");
         seen.push_str(&line);
     }
-    let code = seen.split("Pairing code: ").nth(1).unwrap().chars().take(9).collect::<String>().replace('-', "");
+    let code = seen
+        .split("Pairing code: ")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take(9)
+        .collect::<String>()
+        .replace('-', "");
     // A phone claims it through the daemon's gateway scope (the pairing wire).
     let mut g = Conn::open(&fx, json!({"scope": "gateway"}));
-    let claim = g.call("phone_claim", json!({"code": code, "name": "iPhone", "login": "me@example.com", "ip": "100.64.0.9"}));
+    let claim = g.call(
+        "phone_claim",
+        json!({"code": code, "name": "iPhone", "login": "me@example.com", "ip": "100.64.0.9"}),
+    );
     assert_eq!(claim["ok"], json!(true), "{claim}");
     let mut question = String::new();
     while !question.contains("Allow?") {
         let mut b = [0u8; 1];
-        assert_eq!(std::io::Read::read(&mut r, &mut b).unwrap(), 1, "{question}");
+        assert_eq!(
+            std::io::Read::read(&mut r, &mut b).unwrap(),
+            1,
+            "{question}"
+        );
         question.push(b[0] as char);
     }
-    assert!(question.contains("iPhone") && question.contains("100.64.0.9"), "{question}");
+    assert!(
+        question.contains("iPhone") && question.contains("100.64.0.9"),
+        "{question}"
+    );
     child.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
     let end = Instant::now() + Duration::from_secs(10);
     let st = loop {
@@ -7020,11 +7109,105 @@ fn a33_the_cli_pairs_with_a_qr_and_says_so_when_qrencode_is_missing() {
     assert_eq!(st["state"], "approved", "{st}");
     assert_eq!(st["token"].as_str().unwrap().len(), 64);
     let again = g.call("phone_pair_state", json!({"pairing": claim["pairing"]}));
-    assert_eq!(again["ok"], json!(false), "the token is handed over once: {again}");
+    assert_eq!(
+        again["ok"],
+        json!(false),
+        "the token is handed over once: {again}"
+    );
     let _ = child.wait();
     // `list` and `status` say what is paired.
     let (out, _) = katniss(&["phone", "list"], &fake, None);
     assert!(out.contains("iPhone"), "{out}");
     let (out, _) = katniss(&["phone", "status"], &fake, None);
-    assert!(out.contains("phone.enabled: true") && out.contains("gateway: not running"), "{out}");
+    assert!(
+        out.contains("phone.enabled: true") && out.contains("gateway: not running"),
+        "{out}"
+    );
+}
+
+/// A33.1 scenario 8: a routine's open question is an Inbox item on the phone, answered with one tap, once; the row clears
+/// on every phone; what she holds for a yes is a preview in the same list; the opened item is fetched by id and redacted.
+#[test]
+fn a33_a_routines_question_waits_in_the_inbox_and_one_tap_answers_it_once() {
+    let fx = start_director("ph-inbox", &phone_on(), PHONE_SEED, None);
+    exec(&fx.root, "INSERT INTO routines(id, name, state, version, card, created_at, updated_at) VALUES(3, 'Slack desk', 'live', 1, '{}', 1, 1)");
+    exec(
+        &fx.root,
+        r#"INSERT INTO routine_events(id, routine, kind, level, title, detail, state, at) VALUES
+        (41, 3, 'asked', 'needs_you', 'Anna asks about payouts', '{"question": "Anna asks when payouts land. Reply with the FAQ? (card 4111 1111 1111 1111)", "would": "Hi Anna, payouts take up to five working days."}', 'open', 1000)"#,
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    let item = st["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "q41")
+        .expect("the question is in the Inbox");
+    assert_eq!(item["kind"], "question");
+    assert_eq!(item["source"], "Slack desk");
+    assert!(item["headline"]
+        .as_str()
+        .unwrap()
+        .starts_with("Anna asks when payouts land"));
+    assert!(
+        !item["headline"].as_str().unwrap().contains("4111"),
+        "redacted before it leaves: {item}"
+    );
+    assert_eq!(item["buttons"][1]["op"], "routine_answer");
+    let opened = http(&gw, "GET", "/v1/item/q41", Some(&token), None).json();
+    assert_eq!(
+        opened["item"]["would"]["text"], "Hi Anna, payouts take up to five working days.",
+        "{opened}"
+    );
+    let other = pair_phone(&fx, &gw, "Second").0;
+    let stream = sse(&gw, &other, None);
+    let r = op(
+        &gw,
+        &token,
+        "routine_answer",
+        json!({"event": 41, "answer": "yes"}),
+    );
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    assert_eq!(
+        fx.root
+            .one::<String>("SELECT state FROM routine_events WHERE id = 41"),
+        "answered"
+    );
+    assert_eq!(
+        fx.root
+            .one::<String>("SELECT answer FROM routine_events WHERE id = 41"),
+        "yes"
+    );
+    assert!(
+        stream
+            .wait(5, |e, d| e == "pending" && d["id"] == "q41")
+            .is_some(),
+        "it clears on the other phone too"
+    );
+    // A second tap finds it answered (the daemon says so in words and changes nothing).
+    let again = op(
+        &gw,
+        &token,
+        "routine_answer",
+        json!({"event": 41, "answer": "no"}),
+    );
+    assert_eq!(
+        fx.root
+            .one::<String>("SELECT answer FROM routine_events WHERE id = 41"),
+        "yes",
+        "{:?}",
+        again.json()
+    );
+    let st = http(&gw, "GET", "/v1/state", Some(&token), None).json();
+    assert!(st["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["id"] != "q41"));
+    assert_eq!(
+        http(&gw, "GET", "/v1/item/q41", Some(&token), None).status,
+        404
+    );
 }

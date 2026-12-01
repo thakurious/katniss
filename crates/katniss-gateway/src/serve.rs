@@ -577,7 +577,7 @@ async fn item(gw: &Gateway, who: &Caller, path: &str) -> Resp {
     {
         return err(404, "not_found", "", "That has already been dealt with.");
     }
-    match call_phone(gw, who, "phone_item", json!({"id": id})).await {
+    match call_phone(gw, who, "phone_item", json!({"item": id})).await {
         Ok(v) => reply_resp(v, &[]),
         Err(r) => r,
     }

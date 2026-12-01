@@ -658,7 +658,7 @@ fn dispatch(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device) -> Valu
             v["said"] = json!("Here is what is on your phone.");
             v
         }
-        "phone_item" => match view::item(d, s("id").unwrap_or("")) {
+        "phone_item" => match view::item(d, s("item").unwrap_or("")) {
             Some(item) => proto::ok(id, json!({"item": item})),
             None => fail(id, Code::NotFound, "", "That has already been dealt with."),
         },
@@ -935,6 +935,12 @@ fn routine_answer(d: &Arc<Daemon>, req: &Request) -> Value {
     q.insert("answer".into(), json!(answer));
     match crate::routines::op(d, &q) {
         Ok(mut v) => {
+            // Answered once, anywhere: the Inbox row clears on every phone, and the laptop's list changes.
+            broadcast(
+                "pending",
+                json!({"id": format!("q{}", event.as_i64().unwrap_or(0)), "state": "answered"}),
+            );
+            assistant::engine::attention_changed();
             if v.get("said").is_none() {
                 v["said"] = json!(if answer == "yes" {
                     "Sent it."

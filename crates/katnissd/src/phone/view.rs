@@ -320,7 +320,48 @@ fn topics(d: &Daemon) -> Vec<Value> {
         .collect()
 }
 
+/// A routine's open question (D62) as an Inbox item the person answers with one tap.
+fn question_item(id: i64, routine: &str, title: &str, detail: &Value, at: i64) -> Value {
+    let q = detail["question"]
+        .as_str()
+        .filter(|q| !q.is_empty())
+        .unwrap_or(title);
+    let mut it = json!({"id": format!("q{id}"), "kind": "question", "source": routine, "title": routine,
+        "headline": q, "at": at * 1000,
+        "buttons": [{"label": "No", "role": "no", "op": "routine_answer", "params": {"event": id, "answer": "no"}},
+                    {"label": "Yes", "role": "yes", "op": "routine_answer", "params": {"event": id, "answer": "yes"}}]});
+    if let Some(w) = detail["would"].as_str().filter(|w| !w.is_empty()) {
+        it["would"] = json!({"label": "What I would do", "text": w});
+    }
+    it
+}
+
+fn open_questions(d: &Daemon) -> Vec<Value> {
+    d.db()
+        .prepare("SELECT e.id, r.name, e.title, e.detail, e.at FROM routine_events e JOIN routines r ON r.id = e.routine WHERE e.kind = 'asked' AND e.state = 'open' AND e.rehearsal = 0 ORDER BY e.id DESC LIMIT 30")
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                let detail: String = r.get(3)?;
+                Ok(question_item(
+                    r.get(0)?,
+                    &r.get::<_, String>(1)?,
+                    &r.get::<_, String>(2)?,
+                    &serde_json::from_str(&detail).unwrap_or(Value::Null),
+                    r.get(4)?,
+                ))
+            })
+            .map(|r| r.flatten().collect())
+        })
+        .unwrap_or_default()
+}
+
 pub fn attention(d: &Daemon) -> Vec<Value> {
+    let mut all = open_questions(d);
+    all.extend(news(d));
+    all
+}
+
+fn news(d: &Daemon) -> Vec<Value> {
     d.db()
         .prepare("SELECT id, priority, kind, subject, said, offer, created_at FROM assistant_news WHERE state IN ('waiting','island','muted') ORDER BY id DESC LIMIT 30")
         .and_then(|mut s| {
@@ -388,6 +429,16 @@ pub fn state(d: &Arc<Daemon>, dev: Option<&core::Device>) -> Value {
 
 /// `GET /v1/item/<id>`: what is behind a notification or an Inbox row, fetched now.
 pub fn item(d: &Arc<Daemon>, id: &str) -> Option<Value> {
+    if let Some(n) = id.strip_prefix('q').and_then(|n| n.parse::<i64>().ok()) {
+        let it = open_questions(d)
+            .into_iter()
+            .find(|i| i["id"] == json!(format!("q{n}")))?;
+        let mut out = it.clone();
+        out["id"] = json!(id);
+        out["kind"] = json!("question");
+        out["fetched_at"] = json!(now() * 1000);
+        return Some(out);
+    }
     let pr = pv::parse_preview_id(id)?;
     let (title, text, p) = match &pr {
         pv::Proposal::Pending { action, .. } => {
