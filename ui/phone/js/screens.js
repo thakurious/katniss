@@ -191,7 +191,21 @@ function consoleScreen(ctl, ctx) {
       h("div", { class: "notice notice-warn", role: "status" }, icon("lock", cls("icon-lg", "warn")), h("span", { class: "grow" }, h("strong", { class: "t-body strong", text: ctl.ui.refusal.title }), h("span", { class: "t-text", text: ctl.ui.refusal.detail })), h("button", { class: "back", type: "button", "aria-label": "Dismiss", onclick: () => ctl.dismissRefusal() }, icon("x", "icon-md"))),
     );
   }
-  if (away) return h("div", { class: "screen scroll" }, ...kids, ...awayBanners(ctl), h("div", { class: "bottomgap" }));
+  if (away) {
+    // The banners, then the last deck the laptop gave this phone, read-only (A33.9): flipping back through cards works, nothing that
+    // would ask her for something does. It is only what is in memory: nothing of the conversation is stored on the phone.
+    const last = ctl.model.deck();
+    const old = last.total ? deck(ctl) : null;
+    if (old) for (const b of old.el.querySelectorAll(".btn, .suggest .chip")) b.disabled = true;
+    return h(
+      "div",
+      { class: "screen scroll" },
+      ...kids,
+      ...awayBanners(ctl),
+      old ? [h("span", { class: "t-cap-strong awaygap", text: "What you had before it went quiet" }), h("div", { class: "deck-readonly", "aria-label": "Earlier requests, read-only" }, old.el)] : null,
+      h("div", { class: "bottomgap" }),
+    );
+  }
   const d = deck(ctl);
   ctx.meter = d.meter;
   const front = ctl.model.deck().cards[ctl.model.deck().index];
