@@ -930,3 +930,24 @@ word**, so the daemon posts only to Apple's, Google's, Mozilla's and Microsoft's
 no redirect. (8) **ring can't load the RFC's private keys**, so RFC 8291's example is reproduced from the ECDH secret on and the ECDH step is
 proved with a phone key of the test's own. Not verified on an iPhone: delivery in under five seconds, the badge, mirroring to the watch, the tap
 opening the item, Declarative, the Shortcut's own run (`docs/PHONE.md`, "What is unverified").
+
+## D71. The paired phone app has full control (human, 2026-12-01)
+The human, after trying the app: "i dont want extra limits on app, whatever i can do from laptop, it should run via app without any
+permission check." This reverses D67 (3)/(6) and PLAN A33.4's verdict table for the **paired app** (not for a Siri Shortcut's token or the
+watch). Recorded as:
+(1) **A setting, `phone.full_control`** (default off in the code; on for this laptop at the human's request, with `phone.text_runs` on so a
+typed or spoken phone request runs as typing at the laptop does, D58). With it on, the app's direct calls and her calls during an app turn are
+no longer refused as "That needs your laptop" (shell, files, windows, screen, root, her own repair, settings, the clipboard, merges, deletes),
+there is no slide (a tap on a preview is the person's yes, as ↵ is at the laptop), and `GET /v1/hello` says "Runs when you ask" for everything.
+(2) **What stays, because it is the laptop's own rule and not a phone limit:** previews for what goes to another person or service and the
+person's yes on them (D31), her hands' own classification and snapshots (D66, SELF-CARE §10), redaction and secrets never read (§1.6, §1.10),
+D40/D64 as they are. A change the person asks for by pressing a button runs at once, as at the laptop.
+(3) **What stays at the laptop even with full control:** starting a pairing and approving one (`phone_pair`, `phone_approve`), because they
+decide which devices are trusted; a phone that could approve another phone would turn one stolen phone into many.
+(4) **The Siri Shortcut's token and the watch keep their narrower verdicts** whatever this says: the token sits inside a Shortcut that can be
+shared or synced, and the human asked about "the app".
+(5) **The cost, said plainly:** a paired phone that is lost, stolen and unlocked, or whose token is copied, can do what the laptop can do,
+including shell and root through her hands. What limits it: the tailnet (only the human's own devices reach the gateway), the device token
+(hashed, replaced every 7 days on use), `katniss phone revoke` / pause at the laptop (the stream drops within two seconds), removing the
+phone in the Tailscale admin console, iOS's own lock, and turning the setting off (`katniss settings set phone.full_control false`, by voice,
+or in the app). Not built: a Face ID step-up (passkey, A33.15 step 8) for the risky ones: say if you want it.

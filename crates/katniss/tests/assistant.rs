@@ -6399,6 +6399,58 @@ fn a33_a_tap_confirms_a_preview_once_a_retry_runs_nothing_twice_and_a_delete_nee
     );
 }
 
+/// The human's decision (2026-12-01): with `phone.full_control` the paired app is not limited beyond the laptop's own rules: a laptop-class
+/// op runs, a slide-class preview is confirmed by a tap, the table says so; the two ops that make a phone trusted still need the laptop.
+#[test]
+fn a42_full_control_lets_the_app_do_what_the_laptop_does_and_keeps_the_trust_root_at_the_laptop() {
+    let fx = start_director(
+        "ph-full",
+        &format!("{}{}full_control = true\n", jira_on("ph-full"), phone_on()),
+        PHONE_SEED,
+        None,
+    );
+    let gw = start_gateway(&fx);
+    let (token, _) = pair_phone(&fx, &gw, "iPhone");
+    // what the default table calls the laptop's now runs
+    let r = op(&gw, &token, "settings_list", json!({}));
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    // starting a pairing and approving one are still the laptop's: they make a phone trusted
+    for o in ["phone_pair", "phone_approve"] {
+        let r = op(&gw, &token, o, json!({}));
+        assert_eq!(r.status, 403, "{o}: {:?}", r.json());
+        assert_eq!(r.json()["error"]["reason"], "needs_laptop");
+    }
+    // hello says so: one group, everything allowed
+    let h = http(&gw, "GET", "/v1/hello", None, None).json();
+    let groups = h["verdicts"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{h}");
+    assert_eq!(groups[0]["verdict"], "allow");
+    assert!(groups[0]["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o == "settings_list"));
+    // a delete is a preview confirmed by a tap, not a slide
+    let del = op(
+        &gw,
+        &token,
+        "remote_propose",
+        json!({"server": "jira", "tool": "jira_delete_issue", "args": {"issue_key": "AD-9"}}),
+    );
+    assert_eq!(del.status, 200, "{:?}", del.json());
+    let p = del.json()["preview"].clone();
+    assert_eq!(p["verdict"], "tap", "{p}");
+    let did = p["id"].as_str().unwrap().to_string();
+    let tapped = op(
+        &gw,
+        &token,
+        "pending_confirm",
+        json!({"action": did, "gesture": "tap"}),
+    );
+    assert_eq!(tapped.status, 200, "{:?}", tapped.json());
+    assert_eq!(jira_did(&fx.root, "jira_delete_issue").len(), 1);
+}
+
 /// A33.15 step 2 (c): every op of the registry the phone's verdict calls `laptop` is refused through the real gateway with
 /// `needs_laptop` and the words the phone shows, nothing runs, and `/v1/hello`'s table lists exactly those ops.
 #[test]

@@ -150,6 +150,12 @@ Limits (A33.3): 60 ops and 6 requests to her a minute per device (a spoken reque
 fifteen, bodies are capped (a request 64 kB at the gateway and 2000 characters at the daemon, a pairing 2 kB), one stream per
 device, six calls in flight per device, tokens replaced every 7 days on use (the old one lives five more minutes).
 
+## Full control (D71)
+
+`phone.full_control` (Settings: "My phone has full control") lifts every phone-only limit below for the paired **app**: it can do what the
+laptop can, with a tap as the yes on a preview and no slide. A Siri Shortcut's token and the watch stay narrower. Starting and approving
+a pairing stay at the laptop. Turn it off with `katniss settings set phone.full_control false`. If a phone is lost: `katniss phone revoke`.
+
 ## What a phone may not do
 
 `laptop` verdicts (shell, windows, files, screen, root, her own repair, settings, sign-ins, deleting or forgetting data, the

@@ -547,6 +547,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "phone.full_control",
+        "agents",
+        "My phone has full control",
+        "On: what you can do at the laptop you can do from the paired phone app, with no extra phone-only limit (shell, files, windows, root, settings, merges and deletes included; the laptop's own previews and privacy rules still apply, and a tap is your yes). A lost phone then holds the keys, so remove it at once (`katniss phone revoke`). A Siri Shortcut's token and the watch stay narrower.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "routines.paused",
         "agents",
         "Pause every routine",

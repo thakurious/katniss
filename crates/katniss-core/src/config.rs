@@ -580,6 +580,11 @@ pub struct Phone {
     pub login_header: String,
     /// A typed phone request follows D58 (runs what it asks at once) instead of D64's narrower rule.
     pub text_runs: bool,
+    /// The paired phone app has full control (the human's decision, 2026-12-01): whatever can be done at the laptop runs from the app
+    /// with no phone-only check (no "needs your laptop", no slide); the laptop's own rules (previews the person confirms, redaction,
+    /// secrets never read) are the same as at the laptop, and a tap on a preview is the person's yes. A Siri Shortcut's token and the watch
+    /// keep their narrower verdicts whatever this says.
+    pub full_control: bool,
     /// A device token is replaced on use once it is this many days old (the old one lives five minutes more).
     pub token_days: u32,
     /// Web Push (A33.7): who the push service may write to about this server (VAPID's `sub`, RFC 8292: `mailto:` or `https:`).
@@ -607,6 +612,7 @@ impl Default for Phone {
             static_dir: String::new(),
             login_header: "optional".into(),
             text_runs: false,
+            full_control: false,
             token_days: 7,
             push_subject: "mailto:katniss@example.com".into(),
             push_hosts: Vec::new(),

@@ -101,8 +101,34 @@ pub fn verdict_of_call(op: &str, params: &Map<String, Value>) -> Verdict {
     }
 }
 
+/// The paired phone app has full control (`phone.full_control`, the human's decision 2026-12-01): no phone-only limit. A Siri Shortcut's
+/// token and the watch never do, and the two ops that make a phone trusted (starting a pairing and approving one) stay at the laptop.
+pub fn full_control(d: &Daemon) -> bool {
+    config(d).phone.full_control
+}
+
+const TRUST_ROOT: &[&str] = &["phone_pair", "phone_approve"];
+
 /// The verdict of a direct call from a phone: the op itself, a panel op through `panel_call`.
-fn verdict_of_direct(kind: &str, op: &str, params: &Map<String, Value>) -> Verdict {
+fn verdict_of_direct(full: bool, kind: &str, op: &str, params: &Map<String, Value>) -> Verdict {
+    let limited = verdict_of_direct_limited(kind, op, params);
+    if full && kind == core::KIND_APP && !TRUST_ROOT.contains(&op) {
+        // A change the person asks for by a press runs, as it does at the laptop. What is a proposal by its nature (something for another
+        // service, drafted for a yes) stays a preview, now confirmed by a tap whatever it is: ↵ at the laptop, a tap here.
+        return if op == "remote_propose" {
+            match limited {
+                Verdict::Laptop | Verdict::Slide => Verdict::Tap,
+                v => v,
+            }
+        } else {
+            Verdict::Allow
+        };
+    }
+    limited
+}
+
+/// The same without full control.
+fn verdict_of_direct_limited(kind: &str, op: &str, params: &Map<String, Value>) -> Verdict {
     if op == "panel_call" {
         let inner = params
             .get("panel_op")
@@ -172,7 +198,7 @@ pub fn gateway_call(d: &Arc<Daemon>, req: &Request, tx: &Tx) -> Value {
     match req.op.as_str() {
         "phone_info" => proto::ok(
             id,
-            json!({"laptop": hostname(), "server_time": now() * 1000, "verdicts": core::table(),
+            json!({"laptop": hostname(), "server_time": now() * 1000, "verdicts": core::table_with(config(d).phone.full_control),
                    "enabled": config(d).phone.enabled, "login_header": config(d).phone.login_header,
                    "host": config(d).phone.host, "static_dir": config(d).phone.static_dir,
                    // The public half of this laptop's push key: what a phone subscribes to (RFC 8292). Empty when the phone
@@ -903,7 +929,7 @@ fn done(id: u64, r: crate::ops::OpResult, what: &str) -> Value {
 /// An op of the daemon called directly from a phone, by its verdict.
 fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str) -> Value {
     let id = req.id;
-    match verdict_of_direct(&dev.kind, op, &req.params) {
+    match verdict_of_direct(full_control(d), &dev.kind, op, &req.params) {
         Verdict::Laptop => refuse_laptop(id),
         Verdict::Allow => {
             let mut r = req.clone();
@@ -966,7 +992,8 @@ fn direct(d: &Arc<Daemon>, req: &Request, tx: &Tx, dev: &core::Device, op: &str)
                     q,
                 )
             };
-            let slide = v == Verdict::Slide || core::irreversible(op);
+            let slide = !(full_control(d) && dev.kind == core::KIND_APP)
+                && (v == Verdict::Slide || core::irreversible(op));
             let preview = view::preview(
                 &pid,
                 op,
@@ -1116,7 +1143,9 @@ fn answer(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
     if yes {
         // What can't be taken back needs the slide, not a tap (A33.4): the phone says which it was.
         let name = pv::op_of(d, &pr);
-        if (core::irreversible(&name) || core::tool_verdict(&name) == Verdict::Slide)
+        // With full control a tap is enough for everything: the person's yes, as ↵ is at the laptop.
+        if !(full_control(d) && dev.kind == core::KIND_APP)
+            && (core::irreversible(&name) || core::tool_verdict(&name) == Verdict::Slide)
             && req.params.get("gesture").and_then(Value::as_str) != Some("slide")
         {
             return fail(
@@ -1127,7 +1156,7 @@ fn answer(d: &Arc<Daemon>, req: &Request, dev: &core::Device) -> Value {
             );
         }
         if !name.is_empty()
-            && verdict_of_direct(&dev.kind, &name, &Map::new()) == Verdict::Laptop
+            && verdict_of_direct(full_control(d), &dev.kind, &name, &Map::new()) == Verdict::Laptop
             && !matches!(pr, pv::Proposal::Pending { .. })
         {
             return refuse_laptop(id);
@@ -1245,7 +1274,7 @@ mod tests {
         // And the verdict lets the phone press it (timers are the one part of the panel a phone may use).
         let inner = j["params"].as_object().cloned().unwrap();
         assert_eq!(
-            verdict_of_direct("app", "panel_call", &inner),
+            verdict_of_direct(false, "app", "panel_call", &inner),
             Verdict::Allow
         );
         // A katniss op is its own inverse by name.

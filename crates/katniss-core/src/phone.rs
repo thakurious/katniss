@@ -345,6 +345,26 @@ pub fn tool_verdict(tool: &str) -> Verdict {
     }
 }
 
+/// The table when the phone has full control (`phone.full_control`): one group, every op of every other group in it.
+pub fn table_with(full: bool) -> Value {
+    let t = table();
+    if !full {
+        return t;
+    }
+    let all: Vec<Value> = t
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| g["ops"].as_array().cloned().unwrap_or_default())
+        .collect();
+    json!([{
+        "verdict": Verdict::Allow.word(),
+        "title": "Runs when you ask",
+        "items": ["Everything you can do at the laptop: your phone has full control. The laptop's own previews and privacy rules still apply, and a tap is your yes."],
+        "ops": all,
+    }])
+}
+
 /// `GET /v1/hello`'s table, in the daemon's own words: one group per verdict, the ops each covers.
 pub fn table() -> Value {
     let groups = [
@@ -1486,6 +1506,24 @@ mod tests {
         assert_eq!(mine.len(), 2);
         assert_eq!(mine[0]["op"], "hands");
         assert_eq!(activity(&c, None, 20).len(), 3);
+    }
+
+    #[test]
+    fn with_full_control_the_table_is_one_allow_group_holding_every_op() {
+        let normal = table();
+        let all: usize = normal
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["ops"].as_array().unwrap().len())
+            .sum();
+        assert!(normal.as_array().unwrap().len() > 1);
+        let full = table_with(true);
+        let groups = full.as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["verdict"], "allow");
+        assert_eq!(groups[0]["ops"].as_array().unwrap().len(), all);
+        assert_eq!(table_with(false), normal);
     }
 
     /// `cargo test -p katniss-core print_the_verdicts -- --ignored --nocapture`: the table for a human to read.

@@ -724,7 +724,9 @@ fn assistant_call(
         (Target::Katniss, req.op.clone(), req.params.clone())
     };
     // A turn from the phone (A33.4): what only the laptop may do is refused when she calls it, with the words the phone shows.
+    // With full control the app's own turns are not limited either; a Shortcut's turn always is.
     if crate::assistant::director::phone_turn()
+        && (crate::assistant::director::shortcut_turn() || !crate::phone::full_control(d))
         && crate::phone::verdict_of_target(target, &op, &params)
             == katniss_core::phone::Verdict::Laptop
     {
