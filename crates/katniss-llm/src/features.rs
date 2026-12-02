@@ -167,7 +167,9 @@ impl Dsu {
 }
 
 pub fn assign(conn: &Connection, now: i64) -> rusqlite::Result<Stats> {
-    let tx = conn.unchecked_transaction()?;
+    // Immediate: it reads, then writes. A deferred one fails at once ("database is locked", the busy wait does not apply)
+    // when another connection commits in between (found 2026-12-02: 141 failures of `index:sync` in one day).
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     attach_t3_projects(&tx)?;
     let items = gather(&tx)?;
     let mut stats = Stats::default();

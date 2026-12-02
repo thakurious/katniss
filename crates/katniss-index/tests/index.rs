@@ -484,3 +484,36 @@ fn files_downloaded_from_slack_are_indexed_once_found_and_forgotten_when_deleted
     assert!(search(&conn, "indemnity", &f()).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_sync_waits_for_another_writer_instead_of_failing_with_database_is_locked() {
+    // Found 2026-12-02: `index:sync` read, then wrote, in a deferred transaction, and failed at once whenever another
+    // connection committed in between (141 times in one day). It now takes the write lock first and waits its turn.
+    let dir = std::env::temp_dir().join(format!("katniss-index-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("k.sqlite");
+    let a = katniss_core::db::open(&path).unwrap();
+    a.execute(
+        "INSERT INTO projects(id, key, name, created_at) VALUES(1, 'github.com/o/p', 'p', 0)",
+        [],
+    )
+    .unwrap();
+    a.execute(
+        "INSERT INTO commits(sha, project_id, ts, committed_at, subject, files, insertions, deletions)
+         VALUES('c1', 1, 1500, 1500, 'feat: something to index', 1, 1, 1)",
+        [],
+    )
+    .unwrap();
+    let b = katniss_core::db::open(&path).unwrap();
+    let writer = std::thread::spawn(move || {
+        b.execute_batch("BEGIN IMMEDIATE").unwrap();
+        b.execute("INSERT INTO meta(key, value) VALUES('t', '1')", []).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        b.execute_batch("COMMIT").unwrap();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let stats = sync(&a).expect("it waits for the other writer's commit");
+    writer.join().unwrap();
+    assert_eq!(stats.added, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

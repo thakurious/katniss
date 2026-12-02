@@ -40,7 +40,9 @@ pub fn sync(conn: &Connection) -> rusqlite::Result<Stats> {
 /// can't see the folder must not forget them).
 pub fn sync_with(conn: &Connection, files: Option<&std::path::Path>) -> rusqlite::Result<Stats> {
     let mut stats = Stats::default();
-    let tx = conn.unchecked_transaction()?;
+    // Immediate, not deferred: it reads, then writes, and a deferred transaction fails at once with "database is locked"
+    // (the busy wait does not apply) when another connection commits in between.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut live: Vec<(&'static str, String)> = Vec::new();
     for e in sessions(&tx)?
         .into_iter()
