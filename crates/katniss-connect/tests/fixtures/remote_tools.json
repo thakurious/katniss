@@ -373,6 +373,1027 @@
     "type": "object",
     "title": "slack_uploadArguments"
    }
+  },
+  {
+   "name": "slack_get_message",
+   "description": "One message by channel and ts (or its link), with its author, text, reactions and permalink. thread_ts only for a reply.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     },
+     "thread_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Thread Ts"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_get_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_get_permalink",
+   "description": "The permalink of a message.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_get_permalinkArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_get_reactions",
+   "description": "The reactions on a message, with who gave each.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_get_reactionsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_pins",
+   "description": "The messages pinned in a channel or DM.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_list_pinsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_saved",
+   "description": "The person's saved items (Saved for later).",
+   "inputSchema": {
+    "properties": {
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "slack_list_savedArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_channel_info",
+   "description": "A channel's topic, purpose, privacy, archive state and member count.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_channel_infoArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_channel_members",
+   "description": "The members of a channel with their names; pass next_cursor back as cursor for more.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "limit": {
+      "default": 100,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cursor"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_channel_membersArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_get_profile",
+   "description": "The person's own profile and status, or another person's (name, email, handle or id).",
+   "inputSchema": {
+    "properties": {
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     }
+    },
+    "title": "slack_get_profileArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_get_presence",
+   "description": "Whether someone is active or away (the person themselves when no user is given).",
+   "inputSchema": {
+    "properties": {
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     }
+    },
+    "title": "slack_get_presenceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_dnd_info",
+   "description": "Do Not Disturb and snooze state for the person, or another user.",
+   "inputSchema": {
+    "properties": {
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     }
+    },
+    "title": "slack_dnd_infoArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_reminders",
+   "description": "The person's Slack reminders.",
+   "inputSchema": {
+    "properties": {},
+    "title": "slack_list_remindersArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_files",
+   "description": "Files shared in the workspace, optionally in one channel or by one person.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Channel"
+     },
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     },
+     "count": {
+      "default": 20,
+      "title": "Count",
+      "type": "integer"
+     }
+    },
+    "title": "slack_list_filesArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_bookmarks",
+   "description": "The bookmarks (links) saved in a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_list_bookmarksArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_emoji",
+   "description": "The workspace's custom emoji names, optionally filtered.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Query"
+     },
+     "limit": {
+      "default": 100,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "slack_list_emojiArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_list_usergroups",
+   "description": "The workspace's user groups (@handles) with their sizes.",
+   "inputSchema": {
+    "properties": {},
+    "title": "slack_list_usergroupsArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_usergroup_members",
+   "description": "The members of a user group, by its id or @handle.",
+   "inputSchema": {
+    "properties": {
+     "usergroup": {
+      "title": "Usergroup",
+      "type": "string"
+     }
+    },
+    "required": [
+     "usergroup"
+    ],
+    "title": "slack_usergroup_membersArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_team_info",
+   "description": "The workspace's name and domain.",
+   "inputSchema": {
+    "properties": {},
+    "title": "slack_team_infoArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_edit_message",
+   "description": "Replace the text of one of the person's own messages. The answer has the old text in `was`.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "thread_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Thread Ts"
+     }
+    },
+    "required": [
+     "channel",
+     "ts",
+     "text"
+    ],
+    "title": "slack_edit_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_delete_message",
+   "description": "Delete one of the person's own messages for good. The answer has the deleted text.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     },
+     "thread_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Thread Ts"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_delete_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_add_reaction",
+   "description": "React to a message with an emoji (its name, like thumbsup).",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts",
+     "name"
+    ],
+    "title": "slack_add_reactionArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_remove_reaction",
+   "description": "Take the person's reaction off a message.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts",
+     "name"
+    ],
+    "title": "slack_remove_reactionArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_pin_message",
+   "description": "Pin a message in its channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_pin_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_unpin_message",
+   "description": "Unpin a message.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_unpin_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_save_message",
+   "description": "Save a message for later (the person's own saved items).",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_save_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_unsave_message",
+   "description": "Remove a message from the person's saved items.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_unsave_messageArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_mark_read",
+   "description": "Mark a conversation as read up to a message.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "ts": {
+      "title": "Ts",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "ts"
+    ],
+    "title": "slack_mark_readArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_create_channel",
+   "description": "Create a channel (public unless is_private).",
+   "inputSchema": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "is_private": {
+      "default": false,
+      "title": "Is Private",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "slack_create_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_join_channel",
+   "description": "Join a public channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_join_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_leave_channel",
+   "description": "Leave a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_leave_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_invite_to_channel",
+   "description": "Add people to a channel. users: names, emails, handles or ids, comma separated.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "users": {
+      "title": "Users",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "users"
+    ],
+    "title": "slack_invite_to_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_remove_from_channel",
+   "description": "Remove a person from a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "user": {
+      "title": "User",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "user"
+    ],
+    "title": "slack_remove_from_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_set_channel_topic",
+   "description": "Set a channel's topic.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "topic": {
+      "title": "Topic",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "topic"
+    ],
+    "title": "slack_set_channel_topicArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_set_channel_purpose",
+   "description": "Set a channel's purpose (description).",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "purpose": {
+      "title": "Purpose",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "purpose"
+    ],
+    "title": "slack_set_channel_purposeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_rename_channel",
+   "description": "Rename a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "name"
+    ],
+    "title": "slack_rename_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_archive_channel",
+   "description": "Archive a channel (it stays readable; it can be unarchived).",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_archive_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_unarchive_channel",
+   "description": "Bring an archived channel back.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel"
+    ],
+    "title": "slack_unarchive_channelArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_set_status",
+   "description": "Set the person's status text and emoji, optionally ending after some minutes. Empty text clears the status.",
+   "inputSchema": {
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "emoji": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Emoji"
+     },
+     "expires_in_minutes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Expires In Minutes"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "slack_set_statusArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_set_presence",
+   "description": "Set the person to auto (active when using Slack) or away.",
+   "inputSchema": {
+    "properties": {
+     "presence": {
+      "title": "Presence",
+      "type": "string"
+     }
+    },
+    "required": [
+     "presence"
+    ],
+    "title": "slack_set_presenceArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_snooze",
+   "description": "Pause the person's Slack notifications for some minutes (1 to 1440).",
+   "inputSchema": {
+    "properties": {
+     "minutes": {
+      "title": "Minutes",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "minutes"
+    ],
+    "title": "slack_snoozeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_end_snooze",
+   "description": "End the person's notification snooze.",
+   "inputSchema": {
+    "properties": {},
+    "title": "slack_end_snoozeArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_add_reminder",
+   "description": "A Slack reminder for the person (or another user), when as typed in Slack: \"in 20 minutes\", \"tomorrow at 9am\".",
+   "inputSchema": {
+    "properties": {
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "when": {
+      "title": "When",
+      "type": "string"
+     },
+     "user": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "User"
+     }
+    },
+    "required": [
+     "text",
+     "when"
+    ],
+    "title": "slack_add_reminderArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_complete_reminder",
+   "description": "Mark a reminder done (its id from slack_list_reminders).",
+   "inputSchema": {
+    "properties": {
+     "reminder": {
+      "title": "Reminder",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reminder"
+    ],
+    "title": "slack_complete_reminderArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_delete_reminder",
+   "description": "Delete a reminder for good.",
+   "inputSchema": {
+    "properties": {
+     "reminder": {
+      "title": "Reminder",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reminder"
+    ],
+    "title": "slack_delete_reminderArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_delete_file",
+   "description": "Delete one of the person's own uploaded files for good (its id).",
+   "inputSchema": {
+    "properties": {
+     "file": {
+      "title": "File",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file"
+    ],
+    "title": "slack_delete_fileArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_add_bookmark",
+   "description": "Add a link bookmark to a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "link": {
+      "title": "Link",
+      "type": "string"
+     },
+     "emoji": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Emoji"
+     }
+    },
+    "required": [
+     "channel",
+     "title",
+     "link"
+    ],
+    "title": "slack_add_bookmarkArguments",
+    "type": "object"
+   }
+  },
+  {
+   "name": "slack_remove_bookmark",
+   "description": "Remove a bookmark from a channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "bookmark_id": {
+      "title": "Bookmark Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "bookmark_id"
+    ],
+    "title": "slack_remove_bookmarkArguments",
+    "type": "object"
+   }
   }
  ],
  "jira": [

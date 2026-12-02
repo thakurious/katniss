@@ -46,7 +46,13 @@ if server == "python":
         print(json.dumps({"files": out}))
     sys.exit(0)
 tools = json.load(open(os.path.join(here, "remote_tools.json")))[server]
-WRITES = {"slack_post_message", "slack_dm", "slack_upload"}
+WRITES = {"slack_post_message", "slack_dm", "slack_upload", "slack_edit_message", "slack_delete_message", "slack_add_reaction",
+          "slack_remove_reaction", "slack_pin_message", "slack_unpin_message", "slack_save_message", "slack_unsave_message",
+          "slack_mark_read", "slack_create_channel", "slack_join_channel", "slack_leave_channel", "slack_invite_to_channel",
+          "slack_remove_from_channel", "slack_set_channel_topic", "slack_set_channel_purpose", "slack_rename_channel",
+          "slack_archive_channel", "slack_unarchive_channel", "slack_set_status", "slack_set_presence", "slack_snooze",
+          "slack_end_snooze", "slack_add_reminder", "slack_complete_reminder", "slack_delete_reminder", "slack_delete_file",
+          "slack_add_bookmark", "slack_remove_bookmark"}
 readonly = os.environ.get("SLACK_MCP_READONLY") == "1"
 if readonly:
     tools = [t for t in tools if t["name"] not in WRITES]

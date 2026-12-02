@@ -105,6 +105,56 @@ const SLACK: &[(&str, Class)] = &[
     ("slack_post_message", Class::Outside),
     ("slack_dm", Class::Outside),
     ("slack_upload", Class::Outside),
+    // D75: the rest of what the desktop session's token may do (probed 2026-12-02; scheduled messages and the list of the
+    // person's own reactions are refused for that token type, so they are not here). Reads first.
+    ("slack_get_message", Class::Read),
+    ("slack_get_permalink", Class::Read),
+    ("slack_get_reactions", Class::Read),
+    ("slack_list_pins", Class::Read),
+    ("slack_list_saved", Class::Read),
+    ("slack_channel_info", Class::Read),
+    ("slack_channel_members", Class::Read),
+    ("slack_get_profile", Class::Read),
+    ("slack_get_presence", Class::Read),
+    ("slack_dnd_info", Class::Read),
+    ("slack_list_reminders", Class::Read),
+    ("slack_list_files", Class::Read),
+    ("slack_list_bookmarks", Class::Read),
+    ("slack_list_emoji", Class::Read),
+    ("slack_list_usergroups", Class::Read),
+    ("slack_usergroup_members", Class::Read),
+    ("slack_team_info", Class::Read),
+    // Changes the person can put back (edit again, react again, unpin, rename back): a preview, at once when they asked (D64).
+    ("slack_edit_message", Class::Outside),
+    ("slack_add_reaction", Class::Outside),
+    ("slack_remove_reaction", Class::Outside),
+    ("slack_pin_message", Class::Outside),
+    ("slack_unpin_message", Class::Outside),
+    ("slack_save_message", Class::Outside),
+    ("slack_unsave_message", Class::Outside),
+    ("slack_mark_read", Class::Outside),
+    ("slack_create_channel", Class::Outside),
+    ("slack_join_channel", Class::Outside),
+    ("slack_invite_to_channel", Class::Outside),
+    ("slack_set_channel_topic", Class::Outside),
+    ("slack_set_channel_purpose", Class::Outside),
+    ("slack_rename_channel", Class::Outside),
+    ("slack_unarchive_channel", Class::Outside),
+    ("slack_set_status", Class::Outside),
+    ("slack_set_presence", Class::Outside),
+    ("slack_snooze", Class::Outside),
+    ("slack_end_snooze", Class::Outside),
+    ("slack_add_reminder", Class::Outside),
+    ("slack_complete_reminder", Class::Outside),
+    ("slack_add_bookmark", Class::Outside),
+    // What can't be put back, or takes someone out of a place they can't walk back into: always the person's yes, said as such.
+    ("slack_delete_message", Class::System),
+    ("slack_delete_file", Class::System),
+    ("slack_delete_reminder", Class::System),
+    ("slack_remove_bookmark", Class::System),
+    ("slack_remove_from_channel", Class::System),
+    ("slack_leave_channel", Class::System),
+    ("slack_archive_channel", Class::System),
 ];
 
 const JIRA: &[(&str, Class)] = &[
@@ -402,6 +452,56 @@ pub fn preview(remote: Remote, tool: &str, args: &Map<String, Value>) -> (String
         "slack_post_message" => format!("Post in {}", s(args, "channel")),
         "slack_dm" => format!("Message {}", s(args, "user")),
         "slack_upload" => format!("Upload files to {}", s(args, "channel")),
+        "slack_edit_message" => format!("Edit a message in {}", s(args, "channel")),
+        "slack_delete_message" => format!("Delete a message in {}", s(args, "channel")),
+        "slack_add_reaction" => format!(
+            "React :{}: in {}",
+            s(args, "name").trim_matches(':'),
+            s(args, "channel")
+        ),
+        "slack_remove_reaction" => format!(
+            "Take :{}: off a message in {}",
+            s(args, "name").trim_matches(':'),
+            s(args, "channel")
+        ),
+        "slack_pin_message" => format!("Pin a message in {}", s(args, "channel")),
+        "slack_unpin_message" => format!("Unpin a message in {}", s(args, "channel")),
+        "slack_save_message" => "Save a message for later".to_string(),
+        "slack_unsave_message" => "Take a message out of your saved items".to_string(),
+        "slack_mark_read" => format!("Mark {} as read", s(args, "channel")),
+        "slack_create_channel" => format!(
+            "Create the {} channel {}",
+            if args.get("is_private").and_then(Value::as_bool) == Some(true) {
+                "private"
+            } else {
+                "public"
+            },
+            s(args, "name")
+        ),
+        "slack_join_channel" => format!("Join {}", s(args, "channel")),
+        "slack_leave_channel" => format!("Leave {}", s(args, "channel")),
+        "slack_invite_to_channel" => {
+            format!("Add {} to {}", s(args, "users"), s(args, "channel"))
+        }
+        "slack_remove_from_channel" => {
+            format!("Remove {} from {}", s(args, "user"), s(args, "channel"))
+        }
+        "slack_set_channel_topic" => format!("Set the topic of {}", s(args, "channel")),
+        "slack_set_channel_purpose" => format!("Set the purpose of {}", s(args, "channel")),
+        "slack_rename_channel" => format!("Rename {} to {}", s(args, "channel"), s(args, "name")),
+        "slack_archive_channel" => format!("Archive {}", s(args, "channel")),
+        "slack_unarchive_channel" => format!("Bring back {}", s(args, "channel")),
+        "slack_set_status" if s(args, "text").is_empty() => "Clear your Slack status".to_string(),
+        "slack_set_status" => format!("Set your Slack status: {}", s(args, "text")),
+        "slack_set_presence" => format!("Set yourself {} in Slack", s(args, "presence")),
+        "slack_snooze" => format!("Snooze Slack for {} minutes", s(args, "minutes")),
+        "slack_end_snooze" => "End your Slack snooze".to_string(),
+        "slack_add_reminder" => format!("Slack reminder: {}", s(args, "text")),
+        "slack_complete_reminder" => "Mark a Slack reminder done".to_string(),
+        "slack_delete_reminder" => "Delete a Slack reminder".to_string(),
+        "slack_delete_file" => "Delete a file from Slack".to_string(),
+        "slack_add_bookmark" => format!("Bookmark {} in {}", s(args, "title"), s(args, "channel")),
+        "slack_remove_bookmark" => format!("Remove a bookmark from {}", s(args, "channel")),
         "jira_create_issue" => format!(
             "Create a {} in {}: {}",
             match s(args, "issue_type") {

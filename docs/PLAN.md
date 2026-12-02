@@ -2158,6 +2158,7 @@ search results go to the AI, spoken replies, Katniss reached through Katniss, pu
       one's result (the new issue's key in a T3 prompt and branch name); the host fills it in after the earlier one succeeds, and stops
       the rest if it fails.
     - **Agents on Katniss's MCP** (A8) get the same reads and the same writes as previews, never a confirm (D25).
+    - **More Slack (D75, 2026-12-02):** `slack-mcp` grew from 12 to 58 tools (edit and delete a message, reactions, pins, saved items, read marks, channel admin, status, presence, snooze, reminders, files, bookmarks, emoji, user groups, team); deletes, leaving and archiving a channel, and removing someone are `system`; scheduled messages are not possible with the desktop session's token.
   - `day_draft {day}`: drafts today's Daybook now (the evening draft's job, run early; spend class).
   - Markdown → Slack mrkdwn for anything sent from a note (headings become bold, links `<url|text>`, ≤ 4 000 characters; anything longer
     asks which section to send).

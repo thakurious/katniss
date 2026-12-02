@@ -72,14 +72,58 @@ fn every_tool_of_both_servers_is_offered_with_its_class() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     // Listed without SLACK_MCP_READONLY (which would hide the three write tools); the client still calls only reads.
-    // The server's twelve, and her three of her own for Slack's files (download, read, check the token).
-    assert_eq!(names.len(), 15, "{names:?}");
+    // The server's 58 (12 before D75, 46 since), and her three of her own for Slack's files (download, read, check the token).
+    assert_eq!(names.len(), 61, "{names:?}");
     assert!(names.contains(&"slack_file_download") && names.contains(&"slack_file_read"));
     assert!(
         names.contains(&"slack_dm")
             && names.contains(&"slack_post_message")
             && names.contains(&"slack_upload")
     );
+    // Every Slack tool the server lists is placed (none is a silent gap), and the classes are the ones D75 chose.
+    let sclass = |n: &str| {
+        slack["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == n)
+            .unwrap()["class"]
+            .clone()
+    };
+    assert!(slack["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["placed"] == true));
+    for read in [
+        "slack_get_message",
+        "slack_list_pins",
+        "slack_get_reactions",
+        "slack_channel_info",
+        "slack_list_reminders",
+    ] {
+        assert_eq!(sclass(read), "read", "{read}");
+    }
+    for out in [
+        "slack_edit_message",
+        "slack_add_reaction",
+        "slack_pin_message",
+        "slack_set_status",
+        "slack_invite_to_channel",
+    ] {
+        assert_eq!(sclass(out), "outside", "{out}");
+    }
+    for gone in [
+        "slack_delete_message",
+        "slack_delete_file",
+        "slack_delete_reminder",
+        "slack_remove_bookmark",
+        "slack_remove_from_channel",
+        "slack_leave_channel",
+        "slack_archive_channel",
+    ] {
+        assert_eq!(sclass(gone), "system", "{gone} can't be put back");
+    }
     let jira = remote::op_tools(&fx.cfg, &fx.paths, &obj(json!({"server": "jira"}))).unwrap();
     let tools = jira["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 37);
@@ -880,4 +924,51 @@ json.dump({"result": {"language": "en"}, "transcription": [
     assert!(text.contains("[01:05] Sign by Friday."), "{text}");
     let kept = katniss_core::slackfiles::all_with_text(&katniss_core::slackfiles::root(&fx.paths));
     assert_eq!(kept.len(), 1);
+}
+
+#[test]
+fn editing_runs_at_once_when_asked_deleting_never_and_a_read_only_listing_has_no_write() {
+    let fx = Fx::new("slackmore");
+    let ask = |tool: &str| {
+        obj(
+            json!({"server": "slack", "tool": tool, "args": {"channel": "C1", "ts": "1795589115.209299"}}),
+        )
+    };
+    // D64: a placed Outside write runs at once in the person's own request; a System one (a delete) always waits for the yes.
+    assert!(remote::runs_when_asked(&ask("slack_edit_message")));
+    assert!(remote::runs_when_asked(&ask("slack_add_reaction")));
+    assert!(!remote::runs_when_asked(&ask("slack_delete_message")));
+    assert!(!remote::runs_when_asked(&ask("slack_archive_channel")));
+    // The previews say what will happen, and a delete says it can't be undone.
+    let (title, body) = remote::preview(
+        Remote::Slack,
+        "slack_delete_message",
+        &obj(json!({"channel": "C1", "ts": "1795589115.209299"})),
+    );
+    assert_eq!(title, "Delete a message in C1");
+    assert!(body.contains("can't be undone"), "{body}");
+    let (title, body) = remote::preview(
+        Remote::Slack,
+        "slack_edit_message",
+        &obj(json!({"channel": "C1", "ts": "1795589115.209299", "text": "ship it monday"})),
+    );
+    assert_eq!(title, "Edit a message in C1");
+    assert!(body.contains("> ship it monday"), "{body}");
+    assert_eq!(
+        remote::preview(Remote::Slack, "slack_set_status", &obj(json!({"text": ""}))).0,
+        "Clear your Slack status"
+    );
+    // Reads run live; a write is refused as a read before anything is sent.
+    fx.answers(json!({"slack_get_message": {"text": "ship it friday", "user_name": "Alex"}}));
+    let v = remote::op_read(&fx.cfg, &fx.paths, &obj(json!({"server": "slack", "tool": "slack_get_message", "args": {"channel": "C1", "ts": "1795589115.209299"}}))).unwrap();
+    assert_eq!(v["text"], "ship it friday");
+    let e = remote::op_read(&fx.cfg, &fx.paths, &obj(json!({"server": "slack", "tool": "slack_delete_message", "args": {"channel": "C1", "ts": "1795589115.209299"}}))).unwrap_err();
+    assert!(e.contains("preview"), "{e}");
+    assert!(
+        fx.calls()
+            .iter()
+            .all(|c| !c.starts_with("slack_delete_message")),
+        "{:?}",
+        fx.calls()
+    );
 }

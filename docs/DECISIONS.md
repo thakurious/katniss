@@ -1022,3 +1022,20 @@ conversation's turn counter began at 1 again, new turns hit `UNIQUE(conversation
 continues from the stored turns and a taken number gets the next free one (and a line in the journal). Not changed: the confirm gate's own rules (D31, D57 (2)); the model; the
 protected self-heal crates (the daemon drains instead of `heal` waiting). Not solved: a build copied over `~/.local/bin` by another session; a restart still ends a turn that runs
 longer than 25 s after the stop.
+
+## D75. Every Slack tool the desktop session's token allows (human, 2026-12-02: "lets build all slack tools that we can and is possible in slack-mcp and ultimately in katniss"; builds on D42, D64, D74)
+She could read Slack and post, DM and upload, but not edit or delete a message, react, pin and so on: `slack-mcp` had twelve tools. The new ones were chosen by **probing what the token
+allows** (Slack Desktop's `xoxc` session): every candidate method was called with deliberately wrong arguments, so Slack answered either "token type not allowed" or an argument error and
+nothing changed (one probe, `dnd.setSnooze` with "abc", was accepted; no snooze was active afterwards). Refused for this token type, so **not built**: scheduled messages (`chat.scheduleMessage`,
+its list and its delete) and the list of the person's own reactions. Built (46 tools; `slack-mcp`'s `actions.py` and `tools_more.py`, outside this repo, backed up before the change):
+**reads** (class `read`): `slack_get_message`, `get_permalink`, `get_reactions`, `list_pins`, `list_saved`, `channel_info`, `channel_members`, `get_profile`, `get_presence`, `dnd_info`,
+`list_reminders`, `list_files`, `list_bookmarks`, `list_emoji`, `list_usergroups`, `usergroup_members`, `team_info`; **changes that can be put back** (class `outside`, run at once in the
+person's own request under D64, a preview for agents): `edit_message`, `add_reaction`, `remove_reaction`, `pin_message`, `unpin_message`, `save_message`, `unsave_message`, `mark_read`,
+`create_channel`, `join_channel`, `invite_to_channel`, `set_channel_topic`, `set_channel_purpose`, `rename_channel`, `unarchive_channel`, `set_status`, `set_presence`, `snooze`, `end_snooze`,
+`add_reminder`, `complete_reminder`, `add_bookmark`; **what can't be put back, or can't be walked back into** (class `system`: always a preview the person confirms, said as such, never run at
+once): `delete_message`, `delete_file`, `delete_reminder`, `remove_bookmark`, `remove_from_channel`, `leave_channel`, `archive_channel`. A message is named by channel and `ts`, or by its link; the
+server refuses a read-only instance every write (`READ_METHODS` has the new reads). An edit of a message that has blocks (hers, with the footer) sends blocks again and keeps the footer, because Slack
+keeps the old blocks when none are sent and the edit would not show; an edit's and a delete's answer carry the old text (`was`, `deleted_text`) so the receipt says what was replaced or deleted. Slack
+lets a person edit and delete only their own messages; her prompt says to read the message first (`slack_get_message`) and name its text in her sentence. D74's doubtful-words rule covers all of
+them (a spoken request with doubtful words makes any of these a preview). No change to her tool list: the new tools are the server's, offered by name when needed. Not built: scheduling, canvases,
+public file links, user-group editing, workspace admin; and `slack-mcp`'s own command line has no commands for the new tools.
