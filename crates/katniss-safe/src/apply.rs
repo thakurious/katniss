@@ -409,7 +409,12 @@ fn try_land(ctx: &Ctx<'_>, change: &mut Change) -> std::result::Result<bool, Str
     if change.landed.is_some() || change.worktree.is_none() {
         return Ok(false);
     }
-    match land::land(ctx.runner, change, host.now()) {
+    match land::land(
+        ctx.runner,
+        change,
+        ctx.layout.ui_dirs.first().map(|p| p.as_path()),
+        host.now(),
+    ) {
         Ok(l) => {
             change.save(store).map_err(|e| e.to_string())?;
             store.journal(

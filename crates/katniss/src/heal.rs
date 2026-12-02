@@ -345,7 +345,12 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                     c.state.word()
                 );
             }
-            let l = land::land(&Shell, &mut c, now())?;
+            let l = land::land(
+                &Shell,
+                &mut c,
+                layout.ui_dirs.first().map(|p| p.as_path()),
+                now(),
+            )?;
             c.save(&store)?;
             crate::print(cli.json, &selfcare::change_json(&c, now()), || {
                 if l.already {

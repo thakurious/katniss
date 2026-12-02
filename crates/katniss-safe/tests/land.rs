@@ -84,7 +84,7 @@ fn a_trusted_change_moves_main_forward_and_the_checkout_that_has_main_follows() 
     let r = repo("ff");
     commit_file(&r.wt, "b.txt", "b\n");
     let mut c = trusted(&r);
-    let l = land::land(&Shell, &mut c, 5).unwrap();
+    let l = land::land(&Shell, &mut c, None, 5).unwrap();
     assert!(!l.merged_main && !l.already);
     assert_eq!(
         git(&r.main, &["rev-parse", "main"]),
@@ -96,7 +96,7 @@ fn a_trusted_change_moves_main_forward_and_the_checkout_that_has_main_follows() 
     );
     assert_eq!(c.landed, Some(l.head));
     // Again: nothing more to do.
-    assert!(land::land(&Shell, &mut c, 6).unwrap().already);
+    assert!(land::land(&Shell, &mut c, None, 6).unwrap().already);
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn when_main_moved_it_is_merged_into_the_branch_first() {
     commit_file(&r.wt, "b.txt", "b\n");
     commit_file(&r.main, "c.txt", "c\n");
     let mut c = trusted(&r);
-    let l = land::land(&Shell, &mut c, 5).unwrap();
+    let l = land::land(&Shell, &mut c, None, 5).unwrap();
     assert!(l.merged_main);
     assert!(r.main.join("b.txt").is_file() && r.main.join("c.txt").is_file());
     assert_eq!(git(&r.main, &["rev-parse", "main"]), l.head);
@@ -118,7 +118,7 @@ fn a_conflict_stops_it_names_the_file_and_leaves_main_and_the_branch_as_they_wer
     commit_file(&r.main, "a.txt", "main\n");
     let main_before = git(&r.main, &["rev-parse", "main"]);
     let mut c = trusted(&r);
-    let e = land::land(&Shell, &mut c, 5).unwrap_err().to_string();
+    let e = land::land(&Shell, &mut c, None, 5).unwrap_err().to_string();
     assert!(
         e.contains("conflicts with main") && e.contains("a.txt"),
         "{e}"
@@ -139,7 +139,7 @@ fn someone_s_uncommitted_file_in_the_way_blocks_it_instead_of_being_overwritten(
     std::fs::write(r.main.join("b.txt"), "someone's own work\n").unwrap();
     let main_before = git(&r.main, &["rev-parse", "main"]);
     let mut c = trusted(&r);
-    let e = land::land(&Shell, &mut c, 5).unwrap_err().to_string();
+    let e = land::land(&Shell, &mut c, None, 5).unwrap_err().to_string();
     assert!(e.contains("main couldn't be moved"), "{e}");
     assert_eq!(git(&r.main, &["rev-parse", "main"]), main_before);
     assert_eq!(
@@ -157,7 +157,7 @@ fn files_applied_live_into_the_checkout_do_not_block_the_merge_that_brings_the_s
     // The apply copied the new file into the checkout that has main; another file there is someone's own work.
     std::fs::write(r.main.join("ui.qml"), "v2\n").unwrap();
     let mut c = trusted(&r);
-    land::land(&Shell, &mut c, 5).unwrap();
+    land::land(&Shell, &mut c, None, 5).unwrap();
     assert_eq!(
         std::fs::read_to_string(r.main.join("ui.qml")).unwrap(),
         "v2\n"
@@ -170,7 +170,7 @@ fn files_applied_live_into_the_checkout_do_not_block_the_merge_that_brings_the_s
     commit_file(&r.wt, "ui.qml", "v2\n");
     std::fs::write(r.main.join("ui.qml"), "my edit\n").unwrap();
     let mut c = trusted(&r);
-    assert!(land::land(&Shell, &mut c, 5).is_err());
+    assert!(land::land(&Shell, &mut c, None, 5).is_err());
     assert_eq!(
         std::fs::read_to_string(r.main.join("ui.qml")).unwrap(),
         "my edit\n"
@@ -183,11 +183,33 @@ fn main_that_nobody_has_checked_out_is_moved_by_reference() {
     git(&r.main, &["checkout", "-q", "-b", "other"]);
     commit_file(&r.wt, "b.txt", "b\n");
     let mut c = trusted(&r);
-    land::land(&Shell, &mut c, 5).unwrap();
+    land::land(&Shell, &mut c, None, 5).unwrap();
     assert_eq!(
         git(&r.main, &["rev-parse", "main"]),
         c.commit.clone().unwrap()
     );
+}
+
+#[test]
+fn a_change_whose_worktree_is_gone_is_marked_when_its_commit_is_in_main_and_refused_when_not() {
+    let r = repo("gone");
+    commit_file(&r.wt, "b.txt", "b\n");
+    let mut merged = trusted(&r);
+    land::land(&Shell, &mut merged, None, 5).unwrap();
+    // Another change, whose branch was merged by hand, then its worktree removed.
+    let mut c = Change::new("c-y", "old", 1);
+    c.state = State::Confirmed;
+    c.commit = merged.commit.clone();
+    c.worktree = Some(r.root.join("removed").to_string_lossy().into_owned());
+    assert!(land::land(&Shell, &mut c, None, 6).is_err());
+    let l = land::land(&Shell, &mut c, Some(&r.main), 6).unwrap();
+    assert!(l.already && c.landed.is_some());
+    // One that never reached main can't be merged from nothing.
+    let mut lost = Change::new("c-z", "lost", 1);
+    lost.state = State::Confirmed;
+    lost.commit = Some("0000000000000000000000000000000000000000".into());
+    lost.worktree = Some(r.root.join("removed").to_string_lossy().into_owned());
+    assert!(land::land(&Shell, &mut lost, Some(&r.main), 7).is_err());
 }
 
 #[test]
@@ -196,7 +218,7 @@ fn a_branch_that_grew_or_a_dirty_worktree_is_not_merged_unchecked() {
     commit_file(&r.wt, "b.txt", "b\n");
     let mut c = trusted(&r);
     commit_file(&r.wt, "d.txt", "never checked\n");
-    assert!(land::land(&Shell, &mut c, 5)
+    assert!(land::land(&Shell, &mut c, None, 5)
         .unwrap_err()
         .to_string()
         .contains("new commits"));

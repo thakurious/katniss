@@ -104,8 +104,9 @@ pub fn bring_in_main(r: &dyn Runner, worktree: &Path) -> std::result::Result<boo
     Err(format!("it conflicts with main in: {files}"))
 }
 
-/// Merges the confirmed `change` into `main`, locally. Records it on the change.
-pub fn land(r: &dyn Runner, change: &mut Change, at: i64) -> Result<Landed> {
+/// Merges the confirmed `change` into `main`, locally. Records it on the change. `repo` is any folder inside the
+/// repository, used to say that a change is already in `main` when its worktree has been removed since.
+pub fn land(r: &dyn Runner, change: &mut Change, repo: Option<&Path>, at: i64) -> Result<Landed> {
     let (Some(wt), Some(commit)) = (change.worktree.clone(), change.commit.clone()) else {
         return Err(Error::Invalid(
             "the change has no worktree or commit to merge".into(),
@@ -113,8 +114,20 @@ pub fn land(r: &dyn Runner, change: &mut Change, at: i64) -> Result<Landed> {
     };
     let wt = PathBuf::from(wt);
     if !wt.is_dir() {
+        if let Some(dir) = repo.filter(|d| d.is_dir()) {
+            if is_ancestor(r, dir, &commit, MAIN) {
+                let (_, head) = git(r, dir, &["rev-parse", MAIN]);
+                change.landed = Some(head.clone());
+                change.note(at, "already in main (its worktree is gone)");
+                return Ok(Landed {
+                    head,
+                    merged_main: false,
+                    already: true,
+                });
+            }
+        }
         return Err(Error::Invalid(format!(
-            "its worktree {} is gone",
+            "its worktree {} is gone and it isn't in main",
             wt.display()
         )));
     }
