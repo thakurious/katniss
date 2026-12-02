@@ -128,6 +128,18 @@ pub fn runs_when_asked(target: Target, op: &str, p: &Map<String, Value>) -> bool
     }
 }
 
+/// What she writes for another person (D74): a Slack message or upload, or a draft that may be one. With words the ears were
+/// unsure of, it is a preview the person confirms instead of running at once (D64), because a misheard word can name the
+/// wrong person or the wrong thing and a sent message can't be taken back.
+pub fn reaches_a_person(target: Target, op: &str, p: &Map<String, Value>) -> bool {
+    target == Target::Katniss
+        && match op {
+            "remote_propose" => p.get("server").and_then(Value::as_str) == Some("slack"),
+            "draft_send" => true,
+            _ => false,
+        }
+}
+
 fn question(c: &Capability, extra: &str) -> String {
     let what = c
         .what
@@ -262,6 +274,19 @@ mod tests {
 
     fn m(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn only_what_reaches_another_person_waits_when_the_words_were_in_doubt() {
+        use Target::*;
+        let slack = m(json!({"server": "slack", "tool": "slack_post_message"}));
+        let jira = m(json!({"server": "jira", "tool": "jira_comment"}));
+        assert!(reaches_a_person(Katniss, "remote_propose", &slack));
+        assert!(reaches_a_person(Katniss, "draft_send", &m(json!({}))));
+        // Jira and coding threads stay at once (D64): they can be edited or undone.
+        assert!(!reaches_a_person(Katniss, "remote_propose", &jira));
+        assert!(!reaches_a_person(Katniss, "t3_send", &m(json!({}))));
+        assert!(!reaches_a_person(Panel, "remote_propose", &slack));
     }
 
     #[test]

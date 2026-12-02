@@ -126,6 +126,9 @@ struct Dir {
     /// The running turn is the person's own request (not news, an outcome or a routine's report): what it asks of
     /// their coding threads, Jira and Slack runs without a yes (D64).
     person: bool,
+    /// The running turn was spoken and the ears were unsure of some of its words: what she writes to another person from
+    /// them waits for the person's yes (D64 amended by D74).
+    doubtful: bool,
     /// The running turn came from the phone (A33.4): what only the laptop may do is refused when she calls it.
     phone: bool,
     /// ... from the Siri Shortcut (A33.12): D64's run-at-once does not apply, what it changes waits for a tap in the app.
@@ -817,6 +820,13 @@ pub(super) fn take_waiting() -> Vec<(String, String)> {
         .collect()
 }
 
+/// The running turn is a spoken request whose words the ears were unsure of (D74): a message she places for another
+/// person from them is a preview, not sent at once.
+pub fn doubtful_turn() -> bool {
+    let g = lock(&DIR);
+    g.running.is_some() && g.doubtful
+}
+
 /// The running turn came from the person's phone (A33.4).
 pub fn phone_turn() -> bool {
     let g = lock(&DIR);
@@ -1228,6 +1238,10 @@ fn message(
                 .map(|(w, p)| format!("\"{w}\" ({:.0} %)", p * 100.0))
                 .collect();
             m.push_str(&format!("Least sure of: {}.\n", w.join(", ")));
+            m.push_str(
+                "Because of that, anything you place for another person from these words (a Slack message) waits for their yes: \
+                 say what you took them to mean and ask.\n",
+            );
         }
     }
     m.push_str(&screen_block(d));
@@ -1893,6 +1907,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         // Only the person's own words may answer what waited (not news, not an outcome she reports).
         g.text = req.text;
         g.person = req.why == Why::Person;
+        g.doubtful = req.why == Why::Person && !req.doubt.is_empty() && req.source.ends_with("voice");
         g.phone = req.source.starts_with("phone");
         g.shortcut = req.source == "phone_shortcut";
         g.tag = req.tag.clone().unwrap_or_default();
@@ -1967,6 +1982,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         g.gate = None;
         g.text = false;
         g.person = false;
+        g.doubtful = false;
         g.phone = false;
         g.shortcut = false;
         g.tag.clear();

@@ -768,8 +768,15 @@ fn assistant_call(
     }
     // Asked of their coding threads, Jira or Slack (D64): it runs without a yes, spoken too.
     // Not from a Shortcut (A33.12): its token can be shared, so what it asks that changes something waits for a tap in the app.
+    // Except what reaches another person from words the ears were unsure of: that waits for the person's yes (D74).
+    let doubt_holds = crate::assistant::director::doubtful_turn()
+        && crate::assistant::reaches_a_person(target, &op, &params);
+    if doubt_holds {
+        crate::trace::ev("director", "doubt_held", json!({"op": op}));
+    }
     let asked = crate::assistant::director::persons_turn()
         && !crate::assistant::director::shortcut_turn()
+        && !doubt_holds
         && crate::assistant::runs_when_asked(target, &op, &params);
     let at_once = text || asked;
     let why = if text { "text_mode_ran" } else { "asked_ran" };
