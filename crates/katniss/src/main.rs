@@ -11,12 +11,14 @@ mod features;
 mod hands_cli;
 mod heal;
 mod knowledge;
+mod learn;
 mod mcp;
 mod meeting;
 mod panel_blocks;
 mod panel_connect;
 mod panel_ext;
 mod panel_jira;
+mod panel_learned;
 mod panel_meetings;
 mod panel_posts;
 mod panel_routines;
@@ -389,6 +391,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: phone::PhoneCmd,
     },
+    /// What she has learned about how you work: lessons, why she did something, how often she is corrected.
+    Learn {
+        #[command(subcommand)]
+        cmd: learn::LearnCmd,
+    },
     /// Her skills: the ways you do things that she loads when a request is about one.
     Skills {
         #[command(subcommand)]
@@ -745,6 +752,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         } => return features::run(cli, paths, project.clone(), status.clone(), *limit),
         Cmd::Usage { days } => return usage::run(cli, paths, *days),
         Cmd::Settings { cmd } => return settings::run(cli, paths, cmd),
+        Cmd::Learn { cmd } => return learn::run(cli, paths, cmd),
         Cmd::Skills { cmd } => return skills::run(cli, paths, cmd),
         Cmd::Phone { cmd } => return phone::run(cli, paths, cmd),
         Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),

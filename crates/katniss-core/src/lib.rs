@@ -8,6 +8,7 @@ pub mod db;
 pub mod heard;
 pub mod integrations;
 pub mod jobs;
+pub mod learn;
 pub mod links;
 pub mod meeting_text;
 pub mod meetings;

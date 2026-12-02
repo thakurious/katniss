@@ -1162,6 +1162,142 @@ fn katniss_in_panel_registers_answers_asks_and_leaves_with_panel() {
     rows_follow_the_design_system(&panel);
 }
 
+#[test]
+fn what_she_has_learned_is_a_settings_page_keep_forget_and_undo_are_her_learn_op() {
+    let root = Root::new("learned");
+    seed(&root);
+    let panel = MockPanel::start(&root.0.join("katniss-panel"));
+    let _daemon = Proc(root.command(&katnissd_bin(), &panel.path).spawn().unwrap());
+    wait_for("katnissd's socket", 15, || {
+        root.socket().exists().then_some(())
+    });
+    let mut ext = root.command(Path::new(env!("CARGO_BIN_EXE_katniss")), &panel.path);
+    ext.arg("panel-ext");
+    let _ext = Proc(ext.spawn().unwrap());
+    let reg = panel
+        .wait_for(Duration::from_secs(10), |v| v["op"] == "ext_register")
+        .expect("ext_register");
+    let settings = reg["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "settings")
+        .unwrap();
+    assert!(settings["chips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "learned" && c["label"] == "What she's learned"));
+    assert_eq!(
+        settings["empty"]["by_chip"]["learned"]["title"],
+        "Nothing she's learned matches"
+    );
+
+    // Two lessons she proposed: a default waiting for the person's yes, an alias already in use.
+    let db = rusqlite::Connection::open(root.db()).unwrap();
+    for (kind, text, scope, state, source) in [
+        (
+            "default",
+            "New tickets get 3 points.",
+            "capability:jira:create",
+            "candidate",
+            "observed",
+        ),
+        (
+            "alias",
+            "When you hear \"Mitrang\", the person means \"Mikrank\".",
+            "global",
+            "active",
+            "observed",
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO lessons(kind, text, scope, state, risk, source, created_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, 'low', ?5, 1, 1)",
+            rusqlite::params![kind, text, scope, state, source],
+        )
+        .unwrap();
+    }
+    panel.push_event(
+        json!({"event": "ext_view_open", "view_session": 30, "view_id": "settings", "params": {}}),
+    );
+    panel.push_event(
+        json!({"event": "ext_view_query", "view_session": 30, "text": "", "filter": "learned"}),
+    );
+    let rows = wait_for("the lessons page", 10, || {
+        panel.received().into_iter().rev().find(|v| {
+            v["op"] == "ext_view_rows"
+                && v["view_session"] == 30
+                && v["rows"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|x| x["id"] == "kl|status"))
+        })
+    });
+    let ids: Vec<&str> = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["kl|status", "kl|1", "kl|2"],
+        "the status row, what waits, what is in use"
+    );
+    let waiting = &rows["rows"][1];
+    assert_eq!(waiting["group"], "Waiting for your yes");
+    assert_eq!(waiting["glyph"]["kind"], "dashed");
+    assert_eq!(waiting["actions"][0]["id"], "keep");
+    assert_eq!(rows["rows"][0]["actions"][0]["id"], "pause");
+
+    // The detail comes from the daemon's `show`: the sentence and where it came from.
+    panel.push_event(json!({"event": "ext_preview_request", "request_id": 301, "row_id": "kl|1", "view_session": 30}));
+    let p = wait_for("the lesson's detail", 10, || {
+        rows_for(&panel, "ext_preview", "request_id", 301)
+    });
+    let md = p["preview"]["markdown"].as_str().unwrap();
+    assert!(md.starts_with("New tickets get 3 points."), "{md}");
+
+    // Keep makes it active (her `learn` op); forget has an Undo that brings it back.
+    panel.push_event(
+        json!({"event": "ext_action", "row_id": "kl|1", "action_id": "keep", "view_session": 30}),
+    );
+    wait_for("keep", 10, || {
+        let n: String = db
+            .query_row("SELECT state FROM lessons WHERE id=1", [], |r| r.get(0))
+            .ok()?;
+        (n == "active").then_some(())
+    });
+    panel.push_event(
+        json!({"event": "ext_action", "row_id": "kl|2", "action_id": "forget", "view_session": 30}),
+    );
+    let t = toast_with(&panel, "orgot");
+    assert_eq!(t["action"]["id"], "undo", "forgetting can be undone: {t}");
+    assert_eq!(
+        db.query_row::<String, _, _>("SELECT state FROM lessons WHERE id=2", [], |r| r.get(0))
+            .unwrap(),
+        "retired"
+    );
+    panel.push_event(json!({"event": "ext_action", "row_id": "toast", "action_id": "undo"}));
+    wait_for("the undo", 10, || {
+        let n: String = db
+            .query_row("SELECT state FROM lessons WHERE id=2", [], |r| r.get(0))
+            .ok()?;
+        (n == "active").then_some(())
+    });
+    // Pausing is her op too, and undoable.
+    panel.push_event(json!({"event": "ext_action", "row_id": "kl|status", "action_id": "pause", "view_session": 30}));
+    wait_for("pause", 10, || {
+        let v: String = db
+            .query_row("SELECT value FROM meta WHERE key='learn.paused'", [], |r| {
+                r.get(0)
+            })
+            .ok()?;
+        v.contains("all").then_some(())
+    });
+    rows_follow_the_design_system(&panel);
+}
+
 const FAKE_OPENCODE: &str = r#"#!/bin/bash
 cat > /dev/null
 echo '{"type":"step_start","part":{}}'

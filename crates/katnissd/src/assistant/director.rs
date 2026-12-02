@@ -1151,7 +1151,28 @@ fn now_block(d: &Arc<Daemon>) -> String {
     out
 }
 
-fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) -> String {
+/// The lessons that bear on this request, as the block the message ends with; their numbers go on the turn.
+fn learned_for(d: &Arc<Daemon>, staging: i64, req: &Req) -> String {
+    if req.why == Why::News {
+        return String::new();
+    }
+    let picked = super::learn::pick(d, &req.heard);
+    if let Some(t) = lock(&ENGINE.convs)
+        .get_mut(&staging)
+        .and_then(|c| c.turn.as_mut())
+    {
+        t.lessons = picked.ids;
+    }
+    eng::redacted(&picked.text)
+}
+
+fn message(
+    d: &Arc<Daemon>,
+    req: &Req,
+    notes: &[String],
+    carry: Option<&str>,
+    learned: &str,
+) -> String {
     let mut m = String::new();
     if let Some(c) = carry {
         m.push_str("Carried over from earlier today (your own notes and what was said):\n");
@@ -1181,6 +1202,8 @@ fn message(d: &Arc<Daemon>, req: &Req, notes: &[String], carry: Option<&str>) ->
     m.push_str(&now_block(d));
     // Her skills (D68): one line each at the end of the message, so the cached prefix stays the same when one changes.
     m.push_str(&super::skills::block(&katniss_core::skills::dir(&d.paths)));
+    // What she has learned that bears on this request (D73), also at the end: the cached prefix stays the same.
+    m.push_str(learned);
     if !notes.is_empty() {
         m.push_str("Notes:\n");
         for n in notes {
@@ -1955,7 +1978,8 @@ fn turn_body(d: &Arc<Daemon>, staging: i64, req: &Req) -> Option<i64> {
             return Some(to);
         }
     };
-    let mut msg = message(d, req, &notes, carry.as_deref());
+    let learned = learned_for(d, staging, req);
+    let mut msg = message(d, req, &notes, carry.as_deref(), &learned);
     let mut retried = false;
     // What the person attached goes with her message as its parts (A24, D59).
     let (parts, attached) = crate::attach::parts(&req.attachments);
@@ -1978,7 +2002,7 @@ fn turn_body(d: &Arc<Daemon>, staging: i64, req: &Req) -> Option<i64> {
                 match restart_fresh(d) {
                     Ok((b, c)) => {
                         brain = b;
-                        msg = message(d, req, &notes, c.as_deref());
+                        msg = message(d, req, &notes, c.as_deref(), &learned);
                         continue;
                     }
                     Err(e) => {
@@ -2008,7 +2032,7 @@ fn turn_body(d: &Arc<Daemon>, staging: i64, req: &Req) -> Option<i64> {
             brain.stop();
             match restart_fresh(d) {
                 Ok((mut b, c)) => {
-                    let msg = message(d, req, &notes, c.as_deref());
+                    let msg = message(d, req, &notes, c.as_deref(), &learned);
                     if b.send(&msg).is_err() {
                         b.stop();
                         let to = default_topic(d);

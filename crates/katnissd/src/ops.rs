@@ -1321,7 +1321,31 @@ pub fn todo_status(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let id = todo_id(p)?;
     let status = str_of(p, "status").ok_or_else(|| bad("\"status\" is required"))?;
     let conn = d.db();
+    let was = katniss_core::todos::get(&conn, id).ok();
     let t = katniss_core::todos::set_status(&conn, id, status, now()).map_err(todo_err)?;
+    // A task she proposed (from a meeting or the day's work) was added or thrown away by the person: what she learns
+    // about what counts as a todo (D73). Only a suggestion's first verdict counts; undoing it back to `suggested` is none.
+    if let Some(w) = was.filter(|w| w.status == "suggested") {
+        let verdict = match status {
+            "open" | "waiting" | "done" => Some("accepted"),
+            "dropped" => Some("dismissed"),
+            _ => None,
+        };
+        if let Some(v) = verdict {
+            let _ = katniss_core::learn::record(
+                &conn,
+                &katniss_core::learn::NewEvent::person(
+                    "todo_verdict",
+                    &format!("todo:{id}"),
+                    now(),
+                )
+                .capability("todo_extraction")
+                .outcome(v)
+                .context(json!({"source": w.source_kind}))
+                .detail(&w.text),
+            );
+        }
+    }
     // A task proposed from a meeting was just added or dismissed: that may finish the review.
     if t.source_kind.as_deref() == Some("meeting") {
         if let Some(meeting) = t.source_id.as_deref().and_then(|s| s.split(':').next()) {
@@ -2501,6 +2525,49 @@ mod tests {
                 .unwrap_err()
                 .0,
             Code::BadRequest
+        );
+    }
+
+    #[test]
+    fn a_suggested_todo_the_person_adds_or_drops_is_a_verdict_and_nothing_else_is() {
+        let d = daemon("verdict");
+        let conn = d.db();
+        for (id, text) in [(1, "Review the contract"), (2, "Thanks everyone")] {
+            conn.execute(
+                "INSERT INTO todos(id, text, owner, status, source_kind, created_at, updated_at)
+                 VALUES(?1, ?2, 'me', 'suggested', 'meeting', 0, 0)",
+                rusqlite::params![id, text],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        todo_status(&d, &params_of(json!({"todo": 1, "status": "open"}))).unwrap();
+        todo_status(&d, &params_of(json!({"todo": 2, "status": "dropped"}))).unwrap();
+        // A later change of an ordinary todo, and undoing back to suggested, say nothing.
+        todo_status(&d, &params_of(json!({"todo": 1, "status": "done"}))).unwrap();
+        todo_status(&d, &params_of(json!({"todo": 2, "status": "suggested"}))).unwrap();
+        let rows: Vec<(String, String, String)> = d
+            .db()
+            .prepare("SELECT subject, outcome, detail FROM learn_events WHERE kind='todo_verdict' ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "todo:1".into(),
+                    "accepted".into(),
+                    "Review the contract".into()
+                ),
+                (
+                    "todo:2".into(),
+                    "dismissed".into(),
+                    "Thanks everyone".into()
+                ),
+            ]
         );
     }
 }

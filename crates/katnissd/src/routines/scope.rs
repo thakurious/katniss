@@ -41,6 +41,7 @@ fn closed(op: &str) -> bool {
                 | "skill_get"
                 | "skill_save"
                 | "skill_remove"
+                | "learn"
                 | "news_inject"
                 | "config_set"
         )

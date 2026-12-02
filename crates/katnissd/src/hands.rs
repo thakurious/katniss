@@ -1248,6 +1248,14 @@ fn action_undo(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult 
     };
     let began = Instant::now();
     let done = undo.undo(&id, now()).map_err(files_err)?;
+    // The person took back what she did to their files: a signal she learns from (D73).
+    let _ = katniss_core::learn::record(
+        &d.db(),
+        &katniss_core::learn::NewEvent::person("undo", &format!("hands:{id}"), now())
+            .capability("hands:files")
+            .outcome("undone")
+            .detail(&rec.what),
+    );
     let mut r = finish(
         d,
         p,

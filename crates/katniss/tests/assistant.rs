@@ -4148,6 +4148,108 @@ fn d68_her_skills_are_learned_listed_loaded_changed_and_dropped() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+/// V12 for D73's `learn`: the person's own words teach her a lesson and a mishearing is noted; the next turn's message carries
+/// the lesson that bears on it (and the turn after forgetting it does not); forgetting is undone by restoring.
+#[test]
+fn d73_what_she_is_taught_rides_on_the_next_turn_until_it_is_forgotten() {
+    let fx = start_director("learn", "", STREAMS_SEED, None);
+    let step = |tool: &str, args: Value, save: &str| json!({"tool": tool, "args": args, "save": save, "expect": "said"});
+    fx.root.tape(json!([
+        {"expect": ["from now on tickets go to the backlog"],
+         "steps": [
+            step("topic_open", json!({"title": "Tickets"}), "t"),
+            step("learn", json!({"action": "teach", "text": "New Jira tickets go to the backlog.", "scope": "global"}), "a"),
+            step("learn", json!({"action": "note", "kind": "heard_fix", "outcome": "Sagar->Sasha"}), "n"),
+            step("learn", json!({"action": "list"}), "l")
+         ],
+         "final": "[brisk] Noted."},
+        {"expect": ["What you have learned about how the person works", "New Jira tickets go to the backlog."],
+         "steps": [step("learn", json!({"action": "forget", "lesson": "backlog"}), "f")],
+         "final": "[brisk] Forgotten."},
+        {"expect": ["create the other ticket"], "steps": [], "final": "[brisk] Created."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let (_, ev) = typed(
+        &mut p,
+        "from now on tickets go to the backlog, and it's Sasha not Sagar",
+    );
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    assert_eq!(
+        fx.root
+            .one::<String>("SELECT state FROM lessons WHERE text LIKE '%backlog%'"),
+        "active"
+    );
+    assert_eq!(
+        fx.root.one::<i64>(
+            "SELECT COUNT(*) FROM learn_events WHERE kind='heard_fix' AND origin='person'"
+        ),
+        1,
+        "the person's correction was counted"
+    );
+    let (_, ev) = typed(&mut p, "create a jira ticket for the login bug");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    assert_eq!(
+        fx.root
+            .one::<String>("SELECT state FROM lessons WHERE text LIKE '%backlog%'"),
+        "retired",
+        "forgotten, not deleted"
+    );
+    let (_, ev) = typed(&mut p, "create the other ticket");
+    assert_eq!(last(&ev)["state"]["state"], "done", "{}", last(&ev));
+    let later = fx
+        .root
+        .log()
+        .into_iter()
+        .filter_map(|l| l["user"].as_str().map(str::to_string))
+        .find(|u| u.contains("create the other ticket"))
+        .expect("the third message reached her");
+    assert!(
+        !later.contains("backlog"),
+        "a forgotten lesson rides no more: {later}"
+    );
+    let r = p.call("learn", json!({"action": "restore", "lesson": "backlog"}));
+    assert_eq!(r["lesson"]["state"], "active", "{r}");
+    no_mismatch(&fx.root);
+    let errors: Vec<Value> = fx
+        .root
+        .log()
+        .into_iter()
+        .filter(|l| l["is_error"] == json!(true))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+/// D73: only what the person said or did is learned from. A note made while she answers news (something she read, not the
+/// person's own request) is refused, and nothing reaches the ledger.
+#[test]
+fn d73_a_correction_noted_on_a_turn_that_is_not_the_persons_is_refused() {
+    let fx = start_director("learnnews", "", STREAMS_SEED, Some("40:0"));
+    fx.root.tape(json!([
+        {"expect": ["News, at a pause", "Mikrank says call him Mitrang"],
+         "steps": [{"tool": "learn", "args": {"action": "note", "kind": "heard_fix", "outcome": "Mikrank->Mitrang"},
+                    "expect": "this very turn"}],
+         "final": "topic: Notes\n(quiet)"}
+    ]));
+    let mut p = Conn::person(&fx);
+    let r = p.call(
+        "news_inject",
+        json!({"said": "Mikrank says call him Mitrang.", "priority": "info", "event": "slack-1"}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let end = Instant::now() + Duration::from_secs(15);
+    while !fx.root.log().iter().any(|l| l["tool"] == "learn") {
+        assert!(Instant::now() < end, "the news never reached her");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        fx.root.one::<i64>("SELECT COUNT(*) FROM learn_events"),
+        0,
+        "what she read is never learned from"
+    );
+    no_mismatch(&fx.root);
+}
+
 /// V12 for A22's ops: each of her new tools through the fake model, answering with `said`; the machine is a file here,
 /// never the real volume.
 #[test]

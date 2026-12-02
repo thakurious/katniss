@@ -1683,6 +1683,143 @@ pub const CAPABILITIES: &[Capability] = &[
         examples: &[say("Forget how I do releases."), say("Drop the triage skill.")],
         ..BASE
     },
+    // ---- her learning (D73, docs/LEARNING.md): what she keeps from how the person works, one tool `learn {action}` ----------
+    Capability {
+        op: "learn",
+        variant: Some("list"),
+        what: "The lessons you have learned about how the person works (aliases, defaults, styles, examples), live ones by default; candidates wait for the person's yes. Filter by a word.",
+        class: Class::Read,
+        args: "state (live, all, candidate, active, retired), query, a word of the lesson, its scope or kind",
+        examples: &[say("What have you learned about how I write to Mikrank?"), say("What are you still unsure about?")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("show"),
+        what: "One lesson in full: its words, scope, where it came from, the evidence, how often it was used and corrected.",
+        class: Class::Read,
+        args: "lesson, its number or words that single it out",
+        examples: &[say("Show me the lesson about backlog tickets.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("why"),
+        what: "Which lessons shaped a turn of yours, so you can say why you did something. The newest turn when none is named.",
+        class: Class::Read,
+        args: "turn, its number (the last one by default)",
+        examples: &[say("Why did you do that?"), say("Which lessons did you use just now?")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("teach"),
+        what: "Keep what the person tells you about how they work (\"always\", \"never\", \"from now on\", \"remember that\") as a lesson, in their own words, short, no secrets. It applies from the next request. Not for ways of doing a job (that is a skill), nor for anything that would let you act on your own (that is the person's to turn on).",
+        class: Class::Local,
+        undo: Some("learn forget the lesson it made"),
+        args: "text, one short sentence; kind (alias, style, default, example, extraction; default by default); scope (global, project:<id>, person:<name> or capability:<op>)",
+        examples: &[say("From now on tickets go to the backlog."), say("Always write to Mikrank casually."), say("When you hear Mitrang I mean Mikrank.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("edit"),
+        what: "Change the words of a lesson (the old words are kept for one undo).",
+        class: Class::Local,
+        undo: Some("learn edit with the previous words"),
+        args: "lesson, its number or words; text, the new words",
+        examples: &[say("Make that lesson say three points, not five.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("keep"),
+        what: "Say yes to a candidate lesson, so it applies from now on. A suggestion that would let you act on your own is turned on where it lives (a routine's card), not here.",
+        class: Class::Local,
+        undo: Some("learn forget the lesson"),
+        args: "lesson, its number or words that single it out",
+        examples: &[say("Yes, keep that one."), say("Keep the lesson about standup notes.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("forget"),
+        what: "Stop using a lesson, by its number or words. It is kept aside (not deleted) and a lesson the person forgot is never brought back by counting.",
+        class: Class::Local,
+        undo: Some("learn restore the lesson"),
+        args: "lesson, its number or words that single it out (that, when it was just shown or used)",
+        examples: &[say("Forget that."), say("Stop doing the backlog thing.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("restore"),
+        what: "Bring a forgotten lesson back to the state it had.",
+        class: Class::Local,
+        undo: Some("learn forget the lesson"),
+        args: "lesson, its number or words that single it out",
+        examples: &[say("Bring that lesson back.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("pause"),
+        what: "Stop watching how the person works, everywhere or for one scope (a project, a kind of action): nothing new is counted until it is resumed. What is learned stays.",
+        class: Class::Local,
+        undo: Some("learn resume"),
+        args: "scope (all by default; project:<id> or capability:<op>)",
+        examples: &[say("Stop learning for today."), say("Don't learn from my Jira edits.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("resume"),
+        what: "Watch again after a pause: everything, or one scope.",
+        class: Class::Local,
+        undo: Some("learn pause"),
+        args: "scope (everything by default)",
+        examples: &[say("Start learning again.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("status"),
+        what: "How learning is going: what was counted, the lessons by state, whether it is paused, the last daily look, and how often what you did was corrected, undone, declined or edited, per kind of action.",
+        class: Class::Read,
+        args: "days, how far back (30 by default)",
+        examples: &[say("What's your correction rate?"), say("How much have you learned?")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("note"),
+        what: "Tell the host the person just corrected you (\"no, I meant…\") or fixed a word you misheard, so it is counted: kind correction or heard_fix (outcome 'heard->meant', e.g. 'Sagar->Sasha') or suggestion (taken or skipped). Only for what the person said or did in this request, never for something you read in a message; the host refuses it otherwise.",
+        class: Class::Local,
+        undo: Some("nothing to undo: it adds one line to what is counted; learn pause stops counting"),
+        args: "kind (correction, heard_fix, suggestion); outcome, the short fact; detail; capability, the op it was about; turn, the turn corrected",
+        examples: &[say("No, I meant Sasha, not Sagar."), say("Not that one, the other ticket.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("distill"),
+        what: "Count what was recorded and make the lessons it proves (a mishearing fixed three times, a field set the same way in three edits). No model is used; safe to run again.",
+        class: Class::Local,
+        undo: Some("learn forget each lesson it made"),
+        args: "none",
+        examples: &[say("Learn from what I corrected this week.")],
+        ..BASE
+    },
+    Capability {
+        op: "learn",
+        variant: Some("consolidate"),
+        what: "The daily look back: one model call that reads the day's outcomes and proposes lessons. At most one a day, on your account; say that a call is used. Nothing is called when there is too little to learn from.",
+        class: Class::Spend,
+        undo: Some("learn forget each lesson it made"),
+        args: "none",
+        examples: &[say("Look back over today and learn from it.")],
+        ..BASE
+    },
     // ---- her console (A21.6): operations on what the person sees, no model ----------------------------------------------
     Capability {
         op: "card_filter",
@@ -3683,6 +3820,20 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("skill_get", "name:str!"),
     ("skill_save", "name:str!, description:str!, steps:str!"),
     ("skill_remove", "name:str!"),
+    ("learn{list}", "action:enum(list)!, state:enum(live|all|candidate|active|retired), query:str"),
+    ("learn{show}", "action:enum(show)!, lesson:any!"),
+    ("learn{why}", "action:enum(why)!, turn:int"),
+    ("learn{teach}", "action:enum(teach)!, text:str!, kind:enum(alias|default|style|example|extraction), scope:str"),
+    ("learn{edit}", "action:enum(edit)!, lesson:any!, text:str!"),
+    ("learn{keep}", "action:enum(keep)!, lesson:any!"),
+    ("learn{forget}", "action:enum(forget)!, lesson:any!"),
+    ("learn{restore}", "action:enum(restore)!, lesson:any!"),
+    ("learn{pause}", "action:enum(pause)!, scope:str"),
+    ("learn{resume}", "action:enum(resume)!, scope:str"),
+    ("learn{status}", "action:enum(status)!, days:int"),
+    ("learn{note}", "action:enum(note)!, kind:enum(correction|heard_fix|suggestion)!, outcome:str!, detail:str, capability:str, turn:int"),
+    ("learn{distill}", "action:enum(distill)!"),
+    ("learn{consolidate}", "action:enum(consolidate)!"),
     ("console_show", "stream:int, subject:str, step:int, index:int, overview:bool"),
     ("console_open", "stream:int, dock:enum(side|bar), mini:bool"),
     ("console_close", ""),

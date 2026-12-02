@@ -239,7 +239,8 @@ pub fn replace_pending(
     payload: &Value,
 ) -> Result<(), Error> {
     let n = conn.execute(
-        "UPDATE pending_actions SET title=?2, preview=?3, payload=?4, error=NULL WHERE id=?1 AND state='pending'",
+        "UPDATE pending_actions SET title=?2, preview=?3, payload_original=COALESCE(payload_original, payload), payload=?4, error=NULL
+         WHERE id=?1 AND state='pending'",
         params![id, redact(title).text, preview, payload.to_string()],
     )?;
     if n == 0 {
@@ -304,10 +305,15 @@ pub fn finish(
     now: i64,
 ) -> Result<(), Error> {
     match outcome {
-        Ok(result) => conn.execute(
-            "UPDATE pending_actions SET state='sent', error=NULL, resolved_at=?2, result=?3 WHERE id=?1",
-            params![c.action.id, now, result.to_string()],
-        )?,
+        Ok(result) => {
+            let n = conn.execute(
+                "UPDATE pending_actions SET state='sent', error=NULL, resolved_at=?2, result=?3 WHERE id=?1",
+                params![c.action.id, now, result.to_string()],
+            )?;
+            // What the person did with the preview (sent as it was, or edited first) is what she learns from (D73).
+            let _ = crate::learn::on_pending_resolved(conn, c.action.id, true, now);
+            n
+        }
         Err(why) => conn.execute(
             "UPDATE pending_actions SET state='pending', error=?2 WHERE id=?1",
             params![c.action.id, why],
@@ -316,7 +322,15 @@ pub fn finish(
     Ok(())
 }
 
+/// The person threw the preview away: the ledger learns it (D73).
 pub fn discard(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
+    discard_quiet(conn, id, now)?;
+    let _ = crate::learn::on_pending_resolved(conn, id, false, now);
+    Ok(())
+}
+
+/// Ends a waiting preview without it counting as a decision (an edit that cancelled itself out, a merge).
+pub fn discard_quiet(conn: &Connection, id: i64, now: i64) -> Result<(), Error> {
     let n = conn.execute(
         "UPDATE pending_actions SET state='discarded', resolved_at=?2 WHERE id=?1 AND state='pending'",
         params![id, now],

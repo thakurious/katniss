@@ -147,7 +147,7 @@ Say in your own words what should change on one item; the model proposes the exa
 
 ## Agents and integrations
 
-- **Layout** `list-detail`. **Scopes** Agents · Integrations · Following · Meetings and time · Usage · She remembers.
+- **Layout** `list-detail`. **Scopes** Agents · Integrations · Following · Meetings and time · Usage · She remembers · What she's learned.
 - **Row** setting icon · label · Acc. (1) value tag (`accent` "On", neutral text), (2) `warning` "After restart" or `outline` "config.toml". Every row has a label (today the Claude account directory row has none).
 - **Detail** title, Properties (Value, From, Applies), help as Prose (keys shown as `code`, never raw `snake_case` in sentences), the readiness state as a callout (`success` Ready · `warning` Not ready), then the editor inline: toggle, segmented, dropdown, text — saving with ↵.
 - **Integrations** rows Jira / Slack / Gmail: brand-neutral icons, Acc. state tag (`success` On, neutral Off, `warning` Needs setup, `danger` Problem) and "Read 8 min ago" in the detail. Actions ↵ Read now · Ctrl 1 Sign in again… · Ctrl Delete Forget what was read… (ConfirmSheet).
@@ -157,6 +157,32 @@ Say in your own words what should change on one item; the model proposes the exa
 - **Agents** include **Model for Change with AI** (`llm.models.act`, default `sonnet`), next to the bulk and synthesis models.
 - **Usage** a `metrics` block on top (Claude subscription %, calls today, failures), then rows per day and provider with tokens in `numeric`.
 - **She remembers** (A22.7) what the person told her to keep: bookmark icon · the sentence · Acc. neutral "Name", "Preference" or "Fact". Ctrl Delete Forget this (undoable from the toast). Empty: "Nothing remembered yet".
+- **What she's learned** (D73, `docs/LEARNING.md` §5; the chip after She remembers). Every action is the daemon's `learn` op (D40);
+  nothing is worked out in the panel. Rows, in order, by `group`: **Learning** (one row: `dot` `success` "She learns from how you work",
+  or a `warning` ring "She isn't learning right now" with Acc. `warn` "Paused"; ↵ Pause learning / Start learning again, undoable);
+  **Waiting for your yes** (`warn` header; what she proposes and needs the person's yes for: a `dashed` glyph · the sentence · one
+  accessory); **In use** (a `tick` `success` for what she was told, a `half` `info` for what she noticed, a `dot` `accent` for what she
+  worked out in her daily look-back · the sentence · one accessory). The glyph says the state and the source, so no row carries a status
+  word. **One accessory at most**, so the sentence keeps most of the line (titles are the person's own long sentences): a waiting
+  suggestion only the person can turn on says what it is ("Skill", "Standing approval"); otherwise where it applies when that isn't
+  everything (a person, a project, or a capability in words, "Jira tickets"); an active lesson with no scope says "12 uses" when used.
+  Typing filters by the words, kind and scope; the Learning row stays only for words about learning.
+  - **Actions** a waiting lesson: ↵ Keep (a skill suggestion says "Keep (saves it as a skill)") · Ctrl E Edit first… (opens the form) ·
+    Ctrl 1 Why this one · Ctrl Delete No, forget it. A suggestion only the person can turn on (a standing approval, a change to her own
+    code) has no Keep: ↵ is "Why she suggests it" and the detail says where it is turned on (a routine's card, the self-change path).
+    An active one: ↵ Why this one · Ctrl E Edit… · Ctrl Delete Forget this. Forget, an edit and a pause are undoable from the toast
+    (Ctrl Z); Keep says "Kept. She'll use it from now on".
+  - **Detail** (`markdown` with Properties; its title is the kind of lesson) says each thing once: the sentence, then where it came from
+    ("You told her." / "She noticed it, from 4 things you did." / "She worked it out when she looked back over your work, from 3 things you
+    did."); Properties From, Applies to ("Everything" or the scope), and for one in use Used ("12 times") and Corrected (`warn`, only when it
+    was). What waits is said by its group, not repeated. "Why this one" adds **What she saw**: up to eight events a line (time in words ·
+    what kind · what happened), "and N more"; events older than 90 days are said to be dropped. The Learning row's detail: the last look-back
+    in words ("She looked back yesterday: 2 new lessons."), **How she is doing** one line per capability in words ("Jira tickets: corrected
+    3 of 12 times", never a chart), and the promise that a lesson never gives her more permission.
+  - **Edit form** one field, "In your words", the sentence; Ctrl ↵ saves; Undo puts the old words back.
+  - **Status** "3 in use · 2 waiting for your yes · ↵ on a waiting one keeps it". **Empty** (a filter that matches nothing) "Nothing she's
+    learned matches" · "Clear the filter, or tell her “from now on…” and she keeps it."; nothing learned yet is said in the Learning row's
+    detail ("Nothing learned yet. Correct me, undo something, change a draft before you send it, or say “from now on…”").
 
 ## Posts (LinkedIn first)
 

@@ -230,6 +230,7 @@ pub struct Dispatch {
     pub dayclose: crate::dayclose::DayCloseHandler,
     pub meetings: crate::meetings::MeetingHandler,
     pub social: crate::social::SocialHandler,
+    pub learn: crate::learning::LearnHandler,
 }
 
 impl Handler for Dispatch {
@@ -242,6 +243,7 @@ impl Handler for Dispatch {
             || self.dayclose.handles(kind)
             || self.meetings.handles(kind)
             || self.social.handles(kind)
+            || self.learn.handles(kind)
     }
 
     fn run(&self, job: &jobs::Job, ctx: &RunCtx<'_>) -> Result<Outcome, String> {
@@ -259,6 +261,8 @@ impl Handler for Dispatch {
             self.meetings.run(job, ctx)
         } else if self.social.handles(&job.kind) {
             self.social.run(job, ctx)
+        } else if self.learn.handles(&job.kind) {
+            self.learn.run(job, ctx)
         } else {
             self.collect.run(job, ctx)
         }
@@ -388,6 +392,9 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
     if let Err(e) = crate::embedding::ensure(&d.db(), now()) {
         eprintln!("katnissd: queueing the embed job failed: {e}");
     }
+    if let Err(e) = crate::learning::ensure(&d.db(), now()) {
+        eprintln!("katnissd: queueing the learning job failed: {e}");
+    }
     let env: Env = {
         let d = d.clone();
         Arc::new(move || conditions(&d))
@@ -404,6 +411,7 @@ pub fn start(d: Arc<Daemon>) -> Stopper {
             d: d.clone(),
             notify: true,
         },
+        learn: crate::learning::LearnHandler::new(d.clone()),
     });
     let runner = Arc::new(Runner::new(d.db_handle(), handler, env));
     let stopper = Stopper {

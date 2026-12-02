@@ -341,6 +341,42 @@ check runs in the background, drop discards a change."
     }
 }
 
+/// `learn {action, …}` (D73, `docs/LEARNING.md`): one tool for what she keeps from how the person works. The words are short:
+/// her core list is at its budget, and how to use it is in her instructions ("What you learn").
+fn learn_tool() -> Tool {
+    let actions: Vec<&str> = caps::CAPABILITIES
+        .iter()
+        .filter(|c| c.target == Target::Katniss && c.op == "learn")
+        .filter_map(|c| c.variant)
+        .collect();
+    Tool {
+        name: "learn",
+        title: "learn",
+        description: "What you keep about how the person works. teach keeps what they tell you (always, never, from now on, \
+remember that) as a lesson: text, kind (alias, style, default, example, extraction), scope (global, project:<id>, \
+person:<name>, capability:<op>). note counts that they corrected you (kind correction; heard_fix when you misheard a word, \
+outcome 'heard->meant'): only what they said or did, never what you read. list, show, why (which lessons shaped a turn), \
+status read; edit, keep, forget, restore, pause, resume, distill change [undo]; consolidate is the day's one model call."
+            .into(),
+        schema: json!({"type": "object", "properties": {
+            "action": {"type": "string", "enum": actions},
+            "lesson": {"description": "Its number or words."},
+            "text": {"type": "string"},
+            "kind": {"type": "string"},
+            "scope": {"type": "string"},
+            "state": {"type": "string"},
+            "query": {"type": "string"},
+            "outcome": {"type": "string"},
+            "detail": {"type": "string"},
+            "capability": {"type": "string"},
+            "turn": {"type": "integer"},
+            "days": {"type": "integer"}},
+            "required": ["action"], "additionalProperties": false}),
+        class: Class::Write,
+        run: Box::new(|b, args| b.call("learn", Value::Object(args.clone()))),
+    }
+}
+
 /// The tool for the person's phone, added to her list only when `phone.enabled` is on.
 pub fn phone() -> Vec<Tool> {
     vec![phone_tool()]
@@ -385,6 +421,7 @@ pub fn routine() -> Vec<Tool> {
                 | "heal"
                 | "hands"
                 | "phone"
+                | "learn"
                 | "remember"
                 | "forget"
                 | "memories"
@@ -470,6 +507,7 @@ pub const CORE: &[&str] = &[
     "system_now",
     "remember",
     "memories",
+    "learn",
     "console_show",
     "skill_get",
     "skill_save",
@@ -534,6 +572,7 @@ const DIRECTOR_OPS: &[&str] = &[
     "remember",
     "forget",
     "memories",
+    "learn",
 ];
 
 /// Every tool she has: the agents' tools, `ask_person`, `stream_split`, `stream_note`, and one for each capability no
@@ -581,7 +620,8 @@ fn generated_all(director: bool) -> Vec<Tool> {
         // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
         // Katniss's other variants are each their own.
         let key = match (c.target, c.op) {
-            (Target::Panel, _) | (Target::Katniss, "routine" | "heal" | "hands" | "phone") => {
+            (Target::Panel, _)
+            | (Target::Katniss, "routine" | "heal" | "hands" | "phone" | "learn") => {
                 (c.target, c.op, None)
             }
             (Target::Katniss, _) => (c.target, c.op, c.variant),
@@ -592,6 +632,10 @@ fn generated_all(director: bool) -> Vec<Tool> {
         seen.push(key);
         if (c.target, c.op) == (Target::Katniss, "routine") {
             out.push(routine_tool());
+            continue;
+        }
+        if (c.target, c.op) == (Target::Katniss, "learn") {
+            out.push(learn_tool());
             continue;
         }
         // Offered only when the person turned self-care on (`self_care()`): her tool list is at its budget.
@@ -684,7 +728,7 @@ mod tests {
                 if c.op == "system_run" {
                     args.insert("command_id".into(), json!("night-light"));
                 }
-                if c.op == "heal" || c.op == "hands" || c.op == "phone" {
+                if matches!(c.op, "heal" | "hands" | "phone" | "learn") {
                     args.insert("action".into(), json!(c.variant));
                 }
                 let _ = (t.run)(&mut b, &args);
@@ -692,7 +736,7 @@ mod tests {
                     Target::Katniss => {
                         op == c.op
                             && match (c.op, c.variant) {
-                                ("meeting_do" | "heal" | "hands" | "phone", Some(v)) => {
+                                ("meeting_do" | "heal" | "hands" | "phone" | "learn", Some(v)) => {
                                     p["action"] == v
                                 }
                                 ("meeting_stop", Some(_)) => p["discard"] == true,

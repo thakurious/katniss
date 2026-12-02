@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 162 op-only, 45 excluded
+### Katniss (`katnissd`): 54 voice-ready, 176 op-only, 45 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -508,6 +508,20 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `skill_get` | read | — | name, the skill's name or words that single it out (the release one) | none | "Cut a release." | op-only |
 | `skill_save` | local | skill_save the old steps back, or skill_remove if it was new | name, description (one line: when to use it), steps (the person's own words, numbered, short) | none | "Remember how I cut a release: check main is green, tag it, push, tell the team." | op-only |
 | `skill_remove` | local | skill_save the same skill back | name, the skill's name or words that single it out | none | "Forget how I do releases." | op-only |
+| `learn{list}` | read | — | state (live, all, candidate, active, retired), query, a word of the lesson, its scope or kind | none | "What have you learned about how I write to Mikrank?" | op-only |
+| `learn{show}` | read | — | lesson, its number or words that single it out | none | "Show me the lesson about backlog tickets." | op-only |
+| `learn{why}` | read | — | turn, its number (the last one by default) | none | "Why did you do that?" | op-only |
+| `learn{teach}` | local | learn forget the lesson it made | text, one short sentence; kind (alias, style, default, example, extraction; default by default); scope (global, project:<id>, person:<name> or capability:<op>) | none | "From now on tickets go to the backlog." | op-only |
+| `learn{edit}` | local | learn edit with the previous words | lesson, its number or words; text, the new words | none | "Make that lesson say three points, not five." | op-only |
+| `learn{keep}` | local | learn forget the lesson | lesson, its number or words that single it out | none | "Yes, keep that one." | op-only |
+| `learn{forget}` | local | learn restore the lesson | lesson, its number or words that single it out (that, when it was just shown or used) | none | "Forget that." | op-only |
+| `learn{restore}` | local | learn forget the lesson | lesson, its number or words that single it out | none | "Bring that lesson back." | op-only |
+| `learn{pause}` | local | learn resume | scope (all by default; project:<id> or capability:<op>) | none | "Stop learning for today." | op-only |
+| `learn{resume}` | local | learn pause | scope (everything by default) | none | "Start learning again." | op-only |
+| `learn{status}` | read | — | days, how far back (30 by default) | none | "What's your correction rate?" | op-only |
+| `learn{note}` | local | nothing to undo: it adds one line to what is counted; learn pause stops counting | kind (correction, heard_fix, suggestion); outcome, the short fact; detail; capability, the op it was about; turn, the turn corrected | none | "No, I meant Sasha, not Sagar." | op-only |
+| `learn{distill}` | local | learn forget each lesson it made | none | none | "Learn from what I corrected this week." | op-only |
+| `learn{consolidate}` | spend | learn forget each lesson it made | none | none | "Look back over today and learn from it." | op-only |
 | `card_filter` | local | card_reset shows all the rows again | text in words (overdue, in progress, Robin) or where (field op value) | none | "Only the overdue ones." | op-only |
 | `card_sort` | local | card_reset puts the first order back | column by name (priority, due, status); order asc or desc | none | "Sort them by priority." | op-only |
 | `card_reset` | local | card_filter or card_sort again | none | none | "Show all of them again." | op-only |

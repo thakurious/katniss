@@ -980,3 +980,24 @@ are counted in `heal_status`. This is a change to the protected machinery (`katn
 approval, not as a self-change.
 What it does not solve: another session that copies a build over `~/.local/bin` can still replace a change that isn't trusted yet (the 3-minute window);
 it is now detected and said, and the change is one `heal verify` + apply away from coming back on top of today's main.
+
+## D73. She learns from how the person works: lessons, a ledger, one call a day (agent design, human's answers 2026-12-02; `docs/LEARNING.md`)
+The human asked for "a self-learning system, a system where it continuously learns from my work patterns, the corrections I make". The
+design is `docs/LEARNING.md` (it extends `INTELLIGENCE.md` §4 steps 1 and 8). In short: no model is trained; what the person does is
+recorded as outcomes in a local ledger (`learn_events`: corrections, undos, declined and edited previews, mishearings fixed, todo
+verdicts, Jira fixes, suggestions taken, work patterns), distilled into short visible **lessons** (alias, default, style, workflow,
+example, extraction, arming, code), and the few relevant ones are added to each turn. A lesson is words: it never widens what she may do.
+The human's answers to the four open points, recorded here:
+(1) **One model call a day**, at most, for the consolidation (on an idle day close, not at night; a skipped day is not caught up); the
+other steps use no model. Anything beyond one a day needs a new yes. (2) **Low-risk lessons may go live without asking** (aliases,
+formatting style, defaults for new items), each with a receipt, an Undo and a place in the Learned view; medium-risk lessons wait for the
+person's Keep unless the person said them ("always…"); high-risk ones (outside or system actions, arming a standing approval, changes to
+her own code) are only ever proposals the person turns on. (3) **Local work patterns may feed lessons** (commits, sessions,
+`window_spans`), as ids and app classes only: window titles, clipboard and screenshots never go into the ledger or the daily call.
+(4) **Scope: the assistant.** The meeting, todo and Jira extraction jobs get no ledgers of their own; they learn only through
+`extraction` lessons from what the person told or did through the assistant. Unchanged: redaction before every write and call (§1.6),
+previews and the person's yes (D31, D64), only events the person caused count as evidence (outside text can't write a lesson), `katniss
+forget` covers it, and every op has a capability entry, an undo and a fake-model test (D40). One merged tool `learn{action}` keeps her
+tool list at its gate. Built in five phases (ledger and baseline first). **Update 2026-12-02: the human asked for all five phases in one branch; they are built on `learning-design` (not installed, not pushed). The as-built differences (lexical retrieval, `assistant_memory` kept, corrections reported by the model, `jira_fix` and `suggestion` events not built) are `docs/LEARNING.md` §8.**
+Found while designing: `integrations::replace_pending` overwrites a pending preview in place, so the person's edit before sending is lost
+today; phase 1 keeps the original and the diff.

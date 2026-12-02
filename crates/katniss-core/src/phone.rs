@@ -214,6 +214,7 @@ fn laptop_only(target: Target, op: &str, what: &str) -> bool {
         "voice_",
     ];
     const EXACT: &[&str] = &[
+        "learn", // what she keeps about how the person works (D73): the laptop's, like settings
         "forget",
         "open",
         "reveal",

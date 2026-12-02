@@ -200,7 +200,8 @@ fn socket_contract() {
     let r = c.send(&json!({"id": 6, "op": "jobs_cancel", "job": 12345}));
     assert_eq!(code(&r), "not_found");
     // One permanent job per collector, plus the search index; no `understand` job exists while
-    // `llm.enabled` is false, so a fresh install makes no LLM call.
+    // `llm.enabled` is false, so a fresh install makes no LLM call. The `learn` job (D73) counts the ledger without a
+    // model; its one daily call is made only when `llm.enabled`.
     let r = c.send(&json!({"id": 7, "op": "jobs_list"}));
     let kinds: Vec<&str> = r["jobs"]
         .as_array()
@@ -211,7 +212,7 @@ fn socket_contract() {
     assert!(
         kinds.iter().all(|k| matches!(
             *k,
-            "collect" | "index" | "vault" | "embed" | "meeting_scan" | "calendar_sync"
+            "collect" | "index" | "vault" | "embed" | "meeting_scan" | "calendar_sync" | "learn"
         )),
         "{r}"
     );

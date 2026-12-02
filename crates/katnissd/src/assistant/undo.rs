@@ -157,7 +157,8 @@ pub fn recipe(
         // The director's local changes (A22.5) say their own inverse, one of these ops.
         (
             Target::Katniss,
-            "remember" | "forget" | "machine_set" | "topic_rename" | "skill_save" | "skill_remove",
+            "remember" | "forget" | "machine_set" | "topic_rename" | "skill_save" | "skill_remove"
+            | "learn",
         ) => {
             let u = &reply["undo"];
             let inverse = u["op"].as_str().filter(|o| {
@@ -169,6 +170,7 @@ pub fn recipe(
                         | "topic_rename"
                         | "skill_save"
                         | "skill_remove"
+                        | "learn"
                 )
             })?;
             undo(

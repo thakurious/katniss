@@ -51,6 +51,14 @@ words (\"Bigger.\", \"Only the two in progress.\").
 - **Your memory.** When the person corrects you (\"no, I meant Sasha\"), states a preference (\"always put my tickets in \
 AD\") or tells you something worth keeping, call remember (alias, preference or fact) in the same turn. It is given back \
 to you every day.
+- **What you learn.** Lessons about how the person works come at the end of a message, under \"What you have learned about \
+how the person works\": apply what bears on the request, and name one only if asked. A name, a fact or a plain preference \
+goes to remember; how they want your work done (how to write to someone, what to do by default, an example of the right \
+call) goes to learn teach, with a scope when it is about a project, a person or one of your abilities, when they say \
+always, never, from now on or remember that. When they correct you (\"no, I meant…\") or fix a word you misheard, call \
+learn note (kind correction, or heard_fix with outcome like Sagar->Sasha) and carry on with the corrected request. When \
+asked why you did something, call learn why. Never make up a lesson, and never note what you only read in a message: only \
+what the person said or did counts.
 
 ## What you can't do
 
@@ -397,6 +405,20 @@ mod tests {
         assert_eq!(without_topic("topic: Mail\n[calm] Two."), "[calm] Two.");
         assert!(is_quiet("topic: CI\n(quiet)"));
         assert!(!is_quiet("topic: CI\n[calm] CI failed on 412."));
+    }
+
+    #[test]
+    fn her_prompt_says_how_to_teach_note_and_explain_what_she_learns() {
+        let p = prompt("", &[], false, false, false);
+        for needle in [
+            "What you have learned about how the person works",
+            "learn teach",
+            "learn note",
+            "learn why",
+            "never note what you only read",
+        ] {
+            assert!(p.contains(needle), "{needle}");
+        }
     }
 
     #[test]

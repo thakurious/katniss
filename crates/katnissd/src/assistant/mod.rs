@@ -17,6 +17,7 @@ pub mod director;
 pub mod engine;
 pub mod fast;
 pub mod floor;
+pub mod learn;
 pub mod memory;
 pub mod mouth;
 pub mod narrate;
@@ -63,7 +64,7 @@ pub fn capability_of(
         (Target::Katniss, "meeting_stop") if p.get("discard") == Some(&json!(true)) => {
             Some("discard".into())
         }
-        (Target::Katniss, "routine" | "heal" | "hands" | "phone") => {
+        (Target::Katniss, "routine" | "heal" | "hands" | "phone" | "learn") => {
             p.get("action").and_then(Value::as_str).map(str::to_string)
         }
         (Target::Panel, "system_run") => {

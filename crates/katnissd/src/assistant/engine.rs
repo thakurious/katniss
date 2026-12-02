@@ -167,6 +167,8 @@ pub struct Turn {
     /// Her sentences queued to be said in this turn, and how far her voice has got with each: the console shows her
     /// words as they are heard (D57 (1)).
     pub voiced: Vec<Voiced>,
+    /// The lessons that rode on this turn (D73): kept on the row so `why` and a later correction find them.
+    pub lessons: Vec<i64>,
 }
 
 /// A sentence of hers queued to be said, followed as it is heard.
@@ -217,6 +219,7 @@ impl Turn {
             outs: Vec::new(),
             show: Vec::new(),
             voiced: Vec::new(),
+            lessons: Vec::new(),
         }
     }
 
@@ -791,6 +794,7 @@ pub(super) fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     let detail = json!({"choices": t.choices, "question": t.question, "tools": t.tools,
         "proposals": t.proposals.iter().map(Proposal::json).collect::<Vec<_>>(),
         "did": t.did.iter().map(|x| json!({"said": x.said, "undo": x.undo})).collect::<Vec<_>>(),
+        "lessons": t.lessons,
         "error": t.error.as_ref().map(|e| json!({"code": e.0, "message": e.1}))});
     let steps = json!(t.steps).to_string();
     let db = d.db();
@@ -801,7 +805,7 @@ pub(super) fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     );
     let ms = t.started.elapsed().as_millis() as i64;
     let timing = Value::Object(t.timing.clone()).to_string();
-    if t.row == 0 {
+    let row = if t.row == 0 {
         let _ = db.execute(
             "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing, show)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -819,7 +823,12 @@ pub(super) fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
                 t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing, show_json(&t.show)],
         );
         t.row
+    };
+    // Which lessons rode on it (D73): written once the row has its id; saving again changes nothing.
+    if !t.lessons.is_empty() {
+        super::learn::uses(&db, row, &t.lessons);
     }
+    row
 }
 
 pub(super) fn record_usage(d: &Daemon, model_name: &str, end: &TurnEnd, util: Option<f64>) {
@@ -3111,7 +3120,7 @@ pub(super) fn did(conv: i64, said: String, u: Option<Undo>) {
 
 /// Undoes the changes of the newest turn that still has any (within the window), newest first; the words to say.
 fn undo_last(d: &Arc<Daemon>, conv: i64) -> Result<String, String> {
-    let undos: Vec<Undo> = {
+    let (undos, undone_turn): (Vec<Undo>, i64) = {
         let mut convs = lock(&ENGINE.convs);
         let c = convs
             .get_mut(&conv)
@@ -3128,7 +3137,7 @@ fn undo_last(d: &Arc<Daemon>, conv: i64) -> Result<String, String> {
                 x.undo = None;
             }
         }
-        take.into_iter().rev().map(|(_, _, u)| u).collect()
+        (take.into_iter().rev().map(|(_, _, u)| u).collect(), last)
     };
     let mut done = Vec::new();
     for u in &undos {
@@ -3136,6 +3145,29 @@ fn undo_last(d: &Arc<Daemon>, conv: i64) -> Result<String, String> {
             Ok(_) => done.push(u.label.clone()),
             Err((_, why)) => return Err(format!("I couldn't undo it: {why}")),
         }
+    }
+    // What the person took back is something she learns from (D73): the op, and the turn it was about.
+    if let Some(first) = undos.first() {
+        let db = d.db();
+        let turn: Option<i64> = db
+            .query_row(
+                "SELECT id FROM assistant_turns WHERE conversation = ?1 AND n = ?2",
+                rusqlite::params![conv, undone_turn],
+                |r| r.get(0),
+            )
+            .ok();
+        let mut e = katniss_core::learn::NewEvent::person(
+            "undo",
+            &format!("undo:{conv}:{undone_turn}"),
+            now(),
+        )
+        .capability(&first.op)
+        .outcome("undone")
+        .detail(&done.join("; "));
+        if let Some(turn) = turn {
+            e = e.context(json!({"turn": turn}));
+        }
+        let _ = katniss_core::learn::record(&db, &e);
     }
     if let Some(c) = lock(&ENGINE.convs).get_mut(&conv) {
         c.notes.push(format!(

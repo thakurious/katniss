@@ -20,6 +20,7 @@ mod gpu;
 mod hands;
 mod idle;
 mod indexing;
+mod learning;
 mod levels;
 mod machine;
 mod meetings;

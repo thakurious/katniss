@@ -354,7 +354,7 @@ pub fn propose_update(
     }
     if changes.is_empty() {
         if let Some(id) = prior {
-            integ::discard(conn, id, now).map_err(other)?;
+            integ::discard_quiet(conn, id, now).map_err(other)?;
             conn.execute(
                 "UPDATE inbox SET state='dismissed', resolved_at=?2 WHERE key=?1",
                 params![format!("action:{id}"), now],

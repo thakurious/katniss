@@ -579,6 +579,13 @@ pub(crate) fn handle(
             id,
             crate::assistant::skills::op(&katniss_core::skills::dir(&d.paths), &req.op, p),
         ),
+        // What she has learned about how the person works (D73): lessons, the ledger's notes, the daily look-back.
+        "learn" => done(
+            id,
+            tokio::task::block_in_place(|| {
+                crate::assistant::learn::op(d, p, crate::assistant::director::persons_turn())
+            }),
+        ),
         "card_filter" | "card_sort" | "card_reset" | "card_more" | "card_read" | "card_select" => {
             done(id, crate::assistant::engine::card_op(d, &req.op, p))
         }

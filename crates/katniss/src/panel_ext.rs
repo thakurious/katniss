@@ -48,6 +48,7 @@ const CHIP_EMPTY: &[(&str, &str, &str, &str)] = &[
     ("settings", "meetings", "No settings match", "Clear the filter to see the call and time settings."),
     ("settings", "usage", "No model calls yet", "Every call Katniss makes to Claude or opencode is counted here."),
     ("settings", "remembers", "Nothing remembered yet", "Correct her (\u{201c}no, I meant Sasha\u{201d}) or tell her a preference and she keeps it here."),
+    ("settings", "learned", "Nothing she's learned matches", "Clear the filter, or tell her \u{201c}from now on\u{2026}\u{201d} and she keeps it."),
     ("mail", "write", "Nothing to write from", "Turn on Gmail and its compose switch in Agents and integrations, then write a mail here."),
     ("mail", "waiting", "Nothing waiting to send", "Mail you prepare waits here until you press ↵ on it."),
     ("memory", "all", "Nothing yet", "Your work appears here as Katniss learns about it."),
@@ -237,7 +238,8 @@ fn registration_base() -> Value {
              "layout": "list-preview", "default_chip": "agents",
              "chips": [{"id": "agents", "label": "Agents"}, {"id": "integrations", "label": "Integrations"},
                        {"id": "follow", "label": "Follow"}, {"id": "meetings", "label": "Meetings and time"},
-                       {"id": "usage", "label": "Usage"}, {"id": "remembers", "label": "She remembers"}],
+                       {"id": "usage", "label": "Usage"}, {"id": "remembers", "label": "She remembers"},
+                       {"id": "learned", "label": "What she's learned"}],
              "empty": {"title": "Nothing matches", "subtitle": "Settings are saved in ~/.config/katniss/settings.toml; config.toml is never rewritten"}},
             {"id": "mail", "title": "Compose mail", "placeholder": "Filter recent mail, or the actions waiting",
              "layout": "list-preview", "default_chip": "write",
@@ -1189,6 +1191,12 @@ enum Undo {
     Remembered(String, String),
     /// A routine was paused or removed: undoing is the inverse action `(routine, action)` (A26.8).
     Routine(i64, &'static str),
+    /// A lesson she learned was forgotten: undoing brings it back (D73).
+    LessonForgotten(i64),
+    /// A lesson's words were changed from these: undoing puts them back.
+    LessonEdited(i64, String),
+    /// Learning was paused (`true`) or resumed (`false`): undoing does the other.
+    LearningPaused(bool),
 }
 
 /// The form showing in the Todos or Work log preview, besides a todo's own edit form.
@@ -1697,6 +1705,8 @@ impl Ext {
             p
         } else if let Some(p) = self.connect_preview(&row_id, body["view_session"].as_u64()) {
             p
+        } else if let Some(id) = row_id.strip_prefix("kl|") {
+            self.learned_preview(id, body["view_session"].as_u64())
         } else if let Some(key) = row_id.strip_prefix("s|") {
             self.settings_preview(key, body["view_session"].as_u64())
         } else if let Some(id) = row_id.strip_prefix("su|") {
@@ -1974,6 +1984,8 @@ impl Ext {
                 // an integration card, something to follow, a pending action or the composer
             } else if let Some(id) = row_id.strip_prefix("km|") {
                 me.remembered_action(id, &action);
+            } else if let Some(id) = row_id.strip_prefix("kl|") {
+                me.learned_action(id, &action, view, &form);
             } else if let Some(key) = row_id.strip_prefix("s|") {
                 me.settings_action(key, &action, view, &form);
             } else if let Some(id) = row_id.strip_prefix("w|") {
@@ -2976,6 +2988,9 @@ impl Ext {
         if chip == "remembers" {
             return self.remembered_rows(text);
         }
+        if chip == crate::panel_learned::CHIP {
+            return self.learned_rows(text);
+        }
         let list = self.dcall("settings_list", json!({}))?;
         let today = self.today().format("%Y-%m-%d").to_string();
         let mut rows = if chip == "integrations" {
@@ -3051,6 +3066,106 @@ impl Ext {
             Err(e) => self.toast(&format!("Can't forget it: {e}")),
         }
         self.refresh_views_of(&["settings"], None);
+    }
+
+    /// What she has learned (D73): the status row, what waits for the person's yes, what is in use.
+    fn learned_rows(&self, text: &str) -> anyhow::Result<ViewOut> {
+        let list = self.dcall("learn", json!({"action": "list", "state": "live"}))?;
+        let status = self.dcall("learn", json!({"action": "status"}))?;
+        let (rows, line) = crate::panel_learned::rows(&list, &status, text);
+        Ok((rows, line, None))
+    }
+
+    /// A lesson's detail, its edit form or (after "Why this one") what she saw; the status row's is how she is doing.
+    fn learned_preview(&self, id: &str, view: Option<u64>) -> Value {
+        let say = |m: String| json!({"type": "markdown", "markdown": m});
+        if id == "status" {
+            return match self.dcall("learn", json!({"action": "status"})) {
+                Ok(st) => crate::panel_learned::status_preview(&st, &self.today_key()),
+                Err(e) => say(format!("Can't read how she is learning: {e}")),
+            };
+        }
+        let Ok(n) = id.parse::<i64>() else {
+            return say("This lesson is gone.".into());
+        };
+        let shown = view.and_then(|n| {
+            self.views
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&n)
+                .and_then(|v| v.setting.clone())
+        });
+        let editing = shown.as_deref() == Some(&format!("kl|{n}"));
+        let why = shown.as_deref() == Some(&format!("kw|{n}"));
+        match self.dcall("learn", json!({"action": "show", "lesson": n})) {
+            Ok(v) if editing => crate::panel_learned::form(&v["lesson"]),
+            Ok(v) => {
+                let events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
+                crate::panel_learned::preview(
+                    &v["lesson"],
+                    &events,
+                    why,
+                    &crate::panel_routines::when,
+                )
+            }
+            Err(e) => say(format!("Can't read this lesson: {e}")),
+        }
+    }
+
+    /// Every action of the lessons page is the daemon's `learn` op (D40); a forget, an edit and a pause have an Undo.
+    fn learned_action(self: &Arc<Self>, id: &str, action: &str, view: Option<u64>, form: &Value) {
+        let lesson = id.parse::<i64>().ok();
+        let done = |me: &Arc<Self>, r: anyhow::Result<Value>, undo: Option<Undo>| {
+            match r {
+                Ok(v) => {
+                    let said =
+                        crate::panel_learned::toast_for(action, v["said"].as_str().unwrap_or(""));
+                    match undo {
+                        Some(u) => me.toast_undo(&said, u),
+                        None => me.toast(&said),
+                    }
+                }
+                Err(e) => me.toast(&format!("Can't do that: {e}")),
+            }
+            me.refresh_settings_views(Some((None, None)));
+        };
+        match (action, lesson) {
+            ("pause" | "resume", _) if id == "status" => {
+                let r = self.dcall("learn", json!({"action": action, "scope": "all"}));
+                done(self, r, Some(Undo::LearningPaused(action == "pause")));
+            }
+            ("keep", Some(n)) => {
+                let r = self.dcall("learn", json!({"action": "keep", "lesson": n}));
+                done(self, r, None);
+            }
+            ("forget", Some(n)) => {
+                let r = self.dcall("learn", json!({"action": "forget", "lesson": n}));
+                done(self, r, Some(Undo::LessonForgotten(n)));
+            }
+            ("edit", Some(_)) => {
+                self.refresh_settings_views(Some((view, Some(format!("kl|{id}")))));
+            }
+            ("why", Some(_)) => {
+                self.refresh_settings_views(Some((view, Some(format!("kw|{id}")))));
+            }
+            ("learn-save", Some(n)) => {
+                let Some(text) = Self::form_value(form, "text").filter(|t| !t.is_empty()) else {
+                    self.toast("Say it in a few words");
+                    return;
+                };
+                let old = self
+                    .dcall("learn", json!({"action": "show", "lesson": n}))
+                    .ok()
+                    .and_then(|v| v["lesson"]["text"].as_str().map(str::to_string));
+                let r = self.dcall(
+                    "learn",
+                    json!({"action": "edit", "lesson": n, "text": text}),
+                );
+                let undo = old.map(|o| Undo::LessonEdited(n, o));
+                done(self, r, undo);
+            }
+            _ => {}
+        }
     }
 
     fn settings_preview(&self, key: &str, view: Option<u64>) -> Value {
@@ -3574,6 +3689,25 @@ impl Ext {
             }
             Undo::Remembered(kind, text) => {
                 let r = self.dcall("remember", json!({"kind": kind, "text": text}));
+                self.refresh_views_of(&["settings"], None);
+                r
+            }
+            Undo::LessonForgotten(id) => {
+                let r = self.dcall("learn", json!({"action": "restore", "lesson": id}));
+                self.refresh_views_of(&["settings"], None);
+                r
+            }
+            Undo::LessonEdited(id, text) => {
+                let r = self.dcall(
+                    "learn",
+                    json!({"action": "edit", "lesson": id, "text": text}),
+                );
+                self.refresh_views_of(&["settings"], None);
+                r
+            }
+            Undo::LearningPaused(was_paused) => {
+                let a = if was_paused { "resume" } else { "pause" };
+                let r = self.dcall("learn", json!({"action": a, "scope": "all"}));
                 self.refresh_views_of(&["settings"], None);
                 r
             }
