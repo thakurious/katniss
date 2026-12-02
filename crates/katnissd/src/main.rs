@@ -67,6 +67,14 @@ fn main() -> ExitCode {
     }
     // Before any thread exists: take the systemd socket and clear its variables.
     let activated = systemd::take_listener();
+    // Still single-threaded: systemd starts us at boot before the session's PATH exists (no `~/.local/bin`).
+    if let Some(home) = std::env::var_os("HOME") {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::set_var(
+            "PATH",
+            path_with_user_bins(&path, std::path::Path::new(&home)),
+        );
+    }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -79,6 +87,18 @@ fn main() -> ExitCode {
         }
     };
     rt.block_on(run(activated))
+}
+
+/// `path` with the user's own program directories added at the end when missing, so the agents she starts
+/// (`claude`, `opencode`) are found even when systemd started the daemon before the desktop session set `PATH`.
+fn path_with_user_bins(path: &std::ffi::OsStr, home: &std::path::Path) -> std::ffi::OsString {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    for extra in [home.join(".local/bin")] {
+        if !dirs.contains(&extra) {
+            dirs.push(extra);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| path.to_owned())
 }
 
 fn fail(code: u8, msg: String) -> ExitCode {
@@ -235,5 +255,23 @@ impl ShutdownSignals {
             _ = term.recv() => {}
             _ = int.recv() => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::path_with_user_bins;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    #[test]
+    fn the_users_bin_is_added_once() {
+        let home = Path::new("/home/x");
+        let bare = path_with_user_bins(OsStr::new("/usr/local/bin:/usr/bin"), home);
+        assert_eq!(
+            bare,
+            OsStr::new("/usr/local/bin:/usr/bin:/home/x/.local/bin")
+        );
+        assert_eq!(path_with_user_bins(&bare, home), bare);
     }
 }
