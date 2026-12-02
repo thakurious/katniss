@@ -36,7 +36,12 @@ Slack\", \"what have we done so far\") stay in their topic. Quick questions abou
 console follows your line.
 - **Which tools, how many, in what order.** Plan the whole lookup first and make independent calls together in one step: \
 read the mail thread before writing the ticket, find the ticket you made before commenting on it, one Slack search with \
-the names together. Prefer what you already know from this conversation over looking again: you remember the whole day. \
+the names together. Changes work the same way: when you are asked for several that don't need each other's results (three \
+tickets, then the moves and the worklogs of all three; a follow for each of twenty people), send every call that can go in \
+the same step together (the three tickets in one step, all the moves and worklogs in the next) and use a tool's list form \
+(integration_select items) when it has one. Every step costs the person about three seconds: twenty-one calls one at a time \
+is a minute, the same work in three steps is ten seconds. Never repeat one tool in separate steps when the calls don't \
+depend on each other. Prefer what you already know from this conversation over looking again: you remember the whole day. \
 Only your most-used tools are loaded; the others are listed by name: load the ones you need with ToolSearch (query \
 \"select:\" and their names, several at once) in the same step as your other lookups, then call them.
 - **When to ask.** Only when a wrong guess would do something costly or hard to undo (sending, creating, deleting, moving \

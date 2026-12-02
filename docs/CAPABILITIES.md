@@ -537,7 +537,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `voice_list` | read | — | none | none | "Which voices do you have?" | op-only |
 | `voice_preview` | read | — | the voice by name (Mara, Iris, the backup); optionally the line to say | none | "Let me hear the Mara voice." | op-only |
 | `voice_stop` | read | — | none | none | "Stop." | op-only |
-| `integration_select` | system | — | slack or gmail; the channel, person or label by name (integration_options) | none | "Follow the design channel." | op-only |
+| `integration_select` | system | — | slack or gmail; the channel, person or label by name (integration_options); for many at once, items: a list of {kind, ref, label, on} instead of kind and ref | none | "Follow the design channel." | op-only |
 | `integration_purge` | system | — | jira, slack or gmail | none | "Forget everything from Slack." | op-only |
 | `gmail_connect` | system | — | with or without compose | none | "Connect Gmail." | op-only |
 | `t3_overview` | read | — | optionally a project | none | "What's going on in T3?" | op-only |

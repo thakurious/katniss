@@ -109,7 +109,15 @@ pub fn gate(target: Target, op: &str, p: &Map<String, Value>) -> Gate {
     };
     match c.class {
         Class::Read | Class::Local | Class::Outside => Gate::Run,
-        Class::System => Gate::Confirm(c.class, question(c, "")),
+        Class::System => {
+            // Many at once is one question, and says how many (D76).
+            let many = p
+                .get("items")
+                .and_then(Value::as_array)
+                .filter(|a| a.len() > 1)
+                .map_or(String::new(), |a| format!(" That is {} of them.", a.len()));
+            Gate::Confirm(c.class, question(c, &many))
+        }
         Class::Spend => Gate::Confirm(c.class, question(c, " This uses the model subscription.")),
     }
 }
@@ -419,5 +427,20 @@ mod tests {
             ("pending_confirm", json!(7))
         );
         assert!(take(id).is_none(), "a second yes does nothing (V7)");
+    }
+    #[test]
+    fn many_follows_in_one_call_are_one_question_that_says_how_many() {
+        let many = m(json!({"integration": "slack", "items": [
+            {"kind": "dm", "ref": "U1"}, {"kind": "dm", "ref": "U2"}, {"kind": "dm", "ref": "U3"}]}));
+        let Gate::Confirm(Class::System, q) = gate(Target::Katniss, "integration_select", &many)
+        else {
+            panic!("held")
+        };
+        assert!(q.contains("3 of them") && q.ends_with("Go ahead?"), "{q}");
+        let one = m(json!({"integration": "slack", "kind": "dm", "ref": "U1"}));
+        let Gate::Confirm(_, q) = gate(Target::Katniss, "integration_select", &one) else {
+            panic!("held")
+        };
+        assert!(!q.contains("of them"), "{q}");
     }
 }

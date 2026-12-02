@@ -39,15 +39,29 @@ const SAY_EVERY: Duration = Duration::from_millis(2500);
 
 /// Nothing said for this long while she works, and nothing said yet this turn: the host says one plain line (D74). Found in
 /// the audit of 2026-12-01: 30 of 121 spoken requests heard no word for over ten seconds (the worst 54 s, 30 steps), because
-/// her opening line before the tools was optional and she often skipped it.
-const SILENT_FIRST: Duration = Duration::from_secs(6);
+/// her opening line before the tools was optional and she often skipped it. Six seconds at first (D74); three since the two
+/// real days of 2026-12-01/02 (D76): her own first words came after 6 s in 73% of the turns that used tools, and before the
+/// host's line existed a quarter of those turns had no spoken word at all before the answer.
+const SILENT_FIRST: Duration = Duration::from_secs(3);
 /// ... and, once she has spoken, how long a silence in a long chain may last before the next such line.
 const SILENT_AGAIN: Duration = Duration::from_secs(15);
 
 /// Whether the host says its line now: she is working and has been quiet long enough. `said_any`: something was said in this
-/// turn already; `since_line`: how long ago the host's own last line was.
-fn silence_line_due(quiet: Duration, said_any: bool, since_line: Option<Duration>) -> bool {
-    let need = if said_any { SILENT_AGAIN } else { SILENT_FIRST };
+/// turn already; `since_line`: how long ago the host's own last line was; `tool_started`: she began a tool call (the stream
+/// says so while its arguments are still being written) without having said a word, so there is nothing to wait for (D76).
+fn silence_line_due(
+    quiet: Duration,
+    said_any: bool,
+    since_line: Option<Duration>,
+    tool_started: bool,
+) -> bool {
+    let need = if said_any {
+        SILENT_AGAIN
+    } else if tool_started {
+        Duration::ZERO
+    } else {
+        SILENT_FIRST
+    };
     quiet >= need && since_line.is_none_or(|t| t >= SILENT_AGAIN)
 }
 
@@ -2232,6 +2246,8 @@ fn stream(
     // The last time she was heard in this turn (her words, her `say` tool), and the host's own lines (D74).
     let mut quiet_since = started;
     let mut said_any = false;
+    // She began a tool call before saying anything (D76): the host's line need not wait for the silence to run out.
+    let mut tool_started = false;
     let mut host_line: Option<Instant> = None;
     let mut host_lines = 0usize;
     let running = || lock(&DIR).running.unwrap_or(staging);
@@ -2320,6 +2336,7 @@ fn stream(
                 quiet_since.elapsed(),
                 said_any,
                 host_line.map(|t| t.elapsed()),
+                tool_started,
             )
         {
             let line = silence_line(host_lines);
@@ -2409,6 +2426,11 @@ fn stream(
                         .and_then(|c| c.turn.as_mut())
                     {
                         t.draft = draft;
+                    }
+                }
+                Some(Line::ToolStart(_)) => {
+                    if !said_any {
+                        tool_started = true;
                     }
                 }
                 Some(Line::BlockStop) => {
@@ -3017,15 +3039,26 @@ mod tests {
     #[test]
     fn the_host_speaks_after_a_silence_and_not_more_often_than_every_fifteen_seconds() {
         let s = Duration::from_secs;
-        // Nothing said yet: six seconds of silence is enough; before that she is left to speak.
-        assert!(!silence_line_due(s(5), false, None));
-        assert!(silence_line_due(s(6), false, None));
+        // Nothing said yet: three seconds of silence is enough; before that she is left to speak.
+        assert!(!silence_line_due(s(2), false, None, false));
+        assert!(silence_line_due(s(3), false, None, false));
         // Once she has spoken, a long chain may be quiet for fifteen seconds.
-        assert!(!silence_line_due(s(14), true, None));
-        assert!(silence_line_due(s(15), true, None));
+        assert!(!silence_line_due(s(14), true, None, false));
+        assert!(silence_line_due(s(15), true, None, false));
         // The host's own line is not repeated at once, whatever the silence.
-        assert!(!silence_line_due(s(30), false, Some(s(3))));
-        assert!(silence_line_due(s(30), false, Some(s(15))));
+        assert!(!silence_line_due(s(30), false, Some(s(3)), false));
+        assert!(silence_line_due(s(30), false, Some(s(15)), false));
+    }
+
+    #[test]
+    fn a_tool_call_begun_before_any_word_brings_the_hosts_line_at_once_and_after_a_word_it_does_not(
+    ) {
+        let s = Duration::from_secs;
+        assert!(silence_line_due(Duration::ZERO, false, None, true));
+        // She had already said her opening line: the tool call changes nothing (the stream never sets the flag then).
+        assert!(!silence_line_due(Duration::ZERO, true, None, true));
+        // Still not twice in a row.
+        assert!(!silence_line_due(s(1), false, Some(s(2)), true));
     }
 
     #[test]

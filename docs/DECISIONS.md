@@ -1039,3 +1039,18 @@ keeps the old blocks when none are sent and the edit would not show; an edit's a
 lets a person edit and delete only their own messages; her prompt says to read the message first (`slack_get_message`) and name its text in her sentence. D74's doubtful-words rule covers all of
 them (a spoken request with doubtful words makes any of these a preview). No change to her tool list: the new tools are the server's, offered by name when needed. Not built: scheduling, canvases,
 public file links, user-group editing, workspace admin; and `slack-mcp`'s own command line has no commands for the new tools.
+
+## D76. A swarm of workers is parked; four speed fixes instead (human, 2026-12-02: "log this research … we will come back to it later", then "do the four things"; `docs/SWARM.md`)
+The human asked how Katniss could work with a swarm of agents, then whether it would have improved their last two real days. Read-only research
+(code, plus aggregate queries on `assistant_turns`, `llm_usage` and the trace for 2026-12-01/02) answered **no**: about 40 minutes of waiting in 248 requests, a median
+42 s between her answer and the next request (no queue of demands), and slow turns that are **serial chains** (0.78 tool calls a step, about 2.9 s a step), which parallel
+workers don't shorten; a swarm's ceiling there was about 5-8 of the 40 minutes. So **no swarm is built**; the research, the designs, the safety rules any worker must keep and
+a phased proof-of-concept plan are kept in `docs/SWARM.md` with the numbers that would make it worth picking up again (more than about 15 long multi-source jobs a day).
+The human then asked for four changes, built the same day: (1) **she speaks earlier**: the host's plain first line comes at once when she begins a tool call without a
+word (the start of the call is read from the stream, `Line::ToolStart`) and after 3 s of silence instead of 6 (amends D74 (5)); (2) **fewer steps**: her prompt says independent
+changes go in one step as reads do, and `integration_select` takes a list (`items`), one call and one preview that says how many ("follow every DM" was 25 calls and 25 previews,
+53 s); (3) **the two oddities**: that 25-call turn was a real bulk request, fixed by the list; the long `slack_dm` turns (12-32 s) were not tool latency, as first guessed, but the model
+writing 500-2,300 tokens, so nothing is faster there and the earlier line is what helps; (4) **`katniss mcp` serves reads concurrently**: read-class tools run on their own threads and
+daemon connections (at most six), their replies carry their ids, and everything else (the handshake, every change, a batch, `ask_person`, `say`, `answer_preview`) keeps its order and
+waits for the reads in flight, so the gate, the previews and the floor see changes one at a time as before. Per-tool timings from the daemon's side go to the trace
+(`assistant` / `op`, with `ms`) so the next look can split model time from tool time. No change to a decision, a gate or a fidelity invariant.

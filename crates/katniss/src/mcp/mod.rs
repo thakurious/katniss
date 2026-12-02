@@ -65,6 +65,17 @@ impl Daemon {
         }
     }
 
+    /// The same identity on a connection of its own (made on the first call).
+    fn duplicate(&self) -> Self {
+        Self {
+            socket: self.socket.clone(),
+            client_name: self.client_name.clone(),
+            conn: None,
+            assistant: self.assistant,
+            routine: self.routine,
+        }
+    }
+
     fn hello(&self) -> Value {
         if let Some((routine, run)) = self.routine {
             return json!({"scope": "routine", "client": "routine", "routine": routine, "run": run});
@@ -84,6 +95,10 @@ impl Backend for Daemon {
             self.conn = None;
         }
         self.client_name = name.to_string();
+    }
+
+    fn fork(&self) -> Option<Box<dyn Backend + Send>> {
+        Some(Box::new(self.duplicate()))
     }
 
     fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
@@ -141,6 +156,13 @@ impl Backend for DryRun {
         self.inner.client(name);
     }
 
+    fn fork(&self) -> Option<Box<dyn Backend + Send>> {
+        Some(Box::new(DryRun {
+            inner: self.inner.duplicate(),
+            paths: self.paths.clone(),
+        }))
+    }
+
     fn call(&mut self, op: &str, params: Value) -> Result<Value, String> {
         use katniss_connect::remote;
         let p = match &params {
@@ -168,7 +190,7 @@ pub struct Server {
     /// found by what they do. `None`: the agents' list and routines', which are sent whole.
     core: Option<&'static [&'static str]>,
     /// Stand-in ids a dry run hands out (-1, -2, …), so a chain (add a todo, then time it) can still be walked through.
-    dry_ids: std::cell::Cell<i64>,
+    dry_ids: std::sync::atomic::AtomicI64,
 }
 
 impl Server {
@@ -180,7 +202,7 @@ impl Server {
             dry_run: false,
             compact: false,
             core: None,
-            dry_ids: std::cell::Cell::new(0),
+            dry_ids: std::sync::atomic::AtomicI64::new(0),
         }
     }
 
@@ -311,8 +333,10 @@ impl Server {
         }
         let remote = tool.name.starts_with("slack_") || tool.name.starts_with("jira_");
         if self.dry_run && tool.class != Class::Read && !remote {
-            let id = self.dry_ids.get() - 1;
-            self.dry_ids.set(id);
+            let id = self
+                .dry_ids
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                - 1;
             let v = json!({"dry_run": true, "would_call": name, "arguments": args, "status": "dry run: nothing was done",
                            "id": id, "note": "a stand-in id: pass it to the next calls so the rest can be walked through too"});
             let text = serde_json::to_string(&v).unwrap_or_default();
@@ -340,6 +364,19 @@ impl Server {
             }
             Err(e) => Ok(failure(&e)),
         }
+    }
+
+    /// Whether this message is a call of a tool that only reads, so it may run beside others (see [`serve`]).
+    pub fn overlaps(&self, msg: &Value) -> bool {
+        msg.get("id").is_some()
+            && msg["method"] == "tools/call"
+            && msg["params"]["name"].as_str().is_some_and(|n| {
+                !IN_ORDER.contains(&n)
+                    && self
+                        .tools
+                        .iter()
+                        .any(|t| t.name == n && t.class == Class::Read)
+            })
     }
 
     /// One JSON-RPC message in, the reply out (`None` for notifications).
@@ -381,41 +418,132 @@ fn failure(message: &str) -> Value {
     json!({"content": [{"type": "text", "text": message}], "isError": true})
 }
 
-/// Serves stdin to stdout until it closes.
+/// How many reads may run at once in one server.
+const MAX_PARALLEL: usize = 6;
+
+/// Her tools of the read class that are about the conversation, not the world: they keep their place in the order.
+const IN_ORDER: &[&str] = &[
+    "ask_person",
+    "say",
+    "stream_note",
+    "answer_preview",
+    "routine_ask",
+    "routine_note",
+    "routine_verdict",
+];
+
+/// How many reads are in flight, and a way to wait for them.
+#[derive(Default)]
+struct InFlight {
+    n: std::sync::Mutex<usize>,
+    changed: std::sync::Condvar,
+}
+
+impl InFlight {
+    fn enter(&self, most: usize) {
+        let mut n = self.n.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= most {
+            n = self.changed.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+    }
+
+    fn leave(&self) {
+        let mut n = self.n.lock().unwrap_or_else(|e| e.into_inner());
+        *n = n.saturating_sub(1);
+        self.changed.notify_all();
+    }
+
+    fn idle(&self) {
+        let mut n = self.n.lock().unwrap_or_else(|e| e.into_inner());
+        while *n > 0 {
+            n = self.changed.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Leaves the count even if the read panics.
+struct Leave<'a>(&'a InFlight);
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
+}
+
+fn send(out: &std::sync::Mutex<&mut (dyn Write + Send)>, reply: &Value) -> std::io::Result<()> {
+    let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+    writeln!(o, "{reply}")?;
+    o.flush()
+}
+
+/// Serves stdin to stdout until it closes. Calls of read tools (when the backend can `fork`) run on threads of their own,
+/// at most [`MAX_PARALLEL`] at once, and their replies go out as they finish (JSON-RPC matches them by id); everything
+/// else (the handshake, the list, every change, a batch) runs in the order it came, after the reads before it are done.
+/// The model sends several calls together only when they don't depend on each other.
 pub fn serve(
     server: &Server,
     backend: &mut dyn Backend,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    out: &mut (dyn Write + Send),
 ) -> std::io::Result<()> {
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(());
+    let out = std::sync::Mutex::new(out);
+    let flight = InFlight::default();
+    std::thread::scope(|scope| -> std::io::Result<()> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            let text = line.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let replies: Vec<Value> = match serde_json::from_str::<Value>(text) {
+                Ok(Value::Array(batch)) => {
+                    flight.idle();
+                    batch
+                        .iter()
+                        .filter_map(|m| server.handle(backend, m))
+                        .collect()
+                }
+                Ok(m) => {
+                    if server.overlaps(&m) {
+                        if let Some(mut own) = backend.fork() {
+                            flight.enter(MAX_PARALLEL);
+                            let (flight, out) = (&flight, &out);
+                            scope.spawn(move || {
+                                let _leave = Leave(flight);
+                                let id = m.get("id").cloned().unwrap_or(Value::Null);
+                                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                    || server.handle(&mut *own, &m),
+                                ))
+                                .unwrap_or_else(|_| {
+                                    Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "the tool stopped unexpectedly"}}))
+                                });
+                                if let Some(r) = reply {
+                                    let _ = send(out, &r);
+                                }
+                            });
+                            continue;
+                        }
+                    }
+                    flight.idle();
+                    server.handle(backend, &m).into_iter().collect()
+                }
+                Err(e) => vec![
+                    json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}}),
+                ],
+            };
+            let reply = match replies.len() {
+                0 => continue,
+                1 if !text.starts_with('[') => replies.into_iter().next().expect("one"),
+                _ => Value::Array(replies),
+            };
+            send(&out, &reply)?;
         }
-        let text = line.trim();
-        if text.is_empty() {
-            continue;
-        }
-        let replies: Vec<Value> = match serde_json::from_str::<Value>(text) {
-            Ok(Value::Array(batch)) => batch
-                .iter()
-                .filter_map(|m| server.handle(backend, m))
-                .collect(),
-            Ok(m) => server.handle(backend, &m).into_iter().collect(),
-            Err(e) => vec![
-                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}}),
-            ],
-        };
-        let reply = match replies.len() {
-            0 => continue,
-            1 if !text.starts_with('[') => replies.into_iter().next().expect("one"),
-            _ => Value::Array(replies),
-        };
-        writeln!(out, "{reply}")?;
-        out.flush()?;
-    }
+    })
 }
 
 /// A tool's schema as the model reads it: what doesn't help it choose arguments is left out (titles, an empty
@@ -482,8 +610,12 @@ pub fn run(
             server = server.dry_run();
         }
         let stdin = std::io::stdin();
-        let stdout = std::io::stdout();
-        serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
+        serve(
+            &server,
+            &mut daemon,
+            &mut stdin.lock(),
+            &mut std::io::stdout(),
+        )?;
         return Ok(std::process::ExitCode::SUCCESS);
     }
     if assistant.is_some() {
@@ -507,21 +639,30 @@ pub fn run(
         None => Daemon::new(paths.socket()),
     };
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
     if dry_run {
         let mut backend = DryRun::over(daemon, paths);
         let mut server = server.with_remote(&mut backend).dry_run();
         if assistant.is_some() {
             server = server.asked_runs();
         }
-        serve(&server, &mut backend, &mut stdin.lock(), &mut stdout.lock())?;
+        serve(
+            &server,
+            &mut backend,
+            &mut stdin.lock(),
+            &mut std::io::stdout(),
+        )?;
     } else {
         let mut daemon = daemon;
         let mut server = server.with_remote(&mut daemon);
         if assistant.is_some() {
             server = server.asked_runs();
         }
-        serve(&server, &mut daemon, &mut stdin.lock(), &mut stdout.lock())?;
+        serve(
+            &server,
+            &mut daemon,
+            &mut stdin.lock(),
+            &mut std::io::stdout(),
+        )?;
     }
     Ok(std::process::ExitCode::SUCCESS)
 }

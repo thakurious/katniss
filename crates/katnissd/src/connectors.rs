@@ -647,36 +647,66 @@ pub fn options(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     }
 }
 
-/// `integration_select {integration, kind, ref, label?, on?}`: what may be read. Nothing is read before this.
+/// `integration_select {integration, kind, ref, label?, on?}`: what may be read. Nothing is read before this. With
+/// `items: [{kind, ref, label?, on?, extra?}]` instead of `kind` and `ref`, many at once: one call, one preview, one sync
+/// (D76: "follow every DM" took 25 calls and 25 previews, 53 s).
 pub fn select(d: &Daemon, p: &Map<String, Value>) -> OpResult {
-    let (Some(which), Some(kind), Some(reference)) = (
-        str_of(p, "integration"),
-        str_of(p, "kind"),
-        str_of(p, "ref"),
-    ) else {
-        return Err(bad("\"integration\", \"kind\" and \"ref\" are required"));
+    let Some(which) = str_of(p, "integration") else {
+        return Err(bad("\"integration\" is required"));
     };
     if !["slack", "gmail"].contains(&which) {
         return Err(bad(
             "only Slack and Gmail have a selection (Jira uses its JQL)",
         ));
     }
-    let conn = d.db();
-    if p.get("on").and_then(Value::as_bool).unwrap_or(true) {
-        integ::select(
-            &conn,
-            which,
+    let one;
+    let items: &[Value] = match p.get("items") {
+        Some(Value::Array(a)) => {
+            if a.is_empty() || a.len() > 200 {
+                return Err(bad("\"items\" holds 1 to 200 entries"));
+            }
+            a
+        }
+        Some(_) => return Err(bad("\"items\" is a list of {kind, ref, label?, on?}")),
+        None => {
+            one = [Value::Object(p.clone())];
+            &one
+        }
+    };
+    let mut wanted = Vec::with_capacity(items.len());
+    for (i, it) in items.iter().enumerate() {
+        let Some(o) = it.as_object() else {
+            return Err(bad(format!("items[{i}] is not an object")));
+        };
+        let (Some(kind), Some(reference)) = (str_of(o, "kind"), str_of(o, "ref")) else {
+            return Err(bad(if p.contains_key("items") {
+                format!("items[{i}]: \"kind\" and \"ref\" are required")
+            } else {
+                "\"integration\", \"kind\" and \"ref\" are required".to_string()
+            }));
+        };
+        wanted.push((
             kind,
             reference,
-            str_of(p, "label").unwrap_or(reference),
-            str_of(p, "extra"),
-            now(),
-        )
-        .map_err(|e| bad(e.to_string()))?;
-        drop(conn);
+            str_of(o, "label").unwrap_or(reference),
+            str_of(o, "extra"),
+            o.get("on").and_then(Value::as_bool).unwrap_or(true),
+        ));
+    }
+    let conn = d.db();
+    let mut turned_on = false;
+    for (kind, reference, label, extra, on) in wanted {
+        if on {
+            integ::select(&conn, which, kind, reference, label, extra, now())
+                .map_err(|e| bad(e.to_string()))?;
+            turned_on = true;
+        } else {
+            integ::unselect(&conn, which, kind, reference).map_err(internal)?;
+        }
+    }
+    drop(conn);
+    if turned_on {
         sync_now(which);
-    } else {
-        integ::unselect(&conn, which, kind, reference).map_err(internal)?;
     }
     let cfg = config(d);
     let conn = d.db();
@@ -1022,5 +1052,48 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.1.contains("Slack: offer to post"), "{}", e.1);
+    }
+    #[test]
+    fn many_follows_are_one_call_and_a_bad_entry_changes_nothing() {
+        let d = daemon("select-many", "");
+        let all = |d: &Daemon| {
+            integ::selected(&d.db(), "slack")
+                .unwrap()
+                .into_iter()
+                .map(|s| s.reference)
+                .collect::<Vec<_>>()
+        };
+        select(
+            &d,
+            &obj(json!({"integration": "slack", "items": [
+                {"kind": "dm", "ref": "U1", "label": "Anna"},
+                {"kind": "dm", "ref": "U2"},
+                {"kind": "channel", "ref": "C9", "on": false}]})),
+        )
+        .unwrap();
+        assert_eq!(all(&d), ["U1", "U2"], "two followed, the third was not on");
+        // The same again changes nothing (V7), and one entry may switch another off.
+        select(
+            &d,
+            &obj(json!({"integration": "slack", "items": [
+                {"kind": "dm", "ref": "U1"}, {"kind": "dm", "ref": "U2", "on": false}]})),
+        )
+        .unwrap();
+        assert_eq!(all(&d), ["U1"]);
+        // A bad entry is refused before anything is changed.
+        let e = select(
+            &d,
+            &obj(json!({"integration": "slack", "items": [{"kind": "dm", "ref": "U5"}, {"kind": "dm"}]})),
+        )
+        .unwrap_err();
+        assert!(e.1.contains("items[1]"), "{}", e.1);
+        assert_eq!(all(&d), ["U1"]);
+        // One by one still works.
+        select(
+            &d,
+            &obj(json!({"integration": "slack", "kind": "dm", "ref": "U3"})),
+        )
+        .unwrap();
+        assert_eq!(all(&d), ["U1", "U3"]);
     }
 }

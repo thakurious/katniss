@@ -20,6 +20,11 @@ pub trait Backend {
     fn call(&mut self, op: &str, params: Value) -> Result<Value, String>;
     /// Who the agent is (its MCP client name), for the author of any preview it makes.
     fn client(&mut self, _name: &str) {}
+    /// Another backend of the same kind with its own connection, so reads can overlap (`mcp::serve`). `None`: this one can
+    /// only be used from one call at a time.
+    fn fork(&self) -> Option<Box<dyn Backend + Send>> {
+        None
+    }
 }
 
 type Run =

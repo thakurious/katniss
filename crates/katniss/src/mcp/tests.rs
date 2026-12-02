@@ -575,3 +575,125 @@ fn her_tool_list_is_what_the_client_accepts() {
         }
     }
 }
+
+/// A backend whose reads each wait until `want` reads are in the call at once (they give up after a few seconds, so a
+/// serial server fails the test instead of hanging it) and which records the order things finish in.
+/// How many reads have arrived and what finished, in order; and what wakes the waiters.
+type Gathering = (std::sync::Mutex<(usize, Vec<String>)>, std::sync::Condvar);
+
+#[derive(Clone)]
+struct Meet {
+    state: std::sync::Arc<Gathering>,
+    want: usize,
+}
+
+impl Meet {
+    fn new(want: usize) -> Self {
+        Self {
+            state: Default::default(),
+            want,
+        }
+    }
+    fn log(&self) -> Vec<String> {
+        self.state.0.lock().unwrap().1.clone()
+    }
+}
+
+impl Backend for Meet {
+    fn call(&mut self, op: &str, _: Value) -> Result<Value, String> {
+        let (lock, cv) = &*self.state;
+        let mut g = lock.lock().unwrap();
+        if op == "search" {
+            g.0 += 1;
+            cv.notify_all();
+            let (g2, t) = cv
+                .wait_timeout_while(g, std::time::Duration::from_secs(5), |g| g.0 < self.want)
+                .unwrap();
+            g = g2;
+            if t.timed_out() {
+                return Err("the reads did not overlap".into());
+            }
+            g.1.push("read done".into());
+        } else {
+            g.1.push(format!("{op} ran"));
+        }
+        Ok(json!({"ok": true}))
+    }
+    fn fork(&self) -> Option<Box<dyn Backend + Send>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+fn run_all(server: &Server, b: &mut dyn Backend, msgs: &[Value]) -> Vec<Value> {
+    let input: String = msgs.iter().map(|m| format!("{m}\n")).collect();
+    let mut out = Vec::new();
+    serve(server, b, &mut Cursor::new(input.into_bytes()), &mut out).unwrap();
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn call_id(id: i64, name: &str, args: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}})
+}
+
+#[test]
+fn reads_in_one_step_overlap_and_each_reply_carries_its_own_id() {
+    let server = Server::new(20_000);
+    let mut b = Meet::new(3);
+    let r = run_all(
+        &server,
+        &mut b,
+        &(1..=3)
+            .map(|i| call_id(i, "search_memory", json!({"query": "x"})))
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(r.len(), 3);
+    let mut ids: Vec<i64> = r.iter().map(|v| v["id"].as_i64().unwrap()).collect();
+    ids.sort();
+    assert_eq!(ids, [1, 2, 3]);
+    for v in &r {
+        assert_eq!(v["result"]["isError"], false, "{v}");
+    }
+}
+
+#[test]
+fn a_change_waits_for_the_reads_before_it_and_a_read_waits_for_the_change_before_it() {
+    let server = Server::new(20_000);
+    let mut b = Meet::new(2);
+    let r = run_all(
+        &server,
+        &mut b,
+        &[
+            call_id(1, "search_memory", json!({"query": "a"})),
+            call_id(2, "search_memory", json!({"query": "b"})),
+            call_id(3, "add_todo", json!({"text": "x"})),
+        ],
+    );
+    assert_eq!(r.len(), 3);
+    let log = b.log();
+    assert_eq!(
+        log.iter().position(|e| e.ends_with("ran")),
+        Some(2),
+        "both reads finished before the change ran: {log:?}"
+    );
+}
+
+#[test]
+fn what_is_about_the_conversation_keeps_its_place_in_the_order() {
+    let server = Server::new(20_000);
+    let m = |name: &str| json!({"id": 1, "method": "tools/call", "params": {"name": name}});
+    assert!(server.overlaps(&m("search_memory")));
+    assert!(!server.overlaps(&m("add_todo")), "a change");
+    assert!(
+        !server.overlaps(&json!({"method": "tools/call", "params": {"name": "search_memory"}})),
+        "no id"
+    );
+    assert!(!server.overlaps(&json!({"id": 1, "method": "tools/list"})));
+    let her = Server::new(20_000).director();
+    for name in ["ask_person", "say", "answer_preview"] {
+        assert!(!her.overlaps(&m(name)), "{name}");
+    }
+}

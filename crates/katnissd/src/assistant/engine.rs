@@ -2826,7 +2826,7 @@ word I know, and ask only if two are equally close.",
                             "My tools didn't load, so I can't do that right now. Ask me again in a moment.",
                         );
                 }
-                Some(Line::Init { .. }) | None => {}
+                Some(Line::Init { .. } | Line::ToolStart(_)) | None => {}
             }
         }
         if let Some(e) = result {

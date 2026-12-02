@@ -12,7 +12,8 @@ FAKE_CLAUDE_TAPE: JSON {"turns": [{"expect": ["text the message must contain", .
   Text before a tool is sent as its own assistant line, as Claude Code streams it.
   Timing (stage 1 of making her sound like a person): {"sleep": s} waits; a tool step's "slow": s waits before its
   result goes back (a slow tool); {"stream": "text", "chunk": n, "every": s} sends the text as partial-message deltas
-  (--include-partial-messages), n characters at a time, then the whole assistant line; {"burst": n} writes n bytes of
+  (--include-partial-messages), n characters at a time, then the whole assistant line; {"tool_start": "name", "for": s}
+  streams the start of a tool call and waits s (its arguments being written); {"burst": n} writes n bytes of
   deltas for an unknown block type at once (a stream the reader must keep draining). "final_stream": true streams the
   final reply the same way. Every line written is logged with its time and how long the write took.
 FAKE_CLAUDE_LOG: JSON lines of what happened (argv, each user message, each tool call and its result, mismatches).
@@ -214,6 +215,13 @@ def play(turn, n, problems):
             continue
         if "stream" in step:
             stream_text(step["stream"], step.get("chunk", 12), step.get("every", 0.05))
+            continue
+        if "tool_start" in step:
+            # She has begun a tool call (its arguments are still being written): Claude Code streams the block's start.
+            out({"type": "stream_event", "event": {"type": "content_block_start", "index": 1,
+                 "content_block": {"type": "tool_use", "id": f"early{n}-{i}", "name": "mcp__katniss__" + step["tool_start"],
+                                   "input": {}}}})
+            nap(step.get("for", 1.0))
             continue
         if "burst" in step:
             blob = "x" * 1000

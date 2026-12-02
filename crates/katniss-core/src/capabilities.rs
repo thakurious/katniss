@@ -1943,9 +1943,9 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "integration_select",
-        what: "Follow or unfollow a Slack channel or person, or a Gmail label. The person confirms.",
+        what: "Follow or unfollow Slack channels or people, or Gmail labels: one, or many in a single call (items). The person confirms once.",
         class: Class::System,
-        args: "slack or gmail; the channel, person or label by name (integration_options)",
+        args: "slack or gmail; the channel, person or label by name (integration_options); for many at once, items: a list of {kind, ref, label, on} instead of kind and ref",
         examples: &[say("Follow the design channel."), say("Stop reading the newsletters label.")],
         ..BASE
     },
@@ -3855,7 +3855,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("voice_list", ""),
     ("voice_preview", "voice:str, text:str"),
     ("voice_stop", ""),
-    ("integration_select", "integration:enum(slack|gmail)!, kind:str!, ref:str!, label:str, on:bool!, extra:any"),
+    ("integration_select", "integration:enum(slack|gmail)!, kind:str, ref:str, label:str, on:bool, extra:any, items:any"),
     ("integration_purge", "integration:enum(jira|slack|gmail)!"),
     ("gmail_connect", "compose:bool"),
     ("t3_overview", "project:str"),

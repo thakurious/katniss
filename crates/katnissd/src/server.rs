@@ -92,7 +92,17 @@ async fn connection(d: Arc<Daemon>, stream: UnixStream) {
                         Err(why) => proto::err(Some(req.id), Code::Forbidden, why),
                     },
                     _ if assistant.is_some() && req.op != "hello" => {
-                        assistant_call(&d, &req, &tx, assistant.unwrap_or(0))
+                        // How long each of her calls took in here, so a slow turn can be split into the model's time and the
+                        // tools' (the stored turn only has the total).
+                        let began = std::time::Instant::now();
+                        let r = assistant_call(&d, &req, &tx, assistant.unwrap_or(0));
+                        crate::trace::ev(
+                            "assistant",
+                            "op",
+                            json!({"op": req.op, "tool": req.params.get("tool"),
+                                   "ms": began.elapsed().as_millis() as i64, "ok": r["ok"]}),
+                        );
+                        r
                     }
                     _ if gateway && req.op != "hello" => crate::phone::gateway_call(&d, &req, &tx),
                     _ if phone_dev.is_some() && req.op != "hello" => {

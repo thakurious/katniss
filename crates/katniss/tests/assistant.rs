@@ -1512,6 +1512,44 @@ fn the_host_doesnt_repeat_what_the_acknowledgement_named() {
     );
 }
 
+/// A tool call begun before she has said a word brings the host's plain line at once, not after the silence has run out
+/// (D76: her own first words came after 6 s in 73% of the turns that used tools). The turn is shorter than the silence, so
+/// only the start of the call can have caused the line.
+#[test]
+fn the_host_speaks_as_soon_as_she_starts_a_tool_call_without_a_word() {
+    let fx = start_director("dtoolstart", "", STREAMS_SEED, Some("40:20"));
+    fx.root.tape(json!([
+        {"steps": [{"tool_start": "list_todos", "for": 1.2}, {"tool": "list_todos", "args": {}}],
+         "final": "topic: Plate\n[brisk] One thing: the pacing report."}
+    ]));
+    let mut p = Conn::person(&fx);
+    let began = Instant::now();
+    let _ = p.turn(
+        "assistant_turn",
+        json!({"text": "what's on my plate today?", "source": "typed", "speak": true}),
+    );
+    assert!(
+        began.elapsed() < Duration::from_millis(2_900),
+        "the turn was shorter than the silence rule: {:?}",
+        began.elapsed()
+    );
+    let steps: String = fx
+        .root
+        .one("SELECT steps FROM assistant_turns ORDER BY id DESC LIMIT 1");
+    assert!(
+        [
+            "On it.",
+            "Working on it.",
+            "One moment.",
+            "Give me a moment.",
+            "Looking into it."
+        ]
+        .iter()
+        .any(|l| steps.contains(l)),
+        "the host spoke when the call began: {steps}"
+    );
+}
+
 /// Her speech styles: with the style voice there, a sentence she tags ([sarcastic], …) keeps its style (spoken by the
 /// style voice when its render is ready in time), at most one sentence in a turn and one every four turns; her prompt
 /// offers them. Without it the tag is dropped and not offered. Tags never reach the screen.

@@ -293,6 +293,9 @@ pub enum Line {
     Result(TurnEnd),
     /// A piece of her text as it is written (`--include-partial-messages`).
     TextDelta(String),
+    /// She has begun a tool call (its name is known, its arguments are still being written): the host can tell, long before
+    /// the message with the whole call arrives, that she is about to work.
+    ToolStart(String),
     /// A content block (text or tool call) ended.
     BlockStop,
 }
@@ -388,6 +391,9 @@ pub fn parse_line(line: &str, now: i64) -> Option<Line> {
                     Some(Line::TextDelta(e["delta"]["text"].as_str()?.to_string()))
                 }
                 "content_block_stop" => Some(Line::BlockStop),
+                "content_block_start" if e["content_block"]["type"] == "tool_use" => Some(
+                    Line::ToolStart(strip(e["content_block"]["name"].as_str().unwrap_or(""))),
+                ),
                 _ => None,
             }
         }
@@ -587,6 +593,21 @@ mod tests {
                 0
             ),
             Some(Line::BlockStop)
+        );
+        assert_eq!(
+            parse_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__katniss__slack_dm","input":{}}}}"#,
+                0
+            ),
+            Some(Line::ToolStart("slack_dm".into())),
+            "the start of a tool call is known before its arguments are written"
+        );
+        assert_eq!(
+            parse_line(
+                r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#,
+                0
+            ),
+            None
         );
         assert_eq!(parse_line("not json", 0), None);
         // An interrupted turn (spike S3, the CLI's own line trimmed).
