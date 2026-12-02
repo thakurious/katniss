@@ -36,7 +36,7 @@ The detail card shows a 2 px `focus` ring while it has focus (reading mode). The
 | Ctrl Y | Quick Look the selected file or image (search, clipboard images, screenshots) |
 | Ctrl , | Agents and integrations |
 | → (empty query) / Ctrl → | Focus the detail for reading |
-| Esc | Step back, in this order: close the open popover → leave the form or reading zone → clear the query → leave the scope filter for the view's default scope → pop the view → close Katniss |
+| Esc | Step back, in this order: close the open popover → leave the form or reading zone → clear the query → leave the scope filter for the view's default scope → pop the view → close Katniss. A view opened straight from the Island (its Review button) or by `panel_show` has the launcher's home under it, so its Esc ends at the home, and one more closes |
 | ⌫ on an empty query | Pop the view (in a root view: nothing) |
 | Ctrl W | Close Katniss from anywhere |
 

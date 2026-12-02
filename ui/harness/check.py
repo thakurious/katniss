@@ -297,6 +297,11 @@ q4 = [{"do": "ready"}, {"do": "open", "wait": 700}, {"do": "logq", "what": "q-ca
   {"do": "esc", "wait": 1500}, {"do": "logq", "what": "q-back"}, {"do": "shot", "name": "q-back-to-search"},
   {"do": "key-enter", "wait": 1200}, {"do": "logq", "what": "q-grid-again"},
   qk("backspace", wait=1500), {"do": "logq", "what": "q-back-bs"},
+  # A view opened straight from the Island (its Review button) keeps the launcher's home under it: Esc goes there, then closes.
+  {"do": "close", "wait": 300}, {"do": "open", "wait": 600},
+  {"do": "call", "fn": "openExtFromHome", "args": [{"ext": "demo", "view_id": "filters", "params": {}}], "wait": 1200}, {"do": "logq", "what": "q-home-open"},
+  {"do": "esc", "wait": 900}, {"do": "logq", "what": "q-home-back"},
+  {"do": "esc", "wait": 600}, {"do": "logext", "what": "q-home-closed"},
 ]
 out += subprocess.run([str(here / "run.sh"), json.dumps(q4), str(here / "out-q4")], capture_output=True, text=True,
                       env=dict(os.environ, HARNESS_EXT=str(here.parent.parent / "tests" / "ext-demo" / "demo.py"))).stdout
@@ -500,6 +505,7 @@ checks = [
     ("ext-ui-4: Ctrl+K lists it as \u201cGroup\u2026\u201d in its own group, after ↵ and above the copy action, the view's own actions after", lambda s: s["q-ctrlk"]["actions"] == ["show:Show details:\u21b5", "accessory:group:Group\u2026:", "copy-name:Copy the name:ctrl shift C", "refresh:Refresh:ctrl R", "bad-key:Try a key outside the pool:"]),
     ("ext-ui-4: choosing it opens the menu; a typed letter stays out of the query; ↑ ↵ pick from the keyboard", lambda s: s["q-dd-key-open"]["accessory"]["open"] is True and s["q-dd-key-open"]["actionsOpen"] is False and s["q-dd-typed"]["query"] == "" and s["q-dd-typed"]["accessory"]["open"] is True and s["q-dd-key"]["accessory"]["value"] == "apps" and s["q-dd-key"]["toast"] == "Grouped by apps" and s["q-dd-key"]["status"] == "3 apps"),
     ("ext-ui-4: Esc closes the open popover first (the view and query stay), by escapeStep and by the key", lambda s: s["q-esc-popover"]["accessory"]["open"] is False and s["q-esc-popover"]["view"] == "ext" and s["q-esc-popover"]["stack"] == 1 and s["q-esc-key"]["accessory"]["open"] is False and s["q-esc-key"]["view"] == "ext"),
+    ("Esc in a view opened straight from the Island goes back to the launcher's home (the search, with its rows) and the next Esc closes", lambda s: s["q-home-open"]["view"] == "ext" and s["q-home-open"]["stack"] == 1 and s["q-home-back"]["view"] == "search" and s["q-home-back"]["stack"] == 0 and len(s["q-home-back"]["rows"]) > 0 and s["q-home-closed"]["opened"] is False),
     ("ext-ui-4: a view-level action runs from its key (Ctrl+R) with no row", lambda s: s["q-viewkey"]["toast"] == "Refreshed"),
     ("ext-ui-4: an ext_update with a key outside the pool comes back bad_key, naming the key and the view", lambda s: s["q-badkey"]["toast"].startswith("Refused: bad_key (view filters: action quit claims ctrl+q")),
     ("ext-ui-4: a date accessory shows its label; Ctrl+K \u201cPick a day\u2026\u201d opens the calendar on today", lambda s: s["q-days"]["accessory"]["kind"] == "date" and s["q-days"]["accessory"]["text"] == "Pick a day" and s["q-days"]["empty"] is True and s["q-cal-open"]["accessory"]["calendar"] is True and s["q-cal-open"]["accessory"]["cursor"] == __import__("datetime").date.today().isoformat()),

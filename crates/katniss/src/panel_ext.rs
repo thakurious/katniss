@@ -1297,8 +1297,32 @@ pub struct Ext {
     /// Meetings whose review notice the person put off ("Later"); it is not posted again for them, and the meeting
     /// stays in the Meetings view to review.
     review_later: Mutex<std::collections::HashSet<String>>,
+    /// Where `review_later` is kept, so a restart of the panel or the machine doesn't ask again.
+    review_later_file: std::path::PathBuf,
     /// The meeting the posted review notice is for.
     review_shown: Mutex<Option<String>>,
+}
+
+/// The meetings whose review notice the person put off; a missing or unreadable file is an empty list.
+fn load_review_later(path: &std::path::Path) -> std::collections::HashSet<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn save_review_later(path: &std::path::Path, later: &std::collections::HashSet<String>) {
+    let mut ids: Vec<&String> = later.iter().collect();
+    ids.sort();
+    let tmp = path.with_extension("json.tmp");
+    let done = serde_json::to_string(&ids)
+        .ok()
+        .and_then(|t| std::fs::write(&tmp, t).ok())
+        .and_then(|()| std::fs::rename(&tmp, path).ok());
+    if done.is_none() {
+        eprintln!("katniss panel-ext: can't save {}", path.display());
+    }
 }
 
 fn now_secs() -> i64 {
@@ -3819,10 +3843,9 @@ impl Ext {
                     .unwrap_or_else(|e| e.into_inner())
                     .take()
                 {
-                    self.review_later
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(id);
+                    let mut later = self.review_later.lock().unwrap_or_else(|e| e.into_inner());
+                    later.insert(id);
+                    save_review_later(&self.review_later_file, &later);
                 }
                 dismiss("katniss-review");
             }
@@ -4017,6 +4040,7 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
     let (mut reader, writer): (Reader, Writer) = link.split();
     // Buttons pressed on the Island arrive as `island_action` events once subscribed.
     let _ = writer.send("subscribe", json!({"topics": ["island"]}));
+    let review_later_file = paths.data_dir.join("review-later.json");
     let ext = Arc::new(Ext {
         panel: writer,
         v5,
@@ -4031,7 +4055,8 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
         gen: std::sync::atomic::AtomicU64::new(1),
         reminded: Mutex::new(None),
         alerted: Mutex::new(Default::default()),
-        review_later: Mutex::new(Default::default()),
+        review_later: Mutex::new(load_review_later(&review_later_file)),
+        review_later_file,
         review_shown: Mutex::new(None),
         undo: Mutex::new(None),
         clear_next: std::sync::atomic::AtomicBool::new(false),
@@ -4097,6 +4122,36 @@ pub fn run(paths: &Paths) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_meeting_put_off_with_later_stays_put_off_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("katniss-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("review-later.json");
+        assert!(
+            load_review_later(&file).is_empty(),
+            "no file: nothing put off"
+        );
+        let mut later = std::collections::HashSet::new();
+        later.insert("20261201-1010".to_string());
+        save_review_later(&file, &later);
+        let after_restart = load_review_later(&file);
+        assert!(after_restart.contains("20261201-1010"));
+        // What the Island would post next: nothing, because the meeting was put off.
+        let items = [
+            json!({"id": "20261201-1010", "state": "done", "reviewed": false, "started_at": 1000, "minutes": 5,
+                            "title": "Standup", "pending_tasks": 1}),
+        ];
+        assert!(
+            crate::panel_meetings::review_notice_unless_later(&items, &after_restart, 2000)
+                .is_none()
+        );
+        // A damaged file doesn't stop the panel: it is an empty list.
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(load_review_later(&file).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

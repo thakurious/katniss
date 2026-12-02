@@ -2,7 +2,8 @@ import QtQuick
 
 // The way back through the panel's views (PHASE11-PLAN 11.1/11.2). A frame is a view the user came
 // from: Esc or ⌫ on an empty field pops it. A view opened directly (a key binding, the bar, Ctrl+,
-// from another view) starts with no frames, so Esc closes the panel.
+// from another view) starts with no frames, so Esc closes the panel; a view opened from the Island keeps the launcher home as
+// its one frame.
 QtObject {
   id: root
   property var frames: []

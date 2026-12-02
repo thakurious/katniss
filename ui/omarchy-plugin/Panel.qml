@@ -272,6 +272,12 @@ Item {
       root.reopen()
       return
     }
+    root.openSearchHome(true)
+  }
+
+  // The launcher's home: a blank search on the All tab. `announce` tells the daemon the panel was opened (not when this
+  // is only a step back inside an open panel).
+  function openSearchHome(announce) {
     unmapTimer.stop()
     root.entry = "search"
     actions.visible = false
@@ -284,11 +290,28 @@ Item {
     root.now = Date.now() / 1000
     if (root.needsOnboarding)
       return
-    client.panelOpened()
+    if (announce)
+      client.panelOpened()
     // Popped to root: a blank search on the All tab.
     searchView.reset()
     Qt.callLater(function () {
       query.forceActiveFocus()
+    })
+  }
+
+  // An extension view opened straight from the Island (a Review button) or by a script (`panel_show`): the launcher's
+  // home sits under it, so Esc steps back to the home before it closes, as it does for a view opened from the search.
+  function openExtFromHome(spec) {
+    root.navigate("ext", {
+      "ext": spec.ext,
+      "view_id": spec.view_id,
+      "params": spec.params || ({})
+    }, "root")
+    viewStack.push({
+      "view": "search",
+      "query": "",
+      "selection": "",
+      "home": true
     })
   }
 
@@ -402,7 +425,9 @@ Item {
       return false
     actions.visible = false
     var frame = viewStack.pop()
-    if (frame.view === "search")
+    if (frame.home)
+      root.openSearchHome(false)
+    else if (frame.view === "search")
       root.returnToSearch(frame.query, frame.selection)
     else
       root.navigate(frame.view, {}, "replace")
@@ -627,11 +652,7 @@ Item {
     client: daemon
     barHeight: Style.bar.sizeHorizontal || 26
     onOpenView: function (spec) {
-      root.navigate("ext", {
-        "ext": spec.ext,
-        "view_id": spec.view_id,
-        "params": spec.params || ({})
-      }, "root")
+      root.openExtFromHome(spec)
     }
   }
 
@@ -674,11 +695,7 @@ Item {
     // <view>` or `… ext <ext> <view>` would, with the query typed in. An unknown built-in view opens the search.
     onPanelShow: function (msg) {
       if (msg.ext)
-        root.navigate("ext", {
-          "ext": msg.ext,
-          "view_id": msg.view_id,
-          "params": msg.params || ({})
-        }, "root")
+        root.openExtFromHome(msg)
       else if (!root.opened || root.view !== (msg.view || ""))
         root.open(JSON.stringify({
           "view": msg.view || ""
