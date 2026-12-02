@@ -3837,7 +3837,7 @@ first word median ≤ 4 s (to be improved by A22.11); no word-list routing left 
 - **The session** (`katnissd/src/assistant/director.rs`): one `claude -p` a day (Sonnet, `assistant.effort` now defaults
   to high), saved under a session id; `assistant_sessions` keeps it, a restart resumes it (`--resume`), a failed resume
   starts a fresh session told what the day held (`day_so_far`: the last carry-over and each topic's last exchanges), never
-  silently empty. Past `assistant.compact_tokens` (120 000) and idle, she writes a carry-over and a fresh session starts
+  silently empty. Past `assistant.compact_tokens` (140 000, was 120 000 until D74) and idle, she writes a carry-over and a fresh session starts
   from it with the last exchanges verbatim. Her process is warmed at key-down.
 - **Messages** (A22.4): `Heard (by voice; …)` with whisper's doubt, `Screen:` (console shape, topics with number, state,
   front and what waits, closed ones, the table in front with numbered rows), `Now:` (time, battery and power, network,

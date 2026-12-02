@@ -808,13 +808,34 @@ pub(super) fn save(d: &Daemon, conv: i64, t: &Turn) -> i64 {
     let ms = t.started.elapsed().as_millis() as i64;
     let timing = Value::Object(t.timing.clone()).to_string();
     let row = if t.row == 0 {
-        let _ = db.execute(
-            "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing, show)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            rusqlite::params![conv, t.n, at, t.source, redacted(&t.heard), redacted(&t.understood), redacted(&steps),
-                redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing,
-                show_json(&t.show)],
-        );
+        let insert = |n: i64| {
+            db.execute(
+                "INSERT INTO assistant_turns(conversation, n, at, source, heard, understood, steps, say, screen, state, detail, model_turns, ms, timing, show)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                rusqlite::params![conv, n, at, t.source, redacted(&t.heard), redacted(&t.understood), redacted(&steps),
+                    redacted(&t.say), redacted(&t.screen), t.state.word(), redacted(&detail.to_string()), t.model_turns, ms, timing,
+                    show_json(&t.show)],
+            )
+        };
+        // Found 2026-12-02: after a restart the session's turn counter began at 1 again, the insert hit UNIQUE(conversation, n)
+        // and failed unseen, `last_insert_rowid` then named an older row, and the turn's later updates overwrote that one:
+        // most of the evening of 2026-12-01 was missing from the log. A taken number gets the next free one.
+        if let Err(e) = insert(t.n) {
+            let next: i64 = db
+                .query_row(
+                    "SELECT COALESCE(MAX(n), 0) + 1 FROM assistant_turns WHERE conversation = ?1",
+                    [conv],
+                    |r| r.get(0),
+                )
+                .unwrap_or(t.n + 1);
+            eprintln!(
+                "katnissd: turn {} of conversation {conv} not saved ({e}); saved as {next}",
+                t.n
+            );
+            if insert(next).is_err() {
+                return 0;
+            }
+        }
         db.last_insert_rowid()
     } else {
         let _ = db.execute(
@@ -1885,6 +1906,19 @@ pub(super) fn finish(d: &Arc<Daemon>, conv: i64, state: State, say: String, scre
             })
             .unwrap_or_default()
     };
+    // The row says the turn was answered before the person can see the answer, so a stop right after it cannot leave the
+    // turn open and have it told as lost (assistant/lost.rs).
+    let answered = lock(&ENGINE.convs)
+        .get(&conv)
+        .and_then(|c| c.turn.clone())
+        .filter(|t| t.row != 0)
+        .map(|mut t| {
+            t.state = state;
+            t
+        });
+    if let Some(t) = answered {
+        save(d, conv, &t);
+    }
     // The floor changes before the person can see the outcome: a yes sent the moment the preview shows must find it.
     take_floor(conv, state);
     update(conv, kind, extra, |t| {
@@ -6260,6 +6294,58 @@ pub fn ask(d: &Arc<Daemon>, conv: i64, p: &Map<String, Value>) -> Result<Value, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_turn_whose_number_is_taken_is_saved_as_the_next_one_and_never_overwrites_another() {
+        use super::{save, State, Turn};
+        use std::time::Instant;
+        let root = std::env::temp_dir().join(format!("katnissd-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let d = crate::state::Daemon::new(
+            katniss_core::paths::Paths::under(&root),
+            katniss_core::config::Config::default(),
+            katniss_core::day::DayClock::new(
+                chrono_tz::Asia::Kolkata,
+                chrono::NaiveTime::from_hms_opt(4, 0, 0).unwrap(),
+            ),
+            katniss_core::db::open_in_memory().unwrap(),
+        );
+        d.db()
+            .execute(
+                "INSERT INTO assistant_conversations(id, started_at, updated_at, source) VALUES(1, 1, 1, 'voice')",
+                [],
+            )
+            .unwrap();
+        // The turn the person had before a restart ...
+        let mut old = Turn::at(1, "voice", "start the pie eight", false, Instant::now());
+        old.state = State::Done;
+        old.say = "Started.".into();
+        let old_row = save(&d, 1, &old);
+        // ... and the first turn after it, numbered 1 again.
+        let mut fresh = Turn::at(1, "voice", "yes", false, Instant::now());
+        let fresh_row = save(&d, 1, &fresh);
+        assert_ne!(fresh_row, old_row, "it has a row of its own");
+        fresh.row = fresh_row;
+        fresh.state = State::Done;
+        fresh.say = "Done.".into();
+        save(&d, 1, &fresh);
+        let rows: Vec<(i64, String, String)> = d
+            .db()
+            .prepare("SELECT n, heard, COALESCE(say, '') FROM assistant_turns ORDER BY n")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (1, "start the pie eight".to_string(), "Started.".to_string()),
+                (2, "yes".to_string(), "Done.".to_string())
+            ]
+        );
+    }
+
     #[test]
     fn a_finished_tab_closes_by_itself_once_quiet_and_nothing_else_does() {
         use super::{tab_stays, Duration};

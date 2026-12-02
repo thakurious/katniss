@@ -37,6 +37,37 @@ const CHOSE: Duration = Duration::from_secs(8);
 /// At most one `say` line this often.
 const SAY_EVERY: Duration = Duration::from_millis(2500);
 
+/// Nothing said for this long while she works, and nothing said yet this turn: the host says one plain line (D74). Found in
+/// the audit of 2026-12-01: 30 of 121 spoken requests heard no word for over ten seconds (the worst 54 s, 30 steps), because
+/// her opening line before the tools was optional and she often skipped it.
+const SILENT_FIRST: Duration = Duration::from_secs(6);
+/// ... and, once she has spoken, how long a silence in a long chain may last before the next such line.
+const SILENT_AGAIN: Duration = Duration::from_secs(15);
+
+/// Whether the host says its line now: she is working and has been quiet long enough. `said_any`: something was said in this
+/// turn already; `since_line`: how long ago the host's own last line was.
+fn silence_line_due(quiet: Duration, said_any: bool, since_line: Option<Duration>) -> bool {
+    let need = if said_any { SILENT_AGAIN } else { SILENT_FIRST };
+    quiet >= need && since_line.is_none_or(|t| t >= SILENT_AGAIN)
+}
+
+/// What the host says, never a result and never a guess at what she is doing: the first words of a turn, then the "still"
+/// lines (`narrate::still`).
+fn silence_line(n: usize) -> String {
+    const FIRST: [&str; 5] = [
+        "On it.",
+        "Working on it.",
+        "One moment.",
+        "Give me a moment.",
+        "Looking into it.",
+    ];
+    if n == 0 {
+        return FIRST[(now() as usize) % FIRST.len()].to_string();
+    }
+    let pool = super::narrate::still(0, None);
+    pool[(now() as usize + n) % pool.len()].clone()
+}
+
 /// Whether the director runs her (`assistant.mode`).
 pub fn on(d: &Daemon) -> bool {
     eng::config(d).assistant.mode == "director"
@@ -226,6 +257,17 @@ fn ensure_session(d: &Arc<Daemon>) -> Result<i64, String> {
         let mut convs = lock(&ENGINE.convs);
         let c = convs.entry(conv).or_insert_with(|| Conv::new(conv, false));
         c.session = true;
+        // The turns it already has keep their numbers: after a restart it started again at 1 and collided with them
+        // (found 2026-12-02: the evening of 2026-12-01 was overwritten in the log).
+        let last: i64 = d
+            .db()
+            .query_row(
+                "SELECT COALESCE(MAX(n), 0) FROM assistant_turns WHERE conversation = ?1",
+                [conv],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        c.n = c.n.max(last);
     }
     load_topics(d, &today);
     lock(&DIR).sess = Some(sess);
@@ -1894,6 +1936,17 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
             .clone()
             .unwrap_or_else(|| format!("r{}", request_no()));
         t.timing.insert("tag".into(), json!(t.tag));
+        // What the ears were unsure of, kept with the turn: why a message was held (D74), and what to audit later.
+        if !req.doubt.is_empty() {
+            t.timing.insert(
+                "doubt".into(),
+                json!(req
+                    .doubt
+                    .iter()
+                    .map(|(w, p)| json!({"w": w, "p": p}))
+                    .collect::<Vec<_>>()),
+            );
+        }
         t.timing
             .insert("request_ms".into(), json!(t0.elapsed().as_millis() as i64));
         c.set_turn(t);
@@ -1907,7 +1960,8 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
         // Only the person's own words may answer what waited (not news, not an outcome she reports).
         g.text = req.text;
         g.person = req.why == Why::Person;
-        g.doubtful = req.why == Why::Person && !req.doubt.is_empty() && req.source.ends_with("voice");
+        g.doubtful =
+            req.why == Why::Person && !req.doubt.is_empty() && req.source.ends_with("voice");
         g.phone = req.source.starts_with("phone");
         g.shortcut = req.source == "phone_shortcut";
         g.tag = req.tag.clone().unwrap_or_default();
@@ -2175,6 +2229,11 @@ fn stream(
     let mut open_cells: Vec<mouth::SlotCell> = Vec::new();
     let mut sent_interrupt = false;
     let mut util: Option<f64> = None;
+    // The last time she was heard in this turn (her words, her `say` tool), and the host's own lines (D74).
+    let mut quiet_since = started;
+    let mut said_any = false;
+    let mut host_line: Option<Instant> = None;
+    let mut host_lines = 0usize;
     let running = || lock(&DIR).running.unwrap_or(staging);
     let hold = |sentences: Vec<speech::Sentence>,
                 held: &mut VecDeque<(speech::Sentence, mouth::SlotCell)>,
@@ -2250,6 +2309,33 @@ fn stream(
             held.clear();
             crate::trace::ev("director", "interrupt", json!({"conv": conv}));
         }
+        // Her `say` tool spoke since: that counts as heard.
+        if let Some(t) = lock(&DIR).last_say.filter(|t| *t > quiet_since) {
+            quiet_since = t;
+            said_any = true;
+        }
+        if speak
+            && !news
+            && silence_line_due(
+                quiet_since.elapsed(),
+                said_any,
+                host_line.map(|t| t.elapsed()),
+            )
+        {
+            let line = silence_line(host_lines);
+            host_lines += 1;
+            host_line = Some(Instant::now());
+            crate::trace::ev(
+                "director",
+                "silence_line",
+                json!({"after_ms": quiet_since.elapsed().as_millis() as i64}),
+            );
+            let mut p = Map::new();
+            p.insert("text".into(), json!(line));
+            let _ = say(d, running(), &p);
+            quiet_since = Instant::now();
+            said_any = true;
+        }
         let line = match brain.next(Duration::from_millis(100)) {
             Ok(Some(l)) => Some(l),
             Ok(None) => {
@@ -2305,6 +2391,8 @@ fn stream(
                     streamed.push_str(&piece);
                     let conv = running();
                     if !piece.trim().is_empty() {
+                        quiet_since = Instant::now();
+                        said_any = true;
                         if let Some(t) = lock(&ENGINE.convs)
                             .get_mut(&conv)
                             .and_then(|c| c.turn.as_mut())
@@ -2356,6 +2444,8 @@ fn stream(
                     }
                     let conv = running();
                     if !cleaned.is_empty() {
+                        quiet_since = Instant::now();
+                        said_any = true;
                         if let Some(t) = lock(&ENGINE.convs)
                             .get_mut(&conv)
                             .and_then(|c| c.turn.as_mut())
@@ -2809,8 +2899,10 @@ fn maybe_compact(d: &Arc<Daemon>) {
     };
     let ask = "[From the laptop, not the person] This conversation is long, so it continues in a fresh session. Write what \
 to carry over, plain text, no topic line: for each open topic (number and title) up to five lines with what was asked, \
-what was decided or made (keys, numbers, names), and what waits for the person; then what you learned today about how \
-they like things.";
+what was decided or made (keys, numbers, names), and what waits for the person; then, without dropping any: the standing \
+rules the person gave you today (what to follow, what to leave alone, when to act without asking), what each of your \
+routines and watches covers (the conversations, people and channels), what you promised and have not done yet, and what \
+you learned today about how they like things.";
     let carry = (|| -> Option<String> {
         brain.send(ask).ok()?;
         let end = Instant::now() + Duration::from_secs(120);
@@ -2915,5 +3007,35 @@ fn knowledge_due(d: &Arc<Daemon>) -> Option<&'static str> {
         Err(_) => Some("missing"),
         Ok(t) if t.elapsed().unwrap_or_default() > KNOWLEDGE_AGE => Some("a day old"),
         Ok(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_speaks_after_a_silence_and_not_more_often_than_every_fifteen_seconds() {
+        let s = Duration::from_secs;
+        // Nothing said yet: six seconds of silence is enough; before that she is left to speak.
+        assert!(!silence_line_due(s(5), false, None));
+        assert!(silence_line_due(s(6), false, None));
+        // Once she has spoken, a long chain may be quiet for fifteen seconds.
+        assert!(!silence_line_due(s(14), true, None));
+        assert!(silence_line_due(s(15), true, None));
+        // The host's own line is not repeated at once, whatever the silence.
+        assert!(!silence_line_due(s(30), false, Some(s(3))));
+        assert!(silence_line_due(s(30), false, Some(s(15))));
+    }
+
+    #[test]
+    fn the_hosts_silence_lines_never_name_a_result() {
+        for n in 0..12 {
+            let l = silence_line(n).to_lowercase();
+            assert!(!l.is_empty() && l.chars().count() < 40, "{l}");
+            for bad in ["found", "done", "sent", "created", "here is", "i have"] {
+                assert!(!l.contains(bad), "{l} implies a result");
+            }
+        }
     }
 }

@@ -495,7 +495,9 @@ pub struct Assistant {
     /// acceptance removes it).
     pub mode: String,
     /// The director's session is compacted (a carry-over she writes, a fresh session) once a request's context passes
-    /// this many tokens (A22.3).
+    /// this many tokens (A22.3). Her prompt and tool list alone are ~70 k of it, so 120 k left room for ~50 k of
+    /// conversation: 24 compactions in the day of 2026-12-01 (audit), each one losing detail. 140 k keeps ~60 k of headroom
+    /// below a 200 k window for a big tool result and for the carry-over request itself (D74).
     pub compact_tokens: u64,
 }
 
@@ -519,7 +521,7 @@ impl Default for Assistant {
             streams_max: 4,
             watch_hours: 24,
             mode: "director".into(),
-            compact_tokens: 120_000,
+            compact_tokens: 140_000,
         }
     }
 }

@@ -507,7 +507,8 @@ fn a_sync_waits_for_another_writer_instead_of_failing_with_database_is_locked() 
     let b = katniss_core::db::open(&path).unwrap();
     let writer = std::thread::spawn(move || {
         b.execute_batch("BEGIN IMMEDIATE").unwrap();
-        b.execute("INSERT INTO meta(key, value) VALUES('t', '1')", []).unwrap();
+        b.execute("INSERT INTO meta(key, value) VALUES('t', '1')", [])
+            .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(400));
         b.execute_batch("COMMIT").unwrap();
     });

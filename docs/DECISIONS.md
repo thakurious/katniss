@@ -1001,3 +1001,24 @@ forget` covers it, and every op has a capability entry, an undo and a fake-model
 tool list at its gate. Built in five phases (ledger and baseline first). **Update 2026-12-02: the human asked for all five phases in one branch; they are built on `learning-design` (not installed, not pushed). The as-built differences (lexical retrieval, `assistant_memory` kept, corrections reported by the model, `jira_fix` and `suggestion` events not built) are `docs/LEARNING.md` §8.**
 Found while designing: `integrations::replace_pending` overwrites a pending preview in place, so the person's edit before sending is lost
 today; phase 1 keeps the original and the diff.
+
+## D74. What an audit of one day found: a stop no longer eats what the person said, doubtful words don't message people, she speaks sooner (human, 2026-12-02: "fix all 6 issues"; amends D64, D56 (9), A22.3)
+The human asked for an audit of the day of 2026-12-01 and then for all six findings to be fixed. Found in the data (`assistant_turns`, the journal, `llm_usage`, `pending_actions`):
+19 daemon restarts between 13:24 and 22:13, each a few seconds after one of five requests of the person that got no reply (a "Yes.", "apply it …");
+a Slack DM sent from "Yeastolim." read as "yes, tell him"; 141 `index:sync` failures ("database is locked"); 24 compactions in 12 hours; 30 of 121 spoken
+requests with no word heard for over ten seconds (the worst 54 s); and most of the evening missing from the turn log. Recorded as: (1) **A stop drains.** At SIGTERM no new
+turn starts and the one running gets 25 s to finish and say its reply (`assistant/lost.rs`); what is still open after that, and every request the last run left open
+(also after a crash), is closed as an error `interrupted` and told as news at the next start: what was lost, in the person's words, "please say it again". A request is never
+re-run by itself (it may have done half of what it asked). The turn's row is saved as answered before the person sees the answer, so a stop right after it is not told as a
+loss. (2) **Amends D64: doubtful words.** When the ears' doubt list for a spoken request is not empty (`Least sure of:`), a Slack message, upload or draft she places in that
+turn is a preview the person confirms instead of running at once, and her message and prompt say so; Jira and coding threads stay at once. D64's accepted risk (a misheard
+name reaching the wrong person) is narrowed, not removed: a word the ears are *sure* of and wrong still runs. The doubt is kept with the turn (`timing.doubt`). (3) **`index:sync`
+takes the write lock first.** The index, the features and the embed batch read and then wrote in deferred transactions, which SQLite fails at once (the busy wait does not apply) when
+another connection commits in between; they now begin immediate (a test reproduces the old failure). (4) **Compaction past 140 000 tokens** (was 120 000: her prompt and tool list
+are ~70 k of it, which left ~50 k for the conversation), and her carry-over keeps the standing rules, what each routine and watch covers, and what she promised. Amends A22.3.
+(5) **Speaking sooner.** Her prompt makes the opening line before the first tool call a rule (it was "may"), and the host says one plain line ("On it.") when she has been silent
+for 6 s in a spoken turn (15 s later in a long chain), never a result and never more often than every 15 s. (6) **The log keeps every turn.** After a restart the session
+conversation's turn counter began at 1 again, new turns hit `UNIQUE(conversation, n)`, the insert failed unseen and the turn's later updates overwrote another row: the counter now
+continues from the stored turns and a taken number gets the next free one (and a line in the journal). Not changed: the confirm gate's own rules (D31, D57 (2)); the model; the
+protected self-heal crates (the daemon drains instead of `heal` waiting). Not solved: a build copied over `~/.local/bin` by another session; a restart still ends a turn that runs
+longer than 25 s after the stop.

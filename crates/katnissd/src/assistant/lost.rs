@@ -73,7 +73,13 @@ pub fn recover(d: &Arc<Daemon>) {
 }
 
 /// A row for a request that never got to run, in the conversation `conv`, still open.
-fn insert_open(db: &Connection, conv: i64, source: &str, heard: &str, at: i64) -> rusqlite::Result<()> {
+fn insert_open(
+    db: &Connection,
+    conv: i64,
+    source: &str,
+    heard: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
     let n: i64 = db.query_row(
         "SELECT COALESCE(MAX(n), 0) + 1 FROM assistant_turns WHERE conversation = ?1",
         [conv],
@@ -215,16 +221,28 @@ mod tests {
         turn(&db, 1, "voice", "Yes.", "heard", t - 5);
         turn(&db, 2, "voice", "all good", "done", t - 60);
         turn(&db, 3, "news", "", "heard", t - 5);
-        turn(&db, 4, "voice", "apply it, and keep the lock file", "working", t - 3);
+        turn(
+            &db,
+            4,
+            "voice",
+            "apply it, and keep the lock file",
+            "working",
+            t - 3,
+        );
 
         let lost = close_open(&db);
         assert_eq!(lost.len(), 2);
         tell(&db, &lost, t);
 
         let state: String = db
-            .query_row("SELECT state FROM assistant_turns WHERE n = 3", [], |r| r.get(0))
+            .query_row("SELECT state FROM assistant_turns WHERE n = 3", [], |r| {
+                r.get(0)
+            })
             .unwrap();
-        assert_eq!(state, "heard", "the host's own news turn is not the person's");
+        assert_eq!(
+            state, "heard",
+            "the host's own news turn is not the person's"
+        );
         let code: String = db
             .query_row(
                 "SELECT json_extract(detail, '$.error.code') FROM assistant_turns WHERE n = 1",
@@ -242,7 +260,11 @@ mod tests {
         let again = close_open(&db);
         assert!(again.is_empty());
         tell(&db, &lost, t);
-        assert_eq!(news_said(&db).len(), 2, "one news per lost request, however often it runs");
+        assert_eq!(
+            news_said(&db).len(),
+            2,
+            "one news per lost request, however often it runs"
+        );
     }
 
     #[test]

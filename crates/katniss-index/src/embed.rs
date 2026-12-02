@@ -80,7 +80,8 @@ pub fn sync(
         }
         let texts: Vec<String> = batch.iter().map(|(_, t)| t.clone()).collect();
         let done = link.embed(&texts, Purpose::Document)?;
-        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         let known: Option<String> = tx
             .query_row("SELECT value FROM meta WHERE key=?1", [MODEL_KEY], |r| {
                 r.get(0)
