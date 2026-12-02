@@ -417,6 +417,8 @@ pub fn init(d: &Arc<Daemon>) {
     if DAEMON.set(d.clone()).is_err() {
         return;
     }
+    // What a stop left unanswered is closed and told before anything new runs.
+    super::lost::recover(d);
     super::watch::spawn(d.clone());
     super::announce::spawn(d.clone());
     crate::t3::spawn(d.clone());

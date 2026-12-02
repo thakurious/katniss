@@ -18,6 +18,7 @@ pub mod engine;
 pub mod fast;
 pub mod floor;
 pub mod learn;
+pub mod lost;
 pub mod memory;
 pub mod mouth;
 pub mod narrate;

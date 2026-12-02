@@ -176,6 +176,11 @@ async fn run(activated: Option<std::os::unix::net::UnixListener>) -> ExitCode {
 
     signals.wait().await;
     systemd::notify("STOPPING=1");
+    // The turn she is answering finishes first; what could not is recorded and told after the start (assistant/lost.rs).
+    {
+        let d = d.clone();
+        let _ = tokio::task::spawn_blocking(move || assistant::lost::drain(&d)).await;
+    }
     // Running collectors finish their current unit first, so the checkpoint can truncate the WAL.
     let ended = {
         let runner = runner.clone();
