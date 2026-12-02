@@ -429,3 +429,58 @@ fn a_meeting_is_found_by_the_name_the_person_typed_and_the_day() {
         "the day is a filter"
     );
 }
+
+#[test]
+fn files_downloaded_from_slack_are_indexed_once_found_and_forgotten_when_deleted() {
+    use katniss_core::slackfiles::{meta_path, text_path, Meta, PAGE_BREAK};
+    let root = std::env::temp_dir().join(format!("index-slackfiles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("D1").join("1796125068.841979");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("F1-Master Agreement.pdf");
+    std::fs::write(&file, "%PDF").unwrap();
+    let meta = Meta {
+        id: "F1".into(),
+        name: "Master Agreement.pdf".into(),
+        mimetype: "application/pdf".into(),
+        channel: "D1".into(),
+        ts: "1796125068.841979".into(),
+        ..Default::default()
+    };
+    std::fs::write(meta_path(&file), serde_json::to_string(&meta).unwrap()).unwrap();
+    std::fs::write(
+        text_path(&file),
+        format!("Parties\nthe indemnity cap is key xoxb-123456789012-abcdefabcdef{PAGE_BREAK}Termination for convenience"),
+    )
+    .unwrap();
+
+    let conn = db();
+    // Without the folder, nothing about files is added or forgotten.
+    sync(&conn).unwrap();
+    assert!(search(&conn, "indemnity", &f()).unwrap().is_empty());
+    let st = katniss_index::sync_with(&conn, Some(&root)).unwrap();
+    assert_eq!(st.added, 1);
+    let hits = search(&conn, "indemnity", &f()).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        (hits[0].kind.as_str(), hits[0].id.as_str()),
+        ("file", "D1/1796125068.841979/F1")
+    );
+    assert_eq!(hits[0].title, "Master Agreement.pdf");
+    assert_eq!(search(&conn, "termination", &f()).unwrap().len(), 1);
+    assert!(
+        search(&conn, "xoxb", &f()).unwrap().is_empty(),
+        "redacted before it is indexed"
+    );
+    // Twice is the same; a sync that can't see the folder doesn't forget the files.
+    let again = katniss_index::sync_with(&conn, Some(&root)).unwrap();
+    assert_eq!((again.added, again.updated, again.removed), (0, 0, 0));
+    sync(&conn).unwrap();
+    assert_eq!(search(&conn, "indemnity", &f()).unwrap().len(), 1);
+    // Deleting the download drops it from the index.
+    std::fs::remove_file(&file).unwrap();
+    let gone = katniss_index::sync_with(&conn, Some(&root)).unwrap();
+    assert_eq!(gone.removed, 1);
+    assert!(search(&conn, "indemnity", &f()).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

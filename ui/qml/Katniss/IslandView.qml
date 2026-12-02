@@ -148,17 +148,24 @@ Item {
   readonly property bool miniOn: !!(root.voice && root.voice.mini)
   readonly property bool peeking: !!(root.consoleBlock && root.consoleBlock.peek)
   property bool hovering: false
+  // The pointer is on a row of what waits for the person (a Review button): that is where it is going to press, so it
+  // neither opens the console nor lets an open peek fold out from under it.
+  property bool rowsHovered: false
+  // Pointing at her pill opens the console only while nothing waits for the person: the console is 700 px tall and the
+  // rows sit under whatever the pill is, so opening it on the way to Review threw the button out of reach (todo 730,
+  // live 2026-12-01). A click on her face still opens it.
+  readonly property bool peekByHover: root.miniOn && root.waiting.length === 0
   Timer {
     id: peekOpen
     interval: 150 // ds-allow: a hover's wait, not a motion duration
-    onTriggered: if (root.miniOn && !root.consoled && root.hovering && root.primary)
+    onTriggered: if (root.peekByHover && !root.consoled && root.hovering && !root.rowsHovered && root.primary)
       root.action(root.primary.id, "peek:1")
   }
   Timer {
     id: peekClose
     interval: 600 // ds-allow: a hover's wait, not a motion duration
     onTriggered: {
-      if (!root.peeking || root.hovering || !root.primary)
+      if (!root.peeking || root.hovering || root.rowsHovered || !root.primary)
         return
       if (consoleView.typing)
         peekClose.restart()
@@ -169,6 +176,17 @@ Item {
   // Opened by pointing, it folds once the pointer has gone, even if it never came over the console itself.
   onPeekingChanged: if (root.peeking && !root.hovering)
     peekClose.restart()
+
+  // The rows of what waits report hover here.
+  function rowsHoverChanged(on) {
+    root.rowsHovered = on
+    if (on) {
+      peekOpen.stop()
+      peekClose.stop()
+    } else if (root.peeking && !root.hovering) {
+      peekClose.restart()
+    }
+  }
 
   // The pill and the bubble report hover here; moving from one to the other doesn't collapse.
   function hoverChanged(on) {
@@ -643,6 +661,9 @@ Item {
     y: pill.y + pill.height + 6
     spacing: 6
     visible: root.mode !== "hidden" && root.waiting.length > 0
+    HoverHandler {
+      onHoveredChanged: root.rowsHoverChanged(hovered)
+    }
     Repeater {
       id: waitingRepeater
       model: root.waitingShown

@@ -20,6 +20,7 @@ pub mod resolve;
 pub mod selfcare;
 pub mod settings;
 pub mod skills;
+pub mod slackfiles;
 pub mod social;
 pub mod store;
 pub mod todos;

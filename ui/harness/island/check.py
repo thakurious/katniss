@@ -17,6 +17,7 @@ console_clicks = [json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-
 console_actions = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS console-actions (\[.*\])", out)), None)
 deck = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS deck (\{.*\})", out)), {})
 peek = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS mini-peek (\{.*\})", out)), {})
+review_hover = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS review-hover (\{.*\})", out)), {})
 waiting_click = next((json.loads(m.group(1)) for m in re.finditer(r"HARNESS waiting-click (\{.*\})", out)), {})
 chips = {m.group(1): json.loads(m.group(2)) for m in re.finditer(r"HARNESS (\S+)-chip (\{.*\})", out)}
 noise = [l for l in out.splitlines() if "HARNESS" not in l and "Totals" not in l and "PASS" not in l and "Start testing" not in l and "Config:" not in l and "tst_" not in l]
@@ -77,7 +78,7 @@ checks = [
     ("nothing waiting: no rows and her face as it was", lambda s: s["voice-listening"]["rows"] == 0 and s["voice-listening"]["shrunk"] is False and s["voice-listening"]["h"] == 58),
     ("buttons in the rows pressed with real clicks while she listens: Review, Later, Stop and Mark moment all reach their activity, and she goes on listening",
      lambda s: waiting_click.get("found") == {"Review": True, "Later": True, "Stop": True, "Mark moment": True}
-               and [a["action"] for a in actions if a["activity"] == "katniss-review"] == ["review", "dismiss"]
+               and [a["action"] for a in actions if a["activity"] == "katniss-review"][-2:] == ["review", "dismiss"]
                and [a["action"] for a in actions if a["activity"] == "katniss-recording"] == ["stop", "mark"]
                and waiting_click.get("voiceBefore") == "listening" and waiting_click.get("voiceAfter") == "listening" and waiting_click.get("face") == "mini"),
     ("nothing of her answer shows before her voice says it", lambda s: s["voice-before"]["shown"] == 0 and s["voice-before"]["face"] == "done"),
@@ -101,6 +102,11 @@ checks = [
     ("a request on its way: a fresh card listens in front of the last answer", lambda s: s["console-listening"]["deckCount"] == 2 and s["console-listening"]["front"] == 1),
     ("minimized: the pointer on her pill opens the console (peek:1), leaving it folds it (peek:0)",
      lambda s: peek.get("opened") == ["peek:1"] and peek.get("all", [])[-1:] == ["peek:0"]),
+    ("a review waiting: the pointer on her minimized pill or on the Review row opens no console (no peek), and Review reaches its activity",
+     lambda s: review_hover.get("onPill") == [] and review_hover.get("onRow") == [] and review_hover.get("rowY", 0) > 0
+               and ["review"] == [a["action"] for a in actions if a["activity"] == "katniss-review"][:1]),
+    ("a console already peeking: the pointer on the Review row does not fold it from under the button; leaving does",
+     lambda s: review_hover.get("onRowWhilePeeking") == [] and review_hover.get("afterLeaving", [])[-1:] == ["peek:0"]),
     ("minimized at rest: a sliver of her light, 64 x 22", lambda s: s["voice-mini-rest"]["face"] == "mini" and s["voice-mini-rest"]["w"] == 64 and s["voice-mini-rest"]["h"] == 22),
     ("minimized, listening: one line, 34 high", lambda s: s["voice-mini-listening"]["face"] == "mini" and s["voice-mini-listening"]["h"] == 34 and s["voice-mini-listening"]["miniText"] == "Listening"),
     ("minimized, working: her step in the pill, her threads beside it, at most 460 wide",

@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 katniss-core = { workspace = true }
+katniss-audio = { workspace = true }
 katniss-llm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

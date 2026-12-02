@@ -156,9 +156,18 @@ pub fn known(r: Remote) -> &'static [(&'static str, Class)] {
     }
 }
 
+/// Tools Katniss has of her own beside a server's (Slack's files: download, read, check), run here and not by the server.
+const OWN: &[(&str, Class)] = &[
+    (crate::slack_file_tools::DOWNLOAD, Class::Local),
+    (crate::slack_file_tools::READ, Class::Read),
+    (crate::slack_file_tools::CHECK, Class::Read),
+];
+
 pub fn class_of(r: Remote, tool: &str) -> Class {
+    let own: &[(&str, Class)] = if r == Remote::Slack { OWN } else { &[] };
     known(r)
         .iter()
+        .chain(own.iter())
         .find(|(n, _)| *n == tool)
         .map_or(Class::Outside, |(_, c)| *c)
 }
@@ -598,6 +607,10 @@ pub fn op_tools(
             t
         }
     };
+    let mut tools = tools;
+    if r == Remote::Slack {
+        tools.extend(crate::slack_file_tools::descriptors());
+    }
     Ok(json!({"server": r.name(), "tools": tools, "write_back": write_back(cfg, r)}))
 }
 
@@ -617,9 +630,35 @@ pub fn op_read(
             r.label()
         ));
     }
+    if r == Remote::Slack && crate::slack_file_tools::is_own(tool) {
+        return crate::slack_file_tools::run(cfg, paths, tool, &args);
+    }
     let mut c = Conn::reading(r, &launch(cfg, paths, r)).map_err(|e| e.to_string())?;
-    c.read(tool, &args).map_err(|e| e.to_string())
+    let mut v = c.read(tool, &args).map_err(|e| e.to_string())?;
+    drop(c);
+    if r == Remote::Slack && ENRICHED.contains(&tool) {
+        // Files and rich blocks (tables, lists) of the messages, with the same Slack session; the plain answer is kept
+        // if this fails, with the reason beside it.
+        let files = crate::slack_files::Files::new(cfg, paths);
+        if let Err(e) = crate::slack_files::enrich_read(&files, tool, &args, &mut v) {
+            match v.as_object_mut() {
+                Some(o) => {
+                    o.insert("rich_error".into(), json!(e));
+                }
+                None => eprintln!("katniss: Slack files and blocks not read: {e}"),
+            }
+        }
+    }
+    Ok(v)
 }
+
+/// The Slack reads whose messages can carry files and rich blocks.
+const ENRICHED: &[&str] = &[
+    "slack_history",
+    "slack_messages",
+    "slack_replies",
+    "slack_search",
+];
 
 /// Arguments in the form the server takes, so the preview shows what will be sent: a Jira worklog's `started` is
 /// `2026-11-30T11:02:00.000+0530`; a time without milliseconds or an offset (as the model writes it, read in the

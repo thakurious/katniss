@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::http::Error;
 use crate::mcp::McpClient;
+use crate::slack_files::{self, Files, Item};
 
 const WHO: &str = "Slack";
 const INTEGRATION: &str = "slack";
@@ -205,6 +206,18 @@ pub fn sync(
     first_days: u32,
     now: i64,
 ) -> Result<Report, Error> {
+    sync_with(conn, slack, None, first_days, now)
+}
+
+/// [`sync`], and with `files` the files and rich blocks (tables, lists) of the messages are read too and kept with
+/// them (see [`crate::slack_files`]).
+pub fn sync_with(
+    conn: &Connection,
+    slack: &mut Slack,
+    files: Option<&Files>,
+    first_days: u32,
+    now: i64,
+) -> Result<Report, Error> {
     let picks = integ::selected(conn, INTEGRATION).map_err(|e| Error::Other(e.to_string()))?;
     let mut rep = Report::default();
     if picks.is_empty() {
@@ -241,7 +254,7 @@ pub fn sync(
             rep.failed += 1;
             continue;
         };
-        match read_conversation(conn, slack, &conv, &me, first_days, now) {
+        match read_conversation(conn, slack, files, &conv, &me, first_days, now) {
             Ok(n) => {
                 rep.conversations += 1;
                 rep.new_messages += n;
@@ -259,6 +272,7 @@ pub fn sync(
 fn read_conversation(
     conn: &Connection,
     slack: &mut Slack,
+    files: Option<&Files>,
     conv: &Conversation,
     me: &str,
     first_days: u32,
@@ -314,6 +328,8 @@ fn read_conversation(
     // The mark follows the channel's own messages only: a reply's time would skip a main message posted between.
     let newest = main.iter().map(|m| m.ts.clone()).chain(mark.clone()).max();
     let mut added = 0;
+    // The messages stored for the first time: their files and blocks are read below.
+    let mut fresh: Vec<Item> = Vec::new();
     for m in main.iter().chain(&replies) {
         if m.ts.is_empty()
             || m.subtype
@@ -355,10 +371,97 @@ fn read_conversation(
         )
         .map_err(db)?;
         added += usize::from(!known);
+        if !known {
+            fresh.push(Item {
+                ts: m.ts.clone(),
+                thread_ts: m.thread_ts.clone().filter(|t| *t != m.ts),
+            });
+        }
+    }
+    if let Some(files) = files {
+        keep_rich(conn, files, conv, fresh, first_days, now);
     }
     let mark_now =
         newest.unwrap_or_else(|| format!("{}.000000", oldest.split('.').next().unwrap_or("0")));
     integ::set_mark(conn, INTEGRATION, &conv.id, &mark_now, now)
         .map_err(|e| Error::Other(e.to_string()))?;
     Ok(added)
+}
+
+/// How many stored messages one run reads the files and blocks of.
+const RICH_PER_RUN: usize = 100;
+
+/// Reads the files and rich blocks of the new messages (and, once per conversation, of those stored before this existed,
+/// from the last `first_days`), and appends what they hold to the stored text under [`slack_files::STORE_MARK`], redacted.
+/// A failure (Slack signed out, no helper) never fails the sync: the conversation is read again next time.
+fn keep_rich(
+    conn: &Connection,
+    files: &Files,
+    conv: &Conversation,
+    mut items: Vec<Item>,
+    first_days: u32,
+    now: i64,
+) {
+    let key = format!("rich:{}", conv.id);
+    let done = integ::mark(conn, INTEGRATION, &key)
+        .ok()
+        .flatten()
+        .is_some_and(|m| m == "1");
+    if !done {
+        // Before this existed, or after a failed run: the recent messages that were never looked at.
+        let since = now - i64::from(first_days) * 86_400;
+        if let Ok(mut st) = conn.prepare(
+            "SELECT ts, thread_ts FROM slack_messages
+             WHERE channel_id=?1 AND ts_s >= ?2 AND instr(text, ?3) = 0 ORDER BY ts_s DESC LIMIT ?4",
+        ) {
+            let rows = st.query_map(params![conv.id, since, slack_files::STORE_MARK, RICH_PER_RUN], |r| {
+                Ok(Item {
+                    ts: r.get(0)?,
+                    thread_ts: r.get(1)?,
+                })
+            });
+            for r in rows.into_iter().flatten().flatten() {
+                if !items.iter().any(|i| i.ts == r.ts) {
+                    items.push(r);
+                }
+            }
+        }
+    }
+    items.truncate(RICH_PER_RUN);
+    if items.is_empty() {
+        let _ = integ::set_mark(conn, INTEGRATION, &key, "1", now);
+        return;
+    }
+    let ok = match files.enrich(&conv.id, &items) {
+        Ok(found) => {
+            for (ts, rich) in &found {
+                let Ok(text) = conn.query_row(
+                    "SELECT text FROM slack_messages WHERE channel_id=?1 AND ts=?2",
+                    params![conv.id, ts],
+                    |r| r.get::<_, String>(0),
+                ) else {
+                    continue;
+                };
+                if text.contains(slack_files::STORE_MARK) {
+                    continue;
+                }
+                let more = slack_files::render_for_store(&text, rich);
+                if !more.is_empty() {
+                    let _ = conn.execute(
+                        "UPDATE slack_messages SET text=?3 WHERE channel_id=?1 AND ts=?2",
+                        params![conv.id, ts, format!("{text}{}", redact(&more).text)],
+                    );
+                }
+            }
+            true
+        }
+        Err(e) => {
+            eprintln!(
+                "katniss: Slack files and blocks of {} not read: {e}",
+                conv.title
+            );
+            false
+        }
+    };
+    let _ = integ::set_mark(conn, INTEGRATION, &key, if ok { "1" } else { "0" }, now);
 }

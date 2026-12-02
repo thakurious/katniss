@@ -14,6 +14,7 @@ use katniss_connect::jira::{Creds, Jira};
 use katniss_connect::jira_sync::{self, Opts};
 use katniss_connect::remote;
 use katniss_connect::slack::{self, Slack};
+use katniss_connect::slack_files::Files;
 use katniss_connect::triage::{self, Ask, ClientModel};
 use katniss_connect::Error as ConnectError;
 use katniss_core::config::Config;
@@ -170,7 +171,13 @@ fn run_slack(d: &Daemon, cfg: &Config) -> Result<(), ConnectError> {
         return Ok(()); // nothing is read, and the server isn't even started, until a conversation is picked
     }
     let mut s = Slack::start(&cfg.slack.uv_bin, &d.paths.expand(&cfg.slack.server_dir))?;
-    let rep = slack::sync(&conn, &mut s, cfg.slack.first_days, now())?;
+    let rep = slack::sync_with(
+        &conn,
+        &mut s,
+        Some(&Files::new(cfg, &d.paths)),
+        cfg.slack.first_days,
+        now(),
+    )?;
     drop(s);
     if rep.new_messages > 0 {
         eprintln!(

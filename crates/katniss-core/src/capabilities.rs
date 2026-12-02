@@ -3556,7 +3556,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("session_turns", "session:str!, role:enum(user|assistant), offset:int, limit:int"),
     ("commits_list", "project:str, text:str, since:day, until:day, limit:int"),
     ("prs_list", "project:str, state:str, text:str, limit:int"),
-    ("entity_get", "kind:enum(session|commit|pr|meeting|todo|feature|day)!, entity:str!"),
+    ("entity_get", "kind:enum(session|commit|pr|meeting|todo|feature|day|file)!, entity:str!"),
     ("memory_list", "kind:enum(all|feature|session|pr), text:str, limit:int, offset:int"),
     ("features_list", "project:str, status:enum(active|merged|stale|abandoned), limit:int"),
     ("project_context", "cwd:str!"),
