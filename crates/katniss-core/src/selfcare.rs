@@ -131,14 +131,7 @@ pub fn overview(paths: &Paths, now: i64) -> Value {
         (c.state == katniss_safe::change::State::OnProbation && c.in_place())
             || c.state == katniss_safe::change::State::Applying
     });
-    let unmerged = changes
-        .iter()
-        .filter(|c| {
-            c.state == katniss_safe::change::State::Confirmed
-                && c.landed.is_none()
-                && c.worktree.is_some()
-        })
-        .count();
+    let unmerged = changes.iter().filter(|c| waiting_to_land(c)).count();
     let said = match (snaps.len(), &drift, on_probation) {
         (_, _, Some(c)) => format!("The change \u{201c}{}\u{201d} is {}.", c.goal, c.state.word()),
         _ if unmerged > 0 => format!(
