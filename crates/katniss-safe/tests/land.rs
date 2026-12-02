@@ -149,6 +149,35 @@ fn someone_s_uncommitted_file_in_the_way_blocks_it_instead_of_being_overwritten(
 }
 
 #[test]
+fn files_applied_live_into_the_checkout_do_not_block_the_merge_that_brings_the_same_bytes() {
+    let r = repo("live-qml");
+    commit_file(&r.main, "ui.qml", "v1\n");
+    git(&r.wt, &["merge", "-q", "--no-edit", "main"]);
+    commit_file(&r.wt, "ui.qml", "v2\n");
+    // The apply copied the new file into the checkout that has main; another file there is someone's own work.
+    std::fs::write(r.main.join("ui.qml"), "v2\n").unwrap();
+    let mut c = trusted(&r);
+    land::land(&Shell, &mut c, 5).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(r.main.join("ui.qml")).unwrap(),
+        "v2\n"
+    );
+    assert_eq!(git(&r.main, &["status", "--porcelain"]), "");
+    // The same with a file that differs from what arrives: it stays and blocks.
+    let r = repo("own-work");
+    commit_file(&r.main, "ui.qml", "v1\n");
+    git(&r.wt, &["merge", "-q", "--no-edit", "main"]);
+    commit_file(&r.wt, "ui.qml", "v2\n");
+    std::fs::write(r.main.join("ui.qml"), "my edit\n").unwrap();
+    let mut c = trusted(&r);
+    assert!(land::land(&Shell, &mut c, 5).is_err());
+    assert_eq!(
+        std::fs::read_to_string(r.main.join("ui.qml")).unwrap(),
+        "my edit\n"
+    );
+}
+
+#[test]
 fn main_that_nobody_has_checked_out_is_moved_by_reference() {
     let r = repo("bare-main");
     git(&r.main, &["checkout", "-q", "-b", "other"]);

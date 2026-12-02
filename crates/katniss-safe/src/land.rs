@@ -53,6 +53,27 @@ fn main_checkout(r: &dyn Runner, dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Applying a change copies its QML into the checkout that `main` is checked out in, so that checkout is dirty with
+/// exactly the files about to arrive, and git refuses to fast-forward over them even when they are identical. A tracked
+/// file whose content already equals the incoming version is reset to the checked-out one (the merge writes the same
+/// bytes back); a file that differs is somebody's own work and stays, blocking the merge.
+fn clear_what_is_already_there(r: &dyn Runner, dir: &Path, incoming: &str) {
+    let (_, status) = git(r, dir, &["status", "--porcelain", "--untracked-files=no"]);
+    for line in status.lines() {
+        // `git()` trims the whole output, which can eat the first line's leading space: split on the status code instead.
+        let Some((_, path)) = line.trim_start().split_once(' ') else {
+            continue;
+        };
+        let path = path.trim();
+        if path.contains(" -> ") || path.starts_with('"') {
+            continue;
+        }
+        if git(r, dir, &["diff", "--quiet", incoming, "--", path]).0 {
+            let _ = git(r, dir, &["checkout", "HEAD", "--", path]);
+        }
+    }
+}
+
 /// `a` is an ancestor of (or the same as) `b`.
 pub fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> bool {
     git(r, dir, &["merge-base", "--is-ancestor", a, b]).0
@@ -133,7 +154,10 @@ pub fn land(r: &dyn Runner, change: &mut Change, at: i64) -> Result<Landed> {
     let (ok, out) = match main_checkout(r, &wt) {
         // Main is checked out somewhere: move it there, so that checkout's files follow (and refuse, with the files
         // named, if someone's uncommitted work is in the way).
-        Some(dir) => git(r, &dir, &["merge", "--ff-only", &new_head]),
+        Some(dir) => {
+            clear_what_is_already_there(r, &dir, &new_head);
+            git(r, &dir, &["merge", "--ff-only", &new_head])
+        }
         None => git(
             r,
             &wt,
