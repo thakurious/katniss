@@ -8,7 +8,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::change::{Change, State};
+use crate::gate::Runner;
 use crate::host::Host;
+use crate::land;
 use crate::layout::{Layout, Part};
 use crate::snapshot::{self, NewSnapshot, RestoreOpts};
 use crate::store::{hash_file, Store};
@@ -32,7 +34,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             health_within: Duration::from_secs(30),
-            probation: Duration::from_secs(600),
+            probation: Duration::from_secs(180),
             poll: Duration::from_secs(5),
             fail_limit: 3,
         }
@@ -45,6 +47,8 @@ pub struct Ctx<'a> {
     pub layout: &'a Layout,
     pub host: &'a dyn Host,
     pub db: DbCopy<'a>,
+    /// Runs `git` for landing and the stale-main check.
+    pub runner: &'a dyn Runner,
     pub cfg: Config,
     pub who: &'a str,
 }
@@ -54,6 +58,8 @@ pub struct Ctx<'a> {
 pub enum Outcome {
     /// Healthy for the whole probation: `trusted` is the snapshot of the new state, now last-good.
     Confirmed { snapshot: String, trusted: String },
+    /// Something else put different files over the change while it was watched; nothing was rolled back.
+    Superseded { reason: String },
     /// The new build wasn't healthy; the snapshot is back.
     RolledBack {
         snapshot: String,
@@ -242,6 +248,7 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
     } = *ctx;
     let cfg = &ctx.cfg;
     change.can_apply()?;
+    check_fresh(ctx.runner, change)?;
     let _lock = Lock::take(store, host.now(), &format!("applying {}", change.id))?;
     // Nothing is touched until every staged file is a place we may write and is what the gate saw.
     for f in &change.staged {
@@ -323,13 +330,21 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
         );
     }
     change.advance(State::OnProbation, host.now(), "started and healthy")?;
+    change.probation_until = Some(host.now() + cfg.probation.as_secs() as i64);
     change.save(store)?;
 
     let mut waited = Duration::ZERO;
     let mut bad = 0u32;
+    let mut polls = 0u32;
     while waited < cfg.probation {
         host.sleep(cfg.poll);
         waited += cfg.poll;
+        polls += 1;
+        // Every half minute: are the files still ours? A different install over them ends the watch honestly instead
+        // of leaving it "being watched" for ever.
+        if polls.is_multiple_of(6) && !change.in_place() {
+            return supersede(ctx, change);
+        }
         match host.healthy(cfg.poll) {
             Ok(()) => bad = 0,
             Err(why) => {
@@ -343,6 +358,12 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
             }
         }
     }
+    confirm(ctx, change, pre)
+}
+
+/// Healthy for the whole probation: trust this state, make it last-good, and merge the change into `main`.
+fn confirm(ctx: &Ctx<'_>, change: &mut Change, pre: String) -> Result<Outcome> {
+    let Ctx { store, host, .. } = *ctx;
     let trusted = snap(
         ctx,
         &format!("good-{}", change.id),
@@ -356,7 +377,7 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
         host.now(),
         &format!(
             "healthy for {}s; last-good is {trusted}",
-            cfg.probation.as_secs()
+            ctx.cfg.probation.as_secs()
         ),
     )?;
     change.save(store)?;
@@ -365,11 +386,102 @@ pub fn apply(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
         "confirmed",
         json!({"change": change.id, "trusted": trusted}),
     );
-    host.notify("Katniss: the update is good", &change.goal);
+    match try_land(ctx, change) {
+        Ok(true) => host.notify(
+            "Katniss: the update is good and merged",
+            &format!("{} (now in main).", change.goal),
+        ),
+        Ok(false) => host.notify("Katniss: the update is good", &change.goal),
+        Err(why) => host.notify(
+            "Katniss: the update is good, but not in main yet",
+            &format!("{}: {why}. I'll retry on my own.", change.goal),
+        ),
+    }
     Ok(Outcome::Confirmed {
         snapshot: pre,
         trusted,
     })
+}
+
+/// Merges a confirmed change into `main` (local only) and records it. Ok(true) when it moved `main` now.
+fn try_land(ctx: &Ctx<'_>, change: &mut Change) -> std::result::Result<bool, String> {
+    let Ctx { store, host, .. } = *ctx;
+    if change.landed.is_some() || change.worktree.is_none() {
+        return Ok(false);
+    }
+    match land::land(ctx.runner, change, host.now()) {
+        Ok(l) => {
+            change.save(store).map_err(|e| e.to_string())?;
+            store.journal(
+                host.now(),
+                "landed",
+                json!({"change": change.id, "head": l.head, "merged_main": l.merged_main, "already": l.already}),
+            );
+            Ok(!l.already)
+        }
+        Err(e) => {
+            // Said once per reason, not every two minutes.
+            let why = e.to_string();
+            let note = format!("not in main yet: {why}");
+            if change.history.last().map(|h| h.2.as_str()) != Some(note.as_str()) {
+                change.note(host.now(), &note);
+                let _ = change.save(store);
+                store.journal(
+                    host.now(),
+                    "land_blocked",
+                    json!({"change": change.id, "why": why}),
+                );
+            }
+            Err(why)
+        }
+    }
+}
+
+/// The apply was checked against a `main` and a commit: if `main` has moved since, installing it would take main's
+/// newer work off the machine, and if the branch has moved, the staged files aren't what would be merged.
+pub fn check_fresh(runner: &dyn Runner, change: &Change) -> Result<()> {
+    let (Some(wt), Some(commit)) = (change.worktree.as_deref(), change.commit.as_deref()) else {
+        return Ok(());
+    };
+    let wt = Path::new(wt);
+    if !wt.is_dir() {
+        return Ok(());
+    }
+    let (ok, head) = runner.run(wt, &[], &["git", "rev-parse", "HEAD"]);
+    if ok && head.trim() != commit {
+        return Err(Error::NotVerified(
+            "its branch has new commits since the checks".into(),
+        ));
+    }
+    if land::main_moved(runner, wt, commit) {
+        return Err(Error::NotVerified(
+            "main has moved on since the checks, and installing this would drop that newer work"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The change's files are no longer what is installed: another install replaced them. Nothing to roll back (that would
+/// undo the other install too); the change ends as superseded and the person is told what to do.
+fn supersede(ctx: &Ctx<'_>, change: &mut Change) -> Result<Outcome> {
+    let Ctx { store, host, .. } = *ctx;
+    let reason = "another install put different files over it before it was trusted".to_string();
+    change.advance(State::Superseded, host.now(), &reason)?;
+    change.save(store)?;
+    store.journal(
+        host.now(),
+        "superseded",
+        json!({"change": change.id, "why": reason}),
+    );
+    host.notify(
+        "Katniss: your update was replaced by another install",
+        &format!(
+            "{}. Check it again (katniss heal verify {}), which brings today's main in, then apply.",
+            change.goal, change.id
+        ),
+    );
+    Ok(Outcome::Superseded { reason })
 }
 
 /// A change stuck in "applying" because its process died (killed, the machine went down): nothing is running it, so the
@@ -512,6 +624,10 @@ pub enum Watch {
     Healthy,
     /// An apply or rollback is running; the watchdog stays out of it.
     Busy,
+    /// The watchdog finished what a dead process had left: probations ended, changes merged into main.
+    Settled {
+        changes: Vec<String>,
+    },
     /// Not healthy yet; this many passes in a row.
     Waiting {
         failures: u32,
@@ -533,6 +649,62 @@ pub enum Watch {
 
 const WATCH_AFTER: u32 = 3;
 
+/// What the watch of a change leaves undone when its process dies (a reboot, the machine sleeping, a kill): the
+/// probation is finished from the record (`probation_until`), a change whose files were replaced is ended as such, and a
+/// confirmed change that couldn't be merged into main is tried again. Says what it did, one line per change.
+fn settle(ctx: &Ctx<'_>) -> Vec<String> {
+    let Ctx { store, host, .. } = *ctx;
+    let now = host.now();
+    let mut done = Vec::new();
+    for mut c in Change::list(store) {
+        match c.state {
+            State::OnProbation => {
+                if !c.in_place() {
+                    if supersede(ctx, &mut c).is_ok() {
+                        done.push(format!("{}: replaced by another install", c.id));
+                    }
+                    continue;
+                }
+                let until = c
+                    .probation_until
+                    .unwrap_or(c.updated_at + ctx.cfg.probation.as_secs() as i64);
+                if now < until || host.healthy(ctx.cfg.health_within).is_err() {
+                    continue;
+                }
+                let Ok(_lock) = Lock::take(store, now, &format!("the watchdog finishing {}", c.id))
+                else {
+                    continue;
+                };
+                let pre = c.snapshot.clone().unwrap_or_default();
+                if confirm(ctx, &mut c, pre).is_ok() {
+                    done.push(format!("{}: trusted after its watch", c.id));
+                }
+            }
+            State::Confirmed if c.landed.is_none() && now - c.updated_at < 7 * 86_400 => {
+                if try_land(ctx, &mut c) == Ok(true) {
+                    host.notify(
+                        "Katniss: the update is merged into main",
+                        &format!("{} is now in main.", c.goal),
+                    );
+                    done.push(format!("{}: merged into main", c.id));
+                }
+            }
+            State::Superseded if c.landed.is_none() && now - c.updated_at < 7 * 86_400 => {
+                // Only the bookkeeping: if the person merged its branch themselves, say so; never merge it from here.
+                if let (Some(wt), Some(commit)) = (c.worktree.as_deref(), c.commit.as_deref()) {
+                    if Path::new(wt).is_dir()
+                        && land::is_ancestor(ctx.runner, Path::new(wt), commit, land::MAIN)
+                    {
+                        let _ = try_land(ctx, &mut c);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    done
+}
+
 /// One pass of the watchdog (from a timer every two minutes): idempotent, and the only thing that restores unasked.
 pub fn watch(ctx: &Ctx<'_>) -> Result<Watch> {
     let Ctx {
@@ -544,6 +716,10 @@ pub fn watch(ctx: &Ctx<'_>) -> Result<Watch> {
     let cfg = &ctx.cfg;
     if Lock::held(store, host.now()) {
         return Ok(Watch::Busy);
+    }
+    let settled = settle(ctx);
+    if !settled.is_empty() {
+        return Ok(Watch::Settled { changes: settled });
     }
     let state = store.root.join("watch.json");
     let fails: u32 = std::fs::read_to_string(&state)

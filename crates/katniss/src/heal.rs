@@ -13,6 +13,7 @@ use katniss_safe::apply::{self, Config, Ctx};
 use katniss_safe::change::{Change, State};
 use katniss_safe::gate::{Gate, Shell};
 use katniss_safe::host::{Host, SystemdHost};
+use katniss_safe::land;
 use katniss_safe::snapshot::{self, Keep, NewSnapshot};
 use serde_json::json;
 
@@ -43,7 +44,8 @@ pub enum HealCmd {
         #[arg(long, default_value = "person")]
         who: String,
     },
-    /// Run a change's checks in its worktree and stage what passed (slow; notifies at the end).
+    /// Run a change's checks in its worktree and stage what passed (notifies at the end). Brings today's main into the
+    /// branch first, covers the crates the change touched, and can be run again on a failed or stale change.
     Verify {
         change: String,
         /// The change's worktree (kept in its record after the first time).
@@ -52,15 +54,18 @@ pub enum HealCmd {
         #[arg(long, default_value = "main")]
         base: String,
     },
-    /// Apply a verified change: back up, swap, start, check, watch for ten minutes, roll back if it isn't healthy.
+    /// Apply a verified change: back up, swap, start, check, watch for three minutes, roll back if it isn't healthy;
+    /// once it is trusted it is merged into main (local only).
     Apply {
         change: String,
-        /// Probation in seconds (default 600).
+        /// Probation in seconds (default 180).
         #[arg(long)]
         probation: Option<u64>,
         #[arg(long, default_value = "person")]
         who: String,
     },
+    /// Merge a trusted change into main now (the watchdog also retries this every two minutes).
+    Land { change: String },
     /// Free a change stuck "applying" because its process died (nothing is running it); it is marked abandoned.
     Recover { change: String },
     /// One pass of the watchdog (from the timer): restores last good only if she is down and the files differ.
@@ -222,6 +227,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 layout: &layout,
                 host: &h,
                 db: &copy,
+                runner: &Shell,
                 cfg: Config::default(),
                 who,
             };
@@ -269,7 +275,12 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 at: now(),
             };
             let mut say = |s: &katniss_safe::change::GateStep| {
-                eprintln!("{} {}", if s.ok { "ok  " } else { "FAIL" }, s.name)
+                eprintln!(
+                    "{} {} ({}s)",
+                    if s.ok { "ok  " } else { "FAIL" },
+                    s.name,
+                    s.secs
+                )
             };
             katniss_safe::gate::verify(&g, &mut c, &mut say)?;
             let h = host(paths);
@@ -304,6 +315,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 layout: &layout,
                 host: &h,
                 db: &copy,
+                runner: &Shell,
                 cfg: config(*probation),
                 who,
             };
@@ -325,6 +337,28 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 return Ok(ExitCode::from(3));
             }
         }
+        HealCmd::Land { change } => {
+            let mut c = Change::load(&store, change)?;
+            if c.state != State::Confirmed {
+                anyhow::bail!(
+                    "this change is {}; only a trusted change is merged into main",
+                    c.state.word()
+                );
+            }
+            let l = land::land(&Shell, &mut c, now())?;
+            c.save(&store)?;
+            crate::print(cli.json, &selfcare::change_json(&c, now()), || {
+                if l.already {
+                    format!("{} is in main already.\n", c.id)
+                } else {
+                    format!(
+                        "{} is merged into main ({}).\n",
+                        c.id,
+                        &l.head[..l.head.len().min(10)]
+                    )
+                }
+            });
+        }
         HealCmd::Recover { change } => {
             let mut c = Change::load(&store, change)?;
             let swapped = apply::recover(&store, now(), &mut c)?;
@@ -343,6 +377,7 @@ pub fn run(cli: &crate::Cli, paths: &Paths, cmd: &HealCmd) -> anyhow::Result<Exi
                 layout: &layout,
                 host: &h,
                 db: &copy,
+                runner: &Shell,
                 cfg: Config::default(),
                 who: "watchdog",
             };

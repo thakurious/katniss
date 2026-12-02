@@ -501,7 +501,17 @@ pub(crate) fn change_verify_with(
     t: Option<&dyn crate::t3_ops::Tools>,
     p: &Map<String, Value>,
 ) -> OpResult {
-    let mut c = match pick_change(d, p, &[State::Snapshotted, State::Building, State::Built]) {
+    let mut c = match pick_change(
+        d,
+        p,
+        &[
+            State::Snapshotted,
+            State::Building,
+            State::Built,
+            State::Verified,
+            State::Failed,
+        ],
+    ) {
         Ok(c) => c,
         Err(r) => return Ok(r),
     };
@@ -543,7 +553,7 @@ pub(crate) fn change_verify_with(
     .map_err(io)?;
     st.journal(now(), "verify_started", json!({"change": c.id}));
     Ok(json!({"started": true, "change": c.id,
-              "said": "I'm checking it now: formatting, lint, the tests and a build. That takes a few minutes; I'll tell you when it's done."}))
+              "said": "I'm checking it now: today's main merged in, then formatting, lint, the tests and a build of what changed. I'll tell you when it's done."}))
 }
 
 /// `heal_change_abandon {change?}`: drop a change that isn't applied. Its backup stays.
@@ -572,7 +582,7 @@ pub fn change_abandon(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 }
 
 /// `heal_apply {change?}`: a preview of putting a checked change in place. Only a change whose checks all passed can be
-/// offered. The protocol backs up first, restarts me, watches ten minutes and goes back by itself if it isn't healthy.
+/// offered. The protocol backs up first, restarts me, watches it for a few minutes and goes back by itself if it isn't healthy.
 pub fn apply(d: &Daemon, p: &Map<String, Value>) -> OpResult {
     let c = match pick_change(
         d,
@@ -595,6 +605,27 @@ pub fn apply(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         return Ok(json!({"found": false, "code": "not_verified",
                          "said": format!("I can't apply \u{201c}{}\u{201d} yet: {e}. Ask me to check it first.", c.goal)}));
     }
+    // Checked against an older main (or the branch grew): applying it would take newer work off the machine. Check it
+    // again by myself, which brings main in, rather than leave that to be asked.
+    if let Err(e) = katniss_safe::apply::check_fresh(&katniss_safe::gate::Shell, &c) {
+        let wt = c.worktree.clone().unwrap_or_default();
+        detached(
+            d,
+            None,
+            &["heal", "verify", &c.id, "--worktree", &wt],
+            "verify",
+        )
+        .map_err(io)?;
+        store(d).journal(
+            now(),
+            "verify_started",
+            json!({"change": c.id, "why": "stale"}),
+        );
+        return Ok(
+            json!({"found": false, "code": "not_verified", "started": true,
+                         "said": format!("\u{201c}{}\u{201d} was checked before the latest changes to main ({e}). I'm checking it again with them merged in; ask me to apply it when I say it's done.", c.goal)}),
+        );
+    }
     let files: Vec<String> = c
         .staged
         .iter()
@@ -614,12 +645,13 @@ pub fn apply(d: &Daemon, p: &Map<String, Value>) -> OpResult {
         .map(|n| format!("\n- **Note:** {n}"))
         .collect();
     let preview = format!(
-        "**Apply: {}**\n\n{}\n\nReplaces:\n{}\n\nChecks passed: {}.{}\n\nI back up everything first (the database too), restart myself, and watch it for ten minutes; if it isn't healthy I go back by myself. You can also say \u{201c}roll back\u{201d} for the next week.",
+        "**Apply: {}**\n\n{}\n\nReplaces:\n{}\n\nChecks passed: {}.{}\n\nI back up everything first (the database too), restart myself, and watch it for {} minutes; if it isn't healthy I go back by myself. Once it's trusted I merge it into main (here only, nothing is pushed). You can also say \u{201c}roll back\u{201d} for the next week.",
         c.goal,
         c.diffstat,
         files.join("\n"),
         c.gate.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "),
-        notices
+        notices,
+        katniss_safe::apply::Config::default().probation.as_secs().div_ceil(60)
     );
     let mut r = propose_as(
         d,

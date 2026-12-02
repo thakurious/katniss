@@ -20,6 +20,8 @@ pub enum State {
     Applying,
     OnProbation,
     Confirmed,
+    /// Applied, then something else (another session's install) put different files over it before it was trusted.
+    Superseded,
     Failed,
     RolledBack,
     RestoreFailed,
@@ -37,6 +39,7 @@ impl State {
             State::Applying => "being applied",
             State::OnProbation => "applied, being watched",
             State::Confirmed => "applied and good",
+            State::Superseded => "applied, then replaced by another install",
             State::Failed => "failed its checks",
             State::RolledBack => "rolled back",
             State::RestoreFailed => "rolled back, and the restore failed",
@@ -48,6 +51,7 @@ impl State {
         matches!(
             self,
             State::Confirmed
+                | State::Superseded
                 | State::Failed
                 | State::RolledBack
                 | State::RestoreFailed
@@ -70,12 +74,17 @@ impl State {
                 | (Building, Failed)
                 | (Built, Verified)
                 | (Built, Failed)
+                // A change can be checked again: after a fix, after a flaky failure, or because main moved on.
+                | (Failed, Building)
+                | (Built, Building)
+                | (Verified, Building)
                 | (Verified, Applying)
                 | (Verified, Failed)
                 | (Applying, OnProbation)
                 | (Applying, RolledBack)
                 | (Applying, RestoreFailed)
                 | (OnProbation, Confirmed)
+                | (OnProbation, Superseded)
                 | (OnProbation, RolledBack)
                 | (OnProbation, RestoreFailed)
         )
@@ -89,6 +98,9 @@ pub struct GateStep {
     /// The end of the step's output (what the person or the thread needs to fix it).
     #[serde(default)]
     pub output: String,
+    /// How long the step took, for the person who waits on it.
+    #[serde(default)]
+    pub secs: u64,
 }
 
 /// A file the change will put in place: built and hashed at verify time, swapped in at apply time.
@@ -130,6 +142,13 @@ pub struct Change {
     /// The diff's size, for the preview.
     #[serde(default)]
     pub diffstat: String,
+    /// When the watch ends (unix time): set when the change goes on probation, so the watchdog can finish it if the
+    /// process that was watching died (a restart, the machine going to sleep).
+    #[serde(default)]
+    pub probation_until: Option<i64>,
+    /// The commit on `main` that carries this change once it was merged there (local only, never pushed).
+    #[serde(default)]
+    pub landed: Option<String>,
     pub history: Vec<(i64, State, String)>,
 }
 
@@ -150,6 +169,8 @@ impl Change {
             gate: Vec::new(),
             notices: Vec::new(),
             diffstat: String::new(),
+            probation_until: None,
+            landed: None,
             history: vec![(at, State::Proposed, goal.to_string())],
         }
     }
@@ -180,6 +201,21 @@ impl Change {
         self.updated_at = at;
         self.history.push((at, to, note.to_string()));
         Ok(())
+    }
+
+    /// Every staged file is still what is installed (nothing else has been put over it).
+    pub fn in_place(&self) -> bool {
+        !self.staged.is_empty()
+            && self
+                .staged
+                .iter()
+                .all(|f| crate::store::hash_file(&f.target).is_ok_and(|h| h == f.sha256))
+    }
+
+    /// A line in the record that isn't a state change (the merge into main).
+    pub fn note(&mut self, at: i64, note: &str) {
+        self.updated_at = at;
+        self.history.push((at, self.state, note.to_string()));
     }
 
     /// Whether the apply may be offered: verified, every gate step passed, something staged.

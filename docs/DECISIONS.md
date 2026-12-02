@@ -951,3 +951,32 @@ including shell and root through her hands. What limits it: the tailnet (only th
 (hashed, replaced every 7 days on use), `katniss phone revoke` / pause at the laptop (the stream drops within two seconds), removing the
 phone in the Tailscale admin console, iOS's own lock, and turning the setting off (`katniss settings set phone.full_control false`, by voice,
 or in the app). Not built: a Face ID step-up (passkey, A33.15 step 8) for the risky ones: say if you want it.
+
+## D72. A trusted self-change merges itself into main, and the self-heal path is quicker and stops losing work (human, 2026-12-02; amends D65 and SELF-CARE §4–§5)
+The human, after the Slack-files change was applied, overwritten six minutes later by another session's install, and left "being watched" for
+twelve hours: "the code does not get merged to main as a self heal process unless i say so, which is bad … review the self-heal process and
+optimize it to make it much faster and issue free." What was found: a self-change lived only on its `self/…` branch, so any install of `main`
+dropped it; the apply swapped in a build made from the change's own base, so it could drop what `main` gained since; the 10-minute watch was a
+process that a reboot or sleep killed, leaving the record "applied, being watched" for ever; a `failed` change could not be checked again (hence the
+chain of "re-land" changes); and the gate ran clippy and the tests of the **whole workspace**, which is slow and fails on load. Recorded as:
+(1) **Landing.** When a change has been trusted (healthy for its whole watch), it is merged into the local `main` by the same process (or, if that
+process died, by the watchdog, which also retries every two minutes). `main` is fast-forwarded; if it moved, it is merged into the branch first; a
+conflict, a dirty branch or someone's uncommitted file in the way stops it with the reason named, leaves `main` untouched and is retried. **Never
+pushed** (D65's "never pushing" stands). A change that was never trusted (rolled back, superseded) is never merged.
+(2) **The check builds on today's main.** `heal verify` first merges `main` into the branch (a conflict ends it, naming the file), refuses an
+uncommitted worktree (it would be built but never merged), and `heal apply` refuses a change whose `main` or branch moved since the check (the
+daemon then re-checks it by itself) because installing it would take that newer work off the machine.
+(3) **Checks scoped to what changed**, as CLAUDE.md already asks of people: format for all, clippy and tests for the crates the diff touched (the
+workspace when a workspace manifest changed), the release build of the three binaries. A test that fails is re-run once, alone; if it then passes
+the step passes and names it, if not the change fails. Each step records its seconds.
+(4) **Watch of 3 minutes, not 10, finished from the record.** `probation_until` is stored; the 5-second health checks and the 3-failures rule are
+unchanged; every 30 s the files are compared with what was staged, and a change whose files another install replaced ends as `superseded` (nothing
+is rolled back: that would undo the other install) with a notification saying how to re-check it. If the watching process dies, the watchdog finishes
+the watch the same way.
+(5) **A failed or checked change can be checked again** (`failed`/`verified` → `building`), so a flaky failure or a stale `main` no longer needs a new
+change.
+(6) **Status says what runs:** a change still being watched whose files are gone reads "replaced by another install"; applied changes not yet in main
+are counted in `heal_status`. This is a change to the protected machinery (`katniss-safe`, `heal*`, `selfcare*`), made by hand with the human's
+approval, not as a self-change.
+What it does not solve: another session that copies a build over `~/.local/bin` can still replace a change that isn't trusted yet (the 3-minute window);
+it is now detected and said, and the change is one `heal verify` + apply away from coming back on top of today's main.

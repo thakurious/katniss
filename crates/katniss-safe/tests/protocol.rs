@@ -178,6 +178,7 @@ fn ctx<'a>(
         layout: &b.layout,
         host,
         db,
+        runner: &katniss_safe::gate::Shell,
         cfg: quick(),
         who: "test",
     }
@@ -515,11 +516,13 @@ fn a_change_cannot_be_applied_until_it_is_checked_and_moves_only_along_its_state
             name: "fmt".into(),
             ok: true,
             output: String::new(),
+            secs: 0,
         },
         GateStep {
             name: "test".into(),
             ok: false,
             output: "1 failed".into(),
+            secs: 0,
         },
     ];
     c.advance(State::Verified, 4, "").unwrap();
@@ -567,6 +570,7 @@ fn verified(b: &Box_, new_daemon: &str) -> Change {
         name: "fmt".into(),
         ok: true,
         output: String::new(),
+        secs: 0,
     }];
     c.advance(State::Verified, 2, "").unwrap();
     c

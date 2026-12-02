@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::change::{Change, GateStep, StagedFile, State};
 use crate::guard;
+use crate::land;
 use crate::layout::{Layout, Part};
 use crate::store::{hash_file, Store};
 use crate::{Error, Result};
@@ -42,25 +43,35 @@ impl Runner for Shell {
 /// The binaries the gate builds and, if they changed, stages.
 pub const BINARIES: &[&str] = &["katnissd", "katniss", "katniss-paneld"];
 
-/// `(name, command)`: every step, in order. A failed step ends the gate.
-pub fn steps(touches_rust: bool, qml: &[String]) -> Vec<(String, Vec<String>)> {
+/// `(name, command)`: every step, in order. A failed step ends the gate. `packages` are the crates the change touched
+/// (`None`: the whole workspace, when a workspace-level file changed): the lint and the tests cover those, the release
+/// build compiles every binary and so everything that depends on them.
+pub fn steps(
+    touches_rust: bool,
+    packages: Option<&[String]>,
+    qml: &[String],
+) -> Vec<(String, Vec<String>)> {
     let mut v: Vec<(String, Vec<String>)> = Vec::new();
     let c = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     if touches_rust {
+        let mut scope: Vec<String> = Vec::new();
+        match packages {
+            Some(p) if !p.is_empty() => {
+                for name in p {
+                    scope.push("-p".into());
+                    scope.push(name.clone());
+                }
+            }
+            _ => scope.push("--workspace".into()),
+        }
         v.push(("format".into(), c(&["cargo", "fmt", "--check"])));
-        v.push((
-            "lint".into(),
-            c(&[
-                "cargo",
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ]),
-        ));
-        v.push(("tests".into(), c(&["cargo", "test", "--workspace"])));
+        let mut lint = c(&["cargo", "clippy"]);
+        lint.extend(scope.iter().cloned());
+        lint.extend(c(&["--all-targets", "--", "-D", "warnings"]));
+        v.push(("lint".into(), lint));
+        let mut tests = c(&["cargo", "test"]);
+        tests.extend(scope);
+        v.push(("tests".into(), tests));
         let mut b = c(&["cargo", "build", "--release"]);
         for bin in BINARIES {
             b.push("-p".into());
@@ -74,6 +85,63 @@ pub fn steps(touches_rust: bool, qml: &[String]) -> Vec<(String, Vec<String>)> {
         v.push(("qml".into(), q));
     }
     v
+}
+
+/// The crates a change touched, by package name; `None` when a file outside any one crate (the workspace manifest, a
+/// loose `.rs`) changed and so the whole workspace is in scope.
+pub fn touched_packages(worktree: &Path, paths: &[String]) -> Option<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for p in paths {
+        let rust_related = p.ends_with(".rs")
+            || p.ends_with("Cargo.toml")
+            || p.ends_with("Cargo.lock")
+            || p.starts_with(".cargo/")
+            || p.starts_with("rust-toolchain");
+        if !rust_related {
+            continue;
+        }
+        if p == "Cargo.lock" {
+            // The lock follows a crate's manifest; on its own it changes nothing a crate's tests could see.
+            continue;
+        }
+        let rest = p.strip_prefix("crates/")?;
+        let dir = rest.split('/').next().unwrap_or("");
+        let manifest = worktree.join("crates").join(dir).join("Cargo.toml");
+        let Some(name) = package_name(&manifest) else {
+            // A crate that was deleted or renamed: let the whole workspace say whether it still stands.
+            return None;
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+fn package_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_package = l == "[package]";
+        } else if in_package {
+            if let Some(rest) = l.strip_prefix("name") {
+                let v = rest.trim_start().strip_prefix('=')?.trim();
+                return Some(v.trim_matches('"').to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Names of the tests a `cargo test` run reported as failed.
+fn failed_tests(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("test "))
+        .filter_map(|l| l.strip_suffix(" ... FAILED"))
+        .map(|n| n.trim().to_string())
+        .collect()
 }
 
 fn tail(text: &str, lines: usize) -> String {
@@ -142,7 +210,7 @@ pub struct Gate<'a> {
 pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateStep)) -> Result<()> {
     if !matches!(
         change.state,
-        State::Snapshotted | State::Building | State::Built
+        State::Snapshotted | State::Building | State::Built | State::Verified | State::Failed
     ) {
         return Err(Error::Invalid(format!(
             "a change that is {} can't be checked",
@@ -168,10 +236,57 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                 name: name.into(),
                 ok: true,
                 output,
+                secs: 0,
             };
             on_step(&s);
             change.gate.push(s);
         };
+
+    // 0. What is checked is what is committed, on top of today's main: an uncommitted file would be built but never
+    // merged, and a build that lacks main's newer work would, once installed, take that work off the machine.
+    let (_, dirty) = g.runner.run(
+        g.worktree,
+        &[],
+        &["git", "status", "--porcelain", "--untracked-files=no"],
+    );
+    if !dirty.trim().is_empty() {
+        let files = dirty.lines().take(5).collect::<Vec<_>>().join("\n");
+        return fail(
+            change,
+            GateStep {
+                name: "tree".into(),
+                ok: false,
+                output: format!("commit your work on the branch first; uncommitted:\n{files}"),
+                secs: 0,
+            },
+            on_step,
+        );
+    }
+    let started = std::time::Instant::now();
+    match land::bring_in_main(g.runner, g.worktree) {
+        Ok(merged) => pass(
+            change,
+            "main",
+            if merged {
+                "merged today's main into the branch".into()
+            } else {
+                "the branch already has today's main".into()
+            },
+            on_step,
+        ),
+        Err(why) => {
+            return fail(
+                change,
+                GateStep {
+                    name: "main".into(),
+                    ok: false,
+                    output: format!("{why}. Resolve it on the branch, commit, and check again."),
+                    secs: started.elapsed().as_secs(),
+                },
+                on_step,
+            )
+        }
+    }
 
     // 1. The path guard: the one step a change can never get past by being clever.
     let paths = match changed_paths(g.runner, g.worktree, g.base) {
@@ -183,6 +298,7 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                     name: "paths".into(),
                     ok: false,
                     output: e,
+                    secs: 0,
                 },
                 on_step,
             )
@@ -195,6 +311,7 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                 name: "paths".into(),
                 ok: false,
                 output: "the worktree has no changes".into(),
+                secs: 0,
             },
             on_step,
         );
@@ -213,6 +330,7 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                 name: "paths".into(),
                 ok: false,
                 output: out,
+                secs: 0,
             },
             on_step,
         );
@@ -258,13 +376,38 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
             g.tmp_dir.to_string_lossy().into_owned(),
         ),
     ];
-    for (name, cmd) in steps(touches_rust, &qml) {
+    let packages = touched_packages(g.worktree, &paths);
+    for (name, cmd) in steps(touches_rust, packages.as_deref(), &qml) {
         let cmd: Vec<&str> = cmd.iter().map(String::as_str).collect();
-        let (ok, out) = g.runner.run(g.worktree, &env, &cmd);
+        let t0 = std::time::Instant::now();
+        let (mut ok, mut out) = g.runner.run(g.worktree, &env, &cmd);
+        let mut note = String::new();
+        // Load-sensitive tests: the failed ones run once more, alone (CLAUDE.md: re-run only the failures). A test that
+        // passes then is named in the record; one that still fails ends the gate.
+        if !ok && name == "tests" {
+            let failed = failed_tests(&out);
+            if !failed.is_empty() && failed.len() <= 3 {
+                let mut again: Vec<&str> = cmd.clone();
+                again.push("--");
+                again.extend(failed.iter().map(String::as_str));
+                again.push("--exact");
+                let (ok2, out2) = g.runner.run(g.worktree, &env, &again);
+                if ok2 {
+                    ok = true;
+                    note = format!(
+                        "passed on a second run, alone (slow machine?): {}\n",
+                        failed.join(", ")
+                    );
+                } else {
+                    out = out2;
+                }
+            }
+        }
         let step = GateStep {
             name: name.clone(),
             ok,
-            output: tail(&out, 40),
+            output: format!("{note}{}", tail(&out, 40)),
+            secs: t0.elapsed().as_secs(),
         };
         if !ok {
             return fail(change, step, on_step);
@@ -280,6 +423,7 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                 ok: false,
                 output: "the change touches neither Rust nor QML; there is nothing here to apply"
                     .into(),
+                secs: 0,
             },
             on_step,
         );
@@ -344,6 +488,7 @@ pub fn verify(g: &Gate<'_>, change: &mut Change, on_step: &mut dyn FnMut(&GateSt
                 name: "stage".into(),
                 ok: false,
                 output: "the build produced nothing that differs from what is installed".into(),
+                secs: 0,
             },
             on_step,
         );

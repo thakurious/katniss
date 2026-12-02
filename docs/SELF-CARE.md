@@ -79,15 +79,18 @@ in steps she narrates (each step is an event the console shows):
    worktree; do not touch the safe machinery; run fmt, clippy and the tests; finish with a summary). She follows it and
    tells you what it finds (the existing watch).
 3. **Verify** (`heal_change_verify {change}`; runs, no yes: it only reads and builds in the worktree): the **gate**,
-   streamed step by step: the path guard on the diff (nothing in §3's *never* row), `cargo fmt --check`,
-   `cargo clippy -D warnings`, `cargo test` for the crates touched, a release build of the binaries into a staging
-   folder, `qmllint` and the harness check when QML changed. Any failure ends in `failed` with the step's output; nothing
+   streamed step by step (each with its seconds): the branch must be committed, and today's `main` is merged into it
+   (a conflict ends it, naming the file; D72); the path guard on the diff (nothing in §3's *never* row), `cargo fmt
+   --check`, `cargo clippy -D warnings` and `cargo test` for the crates the diff touched (the whole workspace only when a
+   workspace manifest changed; a failed test is re-run once, alone), a release build of the binaries into a staging
+   folder, `qmllint` and the harness check when QML changed. A `failed` or `verified` change can be checked again. Any failure ends in `failed` with the step's output; nothing
    is staged. All green: `verified`, with the staged files' hashes. (A repair-only change skips the build.)
 4. **Apply** (`heal_apply {change}`; preview, your yes; only proposable when `verified`): the preview says what changes
    (diffstat, which parts: binaries/QML/units/config), the gate's result, and **the snapshot it will go back to**. On yes,
    the apply protocol (§5) runs.
-5. **Probation, then good.** After a healthy start the change stays on probation for 10 minutes (§5); then it is
-   `confirmed good` and its snapshot becomes `last-good`'s successor. If it isn't healthy, it has already rolled itself back.
+5. **Probation, then good, then main.** After a healthy start the change stays on probation for 3 minutes (§5); then it is
+   `confirmed good`, its snapshot becomes `last-good`'s successor, and it is **merged into the local `main`** (never pushed),
+   so the next install of `main` carries it. If it isn't healthy, it has already rolled itself back and is not merged.
 
 At any time after step 4, "roll it back" (`heal_rollback`) puts the snapshot back: the same protocol, the other way, and
 itself a change (it takes a snapshot of what it replaces first, so a rollback can be rolled back).
@@ -111,14 +114,23 @@ live one holds the lock, and the CLI sends a desktop notification when an apply 
 5. Unhealthy at any point → **restore the pre-change snapshot**, start, check again, record `rolled_back` with the
    reason, send a desktop notification. A failed restore is recorded `restore_failed` and the notification says where
    `rollback.sh` is.
-6. Healthy → `on_probation` for 10 minutes; the process stays and re-checks every 5 s. Three failed checks in a row, or
+6. Healthy → `on_probation` for 3 minutes (`probation_until` is stored in the record); the process stays and re-checks every 5 s,
+   and every 30 s compares the installed files with the staged ones: if another install replaced them the change ends
+   `superseded` (nothing is rolled back; the person is told to check it again, which brings today's `main` in). Three failed checks in a row, or
    the unit failing, during probation → step 5. Probation passed → `confirmed`, `last-good` points at the pre-change
    snapshot's successor (a snapshot of the new, now-trusted state).
+
+**Landing** (D72): once trusted, `katniss heal apply` merges the change into `main`: a fast-forward (the check already put `main` in
+the branch); if `main` moved, it is merged into the branch first; a conflict, an uncommitted branch or someone's own uncommitted file
+in the way stops it, naming why, and `main` is untouched. The apply also refuses a change whose `main` or branch moved since its
+check (installing it would take that newer work off the machine). `katniss heal land <change>` does it by hand.
 
 A **watchdog** (`katniss heal watch`, one pass, idempotent, from a user timer every 2 minutes that you install with
 `katniss heal install-watchdog`): if the daemon has been down for 3 passes and what is on disk differs from `last-good`,
 it restores `last-good` and notifies you; if what is on disk *is* `last-good` it only restarts and notifies. Nothing else
-ever restores on its own.
+ever restores on its own. Each pass also **settles** what a dead process left: a probation whose time is up and whose files are
+still in place is trusted (and landed); one whose files were replaced ends `superseded`; a trusted change that couldn't be merged
+is tried again (the reason is said once).
 
 ## 6. When she is the thing that broke
 
@@ -143,7 +155,7 @@ fake-model test per capability; and golden tests for the protocol with a fake ho
 - Not self-*approval*: she can never confirm her own preview, and the apply cannot be proposed before the gate passed.
 - Not a place for her to rewrite her rules: the §3 *never* row is checked by path against every diff.
 - Not a backup of your data: the vault and your repositories are yours and untouched.
-- Not magic: a change that passes the gate and is healthy for 10 minutes can still be wrong; that is what "roll it back"
+- Not magic: a change that passes the gate and is healthy for 3 minutes can still be wrong; that is what "roll it back"
   is for, and why the snapshot is kept for a week.
 
 ## 10. Her hands: the whole system, not only herself (A32, D66; asked 2026-12-01, **approved and built on the branch, not installed or enabled**)

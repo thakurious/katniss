@@ -85,8 +85,20 @@ pub fn snapshot_json(m: &Manifest, now: i64, last_good: Option<&str>) -> Value {
 }
 
 pub fn change_json(c: &Change, now: i64) -> Value {
+    use katniss_safe::change::State;
+    // What the record says is not always what runs: say when another install replaced the files of a change that is
+    // still being watched (a trusted one is later replaced by newer changes, which is normal).
+    let replaced = c.state == State::OnProbation && !c.in_place();
+    let words = if replaced {
+        State::Superseded.word()
+    } else if c.state == State::Confirmed && c.landed.is_none() && c.worktree.is_some() {
+        "applied and good, not yet merged into main"
+    } else {
+        c.state.word()
+    };
     json!({
-        "id": c.id, "goal": c.goal, "state": c.state, "state_words": c.state.word(),
+        "id": c.id, "goal": c.goal, "state": c.state, "state_words": words,
+        "landed": c.landed, "replaced": replaced,
         "when": ago(c.updated_at, now), "snapshot": c.snapshot, "thread": c.thread, "branch": c.branch,
         "steps": c.gate.iter().map(|g| json!({"name": g.name, "ok": g.ok})).collect::<Vec<_>>(),
         "failed": c.gate.iter().find(|g| !g.ok).map(|g| json!({"name": g.name, "output": g.output})),
@@ -109,11 +121,23 @@ pub fn overview(paths: &Paths, now: i64) -> Value {
     let changes = Change::list(&store);
     let busy = katniss_safe::apply::Lock::held(&store, now);
     let on_probation = changes.iter().find(|c| {
-        c.state == katniss_safe::change::State::OnProbation
+        (c.state == katniss_safe::change::State::OnProbation && c.in_place())
             || c.state == katniss_safe::change::State::Applying
     });
+    let unmerged = changes
+        .iter()
+        .filter(|c| {
+            c.state == katniss_safe::change::State::Confirmed
+                && c.landed.is_none()
+                && c.worktree.is_some()
+        })
+        .count();
     let said = match (snaps.len(), &drift, on_probation) {
         (_, _, Some(c)) => format!("The change \u{201c}{}\u{201d} is {}.", c.goal, c.state.word()),
+        _ if unmerged > 0 => format!(
+            "{unmerged} applied change{} not merged into main yet; I'll keep trying (katniss heal land <change> does it now).",
+            if unmerged == 1 { " is" } else { "s are" }
+        ),
         (0, _, _) => "I haven't backed anything up yet.".to_string(),
         (n, Some((_, d)), _) if !d.none() => format!(
             "{n} backup{}; the newest is {}. What runs now differs from the last good one in {} file{}.",

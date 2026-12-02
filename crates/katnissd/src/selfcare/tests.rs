@@ -225,6 +225,7 @@ fn sample_change(d: &Daemon, state_after: State) -> Change {
             name: "tests".into(),
             ok: true,
             output: String::new(),
+            secs: 0,
         }];
         c.diffstat = "3 files; 3 files changed".into();
         c.notices = vec!["Cargo.toml changes the project's dependencies or members".into()];
