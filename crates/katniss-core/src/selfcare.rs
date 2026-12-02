@@ -84,6 +84,13 @@ pub fn snapshot_json(m: &Manifest, now: i64, last_good: Option<&str>) -> Value {
     })
 }
 
+/// Trusted, not yet in main, and still mergeable (a change whose worktree was removed can't be merged from here).
+fn waiting_to_land(c: &Change) -> bool {
+    c.state == katniss_safe::change::State::Confirmed
+        && c.landed.is_none()
+        && c.worktree.as_deref().is_some_and(|w| Path::new(w).is_dir())
+}
+
 pub fn change_json(c: &Change, now: i64) -> Value {
     use katniss_safe::change::State;
     // What the record says is not always what runs: say when another install replaced the files of a change that is
@@ -91,7 +98,7 @@ pub fn change_json(c: &Change, now: i64) -> Value {
     let replaced = c.state == State::OnProbation && !c.in_place();
     let words = if replaced {
         State::Superseded.word()
-    } else if c.state == State::Confirmed && c.landed.is_none() && c.worktree.is_some() {
+    } else if waiting_to_land(c) {
         "applied and good, not yet merged into main"
     } else {
         c.state.word()
