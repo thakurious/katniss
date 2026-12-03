@@ -74,9 +74,10 @@ fn pick_engine(setting: &str, parakeet_installed: bool) -> &'static str {
     }
 }
 
-/// Parakeet's phrase boosting is a +3 logit bonus per listed word: a few hundred common words would make it hear them
-/// everywhere, so the list stays short.
-const MAX_BOOST_WORDS: usize = 150;
+/// Parakeet's phrase boosting is a +3 logit bonus per listed word, so the list stays short: 227 names and terms changed
+/// 4 of the 36 recorded clips against 23 (three for the better, none for the worse, D77), and 150 left her command
+/// words (listed last) off it, so those now come first.
+const MAX_BOOST_WORDS: usize = 250;
 /// Everyday words in her command vocabulary: right already, and boosting them invents them.
 const NOT_BOOSTED: &[&str] = &[
     "todo",
@@ -128,12 +129,15 @@ fn refresh_words(d: &Daemon, extra: &str) {
         }
         *last = Some(Instant::now());
     }
-    let mut known = {
+    let mut known: Vec<String> = katniss_core::heard::COMMAND_WORDS
+        .iter()
+        .map(|w| (*w).to_string())
+        .collect();
+    {
         let conn = d.db();
-        let mut k = crate::meetings::glossary(&conn, &[]);
-        k.extend(katniss_core::heard::vocabulary(&conn));
-        k
-    };
+        known.extend(crate::meetings::glossary(&conn, &[]));
+        known.extend(katniss_core::heard::vocabulary(&conn));
+    }
     known.retain(|w| !w.is_empty());
     let text = boost_words(extra, known).join("\n");
     let path = words_file(d);
