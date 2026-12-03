@@ -520,6 +520,30 @@ pub const KEYS: &[Key] = &[
         Ty::Int,
         Applies::Live,
     ),
+    key(
+        "assistant.sentence_pause_secs",
+        "agents",
+        "Quiet that ends a finished sentence",
+        "Seconds, for a request started by her name: after you finish a sentence (it ends with a full stop or question mark) this much quiet ends the request.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
+        "assistant.name_grace_secs",
+        "agents",
+        "How long she waits after her name",
+        "Seconds. If you say her name and then nothing, she stops listening after this long without calling the model.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
+        "assistant.hold_max_secs",
+        "agents",
+        "Longest request she records",
+        "Seconds, from 10 to 120. The talk key and a request started by her name stop by themselves at this length and send what they heard.",
+        Ty::Int,
+        Applies::Live,
+    ),
     Key {
         choices: &["director", "streams"],
         ..key(
@@ -1008,6 +1032,9 @@ mod tests {
             ("llm.models.bulk", "  ", "empty"),
             ("meetings.auto_detect", "sometimes", "not one of"),
             ("assistant.voice", "jennifer", "not one of"),
+            ("assistant.hold_max_secs", "500", "10 to 120"),
+            ("assistant.think_secs", "0", "1 to 20"),
+            ("assistant.follow_up_secs", "600", "0 (off) to 60"),
             ("llm.enabled", "maybe", "on or off"),
         ] {
             let e = set(&p, key, raw).unwrap_err().to_string();

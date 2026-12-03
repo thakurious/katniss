@@ -21,8 +21,8 @@ use serde_json::{json, Map, Value};
 use crate::state::Daemon;
 
 pub const RATE: u32 = 16_000;
-/// A hold stops by itself here (A17.4; 60 s until the human asked for long prompts, 2026-12-03). Both speech helpers
-/// refuse more than 120 s, so `stop` trims the last block that overshoots it.
+/// The longest a hold may be (A17.4; 60 s until the human asked for long prompts, 2026-12-03): both speech helpers
+/// refuse more than 120 s, so `stop` trims the last block that overshoots the setting (`assistant.hold_max_secs`).
 const MAX_HOLD: Duration = Duration::from_secs(120);
 /// The last word isn't cut: the recording runs this much past the key.
 const TAIL: Duration = Duration::from_millis(250);
@@ -44,6 +44,8 @@ struct Hold {
     auto: bool,
     /// Started by the follow-up window: noise that isn't a request is let go without a word.
     follow: bool,
+    /// How long this hold may run (`assistant.hold_max_secs`).
+    max_hold: Duration,
 }
 
 /// A mic that is already open, handed over by the name listener ([`crate::wake`]) so no audio is lost between hearing
@@ -594,11 +596,13 @@ pub fn start_with(
     // Started by her name (A17.9), not the key: the request ends when the person stops speaking, or after 4 s of
     // nothing (no model call).
     let auto = p.get("auto") == Some(&json!(true));
-    let think = katniss_core::settings::load(&d.paths)
-        .unwrap_or_else(|_| d.config.clone())
-        .assistant
-        .think_secs
-        .clamp(1, 20);
+    let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+    let max_hold = Duration::from_secs(cfg.assistant.hold_max_secs.clamp(10, MAX_HOLD.as_secs()));
+    let timing = Timing::from_secs(
+        cfg.assistant.name_grace_secs,
+        cfg.assistant.sentence_pause_secs,
+        cfg.assistant.think_secs,
+    );
     let reader = std::thread::Builder::new()
         .name("ears".into())
         .spawn(move || {
@@ -638,7 +642,7 @@ pub fn start_with(
                         ticks += 1;
                         if ticks >= PAUSE_TICK {
                             ticks = 0;
-                            pause.tick(&d2, &got, think).unwrap_or_else(|_| {
+                            pause.tick(&d2, &got, timing).unwrap_or_else(|_| {
                                 level_only = true;
                                 Verdict::Wait
                             })
@@ -664,7 +668,7 @@ pub fn start_with(
                         Verdict::Wait => {}
                     }
                 }
-                if len >= RATE as usize * MAX_HOLD.as_secs() as usize {
+                if len >= RATE as usize * max_hold.as_secs() as usize {
                     let d = d2.clone();
                     std::thread::spawn(move || {
                         let _ = stop(&d, 0, &Map::new());
@@ -685,6 +689,7 @@ pub fn start_with(
         console_was_open,
         auto,
         follow,
+        max_hold,
     });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
@@ -713,10 +718,28 @@ pub enum Verdict {
 
 /// The detector is asked this often (15 blocks of 33 ms: half a second) while a request started by her name is heard.
 const PAUSE_TICK: u32 = 15;
-/// Nothing said this long after her name closes the request without a model call.
-const GRACE: usize = RATE as usize * 4;
-/// A finished sentence ends the request after this much quiet; an unfinished one waits `think_secs`.
-const SENTENCE_GAP: usize = RATE as usize;
+
+/// The three waits of a request started by her name, in samples (`assistant.name_grace_secs`,
+/// `assistant.sentence_pause_secs`, `assistant.think_secs`): nothing said after her name closes it without a model call;
+/// a finished sentence ends it after the sentence pause; an unfinished one waits for the think time.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    pub grace: usize,
+    pub sentence: usize,
+    pub think: usize,
+}
+
+impl Timing {
+    pub fn from_secs(grace: u64, sentence: u64, think: u64) -> Self {
+        let s = |secs: u64| RATE as usize * secs as usize;
+        // The think time is never shorter than the sentence pause.
+        Timing {
+            grace: s(grace.max(1)),
+            sentence: s(sentence.max(1)),
+            think: s(think.max(sentence).max(1)),
+        }
+    }
+}
 
 /// What to do now, from where the speech stands (all in samples): `seen` the person has spoken; `total` the length so
 /// far; `silence` the quiet since the last speech; `finished` whether what was said ends like a sentence (`None`: not
@@ -726,19 +749,19 @@ pub fn judge(
     total: usize,
     silence: usize,
     finished: Option<bool>,
-    think: usize,
+    t: Timing,
 ) -> Result<Verdict, ()> {
     if !seen {
-        return Ok(if total >= GRACE {
+        return Ok(if total >= t.grace {
             Verdict::Cancel
         } else {
             Verdict::Wait
         });
     }
-    if silence >= think {
+    if silence >= t.think {
         return Ok(Verdict::End);
     }
-    if silence < SENTENCE_GAP {
+    if silence < t.sentence {
         return Ok(Verdict::Wait);
     }
     match finished {
@@ -767,7 +790,7 @@ impl Pause {
         &mut self,
         d: &Arc<Daemon>,
         got: &Mutex<Vec<i16>>,
-        think_secs: u64,
+        timing: Timing,
     ) -> Result<Verdict, String> {
         let (window, from, total) = {
             let g = lock(got);
@@ -784,8 +807,7 @@ impl Pause {
             self.seen = true;
         }
         let silence = total.saturating_sub(self.last_end);
-        let think = RATE as usize * think_secs as usize;
-        match judge(self.seen, total, silence, self.finished, think) {
+        match judge(self.seen, total, silence, self.finished, timing) {
             Ok(v) => Ok(v),
             Err(()) => {
                 let all = lock(got).clone();
@@ -794,7 +816,10 @@ impl Pause {
                     .map(|h| h.text.trim().is_empty() || ends_sentence(&h.text))
                     .unwrap_or(true);
                 self.finished = Some(done);
-                Ok(judge(self.seen, total, silence, self.finished, think).unwrap_or(Verdict::Wait))
+                Ok(
+                    judge(self.seen, total, silence, self.finished, timing)
+                        .unwrap_or(Verdict::Wait),
+                )
             }
         }
     }
@@ -884,7 +909,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
             json!({"conversation": h.conv, "tap": true, "said": "Type to me."}),
         );
     }
-    let tail = h.started.elapsed() < MAX_HOLD;
+    let tail = h.started.elapsed() < h.max_hold;
     crate::trace::ev(
         "ears",
         "key_up",
@@ -894,7 +919,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         Some(s) => s,
         None => end_hold(&mut h, tail),
     };
-    samples.truncate(RATE as usize * MAX_HOLD.as_secs() as usize);
+    samples.truncate(RATE as usize * MAX_HOLD.as_secs() as usize); // the helpers' own limit, whatever the setting
     let conv = h.conv;
     let by_name = h.auto;
     let follow = h.follow;
@@ -1094,7 +1119,7 @@ mod tests {
     #[test]
     fn a_pause_to_think_does_not_end_a_request_but_a_finished_sentence_does() {
         let sec = RATE as usize;
-        let think = 3 * sec;
+        let think = Timing::from_secs(4, 1, 3);
         // Said nothing yet: 4 s of grace, then no model call.
         assert_eq!(
             judge(false, 3 * sec, 3 * sec, None, think),

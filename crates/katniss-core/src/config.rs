@@ -491,6 +491,13 @@ pub struct Assistant {
     /// In a request started by her name: how many seconds of quiet she waits for the person to carry on when what they
     /// said so far isn't a finished sentence (D79). A finished sentence ends the request after one second.
     pub think_secs: u64,
+    /// In a request started by her name: how many seconds of quiet end it when what the person said so far is a
+    /// finished sentence.
+    pub sentence_pause_secs: u64,
+    /// In a request started by her name: nothing said this many seconds after her name closes it without a model call.
+    pub name_grace_secs: u64,
+    /// The talk key and her name record at most this many seconds of one request (the speech helpers refuse over 120).
+    pub hold_max_secs: u64,
     /// How many streams of conversation may think at once (A18.3; spike P1 measures it). A request over the limit
     /// waits for the next free one.
     pub streams_max: usize,
@@ -536,6 +543,9 @@ impl Default for Assistant {
             wake_ac_only: false,
             follow_up_secs: 8,
             think_secs: 3,
+            sentence_pause_secs: 1,
+            name_grace_secs: 4,
+            hold_max_secs: 120,
             streams_max: 4,
             watch_hours: 24,
             mode: "director".into(),
@@ -807,6 +817,36 @@ impl Config {
             &["low", "medium", "high"],
             origin,
         )?;
+        if self.assistant.follow_up_secs > 60 {
+            return Err(bad(
+                "assistant.follow_up_secs",
+                "expected 0 (off) to 60 seconds".into(),
+            ));
+        }
+        if !(1..=20).contains(&self.assistant.think_secs) {
+            return Err(bad(
+                "assistant.think_secs",
+                "expected 1 to 20 seconds".into(),
+            ));
+        }
+        if !(1..=5).contains(&self.assistant.sentence_pause_secs) {
+            return Err(bad(
+                "assistant.sentence_pause_secs",
+                "expected 1 to 5 seconds".into(),
+            ));
+        }
+        if !(2..=30).contains(&self.assistant.name_grace_secs) {
+            return Err(bad(
+                "assistant.name_grace_secs",
+                "expected 2 to 30 seconds".into(),
+            ));
+        }
+        if !(10..=120).contains(&self.assistant.hold_max_secs) {
+            return Err(bad(
+                "assistant.hold_max_secs",
+                "expected 10 to 120 seconds (her ears refuse more)".into(),
+            ));
+        }
         if !(1..=90).contains(&self.assistant.keep_days) {
             return Err(bad("assistant.keep_days", "expected 1 to 90 days".into()));
         }
