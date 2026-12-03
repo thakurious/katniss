@@ -1662,3 +1662,39 @@ fn typing_and_writing_a_password_ask_every_time_and_never_into_a_terminal() {
         "a, capital b, dash, 9. z, exclamation mark"
     );
 }
+
+#[test]
+fn a_long_command_list_is_read_whole_not_cut_at_the_usual_output_limit() {
+    // The real runner with no fake behind it: 300 KB of output arrives complete (the usual cap is 64 KB, which cut
+    // Omarchy's real list and made it unreadable in the first live run).
+    EXEC.with(|e| *e.borrow_mut() = None);
+    let out = machine_big()
+        .run(&Run {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "head -c 300000 /dev/zero | tr '\\0' x".into(),
+            ],
+            timeout: Some(Duration::from_secs(10)),
+            ..Run::default()
+        })
+        .unwrap();
+    assert_eq!(out.stdout.len(), 300_000);
+    assert!(
+        machine()
+            .run(&Run {
+                argv: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    "head -c 300000 /dev/zero | tr '\\0' x".into()
+                ],
+                timeout: Some(Duration::from_secs(10)),
+                ..Run::default()
+            })
+            .unwrap()
+            .stdout
+            .len()
+            < 300_000,
+        "the usual runner does cut it"
+    );
+}

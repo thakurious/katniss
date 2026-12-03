@@ -43,6 +43,17 @@ fn machine() -> Arc<dyn Exec> {
     Arc::new(Real::default())
 }
 
+/// A runner that keeps a long output whole (Omarchy's command list is about 300 KB; the usual one cuts at 64 KB).
+fn machine_big() -> Arc<dyn Exec> {
+    #[cfg(test)]
+    if let Some(e) = EXEC.with(|e| e.borrow().clone()) {
+        return e;
+    }
+    Arc::new(Real {
+        cap: 8 * 1024 * 1024,
+    })
+}
+
 fn panel(op: &str, params: Value) -> Result<Value, String> {
     #[cfg(test)]
     if let Some(f) = PANEL.with(|p| p.borrow().clone()) {
@@ -1010,7 +1021,7 @@ fn omarchy_catalog(
             }
         }
     }
-    let out = machine()
+    let out = machine_big()
         .run(&Run {
             argv: vec![
                 root.join("bin/omarchy").to_string_lossy().to_string(),
