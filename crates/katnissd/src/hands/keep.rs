@@ -188,6 +188,7 @@ pub(super) fn clear_if_held(ex: &dyn Exec, secret: &str) -> bool {
         let _ = ex.run(&Run {
             argv: vec!["wl-copy".into(), "--clear".into()],
             timeout: Some(Duration::from_secs(3)),
+            null_output: true,
             ..Run::default()
         });
         return true;
@@ -347,6 +348,8 @@ fn use_it(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
                     argv: vec!["wl-copy".into(), "--sensitive".into()],
                     stdin: Some(secret.clone().into_bytes()),
                     timeout: Some(Duration::from_secs(5)),
+                    // wl-copy leaves a server holding the clipboard: its output is not waited for.
+                    null_output: true,
                     ..Run::default()
                 })
                 .map_err(|e| (Code::Io, e.to_string()))?;

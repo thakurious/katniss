@@ -18,6 +18,10 @@ pub struct Run {
     pub detach: bool,
     /// Standard input.
     pub stdin: Option<Vec<u8>>,
+    /// Throws the output away instead of capturing it, and waits only for the program itself. For one that leaves a
+    /// server behind holding its output open (`wl-copy` stays alive to serve the clipboard): capturing it would block until
+    /// that server exits.
+    pub null_output: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -84,7 +88,11 @@ impl Exec for Real {
         } else {
             Stdio::null()
         });
-        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if r.null_output {
+            c.stdout(Stdio::null()).stderr(Stdio::null());
+        } else {
+            c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
         let mut child = c.spawn().map_err(|e| Error::Io(format!("{prog}: {e}")))?;
         if let (Some(input), Some(mut si)) = (&r.stdin, child.stdin.take()) {
             use std::io::Write;
@@ -193,5 +201,31 @@ impl Exec for Fake {
                 code: Some(0),
                 ..Out::default()
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_leaves_a_server_holding_its_output_does_not_block_the_call() {
+        // Like wl-copy: the program exits at once and a background child keeps the inherited output open (it ends by
+        // itself after 4 s, so a regression shows as a slow call, never a hang).
+        let began = Instant::now();
+        let out = Real::default()
+            .run(&Run {
+                argv: vec!["sh".into(), "-c".into(), "(sleep 4 &) ; echo hello".into()],
+                timeout: Some(Duration::from_secs(10)),
+                null_output: true,
+                ..Run::default()
+            })
+            .unwrap();
+        assert!(out.ok());
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "waited for the child: {:?}",
+            began.elapsed()
+        );
     }
 }
