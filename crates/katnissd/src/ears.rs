@@ -6,7 +6,7 @@
 //! window cut to the clip, Silero VAD first). The mic's level goes to the Island 30 times a second.
 //! `listen_stop` (the key up) keeps the last quarter second, hands the audio to the ears and the words to her as a
 //! turn (`assistant_turn`, source `voice`), with what whisper was least sure of. No speech → "I didn't catch that"
-//! and nothing runs. A hold stops by itself at 60 s. `listen_cancel` drops it. While a call is recorded, the span
+//! and nothing runs. A hold stops by itself at 120 s. `listen_cancel` drops it. While a call is recorded, the span
 //! is noted in the recording's folder so the meeting's transcript leaves the request out.
 //! The ears exit after five minutes without a request (the memory is returned).
 
@@ -21,8 +21,9 @@ use serde_json::{json, Map, Value};
 use crate::state::Daemon;
 
 pub const RATE: u32 = 16_000;
-/// A hold stops by itself here (A17.4).
-const MAX_HOLD: Duration = Duration::from_secs(60);
+/// A hold stops by itself here (A17.4; 60 s until the human asked for long prompts, 2026-12-03). Both speech helpers
+/// refuse more than 120 s, so `stop` trims the last block that overshoots it.
+const MAX_HOLD: Duration = Duration::from_secs(120);
 /// The last word isn't cut: the recording runs this much past the key.
 const TAIL: Duration = Duration::from_millis(250);
 /// The ears go after this long without a request.
@@ -672,10 +673,11 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         "key_up",
         json!({"held_ms": h.started.elapsed().as_millis() as u64}),
     );
-    let samples = match early {
+    let mut samples = match early {
         Some(s) => s,
         None => end_hold(&mut h, tail),
     };
+    samples.truncate(RATE as usize * MAX_HOLD.as_secs() as usize);
     let conv = h.conv;
     if let Some(dir) = &h.call_dir {
         let _ = crate::meetings::add_spoken_request(dir, h.started_unix_ms, unix_ms());
