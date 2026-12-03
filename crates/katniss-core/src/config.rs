@@ -499,6 +499,16 @@ pub struct Assistant {
     /// conversation: 24 compactions in the day of 2026-12-01 (audit), each one losing detail. 140 k keeps ~60 k of headroom
     /// below a 200 k window for a big tool result and for the carry-over request itself (D74).
     pub compact_tokens: u64,
+    /// The speech-to-text for her ears (D77): `parakeet` (NVIDIA Parakeet through transcribe.cpp, names boosted from a
+    /// word list) or `whisper` (large-v3-turbo, D39). Read at every request, so a change is live; Parakeet that isn't
+    /// installed falls back to whisper.
+    pub ears: String,
+    /// Names and terms the ears should hear right, added to those she already knows (people, projects, Jira keys, the
+    /// glossary): separated by commas or new lines. Parakeet only.
+    pub ears_words: String,
+    /// Parakeet's GGUF and the Silero VAD in transcribe.cpp's format (`native/hear-parakeet.sh` puts both here).
+    pub parakeet_model: String,
+    pub parakeet_vad: String,
 }
 
 impl Default for Assistant {
@@ -522,6 +532,11 @@ impl Default for Assistant {
             watch_hours: 24,
             mode: "director".into(),
             compact_tokens: 140_000,
+            ears: "parakeet".into(),
+            ears_words: String::new(),
+            parakeet_model: "~/.local/share/katniss/models/parakeet-unified-en-0.6b-Q8_0.gguf"
+                .into(),
+            parakeet_vad: "~/.local/share/katniss/models/silero-vad-v6.2-F32.gguf".into(),
         }
     }
 }
@@ -770,6 +785,12 @@ impl Config {
             "assistant.voice",
             &self.assistant.voice,
             crate::voices::IDS,
+            origin,
+        )?;
+        one_of(
+            "assistant.ears",
+            &self.assistant.ears,
+            &["parakeet", "whisper"],
             origin,
         )?;
         one_of(
@@ -1171,6 +1192,7 @@ days = 30
             ),
             ("[general]\ntimezone = \"Mars/Olympus\"", "general.timezone"),
             ("[assistant]\nvoice = \"robot\"", "assistant.voice"),
+            ("[assistant]\nears = \"vosk\"", "assistant.ears"),
             ("[general]\nidle_after_secs = 5", "general.idle_after_secs"),
             (
                 "[general]\nidle_after_secs = 90000",

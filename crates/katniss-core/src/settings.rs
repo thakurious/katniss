@@ -460,6 +460,26 @@ pub const KEYS: &[Key] = &[
         Ty::Int,
         Applies::Live,
     ),
+    Key {
+        choices: &["parakeet", "whisper"],
+        choice_labels: &["Parakeet", "Whisper"],
+        ..key(
+            "assistant.ears",
+            "agents",
+            "How Katniss hears you",
+            "Parakeet (NVIDIA, English, names boosted from the words she knows) is quicker and loops less; Whisper (large-v3-turbo) is the earlier one. Takes effect on your next request; if Parakeet isn't installed she uses Whisper.",
+            Ty::Choice,
+            Applies::Live,
+        )
+    },
+    key(
+        "assistant.ears_words",
+        "agents",
+        "Names for her ears",
+        "Names and terms you say that she mishears, separated by commas (PayCo, Keycloak, Paygate). Added to the people, projects, Jira keys and glossary she already knows. Parakeet only.",
+        Ty::Text,
+        Applies::Live,
+    ),
     key(
         "assistant.voice_check",
         "agents",

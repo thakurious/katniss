@@ -32,6 +32,40 @@ pub const COMMAND_WORDS: &[&str] = &[
     "Obsidian",
 ];
 
+/// Spoken fillers a literal engine writes down (the English list of T3 Code's filter, D77).
+const FILLERS: &[&str] = &[
+    "uh", "uhm", "umm", "uhh", "uhhh", "ehh", "ehm", "ahm", "hmm", "hm", "mmm", "um", "ah", "eh",
+];
+
+/// "Um, send it to Robin" is "Send it to Robin": a filler word goes, with the comma or full stop right after it, and
+/// a sentence that began with one starts with a capital again. Parakeet writes what it hears, "uh" and "um" included;
+/// whisper hardly does, so the same filter runs on both.
+pub fn remove_fillers(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut capital = false;
+    for tok in text.split_whitespace() {
+        let core = tok
+            .strip_suffix(',')
+            .or_else(|| tok.strip_suffix('.'))
+            .unwrap_or(tok);
+        if FILLERS.contains(&core.to_lowercase().as_str()) {
+            let starts = out.last().is_none_or(|p| p.ends_with(['.', '?', '!']));
+            capital |= starts;
+            continue;
+        }
+        let mut word = tok.to_string();
+        if capital {
+            let mut cs = word.chars();
+            if let Some(c) = cs.next() {
+                word = c.to_uppercase().chain(cs).collect();
+            }
+            capital = false;
+        }
+        out.push(word);
+    }
+    out.join(" ")
+}
+
 /// `cleanup(text)` with what it changed: the model is told both when they differ (A17.11, "the doubt").
 pub fn cleanup(text: &str, vocab: &[String]) -> String {
     snap(&drop_repeats(text), vocab)
@@ -414,6 +448,20 @@ pub fn vocabulary(conn: &rusqlite::Connection) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fillers_go_with_their_comma_and_a_new_sentence_gets_its_capital() {
+        assert_eq!(remove_fillers("Um, send it to Robin"), "Send it to Robin");
+        assert_eq!(
+            remove_fillers("Open the inbox. Uh, and then, hmm, the timer."),
+            "Open the inbox. And then, the timer."
+        );
+        assert_eq!(
+            remove_fillers("Humm and ahead of the umbrella"),
+            "Humm and ahead of the umbrella"
+        );
+        assert_eq!(remove_fillers("Uh. Hmm."), "");
+    }
 
     fn vocab() -> Vec<String> {
         [

@@ -42,6 +42,8 @@ struct Hold {
 }
 
 struct Hear {
+    /// `parakeet` or `whisper`: a change of the setting starts the other one at the next request.
+    engine: &'static str,
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
@@ -62,24 +64,129 @@ fn unix_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Where the ears and their models are: beside the meetings' whisper (D13), or `KATNISS_HEAR_BIN` (tests: a fake).
-fn hear_cmd(d: &Daemon) -> (std::path::PathBuf, Vec<String>) {
+/// Which ears to run: the setting, except that Parakeet which isn't installed (its helper or models missing) is
+/// whisper, so the talk key always works.
+fn pick_engine(setting: &str, parakeet_installed: bool) -> &'static str {
+    if setting == "parakeet" && parakeet_installed {
+        "parakeet"
+    } else {
+        "whisper"
+    }
+}
+
+/// Parakeet's phrase boosting is a +3 logit bonus per listed word: a few hundred common words would make it hear them
+/// everywhere, so the list stays short.
+const MAX_BOOST_WORDS: usize = 150;
+/// Everyday words in her command vocabulary: right already, and boosting them invents them.
+const NOT_BOOSTED: &[&str] = &[
+    "todo",
+    "night light",
+    "do not disturb",
+    "keep awake",
+    "timer",
+    "recording",
+    "meeting",
+];
+/// Words her ears say they are least sure of: Parakeet's probabilities sit closer together than whisper's (D77).
+const PARAKEET_DOUBT_BELOW: &str = "0.85";
+
+/// The words Parakeet's boosting gets, in priority order: the person's own (the setting), her name, then what she
+/// knows (glossary, people, projects, Jira keys, her command words).
+fn boost_words(extra: &str, known: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let own = extra.split([',', '\n']).map(str::to_string);
+    for w in own.chain(["Katniss".to_string()]).chain(known) {
+        let w = w.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lower = w.to_lowercase();
+        if w.is_empty()
+            || w.chars().count() > 40
+            || NOT_BOOSTED.contains(&lower.as_str())
+            || out.iter().any(|o| o.to_lowercase() == lower)
+        {
+            continue;
+        }
+        out.push(w);
+        if out.len() >= MAX_BOOST_WORDS {
+            break;
+        }
+    }
+    out
+}
+
+fn words_file(d: &Daemon) -> std::path::PathBuf {
+    d.paths.data_dir.join("hear-words.txt")
+}
+
+/// Writes the list Parakeet boosts (the helper reads the file again whenever it changes). At most every 30 s, and the
+/// file is only rewritten when the list changed. Stays on this laptop: the names are the person's people and projects.
+fn refresh_words(d: &Daemon, extra: &str) {
+    static LAST: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+    {
+        let mut last = lock(&LAST);
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let mut known = {
+        let conn = d.db();
+        let mut k = crate::meetings::glossary(&conn, &[]);
+        k.extend(katniss_core::heard::vocabulary(&conn));
+        k
+    };
+    known.retain(|w| !w.is_empty());
+    let text = boost_words(extra, known).join("\n");
+    let path = words_file(d);
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return;
+    }
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+}
+
+/// Where the ears and their models are: the Parakeet helper or whisper's, both beside the meetings' whisper (D13), or
+/// `KATNISS_HEAR_BIN` (tests: a fake, which is whichever engine is set).
+fn hear_cmd(d: &Daemon) -> (std::path::PathBuf, Vec<String>, &'static str) {
     let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
-    let m = &cfg.meetings;
-    let bin = std::env::var_os("KATNISS_HEAR_BIN").map_or_else(
-        || {
-            d.paths
-                .expand(&m.whisper_bin)
-                .with_file_name("katniss-hear")
-        },
-        std::path::PathBuf::from,
+    let (m, a) = (&cfg.meetings, &cfg.assistant);
+    let dir = d.paths.expand(&m.whisper_bin);
+    let helper = |name: &str| dir.with_file_name(name);
+    let (pk_bin, pk_model, pk_vad) = (
+        helper("katniss-hear-parakeet"),
+        d.paths.expand(&a.parakeet_model),
+        d.paths.expand(&a.parakeet_vad),
     );
+    let fake = std::env::var_os("KATNISS_HEAR_BIN").map(std::path::PathBuf::from);
+    let installed = fake.is_some() || (pk_bin.exists() && pk_model.exists() && pk_vad.exists());
+    let engine = pick_engine(&a.ears, installed);
+    if engine == "whisper" && a.ears == "parakeet" {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            eprintln!("katnissd: Parakeet isn't installed (native/hear-parakeet.sh): her ears use whisper");
+        });
+    }
+    if engine == "parakeet" {
+        let args = vec![
+            pk_model.display().to_string(),
+            pk_vad.display().to_string(),
+            "4".into(),
+            words_file(d).display().to_string(),
+            PARAKEET_DOUBT_BELOW.into(),
+        ];
+        return (fake.unwrap_or(pk_bin), args, engine);
+    }
     let args = vec![
         d.paths.expand(&m.model).display().to_string(),
         d.paths.expand(&m.vad_model).display().to_string(),
         "4".into(),
     ];
-    (bin, args)
+    (fake.unwrap_or_else(|| helper("katniss-hear")), args, engine)
 }
 
 /// Loads the ears if they aren't loaded (in the background: called when the key goes down).
@@ -95,14 +202,22 @@ pub fn warm(d: &Arc<Daemon>) {
 }
 
 fn ensure(d: &Daemon) -> Result<(), String> {
+    let (bin, args, engine) = hear_cmd(d);
+    if engine == "parakeet" {
+        let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+        refresh_words(d, &cfg.assistant.ears_words);
+    }
     let mut slot = lock(&HEAR);
     if let Some(h) = slot.as_mut() {
-        if h.child.try_wait().ok().flatten().is_none() {
+        if h.engine == engine && h.child.try_wait().ok().flatten().is_none() {
             return Ok(());
         }
-        *slot = None;
+        // The setting changed (or the helper died): the old ears go, the right ones start.
+        if let Some(mut old) = slot.take() {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
     }
-    let (bin, args) = hear_cmd(d);
     if !bin.exists() {
         return Err(format!(
             "My ears aren't installed ({}): run native/hear.sh.",
@@ -127,6 +242,7 @@ fn ensure(d: &Daemon) -> Result<(), String> {
         return Err("my ears didn't load the speech model".into());
     }
     *slot = Some(Hear {
+        engine,
         child,
         stdin,
         stdout,
@@ -188,14 +304,19 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
     let v: Value =
         serde_json::from_str(&line).map_err(|e| format!("my ears said something odd: {e}"))?;
     Ok(Heard {
-        text: v["text"].as_str().unwrap_or("").trim().to_string(),
+        text: katniss_core::heard::remove_fillers(v["text"].as_str().unwrap_or("").trim()),
         speech_ms: v["speech_ms"].as_f64().unwrap_or(0.0),
         ms: v["ms"].as_f64().unwrap_or(0.0),
         doubt: v["doubt"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|x| Some((x["w"].as_str()?.to_string(), x["p"].as_f64()?)))
+            .filter_map(|x| {
+                let w = x["w"]
+                    .as_str()?
+                    .trim_matches(|c: char| !c.is_alphanumeric());
+                (!w.is_empty()).then(|| (w.to_string(), x["p"].as_f64().unwrap_or(1.0)))
+            })
             .collect(),
         segments: v["segments"]
             .as_array()
@@ -730,6 +851,43 @@ mod tests {
         }
         let ends: Vec<Option<bool>> = (0..27).map(|_| e.step(0.1)).collect();
         assert_eq!(ends.last(), Some(&Some(true)));
+    }
+
+    #[test]
+    fn parakeet_is_chosen_only_when_it_is_installed() {
+        assert_eq!(pick_engine("parakeet", true), "parakeet");
+        assert_eq!(pick_engine("parakeet", false), "whisper");
+        assert_eq!(pick_engine("whisper", true), "whisper");
+    }
+
+    #[test]
+    fn the_boost_list_has_her_names_first_without_duplicates_or_everyday_words() {
+        let known = [
+            "Jazer",
+            "jazer",
+            "Jira",
+            "timer",
+            "todo",
+            "BUGS-93",
+            "Robin Stone",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            boost_words("PayCo, Keycloak\nPaygate,  ", known),
+            [
+                "PayCo",
+                "Keycloak",
+                "Paygate",
+                "Katniss",
+                "Jazer",
+                "Jira",
+                "BUGS-93",
+                "Robin Stone"
+            ]
+        );
+        let many: Vec<String> = (0..400).map(|i| format!("Name{i}")).collect();
+        assert_eq!(boost_words("", many).len(), MAX_BOOST_WORDS);
     }
 
     #[test]

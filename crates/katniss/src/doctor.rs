@@ -69,6 +69,7 @@ pub fn run(paths: &Paths) -> Vec<Check> {
     out.push(vault(paths, &config));
     out.push(panel());
     out.push(whisper(paths, &config));
+    out.push(parakeet(paths, &config));
     out.push(diarizer(paths, &config));
     out.push(pipewire());
     out.push(disk(&paths.data_dir));
@@ -529,6 +530,38 @@ fn whisper(paths: &Paths, config: &Config) -> Check {
             format!(
                 "{} or its VAD model is missing; transcription needs them",
                 shown(&model)
+            ),
+        ),
+    }
+}
+
+/// Her ears (D77): Parakeet's helper and its two models, which `native/hear-parakeet.sh` installs. Without them she
+/// listens with whisper, so a missing file is a warning and not a failure.
+fn parakeet(paths: &Paths, config: &Config) -> Check {
+    let a = &config.assistant;
+    if a.ears != "parakeet" {
+        return check("parakeet", Status::Ok, "off (assistant.ears is whisper)");
+    }
+    let bin = paths
+        .expand(&config.meetings.whisper_bin)
+        .with_file_name("katniss-hear-parakeet");
+    let files = [
+        bin,
+        paths.expand(&a.parakeet_model),
+        paths.expand(&a.parakeet_vad),
+    ];
+    match files.iter().find(|f| !f.is_file()) {
+        None => check(
+            "parakeet",
+            Status::Ok,
+            format!("{} with its model and VAD", shown(&files[0])),
+        ),
+        Some(f) => check(
+            "parakeet",
+            Status::Warn,
+            format!(
+                "{} is missing; her ears use whisper until native/hear-parakeet.sh has run",
+                shown(f)
             ),
         ),
     }
