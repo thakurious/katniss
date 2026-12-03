@@ -634,6 +634,10 @@ fn quote(a: &str) -> String {
 }
 
 fn action_run(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    // A file to open, with the default app or the one named (D82).
+    if let Some(path) = str_of(p, "path") {
+        return action_open(d, p, confirmed, path);
+    }
     // An app by name: the panel's own launcher (its desktop entries are the person's installed apps).
     if let Some(app) = str_of(p, "app") {
         let rows = panel("apps_query", json!({"text": app, "limit": 3, "gen": 1}))
@@ -732,6 +736,297 @@ fn action_run(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
         began,
         format!("Started {}.", program.rsplit('/').next().unwrap_or(program)),
     )
+}
+
+// ---- finding and opening a file (D82) ------------------------------------------------------------------------------
+
+/// Folders to look in, nearest first: where that kind of thing is usually kept, then the other usual folders, then home.
+fn search_tiers(d: &Daemon, kind: katniss_hands::find::Kind) -> Vec<Vec<PathBuf>> {
+    use katniss_hands::find::Kind;
+    let h = &d.paths.home;
+    let in_home = |names: &[&str]| names.iter().map(|n| h.join(n)).collect::<Vec<_>>();
+    let near = match kind {
+        Kind::Video => in_home(&["Videos", "Movies", "Downloads", "Desktop"]),
+        Kind::Audio => in_home(&["Music", "Downloads", "Desktop"]),
+        Kind::Image => in_home(&["Pictures", "Downloads", "Desktop"]),
+        Kind::Document => in_home(&["Documents", "Downloads", "Desktop"]),
+        Kind::Any | Kind::Folder => in_home(&["Documents", "Downloads", "Desktop", "Projects"]),
+    };
+    let usual = in_home(&[
+        "Documents",
+        "Pictures",
+        "Music",
+        "Videos",
+        "Projects",
+        "Desktop",
+    ]);
+    vec![near, usual, vec![h.clone()]]
+}
+
+fn tilde(d: &Daemon, p: &std::path::Path) -> String {
+    match p.strip_prefix(&d.paths.home) {
+        Ok(r) if r.as_os_str().is_empty() => "~".into(),
+        Ok(r) => format!("~/{}", r.display()),
+        Err(_) => p.display().to_string(),
+    }
+}
+
+/// `files {do: find, query, kind?, in?, limit?}`: a file or folder by the words of its name. Names, sizes and dates only:
+/// never contents; secret files, hidden and build folders are skipped. An empty answer is an answer: it says where it looked.
+fn action_find(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_hands::find as fnd;
+    let words = str_of(p, "query")
+        .ok_or_else(|| bad("\"query\" is the words of the name, like \"vacation trip\""))?;
+    let kind = fnd::Kind::parse(str_of(p, "kind").unwrap_or(""));
+    let limit = p
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(8)
+        .clamp(1, 25) as usize;
+    let tiers = match str_of(p, "in") {
+        Some(inside) => vec![vec![resolve_path(d, p, inside)]],
+        None => search_tiers(d, kind),
+    };
+    let mut verdict = Verdict::default();
+    match tiers.as_slice() {
+        [one] if str_of(p, "in").is_some() => {
+            let root = one[0].clone();
+            verdict = file_verdict(d, &[&root], &[], &[]);
+        }
+        _ => verdict
+            .found
+            .push((Reach::Read, "looks for a file by its name".into())),
+    }
+    let spec = Spec {
+        action: "files",
+        what: format!("find \u{201c}{words}\u{201d}"),
+        verdict,
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let found = fnd::find(&fnd::Query {
+        words: words.to_string(),
+        kind,
+        tiers,
+        limit,
+        max_visited: 400_000,
+        budget: Duration::from_secs(4),
+    });
+    // A name someone else chose (the Downloads folder, /tmp) is outside text: the rest of the turn is previewed.
+    let outside = |q: &std::path::Path| {
+        q.starts_with(d.paths.home.join("Downloads")) || q.starts_with("/tmp")
+    };
+    if found.hits.iter().any(|h| outside(&h.path)) {
+        taint_turn(p);
+    }
+    let where_ = found
+        .searched
+        .iter()
+        .map(|q| tilde(d, q))
+        .collect::<Vec<_>>();
+    let files: Vec<Value> = found
+        .hits
+        .iter()
+        .map(|h| {
+            json!({
+                "path": h.path.display().to_string(),
+                "name": h.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                "folder": h.path.parent().map(|f| tilde(d, f)).unwrap_or_default(),
+                "kind": if h.is_dir { "folder" } else { "file" },
+                "size_bytes": h.size,
+                "modified": chrono::DateTime::from_timestamp(h.modified, 0)
+                    .map(|t| t.format("%Y-%m-%d").to_string()),
+            })
+        })
+        .collect();
+    let said = match found.hits.as_slice() {
+        [] => format!(
+            "I didn't find anything called \u{201c}{words}\u{201d} in {}.{}",
+            where_.join(", "),
+            if found.complete {
+                ""
+            } else {
+                " I stopped before I had looked everywhere."
+            }
+        ),
+        [one] => format!(
+            "Found {} in {}.",
+            one.path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            one.path.parent().map(|f| tilde(d, f)).unwrap_or_default()
+        ),
+        [best, ..] => format!(
+            "{} match{}; the closest is {} in {}.",
+            found.total,
+            if found.total == 1 { "" } else { "es" },
+            best.path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            best.path.parent().map(|f| tilde(d, f)).unwrap_or_default()
+        ),
+    };
+    let listing = found
+        .hits
+        .iter()
+        .map(|h| h.path.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            stdout: listing,
+            ..Out::default()
+        },
+        began,
+        said,
+    )?;
+    r["found"] = json!(!found.hits.is_empty());
+    r["total"] = json!(found.total);
+    r["complete"] = json!(found.complete);
+    r["searched"] = json!(where_);
+    r["files"] = json!(files);
+    Ok(r)
+}
+
+/// What the person's default app for this file is, by its desktop-file name ("mpv"); `None` when nothing is set.
+fn default_app_for(path: &std::path::Path) -> Option<(String, String)> {
+    let ex = machine();
+    let ask = |argv: &[&str]| -> String {
+        ex.run(&Run {
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            timeout: Some(Duration::from_secs(3)),
+            ..Run::default()
+        })
+        .ok()
+        .filter(|o| o.ok())
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default()
+    };
+    let mime = ask(&["xdg-mime", "query", "filetype", &path.to_string_lossy()]);
+    if mime.is_empty() {
+        return None;
+    }
+    let desktop = ask(&["xdg-mime", "query", "default", &mime]);
+    if desktop.is_empty() {
+        return None;
+    }
+    Some((mime, desktop.trim_end_matches(".desktop").to_string()))
+}
+
+/// `run {path, app?}`: opens a file with the person's default app for it, or with the app they named. A file that could run
+/// code (an executable, a script, a launcher) is a program, not a document: it goes through `run program` and its rails.
+fn action_open(d: &Daemon, p: &Map<String, Value>, confirmed: bool, said_path: &str) -> OpResult {
+    use std::os::unix::fs::PermissionsExt;
+    let path = resolve_path(d, p, said_path);
+    let shown = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    if !path.exists() {
+        return Ok(
+            json!({"opened": false, "found": false, "said": format!("{shown} isn't there.")}),
+        );
+    }
+    let mut verdict = file_verdict(d, &[&path], &[], &[]);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let executable = path.is_file()
+        && (path
+            .metadata()
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+            || matches!(
+                ext.as_str(),
+                "sh" | "desktop" | "appimage" | "run" | "bin" | "py"
+            ));
+    if executable {
+        verdict
+            .found
+            .push((Reach::Exec, "could run code when opened".into()));
+    }
+    // The app: the one named, or the default for this kind of file.
+    let (argv, app_name) = match str_of(p, "app") {
+        Some(app) => {
+            let rows = panel("apps_query", json!({"text": app, "limit": 3, "gen": 1}))
+                .map_err(|e| (Code::Io, e))?;
+            let Some(first) = rows["rows"].as_array().and_then(|r| r.first().cloned()) else {
+                return Ok(json!({"opened": false, "found": false,
+                    "said": format!("I don't have an app called \u{201c}{app}\u{201d}.")}));
+            };
+            let id = first["id"].as_str().unwrap_or("").to_string();
+            let name = first["name"].as_str().unwrap_or(app).to_string();
+            (
+                vec![
+                    "uwsm-app".to_string(),
+                    "--".into(),
+                    "gtk-launch".into(),
+                    format!("{id}.desktop"),
+                    path.to_string_lossy().to_string(),
+                ],
+                name,
+            )
+        }
+        None => match default_app_for(&path) {
+            Some((_, app)) => (
+                vec!["xdg-open".to_string(), path.to_string_lossy().to_string()],
+                app,
+            ),
+            None => {
+                return Ok(json!({"opened": false, "found": true,
+                    "said": format!("Nothing is set to open {shown}. Tell me which app to use.")}))
+            }
+        },
+    };
+    verdict
+        .found
+        .push((Reach::Read, format!("opens it in {app_name}")));
+    let spec = Spec {
+        action: "run",
+        what: format!("open {shown} in {app_name}"),
+        verdict,
+        cwd: None,
+        always_ask: None,
+    };
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let out = machine()
+        .run(&Run {
+            argv,
+            timeout: Some(Duration::from_secs(10)),
+            detach: true,
+            ..Run::default()
+        })
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &out,
+        began,
+        format!("Opening {shown} in {app_name}."),
+    )?;
+    r["opened"] = json!(out.ok());
+    r["app"] = json!(app_name);
+    r["path"] = json!(path.display().to_string());
+    Ok(r)
 }
 
 // ---- Claude sessions -----------------------------------------------------------------------------------------------
@@ -978,7 +1273,10 @@ fn keep_tree(
 fn action_files(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     use katniss_hands::files as f;
     let what = str_of(p, "do")
-        .ok_or_else(|| bad("\"do\" is read, write, edit, copy, move, mkdir or trash"))?;
+        .ok_or_else(|| bad("\"do\" is find, read, write, edit, copy, move, mkdir or trash"))?;
+    if what == "find" {
+        return action_find(d, p, confirmed);
+    }
     let path = resolve_path(
         d,
         p,
@@ -1023,11 +1321,9 @@ fn action_files(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult
             }
             (v, format!("{what} {} to {}", path.display(), to.display()))
         }
-        other => {
-            return Err(bad(format!(
-                "{other:?} isn't a files action: read, write, edit, copy, move, mkdir or trash"
-            )))
-        }
+        other => return Err(bad(format!(
+            "{other:?} isn't a files action: find, read, write, edit, copy, move, mkdir or trash"
+        ))),
     };
     let spec = Spec {
         action: "files",

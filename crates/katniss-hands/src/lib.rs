@@ -5,6 +5,7 @@
 
 pub mod exec;
 pub mod files;
+pub mod find;
 pub mod keys;
 pub mod log;
 pub mod policy;

@@ -952,3 +952,144 @@ fn any_other_root_command_is_a_preview_and_runs_through_pkexec_so_the_password_i
         assert_eq!(r["refused"], true, "{cmd}: {r}");
     }
 }
+
+#[test]
+fn a_file_is_found_by_its_name_and_nothing_found_says_where_she_looked() {
+    let d = daemon("find", "");
+    fake();
+    for f in [
+        "Videos/Vacation_Trip_2024.mp4",
+        "Videos/trip to the office.mp4",
+        "Documents/vacation trip budget.pdf",
+    ] {
+        let p = d.paths.home.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x").unwrap();
+    }
+    let r = op(
+        &d,
+        &m(json!({"action": "files", "do": "find", "query": "vacation trip", "kind": "video"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], true, "{r}");
+    assert_eq!(r["total"], 1, "the pdf isn't a video: {r}");
+    assert_eq!(r["files"][0]["name"], "Vacation_Trip_2024.mp4");
+    assert_eq!(r["files"][0]["folder"], "~/Videos");
+    assert_eq!(r["said"], "Found Vacation_Trip_2024.mp4 in ~/Videos.");
+    // Nothing by that name: she says where she looked, and that she finished.
+    let r = op(
+        &d,
+        &m(json!({"action": "files", "do": "find", "query": "honeymoon", "kind": "video"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], false);
+    assert_eq!(r["complete"], true);
+    let said = r["said"].as_str().unwrap();
+    assert!(said.starts_with("I didn't find anything called"), "{said}");
+    assert!(
+        said.contains("~/Videos") && said.contains("~/Documents"),
+        "{said}"
+    );
+    // It needs words to look for.
+    assert!(op(&d, &m(json!({"action": "files", "do": "find"}))).is_err());
+}
+
+#[test]
+fn a_file_opens_in_the_default_app_or_the_one_named_and_never_runs_code() {
+    let d = daemon("open", "");
+    let f = fake();
+    f.answer(
+        "xdg-mime query filetype",
+        Out {
+            code: Some(0),
+            stdout: "video/mp4\n".into(),
+            ..Out::default()
+        },
+    );
+    f.answer(
+        "xdg-mime query default",
+        Out {
+            code: Some(0),
+            stdout: "mpv.desktop\n".into(),
+            ..Out::default()
+        },
+    );
+    let video = d.paths.home.join("Videos/trip.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    std::fs::write(&video, "x").unwrap();
+    let r = op(
+        &d,
+        &m(json!({"action": "run", "path": video.to_string_lossy()})),
+    )
+    .unwrap();
+    assert_eq!(r["said"], "Opening trip.mp4 in mpv.", "{r}");
+    assert!(
+        ran(&f)
+            .iter()
+            .any(|l| l.starts_with("xdg-open ") && l.ends_with("trip.mp4")),
+        "{:?}",
+        ran(&f)
+    );
+    // The app the person named wins over the default.
+    PANEL.with(|p| {
+        *p.borrow_mut() = Some(Arc::new(|_: &str, _: Value| {
+            Ok(json!({"rows": [{"id": "vlc", "name": "VLC"}]}))
+        }))
+    });
+    let r = op(
+        &d,
+        &m(json!({"action": "run", "path": video.to_string_lossy(), "app": "vlc"})),
+    )
+    .unwrap();
+    assert_eq!(r["said"], "Opening trip.mp4 in VLC.", "{r}");
+    assert!(
+        ran(&f).iter().any(
+            |l| l.starts_with("uwsm-app -- gtk-launch vlc.desktop ") && l.ends_with("trip.mp4")
+        ),
+        "{:?}",
+        ran(&f)
+    );
+    // An app she doesn't have, a file that isn't there, a kind with no default: each says so and runs nothing.
+    PANEL.with(|p| *p.borrow_mut() = Some(Arc::new(|_: &str, _: Value| Ok(json!({"rows": []})))));
+    let before = ran(&f).len();
+    let r = op(
+        &d,
+        &m(json!({"action": "run", "path": video.to_string_lossy(), "app": "zebra"})),
+    )
+    .unwrap();
+    assert_eq!(r["opened"], false);
+    let r = op(
+        &d,
+        &m(json!({"action": "run", "path": d.paths.home.join("Videos/gone.mp4").to_string_lossy()})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], false);
+    let f2 = fake();
+    let r = op(
+        &d,
+        &m(json!({"action": "run", "path": video.to_string_lossy()})),
+    )
+    .unwrap();
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nothing is set to open"),
+        "{r}"
+    );
+    assert!(!ran(&f2).iter().any(|l| l.starts_with("xdg-open")));
+    assert_eq!(ran(&f).len(), before);
+    // A script is code, not a document: it waits for a yes like any program.
+    machine_with(f.clone());
+    let script = d.paths.home.join("work/fix.sh");
+    std::fs::write(&script, "echo hi").unwrap();
+    let p = op(
+        &d,
+        &m(json!({"action": "run", "path": script.to_string_lossy()})),
+    )
+    .unwrap();
+    assert!(
+        p.get("preview").is_some() || p.get("refused").is_some(),
+        "{p}"
+    );
+}

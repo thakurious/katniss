@@ -2094,10 +2094,10 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "hands",
         variant: Some("run"),
-        what: "Open an installed app by name, or start a program with arguments (no shell).",
+        what: "Open an installed app by name, open a file (with the person's default app for it, or the app they name), or start a program with arguments (no shell). Opening says which app it used; with no default set it asks which app to use; a file that could run code is treated as a program.",
         class: Class::Outside,
-        args: "the app by name, or a program and its arguments",
-        examples: &[say("Open Firefox."), say("Start htop in a terminal.")],
+        args: "the app by name, or a file path and optionally the app to open it with, or a program and its arguments",
+        examples: &[say("Open Firefox."), say("Start htop in a terminal."), say("Play the vacation trip video in VLC.")],
         ..BASE
     },
     Capability {
@@ -2112,10 +2112,10 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "hands",
         variant: Some("files"),
-        what: "Read, write, edit, copy, move, make folders and trash files in the person's home. Originals are kept for undo; secret files are never read; her own files are off limits; trash asks first.",
+        what: "Find a file or folder by the words of its name (find: names, sizes and dates, never contents; says where it looked and when it found nothing), and read, write, edit, copy, move, make folders and trash files in the person's home. Originals are kept for undo; secret files are never read; her own files are off limits; trash asks first.",
         class: Class::Outside,
-        args: "read|write|edit|copy|move|mkdir|trash; the path; to; content; old and new text for an edit",
-        examples: &[say("Make a notes file with today's plan."), say("Change the font size in my terminal config."), say("Move that screenshot to Pictures.")],
+        args: "find|read|write|edit|copy|move|mkdir|trash; for find the words of the name, the kind (video, audio, image, document, folder), a folder to look in; otherwise the path; to; content; old and new text for an edit",
+        examples: &[say("Find the video named vacation trip."), say("Make a notes file with today's plan."), say("Change the font size in my terminal config."), say("Move that screenshot to Pictures.")],
         ..BASE
     },
     Capability {
@@ -3873,8 +3873,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("hands{log}", "action:enum(log)!, limit:int, of:str, since_hours:int"),
     ("hands{windows}", "action:enum(windows)!, do:enum(list|focus|move|workspace|float|close), target:str, workspace:int, mode:enum(toggle|on|off)"),
     ("hands{shell}", "action:enum(shell)!, command:str!, cwd:str, timeout:int"),
-    ("hands{run}", "action:enum(run)!, app:str, program:str, args:list, cwd:str, wait:bool"),
-    ("hands{files}", "action:enum(files)!, do:enum(read|write|edit|copy|move|mkdir|trash)!, path:str!, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),
+    ("hands{run}", "action:enum(run)!, app:str, path:str, program:str, args:list, cwd:str, wait:bool"),
+    ("hands{files}", "action:enum(files)!, do:enum(find|read|write|edit|copy|move|mkdir|trash)!, path:str, query:str, kind:str, in:str, limit:int, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),
     ("hands{undo}", "action:enum(undo)!, id:any"),
     ("hands{keys}", "action:enum(keys)!, target:str, text:str, combo:str"),
     ("hands{click}", "action:enum(click)!, target:str, x:int!, y:int!, button:enum(left|right|middle)"),

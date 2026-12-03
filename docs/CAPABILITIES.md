@@ -555,9 +555,9 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `hands{log}` | read | — | how many; of: shell, run, windows, claude; since_hours | none | "What did you do on my laptop today?" | op-only |
 | `hands{windows}` | outside | — | list|focus|move|workspace|float|close; the window by app, handle or words of its title; a workspace number | none | "What do I have open?" | op-only |
 | `hands{shell}` | outside | — | the command; the folder; a timeout in seconds | none | "How much disk is left?" | op-only |
-| `hands{run}` | outside | — | the app by name, or a program and its arguments | none | "Open Firefox." | op-only |
+| `hands{run}` | outside | — | the app by name, or a file path and optionally the app to open it with, or a program and its arguments | none | "Open Firefox." | op-only |
 | `hands{claude}` | outside | — | terminal, headless or thread; the folder; a first prompt | none | "Open Claude in the katniss folder." | op-only |
-| `hands{files}` | outside | — | read|write|edit|copy|move|mkdir|trash; the path; to; content; old and new text for an edit | none | "Make a notes file with today's plan." | op-only |
+| `hands{files}` | outside | — | find|read|write|edit|copy|move|mkdir|trash; for find the words of the name, the kind (video, audio, image, document, folder), a folder to look in; otherwise the path; to; content; old and new text for an edit | none | "Find the video named vacation trip." | op-only |
 | `hands{undo}` | outside | — | which action, by its number or none for the newest | none | "Undo that." | op-only |
 | `hands{keys}` | outside | — | the window; text, or a combo like ctrl+shift+t | none | "Type my address into that form." | op-only |
 | `hands{click}` | outside | — | the window; x and y; left, right or middle | none | "Click the Save button." | op-only |
