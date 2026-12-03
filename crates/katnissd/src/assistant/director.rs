@@ -68,15 +68,18 @@ fn silence_line_due(
 /// What the host says, never a result and never a guess at what she is doing: the first words of a turn, then the "still"
 /// lines (`narrate::still`).
 fn silence_line(n: usize) -> String {
-    const FIRST: [&str; 5] = [
-        "On it.",
-        "Working on it.",
-        "One moment.",
-        "Give me a moment.",
-        "Looking into it.",
-    ];
     if n == 0 {
-        return FIRST[(now() as usize) % FIRST.len()].to_string();
+        // Not the one just said, nor one of the last few (the daemon's history keeps them).
+        let pool: Vec<String> = super::ack::HOST_FIRST
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut h = super::ack::HISTORY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = h.pick("host_first", &pool, super::ack::roll()) {
+            return l;
+        }
     }
     let pool = super::narrate::still(0, None);
     pool[(now() as usize + n) % pool.len()].clone()

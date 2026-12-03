@@ -10,7 +10,7 @@
 //!   says so ("Looking again.");
 //! - **neutral** otherwise.
 //!
-//! Each cell has 6–12 variants (written by hand, then widened once with lines the real model proposed by verbalized
+//! Each cell has a wide pool (6–12 at first; the neutral ones 40, 2026-12-03, when the human heard the same few) (written by hand, then widened once with lines the real model proposed by verbalized
 //! sampling, stage 2; kept only when they follow the rules below) and a no-repeat history per cell (the last five used), plus the openings of the last two
 //! acknowledgements across cells. An acknowledgement never implies a result: it names what she will look at, not what
 //! she found. Every line here is also read by `the_model_reads_no_product_names`.
@@ -112,6 +112,65 @@ const NEUTRAL: &[&str] = &[
     "Right, looking.",
     "Leave it with me.",
     "Looking now.",
+    "Let me check.",
+    "Checking.",
+    "Just a second.",
+    "Hang on a sec.",
+    "Okay, one moment.",
+    "Let me have a look.",
+    "Right, let me see.",
+    "Give me a moment.",
+    "Looking into it.",
+    "Let me dig in.",
+    "Okay, let's take a look.",
+    "Sure, one moment.",
+    "Coming right up.",
+    "Taking a look.",
+    "Let me pull that up.",
+    "Bear with me.",
+    "Right, give me a second.",
+    "I'll take a look.",
+    "Okay, on it.",
+    "Let me see what's going on.",
+    "Mm, let me see.",
+    "Okay, checking.",
+    "Gotcha, one sec.",
+    "Yep, looking.",
+    "Right, on it.",
+    "I'm looking.",
+    "Alright, let me see.",
+    "Okay, let me look.",
+];
+
+/// The host's first words when a turn has been silent for a few seconds (the director's silence line): never a result.
+pub const HOST_FIRST: &[&str] = &[
+    "On it.",
+    "Working on it.",
+    "One moment.",
+    "Give me a moment.",
+    "Looking into it.",
+    "Just a second.",
+    "Hang on.",
+    "Bear with me.",
+    "Still looking.",
+    "Let me see.",
+    "Give me a sec.",
+    "Checking on that.",
+    "Right, one moment.",
+    "Okay, working on it.",
+    "Pulling that together.",
+    "Let me dig into that.",
+    "Hold on a moment.",
+    "Okay, on it.",
+    "Gathering that now.",
+    "Bear with me a moment.",
+    "Just a moment.",
+    "Okay, let me work on that.",
+    "Looking at it now.",
+    "Hang tight a moment.",
+    "Taking care of it.",
+    "Let me get on that.",
+    "Sorting that out.",
 ];
 
 const AFTER_NO: &[&str] = &[
@@ -124,6 +183,15 @@ const AFTER_NO: &[&str] = &[
     "Okay, leaving it.",
     "Fine, I'll leave that alone.",
     "Fair enough.",
+    "Understood.",
+    "Got it, leaving it.",
+    "Okay, skipping that.",
+    "All good.",
+    "Alright, moving on.",
+    "Sure, forget it.",
+    "Okay, never mind.",
+    "That's fine.",
+    "Okay, let it be.",
 ];
 
 /// What she says when the person says no to a preview (the host's own words, D31: varied like the rest).
@@ -146,6 +214,15 @@ const RETRY: &[&str] = &[
     "Taking another look.",
     "Fresh look, one moment.",
     "Same question, so I'll recheck.",
+    "Let me run that again.",
+    "Trying again.",
+    "One more look.",
+    "Looking at it again.",
+    "Okay, again.",
+    "Let me re-check.",
+    "Going back over it.",
+    "Taking it from the top.",
+    "Another try.",
 ];
 
 /// Topical lines for a thing; `{}` is its name.
@@ -329,6 +406,12 @@ const COMMIT_PLAIN: &[&str] = &[
     "That takes a few searches. Back in a moment.",
     "A couple of places to check. Bear with me.",
     "Let me go through those. A few seconds.",
+    "A few places to look. Won't be long.",
+    "Several things to check. Hang tight.",
+    "Let me check a few places. Back shortly.",
+    "That's a handful of lookups. Bear with me.",
+    "A few lookups needed. Give me a few seconds.",
+    "Quite a few things to check. Just a moment.",
 ];
 
 /// The commitment for several places: the places named, then a rough time.
@@ -339,6 +422,14 @@ const COMMIT_TAIL: &[&str] = &[
     "One moment.",
     "Bear with me a few seconds.",
     "Back in a moment.",
+    "Just a few seconds.",
+    "Hold on a few seconds.",
+    "Won't be long.",
+    "Shouldn't take long.",
+    "A moment.",
+    "Hang tight.",
+    "Give me a few seconds.",
+    "Be right back.",
 ];
 
 /// What the request names, in the order it names them.
@@ -548,7 +639,7 @@ pub fn variants(c: &Cell) -> Vec<String> {
 /// The lines that can be said without knowing the request: pre-rendered per voice so they start at once.
 pub fn fixed_lines() -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
-    for pool in [NEUTRAL, AFTER_NO, RETRY, COMMIT_PLAIN] {
+    for pool in [NEUTRAL, AFTER_NO, RETRY, COMMIT_PLAIN, HOST_FIRST] {
         v.extend(pool.iter().map(|s| s.to_string()));
     }
     for t in [
@@ -582,7 +673,7 @@ pub struct History {
     openings: VecDeque<String>,
 }
 
-const PER_CELL: usize = 5;
+const PER_CELL: usize = 8;
 
 impl History {
     pub const fn new() -> Self {
@@ -844,7 +935,7 @@ mod tests {
         cells.push(Cell::Commitment(vec![Thing::Slack, Thing::Mail]));
         for c in &cells {
             let v = variants(c);
-            assert!((6..=12).contains(&v.len()), "{c:?}: {}", v.len());
+            assert!((6..=40).contains(&v.len()), "{c:?}: {}", v.len());
             for l in &v {
                 let low = l.to_lowercase();
                 for result in [

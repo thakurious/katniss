@@ -245,6 +245,18 @@ pub fn still(n: usize, wk: Option<&Work>) -> Vec<String> {
             "Still at it.".into(),
             "Bear with me, still working.".into(),
             "Still busy with it.".into(),
+            "Just a bit longer.".into(),
+            "Still looking.".into(),
+            "Hold on, still going.".into(),
+            "Not much longer.".into(),
+            "Still pulling it together.".into(),
+            "Sorry, still working.".into(),
+            "Still digging.".into(),
+            "Coming along.".into(),
+            "Give me a little longer.".into(),
+            "Still on the case.".into(),
+            "Getting there.".into(),
+            "Still checking.".into(),
         ],
         (_, Some(w)) => {
             let o = &w.object;

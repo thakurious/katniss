@@ -473,6 +473,49 @@ fn collapse_phrase_runs(text: &str) -> String {
     t
 }
 
+/// Nothing but dots, spaces and nothing at all: what Parakeet answers for a short word it can't place ("..." was 25 of the
+/// 38 clips that came back empty in the trace of 2026-12-03, nearly all a one-word "yes" of about a second).
+fn is_blank(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
+}
+
+/// A transcript that says the same words twice in a row ("Yes. Yes.") once: what a doubled clip comes back as.
+fn halve(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let key = |w: &str| {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let n = words.len();
+    if n >= 2 && n.is_multiple_of(2) && (0..n / 2).all(|i| key(words[i]) == key(words[i + n / 2])) {
+        let mut t = words[..n / 2].join(" ");
+        while t.ends_with(',') {
+            t.pop();
+        }
+        return t;
+    }
+    text.to_string()
+}
+
+/// A second try for a short clip the ears couldn't place: the model needs more speech than one word gives it, so the
+/// clip is heard said twice with a pause between (the person's "yes" came back as "..." and had to be said again;
+/// doubled, the same clips were heard). Only audio already in memory; nothing is written. `None` if it fails again.
+fn retry_doubled(d: &Daemon, samples: &[i16], first: &Heard) -> Option<Heard> {
+    if !is_blank(&first.text) || !(300.0..=3000.0).contains(&first.speech_ms) {
+        return None;
+    }
+    let mut twice = Vec::with_capacity(samples.len() * 2 + 6400);
+    twice.extend_from_slice(samples);
+    twice.extend(std::iter::repeat_n(0i16, 6400)); // 0.4 s of quiet between the two
+    twice.extend_from_slice(samples);
+    let mut h = transcribe(d, &twice).ok()?;
+    h.text = halve(&collapse_repeats(&h.text));
+    h.speech_ms = first.speech_ms;
+    (!is_blank(&h.text) && h.text.split_whitespace().count() <= 6).then_some(h)
+}
+
 /// Whether the transcript is one of whisper's known hallucinations on near-silence.
 pub fn is_noise(text: &str) -> bool {
     let t = text
@@ -935,6 +978,10 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         Ok(mut h) => {
             let raw = h.text.clone();
             h.text = collapse_repeats(&h.text);
+            if let Some(r) = retry_doubled(d, &samples, &h) {
+                crate::trace::ev("ears", "heard_retry", json!({"text": r.text}));
+                h = r;
+            }
             // Started by her name: the words begin with it, and it isn't part of the request.
             if by_name {
                 if let Some(rest) = katniss_core::heard::after_her_name(&h.text) {
@@ -997,7 +1044,14 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
                 .collect::<Vec<_>>()),
         );
     }
-    crate::wake::note_voice_request();
+    if crate::wake::opens_follow_up(by_name, follow, {
+        let cfg = katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+        cfg.assistant.follow_up_after_key
+    }) {
+        crate::wake::note_voice_request();
+    } else {
+        crate::wake::forget_voice_request();
+    }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let r = crate::assistant::engine::turn(d, id, &tp, &tx);
     // Some answers (the floor's yes or no) reply on the channel instead of returning: read it, don't drop it.
@@ -1158,6 +1212,17 @@ mod tests {
         assert_eq!(pick_engine("parakeet", true), "parakeet");
         assert_eq!(pick_engine("parakeet", false), "whisper");
         assert_eq!(pick_engine("whisper", true), "whisper");
+    }
+
+    #[test]
+    fn a_blank_short_clip_is_heard_said_twice_and_kept_once() {
+        assert!(is_blank("") && is_blank("... ...") && is_blank("…"));
+        assert!(!is_blank("Yes."));
+        assert_eq!(halve("Yes. Yes."), "Yes.");
+        assert_eq!(halve("Right, right"), "Right");
+        assert_eq!(halve("send it send it"), "send it");
+        assert_eq!(halve("Yes."), "Yes.");
+        assert_eq!(halve("yes to the first"), "yes to the first");
     }
 
     #[test]

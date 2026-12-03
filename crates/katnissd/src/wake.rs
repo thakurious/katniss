@@ -331,6 +331,17 @@ pub fn note_voice_request() {
     *lock(&LAST_VOICE) = Some(Instant::now());
 }
 
+/// A request that must not open the follow-up window (held by the key, with `assistant.follow_up_after_key` off).
+pub fn forget_voice_request() {
+    *lock(&LAST_VOICE) = None;
+}
+
+/// Whether the answer to a spoken request opens the follow-up window: when it began with her name or inside the window,
+/// or the person turned it on for the talk key too.
+pub fn opens_follow_up(by_name: bool, in_window: bool, after_key: bool) -> bool {
+    by_name || in_window || after_key
+}
+
 /// How long the follow-up window stays open when she has just stopped speaking (`None`: not at all): only after an answer
 /// to a spoken request, a minute or two at most, and `follow_up_secs` is not 0.
 pub fn follow_window(since_voice_request: Option<Duration>, secs: u64) -> Option<Duration> {
@@ -386,5 +397,12 @@ mod tests {
         assert_eq!(follow_window(s(500), 8), None, "an old request");
         assert_eq!(follow_window(None, 8), None, "no spoken request");
         assert_eq!(follow_window(s(20), 0), None, "turned off");
+        assert!(opens_follow_up(true, false, false), "her name");
+        assert!(opens_follow_up(false, true, false), "inside the window");
+        assert!(!opens_follow_up(false, false, false), "the talk key alone");
+        assert!(
+            opens_follow_up(false, false, true),
+            "the talk key, switched on"
+        );
     }
 }

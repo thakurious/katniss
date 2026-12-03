@@ -110,6 +110,9 @@ ShellRoot {
                                                          "work": [{"kind": "t3", "title": "Login fix", "state": "running", "minutes": 6}], "buttons": ["stop"]})], "wait": 900},
     {"name": "voice-mini-long", "acts": [shell.voice({"state": "asking", "text": "Anna's bug now has a thread in acme-platform working on the payout fix; want me to follow it and tell you when it lands?",
                                                       "mini": true, "working": 1, "work": [{"kind": "t3", "title": "Payout fix", "state": "running", "minutes": 2}], "buttons": []})], "wait": 900},
+    // Her answer is ready but her voice hasn't started: the pill must not show it whole (2026-12-03); once she says it, it streams.
+    {"name": "voice-mini-answer", "acts": [shell.voice({"state": "done", "text": "You have three PRs waiting and two Jira tickets due today.", "mini": true, "buttons": []})], "wait": 900},
+    {"name": "voice-mini-answer-spoken", "acts": [shell.voice({"state": "done", "text": "You have three PRs waiting and two Jira tickets due today.", "spoken": "You have three PRs", "mini": true, "buttons": []})], "wait": 900},
     {"name": "voice-mini-confirm", "acts": [shell.voice({"state": "confirm", "text": "Merge PR 412 into main?", "proposal": "Merge PR 412 into main?", "mini": true, "buttons": ["send", "cancel"]})], "wait": 900},
     {"name": "voice-quiet", "acts": [shell.voice({"state": "working", "text": "Checking your todos.", "tools": [{"name": "Todos", "icon": "list-checks", "done": false}], "buttons": ["stop"], "quiet": true})], "wait": 900},
     {"name": "voice-split", "acts": [shell.voice({"state": "listening", "text": "Listening…", "buttons": ["stop"]}), {"id": "backup", "icon": "progress", "title": "Backing up", "progress": 0.4, "value": "40%", "priority": 10, "actions": []}], "wait": 900, "mic": true},

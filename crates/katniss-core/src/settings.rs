@@ -513,6 +513,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.follow_up_after_key",
+        "agents",
+        "Keep listening after the talk key too",
+        "Off: the follow-up window above opens only after a request started by saying her name; a request you hold the key for is answered and the mic stays shut. On: it opens after those as well.",
+        Ty::Bool,
+        Applies::Live,
+    ),
+    key(
         "assistant.think_secs",
         "agents",
         "How long she waits when you pause to think",

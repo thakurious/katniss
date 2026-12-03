@@ -111,6 +111,7 @@ checks = [
     ("minimized, listening: one line, 34 high", lambda s: s["voice-mini-listening"]["face"] == "mini" and s["voice-mini-listening"]["h"] == 34 and s["voice-mini-listening"]["miniText"] == "Listening"),
     ("minimized, working: her step in the pill, her threads beside it, at most 460 wide",
      lambda s: s["voice-mini-working"]["face"] == "mini" and s["voice-mini-working"]["miniText"] == "Asking Jira" and s["voice-mini-working"]["w"] <= 460),
+    ("minimized, her answer ready but not yet said: the pill holds a dot, never the whole answer; then it streams", lambda s: s["voice-mini-answer"]["miniText"] == "…" and s["voice-mini-answer-spoken"]["miniText"] == "You have three PRs"),
     ("minimized, she needs a yes: the question in the pill, nothing opens", lambda s: s["voice-mini-confirm"]["face"] == "mini" and s["voice-mini-confirm"]["miniText"] == "Merge PR 412 into main?" and s["voice-mini-confirm"]["console"] == ""),
     ("console: a live update of the same turn builds nothing again (no flicker)", lambda s: s["console-reveal-more"]["rowsBuilt"] == s["console-reveal"]["rowsBuilt"] >= 1),
     ("console: a turn she doesn't speak types its text in as it comes", lambda s: s["console-typed"]["revealed"].get("6:1", {}).get("n", -1) == 32),

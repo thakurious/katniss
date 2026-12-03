@@ -147,6 +147,11 @@ pub enum Route {
     AskAgain {
         item: u64,
     },
+    /// "yes to both", "send all of them", "cancel them all" while several previews wait: every waiting preview is
+    /// answered at once (the engine leaves out what isn't a preview: a question needs its own words).
+    All {
+        yes: bool,
+    },
     /// A waiting item picked by name ("send the Jazer one"): it takes the floor and is confirmed.
     Pick {
         item: u64,
@@ -334,6 +339,109 @@ pub fn is_yes(text: &str) -> bool {
 
 pub fn is_no(text: &str) -> bool {
     NO.contains(&flat(text).as_str())
+}
+
+/// Words that make a yes or no a plural one.
+const PLURAL: &[&str] = &["all", "both", "everything", "every", "each", "lot"];
+/// What else a plural yes may say and still be only that ("yes to all of them", "send both", "go ahead with everything").
+const PLURAL_YES_WORDS: &[&str] = &[
+    "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please", "send", "do", "it", "go", "ahead",
+    "confirm", "approve", "post", "run", "start", "haan", "bhejo", "thanks", "thank", "you",
+    "just", "good",
+];
+const PLURAL_NO_WORDS: &[&str] = &[
+    "no", "nope", "cancel", "drop", "discard", "dont", "never", "mind", "forget", "leave", "nahi",
+    "any", "send", "do", "it", "please",
+];
+const PLURAL_FILLER: &[&str] = &[
+    "to",
+    "for",
+    "with",
+    "of",
+    "them",
+    "those",
+    "these",
+    "the",
+    "and",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "above",
+    "that",
+    "this",
+    "on",
+    "all",
+    "both",
+    "everything",
+    "every",
+    "each",
+    "lot",
+];
+
+/// A yes (`Some(true)`) or a no (`Some(false)`) said for several things together: "yes to both", "send all of them",
+/// "go ahead with everything", "cancel them all". Anything that adds a name or a condition ("yes to all except the Jira
+/// one", "send all 13") is not this: it goes to her, who reads it whole.
+pub fn plural_answer(text: &str) -> Option<bool> {
+    let t = flat(text);
+    let words: Vec<&str> = t.split_whitespace().collect();
+    if words.is_empty() || !words.iter().any(|w| PLURAL.contains(w)) {
+        return None;
+    }
+    let only = |extra: &[&str]| {
+        words
+            .iter()
+            .all(|w| extra.contains(w) || PLURAL_FILLER.contains(w))
+    };
+    let yes_word = |w: &&str| {
+        matches!(
+            *w,
+            "yes"
+                | "yeah"
+                | "yep"
+                | "yup"
+                | "sure"
+                | "ok"
+                | "okay"
+                | "send"
+                | "do"
+                | "go"
+                | "confirm"
+                | "approve"
+                | "post"
+                | "run"
+                | "start"
+                | "haan"
+                | "bhejo"
+                | "both"
+                | "all"
+                | "everything"
+        )
+    };
+    let no_word = |w: &&str| {
+        matches!(
+            *w,
+            "no" | "nope"
+                | "cancel"
+                | "drop"
+                | "discard"
+                | "dont"
+                | "never"
+                | "forget"
+                | "leave"
+                | "nahi"
+        )
+    };
+    if words.iter().any(no_word) && only(PLURAL_NO_WORDS) {
+        return Some(false);
+    }
+    // A bare "all of them" or "both" is a yes (the same words the single-answer list has).
+    if only(PLURAL_YES_WORDS) && words.iter().any(yes_word) {
+        return Some(true);
+    }
+    None
 }
 
 /// The choice `text` picks among `choices` (1-based): "2", "the second one", "second", or the choice's own words.
@@ -1193,6 +1301,25 @@ pub fn route(text: &str, s: &Scene) -> Route {
         }
     }
     // 2. The floor.
+    // A yes or no for several things together: every waiting preview, or the floor's own previews when only it waits.
+    if let Some(yes) = plural_answer(text) {
+        if let Some(f) = &s.floor {
+            if matches!(f.kind, FloorKind::Preview) || !s.waiting.is_empty() {
+                if f.said_secs > s.floor_secs.unwrap_or(FLOOR_SECS) {
+                    return Route::AskAgain { item: f.item };
+                }
+                if s.waiting.is_empty() {
+                    return Route::Floor {
+                        item: f.item,
+                        answer: if yes { Answer::Yes } else { Answer::No },
+                    };
+                }
+                return Route::All { yes };
+            }
+        } else if !s.waiting.is_empty() {
+            return Route::All { yes };
+        }
+    }
     if (t == "next"
         || t == "next one"
         || t == "whats next"
@@ -1995,6 +2122,69 @@ mod tests {
         assert_eq!(route("next", &s), Route::Next);
         s.floor.as_mut().unwrap().said_secs = 61.0;
         assert_eq!(route("yes", &s), Route::AskAgain { item: 7 });
+    }
+
+    #[test]
+    fn a_yes_for_several_things_together_answers_them_all() {
+        for t in [
+            "yes to both",
+            "Yes to all of them.",
+            "send both",
+            "go ahead with everything",
+            "yes, send all of them",
+            "approve all",
+            "yes to all three",
+            "all of them",
+        ] {
+            assert_eq!(plural_answer(t), Some(true), "{t}");
+        }
+        for t in [
+            "no to both",
+            "cancel them all",
+            "drop all of them",
+            "don't send any of them, cancel all",
+        ] {
+            assert_eq!(plural_answer(t), Some(false), "{t}");
+        }
+        for t in [
+            "yes to all except the Jira one",
+            "send all 13",
+            "yes",
+            "yes to the first one",
+            "show me all the tabs",
+            "yes and also tell Jazer",
+        ] {
+            assert_eq!(plural_answer(t), None, "{t}");
+        }
+        let s = Scene {
+            floor: Some(FloorView {
+                item: 7,
+                stream: Some(2),
+                kind: FloorKind::Preview,
+                title: "Message to Jazer".into(),
+                said_secs: 5.0,
+            }),
+            waiting: vec![Waiting {
+                item: 6,
+                title: "Prompt for the auth thread".into(),
+            }],
+            people: people(),
+            ..Default::default()
+        };
+        assert_eq!(route("yes to both", &s), Route::All { yes: true });
+        assert_eq!(route("cancel them all", &s), Route::All { yes: false });
+        let alone = Scene {
+            waiting: Vec::new(),
+            ..s.clone()
+        };
+        assert_eq!(
+            route("yes to both", &alone),
+            Route::Floor {
+                item: 7,
+                answer: Answer::Yes
+            },
+            "one thing waits: the same as a yes"
+        );
     }
 
     #[test]

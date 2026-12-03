@@ -51,7 +51,9 @@ Item {
     }
     if (root.folded)
       return root.working > 0 ? root.workLine : (root.title || root.text)
-    return root.spoken || root.text
+    // Never the whole answer before she says it: until her voice starts streaming the words, the pill holds a dot
+    // (the human, 2026-12-03: for a split second the minimized Island showed the full response before it streamed).
+    return root.shownText || "…"
   }
   readonly property bool miniAsks: root.state0 === "confirm" || root.state0 === "asking"
   // For the harness: everything in the minimized line is inside the pill.
