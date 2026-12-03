@@ -634,7 +634,7 @@ fn quote(a: &str) -> String {
 }
 
 fn action_run(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
-    // A file to open, with the default app or the one named (D82).
+    // A file to open, with the default app or the one named (D83).
     if let Some(path) = str_of(p, "path") {
         return action_open(d, p, confirmed, path);
     }
@@ -738,7 +738,7 @@ fn action_run(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     )
 }
 
-// ---- finding and opening a file (D82) ------------------------------------------------------------------------------
+// ---- finding and opening a file (D83) ------------------------------------------------------------------------------
 
 /// Folders to look in, nearest first: where that kind of thing is usually kept, then the other usual folders, then home.
 fn search_tiers(d: &Daemon, kind: katniss_hands::find::Kind) -> Vec<Vec<PathBuf>> {
@@ -1321,9 +1321,11 @@ fn action_files(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult
             }
             (v, format!("{what} {} to {}", path.display(), to.display()))
         }
-        other => return Err(bad(format!(
+        other => {
+            return Err(bad(format!(
             "{other:?} isn't a files action: find, read, write, edit, copy, move, mkdir or trash"
-        ))),
+        )))
+        }
     };
     let spec = Spec {
         action: "files",
