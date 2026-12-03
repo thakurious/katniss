@@ -40,6 +40,20 @@ struct Hold {
     call_dir: Option<std::path::PathBuf>,
     /// The console was open to type when the key went down: a tap closes it (A24: a second tap toggles it).
     console_was_open: bool,
+    /// Started by her name: what is heard begins with the name, which is not part of the request.
+    auto: bool,
+}
+
+/// A mic that is already open, handed over by the name listener ([`crate::wake`]) so no audio is lost between hearing
+/// her name and recording the request: the stream itself, the audio of the phrase so far, and where the phrase stands.
+pub struct Handover {
+    pub recorder: Child,
+    pub out: ChildStdout,
+    pub preroll: Vec<i16>,
+    /// The person is mid-request (the phrase after her name has begun, or ended), not only said the name.
+    pub spoke: bool,
+    /// 33 ms blocks of quiet already at the end of `preroll`.
+    pub quiet: u32,
 }
 
 struct Hear {
@@ -288,11 +302,36 @@ pub struct Heard {
 
 /// Runs the ears on 16 kHz mono samples.
 pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
+    let v = ask(d, samples, false)?;
+    Ok(heard_of(&v))
+}
+
+/// Where the speech is in `samples` (seconds, from the start), by the speech detector alone: no words, and the model
+/// isn't kept loaded for it (D78: her name listener probes a few seconds of the mic twice a second).
+pub fn speech_in(d: &Daemon, samples: &[i16]) -> Result<Vec<(f64, f64)>, String> {
+    let v = ask(d, samples, true)?;
+    Ok(v["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?)))
+        .collect())
+}
+
+/// Whether her name can be listened for: it needs the Parakeet helper, which has the detector-only mode.
+pub fn can_hear_her_name(d: &Daemon) -> bool {
+    let (bin, _, engine) = hear_cmd(d);
+    engine == "parakeet" && bin.exists()
+}
+
+/// One request to the helper: the samples (the top bit of the count asks for the detector only), one JSON line back.
+fn ask(d: &Daemon, samples: &[i16], vad_only: bool) -> Result<Value, String> {
     ensure(d)?;
     let mut slot = lock(&HEAR);
     let h = slot.as_mut().ok_or("my ears aren't loaded")?;
     let mut buf = Vec::with_capacity(4 + samples.len() * 2);
-    buf.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    let count = samples.len() as u32 | if vad_only { 0x8000_0000 } else { 0 };
+    buf.extend_from_slice(&count.to_le_bytes());
     for s in samples {
         buf.extend_from_slice(&s.to_le_bytes());
     }
@@ -305,10 +344,15 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
         *slot = None;
         return Err("my ears stopped; try again".into());
     }
-    h.last = Instant::now();
-    let v: Value =
-        serde_json::from_str(&line).map_err(|e| format!("my ears said something odd: {e}"))?;
-    Ok(Heard {
+    // A probe doesn't count as use: the ears go after the idle time as usual when only the name is listened for.
+    if !vad_only {
+        h.last = Instant::now();
+    }
+    serde_json::from_str(&line).map_err(|e| format!("my ears said something odd: {e}"))
+}
+
+fn heard_of(v: &Value) -> Heard {
+    Heard {
         text: katniss_core::heard::remove_fillers(v["text"].as_str().unwrap_or("").trim()),
         speech_ms: v["speech_ms"].as_f64().unwrap_or(0.0),
         ms: v["ms"].as_f64().unwrap_or(0.0),
@@ -329,7 +373,7 @@ pub fn transcribe(d: &Daemon, samples: &[i16]) -> Result<Heard, String> {
             .flatten()
             .filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?)))
             .collect(),
-    })
+    }
 }
 
 /// whisper, its window cut to the clip, sometimes loops: "Can you open Chrome? Can you open Chrome? Can you open".
@@ -441,10 +485,28 @@ pub fn is_noise(text: &str) -> bool {
         )
 }
 
+fn drop_handover(h: Option<Handover>) {
+    if let Some(mut h) = h {
+        let _ = h.recorder.kill();
+        let _ = h.recorder.wait();
+    }
+}
+
 /// `listen_start {conversation?}`: the talk key went down.
 pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
+    start_with(d, id, p, None)
+}
+
+/// [`start`], recording from a mic stream that is already open when her name started it.
+pub fn start_with(
+    d: &Arc<Daemon>,
+    id: u64,
+    p: &Map<String, Value>,
+    handover: Option<Handover>,
+) -> Value {
     let console_was_open = crate::assistant::engine::console_open_to_type();
     if let Some(h) = lock(&HOLD).as_ref() {
+        drop_handover(handover);
         return proto::ok(
             id,
             json!({"conversation": h.conv, "said": "Listening.", "already": true}),
@@ -455,6 +517,7 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
     bp.insert("source".into(), json!("voice"));
     let r = crate::assistant::engine::begin(d, id, &bp, &tx);
     let Some(conv) = r["conversation"].as_i64() else {
+        drop_handover(handover);
         return r;
     };
     crate::trace::ev(
@@ -463,6 +526,14 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
         json!({"auto": p.get("auto") == Some(&json!(true))}),
     );
     warm(d);
+    let (mut preroll, mut seed) = (Vec::new(), (false, 0));
+    let mut handed = None;
+    if let Some(mut h) = handover {
+        h.recorder.stdout = Some(h.out);
+        preroll = h.preroll;
+        seed = (h.spoke, h.quiet);
+        handed = Some(h.recorder);
+    }
     // Tests stand a file in for the mic (`KATNISS_MIC_FILE`): no real device is opened.
     let mut mic = match std::env::var_os("KATNISS_MIC_FILE") {
         Some(f) => {
@@ -487,12 +558,15 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
             c
         }
     };
-    let mut recorder = match mic
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let spawned = match handed {
+        Some(c) => Ok(c),
+        None => mic
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn(),
+    };
+    let mut recorder = match spawned {
         Ok(c) => c,
         Err(e) => {
             return proto::err(
@@ -506,7 +580,9 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
         let _ = recorder.kill();
         return proto::err(Some(id), Code::Internal, "I can't read the mic");
     };
-    let samples = Arc::new(Mutex::new(Vec::<i16>::with_capacity(RATE as usize * 10)));
+    let mut first = Vec::<i16>::with_capacity(RATE as usize * 10);
+    first.extend_from_slice(&preroll);
+    let samples = Arc::new(Mutex::new(first));
     let got = samples.clone();
     let started = Instant::now();
     let d2 = d.clone();
@@ -518,7 +594,7 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
         .spawn(move || {
             // 33 ms blocks: one level each.
             let mut block = vec![0u8; (RATE as usize / 30) * 2];
-            let mut end = Endpoint::default();
+            let mut end = Endpoint::seeded(seed.0, seed.1);
             loop {
                 if out.read_exact(&mut block).is_err() {
                     return;
@@ -576,6 +652,7 @@ pub fn start(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>) -> Value {
         started_unix_ms: unix_ms(),
         call_dir: crate::capture::get().active_dir(),
         console_was_open,
+        auto,
     });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
@@ -602,6 +679,15 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    /// An endpoint that starts mid-phrase, from audio already heard ([`Handover`]).
+    pub fn seeded(spoke: bool, quiet: u32) -> Self {
+        Endpoint {
+            blocks: 0,
+            spoke,
+            quiet,
+        }
+    }
+
     /// Speech is above −34 dBFS (0.4), quiet below −40 dBFS (0.25), on `levels::level_of`'s scale.
     pub fn step(&mut self, level: f64) -> Option<bool> {
         self.blocks += 1;
@@ -679,6 +765,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     };
     samples.truncate(RATE as usize * MAX_HOLD.as_secs() as usize);
     let conv = h.conv;
+    let by_name = h.auto;
     if let Some(dir) = &h.call_dir {
         let _ = crate::meetings::add_spoken_request(dir, h.started_unix_ms, unix_ms());
     }
@@ -691,6 +778,12 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
         Ok(mut h) => {
             let raw = h.text.clone();
             h.text = collapse_repeats(&h.text);
+            // Started by her name: the words begin with it, and it isn't part of the request.
+            if by_name {
+                if let Some(rest) = katniss_core::heard::after_her_name(&h.text) {
+                    h.text = rest.to_string();
+                }
+            }
             crate::trace::ev(
                 "ears",
                 "heard",

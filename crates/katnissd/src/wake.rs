@@ -1,30 +1,30 @@
-//! Her name starts listening (PLAN A17.9, D36): with `assistant.wake_word` on, the default mic is piped into
-//! `katniss-wake` (sherpa-onnx's open-vocabulary keyword spotter, D21's library, one CPU thread; "Katniss" and "hey
-//! Katniss"). The audio lives only in the spotter's stream and is never written or sent. Hearing her name does what the
-//! talk key does (`listen_start`), and the request ends by itself when the person stops speaking; a trigger with no
-//! speech after it closes after 4 s with no model call. The voice check (A17.11 part 2) judges what follows.
+//! Her name starts listening (PLAN A17.9, D36, changed by D78): with `assistant.wake_word` on, the default mic is read
+//! here, short phrases are found by loudness, and her ears (the same ones that hear a request) read the start of each. If
+//! a phrase begins with her name ("Katniss", "hey Katniss", and as a person really says it: "Kadnes", "Cadness"), the open
+//! mic is handed to [`crate::ears`] with the phrase so far, so nothing is lost: "Katniss, start a timer" in one breath is
+//! a request, and "Katniss" alone starts listening and the request ends when the person stops speaking (a name with no
+//! speech after it closes after 4 s with no model call). The audio lives in memory only, goes to the local ears only, and
+//! is dropped when it is not her name. The voice check (A17.11 part 2) judges what follows.
+//!
+//! D36's keyword spotter (a 3.3 MB model) never fired on the person's voice: it heard "Kadnes" (0 of 7 at any threshold).
 //!
 //! Never on by default: an always-open mic is the person's switch. Off while a call is recorded (the meeting's words
-//! must not trigger it), on the lock screen, while the laptop sleeps, on battery when `assistant.wake_ac_only`, and
-//! while she is speaking (her own voice saying her name).
-//!
-//! Measured on 8.52 h of the person's recorded calls, both tracks (`scripts/a17-wake-check.py`): no false trigger
-//! (gate ≤ 1 per 8 hours) at 1.66 % of one core (gate ≤ 3 %). Misses on the person's own voice (gate ≥ 45 of 50) need
-//! their recordings.
+//! must not trigger it), on the lock screen, while the laptop sleeps, on battery when `assistant.wake_ac_only`, while
+//! she is speaking (her own voice saying her name) and while the talk key holds the mic.
 
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::collections::VecDeque;
+use std::io::Read;
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::ears::{Handover, RATE};
 use crate::state::Daemon;
 
 struct Listener {
     mic: Child,
-    spotter: Child,
 }
 
 static LISTENER: LazyLock<Mutex<Option<Listener>>> = LazyLock::new(|| Mutex::new(None));
@@ -32,16 +32,6 @@ static WHY: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("off".into()))
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The spotter and its model: `<data>/kws/` (`native/wake.sh`), or `KATNISS_WAKE_BIN` / `KATNISS_WAKE_MODEL` (tests).
-fn paths(d: &Daemon) -> (PathBuf, PathBuf) {
-    let dir = d.paths.data_dir.join("kws");
-    let bin = std::env::var_os("KATNISS_WAKE_BIN")
-        .map_or_else(|| dir.join("katniss-wake"), PathBuf::from);
-    let model =
-        std::env::var_os("KATNISS_WAKE_MODEL").map_or_else(|| dir.join("model"), PathBuf::from);
-    (bin, model)
 }
 
 /// Why it may not listen now (`None`: it may).
@@ -63,8 +53,11 @@ fn why_not(d: &Daemon) -> Option<&'static str> {
     if cfg.assistant.wake_ac_only && sys.on_battery == Some(true) {
         return Some("on battery (only on AC power, as set)");
     }
-    if !paths(d).0.exists() {
-        return Some("not installed (native/wake.sh)");
+    if crate::ears::holding() {
+        return Some("the mic is in use for a request");
+    }
+    if !crate::ears::can_hear_her_name(d) {
+        return Some("it needs the Parakeet ears (assistant.ears)");
     }
     None
 }
@@ -72,14 +65,11 @@ fn why_not(d: &Daemon) -> Option<&'static str> {
 fn stop_listening() {
     if let Some(mut l) = lock(&LISTENER).take() {
         let _ = l.mic.kill();
-        let _ = l.spotter.kill();
         let _ = l.mic.wait();
-        let _ = l.spotter.wait();
     }
 }
 
 fn start_listening(d: &Arc<Daemon>) -> Result<(), String> {
-    let (bin, model) = paths(d);
     let mut mic = match std::env::var_os("KATNISS_WAKE_MIC_FILE") {
         Some(f) => {
             let mut c = Command::new("sh");
@@ -97,7 +87,7 @@ fn start_listening(d: &Arc<Daemon>) -> Result<(), String> {
                 "--format",
                 "s16",
                 "--latency",
-                "100ms",
+                "30ms",
                 "-",
             ]);
             c
@@ -108,43 +98,154 @@ fn start_listening(d: &Arc<Daemon>) -> Result<(), String> {
     .stderr(Stdio::null())
     .spawn()
     .map_err(|e| format!("can't open the mic: {e}"))?;
-    let audio = mic.stdout.take().ok_or("no mic stream")?;
-    let mut spotter = Command::new(&bin)
-        .arg(&model)
-        .arg(model.join("katniss-keywords.txt"))
-        .stdin(Stdio::from(audio))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            let _ = mic.kill();
-            format!("can't start the spotter: {e}")
-        })?;
-    let out = spotter.stdout.take().ok_or("no spotter output")?;
-    *lock(&LISTENER) = Some(Listener { mic, spotter });
+    let out = mic.stdout.take().ok_or("no mic stream")?;
+    *lock(&LISTENER) = Some(Listener { mic });
     let d = d.clone();
     std::thread::Builder::new()
         .name("wake".into())
-        .spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if line.starts_with("wake\t") {
-                    heard_her_name(&d);
-                }
-            }
-        })
+        .spawn(move || listen(&d, out))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Her name was heard: as the talk key going down, ending by itself when the person stops speaking.
-fn heard_her_name(d: &Arc<Daemon>) {
-    // Not while she speaks (her own voice may say her name) or while the talk key is already held.
-    if crate::levels::speaking() || crate::voice_ops::playing() || crate::ears::holding() {
-        return;
+/// 33 ms of audio.
+const BLOCK: usize = RATE as usize / 30;
+/// The mic is probed this often (15 blocks, half a second) ...
+const TICK: u32 = 15;
+/// ... on its last four seconds, by the speech detector alone.
+const WINDOW: usize = RATE as usize * 4;
+/// A phrase is over when the detector has had this long of quiet after it, in samples.
+const QUIET_AFTER: usize = RATE as usize / 4;
+/// A phrase still going is read for her name once it is this long (samples), from its start.
+const READ_AT: usize = RATE as usize * 18 / 10;
+/// The start of a word is quiet: this much goes in before the detector's start.
+const LEAD: usize = RATE as usize / 4;
+/// Nothing older than this is kept.
+const RING: usize = RATE as usize * 8;
+
+/// Reads the mic until it is handed to a request or stops. The room's noise is about as loud as speech here (measured on
+/// this laptop: the median block of speech 0.38, of the room 0.32), so the loudness of the mic says nothing; the speech
+/// detector (Silero, in her ears' helper) finds the phrases, and her ears read only those.
+fn listen(d: &Arc<Daemon>, mut out: ChildStdout) {
+    let mut block = vec![0u8; BLOCK * 2];
+    // The last RING samples, and the stream position (in samples) of the first of them.
+    let mut ring: VecDeque<i16> = VecDeque::new();
+    let mut base: u64 = 0;
+    let mut blocks = 0u32;
+    // Phrases that start before this position were read already (or are the rest of one that was).
+    let mut seen_until: u64 = 0;
+    loop {
+        if out.read_exact(&mut block).is_err() {
+            return;
+        }
+        ring.extend(
+            block
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c)),
+        );
+        while ring.len() > RING {
+            ring.pop_front();
+            base += 1;
+        }
+        // Not while she speaks (her own voice may say her name) or while the talk key has the mic.
+        if crate::levels::speaking() || crate::voice_ops::playing() || crate::ears::holding() {
+            seen_until = base + ring.len() as u64;
+            blocks = 0;
+            continue;
+        }
+        blocks += 1;
+        if blocks < TICK {
+            continue;
+        }
+        blocks = 0;
+        let end = base + ring.len() as u64;
+        let from = end.saturating_sub(WINDOW as u64).max(base);
+        let window: Vec<i16> = ring.iter().skip((from - base) as usize).copied().collect();
+        // Quiet room, nothing to ask: digital silence has no speech.
+        if window.iter().all(|s| s.unsigned_abs() < 40) {
+            continue;
+        }
+        let Ok(segments) = crate::ears::speech_in(d, &window) else {
+            continue;
+        };
+        for (a, b) in segments {
+            let (a, b) = (
+                from + (a * f64::from(RATE)) as u64,
+                from + (b * f64::from(RATE)) as u64,
+            );
+            if a < seen_until || b <= a || b - a < RATE as u64 / 4 {
+                continue;
+            }
+            let over = end.saturating_sub(b) >= QUIET_AFTER as u64;
+            if !over && end - a < READ_AT as u64 {
+                continue; // still going, too short to read yet
+            }
+            let start = a.saturating_sub(LEAD as u64).max(base);
+            // Read the phrase (to its end, or its first 1.8 s if it goes on).
+            let upto = if over { b } else { a + READ_AT as u64 }.min(end);
+            let clip: Vec<i16> = ring
+                .iter()
+                .skip((start - base) as usize)
+                .take((upto - start) as usize)
+                .copied()
+                .collect();
+            seen_until = if over { b } else { end };
+            let Some(only_the_name) = reads_her_name(d, &clip) else {
+                continue;
+            };
+            // Her name. The audio since the phrase began goes with the stream, so the person's words are whole.
+            let tail_from = if only_the_name { b.min(end) } else { start };
+            let preroll: Vec<i16> = ring
+                .iter()
+                .skip((tail_from - base) as usize)
+                .copied()
+                .collect();
+            let quiet = (end.saturating_sub(b) / BLOCK as u64).min(u64::from(u32::MAX)) as u32;
+            let (spoke, quiet) = if only_the_name && over {
+                (false, 0)
+            } else {
+                (true, if over { quiet } else { 0 })
+            };
+            let Some(l) = lock(&LISTENER).take() else {
+                return;
+            };
+            let mut p = serde_json::Map::new();
+            p.insert("auto".into(), json!(true));
+            let _ = crate::ears::start_with(
+                d,
+                0,
+                &p,
+                Some(Handover {
+                    recorder: l.mic,
+                    out,
+                    preroll,
+                    spoke,
+                    quiet,
+                }),
+            );
+            return;
+        }
     }
-    let mut p = serde_json::Map::new();
-    p.insert("auto".into(), json!(true));
-    let _ = crate::ears::start(d, 0, &p);
+}
+
+/// Whether the phrase starts with her name: `Some(true)` if nothing but the name was said, `Some(false)` if more
+/// followed, `None` if it isn't her name. Read by her ears, the same ones that hear a request.
+fn reads_her_name(d: &Arc<Daemon>, phrase: &[i16]) -> Option<bool> {
+    let t0 = Instant::now();
+    let heard = crate::ears::transcribe(d, phrase).ok()?;
+    if heard.speech_ms < 150.0 {
+        return None;
+    }
+    let text = katniss_core::heard::remove_fillers(&crate::ears::collapse_repeats(&heard.text));
+    let rest = katniss_core::heard::after_her_name(&text)?;
+    crate::trace::ev(
+        "ears",
+        "her_name",
+        json!({"ms": t0.elapsed().as_millis() as u64, "audio_ms": phrase.len() as u64 / 16, "more": !rest.is_empty()}),
+    );
+    Some(rest.is_empty())
 }
 
 /// Keeps the listener in step with the setting and the machine, every two seconds.
@@ -157,7 +258,7 @@ pub fn spawn(d: Arc<Daemon>) {
                 let why = why_not(&d);
                 let running = lock(&LISTENER)
                     .as_mut()
-                    .is_some_and(|l| l.spotter.try_wait().ok().flatten().is_none());
+                    .is_some_and(|l| l.mic.try_wait().ok().flatten().is_none());
                 match (why, running) {
                     (Some(w), true) => {
                         stop_listening();

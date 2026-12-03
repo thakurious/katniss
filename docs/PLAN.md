@@ -2499,6 +2499,8 @@ asking, with a backup (CLAUDE.md).
 - A spoken reply starts ≤ 1 s after its text starts, stops within 100 ms when the key is held, and is never played during a recording.
 
 ### A17.9 Wake word (later; the human asked for it, D36)
+
+> **D78 (2026-12-03): her name is found by her ears.** The keyword spotter below never fired on the human's voice; `wake.rs` now probes the mic with the Parakeet helper's speech detector and has her ears read each phrase (docs/DECISIONS.md D78). The rules below stand; the mechanism (`katniss-wake`, `native/wake.sh`) is replaced.
 **As built (2026-11-29, branch `a17-face`), off by default:** `native/katniss-wake.c` (`native/wake.sh`), sherpa-onnx's
 English zipformer keyword spotter (gigaspeech 3.3M, int8), keywords "Katniss" / "hey Katniss" in the model's own tokens;
 `crates/katnissd/src/wake.rs` runs it on the default mic only with `assistant.wake_word` on and never during a recorded

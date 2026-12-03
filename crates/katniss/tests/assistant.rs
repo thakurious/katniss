@@ -153,8 +153,6 @@ impl Root {
         c.env("KATNISS_HEAR_BIN", self.0.join("fake-hear"))
             .env("KATNISS_MIC_FILE", self.0.join("mic.raw"))
             .env("KATNISS_VOICEPRINT_BIN", self.0.join("fake-vp"))
-            .env("KATNISS_WAKE_BIN", self.0.join("fake-wake"))
-            .env("KATNISS_WAKE_MODEL", self.0.join("wake-model"))
             .env("KATNISS_WAKE_MIC_FILE", self.0.join("mic.raw"));
         c
     }
@@ -1992,24 +1990,18 @@ for line in sys.stdin:
     assert_eq!(sent(), 1);
 }
 
-/// A17.9: with "Say Katniss to talk" on, her name starts listening as the key does; the request ends by itself when the
-/// person stops speaking, and runs (a certain timer, no model). Stand-ins for the spotter (it "hears" her name once),
-/// the mic (a second of speech, then quiet) and the ears.
+/// A17.9, D78: with "Say Katniss to talk" on, a phrase that starts with her name (as her ears write it) starts a request
+/// from the open mic, the name left out; the request ends by itself when the person stops speaking, and runs (a certain
+/// timer, no model). Stand-ins for the mic (a second of speech, then quiet) and the ears (they "hear" her name and a request).
 #[test]
 fn her_name_starts_listening_and_the_request_ends_by_itself() {
     let fx = start_full("wake", "", "", None, "[assistant]\nwake_word = true\n");
     let root = &fx.root;
-    std::fs::create_dir_all(root.0.join("wake-model")).unwrap();
     let mut mic: Vec<u8> = (0..16_000)
         .flat_map(|i| (((i as f32 / 6.0).sin() * 9000.0) as i16).to_le_bytes())
         .collect();
     mic.extend(vec![0u8; 16_000 * 2 * 3 / 2]);
     std::fs::write(root.0.join("mic.raw"), mic).unwrap();
-    script(
-        root,
-        "fake-wake",
-        "#!/bin/sh\necho ready\nsleep 1\nprintf 'wake\\tKATNISS\\t1.00\\n'\nexec sleep 600\n",
-    );
     script(
         root,
         "fake-hear",
@@ -2021,8 +2013,16 @@ while True:
     if len(c) < 4: break
     k = struct.unpack("<I", c)[0]
     if k == 0: break
-    sys.stdin.buffer.read(k * 2)
-    print(json.dumps({"text": "Set a 25 minute timer for tea.", "ms": 5, "speech_ms": 900, "audio_ms": k / 16, "segments": [[0.1, 0.9]], "doubt": []}), flush=True)
+    probe = k & 0x80000000
+    k &= 0x7fffffff
+    pcm = struct.unpack("<%dh" % k, sys.stdin.buffer.read(k * 2))
+    if probe:
+        # The detector alone: the stretch from the first loud sample to the last.
+        loud = [i for i, x in enumerate(pcm) if abs(x) > 2000]
+        seg = [[loud[0] / 16000, (loud[-1] + 1) / 16000]] if len(loud) > 3200 else []
+        print(json.dumps({"text": "", "ms": 1, "speech_ms": 0, "audio_ms": k / 16, "segments": seg, "doubt": []}), flush=True)
+        continue
+    print(json.dumps({"text": "Kadnes, set a 25 minute timer for tea.", "ms": 5, "speech_ms": 900, "audio_ms": k / 16, "segments": [[0.1, 0.9]], "doubt": []}), flush=True)
 "#,
     );
     fx.root.tape(json!([]));
@@ -2032,8 +2032,10 @@ while True:
         .wait_for(Duration::from_secs(20), |v| v["op"] == "timer_start")
         .expect("her name started a request that ran by itself");
     assert_eq!(started["seconds"], json!(1500));
+    // (The mic file replays at once, so the listener is back and handing over again within moments: its status is
+    // only checked to answer.)
     let s = p.call("wake_status", json!({}));
-    assert_eq!(s["listening"], json!(true), "{s}");
+    assert_eq!(s["ok"], json!(true), "{s}");
     assert!(
         fx.root.log().iter().all(|l| l.get("user").is_none()),
         "no model request"

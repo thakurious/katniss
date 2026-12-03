@@ -445,6 +445,116 @@ pub fn vocabulary(conn: &rusqlite::Connection) -> Vec<String> {
     out
 }
 
+/// How the ears write her name when the person says it: "Katniss", but also "Kadnes" and "Cadness" (a speaker who
+/// flaps the t, 2026-12-03). Letters that sound alike are folded (c/q/g to k, d to t, e/y to i, z to s, no h, a repeated
+/// letter once), so all of those become `katnis`; a word within one edit of it that starts with k and ends with s is her name.
+fn sounds_like_her_name(word: &str) -> bool {
+    let mut folded: Vec<char> = Vec::new();
+    for c in word
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(char::to_lowercase)
+    {
+        let c = match c {
+            'c' | 'q' | 'g' => 'k',
+            'd' => 't',
+            'e' | 'y' => 'i',
+            'z' => 's',
+            'h' => continue,
+            c => c,
+        };
+        if folded.last() != Some(&c) {
+            folded.push(c);
+        }
+    }
+    const NAME: [char; 6] = ['k', 'a', 't', 'n', 'i', 's'];
+    if folded.len() < 5 || folded.first() != Some(&'k') || folded.last() != Some(&'s') {
+        return false;
+    }
+    // Edit distance of at most one, against `katnis`.
+    let (a, b) = (&folded[..], &NAME[..]);
+    match a.len().cmp(&b.len()) {
+        std::cmp::Ordering::Equal => {
+            let bad: Vec<usize> = (0..a.len()).filter(|i| a[*i] != b[*i]).collect();
+            // One letter off, or two neighbours swapped ("Cadenz": katins).
+            bad.len() <= 1
+                || (bad.len() == 2
+                    && bad[1] == bad[0] + 1
+                    && a[bad[0]] == b[bad[1]]
+                    && a[bad[1]] == b[bad[0]])
+        }
+        std::cmp::Ordering::Less => (0..b.len()).any(|skip| {
+            let rest: Vec<char> = b
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != skip)
+                .map(|(_, c)| *c)
+                .collect();
+            rest == a
+        }),
+        std::cmp::Ordering::Greater => (0..a.len()).any(|skip| {
+            let rest: Vec<char> = a
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != skip)
+                .map(|(_, c)| *c)
+                .collect();
+            rest == b
+        }),
+    }
+}
+
+/// Where her name ends in `text` when the words begin with it ("Katniss, start a timer", "Hey Kadnes open Jira",
+/// "Cat Ness stop"): the byte offset just after it, or `None` when the words don't start with her name.
+pub fn her_name_end(text: &str) -> Option<usize> {
+    let mut words: Vec<(usize, usize, &str)> = Vec::new();
+    let mut at = None;
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        match (c.is_whitespace(), at) {
+            (false, None) => at = Some(i),
+            (true, Some(start)) => {
+                words.push((start, i, &text[start..i]));
+                at = None;
+            }
+            _ => {}
+        }
+    }
+    let plain = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let mut i = 0;
+    if words.first().is_some_and(|w| {
+        matches!(
+            plain(w.2).as_str(),
+            "hey" | "hi" | "hello" | "ok" | "okay" | "yo"
+        )
+    }) {
+        i = 1;
+    }
+    let first = words.get(i)?;
+    if sounds_like_her_name(first.2) {
+        return Some(first.1);
+    }
+    // "Cat Ness": two short words that read as her name together.
+    let second = words.get(i + 1)?;
+    (plain(first.2).len() <= 4 && sounds_like_her_name(&(plain(first.2) + &plain(second.2))))
+        .then_some(second.1)
+}
+
+/// The words after her name, or `None` if they don't start with it.
+pub fn after_her_name(text: &str) -> Option<&str> {
+    let end = her_name_end(text)?;
+    Some(
+        text[end..]
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .trim_end(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +687,40 @@ mod tests {
             cleanup("a follow-up for Robin", &v),
             "a follow up for Robin"
         );
+    }
+
+    #[test]
+    fn her_name_is_heard_in_the_ways_a_person_says_it() {
+        for t in [
+            "Katniss",
+            "katniss, start a timer",
+            "Hey Katniss open Jira",
+            "Kadnes.",
+            "Cadness stop",
+            "Okay Kadness, what's next",
+            "Cat Ness, mute",
+            "Katnis",
+            "Cadenz",
+            "Gadness",
+        ] {
+            assert!(super::her_name_end(t).is_some(), "{t}");
+        }
+        for t in [
+            "Catnip is good",
+            "Kate, open Jira",
+            "Open Katniss",
+            "Cats",
+            "Katie",
+            "",
+            "Hey there",
+        ] {
+            assert!(super::her_name_end(t).is_none(), "{t}");
+        }
+        assert_eq!(
+            super::after_her_name("Katniss, start a 25 minute timer."),
+            Some("start a 25 minute timer.")
+        );
+        assert_eq!(super::after_her_name("Hey Cadness"), Some(""));
+        assert_eq!(super::after_her_name("Open the inbox"), None);
     }
 }

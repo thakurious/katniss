@@ -164,6 +164,12 @@ int main(int argc, char **argv) {
     uint32_t n = 0;
     if (!read_all(&n, 4) || n == 0)
       break;
+    // The top bit asks for the speech detector only: where the speech is, no words (D78: her name listener probes a
+    // few seconds of the mic twice a second, and reads only the phrases the detector finds).
+    int vad_only = (n & 0x80000000u) != 0;
+    n &= 0x7fffffffu;
+    if (n == 0)
+      continue;
     if (n > 16000u * 120u) {  // more than two minutes: the daemon caps a hold at 60 s
       fprintf(stderr, "too long\n");
       break;
@@ -218,7 +224,7 @@ int main(int argc, char **argv) {
     }
     size_t speech_n = kept - lead;
     double speech_ms = speech_n * 1000.0 / RATE;
-    if (speech_n < RATE / 5) {  // under 0.2 s of speech: nothing was said
+    if (vad_only || speech_n < RATE / 5) {  // a probe, or under 0.2 s of speech: nothing was said
       printf("{\"text\":\"\",\"ms\":%.0f,\"speech_ms\":%.0f,\"audio_ms\":%.0f,\"segments\":[%s],\"doubt\":[]}\n",
              now_ms() - t1, speech_ms, audio_ms, seglist);
       fflush(stdout);

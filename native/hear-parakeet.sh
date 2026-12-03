@@ -6,7 +6,7 @@
 #   silero-vad-v6.2-F32.gguf            1.2 MB, MIT (the VAD in transcribe.cpp's format)
 # Idempotent. Models are copied from T3 Code's folder if it has them (same files, checksummed), else downloaded.
 #   native/hear-parakeet.sh [transcribe.cpp source dir]    (default ~/.cache/katniss-build/transcribe.cpp; built there
-#                                                           with `cmake -B build -DGGML_VULKAN=ON` if build/ is missing)
+#                                                           with `cmake -B build -DTRANSCRIBE_VULKAN=ON` if build/ is missing)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${1:-$HOME/.cache/katniss-build/transcribe.cpp}
@@ -22,7 +22,7 @@ VAD_URL=https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/97bbd
 
 if [ ! -f "$SRC/build/src/libtranscribe.a" ]; then
   [ -f "$SRC/CMakeLists.txt" ] || git clone --depth 1 --branch v0.5.2 https://github.com/handy-computer/transcribe.cpp "$SRC"
-  (cd "$SRC" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON && cmake --build build -j4 --target transcribe)
+  (cd "$SRC" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTRANSCRIBE_VULKAN=ON && cmake --build build -j4 --target transcribe)
 fi
 B=$SRC/build
 [ -f "$SRC/include/transcribe.h" ] || { echo "no transcribe.h in $SRC/include" >&2; exit 1; }
