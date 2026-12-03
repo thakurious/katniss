@@ -145,45 +145,6 @@ your best guess (\"Sasha or Mikrank?\"). Up to three choices, each a few words; 
     }
 }
 
-/// `stream_split` (A18.3): independent parts of one request handed to new streams that run at once and each report on
-/// their own. Parts that depend on each other stay in one turn, as one combined preview.
-fn stream_split() -> Tool {
-    Tool {
-        name: "stream_split",
-        title: "Hand parts to other streams",
-        description: "When one request holds independent jobs (\"ask the auth thread to add MFA and tell Jazer I'm on it\"), hand \
-the parts that aren't yours to new streams that run at once and each report to the person on their own; then do only \
-what is left. Never split parts that depend on each other (a new Jira key going into a prompt): those stay one combined \
-preview."
-            .into(),
-        schema: json!({"type": "object", "properties": {
-            "parts": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "properties": {
-                "job": {"type": "string", "description": "The part, as a request in the person's words."},
-                "subject": {"type": "string", "description": "What it is about, in a few words (\"Jazer\")."}},
-                "required": ["job"], "additionalProperties": false}}},
-            "required": ["parts"], "additionalProperties": false}),
-        class: Class::Read,
-        run: Box::new(|b, args| b.call("assistant_split", Value::Object(args.clone()))),
-    }
-}
-
-/// `stream_note` (A18.3): a fact for another of her streams, read with its next message.
-fn stream_note() -> Tool {
-    Tool {
-        name: "stream_note",
-        title: "Tell another stream",
-        description: "Hand a fact you found to another of your streams (listed up front as \"stream N\"), so it doesn't redo the \
-work; it reads it with its next message."
-            .into(),
-        schema: json!({"type": "object", "properties": {
-            "stream": {"type": "integer", "description": "The stream's number."},
-            "text": {"type": "string", "description": "The fact, in a sentence."}},
-            "required": ["stream", "text"], "additionalProperties": false}),
-        class: Class::Read,
-        run: Box::new(|b, args| b.call("assistant_note", Value::Object(args.clone()))),
-    }
-}
-
 /// `say` (A22.5): a short line of hers spoken now, while she works on a long chain.
 fn say() -> Tool {
     Tool {
@@ -500,8 +461,6 @@ pub const CORE: &[&str] = &[
     "ask_person",
     "say",
     "answer_preview",
-    "stream_note",
-    "stream_split",
     "topic_open",
     "topic_list",
     "system_now",
@@ -560,32 +519,6 @@ pub const CORE: &[&str] = &[
     "system_run",
 ];
 
-/// The ops only the director has (A22.5): the streams' list leaves them out, and the director's leaves out the
-/// streams' own tools.
-const DIRECTOR_OPS: &[&str] = &[
-    "topic_open",
-    "topic_rename",
-    "topic_list",
-    "topic_delete",
-    "system_now",
-    "machine_set",
-    "remember",
-    "forget",
-    "memories",
-    "learn",
-];
-
-/// Every tool she has: the agents' tools, `ask_person`, `stream_split`, `stream_note`, and one for each capability no
-/// agent tool reaches.
-pub fn all() -> Vec<Tool> {
-    let mut out = tools::all();
-    out.push(ask_person());
-    out.push(stream_split());
-    out.push(stream_note());
-    out.extend(generated_all(false));
-    out
-}
-
 /// The director's tools (A22.5): the agents' tools, `ask_person`, `say`, and one for each capability no agent tool
 /// reaches, her topics, the machine and her memory among them. One session holds every topic, so the streams' tools
 /// (`stream_split`, `stream_note`) aren't hers.
@@ -594,29 +527,19 @@ pub fn director() -> Vec<Tool> {
     out.push(ask_person());
     out.push(say());
     out.push(answer_preview());
-    out.extend(generated_all(true));
+    out.extend(generated_all());
     out
 }
 
-fn generated_all(director: bool) -> Vec<Tool> {
+fn generated_all() -> Vec<Tool> {
     let mut out: Vec<Tool> = Vec::new();
     let taken: Vec<&'static str> = tools::all()
         .iter()
         .map(|t| t.name)
-        .chain([
-            "ask_person",
-            "say",
-            "answer_preview",
-            "stream_split",
-            "stream_note",
-        ])
+        .chain(["ask_person", "say", "answer_preview"])
         .collect();
     let mut seen: Vec<(Target, &str, Option<&str>)> = Vec::new();
-    for c in caps::CAPABILITIES
-        .iter()
-        .filter(|c| c.tools.is_empty())
-        .filter(|c| director || !(c.target == Target::Katniss && DIRECTOR_OPS.contains(&c.op)))
-    {
+    for c in caps::CAPABILITIES.iter().filter(|c| c.tools.is_empty()) {
         // The panel's system_run is one tool for its kinds, and so is `routine` (A26.6: one tool for the list's budget);
         // Katniss's other variants are each their own.
         let key = match (c.target, c.op) {
@@ -680,11 +603,10 @@ mod tests {
 
     #[test]
     fn every_capability_is_one_of_her_tools_and_names_are_unique() {
-        every_capability_is_one_of(all(), false);
-        every_capability_is_one_of(director(), true);
+        every_capability_is_one_of(director());
     }
 
-    fn every_capability_is_one_of(mut tools: Vec<Tool>, director: bool) {
+    fn every_capability_is_one_of(mut tools: Vec<Tool>) {
         // The tool for her own care is offered only when the person turns it on, and is still one of her tools.
         tools.extend(self_care());
         tools.extend(system_control());
@@ -708,10 +630,7 @@ mod tests {
         }
         // Each capability is reached: by an agent tool it lists, or by the generated tool calling its op. The
         // director's own ops are only in the director's list.
-        for c in caps::CAPABILITIES
-            .iter()
-            .filter(|c| director || !(c.target == Target::Katniss && DIRECTOR_OPS.contains(&c.op)))
-        {
+        for c in caps::CAPABILITIES.iter() {
             if !c.tools.is_empty() {
                 for name in c.tools {
                     assert!(
@@ -753,7 +672,7 @@ mod tests {
 
     #[test]
     fn a_generated_tool_fixes_its_variant_and_a_panel_op_goes_through_the_panel_door() {
-        let tools = all();
+        let tools = director();
         let forget = tools.iter().find(|t| t.name == "meeting_forget").unwrap();
         assert!(forget.schema["properties"].get("action").is_none());
         assert!(
@@ -809,13 +728,7 @@ mod tests {
         ] {
             assert!(d.contains(&want), "{want} missing");
         }
-        assert!(!d.contains(&"stream_split") && !d.contains(&"stream_note"));
-        let s = names(all());
-        assert!(!s.contains(&"topic_open") && !s.contains(&"say") && s.contains(&"stream_split"));
-        assert!(
-            !s.contains(&"answer_preview"),
-            "only the director answers a preview for the person"
-        );
+        assert!(d.contains(&"answer_preview"));
         let mut u = d.clone();
         u.sort();
         u.dedup();
@@ -824,7 +737,6 @@ mod tests {
 
     #[test]
     fn her_tool_list_stays_small() {
-        her_list_stays_small(all());
         her_list_stays_small(director());
     }
 
@@ -832,7 +744,8 @@ mod tests {
     /// the old 70 kB gate's job; the rest is found by search and costs one step the first time it is used.
     #[test]
     fn her_core_tools_stay_small() {
-        for tools in [all(), director()] {
+        let tools = director();
+        {
             let core: Vec<&Tool> = tools.iter().filter(|t| CORE.contains(&t.name)).collect();
             let bytes: usize = core
                 .iter()
@@ -859,8 +772,7 @@ mod tests {
     #[test]
     fn every_core_tool_exists() {
         let live = |n: &str| n.starts_with("slack_") || n.starts_with("jira_");
-        let mut names: Vec<&str> = all().iter().map(|t| t.name).collect();
-        names.extend(director().iter().map(|t| t.name));
+        let names: Vec<&str> = director().iter().map(|t| t.name).collect();
         for n in CORE {
             assert!(
                 live(n) || names.contains(n),

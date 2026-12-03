@@ -3740,7 +3740,7 @@ knowledge + tools) stays byte-stable all day.
 
 ### A22.9 What is removed, what stays
 
-- **Removed** (behind `assistant.mode = "director"` first; the old code deleted after acceptance): `orchestra.rs` routing and its
+- **Removed** (behind `assistant.mode = "director"` first; deleted 2026-12-03, D82): `orchestra.rs` routing and its
   word lists (OPENERS, BACK, DOMAINS, `card_cmd`, `console_cmd`, `points_back`, follow-up rules), per-stream processes and
   eviction, the ears' name snapping, the host's acknowledgement guesses by keyword, tab titles from filtered words, the
   `stream_split` / `stream_note` tools (one session needs neither).

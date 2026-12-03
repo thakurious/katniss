@@ -39,7 +39,6 @@ pub trait Speaker: Send + Sync {
 pub enum Kind {
     Ack,
     Speech,
-    Host,
     Reply,
     /// A task's announcement (A18.5): queued only in a pause, never dropped by a reply.
     News,
@@ -182,7 +181,6 @@ impl Line {
         let slot = match kind {
             Kind::Ack => slot::ACK,
             Kind::Speech => slot::STEP,
-            Kind::Host => slot::HOST,
             Kind::Reply => slot::REPLY,
             Kind::News => slot::NEWS,
         };
@@ -321,19 +319,12 @@ impl Mouth {
                 // Host lines and an acknowledgement still waiting are out of date once the answer is here: its own
                 // stream's only (A18.4: a line is never cut by a line of another stream).
                 let conv = line.meta.conv;
-                let (keep, stale): (VecDeque<Line>, VecDeque<Line>) = q.drain(..).partition(|l| {
-                    !(matches!(l.kind, Kind::Host | Kind::Ack) && l.meta.conv == conv)
-                });
+                let (keep, stale): (VecDeque<Line>, VecDeque<Line>) = q
+                    .drain(..)
+                    .partition(|l| !(matches!(l.kind, Kind::Ack) && l.meta.conv == conv));
                 *q = keep;
                 for l in stale {
                     l.end_unsaid(journal, Outcome::Dropped);
-                }
-            }
-            Kind::Host => {
-                if !q.is_empty() || lock(&self.0.playing).is_some() {
-                    drop(q);
-                    line.end_unsaid(journal, Outcome::Dropped);
-                    return false;
                 }
             }
             Kind::Ack | Kind::Speech | Kind::News => {}
@@ -791,8 +782,6 @@ mod tests {
         let m = Mouth::new(Box::new(Shared(f.clone())));
         assert!(m.say(Line::new(Kind::Ack, "Your todos…")));
         std::thread::sleep(Duration::from_millis(20));
-        // While the ack is said, a host line would crowd it: dropped.
-        assert!(!m.say(Line::new(Kind::Host, "Going through your todos.")));
         assert!(m.say(Line::new(Kind::Speech, "Let me find that task.")));
         assert!(m.say(Line::new(
             Kind::Reply,

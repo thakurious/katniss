@@ -539,9 +539,12 @@ pub(crate) fn handle(
         "assistant_answer" => crate::assistant::engine::answer(d, id, p, tx),
         "assistant_stop" => proto::ok(id, crate::assistant::engine::stop(d, p)),
         "assistant_undo" => crate::assistant::engine::undo_op(d, id, p),
-        // The gate on Claude's other tools (D81): called by the hook of her own session, not by the model.
-        // It waits for the person's yes, so it must not hold one of the runtime's threads.
-        "outside_gate" => match tokio::task::block_in_place(|| crate::assistant::outside::gate(d, p)) {
+        // The gate on Claude's other tools (D81): the hook of her own session asks; a held change's yes grants it once.
+        "outside_gate" => match crate::assistant::outside::gate(d, p) {
+            Ok(v) => proto::ok(id, v),
+            Err(e) => proto::err(Some(id), Code::BadRequest, e),
+        },
+        "outside_grant" => match crate::assistant::outside::grant(p) {
             Ok(v) => proto::ok(id, v),
             Err(e) => proto::err(Some(id), Code::BadRequest, e),
         },
@@ -618,7 +621,7 @@ pub(crate) fn handle(
         "wake_status" => proto::ok(id, crate::wake::status()),
         "voiceprint_enroll" => done(id, tokio::task::block_in_place(|| crate::voiceprint::enroll(d, p))),
         // Her own question: only on her connection (`assistant_call`).
-        "assistant_ask" | "assistant_split" | "assistant_note" | "assistant_say" | "assistant_confirm" => {
+        "assistant_ask" | "assistant_say" | "assistant_confirm" => {
             proto::err(Some(id), Code::Forbidden, "only her own connection works with her streams")
         }
         "ask_cancel" => match p.get("ask").and_then(Value::as_u64) {
@@ -666,18 +669,6 @@ fn assistant_call(
             Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
         };
     }
-    // Her own ways of working with her other streams (A18.3): only on her connection.
-    if req.op == "assistant_split" || req.op == "assistant_note" {
-        let r = if req.op == "assistant_split" {
-            engine::split(d, conv, &req.params)
-        } else {
-            engine::note(conv, &req.params)
-        };
-        return match r {
-            Ok(v) => proto::ok(req.id, v),
-            Err(e) => proto::err(Some(req.id), Code::BadRequest, e),
-        };
-    }
     // A watch, a draft and a coding prompt belong to the stream that asked for them.
     let mut req = req.clone();
     if matches!(
@@ -689,14 +680,10 @@ fn assistant_call(
     }
     // Which of her turns drafts or starts a routine (A26): Start isn't taken in the turn that wrote the card.
     if req.op == "routine" {
-        let k = if crate::assistant::director::on(d) {
-            Some(format!(
-                "request:{}",
-                crate::assistant::director::request_no()
-            ))
-        } else {
-            engine::turn_key(conv)
-        };
+        let k = Some(format!(
+            "request:{}",
+            crate::assistant::director::request_no()
+        ));
         if let Some(k) = k {
             req.params.insert("turn".into(), json!(k));
         }
@@ -704,27 +691,19 @@ fn assistant_call(
     // Her hands act for the turn that asked: the host knows which turn it is, and which turns read outside text (§10.4).
     if req.op == "hands" && conv != 0 {
         req.params.entry("conversation").or_insert(json!(conv));
-        let k = if crate::assistant::director::on(d) {
-            Some(format!(
-                "request:{}",
-                crate::assistant::director::request_no()
-            ))
-        } else {
-            engine::turn_key(conv)
-        };
+        let k = Some(format!(
+            "request:{}",
+            crate::assistant::director::request_no()
+        ));
         if let Some(k) = k {
             req.params.insert("turn".into(), json!(k));
         }
     }
     if conv != 0 && crate::hands::taints(&req.op, &req.params) {
-        let k = if crate::assistant::director::on(d) {
-            Some(format!(
-                "request:{}",
-                crate::assistant::director::request_no()
-            ))
-        } else {
-            engine::turn_key(conv)
-        };
+        let k = Some(format!(
+            "request:{}",
+            crate::assistant::director::request_no()
+        ));
         crate::hands::taint(conv, k);
     }
     let req = &req;

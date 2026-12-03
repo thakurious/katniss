@@ -10,24 +10,10 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use super::orchestra::{FloorKind, FloorView, Waiting};
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    Question {
-        choices: Vec<String>,
-    },
+    Question { choices: Vec<String> },
     Preview,
-    /// After an announcement: yes starts the offered next step in a stream (`ask`), or runs an armed action whose
-    /// subject changed since the person's yes (`run`).
-    Offer {
-        task: i64,
-        run: bool,
-    },
-    /// A change one of Claude's other tools wants to make (D81): her turn waits for the yes, which answers `outside::answer`.
-    Gate {
-        gate: u64,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -63,9 +49,7 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 pub fn put(stream: Option<i64>, kind: Kind, title: &str, ask: &str) -> u64 {
     let mut s = lock();
     if let Some(st) = stream {
-        s.items.retain(|i| {
-            i.stream != Some(st) || matches!(i.kind, Kind::Offer { .. } | Kind::Gate { .. })
-        });
+        s.items.retain(|i| i.stream != Some(st));
     }
     s.next += 1;
     let id = s.next;
@@ -107,7 +91,7 @@ pub fn heard(stream: i64) {
         .items
         .iter()
         .rev()
-        .find(|i| i.stream == Some(stream) && !matches!(i.kind, Kind::Offer { .. }))
+        .find(|i| i.stream == Some(stream))
         .map(|i| i.id);
     if let Some(id) = id {
         if s.holder == Some(id) {
@@ -121,10 +105,6 @@ pub fn heard(stream: i64) {
 /// Nothing holds the floor (the visible tab has nothing waiting, A21.5): every item waits, none answers a bare yes.
 pub fn release() {
     lock().holder = None;
-}
-
-pub fn get(id: u64) -> Option<Item> {
-    lock().items.iter().find(|i| i.id == id).cloned()
 }
 
 pub fn holder() -> Option<Item> {
@@ -143,11 +123,6 @@ pub fn waiting() -> Vec<Item> {
         .collect()
 }
 
-#[cfg(test)]
-pub fn count() -> usize {
-    lock().items.len()
-}
-
 /// Takes an item off (answered, discarded); the floor is free when it held it.
 pub fn remove(id: u64) -> Option<Item> {
     let mut s = lock();
@@ -164,9 +139,7 @@ pub fn remove_stream(stream: i64) {
     let gone: Vec<u64> = s
         .items
         .iter()
-        .filter(|i| {
-            i.stream == Some(stream) && !matches!(i.kind, Kind::Offer { .. } | Kind::Gate { .. })
-        })
+        .filter(|i| i.stream == Some(stream))
         .map(|i| i.id)
         .collect();
     s.items.retain(|i| !gone.contains(&i.id));
@@ -191,7 +164,7 @@ pub fn of_stream(stream: i64) -> Option<Item> {
         .items
         .iter()
         .rev()
-        .find(|i| i.stream == Some(stream) && !matches!(i.kind, Kind::Offer { .. }))
+        .find(|i| i.stream == Some(stream))
         .cloned()
 }
 
@@ -212,99 +185,4 @@ pub fn next() -> Option<Item> {
         i.said_at = Some(Instant::now());
     }
     Some(n)
-}
-
-/// The oldest item waiting while the floor is free: the announcer offers it.
-pub fn free_head() -> Option<Item> {
-    let s = lock();
-    if s.holder.is_some() {
-        return None;
-    }
-    s.items.first().cloned()
-}
-
-/// The orchestrator's view.
-pub fn view() -> (Option<FloorView>, Vec<Waiting>) {
-    let s = lock();
-    let floor = s
-        .holder
-        .and_then(|h| s.items.iter().find(|i| i.id == h))
-        .map(|i| FloorView {
-            item: i.id,
-            stream: i.stream,
-            kind: match &i.kind {
-                Kind::Question { choices } => FloorKind::Question {
-                    choices: choices.clone(),
-                },
-                Kind::Preview | Kind::Gate { .. } => FloorKind::Preview,
-                Kind::Offer { .. } => FloorKind::Offer,
-            },
-            title: i.title.clone(),
-            said_secs: i.said_at.map_or(f64::MAX, |t| t.elapsed().as_secs_f64()),
-        });
-    let waiting = s
-        .items
-        .iter()
-        .filter(|i| Some(i.id) != s.holder)
-        .map(|i| Waiting {
-            item: i.id,
-            title: i.title.clone(),
-        })
-        .collect();
-    (floor, waiting)
-}
-
-#[cfg(test)]
-pub fn clear() {
-    let mut s = lock();
-    s.items.clear();
-    s.holder = None;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_floor_is_the_last_said_and_the_others_wait() {
-        clear();
-        let a = put(
-            Some(1),
-            Kind::Preview,
-            "Prompt for the auth thread",
-            "Send it?",
-        );
-        assert_eq!(holder().unwrap().id, a);
-        let b = put(Some(2), Kind::Preview, "Message to Jazer", "Send it?");
-        assert_eq!(holder().unwrap().id, b, "the newest said holds it");
-        assert_eq!(waiting().iter().map(|i| i.id).collect::<Vec<_>>(), vec![a]);
-        // A stream's new preview replaces its old one.
-        let b2 = put(
-            Some(2),
-            Kind::Preview,
-            "Message to Jazer (edited)",
-            "Send it?",
-        );
-        assert_eq!(count(), 2);
-        assert_eq!(holder().unwrap().id, b2);
-        // Answered: the floor is free, the other is offered next.
-        remove(b2);
-        assert!(holder().is_none());
-        assert_eq!(free_head().unwrap().id, a);
-        said(a);
-        assert_eq!(holder().unwrap().id, a);
-        let c = put(
-            Some(3),
-            Kind::Question {
-                choices: vec!["Redis".into()],
-            },
-            "Which store?",
-            "Redis or Postgres?",
-        );
-        assert_eq!(next().unwrap().id, a, "next goes to the oldest waiting");
-        assert_eq!(waiting().last().unwrap().id, c);
-        remove_stream(1);
-        assert!(holder().is_none());
-        clear();
-    }
 }

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 176 op-only, 46 excluded
+### Katniss (`katnissd`): 54 voice-ready, 176 op-only, 45 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -618,13 +618,12 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_turn` | — | — | — | none | — | excluded: the person's own words to her: the conversation itself, not an action she takes |
 | `assistant_answer` | — | — | — | none | — | excluded: the person's answer to her question or preview (D31): only the person sends it, never the model |
 | `assistant_stop` | — | — | — | none | — | excluded: the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it |
-| `outside_gate` | — | — | — | none | — | excluded: the hook of her own session asking whether one of Claude's other tools may run (D81): a read passes, a change waits for the person's yes |
+| `outside_gate` | — | — | — | none | — | excluded: the hook of her own session asking whether one of Claude's other tools may run (D81): a read passes, a change is held as a preview for the person's yes |
+| `outside_grant` | — | — | — | none | — | excluded: the person's yes to a held change by one of Claude's other tools (D81): run by the host when they say yes, never called by the model |
 | `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
 | `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
 | `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |
 | `assistant_drop` | — | — | — | none | — | excluded: the person ending one of her streams (the Assistant view's End); “drop the Slack one” runs it without the model |
-| `assistant_split` | — | — | — | none | — | excluded: her own stream_split tool: one request's independent parts handed to new streams, not an action the person takes |
-| `assistant_note` | — | — | — | none | — | excluded: her own stream_note tool: a fact handed from one of her streams to another, not an action the person takes |
 | `assistant_say` | — | — | — | none | — | excluded: her own say tool: a short line of hers spoken now while she works (A22.5), not an action the person takes |
 | `console_attach` | — | — | — | none | — | excluded: the person's own attachments for their next typed request (the paperclip, Ctrl V; D59): attaching is the person's act, never hers |
 | `console_detach` | — | — | — | none | — | excluded: takes off one of the person's own attachments (the chip's ×) |

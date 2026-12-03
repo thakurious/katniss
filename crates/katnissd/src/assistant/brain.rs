@@ -13,24 +13,6 @@ use std::time::{Duration, Instant};
 
 use katniss_llm::assistant as model;
 
-pub struct Spec {
-    pub claude_bin: String,
-    pub config_dir: PathBuf,
-    /// `llm-runs/`.
-    pub cwd: PathBuf,
-    pub model: String,
-    pub effort: String,
-    /// A private directory for this conversation's system prompt and MCP config.
-    pub dir: PathBuf,
-    pub katniss_bin: PathBuf,
-    pub conversation: i64,
-    pub dry_run: bool,
-    /// Her styled sentences can be spoken ([sarcastic], [happy], …): her prompt says so.
-    pub styles: bool,
-    /// Her voice plays sounds ([sigh], [chuckle], …, D63): her prompt says so.
-    pub sounds: bool,
-}
-
 pub struct Brain {
     child: Child,
     stdin: ChildStdin,
@@ -64,36 +46,6 @@ pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
 }
 
 impl Brain {
-    pub fn start(s: &Spec) -> Result<Self, String> {
-        katniss_core::paths::ensure_private_dir(&s.dir).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&s.cwd).map_err(|e| e.to_string())?;
-        let system_file = s.dir.join("system.md");
-        let mcp_file = s.dir.join("mcp.json");
-        let mut system = model::SYSTEM.to_string();
-        system.push_str(&model::samples(super::ack::roll()));
-        if s.dry_run {
-            system.push_str(model::TRY_OUT);
-        }
-        if s.styles {
-            system.push_str(model::STYLES);
-        }
-        if s.sounds {
-            system.push_str(model::SOUNDS);
-        }
-        write_private(&system_file, &system)?;
-        write_private(
-            &mcp_file,
-            &model::mcp_config(&s.katniss_bin, s.conversation, s.dry_run).to_string(),
-        )?;
-        let args = model::args(&model::Brain {
-            model: &s.model,
-            effort: &s.effort,
-            system_file: &system_file,
-            mcp_config: &mcp_file,
-        });
-        Self::spawn(&s.claude_bin, &s.config_dir, &s.cwd, &args)
-    }
-
     /// Starts `claude` with these arguments in the assistant's account, without an API key, in `cwd`.
     pub fn spawn(
         claude_bin: &str,

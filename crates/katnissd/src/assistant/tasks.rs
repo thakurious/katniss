@@ -199,13 +199,6 @@ pub fn set_condition(db: &Connection, id: i64, c: &Value) {
     );
 }
 
-pub fn set_stream(db: &Connection, id: i64, stream: i64) {
-    let _ = db.execute(
-        "UPDATE assistant_tasks SET stream = ?2 WHERE id = ?1",
-        params![id, stream],
-    );
-}
-
 /// Whether `event` was seen for this task already; records it when not (a task ignores an event it has seen).
 pub fn seen(db: &Connection, id: i64, event: &str) -> bool {
     let list: Vec<String> = db

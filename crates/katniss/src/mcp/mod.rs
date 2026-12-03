@@ -207,15 +207,6 @@ impl Server {
     }
 
     /// The voice assistant's tools (`assistant.rs`) instead of the agents'.
-    pub fn assistant(mut self) -> Self {
-        self.tools = assistant::all();
-        self.instructions = assistant::INSTRUCTIONS;
-        self.compact = true;
-        self.core = Some(assistant::CORE);
-        self
-    }
-
-    /// The director's tools (A22.5): hers, with her topics and `say`, without the streams' tools.
     /// Adds the tool for her hands (`assistant.system_control`, D66).
     pub fn with_system_control(mut self) -> Self {
         self.tools.extend(assistant::system_control());
@@ -234,6 +225,7 @@ impl Server {
         self
     }
 
+    /// Her tools (A22.5): the agents' tools, her topics, `say`, her memory and the machine.
     pub fn director(mut self) -> Self {
         self.tools = assistant::director();
         self.instructions = assistant::INSTRUCTIONS;
@@ -425,7 +417,6 @@ const MAX_PARALLEL: usize = 6;
 const IN_ORDER: &[&str] = &[
     "ask_person",
     "say",
-    "stream_note",
     "answer_preview",
     "routine_ask",
     "routine_note",
@@ -596,7 +587,6 @@ pub fn run(
     paths: &katniss_core::paths::Paths,
     dry_run: bool,
     assistant: Option<i64>,
-    director: bool,
     routine: Option<(i64, i64)>,
 ) -> anyhow::Result<std::process::ExitCode> {
     let config = katniss_core::settings::load(paths)?;
@@ -619,11 +609,7 @@ pub fn run(
         return Ok(std::process::ExitCode::SUCCESS);
     }
     if assistant.is_some() {
-        server = if director {
-            server.director()
-        } else {
-            server.assistant()
-        };
+        server = server.director();
         if config.assistant.self_care {
             server = server.with_self_care();
         }

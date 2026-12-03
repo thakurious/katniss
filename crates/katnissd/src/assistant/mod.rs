@@ -12,7 +12,6 @@
 pub mod ack;
 pub mod announce;
 pub mod brain;
-pub mod context;
 pub mod director;
 pub mod engine;
 pub mod fast;

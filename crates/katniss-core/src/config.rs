@@ -464,8 +464,6 @@ pub struct Assistant {
     pub effort: String,
     /// Conversations are kept this many days, redacted, then deleted (D36); never in the vault or the index.
     pub keep_days: u32,
-    /// Her model process exits after this long without a turn (A17.3: 3 minutes).
-    pub idle_secs: u64,
     /// She speaks her replies (voice and the panel); the CLI asks for it with `--speak`. Off: text only.
     pub speak: bool,
     /// Her console stays minimized in her pill until the pointer is on it (A28.3); answers and questions don't open it.
@@ -503,15 +501,8 @@ pub struct Assistant {
     pub name_grace_secs: u64,
     /// The talk key and her name record at most this many seconds of one request (the speech helpers refuse over 120).
     pub hold_max_secs: u64,
-    /// How many streams of conversation may think at once (A18.3; spike P1 measures it). A request over the limit
-    /// waits for the next free one.
-    pub streams_max: usize,
     /// A watch ends after this many hours if its subject hasn't settled (A18.6).
     pub watch_hours: u64,
-    /// `director` (A22, D56: one session a day in which the model decides what was meant, the topic, the tools and
-    /// the console; the host relays and keeps the rails) or `streams` (A18's routing by the host, until A22's
-    /// acceptance removes it).
-    pub mode: String,
     /// The director's session is compacted (a carry-over she writes, a fresh session) once a request's context passes
     /// this many tokens (A22.3). Her prompt and tool list alone are ~70 k of it, so 120 k left room for ~50 k of
     /// conversation: 24 compactions in the day of 2026-12-01 (audit), each one losing detail. 140 k keeps ~60 k of headroom
@@ -538,7 +529,6 @@ impl Default for Assistant {
             // D56 (8): Sonnet at high effort for good.
             effort: "high".into(),
             keep_days: 7,
-            idle_secs: 180,
             speak: true,
             console_mini: false,
             self_care: false,
@@ -553,9 +543,7 @@ impl Default for Assistant {
             sentence_pause_secs: 1,
             name_grace_secs: 4,
             hold_max_secs: 120,
-            streams_max: 4,
             watch_hours: 24,
-            mode: "director".into(),
             compact_tokens: 140_000,
             ears: "parakeet".into(),
             ears_words: String::new(),
@@ -866,12 +854,6 @@ impl Config {
         }
         if !(1..=90).contains(&self.assistant.keep_days) {
             return Err(bad("assistant.keep_days", "expected 1 to 90 days".into()));
-        }
-        if !(30..=3600).contains(&self.assistant.idle_secs) {
-            return Err(bad(
-                "assistant.idle_secs",
-                "expected 30 to 3600 seconds".into(),
-            ));
         }
         if self.llm.models.assistant.trim().is_empty() {
             return Err(bad("llm.models.assistant", "is empty".into()));

@@ -81,13 +81,8 @@ fn silence_line(n: usize) -> String {
             return l;
         }
     }
-    let pool = super::narrate::still(0, None);
+    let pool = super::narrate::still();
     pool[(now() as usize + n) % pool.len()].clone()
-}
-
-/// Whether the director runs her (`assistant.mode`).
-pub fn on(d: &Daemon) -> bool {
-    eng::config(d).assistant.mode == "director"
 }
 
 /// Today's session.
@@ -133,7 +128,7 @@ struct Req {
     replace: bool,
     /// What waited for the person's answer in the topic in front when their words arrived: hers to answer for them
     /// with `answer_preview` when their words answer it (D57 (2)).
-    gate: Option<(i64, Vec<Proposal>)>,
+    gate: Option<Vec<(i64, Proposal)>>,
     /// Typed in the console (A23, D58): it stays in the tab in front, and what it asks runs without a yes.
     text: bool,
     /// What the person attached to it (A24, D59): file paths.
@@ -144,8 +139,8 @@ struct Req {
 
 /// The preview the running turn may answer for the person (D57 (2)): set from the person's own request, used once.
 struct Gate {
-    conv: i64,
-    proposals: Vec<Proposal>,
+    /// Every preview that waited, in any topic, each with the topic it waits in (the order her note numbers them).
+    proposals: Vec<(i64, Proposal)>,
     heard: String,
     used: bool,
 }
@@ -850,9 +845,6 @@ fn fresh_topic(d: &Arc<Daemon>, title: &str) -> Result<i64, String> {
 /// The person's new tab (`console_new_tab`, A23): an empty topic they opened, kept until they close it; named by the
 /// title given, else by her first title in it.
 pub fn new_tab(d: &Arc<Daemon>, title: Option<&str>) -> Result<i64, String> {
-    if !on(d) {
-        return Err("New tabs are the director's topics: switch \"How Katniss understands you\" to the director.".into());
-    }
     let id = fresh_topic(d, title.unwrap_or(NEW_TAB))?;
     if title.is_none() {
         lock(&DIR).placeholders.push(id);
@@ -1459,6 +1451,8 @@ pub fn begin(d: &Arc<Daemon>, id: u64, p: &Map<String, Value>, tx: &Tx) -> Value
         if crate::trace::on_ac() {
             crate::clips::warm_styles(d);
         }
+        // Her own first words and the "no" lines, rendered ahead (once per voice) so they start at once.
+        crate::clips::warm(d, super::ack::director_lines());
     }
     {
         let mut convs = lock(&ENGINE.convs);
@@ -1509,58 +1503,6 @@ pub fn turn(
     };
     let vis = *lock(&eng::VISIBLE);
     let waiting = floor::of_stream(vis);
-    let preview = waiting
-        .as_ref()
-        .is_some_and(|i| matches!(i.kind, floor::Kind::Preview));
-    let laptop = !source.starts_with("phone");
-    // Changes one of Claude's other tools wants to make wait on this yes (D81): her running turn is blocked on them, side
-    // by side when she asked for several at once, and one yes or no answers them all (a preview in the topic in front
-    // keeps its own yes).
-    if laptop && !preview && (eng::is_yes(text) || eng::is_no(text)) {
-        let yes = eng::is_yes(text);
-        let mut items: Vec<floor::Item> = floor::holder().into_iter().collect();
-        items.extend(floor::waiting());
-        let gates: Vec<(u64, u64, Option<i64>)> = items
-            .iter()
-            .filter_map(|i| match i.kind {
-                floor::Kind::Gate { gate } => Some((gate, i.id, i.stream)),
-                _ => None,
-            })
-            .collect();
-        if !gates.is_empty() {
-            let mut heard = false;
-            for (gate, item, _) in &gates {
-                heard |= super::outside::answer(*gate, yes);
-                floor::remove(*item);
-            }
-            eng::attention_changed();
-            return if heard {
-                proto::ok(
-                    id,
-                    json!({"conversation": gates[0].2, "answered": true, "said": "", "director": true}),
-                )
-            } else {
-                proto::err(
-                    Some(id),
-                    Code::NotFound,
-                    "That change isn't waiting any more.",
-                )
-            };
-        }
-    }
-    // "yes to both", "send all of them", "cancel them all": every waiting preview, in every topic, at once. Said for
-    // one thing it is the same as a yes. What names a topic or a condition ("all except the Jira one") goes to her.
-    if laptop {
-        if let Some(yes) = super::orchestra::plural_answer(text) {
-            if let Some(r) = answer_all(d, id, yes, text, source, tx) {
-                return r;
-            }
-        }
-    }
-    // A bare "yes" is the laptop's confirm; on the phone a preview is answered by its own button, by id (A33.4).
-    if preview && laptop && (eng::is_yes(text) || eng::is_no(text)) {
-        return decide(d, id, vis, eng::is_yes(text), text, source, tx);
-    }
     let mut notes = Vec::new();
     // With full control (D71) the app's own turns are the person's at the laptop: nothing is held back for being on a phone. A Shortcut's never.
     let phone_full =
@@ -1604,35 +1546,47 @@ yes): do it, then say what you did; don't ask \"Send it?\". Ask only when you ca
                 i.ask
             ));
         }
-        Some(floor::Kind::Preview) => {
-            let i = waiting.clone().unwrap_or_else(|| unreachable!());
-            replace = true;
-            let proposals = lock(&ENGINE.convs)
-                .get(&vis)
-                .and_then(|c| c.turn.as_ref())
-                .filter(|t| t.state == State::Confirm)
-                .map(|t| t.proposals.clone())
-                .unwrap_or_default();
-            let listed = if proposals.len() > 1 {
-                proposals
-                    .iter()
-                    .enumerate()
-                    .map(|(n, p)| format!("{}) {}", n + 1, p.title()))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            } else {
-                i.title.clone()
-            };
-            notes.push(format!(
-                "Waiting in topic {vis} for their yes: {listed}. If their words answer it, call answer_preview (with \
-`which` for only some of them); if they change one, make the changed preview (the one it replaces is dropped for you; the \
-others keep waiting); if it's about something else, they keep waiting."
-            ));
-            if !proposals.is_empty() {
-                gate = Some((vis, proposals));
+        Some(floor::Kind::Preview) => replace = true,
+        _ => {}
+    }
+    // Every preview waiting for their yes, in any topic (the one in front first): hers to answer for them with
+    // `answer_preview` when their words answer it ("yes", "yes to both", "go ahead with the Slack one, not the Jira one").
+    let mut waiting_on: Vec<(i64, Proposal)> = Vec::new();
+    {
+        let mut convs: Vec<i64> = vec![vis];
+        let mut items: Vec<floor::Item> = floor::holder().into_iter().collect();
+        items.extend(floor::waiting());
+        for i in items {
+            if let (floor::Kind::Preview, Some(c)) = (&i.kind, i.stream) {
+                if !convs.contains(&c) {
+                    convs.push(c);
+                }
             }
         }
-        _ => {}
+        let all = lock(&ENGINE.convs);
+        for c in convs {
+            if let Some(t) = all
+                .get(&c)
+                .and_then(|x| x.turn.as_ref())
+                .filter(|t| t.state == State::Confirm)
+            {
+                waiting_on.extend(t.proposals.iter().map(|p| (c, p.clone())));
+            }
+        }
+    }
+    if !waiting_on.is_empty() {
+        let listed = waiting_on
+            .iter()
+            .enumerate()
+            .map(|(n, (c, p))| format!("{}) {} (topic {c})", n + 1, p.title()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        notes.push(format!(
+            "Waiting for their yes: {listed}. If their words answer them, call answer_preview (with `which` for only \
+some, by number); if they change one, make the changed preview (the one it replaces is dropped for you; the others keep \
+waiting); if it's about something else, they keep waiting."
+        ));
+        gate = Some(waiting_on);
     }
     enqueue(
         d,
@@ -1705,49 +1659,6 @@ fn outcomes(results: &[Value]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-/// A yes or no for several waiting things together (`orchestra::plural_answer`): every preview of every topic, and a waiting
-/// change of one of Claude's other tools. `None` when nothing waits, so the words go to her.
-fn answer_all(
-    d: &Arc<Daemon>,
-    id: u64,
-    yes: bool,
-    text: &str,
-    source: &str,
-    tx: &Tx,
-) -> Option<Value> {
-    let mut items: Vec<floor::Item> = floor::holder().into_iter().collect();
-    items.extend(floor::waiting());
-    items.retain(|i| {
-        matches!(i.kind, floor::Kind::Preview | floor::Kind::Gate { .. }) && i.stream.is_some()
-    });
-    if items.is_empty() {
-        return None;
-    }
-    let (mut results, mut said, mut conv) = (Vec::new(), Vec::new(), None);
-    for i in &items {
-        let Some(c) = i.stream else { continue };
-        conv = Some(c);
-        if let floor::Kind::Gate { gate } = i.kind {
-            super::outside::answer(gate, yes);
-            floor::remove(i.id);
-            continue;
-        }
-        let r = decide(d, id, c, yes, text, source, tx);
-        if let Some(rs) = r["results"].as_array() {
-            results.extend(rs.iter().cloned());
-        }
-        if let Some(w) = r["said"].as_str() {
-            said.push(w.to_string());
-        }
-    }
-    eng::attention_changed();
-    Some(proto::ok(
-        id,
-        json!({"conversation": conv, "results": results, "said": said.join(" "), "turn": 0,
-               "director": true, "answered": items.len()}),
-    ))
 }
 
 /// The person's yes or no to the previews of the topic in front (D31): run by the host now; she says what came of it.
@@ -1863,10 +1774,7 @@ pub fn busy() -> bool {
 }
 
 /// The person said stop (the Island's Stop, the key let go): her running turn is cut short.
-pub fn stopped(d: &Daemon) {
-    if !on(d) {
-        return;
-    }
+pub fn stopped(_d: &Daemon) {
     let mut g = lock(&DIR);
     if g.running.is_some() {
         g.interrupt = true;
@@ -1946,7 +1854,7 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
             .map(|n| n as usize)
             .collect()
     });
-    let (gate_conv, wanted, person_said, running) = {
+    let (wanted, person_said, running) = {
         let mut g = lock(&DIR);
         let running = g.running.ok_or("there is no turn of theirs to answer in")?;
         let gate = g.gate.as_mut().ok_or(
@@ -1955,7 +1863,7 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
         if gate.used {
             return Err("You answered it already in this turn.".into());
         }
-        let wanted: Vec<Proposal> = match &which {
+        let wanted: Vec<(i64, Proposal)> = match &which {
             Some(w) if !w.is_empty() => gate
                 .proposals
                 .iter()
@@ -1974,22 +1882,26 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
         // Each answered once: what is left keeps waiting and may still be answered in this turn.
         gate.proposals.retain(|p| !wanted.contains(p));
         gate.used = gate.proposals.is_empty();
-        (gate.conv, wanted, gate.heard.clone(), running)
+        (wanted, gate.heard.clone(), running)
     };
     // Where the waiting previews are now: still in their topic's turn, or carried into hers when she moved there.
+    let topics: Vec<i64> = {
+        let mut t: Vec<i64> = wanted.iter().map(|(c, _)| *c).collect();
+        t.sort_unstable();
+        t.dedup();
+        t
+    };
     let found: Vec<Proposal> = {
         let mut convs = lock(&ENGINE.convs);
         let mut found = Vec::new();
-        for id in [gate_conv, running] {
-            if let Some(t) = convs.get_mut(&id).and_then(|c| c.turn.as_mut()) {
-                t.proposals.retain(|pr| {
-                    if wanted.contains(pr) && !found.contains(pr) {
-                        found.push(pr.clone());
-                        false
-                    } else {
-                        true
+        for (home, pr) in &wanted {
+            for id in [*home, running] {
+                if let Some(t) = convs.get_mut(&id).and_then(|c| c.turn.as_mut()) {
+                    if let Some(at) = t.proposals.iter().position(|x| x == pr) {
+                        found.push(t.proposals.remove(at));
+                        break;
                     }
-                });
+                }
             }
         }
         found
@@ -1998,7 +1910,9 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
         return Err("That preview isn't waiting any more.".into());
     }
     lock(&DIR).carried.retain(|pr| !found.contains(pr));
-    floor::remove_stream(gate_conv);
+    for c in &topics {
+        floor::remove_stream(*c);
+    }
     let done = eng::run_answer(d, yes, &found);
     // Her reading of their words, kept with the turn (`assistant_turns.timing`) and traced.
     let record = json!({"yes": yes, "words": words, "person_said": person_said, "titles": done.titles,
@@ -2010,9 +1924,9 @@ pub fn answer_preview(d: &Arc<Daemon>, p: &Map<String, Value>) -> Result<Value, 
     {
         t.timing.insert("answered_preview".into(), record);
     }
-    // The topic's waiting turn is answered (when it isn't the one she is in).
-    if gate_conv != running {
-        eng::update(gate_conv, "state", json!({}), |t| {
+    // Each topic's waiting turn is answered (when it isn't the one she is in).
+    for c in topics.into_iter().filter(|c| *c != running) {
+        eng::update(c, "state", json!({}), |t| {
             if t.state == State::Confirm && t.proposals.is_empty() {
                 t.state = if done.failed {
                     State::Error
@@ -2107,8 +2021,7 @@ fn run_one(d: &Arc<Daemon>, req: Req) {
             .gate
             .clone()
             .filter(|_| req.why == Why::Person)
-            .map(|(conv, proposals)| Gate {
-                conv,
+            .map(|proposals| Gate {
                 proposals,
                 heard: req.heard.clone(),
                 used: false,
@@ -3141,7 +3054,7 @@ pub fn spawn_keeper(d: Arc<Daemon>) {
 fn knowledge_due(d: &Arc<Daemon>) -> Option<&'static str> {
     use chrono::{TimeZone, Timelike};
     let cfg = eng::config(d);
-    if cfg.assistant.mode != "director" || !cfg.llm.enabled || !crate::trace::on_ac() {
+    if !cfg.llm.enabled || !crate::trace::on_ac() {
         return None;
     }
     let hour = d.clock.tz.timestamp_opt(now(), 0).single()?.hour();

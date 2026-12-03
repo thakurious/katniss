@@ -282,7 +282,6 @@ pub fn mcp_config(katniss_bin: &Path, session_conversation: i64, dry_run: bool) 
         "mcp".to_string(),
         "--scope".into(),
         "assistant".into(),
-        "--director".into(),
         "--conversation".into(),
         session_conversation.to_string(),
     ];
@@ -400,14 +399,7 @@ mod tests {
         let m = mcp_config(Path::new("/bin/katniss"), 7, false);
         assert_eq!(
             m["mcpServers"]["katniss"]["args"],
-            json!([
-                "mcp",
-                "--scope",
-                "assistant",
-                "--director",
-                "--conversation",
-                "7"
-            ])
+            json!(["mcp", "--scope", "assistant", "--conversation", "7"])
         );
         let i: Value = serde_json::from_str(&interrupt("int-1")).unwrap();
         assert_eq!(i["request"]["subtype"], "interrupt");

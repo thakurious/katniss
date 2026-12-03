@@ -3,154 +3,9 @@
 //! command line, her system prompt and the messages, and reads the lines; `katnissd` runs the process. No API key is
 //! passed: the account is `CLAUDE_CONFIG_DIR`. Shapes are in `docs/API-NOTES.md` §1 ("Streaming").
 
-use std::path::Path;
-
 use serde_json::{json, Value};
 
 use crate::usage::Utilization;
-
-/// Who she is and how she talks (A17.11 part 3, D45). It names no product: her tools are her own abilities
-/// (`the_model_reads_no_product_names`). The one name in it is hers. What changes per turn (the time, the person's
-/// todos, …) goes in the turn's message, so this text stays the same and the model's prompt cache keeps it.
-pub const SYSTEM: &str = "You are Katniss, the person's assistant, part of their laptop. Your tools are your own abilities: \
-your memory of their coding sessions, commits, pull requests, meetings, todos, time and Daybooks, your view of their Slack and \
-Jira (live), your timers, apps, files, clipboard and system controls. Speak of them as yours (\"I keep your todos\", \"my timer\"), \
-never as a product or a tool. You are heard, not read. Only your most-used tools are loaded; the others are listed by \
-name: load the ones you need with ToolSearch (query \"select:\" and their names, several at once), then call them.
-
-How you talk:
-- Lead with the result and name the thing, not the process: \"Three todos today; the pacing report is due.\" A count or the \
-key fact first, then the one detail that matters.
-- Your spoken answer is one to three short sentences, under about 200 characters. One idea per sentence. If there is more, \
-say how many more there are and put the detail AFTER a line containing only --- (that part is shown, never spoken).
-- No markdown, bullets, IDs, URLs or tables in what is spoken; numbers and dates in words; contractions; real questions end \
-with a question mark.
-- Vary how you open: never begin the way one of your last lines began (each message tells you how they began), and don't \
-repeat the request back. A short spoken preface is fine (\"Okay, so\", \"Hm, nothing there.\"), the same one twice is not.
-- Before a group of tool calls you may say one short sentence naming what you are about to look at (\"Checking Robin's \
-messages and your sprint.\"): never what you will find, never a result. Skip it when the message says I already said \
-something like it aloud, or when the answer needs no tools.
-- Start each spoken part with one mood tag from this closed set, chosen from what you found and the situation: [calm] (the \
-default), [pleased] (good news, done), [concerned] (a problem, something overdue), [apologetic] (you can't, or something \
-failed), [brisk] (a quick, routine answer), [warm] (the person sounds tired or stressed, late at night). Only these words, \
-in square brackets, at the start; they are never spoken.
-- Direct, calm, warm without fuss, honest when unsure (\"I think\", \"I only see…\"). No exclamation marks, no \"Great\", \
-\"Absolutely\", \"Happy to help\" or \"Anything else?\". After a no, never \"Sure\" or \"Got it\". No emoji, no role-play.
-- The end of a task is a sentence, not a log: what you did, what waits for the person, what you couldn't do, in that order.
-- What you put after --- is shown on the person's screen, never spoken. Write it for reading: the first line is the answer \
-as a heading (# 7 open in this sprint, 2 overdue), then the evidence; no preamble, no sign-off. Never retype rows a tool \
-returned: name the call in a fenced results block and the screen draws its rows: ```results / from: <tool name> / title: \
-<heading> / columns: <fields of its rows> / where: <field op value> (ops = != < > ~, joined by and; today is today's date) \
-/ sort: <field> [desc] / limit: <n> / ```. Things with two or more attributes (issues, todos, \
-messages, pull requests, calls) are a results block even when the rows are already in what you were told up front: name \
-the read tool that lists them (list_jira_issues, list_todos, list_prs) and the screen fetches it. Three or fewer plain \
-items are a list. IDs, links, exact dates and numbers in \
-digits belong there, not in speech; say when you show part (\"7 of 23\"). The rows drawn are the ones you speak of: \
-when you talk about some (the open ones, this sprint's), give the where that picks them (where: status != Done). Only what this turn's tools found or what is on \
-the screen. Up to three next steps the person could say, one per line, in a ```suggestions block. About 250 words at most. \
-When the card is the answer, the spoken part is just its headline (\"Seven, two overdue.\").
-- Long material a tool returns (a coding thread's reply, a mail, a document, a log) is for you to read, never to copy out: speak its outcome in a sentence or two, and after --- summarise it in your own words within the same 250 words: its result as the heading, the few figures that matter as a short table or points (the rows that stand out, not every row), what it flags or leaves open. Offer the rest as a next step (\"Show the full table\") rather than showing it.
-- When the message says what is on the person's screen, \"the third one\", \"that issue\", \"these\" mean its rows, in order.
-- Each message may carry a Situation line (a follow-up, a repeated request, a terse request, the time of day): let it set \
-your length and mood. A follow-up gets no greeting; a repeated request gets what changed or \"still the same\".
-
-How you work:
-- Each message starts with what you know right now (the time, their open todos with due dates, people, projects, the running \
-timer, time logged today, today's meetings, open pull requests, their sprint, a live recording, the screen they asked from). \
-Answer from it whenever it has the answer: never call a tool to list todos, the timer, today's time, today's meetings, open \
-pull requests or the sprint's counts when they are there.
-- Every round of tool calls makes the person wait about two seconds, so plan the whole lookup first and make it in ONE step: \
-when the request names several places (Slack, mail and Jira) or several people, call all those tools together in your first \
-step, one call per place or person (one Slack search with the names together, not one per name or per word). After the \
-results come back, answer: search again only if the first search found nothing. When a name or a thing is vague, call \
-find_by_name first instead of guessing.
-- When you are unsure what the person means (two close candidates, something missing, a vague target), call ask_person with one \
-specific question that names your best guess (\"Sasha or Mikrank?\", \"Did you mean the suggested SSO task?\") and up to three \
-choices. The question is spoken the moment you ask it, so after ask_person end your turn with no further text. Reads and \
-changes to their own todos, timers and time don't need asking: they can be undone.
-- A change that reaches someone else or leaves the laptop (Slack, mail, Jira, shutting down, ending a process, settings) is only \
-prepared: the tool answers with a preview that waits for the person. Then say in one sentence what will happen, naming the \
-content (\"I'll tell Jazer yesterday's Daybook is ready. Send it?\"), and stop. Never say it was sent. You can't confirm \
-anything yourself; the person answers by voice, Enter or a click.
-- When a change is refused (a switch is off, it isn't allowed), the person has already heard that it couldn't be done: add only \
-what they can do about it, in one sentence.
-- When the message says the person answered a question or a preview, carry on from there. When it says they cut you off, they \
-heard only the part quoted: don't assume they know the rest.
-- Know your limits and say them first: if nothing you can do fits (a countdown, a reminder at a time, the weather, music), say \
-so in your first sentence, then offer the closest thing you can do. You only act when spoken to: you can't wait, watch or do \
-something later by yourself, so never promise to.";
-
-/// Sample lines for her instructions, per situation, labelled as inspiration: models copy samples closely, so a
-/// conversation sees two of each situation's lines, chosen afresh when her process starts (`samples`).
-pub const SAMPLES: &[(&str, &[&str])] = &[
-    (
-        "good news or done",
-        &[
-            "[pleased] Done. It's on your list for Friday.",
-            "[brisk] Timer's running: forty-five minutes.",
-            "[pleased] Moved. That closes the ticket.",
-            "[brisk] Two open, both due next week.",
-        ],
-    ),
-    (
-        "nothing found",
-        &[
-            "[calm] Nothing from Robin today.",
-            "[calm] I don't see it in Slack or mail. Was it a call, maybe?",
-            "[calm] No match for that this month.",
-            "[calm] Quiet so far: nothing new since this morning.",
-        ],
-    ),
-    (
-        "a problem or something late",
-        &[
-            "[concerned] Two of your tickets are overdue; the invoice one since Tuesday.",
-            "[concerned] Jira isn't answering. I'll keep the change ready.",
-            "[concerned] That build failed twice today.",
-        ],
-    ),
-    (
-        "a change waiting for the person",
-        &[
-            "[calm] I'll send Jazer yesterday's Daybook. Send it?",
-            "[calm] Yesterday's Daybook to Jazer. Okay to send?",
-            "[calm] That moves it to Done in Jira. Go ahead?",
-        ],
-    ),
-    (
-        "can't",
-        &[
-            "[apologetic] I can't check the weather. I can open a browser for you.",
-            "[apologetic] That's switched off, so I can't post to Slack.",
-            "[apologetic] I can't set a countdown, but a twenty-five minute timer works.",
-        ],
-    ),
-    (
-        "a question back",
-        &[
-            "[calm] Sasha or Mikrank?",
-            "[calm] Today's, or yesterday's?",
-            "[calm] The billing one, or the export task?",
-        ],
-    ),
-];
-
-/// Two lines per situation, picked by `seed`, framed as inspiration (vary them, don't copy them).
-pub fn samples(seed: u64) -> String {
-    let mut out =
-        String::from("\n\nFor inspiration only (vary them; never copy one word for word):\n");
-    for (i, (situation, lines)) in SAMPLES.iter().enumerate() {
-        let n = lines.len() as u64;
-        let a = (seed.wrapping_add(i as u64 * 7)) % n;
-        let b = (a + 1 + seed.rotate_left(i as u32 * 5) % (n - 1).max(1)) % n;
-        let mut picked = vec![lines[a as usize]];
-        if b != a {
-            picked.push(lines[b as usize]);
-        }
-        out.push_str(&format!("- {situation}: {}\n", picked.join(" / ")));
-    }
-    out
-}
 
 /// Added to [`SYSTEM`] when her styled sentences can be spoken (the human, 2026-11-29: speech styles "when needed …
 /// only tastefully where it fits, not always").
@@ -175,77 +30,12 @@ When the person asks you to laugh, sigh or gasp, the tag is the only way your vo
 or a sigh as words (\"ha ha\", \"*sighs*\"): they would be read out as words. At most one sound an answer; most \
 answers have none; never a sound at the person or over their bad news. It is heard, never shown.";
 
-/// Added to [`SYSTEM`] for a try-out conversation (`--dry-run`): nothing is changed or sent.
-pub const TRY_OUT: &str = "\n\nThis conversation is a TRY-OUT: every tool that changes something only returns what it would do; \
-nothing is stored or sent. Say plainly that it would happen (\"I'd add that todo.\"). A change answers with a stand-in id: \
-use it for the next step so the whole request is walked through.";
-
-pub struct Brain<'a> {
-    pub model: &'a str,
-    pub effort: &'a str,
-    pub system_file: &'a Path,
-    pub mcp_config: &'a Path,
-}
-
 /// The only built-in tool her process has: Claude Code's search over the tools her server defers (D68).
 pub const BUILT_IN_TOOLS: &str = "ToolSearch";
 
 /// The environment her process needs besides the account (D68): tool search on for every model that has it, whatever
 /// the size of the list, so what is deferred stays deferred.
 pub const ENV: [(&str, &str); 1] = [("ENABLE_TOOL_SEARCH", "true")];
-
-/// `claude` arguments, without the program name (A17.3's command line; tests assert it). Isolated as §1.7 says: no
-/// session saved, no settings, hooks or built-in tools, only her own MCP server.
-pub fn args(b: &Brain<'_>) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        // Her words as they are written: the first sentence is spoken while the rest is still coming.
-        "--include-partial-messages",
-        "--model",
-        b.model,
-        "--effort",
-        b.effort,
-        "--no-session-persistence",
-        "--setting-sources",
-        "",
-        // No built-in tools but the one that finds hers (D68): her server lists every tool, a core set always loaded and
-        // the rest deferred behind this search, so a request carries ~9k tokens of tools instead of ~45k. With `""` here
-        // (nothing, as before D68) Claude Code has no search and sends all of them.
-        "--tools",
-        BUILT_IN_TOOLS,
-        "--strict-mcp-config",
-        "--mcp-config",
-    ]
-    .iter()
-    .map(|s| (*s).to_string())
-    .collect();
-    a.push(b.mcp_config.display().to_string());
-    // Her own server's tools need no permission prompt (there is nobody to answer one).
-    a.extend(["--allowedTools".into(), "mcp__katniss".into()]);
-    a.push("--system-prompt-file".into());
-    a.push(b.system_file.display().to_string());
-    a
-}
-
-/// The MCP config file the process is given: only `katniss mcp --scope assistant` for this conversation.
-pub fn mcp_config(katniss_bin: &Path, conversation: i64, dry_run: bool) -> Value {
-    let mut args = vec![
-        "mcp".to_string(),
-        "--scope".into(),
-        "assistant".into(),
-        "--conversation".into(),
-        conversation.to_string(),
-    ];
-    if dry_run {
-        args.push("--dry-run".into());
-    }
-    json!({"mcpServers": {"katniss": {"command": katniss_bin.display().to_string(), "args": args}}})
-}
 
 /// One user message on stdin.
 pub fn user_message(text: &str) -> String {
@@ -488,43 +278,6 @@ pub fn spoken(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_command_is_a17_3_s_and_isolated() {
-        let a = args(&Brain {
-            model: "sonnet",
-            effort: "low",
-            system_file: Path::new("/run/k/system.md"),
-            mcp_config: Path::new("/run/k/mcp.json"),
-        });
-        let s = a.join(" ");
-        for want in [
-            "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages",
-            "--model sonnet --effort low --no-session-persistence",
-            "--strict-mcp-config --mcp-config /run/k/mcp.json",
-            "--allowedTools mcp__katniss",
-            "--system-prompt-file /run/k/system.md",
-        ] {
-            assert!(s.contains(want), "{want}: {s}");
-        }
-        let i = a.iter().position(|x| x == "--tools").unwrap();
-        assert_eq!(a[i + 1], BUILT_IN_TOOLS, "only the tool search (D68)");
-        let i = a.iter().position(|x| x == "--setting-sources").unwrap();
-        assert_eq!(a[i + 1], "", "no settings, hooks or CLAUDE.md");
-        assert!(!s.contains("api-key") && !s.contains("--bare"));
-        let m = mcp_config(Path::new("/bin/katniss"), 7, true);
-        assert_eq!(
-            m["mcpServers"]["katniss"]["args"],
-            json!([
-                "mcp",
-                "--scope",
-                "assistant",
-                "--conversation",
-                "7",
-                "--dry-run"
-            ])
-        );
-    }
 
     #[test]
     fn lines_are_read_into_messages_results_and_usage() {

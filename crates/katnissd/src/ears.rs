@@ -1099,8 +1099,8 @@ fn voice_check(d: &Arc<Daemon>, conv: i64, samples: &[i16], heard: &Heard) -> Op
     if !cfg.assistant.voice_check {
         return None;
     }
-    let yes = crate::assistant::engine::waits_for_yes(conv)
-        && crate::assistant::engine::is_yes(&heard.text);
+    // While a preview waits, whatever is said may be her reading of a yes: it is checked as harder than other speech.
+    let yes = crate::assistant::engine::waits_for_yes(conv);
     match crate::voiceprint::score(d, samples, &heard.segments) {
         // No voiceprint yet: nothing to compare with (Settings says to enrol).
         None => None,

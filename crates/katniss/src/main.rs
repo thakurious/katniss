@@ -246,9 +246,6 @@ enum Cmd {
         /// The assistant's conversation (with `--scope assistant`).
         #[arg(long, hide = true)]
         conversation: Option<i64>,
-        /// The director's tool list (A22: her topics, `say`, no streams), with `--scope assistant`.
-        #[arg(long, hide = true)]
-        director: bool,
     },
     /// Run as a Katniss extension (Katniss starts this itself once `katniss setup panel` has run).
     PanelExt,
@@ -770,13 +767,12 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
             dry_run,
             scope,
             conversation,
-            director,
             routine,
             run,
         } => {
             let assistant = (scope == "assistant").then(|| conversation.unwrap_or(0));
             let routine = (scope == "routine").then(|| (routine.unwrap_or(0), run.unwrap_or(0)));
-            return mcp::run(paths, *dry_run, assistant, *director, routine);
+            return mcp::run(paths, *dry_run, assistant, routine);
         }
         Cmd::Mcp {
             cmd: Some(McpCmd::Tools),

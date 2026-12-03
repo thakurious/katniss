@@ -524,7 +524,7 @@ pub const KEYS: &[Key] = &[
         "assistant.outside_mcp",
         "agents",
         "Other connected tools she may use directly",
-        "Names of your connected tool servers (for example figma, sentry), comma separated. She reads with them at once; anything that changes something waits for your yes. Empty: none. Each server's tools are added to her prompt when a new conversation starts (a few at a time is cheap; four big ones cost about 330,000 tokens), and what they read reaches her unredacted. A new conversation picks the list up.",
+        "Names of your connected tool servers (for example figma, sentry), comma separated, or all. She reads with them at once; anything that changes something waits for your yes. Empty: none. What they read reaches her unredacted. Each server adds a few hundred tokens to a new conversation (she finds the rest by search); a new conversation picks the list up.",
         Ty::Text,
         Applies::Live,
     ),
@@ -561,17 +561,6 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     Key {
-        choices: &["director", "streams"],
-        ..key(
-            "assistant.mode",
-            "agents",
-            "How Katniss understands you",
-            "director: one conversation a day in which she decides what you meant, which tab it belongs to, which tools to use and what the console shows. streams: the older way, where the laptop routes each request by its words first.",
-            Ty::Choice,
-            Applies::Live,
-        )
-    },
-    Key {
         choices: &["low", "medium", "high"],
         ..key(
             "assistant.effort",
@@ -582,14 +571,6 @@ pub const KEYS: &[Key] = &[
             Applies::Live,
         )
     },
-    key(
-        "assistant.streams_max",
-        "agents",
-        "Things Katniss thinks about at once",
-        "How many requests she works on at the same time; one more waits for the next free one. Each uses the model subscription like a request of its own.",
-        Ty::Int,
-        Applies::Live,
-    ),
     key(
         "assistant.watch_hours",
         "agents",

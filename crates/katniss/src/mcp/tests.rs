@@ -476,16 +476,7 @@ fn the_model_reads_no_product_names() {
         bad(t.name, t.name);
     }
     bad("assistant INSTRUCTIONS", super::assistant::INSTRUCTIONS);
-    for t in super::assistant::all() {
-        bad(t.name, t.title);
-        bad(t.name, &t.description);
-    }
-    // Her system prompt names one thing: her, in its first words.
-    let system = katniss_llm::assistant::SYSTEM;
-    assert!(system.starts_with("You are Katniss, "));
-    bad("SYSTEM", &system["You are Katniss, ".len()..]);
-    bad("TRY_OUT", katniss_llm::assistant::TRY_OUT);
-    // The director (A22): her prompt and her tool list.
+    // Her prompt names one thing: her, in its first words (A22).
     let director = katniss_llm::director::DIRECTOR;
     assert!(director.starts_with("You are Katniss, "));
     bad("DIRECTOR", &director["You are Katniss, ".len()..]);
@@ -497,15 +488,6 @@ fn the_model_reads_no_product_names() {
         bad(t.name, &t.description);
     }
     bad("STYLES", katniss_llm::assistant::STYLES);
-    for (situation, lines) in katniss_llm::assistant::SAMPLES {
-        bad(situation, situation);
-        for l in *lines {
-            bad(situation, l);
-        }
-    }
-    for seed in 0..20 {
-        bad("samples", &katniss_llm::assistant::samples(seed));
-    }
     for c in katniss_core::capabilities::CAPABILITIES {
         bad(&c.label(), c.what);
         bad(&c.label(), c.args);
@@ -541,7 +523,7 @@ fn published_schemas_drop_what_the_model_doesnt_need() {
 fn her_tool_list_is_what_the_client_accepts() {
     for s in [
         super::Server::new(65_536),
-        super::Server::new(65_536).assistant(),
+        super::Server::new(65_536).director(),
     ] {
         let list = s.tool_list();
         let tools = list["tools"].as_array().expect("tools");

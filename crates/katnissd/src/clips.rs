@@ -16,10 +16,11 @@ use katniss_core::voices::{self, Engine, Voice};
 
 use crate::state::Daemon;
 
+/// A render-ahead pass is running.
+static WARMING: AtomicBool = AtomicBool::new(false);
 static INFLIGHT: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 /// Sherpa renders run beside each other, two at most (each is a process of its own).
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
-static WARMING: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -143,52 +144,6 @@ pub fn prepare(d: &Arc<Daemon>, text: &str, mood: Option<&str>) {
         if let Some(s) = lock(&INFLIGHT).as_mut() {
             s.remove(&p);
         }
-    });
-}
-
-/// Renders the lines not yet on disk for the chosen voice, one after another, in the background (once at a time).
-/// For the Qwen voice it only renders while she is quiet, so a live line never waits for it.
-pub fn warm(d: &Arc<Daemon>, lines: Vec<String>) {
-    if WARMING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let d = d.clone();
-    std::thread::spawn(move || {
-        let voice = crate::voice_ops::chosen(&d);
-        let mut made = 0;
-        for text in lines {
-            let p = path(&d, voice, &text, None);
-            if usable(&p) {
-                continue;
-            }
-            // A live line goes first; for a Qwen persona (one helper on the GPU), only while she has been quiet a while.
-            let qwen = voice.engine.gpu();
-            loop {
-                let quiet = !crate::voice_ops::playing()
-                    && (!qwen || crate::assistant::engine::quiet_for() > Duration::from_secs(20));
-                if quiet {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            {
-                let mut g = lock(&INFLIGHT);
-                let set = g.get_or_insert_with(HashSet::new);
-                if !set.insert(p.clone()) {
-                    continue;
-                }
-            }
-            if render(&d, voice, &text, None, &p).is_ok() {
-                made += 1;
-            }
-            if let Some(s) = lock(&INFLIGHT).as_mut() {
-                s.remove(&p);
-            }
-        }
-        if made > 0 {
-            eprintln!("katnissd: {made} lines rendered ahead for {}", voice.id);
-        }
-        WARMING.store(false, Ordering::SeqCst);
     });
 }
 
@@ -395,6 +350,52 @@ pub fn prepare_styled(d: &Arc<Daemon>, text: &str, style: &str) {
         if let Some(s) = lock(&INFLIGHT).as_mut() {
             s.remove(&p);
         }
+    });
+}
+
+/// Renders the lines not yet on disk for the chosen voice, one after another, in the background (once at a time).
+/// For the Qwen voice it only renders while she is quiet, so a live line never waits for it.
+pub fn warm(d: &Arc<Daemon>, lines: Vec<String>) {
+    if WARMING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let d = d.clone();
+    std::thread::spawn(move || {
+        let voice = crate::voice_ops::chosen(&d);
+        let mut made = 0;
+        for text in lines {
+            let p = path(&d, voice, &text, None);
+            if usable(&p) {
+                continue;
+            }
+            // A live line goes first; for a Qwen persona (one helper on the GPU), only while she has been quiet a while.
+            let qwen = voice.engine.gpu();
+            loop {
+                let quiet = !crate::voice_ops::playing()
+                    && (!qwen || crate::assistant::engine::quiet_for() > Duration::from_secs(20));
+                if quiet {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            {
+                let mut g = lock(&INFLIGHT);
+                let set = g.get_or_insert_with(HashSet::new);
+                if !set.insert(p.clone()) {
+                    continue;
+                }
+            }
+            if render(&d, voice, &text, None, &p).is_ok() {
+                made += 1;
+            }
+            if let Some(s) = lock(&INFLIGHT).as_mut() {
+                s.remove(&p);
+            }
+        }
+        if made > 0 {
+            eprintln!("katnissd: {made} lines rendered ahead for {}", voice.id);
+        }
+        WARMING.store(false, Ordering::SeqCst);
     });
 }
 
