@@ -352,7 +352,7 @@ the live server's own tool schemas and replies (read-only calls: `t3_thread_list
 `hyprctl dispatch '<lua expr>'` returns `ok` or `error: …` (errors name the expected fields); `hyprctl eval` returns only `ok`.
 Verified accepted shapes: `hl.dsp.focus({ window = "address:0x…" })` (also `direction`, `monitor`, `urgent_or_last`, `last`, and
 `workspace` as in the shipped binds), `hl.dsp.window.float({ action = "toggle|enable|disable", window = "address:0x…" })`,
-`hl.dsp.window.move({ workspace = N })` (**no `window` field**: it moves the active window, so focus first; also `direction`,
+`hl.dsp.window.move({ workspace = "N", follow = false, window = "address:0x…" })` (**corrected 2026-12-03 (D83), probed on 0.56.2 with a throwaway window: it does take `window`, and `follow = false` leaves your focus alone; the same holds for `float`, `resize({x,y})` (exact size), `move({x,y})`, `pin`, `center` and `fullscreen({mode = "fullscreen"|"maximized", action = "toggle"|"set"|"unset"})`**; also `direction`,
 `x`+`y`, `into_group`, `out_of_group`), `hl.dsp.window.close()` (the user's own bind), `hl.dsp.cursor.move({ x, y })`,
 `hl.dsp.send_shortcut({ mods, key, window })`, `hl.dsp.send_key_state({ mods, key, state = "down|up|repeat", window })`,
 `hl.dsp.pass({ window })`. **Careful:** an unknown field is ignored, not rejected, by `window.close` and `window.fullscreen`

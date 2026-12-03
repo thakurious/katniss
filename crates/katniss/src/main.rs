@@ -10,6 +10,7 @@ mod doctor;
 mod features;
 mod hands_cli;
 mod heal;
+mod keep_cmd;
 mod knowledge;
 mod learn;
 mod mcp;
@@ -207,6 +208,12 @@ enum Cmd {
     Heal {
         #[command(subcommand)]
         cmd: heal::HealCmd,
+    },
+    /// The secrets keeper (D83): logins kept encrypted, imported from the browser. For you only: a password is never said
+    /// to her model, so adding, importing and removing happen here.
+    Keep {
+        #[command(subcommand)]
+        cmd: keep_cmd::KeepCmd,
     },
     /// Your task list (Katniss's own; Jira keys are only aliases).
     Todo {
@@ -757,6 +764,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::Skills { cmd } => return skills::run(cli, paths, cmd),
         Cmd::Phone { cmd } => return phone::run(cli, paths, cmd),
         Cmd::Heal { cmd } => return heal::run(cli, paths, cmd),
+        Cmd::Keep { cmd } => return keep_cmd::run(cli, paths, cmd),
         Cmd::Actions { cmd, limit, of } => {
             return hands_cli::run(cli, paths, cmd.as_ref(), *limit, of.as_deref())
         }

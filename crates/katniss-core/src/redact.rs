@@ -33,9 +33,36 @@ impl Redacted {
     }
 }
 
+static WATCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A value the keeper delivered (D83): wherever it turns up in text bound for a model, a vault write or the index, it is
+/// replaced, whatever it looks like. Only values of 6 characters or more (a shorter one would match ordinary words), the
+/// newest 64, held in this process only.
+pub fn watch(value: &str) {
+    if value.chars().count() < 6 {
+        return;
+    }
+    let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    w.retain(|v| v != value);
+    w.push(value.to_string());
+    if w.len() > 64 {
+        w.remove(0);
+    }
+}
+
+fn watched(text: &str, spans: &mut Vec<(Range<usize>, Kind)>) {
+    let w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    for v in w.iter() {
+        for (at, m) in text.match_indices(v.as_str()) {
+            spans.push((at..at + m.len(), Kind::Secret));
+        }
+    }
+}
+
 /// `text` with every card and secret replaced.
 pub fn redact(text: &str) -> Redacted {
     let mut spans: Vec<(Range<usize>, Kind)> = Vec::new();
+    watched(text, &mut spans);
     private_keys(text, &mut spans);
     prefixed_tokens(text, &mut spans);
     aws_keys(text, &mut spans);
@@ -413,6 +440,27 @@ fn cards(text: &str, out: &mut Vec<(Range<usize>, Kind)>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_value_the_keeper_delivered_is_scrubbed_wherever_it_turns_up() {
+        // A made-up value, long enough to count and nothing a pattern would catch.
+        let v = "zebra-lantern-92-quartz";
+        assert_eq!(
+            redact(&format!("my login is {v}, ok")).text,
+            format!("my login is {v}, ok"),
+            "unwatched: untouched"
+        );
+        watch(v);
+        let r = redact(&format!("it said {v} and again {v}."));
+        assert!(!r.text.contains("zebra"), "{}", r.text);
+        assert_eq!(r.secrets, 2);
+        watch("abc");
+        assert_eq!(
+            redact("abc abc").text,
+            "abc abc",
+            "a short value would match ordinary words"
+        );
+    }
+
     use super::*;
     use serde::Deserialize;
 

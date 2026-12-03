@@ -2084,6 +2084,15 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         op: "hands",
+        variant: Some("keep"),
+        what: "The person's saved logins. find: the sites and usernames that match some words (never a password). use: have a password delivered without you ever seeing it, to the clipboard (the default: marked sensitive, cleared after 30 seconds), typed into a window, written to a file, or said aloud only when they ask; typing, saying and writing wait for their yes every time. Say which login and where it went, never what it was. Adding, importing and removing logins is theirs, in the terminal.",
+        class: Class::Outside,
+        args: "find|use|status; the site in words (query) or a login's id (item); password or username (field); clipboard, type, file or speak (to); the window to type into (target); a path for a file",
+        examples: &[say("Put my GitHub password on the clipboard."), say("What logins do I have for Netflix?"), say("Type my Jira password into the browser."), say("Say my wifi password out loud.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
         variant: Some("omarchy"),
         what: "Omarchy's own commands, read from Omarchy itself so new ones are there the day they are added: find one by what it does, read its help, list its groups, run one. Looks and settings (theme, fonts, audio, brightness, bluetooth, night light, screenshots, window tools) run; restarts, installs, resets and anything not yet classified wait for a yes; root ones go through the sudo action; boot, disk and factory-reset ones are refused.",
         class: Class::Outside,
@@ -3882,6 +3891,7 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("hands{log}", "action:enum(log)!, limit:int, of:str, since_hours:int"),
     ("hands{windows}", "action:enum(windows)!, do:enum(list|workspaces|monitors|focus|move|move_all|workspace|launch|tidy|restore|float|fullscreen|pin|center|resize|place|monitor|special|close), target:str, workspace:int, from_workspace:int, mode:enum(toggle|on|off), kind:str, app:str, except:str, follow:bool, apply:bool, width:int, height:int, x:int, y:int, monitor:str, name:str"),
     ("hands{omarchy}", "action:enum(omarchy)!, do:enum(find|help|groups|run), query:str, command:str, args:list, refresh:bool"),
+    ("hands{keep}", "action:enum(keep)!, do:enum(find|use|status), query:str, item:str, field:enum(password|username), to:enum(clipboard|type|file|speak), target:str, path:str, limit:int"),
     ("hands{shell}", "action:enum(shell)!, command:str!, cwd:str, timeout:int"),
     ("hands{run}", "action:enum(run)!, app:str, path:str, program:str, args:list, cwd:str, wait:bool"),
     ("hands{files}", "action:enum(files)!, do:enum(find|read|write|edit|copy|move|mkdir|trash)!, path:str, query:str, kind:str, in:str, limit:int, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),

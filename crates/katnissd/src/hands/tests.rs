@@ -5,6 +5,7 @@ use chrono::NaiveTime;
 use katniss_core::config::Config;
 use katniss_core::paths::Paths;
 use katniss_hands::exec::Fake;
+use std::os::unix::fs::PermissionsExt;
 
 const CLIENTS: &str = r##"[
  {"address":"0xaa01","mapped":true,"hidden":false,"class":"google-chrome","title":"Invoice 1042 - Acme","workspace":{"id":2},"floating":false,"pid":11},
@@ -1418,4 +1419,246 @@ fn omarchys_commands_come_from_omarchy_run_by_their_reach_and_a_new_one_is_there
     )
     .unwrap();
     assert!(p.get("preview").is_some(), "{p}");
+}
+
+// ---- the secrets keeper (D83) -------------------------------------------------------------------------------------------
+
+const PW: &str = "zebra-lantern-92-quartz";
+
+fn kept(d: &Daemon) {
+    let k = keep::keeper(d);
+    let mut v = katniss_keep::Vault::default();
+    v.upsert("https://github.com/login", "alice", PW, "", "test", 1);
+    v.upsert(
+        "https://github.com/login",
+        "bob",
+        "other-pw-77-fjord",
+        "",
+        "test",
+        1,
+    );
+    v.upsert(
+        "https://www.netflix.com/",
+        "alice@home",
+        "nf-pw-55-meadow",
+        "",
+        "test",
+        1,
+    );
+    k.save(&v).unwrap();
+}
+
+fn text_of(v: &Value) -> String {
+    v.to_string()
+}
+
+#[test]
+fn she_finds_a_login_by_its_words_and_never_sees_what_it_holds() {
+    let d = daemon("keep-find", "");
+    fake();
+    kept(&d);
+    let r = op(&d, &m(json!({"action": "keep", "do": "status"}))).unwrap();
+    assert_eq!(r["said"], "I keep 3 logins.");
+    let r = op(
+        &d,
+        &m(json!({"action": "keep", "do": "find", "query": "my github password"})),
+    )
+    .unwrap();
+    assert_eq!(r["logins"].as_array().unwrap().len(), 2, "{r}");
+    assert!(
+        r["said"].as_str().unwrap().contains("alice")
+            && r["said"].as_str().unwrap().contains("github.com")
+    );
+    for secret in [PW, "other-pw-77-fjord", "nf-pw-55-meadow"] {
+        assert!(!text_of(&r).contains(secret), "a value reached her: {r}");
+    }
+    let none = op(
+        &d,
+        &m(json!({"action": "keep", "do": "find", "query": "dropbox"})),
+    )
+    .unwrap();
+    assert_eq!(none["found"], false);
+    // The log of what she did holds no value either.
+    let log = std::fs::read_to_string(d.paths.data_dir.join("actions.jsonl")).unwrap();
+    assert!(!log.contains(PW) && !log.contains("nf-pw-55"), "{log}");
+}
+
+#[test]
+fn a_password_goes_to_the_clipboard_marked_sensitive_without_being_said_and_is_cleared_after() {
+    let d = daemon("keep-clip", "");
+    let f = fake();
+    kept(&d);
+    let r = op(
+        &d,
+        &m(json!({"action": "keep", "do": "use", "query": "netflix"})),
+    )
+    .unwrap();
+    assert_eq!(r["delivered"], true, "{r}");
+    assert_eq!(r["to"], "clipboard");
+    assert!(
+        !text_of(&r).contains("nf-pw-55"),
+        "the reply holds no value: {r}"
+    );
+    let call = f
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.argv.first().is_some_and(|a| a == "wl-copy"))
+        .cloned()
+        .expect("wl-copy ran");
+    assert_eq!(
+        call.argv,
+        vec!["wl-copy", "--sensitive"],
+        "marked sensitive so clipboard history skips it"
+    );
+    assert_eq!(
+        call.stdin.as_deref(),
+        Some("nf-pw-55-meadow".as_bytes()),
+        "by stdin, not on the command line"
+    );
+    // From now on it is scrubbed from anything bound for a model.
+    assert!(!katniss_core::redact::redact("it was nf-pw-55-meadow")
+        .text
+        .contains("meadow"));
+    // The clear: only when the clipboard still holds it.
+    f.answer(
+        "wl-paste",
+        Out {
+            code: Some(0),
+            stdout: "nf-pw-55-meadow".into(),
+            ..Out::default()
+        },
+    );
+    assert!(keep::clear_if_held(f.as_ref(), "nf-pw-55-meadow"));
+    assert!(f.ran().iter().any(|l| l == "wl-copy --clear"));
+    f.answer(
+        "wl-paste",
+        Out {
+            code: Some(0),
+            stdout: "something else the person copied".into(),
+            ..Out::default()
+        },
+    );
+    let before = f.ran().len();
+    assert!(!keep::clear_if_held(f.as_ref(), "nf-pw-55-meadow"));
+    assert_eq!(
+        f.ran().len(),
+        before + 1,
+        "it looked and left their clipboard alone"
+    );
+    // Two logins for one site: she asks which, and copies nothing.
+    let n = f
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.argv[0] == "wl-copy")
+        .count();
+    let r = op(
+        &d,
+        &m(json!({"action": "keep", "do": "use", "query": "github"})),
+    )
+    .unwrap();
+    assert_eq!(r["ambiguous"], true, "{r}");
+    assert_eq!(
+        f.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.argv[0] == "wl-copy")
+            .count(),
+        n
+    );
+    // By the login's id it is exact.
+    let id = r["logins"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        op(&d, &m(json!({"action": "keep", "do": "use", "item": id}))).unwrap()["delivered"],
+        true
+    );
+    // A turn that read outside text asks first, even for the clipboard.
+    taint(9, Some("9:1".into()));
+    let p = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "conversation": 9, "turn": "9:1"}))).unwrap();
+    assert!(p.get("preview").is_some(), "{p}");
+    assert!(
+        !text_of(&p).contains("nf-pw-55"),
+        "the preview names the login, never the value: {p}"
+    );
+}
+
+#[test]
+fn typing_and_writing_a_password_ask_every_time_and_never_into_a_terminal() {
+    let d = daemon("keep-type", "");
+    let f = fake();
+    kept(&d);
+    // Typing into the browser: a preview first, with no value in it; nothing typed until the yes.
+    let p = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "type", "target": "chrome"}))).unwrap();
+    assert!(
+        p["preview"].as_str().unwrap().contains("netflix.com"),
+        "{p}"
+    );
+    assert!(!text_of(&p).contains("nf-pw-55"), "{p}");
+    assert!(!ran(&f).iter().any(|l| l.starts_with("wtype")));
+    let r = yes(&d, &p).unwrap();
+    assert_eq!(r["delivered"], true, "{r}");
+    let typed = f
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.argv == vec!["wtype", "-"])
+        .cloned()
+        .expect("wtype ran");
+    assert_eq!(typed.stdin.as_deref(), Some("nf-pw-55-meadow".as_bytes()));
+    assert!(r["said"].as_str().unwrap().contains("didn't press Enter"));
+    // A second request asks again: a yes is for one call.
+    let again = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "type", "target": "chrome"}))).unwrap();
+    assert!(again.get("preview").is_some());
+    // Never into a terminal.
+    f.answer(
+        "hyprctl -j clients",
+        Out {
+            code: Some(0),
+            stdout: r#"[{"address":"0xdd01","mapped":true,"hidden":false,"class":"foot","title":"t","workspace":{"id":1},"floating":false,"pid":5}]"#.into(),
+            ..Out::default()
+        },
+    );
+    let r = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "type", "target": "foot"}))).unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+    // To a file: a preview, then a private file; an existing one is never written over.
+    let target = d.paths.home.join("work/pw.txt");
+    let p = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "file", "path": target.to_string_lossy()}))).unwrap();
+    assert!(p.get("preview").is_some(), "{p}");
+    assert!(!target.exists());
+    yes(&d, &p).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "nf-pw-55-meadow");
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let r = op(&d, &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "file", "path": target.to_string_lossy()}))).unwrap();
+    assert_eq!(r["delivered"], false, "{r}");
+    // Saying it aloud always asks, and a long one is not said.
+    let p = op(
+        &d,
+        &m(json!({"action": "keep", "do": "use", "query": "netflix", "to": "speak"})),
+    )
+    .unwrap();
+    assert!(p["preview"].as_str().unwrap().contains("aloud"), "{p}");
+    // Her own file cannot be read through her hands.
+    let kf = d.paths.keep_file();
+    let r = op(
+        &d,
+        &m(json!({"action": "files", "do": "read", "path": kf.to_string_lossy()})),
+    )
+    .unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+    // The log of every one of these holds no value.
+    let log = std::fs::read_to_string(d.paths.data_dir.join("actions.jsonl")).unwrap();
+    assert!(!log.contains("nf-pw-55"), "{log}");
+    // What is said is spelled so it can be written down.
+    assert_eq!(
+        keep::spell("aB-9z!"),
+        "a, capital b, dash, 9. z, exclamation mark"
+    );
 }

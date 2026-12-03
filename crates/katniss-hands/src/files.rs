@@ -33,6 +33,7 @@ pub fn is_secret(p: &Path) -> bool {
         "/.local/share/keyrings/",
         "/.config/1password",
         "/.config/bitwarden",
+        "/katniss/keep.",
     ];
     const NAMES: &[&str] = &[
         "id_rsa",
@@ -55,6 +56,9 @@ pub fn is_secret(p: &Path) -> bool {
         "cookies.sqlite",
         "key4.db",
         "logins.json",
+        "keep.vault",
+        "keep.prev",
+        "keep.key",
     ];
     DIRS.iter().any(|d| s.contains(d))
         || NAMES.iter().any(|n| name == *n)

@@ -160,7 +160,7 @@ pub fn op(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// lifts a refusal).
 fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     match str_of(p, "action").ok_or_else(|| {
-        bad("\"action\" is log, windows, omarchy, shell, run, claude, files, undo, keys, click, screen, root or sudo")
+        bad("\"action\" is log, windows, omarchy, keep, shell, run, claude, files, undo, keys, click, screen, root or sudo")
     })? {
         "log" => action_log(d, p),
         "windows" => action_windows(d, p, confirmed),
@@ -175,6 +175,7 @@ fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
         "root" => action_root(d, p, confirmed),
         "sudo" => action_sudo(d, p, confirmed),
         "omarchy" => action_omarchy(d, p, confirmed),
+        "keep" => keep::action_keep(d, p, confirmed),
         other => Err(bad(format!("{other:?} isn't a hands action"))),
     }
 }
@@ -2749,6 +2750,8 @@ pub fn confirmed(d: &Daemon, a: &integ::Confirmed) -> Result<Value, String> {
     }
     act(d, &params, true).map_err(|e| e.1)
 }
+
+mod keep;
 
 #[cfg(test)]
 mod tests;

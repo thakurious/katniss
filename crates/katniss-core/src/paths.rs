@@ -58,6 +58,11 @@ impl Paths {
         self.data_dir.join("katniss.sqlite")
     }
 
+    /// The secrets keeper's encrypted file (D83). Never read by her hands (`is_secret`).
+    pub fn keep_file(&self) -> PathBuf {
+        self.data_dir.join("keep.vault")
+    }
+
     pub fn socket(&self) -> PathBuf {
         self.runtime_dir.join("katnissd.sock")
     }

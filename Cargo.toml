@@ -4,6 +4,7 @@ members = [
     "crates/katniss-core",
     "crates/katniss-safe",
     "crates/katniss-hands",
+    "crates/katniss-keep",
     "crates/katniss-root",
     "crates/katniss-collect",
     "crates/katniss-llm",
@@ -39,6 +40,7 @@ katniss-panel-link = { path = "crates/katniss-panel-link" }
 katniss-audio = { path = "crates/katniss-audio" }
 katniss-safe = { path = "crates/katniss-safe" }
 katniss-hands = { path = "crates/katniss-hands" }
+katniss-keep = { path = "crates/katniss-keep" }
 katniss-root = { path = "crates/katniss-root" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -54,6 +56,13 @@ thiserror = "2"
 anyhow = "1"
 regex = "1"
 sha2 = "0.10"
+# D83 (approved 2026-12-03): the secrets keeper and its Chrome import.
+chacha20poly1305 = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
+hmac = "0.12"
 # The phone gateway (A33.14): hyper as a small HTTP/1 server on a unix socket. Already in Cargo.lock (reqwest's stack); the human approved
 # making these direct dependencies 2026-12-01.
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }

@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 177 op-only, 45 excluded
+### Katniss (`katnissd`): 54 voice-ready, 178 op-only, 45 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -554,6 +554,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `t3_ci_rerun` | outside | — | the thread by title or branch; optionally the check | none | "Re-run CI on the auth thread." | op-only |
 | `hands{log}` | read | — | how many; of: shell, run, windows, claude; since_hours | none | "What did you do on my laptop today?" | op-only |
 | `hands{windows}` | outside | — | list|workspaces|monitors|focus|move|move_all|workspace|launch|tidy|restore|float|fullscreen|pin|center|resize|place|monitor|special|close; the window by app, handle or words of its title; workspace and from_workspace numbers; app; follow; apply; width and height; x and y; monitor; name | none | "What do I have open?" | op-only |
+| `hands{keep}` | outside | — | find|use|status; the site in words (query) or a login's id (item); password or username (field); clipboard, type, file or speak (to); the window to type into (target); a path for a file | none | "Put my GitHub password on the clipboard." | op-only |
 | `hands{omarchy}` | outside | — | find|help|groups|run; the words of what it does (query); the command like theme set; its arguments; refresh | none | "Switch the theme to Tokyo Night." | op-only |
 | `hands{shell}` | outside | — | the command; the folder; a timeout in seconds | none | "How much disk is left?" | op-only |
 | `hands{run}` | outside | — | the app by name, or a file path and optionally the app to open it with, or a program and its arguments | none | "Open Firefox." | op-only |
