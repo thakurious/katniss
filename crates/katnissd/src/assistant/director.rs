@@ -488,6 +488,13 @@ fn session_caps(d: &Daemon, claude: &str) -> Option<(bool, bool)> {
     }
 }
 
+/// The list of other tools her running process was started with (`assistant.outside_mcp`, trimmed).
+static BRAIN_OUTSIDE: Mutex<String> = Mutex::new(String::new());
+
+fn outside_list(d: &Daemon) -> String {
+    eng::config(d).assistant.outside_mcp.trim().to_string()
+}
+
 fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result<Brain, String> {
     let cfg = eng::config(d);
     let dir = d.paths.runtime_dir.join("assistant").join("director");
@@ -515,6 +522,7 @@ fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result
         &cfg.assistant.claude_config_dir
     };
     // Claude's other tools she may use directly (D81): their servers join hers, and each of their tools passes the gate.
+    *lock(&BRAIN_OUTSIDE) = cfg.assistant.outside_mcp.trim().to_string();
     let outside = super::outside::servers(&d.paths.expand(account), &cfg.assistant.outside_mcp);
     let mut mcp = dm::mcp_config(&brain::katniss_bin(), conv, false);
     let settings_file = dir.join("settings.json");
@@ -612,13 +620,16 @@ fn take_brain(d: &Arc<Daemon>) -> Result<(Brain, bool, Option<String>), String> 
             continue;
         }
         let carry = s.carry.take();
+        let mut stale_tools = false;
         if let Some(mut b) = s.brain.take() {
-            if b.alive() {
+            // The list of other tools she may use changed (by voice or in Settings): the warm process has the old one.
+            stale_tools = *lock(&BRAIN_OUTSIDE) != outside_list(d);
+            if b.alive() && !stale_tools {
                 return Ok((b, false, carry));
             }
             b.stop();
         }
-        let (conv, claude, resume) = (s.conv, s.claude.clone(), s.resume);
+        let (conv, claude, resume) = (s.conv, s.claude.clone(), s.resume || stale_tools);
         s.resume = false;
         drop(g);
         let b = start_brain(d, conv, &claude, resume)?;

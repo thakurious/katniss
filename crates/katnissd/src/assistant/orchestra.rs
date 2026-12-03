@@ -147,11 +147,6 @@ pub enum Route {
     AskAgain {
         item: u64,
     },
-    /// "yes to both", "send all of them", "cancel them all" while several previews wait: every waiting preview is
-    /// answered at once (the engine leaves out what isn't a preview: a question needs its own words).
-    All {
-        yes: bool,
-    },
     /// A waiting item picked by name ("send the Jazer one"): it takes the floor and is confirmed.
     Pick {
         item: u64,
@@ -1301,25 +1296,6 @@ pub fn route(text: &str, s: &Scene) -> Route {
         }
     }
     // 2. The floor.
-    // A yes or no for several things together: every waiting preview, or the floor's own previews when only it waits.
-    if let Some(yes) = plural_answer(text) {
-        if let Some(f) = &s.floor {
-            if matches!(f.kind, FloorKind::Preview) || !s.waiting.is_empty() {
-                if f.said_secs > s.floor_secs.unwrap_or(FLOOR_SECS) {
-                    return Route::AskAgain { item: f.item };
-                }
-                if s.waiting.is_empty() {
-                    return Route::Floor {
-                        item: f.item,
-                        answer: if yes { Answer::Yes } else { Answer::No },
-                    };
-                }
-                return Route::All { yes };
-            }
-        } else if !s.waiting.is_empty() {
-            return Route::All { yes };
-        }
-    }
     if (t == "next"
         || t == "next one"
         || t == "whats next"
@@ -2156,35 +2132,6 @@ mod tests {
         ] {
             assert_eq!(plural_answer(t), None, "{t}");
         }
-        let s = Scene {
-            floor: Some(FloorView {
-                item: 7,
-                stream: Some(2),
-                kind: FloorKind::Preview,
-                title: "Message to Jazer".into(),
-                said_secs: 5.0,
-            }),
-            waiting: vec![Waiting {
-                item: 6,
-                title: "Prompt for the auth thread".into(),
-            }],
-            people: people(),
-            ..Default::default()
-        };
-        assert_eq!(route("yes to both", &s), Route::All { yes: true });
-        assert_eq!(route("cancel them all", &s), Route::All { yes: false });
-        let alone = Scene {
-            waiting: Vec::new(),
-            ..s.clone()
-        };
-        assert_eq!(
-            route("yes to both", &alone),
-            Route::Floor {
-                item: 7,
-                answer: Answer::Yes
-            },
-            "one thing waits: the same as a yes"
-        );
     }
 
     #[test]

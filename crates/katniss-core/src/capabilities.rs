@@ -1917,7 +1917,7 @@ pub const CAPABILITIES: &[Capability] = &[
         class: Class::System,
         args: "the setting by its words (agent writes, primary agent, compose mail); the value in words",
         cli: true,
-        examples: &[say("Turn off agent writes."), say("Make opencode the primary agent.")],
+        examples: &[say("Turn off agent writes."), say("Make opencode the primary agent."), say("Let her use Figma and Sentry directly.")],
         ..BASE
     },
     Capability {

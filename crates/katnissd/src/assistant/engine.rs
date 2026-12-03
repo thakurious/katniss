@@ -3620,53 +3620,6 @@ fn route_turn(
             Err(e) => proto::err(Some(id), Code::Internal, e),
         },
         Route::Floor { item, answer } => floor_answer(d, id, item, answer, text, source, p, tx),
-        Route::All { yes } => {
-            // Every waiting preview, the floor's first. What isn't a preview (a question, an offer) needs its own words.
-            let mut items: Vec<super::floor::Item> = super::floor::holder().into_iter().collect();
-            items.extend(super::floor::waiting());
-            items.retain(|i| matches!(i.kind, super::floor::Kind::Preview) && i.stream.is_some());
-            let (answer, said_all) = (
-                if yes { Answer::Yes } else { Answer::No },
-                items.len() > 1 && super::director::on(d),
-            );
-            match items.first() {
-                None => proto::ok(
-                    id,
-                    json!({"said": "Nothing is waiting for a yes right now."}),
-                ),
-                Some(first) if !said_all => {
-                    floor_answer(d, id, first.id, answer, text, source, p, tx)
-                }
-                Some(_) => {
-                    // Director mode: each preview's stream is answered; she says what came of them together.
-                    let (mut results, mut said, mut conv) = (Vec::new(), Vec::new(), None);
-                    for i in &items {
-                        let Some(c) = i.stream else { continue };
-                        let r = super::director::decide(
-                            d,
-                            id,
-                            c,
-                            yes,
-                            if yes { "yes" } else { "no" },
-                            source,
-                            tx,
-                        );
-                        conv = Some(c);
-                        if let Some(rs) = r["results"].as_array() {
-                            results.extend(rs.iter().cloned());
-                        }
-                        if let Some(w) = r["said"].as_str() {
-                            said.push(w.to_string());
-                        }
-                    }
-                    proto::ok(
-                        id,
-                        json!({"conversation": conv, "results": results, "said": said.join(" "),
-                               "turn": 0, "director": true, "answered": items.len()}),
-                    )
-                }
-            }
-        }
         Route::Pick { item, yes } => {
             super::floor::said(item);
             floor_answer(

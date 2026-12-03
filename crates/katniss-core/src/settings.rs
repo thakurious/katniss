@@ -523,8 +523,8 @@ pub const KEYS: &[Key] = &[
     key(
         "assistant.outside_mcp",
         "agents",
-        "Claude's other tools she may use directly",
-        "Names of servers from Claude's own config (for example figma, sentry), comma separated. She reads with them at once; anything that changes something waits for your yes. Empty: none. Each server's tools are added to her prompt when a new conversation starts (a few at a time is cheap; four big ones cost about 330,000 tokens), and what they read reaches her unredacted. A new conversation picks the list up.",
+        "Other connected tools she may use directly",
+        "Names of your connected tool servers (for example figma, sentry), comma separated. She reads with them at once; anything that changes something waits for your yes. Empty: none. Each server's tools are added to her prompt when a new conversation starts (a few at a time is cheap; four big ones cost about 330,000 tokens), and what they read reaches her unredacted. A new conversation picks the list up.",
         Ty::Text,
         Applies::Live,
     ),
@@ -1070,6 +1070,15 @@ mod tests {
             "only listed keys are settable"
         );
         assert!(!overlay_file(&p).exists());
+    }
+
+    #[test]
+    fn the_list_of_other_tools_is_a_setting_she_can_change_by_voice() {
+        let p = paths("outside");
+        set(&p, "assistant.outside_mcp", "figma, sentry").unwrap();
+        assert_eq!(load(&p).unwrap().assistant.outside_mcp, "figma, sentry");
+        set_many(&p, &[("assistant.outside_mcp", None)]).unwrap();
+        assert_eq!(load(&p).unwrap().assistant.outside_mcp, "");
     }
 
     #[test]
