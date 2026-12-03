@@ -252,6 +252,9 @@ enum Cmd {
     },
     /// Run as a Katniss extension (Katniss starts this itself once `katniss setup panel` has run).
     PanelExt,
+    /// The gate on Claude's other tools in her session (a `PreToolUse` hook: reads stdin, answers on stdout; D81).
+    #[command(hide = true)]
+    OutsideGate,
     /// Talk to Katniss by typing: `katniss assistant "what's on my plate today?"`; with no words, a conversation here.
     #[command(args_conflicts_with_subcommands = true)]
     Assistant {
@@ -634,6 +637,7 @@ fn run(cli: &Cli, paths: &Paths) -> anyhow::Result<ExitCode> {
         Cmd::PanelExt => {
             panel_ext::run(paths)?;
         }
+        Cmd::OutsideGate => return Ok(outside_gate(paths)),
         Cmd::Ask { question } => return ask(cli, paths, &question.join(" ")),
         Cmd::Assistant {
             cmd: Some(AssistantCmd::Knowledge { live, facts }),
@@ -1102,4 +1106,33 @@ fn ask(cli: &Cli, paths: &Paths, question: &str) -> anyhow::Result<ExitCode> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Claude's `PreToolUse` hook for the person's other tools (D81): the tool and its input come in on stdin, the daemon
+/// decides (a read at once, a change when the person has said yes), and the answer goes out as the hook's JSON. If the
+/// daemon can't be asked, nothing is allowed.
+fn outside_gate(paths: &katniss_core::paths::Paths) -> ExitCode {
+    use std::io::Read;
+    let mut text = String::new();
+    let _ = std::io::stdin().read_to_string(&mut text);
+    let hook: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let asked = client::Client::connect(&paths.socket()).and_then(|mut c| {
+        c.call_slow(
+            "outside_gate",
+            json!({"tool": hook["tool_name"], "input": hook["tool_input"]}),
+            std::time::Duration::from_secs(85),
+        )
+    });
+    let (decision, reason) = match asked {
+        Ok(v) => (
+            v["decision"].as_str().unwrap_or("deny").to_string(),
+            v["reason"].as_str().unwrap_or("").to_string(),
+        ),
+        Err(e) => ("deny".into(), format!("I couldn't ask the person: {e}")),
+    };
+    println!(
+        "{}",
+        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}})
+    );
+    ExitCode::SUCCESS
 }

@@ -226,6 +226,8 @@ pub struct Brain<'a> {
     pub effort: &'a str,
     pub system_file: &'a Path,
     pub mcp_config: &'a Path,
+    /// Claude's own settings for the session (the gate on the person's other tools, D81); none: as before.
+    pub settings: Option<&'a Path>,
     pub session: Session<'a>,
 }
 
@@ -266,6 +268,9 @@ pub fn args(b: &Brain<'_>) -> Vec<String> {
     );
     a.push(b.mcp_config.display().to_string());
     a.extend(["--allowedTools".into(), "mcp__katniss".into()]);
+    if let Some(f) = b.settings {
+        a.extend(["--settings".into(), f.display().to_string()]);
+    }
     a.push("--system-prompt-file".into());
     a.push(b.system_file.display().to_string());
     a
@@ -363,6 +368,7 @@ mod tests {
                 effort: "high",
                 system_file: Path::new("/run/k/system.md"),
                 mcp_config: Path::new("/run/k/mcp.json"),
+                settings: None,
                 session,
             })
             .join(" ")
@@ -376,7 +382,20 @@ mod tests {
         ] {
             assert!(s.contains(want), "{want}: {s}");
         }
-        assert!(!s.contains("--no-session-persistence"));
+        assert!(!s.contains("--no-session-persistence") && !s.contains("--settings"));
+        let with = args(&Brain {
+            model: "sonnet",
+            effort: "high",
+            system_file: Path::new("/run/k/system.md"),
+            mcp_config: Path::new("/run/k/mcp.json"),
+            settings: Some(Path::new("/run/k/settings.json")),
+            session: Session::Resume("abc"),
+        })
+        .join(" ");
+        assert!(
+            with.contains("--settings /run/k/settings.json")
+                && with.contains("--strict-mcp-config")
+        );
         assert!(mk(Session::Resume("abc")).contains("--resume abc"));
         let m = mcp_config(Path::new("/bin/katniss"), 7, false);
         assert_eq!(

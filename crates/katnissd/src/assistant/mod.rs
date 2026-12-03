@@ -23,6 +23,7 @@ pub mod memory;
 pub mod mouth;
 pub mod narrate;
 pub mod orchestra;
+pub mod outside;
 pub mod phone_view;
 pub mod reveal;
 pub mod show;

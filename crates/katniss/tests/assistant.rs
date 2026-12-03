@@ -9176,3 +9176,70 @@ fn a40_the_shortcut_answers_in_one_request_previews_what_changes_something_and_i
     no_mismatch(&fx.root);
     drop(fx);
 }
+
+/// D81: a read by one of Claude's other tools passes the gate at once; a change waits on the floor for the person's yes
+/// (the hook of her session blocks), and a bare "yes" lets it through, while a "no" refuses it.
+#[test]
+fn d81_a_change_by_an_outside_tool_waits_for_the_persons_yes() {
+    let fx = start_director("outside_gate", "", "", None);
+    // A turn of hers is running (its session is blocked on the tool), as it is when the hook asks.
+    fx.root.tape(json!([
+        {"steps": [{"sleep": 20.0}], "final": "[calm] Made it."}
+    ]));
+    let mut p = Conn::person(&fx);
+    p.send(
+        "assistant_turn",
+        json!({"text": "make a figma file called Roadmap", "source": "typed", "speak": false}),
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let r = p.call(
+        "outside_gate",
+        json!({"tool": "mcp__figma__get_design_context", "input": {}}),
+    );
+    assert_eq!(r["decision"], "allow", "{r}");
+    // Two changes asked at once (parallel tool calls): one yes lets both through.
+    let mut g1 = Conn::person(&fx);
+    let mut g2 = Conn::person(&fx);
+    let i1 = g1.send(
+        "outside_gate",
+        json!({"tool": "mcp__figma__create_new_file", "input": {"name": "Roadmap"}}),
+    );
+    let i2 = g2.send(
+        "outside_gate",
+        json!({"tool": "mcp__jira__jira_create_issue", "input": {"summary": "Fix it"}}),
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    let said = p.call(
+        "assistant_turn",
+        json!({"text": "yes", "route": true, "source": "typed", "speak": false}),
+    );
+    assert_eq!(said["answered"], json!(true), "{said}");
+    for (g, id) in [(&mut g1, i1), (&mut g2, i2)] {
+        let got = loop {
+            let v = g.line();
+            if v["id"] == json!(id) {
+                break v;
+            }
+        };
+        assert_eq!(got["decision"], "allow", "{got}");
+    }
+    // A no refuses it, and says why to the model.
+    let mut g3 = Conn::person(&fx);
+    let i3 = g3.send(
+        "outside_gate",
+        json!({"tool": "mcp__figma__create_new_file", "input": {}}),
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    let said = p.call(
+        "assistant_turn",
+        json!({"text": "no", "route": true, "source": "typed", "speak": false}),
+    );
+    assert_eq!(said["answered"], json!(true), "{said}");
+    let got = loop {
+        let v = g3.line();
+        if v["id"] == json!(i3) {
+            break v;
+        }
+    };
+    assert_eq!(got["decision"], "deny", "{got}");
+}

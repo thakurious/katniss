@@ -3069,6 +3069,7 @@ pub const EXCLUDED: &[Exclusion] = &[
         "the person's answer to her question or preview (D31): only the person sends it, never the model",
     ),
     x(Target::Katniss, "assistant_stop", "the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it"),
+    x(Target::Katniss, "outside_gate", "the hook of her own session asking whether one of Claude's other tools may run (D81): a read passes, a change waits for the person's yes"),
     x(Target::Katniss, "assistant_undo", "the person's Undo on her last turn (\u{201c}undo that\u{201d} runs it without the model)"),
     x(Target::Katniss, "assistant_ask", "her own question to the person (the ask_person tool), not an action the person takes"),
     x(Target::Katniss, "assistant_released", "the talk key going up: when her timings start, not an action she takes"),

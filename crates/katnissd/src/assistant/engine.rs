@@ -588,7 +588,8 @@ pub fn attention() -> Value {
            "floor": holder.map(|i| json!({"item": i.id, "conversation": i.stream, "title": i.title, "ask": i.ask,
                                            "kind": match i.kind { super::floor::Kind::Question { .. } => "question",
                                                                    super::floor::Kind::Preview => "preview",
-                                                                   super::floor::Kind::Offer { .. } => "offer" }})),
+                                                                   super::floor::Kind::Offer { .. } => "offer",
+                                                                   super::floor::Kind::Gate { .. } => "preview" }})),
            "waiting": waiting.iter().map(|i| json!({"item": i.id, "conversation": i.stream, "title": i.title})).collect::<Vec<_>>(),
            "tasks": {"active": tasks.len(), "worst": worst,
                      "list": tasks.iter().take(8).map(|t| json!({"task": t.id, "kind": t.kind, "name": t.name(),
@@ -3942,6 +3943,24 @@ fn floor_answer(
                     proto::err(Some(id), Code::NotFound, "Nothing is waiting for that now.")
                 }),
             }
+        }
+        super::floor::Kind::Gate { gate } => {
+            // Her turn is blocked on this change: the person's word goes to it, and she goes on (or says it wasn't done).
+            let yes = matches!(answer, Answer::Yes | Answer::Pick(_));
+            let heard = super::outside::answer(gate, yes);
+            super::floor::remove(item);
+            attention_changed();
+            if !heard {
+                return proto::err(
+                    Some(id),
+                    Code::NotFound,
+                    "That change isn't waiting any more.",
+                );
+            }
+            proto::ok(
+                id,
+                json!({"conversation": i.stream, "answered": true, "said": ""}),
+            )
         }
         super::floor::Kind::Offer { task, run } => {
             super::floor::remove(item);

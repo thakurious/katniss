@@ -521,6 +521,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "assistant.outside_mcp",
+        "agents",
+        "Claude's other tools she may use directly",
+        "Names of servers from Claude's own config (for example figma, sentry), comma separated. She reads with them at once; anything that changes something waits for your yes. Empty: none. Each server's tools are added to her prompt when a new conversation starts (a few at a time is cheap; four big ones cost about 330,000 tokens), and what they read reaches her unredacted. A new conversation picks the list up.",
+        Ty::Text,
+        Applies::Live,
+    ),
+    key(
         "assistant.think_secs",
         "agents",
         "How long she waits when you pause to think",

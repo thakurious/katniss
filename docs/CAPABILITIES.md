@@ -364,7 +364,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 ## 4. Registry (generated from `crates/katniss-core/src/capabilities.rs`)
 
 <!-- registry:start -->
-### Katniss (`katnissd`): 54 voice-ready, 176 op-only, 45 excluded
+### Katniss (`katnissd`): 54 voice-ready, 176 op-only, 46 excluded
 
 | Op | Class | Undo | Speakable arguments | MCP tools | Example request | Status |
 |---|---|---|---|---|---|---|
@@ -618,6 +618,7 @@ S unless said. What stays `op-only` waits only for the assistant's connection (A
 | `assistant_turn` | — | — | — | none | — | excluded: the person's own words to her: the conversation itself, not an action she takes |
 | `assistant_answer` | — | — | — | none | — | excluded: the person's answer to her question or preview (D31): only the person sends it, never the model |
 | `assistant_stop` | — | — | — | none | — | excluded: the person's Stop (the key held, the Island's button): it interrupts her, she doesn't call it |
+| `outside_gate` | — | — | — | none | — | excluded: the hook of her own session asking whether one of Claude's other tools may run (D81): a read passes, a change waits for the person's yes |
 | `assistant_undo` | — | — | — | none | — | excluded: the person's Undo on her last turn (“undo that” runs it without the model) |
 | `assistant_ask` | — | — | — | none | — | excluded: her own question to the person (the ask_person tool), not an action the person takes |
 | `assistant_released` | — | — | — | none | — | excluded: the talk key going up: when her timings start, not an action she takes |

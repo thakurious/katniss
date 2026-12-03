@@ -509,21 +509,38 @@ fn start_brain(d: &Arc<Daemon>, conv: i64, claude: &str, resume: bool) -> Result
             format!("styles={} sounds={}", u8::from(caps.0), u8::from(caps.1)),
         );
     }
-    brain::write_private(&system_file, &system)?;
-    brain::write_private(
-        &mcp_file,
-        &dm::mcp_config(&brain::katniss_bin(), conv, false).to_string(),
-    )?;
     let account = if cfg.assistant.claude_config_dir.trim().is_empty() {
         &cfg.llm.claude_config_dir
     } else {
         &cfg.assistant.claude_config_dir
     };
+    // Claude's other tools she may use directly (D81): their servers join hers, and each of their tools passes the gate.
+    let outside = super::outside::servers(&d.paths.expand(account), &cfg.assistant.outside_mcp);
+    let mut mcp = dm::mcp_config(&brain::katniss_bin(), conv, false);
+    let settings_file = dir.join("settings.json");
+    let mut system = system;
+    if !outside.is_empty() {
+        let names: Vec<String> = outside.keys().cloned().collect();
+        if let Some(m) = mcp["mcpServers"].as_object_mut() {
+            m.extend(outside);
+        }
+        brain::write_private(
+            &settings_file,
+            &super::outside::settings(&brain::katniss_bin(), &names).to_string(),
+        )?;
+        system.push_str(super::outside::NOTE);
+    }
+    brain::write_private(&system_file, &system)?;
+    brain::write_private(&mcp_file, &mcp.to_string())?;
     let args = dm::args(&dm::Brain {
         model: &cfg.llm.models.assistant,
         effort: &cfg.assistant.effort,
         system_file: &system_file,
         mcp_config: &mcp_file,
+        settings: mcp["mcpServers"]
+            .as_object()
+            .is_some_and(|m| m.len() > 1)
+            .then_some(settings_file.as_path()),
         session: if resume {
             dm::Session::Resume(claude)
         } else {
@@ -859,6 +876,11 @@ fn draining() -> bool {
 }
 
 /// A turn is running now.
+/// The conversation her running turn is in (a change one of her outside tools wants waits there, D81).
+pub(super) fn running_stream() -> Option<i64> {
+    lock(&DIR).running
+}
+
 pub(super) fn turn_running() -> bool {
     lock(&DIR).running.is_some()
 }
@@ -1479,8 +1501,53 @@ pub fn turn(
     let preview = waiting
         .as_ref()
         .is_some_and(|i| matches!(i.kind, floor::Kind::Preview));
+    let laptop = !source.starts_with("phone");
+    // Changes one of Claude's other tools wants to make wait on this yes (D81): her running turn is blocked on them, side
+    // by side when she asked for several at once, and one yes or no answers them all (a preview in the topic in front
+    // keeps its own yes).
+    if laptop && !preview && (eng::is_yes(text) || eng::is_no(text)) {
+        let yes = eng::is_yes(text);
+        let mut items: Vec<floor::Item> = floor::holder().into_iter().collect();
+        items.extend(floor::waiting());
+        let gates: Vec<(u64, u64, Option<i64>)> = items
+            .iter()
+            .filter_map(|i| match i.kind {
+                floor::Kind::Gate { gate } => Some((gate, i.id, i.stream)),
+                _ => None,
+            })
+            .collect();
+        if !gates.is_empty() {
+            let mut heard = false;
+            for (gate, item, _) in &gates {
+                heard |= super::outside::answer(*gate, yes);
+                floor::remove(*item);
+            }
+            eng::attention_changed();
+            return if heard {
+                proto::ok(
+                    id,
+                    json!({"conversation": gates[0].2, "answered": true, "said": "", "director": true}),
+                )
+            } else {
+                proto::err(
+                    Some(id),
+                    Code::NotFound,
+                    "That change isn't waiting any more.",
+                )
+            };
+        }
+    }
+    // "yes to both", "send all of them", "cancel them all": every waiting preview, in every topic, at once. Said for
+    // one thing it is the same as a yes. What names a topic or a condition ("all except the Jira one") goes to her.
+    if laptop {
+        if let Some(yes) = super::orchestra::plural_answer(text) {
+            if let Some(r) = answer_all(d, id, yes, text, source, tx) {
+                return r;
+            }
+        }
+    }
     // A bare "yes" is the laptop's confirm; on the phone a preview is answered by its own button, by id (A33.4).
-    if preview && !source.starts_with("phone") && (eng::is_yes(text) || eng::is_no(text)) {
+    if preview && laptop && (eng::is_yes(text) || eng::is_no(text)) {
         return decide(d, id, vis, eng::is_yes(text), text, source, tx);
     }
     let mut notes = Vec::new();
@@ -1627,6 +1694,49 @@ fn outcomes(results: &[Value]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// A yes or no for several waiting things together (`orchestra::plural_answer`): every preview of every topic, and a waiting
+/// change of one of Claude's other tools. `None` when nothing waits, so the words go to her.
+fn answer_all(
+    d: &Arc<Daemon>,
+    id: u64,
+    yes: bool,
+    text: &str,
+    source: &str,
+    tx: &Tx,
+) -> Option<Value> {
+    let mut items: Vec<floor::Item> = floor::holder().into_iter().collect();
+    items.extend(floor::waiting());
+    items.retain(|i| {
+        matches!(i.kind, floor::Kind::Preview | floor::Kind::Gate { .. }) && i.stream.is_some()
+    });
+    if items.is_empty() {
+        return None;
+    }
+    let (mut results, mut said, mut conv) = (Vec::new(), Vec::new(), None);
+    for i in &items {
+        let Some(c) = i.stream else { continue };
+        conv = Some(c);
+        if let floor::Kind::Gate { gate } = i.kind {
+            super::outside::answer(gate, yes);
+            floor::remove(i.id);
+            continue;
+        }
+        let r = decide(d, id, c, yes, text, source, tx);
+        if let Some(rs) = r["results"].as_array() {
+            results.extend(rs.iter().cloned());
+        }
+        if let Some(w) = r["said"].as_str() {
+            said.push(w.to_string());
+        }
+    }
+    eng::attention_changed();
+    Some(proto::ok(
+        id,
+        json!({"conversation": conv, "results": results, "said": said.join(" "), "turn": 0,
+               "director": true, "answered": items.len()}),
+    ))
 }
 
 /// The person's yes or no to the previews of the topic in front (D31): run by the host now; she says what came of it.

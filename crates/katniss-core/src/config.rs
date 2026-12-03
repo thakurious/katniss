@@ -490,6 +490,9 @@ pub struct Assistant {
     pub follow_up_secs: u64,
     /// The follow-up window is for requests started by her name; on, a request started by holding the talk key opens it too.
     pub follow_up_after_key: bool,
+    /// Claude's other tools she uses directly (D81): the names of servers in the account's Claude config, comma separated.
+    /// Empty: none (each one's tools enter her prompt on a new session, and their results reach her unredacted).
+    pub outside_mcp: String,
     /// In a request started by her name: how many seconds of quiet she waits for the person to carry on when what they
     /// said so far isn't a finished sentence (D79). A finished sentence ends the request after one second.
     pub think_secs: u64,
@@ -545,6 +548,7 @@ impl Default for Assistant {
             wake_ac_only: false,
             follow_up_secs: 8,
             follow_up_after_key: false,
+            outside_mcp: String::new(),
             think_secs: 3,
             sentence_pause_secs: 1,
             name_grace_secs: 4,

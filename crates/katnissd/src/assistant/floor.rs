@@ -24,6 +24,10 @@ pub enum Kind {
         task: i64,
         run: bool,
     },
+    /// A change one of Claude's other tools wants to make (D81): her turn waits for the yes, which answers `outside::answer`.
+    Gate {
+        gate: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -59,8 +63,9 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 pub fn put(stream: Option<i64>, kind: Kind, title: &str, ask: &str) -> u64 {
     let mut s = lock();
     if let Some(st) = stream {
-        s.items
-            .retain(|i| i.stream != Some(st) || matches!(i.kind, Kind::Offer { .. }));
+        s.items.retain(|i| {
+            i.stream != Some(st) || matches!(i.kind, Kind::Offer { .. } | Kind::Gate { .. })
+        });
     }
     s.next += 1;
     let id = s.next;
@@ -159,7 +164,9 @@ pub fn remove_stream(stream: i64) {
     let gone: Vec<u64> = s
         .items
         .iter()
-        .filter(|i| i.stream == Some(stream) && !matches!(i.kind, Kind::Offer { .. }))
+        .filter(|i| {
+            i.stream == Some(stream) && !matches!(i.kind, Kind::Offer { .. } | Kind::Gate { .. })
+        })
         .map(|i| i.id)
         .collect();
     s.items.retain(|i| !gone.contains(&i.id));
@@ -229,7 +236,7 @@ pub fn view() -> (Option<FloorView>, Vec<Waiting>) {
                 Kind::Question { choices } => FloorKind::Question {
                     choices: choices.clone(),
                 },
-                Kind::Preview => FloorKind::Preview,
+                Kind::Preview | Kind::Gate { .. } => FloorKind::Preview,
                 Kind::Offer { .. } => FloorKind::Offer,
             },
             title: i.title.clone(),

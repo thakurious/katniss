@@ -539,6 +539,12 @@ pub(crate) fn handle(
         "assistant_answer" => crate::assistant::engine::answer(d, id, p, tx),
         "assistant_stop" => proto::ok(id, crate::assistant::engine::stop(d, p)),
         "assistant_undo" => crate::assistant::engine::undo_op(d, id, p),
+        // The gate on Claude's other tools (D81): called by the hook of her own session, not by the model.
+        // It waits for the person's yes, so it must not hold one of the runtime's threads.
+        "outside_gate" => match tokio::task::block_in_place(|| crate::assistant::outside::gate(d, p)) {
+            Ok(v) => proto::ok(id, v),
+            Err(e) => proto::err(Some(id), Code::BadRequest, e),
+        },
         "assistant_list" => crate::assistant::engine::list(d, id, p),
         "assistant_get" => crate::assistant::engine::get(d, id, p),
         "assistant_released" => crate::assistant::engine::released(d, id, p),
