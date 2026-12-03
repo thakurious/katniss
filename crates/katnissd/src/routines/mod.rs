@@ -1113,6 +1113,57 @@ pub fn bar_state() -> Value {
     json!({"live": live, "running": run::running_names(), "waiting": waiting})
 }
 
+/// A question nobody answered goes stale: it lapses once the person has written in the Slack conversation it is about
+/// (they dealt with it themselves), or after `routines.question_hours` (0: never). A lapsed question stays in the log.
+/// Returns how many lapsed. Drafts are not touched: they wait to be sent or dropped.
+pub fn lapse_questions(db: &Connection, hours: u32, t: i64) -> usize {
+    let open: Vec<(i64, i64, String)> = db
+        .prepare("SELECT id, at, json_extract(detail, '$.about') FROM routine_events WHERE kind = 'asked' AND state = 'open'")
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default()))
+            })?
+            .collect()
+        })
+        .unwrap_or_default();
+    let mut n = 0;
+    for (id, at, about) in open {
+        let why = if hours > 0 && at <= t - i64::from(hours) * 3600 {
+            Some("time")
+        } else if replied_since(db, &about) {
+            Some("replied")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            n += db
+                .execute(
+                    "UPDATE routine_events SET state = 'lapsed', detail = json_set(detail, '$.lapsed', ?2)
+                     WHERE id = ?1 AND state = 'open'",
+                    params![id, why],
+                )
+                .unwrap_or(0);
+        }
+    }
+    n
+}
+
+/// Has the person written in the conversation `about` (`slack:<channel>:<ts>`) after that message?
+fn replied_since(db: &Connection, about: &str) -> bool {
+    let mut parts = about.splitn(3, ':');
+    let (Some("slack"), Some(channel), Some(ts)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    // Slack's ts are fixed-width strings ("1796276138.439099"), so they order as text.
+    db.query_row(
+        "SELECT 1 FROM slack_messages WHERE channel_id = ?1 AND mine = 1 AND ts > ?2 LIMIT 1",
+        params![channel, ts],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
 /// Reads what waits again, and tells the face when it changed.
 pub fn refresh_flight(db: &Connection) {
     let mut out = Vec::new();

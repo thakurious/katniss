@@ -631,6 +631,14 @@ pub const KEYS: &[Key] = &[
         Applies::Live,
     ),
     key(
+        "routines.question_hours",
+        "agents",
+        "Hours a routine's question waits",
+        "A question a routine asked you lapses after this many hours unanswered, or as soon as you have written in the conversation it is about (0: it waits until you answer). It stays in the routine's log as lapsed.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
         "assistant.claude_config_dir",
         "agents",
         "Claude account for Katniss",
@@ -1035,6 +1043,7 @@ mod tests {
             ("assistant.hold_max_secs", "500", "10 to 120"),
             ("assistant.think_secs", "0", "1 to 20"),
             ("assistant.follow_up_secs", "600", "0 (off) to 60"),
+            ("routines.question_hours", "999", "0 (never) to 168"),
             ("llm.enabled", "maybe", "on or off"),
         ] {
             let e = set(&p, key, raw).unwrap_err().to_string();

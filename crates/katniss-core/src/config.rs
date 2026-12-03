@@ -675,6 +675,9 @@ pub struct Routines {
     pub run_secs: u64,
     /// The log is kept this many days.
     pub log_days: u32,
+    /// A question a routine asked lapses after this many hours unanswered (0: never); it also lapses once the person
+    /// has written in the conversation it is about.
+    pub question_hours: u32,
 }
 
 impl Default for Routines {
@@ -687,6 +690,7 @@ impl Default for Routines {
             max_running: 2,
             run_secs: 300,
             log_days: 30,
+            question_hours: 3,
         }
     }
 }
@@ -817,6 +821,12 @@ impl Config {
             &["low", "medium", "high"],
             origin,
         )?;
+        if self.routines.question_hours > 168 {
+            return Err(bad(
+                "routines.question_hours",
+                "expected 0 (never) to 168 hours".into(),
+            ));
+        }
         if self.assistant.follow_up_secs > 60 {
             return Err(bad(
                 "assistant.follow_up_secs",

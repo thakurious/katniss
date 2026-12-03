@@ -4162,6 +4162,9 @@ draft a routine and that the check comes before Start.
 or Do Not Disturb, D51 (4)), and the pill counts it while it waits (`work_in_flight`); acts the card calls routine are
 only logged; `worth_knowing` lines wait for the card's digest times (one news item for all routines); a stop (the limit,
 a failure three times) is news `failed`.
+A question goes stale (2026-12-03, `routines::lapse_questions`, every 10 s with the routines' look): it lapses (state `lapsed`,
+`detail.lapsed` = `time` or `replied`, kept in the log) after `routines.question_hours` unanswered (default 3, 0 never) or once
+the person has written in the Slack conversation it is about; the pill and the toast stop counting it. Drafts are not touched.
 
 **A26.8 The manager**: the panel's Routines view (list-detail; scopes All · Needs you · Running · Paused; a row's glyph
 says its state; the detail: status, trigger, waiting, today, on its own, asks first, never, hours, cost, rules, recent),

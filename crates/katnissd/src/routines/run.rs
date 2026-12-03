@@ -96,6 +96,7 @@ fn ready(d: &Daemon) -> bool {
 /// One look at every live routine.
 pub fn tick(d: &Arc<Daemon>) {
     let cfg = config(d);
+    super::lapse_questions(&d.db(), cfg.routines.question_hours, now());
     {
         let t = now();
         // An end time that came ends it first, live or paused (it never runs past it).
@@ -997,6 +998,54 @@ mod tests {
             updated_at: 0,
             removed_at: None,
         }
+    }
+
+    #[test]
+    fn a_question_lapses_when_you_replied_or_after_its_hours() {
+        let dir = std::env::temp_dir().join(format!("katniss-rt-lapse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = katniss_core::db::open(&dir.join("k.sqlite")).unwrap();
+        db.execute_batch(
+            "INSERT INTO routines(id, name, state, card, created_at, updated_at) VALUES(1, 'R', 'live', '{}', 0, 0);
+             INSERT INTO slack_messages(channel_id, ts, ts_s, user_id, text, mine, created_at) VALUES
+               ('D1', '1796276195.584679', 1796276195, 'ME', 'done already', 1, 0);
+             INSERT INTO routine_events(id, routine, kind, title, detail, state, at) VALUES
+               (1, 1, 'asked', 'replied to', '{\"about\":\"slack:D1:1796276138.439099\"}', 'open', 1000000),
+               (2, 1, 'asked', 'old', '{\"about\":\"slack:D2:1796276138.439099\"}', 'open', 1000000),
+               (3, 1, 'asked', 'fresh', '{\"about\":\"slack:D2:1796276138.439099\"}', 'open', 1009000),
+               (4, 1, 'drafted', 'a draft', '{}', 'open', 1000000);",
+        )
+        .unwrap();
+        let state = |id: i64| -> String {
+            db.query_row(
+                "SELECT state FROM routine_events WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        // Three hours later (1_000_000 + 10_800 = 1_010_800): 1 (you replied) and 2 (3 h old) lapse; 3 is 30 min old.
+        assert_eq!(super::super::lapse_questions(&db, 3, 1_010_800), 2);
+        assert_eq!(
+            (state(1), state(2), state(3), state(4)),
+            (
+                "lapsed".into(),
+                "lapsed".into(),
+                "open".into(),
+                "open".into()
+            )
+        );
+        assert_eq!(
+            super::super::lapse_questions(&db, 3, 1_010_800),
+            0,
+            "twice is the same"
+        );
+        // 0 hours: only a reply lapses a question.
+        db.execute("UPDATE routine_events SET state = 'open' WHERE id = 2", [])
+            .unwrap();
+        assert_eq!(super::super::lapse_questions(&db, 0, 9_000_000), 0);
+        assert_eq!(state(2), "open");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
