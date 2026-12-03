@@ -485,6 +485,12 @@ pub struct Assistant {
     pub wake_word: bool,
     /// The wake word listens only on AC power.
     pub wake_ac_only: bool,
+    /// After she finishes speaking to a spoken request, the mic stays open this many seconds for the next request
+    /// without her name (D79); 0 turns it off. Only while the wake word is on.
+    pub follow_up_secs: u64,
+    /// In a request started by her name: how many seconds of quiet she waits for the person to carry on when what they
+    /// said so far isn't a finished sentence (D79). A finished sentence ends the request after one second.
+    pub think_secs: u64,
     /// How many streams of conversation may think at once (A18.3; spike P1 measures it). A request over the limit
     /// waits for the next free one.
     pub streams_max: usize,
@@ -528,6 +534,8 @@ impl Default for Assistant {
             voice_check: false,
             wake_word: false,
             wake_ac_only: false,
+            follow_up_secs: 8,
+            think_secs: 3,
             streams_max: 4,
             watch_hours: 24,
             mode: "director".into(),

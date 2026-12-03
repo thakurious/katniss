@@ -42,6 +42,8 @@ struct Hold {
     console_was_open: bool,
     /// Started by her name: what is heard begins with the name, which is not part of the request.
     auto: bool,
+    /// Started by the follow-up window: noise that isn't a request is let go without a word.
+    follow: bool,
 }
 
 /// A mic that is already open, handed over by the name listener ([`crate::wake`]) so no audio is lost between hearing
@@ -54,6 +56,8 @@ pub struct Handover {
     pub spoke: bool,
     /// 33 ms blocks of quiet already at the end of `preroll`.
     pub quiet: u32,
+    /// Started by the follow-up window after she spoke (D79), not by her name: a miss is not answered aloud.
+    pub follow: bool,
 }
 
 struct Hear {
@@ -526,12 +530,13 @@ pub fn start_with(
         json!({"auto": p.get("auto") == Some(&json!(true))}),
     );
     warm(d);
-    let (mut preroll, mut seed) = (Vec::new(), (false, 0));
+    let (mut preroll, mut seed, mut follow) = (Vec::new(), (false, 0), false);
     let mut handed = None;
     if let Some(mut h) = handover {
         h.recorder.stdout = Some(h.out);
         preroll = h.preroll;
         seed = (h.spoke, h.quiet);
+        follow = h.follow;
         handed = Some(h.recorder);
     }
     // Tests stand a file in for the mic (`KATNISS_MIC_FILE`): no real device is opened.
@@ -589,12 +594,21 @@ pub fn start_with(
     // Started by her name (A17.9), not the key: the request ends when the person stops speaking, or after 4 s of
     // nothing (no model call).
     let auto = p.get("auto") == Some(&json!(true));
+    let think = katniss_core::settings::load(&d.paths)
+        .unwrap_or_else(|_| d.config.clone())
+        .assistant
+        .think_secs
+        .clamp(1, 20);
     let reader = std::thread::Builder::new()
         .name("ears".into())
         .spawn(move || {
             // 33 ms blocks: one level each.
             let mut block = vec![0u8; (RATE as usize / 30) * 2];
+            // The loudness rule is only for when the detector can't be asked (the helper stopped).
             let mut end = Endpoint::seeded(seed.0, seed.1);
+            let mut level_only = false;
+            let mut pause = Pause::default();
+            let mut ticks = 0u32;
             loop {
                 if out.read_exact(&mut block).is_err() {
                     return;
@@ -608,32 +622,49 @@ pub fn start_with(
                 let f: Vec<f32> = s.iter().map(|x| f32::from(*x) / 32768.0).collect();
                 let level = crate::levels::level_of(&f);
                 crate::face::level("mic", level, None);
+                let len = {
+                    let mut g = lock(&got);
+                    g.extend_from_slice(&s);
+                    g.len()
+                };
                 if auto {
-                    match end.step(level) {
-                        Some(true) => {
-                            lock(&got).extend_from_slice(&s);
+                    let verdict = if level_only {
+                        match end.step(level) {
+                            Some(true) => Verdict::End,
+                            Some(false) => Verdict::Cancel,
+                            None => Verdict::Wait,
+                        }
+                    } else {
+                        ticks += 1;
+                        if ticks >= PAUSE_TICK {
+                            ticks = 0;
+                            pause.tick(&d2, &got, think).unwrap_or_else(|_| {
+                                level_only = true;
+                                Verdict::Wait
+                            })
+                        } else {
+                            Verdict::Wait
+                        }
+                    };
+                    match verdict {
+                        Verdict::End => {
                             let d = d2.clone();
                             std::thread::spawn(move || {
                                 let _ = stop(&d, 0, &Map::new());
                             });
                             return;
                         }
-                        Some(false) => {
+                        Verdict::Cancel => {
                             let d = d2.clone();
                             std::thread::spawn(move || {
                                 let _ = cancel(&d, 0, &Map::new());
                             });
                             return;
                         }
-                        None => {}
+                        Verdict::Wait => {}
                     }
                 }
-                let full = {
-                    let mut g = lock(&got);
-                    g.extend_from_slice(&s);
-                    g.len() >= RATE as usize * MAX_HOLD.as_secs() as usize
-                };
-                if full {
+                if len >= RATE as usize * MAX_HOLD.as_secs() as usize {
                     let d = d2.clone();
                     std::thread::spawn(move || {
                         let _ = stop(&d, 0, &Map::new());
@@ -653,6 +684,7 @@ pub fn start_with(
         call_dir: crate::capture::get().active_dir(),
         console_was_open,
         auto,
+        follow,
     });
     proto::ok(id, json!({"conversation": conv, "said": "Listening."}))
 }
@@ -667,6 +699,105 @@ fn end_hold(h: &mut Hold, tail: bool) -> Vec<i16> {
         let _ = r.join();
     }
     std::mem::take(&mut *lock(&h.samples))
+}
+
+/// What a request started by her name does next (D79).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Verdict {
+    Wait,
+    /// The person has finished.
+    End,
+    /// Nothing was said.
+    Cancel,
+}
+
+/// The detector is asked this often (15 blocks of 33 ms: half a second) while a request started by her name is heard.
+const PAUSE_TICK: u32 = 15;
+/// Nothing said this long after her name closes the request without a model call.
+const GRACE: usize = RATE as usize * 4;
+/// A finished sentence ends the request after this much quiet; an unfinished one waits `think_secs`.
+const SENTENCE_GAP: usize = RATE as usize;
+
+/// What to do now, from where the speech stands (all in samples): `seen` the person has spoken; `total` the length so
+/// far; `silence` the quiet since the last speech; `finished` whether what was said ends like a sentence (`None`: not
+/// read yet, which is asked for by `Err`). A thinking pause inside a sentence doesn't end the request.
+pub fn judge(
+    seen: bool,
+    total: usize,
+    silence: usize,
+    finished: Option<bool>,
+    think: usize,
+) -> Result<Verdict, ()> {
+    if !seen {
+        return Ok(if total >= GRACE {
+            Verdict::Cancel
+        } else {
+            Verdict::Wait
+        });
+    }
+    if silence >= think {
+        return Ok(Verdict::End);
+    }
+    if silence < SENTENCE_GAP {
+        return Ok(Verdict::Wait);
+    }
+    match finished {
+        Some(true) => Ok(Verdict::End),
+        Some(false) => Ok(Verdict::Wait),
+        None => Err(()),
+    }
+}
+
+/// Whether the words end like a finished sentence (Parakeet writes the full stop or question mark).
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end_matches(['"', '\'', ')', ' '])
+        .ends_with(['.', '?', '!'])
+}
+
+/// The state of [`judge`] for a recording: the speech detector asked about the last four seconds every half second.
+#[derive(Default)]
+struct Pause {
+    seen: bool,
+    last_end: usize,
+    finished: Option<bool>,
+}
+
+impl Pause {
+    fn tick(
+        &mut self,
+        d: &Arc<Daemon>,
+        got: &Mutex<Vec<i16>>,
+        think_secs: u64,
+    ) -> Result<Verdict, String> {
+        let (window, from, total) = {
+            let g = lock(got);
+            let from = g.len().saturating_sub(RATE as usize * 4);
+            (g[from..].to_vec(), from, g.len())
+        };
+        let segments = speech_in(d, &window)?;
+        if let Some(e) = segments.iter().map(|s| s.1).reduce(f64::max) {
+            let end = from + (e * f64::from(RATE)) as usize;
+            if end > self.last_end + RATE as usize / 10 {
+                self.finished = None; // the person went on: read it again at the next pause
+            }
+            self.last_end = self.last_end.max(end);
+            self.seen = true;
+        }
+        let silence = total.saturating_sub(self.last_end);
+        let think = RATE as usize * think_secs as usize;
+        match judge(self.seen, total, silence, self.finished, think) {
+            Ok(v) => Ok(v),
+            Err(()) => {
+                let all = lock(got).clone();
+                // Nothing readable, or a finished sentence: done. A trailing "and" or no full stop: wait.
+                let done = transcribe(d, &all)
+                    .map(|h| h.text.trim().is_empty() || ends_sentence(&h.text))
+                    .unwrap_or(true);
+                self.finished = Some(done);
+                Ok(judge(self.seen, total, silence, self.finished, think).unwrap_or(Verdict::Wait))
+            }
+        }
+    }
 }
 
 /// When a request started by her name is over, from the mic's level (33 ms blocks): `Some(true)` the person spoke
@@ -766,6 +897,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     samples.truncate(RATE as usize * MAX_HOLD.as_secs() as usize);
     let conv = h.conv;
     let by_name = h.auto;
+    let follow = h.follow;
     if let Some(dir) = &h.call_dir {
         let _ = crate::meetings::add_spoken_request(dir, h.started_unix_ms, unix_ms());
     }
@@ -801,7 +933,10 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     if heard.speech_ms <= 0.0 || is_noise(&heard.text) {
         let why = "I didn't catch that.";
         crate::assistant::engine::not_heard(conv, &heard.text, why);
-        crate::assistant::engine::say_host(d, conv, why);
+        // Started by the follow-up window: a cough or a word to someone else, not a request she must answer aloud.
+        if !follow {
+            crate::assistant::engine::say_host(d, conv, why);
+        }
         return proto::ok(
             id,
             json!({"conversation": conv, "heard": heard.text, "said": why}),
@@ -810,7 +945,10 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
     // Only the person's voice (A17.11 part 2), when they turned it on and she knows their voice.
     if let Some(why) = voice_check(d, conv, &samples, &heard) {
         crate::assistant::engine::not_heard(conv, &heard.text, why);
-        crate::assistant::engine::say_host(d, conv, why);
+        // In the follow-up window it may be someone else's speech nearby: nothing is said back.
+        if !follow {
+            crate::assistant::engine::say_host(d, conv, why);
+        }
         return proto::ok(
             id,
             json!({"conversation": conv, "heard": heard.text, "said": why, "voice_check": false}),
@@ -834,6 +972,7 @@ pub fn stop(d: &Arc<Daemon>, id: u64, _p: &Map<String, Value>) -> Value {
                 .collect::<Vec<_>>()),
         );
     }
+    crate::wake::note_voice_request();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let r = crate::assistant::engine::turn(d, id, &tp, &tx);
     // Some answers (the floor's yes or no) reply on the channel instead of returning: read it, don't drop it.
@@ -950,6 +1089,43 @@ mod tests {
         }
         let ends: Vec<Option<bool>> = (0..27).map(|_| e.step(0.1)).collect();
         assert_eq!(ends.last(), Some(&Some(true)));
+    }
+
+    #[test]
+    fn a_pause_to_think_does_not_end_a_request_but_a_finished_sentence_does() {
+        let sec = RATE as usize;
+        let think = 3 * sec;
+        // Said nothing yet: 4 s of grace, then no model call.
+        assert_eq!(
+            judge(false, 3 * sec, 3 * sec, None, think),
+            Ok(Verdict::Wait)
+        );
+        assert_eq!(
+            judge(false, 4 * sec, 4 * sec, None, think),
+            Ok(Verdict::Cancel)
+        );
+        // Spoke, quiet for half a second: wait.
+        assert_eq!(
+            judge(true, 5 * sec, sec / 2, None, think),
+            Ok(Verdict::Wait)
+        );
+        // A second of quiet: the words are read (`Err`), and a finished sentence ends it, an unfinished one waits ...
+        assert_eq!(judge(true, 5 * sec, sec, None, think), Err(()));
+        assert_eq!(
+            judge(true, 5 * sec, sec, Some(true), think),
+            Ok(Verdict::End)
+        );
+        assert_eq!(
+            judge(true, 5 * sec, 2 * sec, Some(false), think),
+            Ok(Verdict::Wait)
+        );
+        // ... until the person has been quiet for think_secs.
+        assert_eq!(
+            judge(true, 6 * sec, 3 * sec, Some(false), think),
+            Ok(Verdict::End)
+        );
+        assert!(ends_sentence("Open the sprint view.") && ends_sentence("Is it ready?"));
+        assert!(!ends_sentence("Open the sprint view and") && !ends_sentence("so,"));
     }
 
     #[test]

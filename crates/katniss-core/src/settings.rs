@@ -504,6 +504,22 @@ pub const KEYS: &[Key] = &[
         Ty::Bool,
         Applies::Live,
     ),
+    key(
+        "assistant.follow_up_secs",
+        "agents",
+        "Keep listening after she answers",
+        "Seconds. After she has spoken an answer to something you said, the mic stays open this long for your next request without saying her name; 0 turns it off. Only while \"Say Katniss to talk\" is on. Voice check recommended: anyone's speech nearby can start a request.",
+        Ty::Int,
+        Applies::Live,
+    ),
+    key(
+        "assistant.think_secs",
+        "agents",
+        "How long she waits when you pause to think",
+        "Seconds, for a request started by her name: when what you said isn't a finished sentence she waits this long for you to carry on. A finished sentence ends the request after one second.",
+        Ty::Int,
+        Applies::Live,
+    ),
     Key {
         choices: &["director", "streams"],
         ..key(

@@ -29,6 +29,10 @@ struct Listener {
 
 static LISTENER: LazyLock<Mutex<Option<Listener>>> = LazyLock::new(|| Mutex::new(None));
 static WHY: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("off".into()));
+/// While this is in the future, the next speech is a request without her name (the follow-up window, D79).
+static FOLLOW: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+/// When the last spoken request was made, by the key or her name: a window opens only after an answer to one.
+static LAST_VOICE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -134,6 +138,8 @@ fn listen(d: &Arc<Daemon>, mut out: ChildStdout) {
     let mut blocks = 0u32;
     // Phrases that start before this position were read already (or are the rest of one that was).
     let mut seen_until: u64 = 0;
+    // The follow-up window this reader last saw open (so its start is only noted once).
+    let mut window_seen: Option<Instant> = None;
     loop {
         if out.read_exact(&mut block).is_err() {
             return;
@@ -161,6 +167,12 @@ fn listen(d: &Arc<Daemon>, mut out: ChildStdout) {
         }
         blocks = 0;
         let end = base + ring.len() as u64;
+        // The follow-up window: speech in it is a request, without her name. Her own voice's tail is let go.
+        let follow = lock(&FOLLOW).filter(|t| Instant::now() < *t);
+        if follow.is_some() && window_seen != follow {
+            window_seen = follow;
+            seen_until = seen_until.max(end + RATE as u64 * 4 / 10);
+        }
         let from = end.saturating_sub(WINDOW as u64).max(base);
         let window: Vec<i16> = ring.iter().skip((from - base) as usize).copied().collect();
         // Quiet room, nothing to ask: digital silence has no speech.
@@ -177,6 +189,35 @@ fn listen(d: &Arc<Daemon>, mut out: ChildStdout) {
             );
             if a < seen_until || b <= a || b - a < RATE as u64 / 4 {
                 continue;
+            }
+            if follow.is_some() {
+                // Half a second of speech is enough to be a request; a cough or a click is not.
+                if b - a < RATE as u64 / 2 {
+                    continue;
+                }
+                let start = a.saturating_sub(LEAD as u64).max(base);
+                let preroll: Vec<i16> =
+                    ring.iter().skip((start - base) as usize).copied().collect();
+                *lock(&FOLLOW) = None;
+                let Some(l) = lock(&LISTENER).take() else {
+                    return;
+                };
+                let mut p = serde_json::Map::new();
+                p.insert("auto".into(), json!(true));
+                let _ = crate::ears::start_with(
+                    d,
+                    0,
+                    &p,
+                    Some(Handover {
+                        recorder: l.mic,
+                        out,
+                        preroll,
+                        spoke: true,
+                        quiet: 0,
+                        follow: true,
+                    }),
+                );
+                return;
             }
             let over = end.saturating_sub(b) >= QUIET_AFTER as u64;
             if !over && end - a < READ_AT as u64 {
@@ -223,6 +264,7 @@ fn listen(d: &Arc<Daemon>, mut out: ChildStdout) {
                     preroll,
                     spoke,
                     quiet,
+                    follow: false,
                 }),
             );
             return;
@@ -250,6 +292,7 @@ fn reads_her_name(d: &Arc<Daemon>, phrase: &[i16]) -> Option<bool> {
 
 /// Keeps the listener in step with the setting and the machine, every two seconds.
 pub fn spawn(d: Arc<Daemon>) {
+    spawn_follow(d.clone());
     std::thread::Builder::new()
         .name("wake-watch".into())
         .spawn(move || {
@@ -283,10 +326,65 @@ pub fn spawn(d: Arc<Daemon>) {
         .expect("wake watch thread");
 }
 
+/// A spoken request was made (the key or her name): the answer she speaks to it opens the follow-up window.
+pub fn note_voice_request() {
+    *lock(&LAST_VOICE) = Some(Instant::now());
+}
+
+/// How long the follow-up window stays open when she has just stopped speaking (`None`: not at all): only after an answer
+/// to a spoken request, a minute or two at most, and `follow_up_secs` is not 0.
+pub fn follow_window(since_voice_request: Option<Duration>, secs: u64) -> Option<Duration> {
+    let recent = since_voice_request.is_some_and(|t| t < Duration::from_secs(120));
+    (recent && secs > 0).then(|| Duration::from_secs(secs))
+}
+
+/// Watches her voice: the moment she stops speaking after a spoken request, the follow-up window opens; when she
+/// speaks again, it closes.
+fn spawn_follow(d: Arc<Daemon>) {
+    std::thread::Builder::new()
+        .name("wake-follow".into())
+        .spawn(move || {
+            let mut was = false;
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let speaking = crate::levels::speaking() || crate::voice_ops::playing();
+                if speaking {
+                    *lock(&FOLLOW) = None;
+                    was = true;
+                } else if was {
+                    was = false;
+                    let cfg =
+                        katniss_core::settings::load(&d.paths).unwrap_or_else(|_| d.config.clone());
+                    let since = lock(&LAST_VOICE).map(|t| t.elapsed());
+                    if cfg.assistant.wake_word {
+                        if let Some(w) = follow_window(since, cfg.assistant.follow_up_secs) {
+                            *lock(&FOLLOW) = Some(Instant::now() + w);
+                        }
+                    }
+                }
+            }
+        })
+        .expect("wake follow thread");
+}
+
 /// `wake_status`: whether she is listening for her name, and if not, why (for the bar widget and Settings).
 pub fn status() -> Value {
     let listening = lock(&LISTENER).is_some();
     let why = lock(&WHY).clone();
     json!({"listening": listening, "why_not": if listening { Value::Null } else { json!(why) },
            "said": if listening { "I'm listening for my name.".to_string() } else { format!("I'm not listening for my name: {why}.") }})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_follow_up_window_opens_only_after_a_spoken_request_and_can_be_off() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert_eq!(follow_window(s(20), 8), Some(Duration::from_secs(8)));
+        assert_eq!(follow_window(s(500), 8), None, "an old request");
+        assert_eq!(follow_window(None, 8), None, "no spoken request");
+        assert_eq!(follow_window(s(20), 0), None, "turned off");
+    }
 }
