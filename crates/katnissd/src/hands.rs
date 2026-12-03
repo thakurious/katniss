@@ -1406,6 +1406,7 @@ fn action_run(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
                 .collect()
         })
         .unwrap_or_default();
+    let args = gui_args(program, args);
     let line = std::iter::once(program.to_string())
         .chain(args.iter().cloned())
         .map(|a| quote(&a))
@@ -1636,6 +1637,22 @@ fn default_app_for(path: &std::path::Path) -> Option<(String, String)> {
         return None;
     }
     Some((mime, desktop.trim_end_matches(".desktop").to_string()))
+}
+
+/// A media player started as a bare program has no window for an audio file (nothing to see, nothing to close). mpv's own
+/// desktop entry starts it in its window mode; a program started by name gets the same (D83, found live).
+fn gui_args(program: &str, mut args: Vec<String>) -> Vec<String> {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    if name == "mpv"
+        && !args.iter().any(|a| {
+            a.starts_with("--player-operation-mode")
+                || a.starts_with("--force-window")
+                || a == "--no-video"
+        })
+    {
+        args.insert(0, "--player-operation-mode=pseudo-gui".into());
+    }
+    args
 }
 
 /// `run {path, app?}`: opens a file with the person's default app for it, or with the app they named. A file that could run

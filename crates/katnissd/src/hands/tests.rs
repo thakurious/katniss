@@ -1698,3 +1698,22 @@ fn a_long_command_list_is_read_whole_not_cut_at_the_usual_output_limit() {
         "the usual runner does cut it"
     );
 }
+
+#[test]
+fn mpv_started_by_name_gets_a_window_so_audio_can_be_seen_and_closed() {
+    assert_eq!(
+        gui_args("mpv", vec!["a.mp3".into()]),
+        vec!["--player-operation-mode=pseudo-gui", "a.mp3"]
+    );
+    assert_eq!(
+        gui_args("/usr/bin/mpv", vec![]),
+        vec!["--player-operation-mode=pseudo-gui"]
+    );
+    // What the person or she chose herself is left alone, and other programs are untouched.
+    assert_eq!(
+        gui_args("mpv", vec!["--no-video".into(), "a.mp3".into()]).len(),
+        2
+    );
+    assert_eq!(gui_args("mpv", vec!["--force-window=yes".into()]).len(), 1);
+    assert_eq!(gui_args("vlc", vec!["a.mp3".into()]), vec!["a.mp3"]);
+}

@@ -2112,7 +2112,7 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "hands",
         variant: Some("run"),
-        what: "Open an installed app by name, open a file (with the person's default app for it, or the app they name), or start a program with arguments (no shell). Opening says which app it used; with no default set it asks which app to use; a file that could run code is treated as a program.",
+        what: "Open an installed app by name, open a file (with the person's default app for it, or the app they name), or start a program with arguments (no shell). To open a file give its path (and the app's name if they named one), never the program. Opening says which app it used; with no default set it asks which app to use; a file that could run code is treated as a program.",
         class: Class::Outside,
         args: "the app by name, or a file path and optionally the app to open it with, or a program and its arguments",
         examples: &[say("Open Firefox."), say("Start htop in a terminal."), say("Play the vacation trip video in VLC.")],
