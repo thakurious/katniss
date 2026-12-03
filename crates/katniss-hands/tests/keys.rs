@@ -12,6 +12,8 @@ fn win(class: &str, title: &str) -> Window {
         workspace: 1,
         floating: false,
         focused: true,
+        pinned: false,
+        fullscreen: 0,
         pid: 1,
         at: (100, 50),
         size: (800, 600),

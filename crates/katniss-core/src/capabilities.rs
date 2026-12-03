@@ -2076,10 +2076,19 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         op: "hands",
         variant: Some("windows"),
-        what: "Windows: list what is open (apps and handles, never titles), focus, move to a workspace, switch workspace, float, close.",
+        what: "The desktop (Hyprland): list windows (apps and handles, never titles), workspaces and monitors; open an app on a workspace and check it landed; move a window or everything on one workspace to another; tidy a workspace (strays go where their app lives, big floating windows are tiled, nothing is closed) and put windows back; focus, switch workspace, float, fullscreen, pin, centre, resize, place, send to a monitor, show a scratch workspace; close (asks).",
         class: Class::Outside,
-        args: "list|focus|move|workspace|float|close; the window by app, handle or words of its title; a workspace number",
-        examples: &[say("What do I have open?"), say("Put Slack on workspace 3."), say("Go to workspace 2.")],
+        args: "list|workspaces|monitors|focus|move|move_all|workspace|launch|tidy|restore|float|fullscreen|pin|center|resize|place|monitor|special|close; the window by app, handle or words of its title; workspace and from_workspace numbers; app; follow; apply; width and height; x and y; monitor; name",
+        examples: &[say("What do I have open?"), say("Open Slack on workspace 4."), say("Move this app from workspace 6 to 8."), say("Declutter workspace 1."), say("Put the windows back.")],
+        ..BASE
+    },
+    Capability {
+        op: "hands",
+        variant: Some("omarchy"),
+        what: "Omarchy's own commands, read from Omarchy itself so new ones are there the day they are added: find one by what it does, read its help, list its groups, run one. Looks and settings (theme, fonts, audio, brightness, bluetooth, night light, screenshots, window tools) run; restarts, installs, resets and anything not yet classified wait for a yes; root ones go through the sudo action; boot, disk and factory-reset ones are refused.",
+        class: Class::Outside,
+        args: "find|help|groups|run; the words of what it does (query); the command like theme set; its arguments; refresh",
+        examples: &[say("Switch the theme to Tokyo Night."), say("Turn on night light."), say("Take a screenshot of a region."), say("What can Omarchy do with the keyboard?")],
         ..BASE
     },
     Capability {
@@ -3871,7 +3880,8 @@ pub const PARAMS: &[(&str, &str)] = &[
     ("t3_pr_reply", "thread:str!, body:str!, review_thread:str, resolved:bool, project:str"),
     ("t3_ci_rerun", "thread:str!, check:str, project:str"),
     ("hands{log}", "action:enum(log)!, limit:int, of:str, since_hours:int"),
-    ("hands{windows}", "action:enum(windows)!, do:enum(list|focus|move|workspace|float|close), target:str, workspace:int, mode:enum(toggle|on|off)"),
+    ("hands{windows}", "action:enum(windows)!, do:enum(list|workspaces|monitors|focus|move|move_all|workspace|launch|tidy|restore|float|fullscreen|pin|center|resize|place|monitor|special|close), target:str, workspace:int, from_workspace:int, mode:enum(toggle|on|off), kind:str, app:str, except:str, follow:bool, apply:bool, width:int, height:int, x:int, y:int, monitor:str, name:str"),
+    ("hands{omarchy}", "action:enum(omarchy)!, do:enum(find|help|groups|run), query:str, command:str, args:list, refresh:bool"),
     ("hands{shell}", "action:enum(shell)!, command:str!, cwd:str, timeout:int"),
     ("hands{run}", "action:enum(run)!, app:str, path:str, program:str, args:list, cwd:str, wait:bool"),
     ("hands{files}", "action:enum(files)!, do:enum(find|read|write|edit|copy|move|mkdir|trash)!, path:str, query:str, kind:str, in:str, limit:int, to:str, content:str, old:str, new:str, all:bool, max:int, cwd:str"),

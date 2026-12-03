@@ -244,21 +244,28 @@ fn hands_tool() -> Tool {
         .filter(|c| c.target == Target::Katniss && c.op == "hands")
         .filter_map(|c| c.variant)
         .collect();
+    let mut props = json!({
+        "action": {"type": "string", "enum": actions},
+        "do": {"type": "string", "enum": ["find", "help", "groups", "run", "list", "workspaces", "monitors", "focus", "move", "move_all", "workspace", "launch", "tidy", "restore", "float", "fullscreen", "pin", "center", "resize", "place", "monitor", "special", "close", "read", "write", "edit", "copy", "mkdir", "trash", "stop"]},
+        "from_workspace": {"type": "integer"}, "follow": {"type": "boolean"}, "apply": {"type": "boolean"}, "refresh": {"type": "boolean"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "monitor": {"type": "string"}, "name": {"type": "string"}, "except": {"type": "string"},
+        "text": {"type": "string"}, "combo": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "button": {"type": "string"}, "what": {"type": "string"}, "kind": {"type": "string"}, "verb": {"type": "string"}, "unit": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}}, "tz": {"type": "string"}, "lines": {"type": "integer"}, "boot": {"type": "integer"}
+    });
+    let more = json!({
+        "path": {"type": "string"}, "query": {"type": "string"}, "in": {"type": "string"}, "to": {"type": "string"}, "content": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}, "all": {"type": "boolean"}, "id": {},
+        "target": {"type": "string"}, "workspace": {"type": "integer"}, "mode": {"type": "string"},
+        "command": {"type": "string"}, "cwd": {"type": "string"}, "timeout": {"type": "integer"},
+        "app": {"type": "string"}, "program": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+        "wait": {"type": "boolean"}, "prompt": {"type": "string"},
+        "limit": {"type": "integer"}, "of": {"type": "string"}, "since_hours": {"type": "integer"}
+    });
+    if let (Some(a), Some(b)) = (props.as_object_mut(), more.as_object()) {
+        a.extend(b.clone());
+    }
     Tool {
         name: "hands",
         title: "hands",
-        description: "Your hands on the person's laptop: windows (list, focus, move, close), files (find by name, read, write, edit, trash; originals kept, undo), opening a file in its default app or one they name, typing and clicking into a window, looking at a window (screen: a picture you can read, with their yes), shell commands, root actions (named ones through a helper; any other as root with their password in the system's dialog), programs and apps, Claude sessions, the log of what you did. The host reads each call: looks and file-making run, deleting, reaching other people, touching processes, installing and unreadable commands come back as a preview for their yes; some are refused. Say what you did from the result.".into(),
-        schema: json!({"type": "object", "properties": {
-            "action": {"type": "string", "enum": actions},
-            "do": {"type": "string", "enum": ["find", "list", "focus", "move", "workspace", "float", "close", "read", "write", "edit", "copy", "mkdir", "trash", "stop"]},
-            "text": {"type": "string"}, "combo": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "button": {"type": "string"}, "what": {"type": "string"}, "kind": {"type": "string"}, "verb": {"type": "string"}, "unit": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}}, "tz": {"type": "string"}, "lines": {"type": "integer"}, "boot": {"type": "integer"},
-            "path": {"type": "string"}, "query": {"type": "string"}, "in": {"type": "string"}, "to": {"type": "string"}, "content": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}, "all": {"type": "boolean"}, "id": {},
-            "target": {"type": "string"}, "workspace": {"type": "integer"}, "mode": {"type": "string"},
-            "command": {"type": "string"}, "cwd": {"type": "string"}, "timeout": {"type": "integer"},
-            "app": {"type": "string"}, "program": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
-            "wait": {"type": "boolean"}, "prompt": {"type": "string"},
-            "limit": {"type": "integer"}, "of": {"type": "string"}, "since_hours": {"type": "integer"}},
-            "required": ["action"], "additionalProperties": false}),
+        description: "Your hands on the person's laptop: the desktop (windows, workspaces, monitors: open an app on a workspace, move, tidy, fullscreen, resize), Omarchy's own commands (find, run; theme, audio, night light, screenshots, and every command it adds later), files (find by name, read, write, edit, trash; originals kept, undo), opening a file in its default app or one they name, typing and clicking into a window, looking at a window (screen: a picture you can read, with their yes), shell commands, root actions (named ones through a helper; any other as root with their password in the system's dialog), programs and apps, Claude sessions, the log of what you did. The host reads each call: looks and file-making run, deleting, reaching other people, touching processes, installing and unreadable commands come back as a preview for their yes; some are refused. Say what you did from the result.".into(),
+        schema: json!({"type": "object", "properties": props, "required": ["action"], "additionalProperties": false}),
         class: Class::Write,
         run: Box::new(|b, args| b.call("hands", Value::Object(args.clone()))),
     }

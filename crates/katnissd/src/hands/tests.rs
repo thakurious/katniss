@@ -303,16 +303,16 @@ fn windows_show_apps_never_titles_and_closing_asks() {
     for secret in ["Invoice", "Acme", "payouts"] {
         assert!(!shown.contains(secret), "{secret} leaked");
     }
-    // Arranging runs: Slack to workspace 5, the person's focus put back.
+    // Arranging runs: Slack to workspace 5, by its handle, without touching the person's focus.
     let r = op(
         &d,
         &m(json!({"action": "windows", "do": "move", "target": "slack", "workspace": 5})),
     )
     .unwrap();
     assert_eq!(r["ran"], true, "{r}");
-    assert!(ran(&f)
-        .iter()
-        .any(|l| l.contains("hl.dsp.window.move({ workspace = 5 })")));
+    assert!(ran(&f).iter().any(|l| l.contains(
+        "hl.dsp.window.move({ workspace = \"5\", follow = false, window = \"address:0xaa02\" })"
+    )));
     // A title the person says is matched here.
     let r = op(
         &d,
@@ -1092,4 +1092,330 @@ fn a_file_opens_in_the_default_app_or_the_one_named_and_never_runs_code() {
         p.get("preview").is_some() || p.get("refused").is_some(),
         "{p}"
     );
+}
+
+// ---- windows: launch on a workspace, tidy, restore; Omarchy's own commands (D83) ---------------------------------------
+
+/// A desktop that answers like Hyprland: an app launch (through the panel hook) opens a window on workspace 1, a move
+/// changes its workspace, and `hyprctl -j clients` shows the result. Nothing real runs.
+struct World {
+    launched: std::sync::atomic::AtomicBool,
+    new_ws: std::sync::atomic::AtomicI64,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Exec for World {
+    fn run(&self, r: &Run) -> katniss_hands::Result<Out> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let line = r.argv.join(" ");
+        self.calls.lock().unwrap().push(line.clone());
+        if line.contains("window.move({ workspace = \"") && line.contains("0xcc01") {
+            let n: i64 = line
+                .split("workspace = \"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            self.new_ws.store(n, SeqCst);
+        }
+        let stdout = if line.starts_with("hyprctl -j clients") {
+            let extra = if self.launched.load(SeqCst) {
+                format!(
+                    r#",{{"address":"0xcc01","mapped":true,"hidden":false,"class":"slack","title":"x","workspace":{{"id":{}}},"floating":false,"pid":77}}"#,
+                    self.new_ws.load(SeqCst)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                r#"[{{"address":"0xaa03","mapped":true,"hidden":false,"class":"com.t3tools.T3Code","title":"t","workspace":{{"id":1}},"floating":false,"pid":13}}{extra}]"#
+            )
+        } else if line.starts_with("hyprctl -j activewindow") {
+            r#"{"address":"0xaa03"}"#.into()
+        } else {
+            String::new()
+        };
+        Ok(Out {
+            code: Some(0),
+            stdout,
+            ..Out::default()
+        })
+    }
+}
+
+#[test]
+fn an_app_opens_on_the_workspace_asked_and_she_reads_it_back() {
+    let d = daemon("launch", "");
+    let w = Arc::new(World {
+        launched: std::sync::atomic::AtomicBool::new(false),
+        new_ws: std::sync::atomic::AtomicI64::new(1),
+        calls: Mutex::new(vec![]),
+    });
+    EXEC.with(|e| *e.borrow_mut() = Some(w.clone()));
+    let w2 = w.clone();
+    PANEL.with(|p| {
+        *p.borrow_mut() = Some(Arc::new(move |op: &str, _: Value| {
+            if op == "app_launch" {
+                w2.launched.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(json!({"rows": [{"id": "slack", "name": "Slack"}]}))
+        }))
+    });
+    let r = op(
+        &d,
+        &m(json!({"action": "windows", "do": "launch", "app": "slack", "workspace": 4})),
+    )
+    .unwrap();
+    assert_eq!(r["verified"], true, "{r}");
+    assert_eq!(r["new_window"], true);
+    assert_eq!(r["workspace"], 4);
+    assert_eq!(r["said"], "Opened Slack on workspace 4.");
+    // It moved the new window without touching the person's focus, and kept the layout for an undo.
+    let calls = w.calls.lock().unwrap().join("\n");
+    assert!(
+        calls.contains(
+            "window.move({ workspace = \"4\", follow = false, window = \"address:0xcc01\" })"
+        ),
+        "{calls}"
+    );
+    assert!(!calls.contains("hl.dsp.focus"), "{calls}");
+    assert!(layout_file(&d).exists());
+    // An app that shows no new window (it was already open) is said so and left alone.
+    let d2 = daemon("launch2", "");
+    let quiet = fake();
+    let _ = quiet;
+    PANEL.with(|p| {
+        *p.borrow_mut() = Some(Arc::new(|_: &str, _: Value| {
+            Ok(json!({"rows": [{"id": "slack", "name": "Slack"}]}))
+        }))
+    });
+    let r = op(
+        &d2,
+        &m(json!({"action": "windows", "do": "launch", "app": "slack", "workspace": 2})),
+    )
+    .unwrap();
+    assert_eq!(r["new_window"], false, "{r}");
+    assert!(r["said"].as_str().unwrap().contains("already open"), "{r}");
+    // A workspace out of range and an unknown app are refused or said, never guessed.
+    assert!(op(
+        &d2,
+        &m(json!({"action": "windows", "do": "launch", "app": "slack", "workspace": 400}))
+    )
+    .is_err());
+}
+
+#[test]
+fn tidying_moves_strays_closes_nothing_and_the_layout_can_be_put_back() {
+    let d = daemon("tidy", "");
+    let f = fake();
+    f.answer(
+        "hyprctl -j clients",
+        Out {
+            code: Some(0),
+            stdout: r#"[
+ {"address":"0xb1","mapped":true,"hidden":false,"class":"google-chrome","title":"a","workspace":{"id":1},"floating":false,"pid":1},
+ {"address":"0xb2","mapped":true,"hidden":false,"class":"google-chrome","title":"b","workspace":{"id":2},"floating":false,"pid":2},
+ {"address":"0xb3","mapped":true,"hidden":false,"class":"google-chrome","title":"c","workspace":{"id":2},"floating":false,"pid":3},
+ {"address":"0xb4","mapped":true,"hidden":false,"class":"code","title":"d","workspace":{"id":1},"floating":false,"pid":4}]"#
+                .into(),
+            ..Out::default()
+        },
+    );
+    // Asking what it would do changes nothing.
+    let r = op(
+        &d,
+        &m(json!({"action": "windows", "do": "tidy", "workspace": 1, "apply": false})),
+    )
+    .unwrap();
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .starts_with("On workspace 1 I would move 1"),
+        "{r}"
+    );
+    assert!(!ran(&f).iter().any(|l| l.contains("window.move")));
+    let r = op(
+        &d,
+        &m(json!({"action": "windows", "do": "tidy", "workspace": 1})),
+    )
+    .unwrap();
+    assert_eq!(r["moved"], 1, "{r}");
+    assert!(
+        ran(&f)
+            .iter()
+            .any(|l| l.contains("workspace = \"2\"") && l.contains("0xb1")),
+        "{:?}",
+        ran(&f)
+    );
+    assert!(
+        !ran(&f).iter().any(|l| l.contains("window.close")),
+        "nothing is closed"
+    );
+    assert!(r["said"].as_str().unwrap().contains("closed nothing"));
+    // The workspace with nothing to fix says so instead of inventing work.
+    let r = op(
+        &d,
+        &m(json!({"action": "windows", "do": "tidy", "workspace": 2})),
+    )
+    .unwrap();
+    assert_eq!(r["changed"], false);
+    // Restore: the layout it kept had the stray on 3; the desktop now shows it on 1, so it goes back to 3.
+    std::fs::write(
+        layout_file(&d),
+        r#"{"at":1,"windows":[["0xb1",3,false],["0xb2",2,false],["0xgone",5,false]]}"#,
+    )
+    .unwrap();
+    let r = op(&d, &m(json!({"action": "windows", "do": "restore"}))).unwrap();
+    assert_eq!(r["restored"], 1, "{r}");
+    assert!(ran(&f)
+        .iter()
+        .any(|l| l.contains("workspace = \"3\"") && l.contains("0xb1")));
+    assert!(!layout_file(&d).exists(), "one level of undo, used once");
+    assert_eq!(
+        op(&d, &m(json!({"action": "windows", "do": "restore"}))).unwrap()["restored"],
+        0
+    );
+}
+
+const OM: &str = r#"{"ok":true,"commands":[
+ {"route":"omarchy theme list","binary":"omarchy-theme-list","group":"theme","name":"list","summary":"List available themes","requires_sudo":false,"hidden":false,"args":"","examples":[],"aliases":[]},
+ {"route":"omarchy theme set","binary":"omarchy-theme-set","group":"theme","name":"set","summary":"Apply an Omarchy theme","requires_sudo":false,"hidden":false,"args":"<theme-name>","examples":["omarchy theme set \"Tokyo Night\""],"aliases":[]},
+ {"route":"omarchy restart wifi","binary":"omarchy-restart-wifi","group":"restart","name":"wifi","summary":"Restart Wi-Fi","requires_sudo":false,"hidden":false,"args":"","examples":[],"aliases":[]},
+ {"route":"omarchy system factory reset","binary":"omarchy-system-factory-reset","group":"setup","name":"","summary":"Wipe","requires_sudo":true,"hidden":false,"args":"","examples":[],"aliases":[]}
+]}"#;
+
+#[test]
+fn omarchys_commands_come_from_omarchy_run_by_their_reach_and_a_new_one_is_there_at_once() {
+    let d = daemon("omarchy", "");
+    let root = omarchy_root(&d);
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::write(root.join("bin/omarchy"), "#!/bin/sh").unwrap();
+    std::fs::write(root.join("version"), "4.5.0\n").unwrap();
+    let f = fake();
+    let list_key = format!(
+        "{} commands --all --json",
+        root.join("bin/omarchy").display()
+    );
+    f.answer(
+        &list_key,
+        Out {
+            code: Some(0),
+            stdout: OM.into(),
+            ..Out::default()
+        },
+    );
+    f.answer(
+        &format!("{} theme list", root.join("bin/omarchy").display()),
+        Out {
+            code: Some(0),
+            stdout: "Tokyo Night\nGruvbox\n".into(),
+            ..Out::default()
+        },
+    );
+    // Find by what it does.
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "find", "query": "wifi"})),
+    )
+    .unwrap();
+    assert_eq!(r["commands"][0]["command"], "restart wifi");
+    assert_eq!(r["commands"][0]["when_run"], "asks first");
+    // A look and a setting run at once, as argv (no shell), with the arguments kept apart.
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "run", "command": "theme list"})),
+    )
+    .unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert!(
+        r["said"]
+            .as_str()
+            .unwrap()
+            .starts_with("Ran omarchy theme list: Tokyo Night"),
+        "{r}"
+    );
+    let r = op(&d, &m(json!({"action": "omarchy", "do": "run", "command": "theme set", "args": ["Tokyo Night"]}))).unwrap();
+    assert_eq!(r["ran"], true, "{r}");
+    assert!(
+        ran(&f)
+            .iter()
+            .any(|l| l.ends_with("bin/omarchy theme set Tokyo Night")),
+        "{:?}",
+        ran(&f)
+    );
+    // A restart waits for a yes; root and a factory reset do not run.
+    let p = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "run", "command": "restart wifi"})),
+    )
+    .unwrap();
+    assert!(p.get("preview").is_some(), "{p}");
+    assert!(!ran(&f).iter().any(|l| l.contains("restart wifi")));
+    yes(&d, &p).unwrap();
+    assert!(ran(&f).iter().any(|l| l.ends_with("omarchy restart wifi")));
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "run", "command": "system factory reset"})),
+    )
+    .unwrap();
+    assert_eq!(r["refused"], true, "{r}");
+    // Something that is not an Omarchy command is not run, and the closest are offered.
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "run", "command": "rm -rf ~"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], false);
+    assert_eq!(r["ran"], false);
+    // Omarchy gains a command and a new version: the next call sees it (a yes first: nobody has classified it).
+    let before = f
+        .ran()
+        .iter()
+        .filter(|l| l.contains("commands --all --json"))
+        .count();
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "find", "query": "frobnicate"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], false);
+    assert_eq!(
+        f.ran()
+            .iter()
+            .filter(|l| l.contains("commands --all --json"))
+            .count(),
+        before,
+        "unchanged Omarchy is not re-read"
+    );
+    std::fs::write(root.join("version"), "4.6.0\n").unwrap();
+    let with_new = format!(
+        "{},{}]}}",
+        OM.trim_end().trim_end_matches("]}").trim_end(),
+        r#"{"route":"omarchy frobnicate widget","binary":"omarchy-frobnicate-widget","group":"frobnicate","name":"widget","summary":"New in 4.6","requires_sudo":false,"hidden":false,"args":"","examples":[],"aliases":[]}"#
+    );
+    f.answer(
+        &list_key,
+        Out {
+            code: Some(0),
+            stdout: with_new,
+            ..Out::default()
+        },
+    );
+    let r = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "find", "query": "frobnicate"})),
+    )
+    .unwrap();
+    assert_eq!(r["found"], true, "{r}");
+    assert_eq!(r["commands"][0]["when_run"], "asks first");
+    let p = op(
+        &d,
+        &m(json!({"action": "omarchy", "do": "run", "command": "frobnicate widget"})),
+    )
+    .unwrap();
+    assert!(p.get("preview").is_some(), "{p}");
 }

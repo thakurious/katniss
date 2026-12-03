@@ -8,6 +8,7 @@ pub mod files;
 pub mod find;
 pub mod keys;
 pub mod log;
+pub mod omarchy;
 pub mod policy;
 pub mod sandbox;
 pub mod screen;

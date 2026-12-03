@@ -160,7 +160,7 @@ pub fn op(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 /// lifts a refusal).
 fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     match str_of(p, "action").ok_or_else(|| {
-        bad("\"action\" is log, windows, shell, run, claude, files, undo, keys, click, screen, root or sudo")
+        bad("\"action\" is log, windows, omarchy, shell, run, claude, files, undo, keys, click, screen, root or sudo")
     })? {
         "log" => action_log(d, p),
         "windows" => action_windows(d, p, confirmed),
@@ -174,6 +174,7 @@ fn act(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
         "screen" => action_screen(d, p, confirmed),
         "root" => action_root(d, p, confirmed),
         "sudo" => action_sudo(d, p, confirmed),
+        "omarchy" => action_omarchy(d, p, confirmed),
         other => Err(bad(format!("{other:?} isn't a hands action"))),
     }
 }
@@ -403,8 +404,16 @@ fn action_log(d: &Daemon, p: &Map<String, Value>) -> OpResult {
 
 fn action_windows(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
     let ex = machine();
-    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
     let what = str_of(p, "do").unwrap_or("list");
+    match what {
+        "workspaces" | "monitors" => return windows_overview(ex.as_ref()),
+        "launch" => return windows_launch(d, p, confirmed),
+        "move_all" => return windows_move_all(d, p, confirmed),
+        "tidy" => return windows_tidy(d, p, confirmed),
+        "restore" => return windows_restore(d, p, confirmed),
+        _ => {}
+    }
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
     if what == "list" {
         let shown: Vec<Value> = all.iter().map(windows::Window::public).collect();
         let apps: Vec<String> = all.iter().map(|w| w.class.clone()).collect();
@@ -413,27 +422,53 @@ fn action_windows(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResu
         );
     }
     let workspace = p.get("workspace").and_then(Value::as_i64);
+    let int = |k: &str| p.get(k).and_then(Value::as_i64);
+    let need = |v: Option<i64>, what: &str| {
+        v.ok_or_else(|| bad(format!("\"{what}\" (a number) is required")))
+    };
+    let onoff = |p: &Map<String, Value>| match str_of(p, "mode").unwrap_or("toggle") {
+        "on" | "enable" | "set" => "set",
+        "off" | "disable" | "unset" => "unset",
+        _ => "toggle",
+    };
     let act = match what {
-        "workspace" => windows::Act::Workspace(
-            workspace.ok_or_else(|| bad("\"workspace\" (a number) is required"))?,
-        ),
+        "workspace" => windows::Act::Workspace(need(workspace, "workspace")?),
         "focus" => windows::Act::Focus,
-        "move" => windows::Act::Move(
-            workspace.ok_or_else(|| bad("\"workspace\" (a number) is required"))?,
-        ),
+        "move" => windows::Act::Move(need(workspace, "workspace")?),
         "float" => windows::Act::Float(match str_of(p, "mode").unwrap_or("toggle") {
             "on" | "enable" => "enable",
             "off" | "disable" => "disable",
             _ => "toggle",
         }),
         "close" => windows::Act::Close,
+        "fullscreen" => windows::Act::Fullscreen(
+            match str_of(p, "kind").unwrap_or("fullscreen") {
+                "maximized" | "maximize" => "maximized",
+                _ => "fullscreen",
+            },
+            onoff(p),
+        ),
+        "pin" => windows::Act::Pin,
+        "center" => windows::Act::Center,
+        "resize" => windows::Act::Resize(need(int("width"), "width")?, need(int("height"), "height")?),
+        "place" => windows::Act::Place(need(int("x"), "x")?, need(int("y"), "y")?),
+        "monitor" => windows::Act::ToMonitor(
+            str_of(p, "monitor")
+                .ok_or_else(|| bad("\"monitor\" (its name, like eDP-1) is required"))?
+                .to_string(),
+        ),
+        "special" => windows::Act::Special(
+            str_of(p, "name")
+                .ok_or_else(|| bad("\"name\" (of the special workspace) is required"))?
+                .to_string(),
+        ),
         other => {
             return Err(bad(format!(
-                "{other:?} isn't a windows action: list, focus, move, workspace, float or close"
+                "{other:?} isn't a windows action: list, workspaces, monitors, focus, move, move_all, workspace, launch, tidy, restore, float, fullscreen, pin, center, resize, place, monitor, special or close"
             )))
         }
     };
-    let target = if matches!(act, windows::Act::Workspace(_)) {
+    let target = if matches!(act, windows::Act::Workspace(_) | windows::Act::Special(_)) {
         None
     } else {
         let said = str_of(p, "target").unwrap_or("active");
@@ -454,6 +489,7 @@ fn action_windows(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResu
     };
     let words = match (&act, &target) {
         (windows::Act::Workspace(n), _) => format!("switch to workspace {n}"),
+        (windows::Act::Special(n), _) => format!("show or hide the {n} scratch workspace"),
         (a, Some(w)) => format!(
             "{} the {} window on workspace {}",
             format!("{a:?}")
@@ -487,6 +523,13 @@ fn action_windows(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResu
         Go::Run(r) => r,
     };
     let began = Instant::now();
+    // A move can be put back: the layout before it is kept (windows restore).
+    if matches!(
+        act,
+        windows::Act::Move(_) | windows::Act::Float(_) | windows::Act::ToMonitor(_)
+    ) {
+        keep_layout(d, &all);
+    }
     windows::apply(ex.as_ref(), &act, target.as_ref(), &all)
         .map_err(|e| (Code::Io, e.to_string()))?;
     finish(
@@ -501,6 +544,664 @@ fn action_windows(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResu
         began,
         format!("Done: {words}."),
     )
+}
+
+/// Workspaces (how many windows each holds, its layout, its monitor) and monitors. No titles.
+fn windows_overview(ex: &dyn Exec) -> OpResult {
+    let ws = windows::workspaces(ex).map_err(|e| (Code::Io, e.to_string()))?;
+    let mons = windows::monitors(ex).map_err(|e| (Code::Io, e.to_string()))?;
+    let all = windows::list(ex).map_err(|e| (Code::Io, e.to_string()))?;
+    let per: Vec<Value> = ws
+        .iter()
+        .map(|w| {
+            let mut apps: Vec<String> = all
+                .iter()
+                .filter(|x| x.workspace == w.id)
+                .map(|x| x.class.clone())
+                .collect();
+            apps.sort();
+            let mut v = w.public();
+            v["apps"] = json!(apps);
+            v
+        })
+        .collect();
+    let said = ws
+        .iter()
+        .map(|w| {
+            let apps: Vec<&str> = all
+                .iter()
+                .filter(|x| x.workspace == w.id)
+                .map(|x| x.class.as_str())
+                .collect();
+            format!(
+                "workspace {} has {}",
+                w.id,
+                if apps.is_empty() {
+                    "nothing".into()
+                } else {
+                    apps.join(", ")
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(
+        json!({"workspaces": per, "monitors": mons.iter().map(|m| m.public()).collect::<Vec<_>>(),
+              "said": format!("{said}.")}),
+    )
+}
+
+fn layout_file(d: &Daemon) -> PathBuf {
+    d.paths.data_dir.join("hands-layout-undo.json")
+}
+
+/// The layout before a change, so `windows restore` can put the windows back (one level: the newest).
+fn keep_layout(d: &Daemon, all: &[windows::Window]) {
+    let l = windows::snapshot(all, now());
+    if let Ok(text) = serde_json::to_string(&l) {
+        let _ = std::fs::write(layout_file(d), text);
+    }
+}
+
+fn launch_wait() -> (Duration, Duration) {
+    if cfg!(test) {
+        (Duration::from_millis(60), Duration::from_millis(10))
+    } else {
+        (Duration::from_secs(8), Duration::from_millis(300))
+    }
+}
+
+fn spec_arranges<'a>(what: String) -> Spec<'a> {
+    let mut verdict = Verdict::default();
+    verdict.found.push((Reach::Read, "arranges windows".into()));
+    Spec {
+        action: "windows",
+        what,
+        verdict,
+        cwd: None,
+        always_ask: None,
+    }
+}
+
+fn ws_param(p: &Map<String, Value>, key: &str) -> Result<i64, (Code, String)> {
+    let n = p
+        .get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad(format!("\"{key}\" (a workspace number) is required")))?;
+    if (1..=99).contains(&n) {
+        Ok(n)
+    } else {
+        Err(bad(format!("workspace {n} isn't between 1 and 99")))
+    }
+}
+
+/// `windows {do: launch, app, workspace, follow?}`: starts an app and puts the window it opens on the workspace, then reads
+/// the windows back to check it landed. An app that was already open (one that raises its window instead of making
+/// another) is reported as such and left where it is.
+fn windows_launch(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let app = str_of(p, "app").ok_or_else(|| bad("\"app\" (the app's name) is required"))?;
+    let ws = ws_param(p, "workspace")?;
+    let follow = p.get("follow").and_then(Value::as_bool).unwrap_or(false);
+    let rows = panel("apps_query", json!({"text": app, "limit": 3, "gen": 1}))
+        .map_err(|e| (Code::Io, e))?;
+    let Some(first) = rows["rows"].as_array().and_then(|r| r.first().cloned()) else {
+        return Ok(json!({"launched": false, "found": false,
+            "said": format!("I don't have an app called \u{201c}{app}\u{201d}.")}));
+    };
+    let (id, name) = (
+        first["id"].as_str().unwrap_or("").to_string(),
+        first["name"].as_str().unwrap_or(app).to_string(),
+    );
+    let spec = spec_arranges(format!("open {name} on workspace {ws}"));
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    let ex = machine();
+    let before = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    keep_layout(d, &before);
+    let before_ids: Vec<String> = before.iter().map(|w| w.address.clone()).collect();
+    panel("app_launch", json!({"app_id": id, "query": app})).map_err(|e| (Code::Io, e))?;
+    let (timeout, poll) = launch_wait();
+    let fresh = windows::wait_new(ex.as_ref(), &before_ids, timeout, poll);
+    let want = app.to_lowercase().replace([' ', '-'], "");
+    let pick = fresh
+        .iter()
+        .find(|w| {
+            w.class
+                .to_lowercase()
+                .replace([' ', '-', '.'], "")
+                .contains(&want)
+        })
+        .or_else(|| fresh.first())
+        .cloned();
+    let (said, extra) = match pick {
+        None => {
+            let existing: Vec<Value> = before
+                .iter()
+                .filter(|w| {
+                    w.class
+                        .to_lowercase()
+                        .replace([' ', '-', '.'], "")
+                        .contains(&want)
+                })
+                .map(windows::Window::public)
+                .collect();
+            let said = if existing.is_empty() {
+                format!("I started {name}, but no window appeared yet. It may still be loading; I haven't moved anything.")
+            } else {
+                format!("{name} was already open, so it raised that window instead of making a new one. I left it where it is; say the word and I'll move it to workspace {ws}.")
+            };
+            (said, json!({"new_window": false, "existing": existing}))
+        }
+        Some(w) => {
+            windows::apply(ex.as_ref(), &windows::Act::Move(ws), Some(&w), &before)
+                .map_err(|e| (Code::Io, e.to_string()))?;
+            if follow {
+                windows::apply(ex.as_ref(), &windows::Act::Workspace(ws), None, &before)
+                    .map_err(|e| (Code::Io, e.to_string()))?;
+            }
+            let landed = windows::list(ex.as_ref())
+                .map(|l| {
+                    l.iter()
+                        .any(|x| x.address == w.address && x.workspace == ws)
+                })
+                .unwrap_or(false);
+            let said = if landed {
+                format!(
+                    "Opened {name} on workspace {ws}{}.",
+                    if follow { " and switched there" } else { "" }
+                )
+            } else {
+                format!("I opened {name} and asked for workspace {ws}, but I can't see it there: check it.")
+            };
+            (
+                said,
+                json!({"new_window": true, "window": w.public(), "verified": landed, "followed": follow}),
+            )
+        }
+    };
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        said,
+    )?;
+    r["launched"] = json!(true);
+    r["workspace"] = json!(ws);
+    if let Some(o) = extra.as_object() {
+        for (k, v) in o {
+            r[k] = v.clone();
+        }
+    }
+    Ok(r)
+}
+
+/// `windows {do: move_all, from_workspace, workspace, app?, except?}`: every window on one workspace to another, or only
+/// one app's, or all but one app's.
+fn windows_move_all(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let from = ws_param(p, "from_workspace")?;
+    let to = ws_param(p, "workspace")?;
+    let ex = machine();
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    let has = |w: &windows::Window, said: &str| {
+        let n: String = said
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        let c: String = w
+            .class
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        !n.is_empty() && c.contains(&n)
+    };
+    let only = str_of(p, "app");
+    let except = str_of(p, "except");
+    let moving: Vec<&windows::Window> = all
+        .iter()
+        .filter(|w| w.workspace == from)
+        .filter(|w| only.is_none_or(|a| has(w, a)))
+        .filter(|w| except.is_none_or(|a| !has(w, a)))
+        .collect();
+    if moving.is_empty() {
+        return Ok(
+            json!({"moved": 0, "said": format!("There is nothing to move from workspace {from}.")}),
+        );
+    }
+    let spec = spec_arranges(format!(
+        "move {} window{} from workspace {from} to {to}",
+        moving.len(),
+        if moving.len() == 1 { "" } else { "s" }
+    ));
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    keep_layout(d, &all);
+    for w in &moving {
+        windows::apply(ex.as_ref(), &windows::Act::Move(to), Some(w), &all)
+            .map_err(|e| (Code::Io, e.to_string()))?;
+    }
+    let apps: Vec<String> = moving.iter().map(|w| w.class.clone()).collect();
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!(
+            "Moved {} window{} from workspace {from} to {to}: {}. Say \"put them back\" to undo.",
+            moving.len(),
+            if moving.len() == 1 { "" } else { "s" },
+            apps.join(", ")
+        ),
+    )?;
+    r["moved"] = json!(moving.len());
+    Ok(r)
+}
+
+/// `windows {do: tidy, workspace, apply?}`: the plan of `windows::plan_tidy`: strays go to where their app lives, big
+/// floating windows are tiled; nothing is closed. `apply: false` only says what it would do.
+fn windows_tidy(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let ws = ws_param(p, "workspace")?;
+    let ex = machine();
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    let mons = windows::monitors(ex.as_ref()).unwrap_or_default();
+    let screen = mons
+        .iter()
+        .find(|m| m.workspace == ws)
+        .or_else(|| mons.first())
+        .map_or((1920, 1200), |m| {
+            (
+                (m.size.0 as f64 / m.scale.max(0.1)) as i64,
+                (m.size.1 as f64 / m.scale.max(0.1)) as i64,
+            )
+        });
+    let here: Vec<&windows::Window> = all.iter().filter(|w| w.workspace == ws).collect();
+    if here.is_empty() {
+        return Ok(json!({"changed": false, "said": format!("Workspace {ws} is empty.")}));
+    }
+    let plan = windows::plan_tidy(&all, ws, screen);
+    let describe = |plan: &windows::TidyPlan| {
+        let mut parts: Vec<String> = Vec::new();
+        if !plan.moves.is_empty() {
+            let m: Vec<String> = plan
+                .moves
+                .iter()
+                .map(|m| format!("{} to {}", m.app, m.to))
+                .collect();
+            parts.push(format!(
+                "move {} to where {} live ({})",
+                plan.moves.len(),
+                if plan.moves.len() == 1 {
+                    "its app lives"
+                } else {
+                    "their apps"
+                },
+                m.join(", ")
+            ));
+        }
+        if !plan.tile.is_empty() {
+            parts.push(format!(
+                "tile {} large floating window{}",
+                plan.tile.len(),
+                if plan.tile.len() == 1 { "" } else { "s" }
+            ));
+        }
+        parts.join(" and ")
+    };
+    let mut apps: Vec<String> = here.iter().map(|w| w.class.clone()).collect();
+    apps.sort();
+    if plan.is_empty() {
+        return Ok(json!({"changed": false, "apps": apps, "said": format!(
+            "Workspace {ws} already looks tidy: {}. Nothing is out of place that I can tell; if you want some of these elsewhere, tell me which.", apps.join(", "))}));
+    }
+    if p.get("apply").and_then(Value::as_bool) == Some(false) {
+        return Ok(
+            json!({"changed": false, "plan": describe(&plan), "apps": apps,
+            "said": format!("On workspace {ws} I would {}. I would close nothing.", describe(&plan))}),
+        );
+    }
+    let spec = spec_arranges(format!("tidy workspace {ws}: {}", describe(&plan)));
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    keep_layout(d, &all);
+    for m in &plan.moves {
+        if let Some(w) = all.iter().find(|w| w.address == m.address) {
+            windows::apply(ex.as_ref(), &windows::Act::Move(m.to), Some(w), &all)
+                .map_err(|e| (Code::Io, e.to_string()))?;
+        }
+    }
+    for (addr, _) in &plan.tile {
+        if let Some(w) = all.iter().find(|w| &w.address == addr) {
+            windows::apply(ex.as_ref(), &windows::Act::Float("disable"), Some(w), &all)
+                .map_err(|e| (Code::Io, e.to_string()))?;
+        }
+    }
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!(
+            "Tidied workspace {ws}: I {}. I closed nothing; say \"put them back\" to undo.",
+            describe(&plan)
+        ),
+    )?;
+    r["changed"] = json!(true);
+    r["moved"] = json!(plan.moves.len());
+    r["tiled"] = json!(plan.tile.len());
+    Ok(r)
+}
+
+/// `windows {do: restore}`: puts windows back where the last move, tidy or launch found them.
+fn windows_restore(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    let Ok(text) = std::fs::read_to_string(layout_file(d)) else {
+        return Ok(json!({"restored": 0, "said": "There is no earlier layout to go back to."}));
+    };
+    let Ok(saved) = serde_json::from_str::<windows::Layout>(&text) else {
+        return Ok(json!({"restored": 0, "said": "The earlier layout can't be read any more."}));
+    };
+    let ex = machine();
+    let all = windows::list(ex.as_ref()).map_err(|e| (Code::Io, e.to_string()))?;
+    let steps = windows::restore_plan(&all, &saved);
+    if steps.is_empty() {
+        let _ = std::fs::remove_file(layout_file(d));
+        return Ok(json!({"restored": 0, "said": "Everything is already where it was."}));
+    }
+    let spec = spec_arranges(format!(
+        "put {} window{} back where {} were",
+        steps.len(),
+        if steps.len() == 1 { "" } else { "s" },
+        if steps.len() == 1 { "it was" } else { "they" }
+    ));
+    let ran = match gate(d, p, &spec, confirmed)? {
+        Go::Reply(r) => return Ok(r),
+        Go::Run(r) => r,
+    };
+    let began = Instant::now();
+    for (w, ws, floating) in &steps {
+        if w.workspace != *ws {
+            windows::apply(ex.as_ref(), &windows::Act::Move(*ws), Some(w), &all)
+                .map_err(|e| (Code::Io, e.to_string()))?;
+        }
+        if w.floating != *floating {
+            windows::apply(
+                ex.as_ref(),
+                &windows::Act::Float(if *floating { "enable" } else { "disable" }),
+                Some(w),
+                &all,
+            )
+            .map_err(|e| (Code::Io, e.to_string()))?;
+        }
+    }
+    let _ = std::fs::remove_file(layout_file(d));
+    let mut r = finish(
+        d,
+        p,
+        &spec,
+        &ran,
+        &Out {
+            code: Some(0),
+            ..Out::default()
+        },
+        began,
+        format!(
+            "Put {} window{} back.",
+            steps.len(),
+            if steps.len() == 1 { "" } else { "s" }
+        ),
+    )?;
+    r["restored"] = json!(steps.len());
+    Ok(r)
+}
+
+// ---- Omarchy's commands, read from Omarchy itself (D83) --------------------------------------------------------------
+
+static OMARCHY: OnceLock<Mutex<HashMap<PathBuf, katniss_hands::omarchy::Catalog>>> =
+    OnceLock::new();
+
+fn omarchy_root(d: &Daemon) -> PathBuf {
+    if cfg!(test) {
+        d.paths.home.join("omarchy-root")
+    } else {
+        PathBuf::from("/usr/share/omarchy")
+    }
+}
+
+/// The catalog of Omarchy's commands: read from `omarchy commands --all --json` and read again only when the folder, the
+/// dispatcher or the version file changed (or `refresh`), so a command Omarchy adds is there on the next call.
+fn omarchy_catalog(
+    d: &Daemon,
+    refresh: bool,
+) -> Result<katniss_hands::omarchy::Catalog, (Code, String)> {
+    use katniss_hands::omarchy as om;
+    let root = omarchy_root(d);
+    let stamp = om::stamp_of(&root.join("bin"), &root.join("version"));
+    let cache = OMARCHY.get_or_init(|| Mutex::new(HashMap::new()));
+    if !refresh {
+        if let Some(c) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&root) {
+            if c.stamp == stamp {
+                return Ok(c.clone());
+            }
+        }
+    }
+    let out = machine()
+        .run(&Run {
+            argv: vec![
+                root.join("bin/omarchy").to_string_lossy().to_string(),
+                "commands".into(),
+                "--all".into(),
+                "--json".into(),
+            ],
+            timeout: Some(Duration::from_secs(20)),
+            ..Run::default()
+        })
+        .map_err(|e| (Code::Io, e.to_string()))?;
+    let cat = (out.ok())
+        .then(|| om::parse(&out.stdout, &stamp))
+        .flatten()
+        .ok_or_else(|| {
+            (
+                Code::NotReady,
+                "I can't read Omarchy's list of commands (is Omarchy installed?)".to_string(),
+            )
+        })?;
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root, cat.clone());
+    Ok(cat)
+}
+
+fn tier_word(r: Reach) -> &'static str {
+    match r {
+        Reach::Never => "refused",
+        Reach::Root => "needs root (the sudo action)",
+        Reach::Read | Reach::Write => "runs",
+        _ => "asks first",
+    }
+}
+
+fn omarchy_card(c: &katniss_hands::omarchy::Command, long: bool) -> Value {
+    let (reach, _) = katniss_hands::omarchy::classify(c);
+    let mut v = json!({"command": c.route, "summary": c.summary, "args": c.args, "when_run": tier_word(reach)});
+    if long {
+        v["examples"] = json!(c.examples);
+    } else {
+        v["examples"] = json!(c.examples.iter().take(2).collect::<Vec<_>>());
+    }
+    v
+}
+
+/// `omarchy {do: find|help|groups|run, query?, command?, args?, refresh?}`: Omarchy's own commands, as Omarchy lists them.
+fn action_omarchy(d: &Daemon, p: &Map<String, Value>, confirmed: bool) -> OpResult {
+    use katniss_hands::omarchy as om;
+    let what = str_of(p, "do").unwrap_or(
+        if str_of(p, "command").is_some() && p.get("args").is_some() {
+            "run"
+        } else {
+            "find"
+        },
+    );
+    let refresh = p.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+    let cat = omarchy_catalog(d, refresh)?;
+    match what {
+        "groups" => {
+            let g = cat.groups();
+            Ok(json!({"total": cat.commands.len(),
+                "groups": g.iter().map(|(n, c)| json!({"group": n, "commands": c})).collect::<Vec<_>>(),
+                "said": format!("Omarchy has {} commands in {} groups; ask me to find one by what it does.", cat.commands.len(), g.len())}))
+        }
+        "find" => {
+            let q = str_of(p, "query")
+                .or_else(|| str_of(p, "command"))
+                .unwrap_or("");
+            let hits = cat.search(q, 8);
+            if hits.is_empty() {
+                return Ok(json!({"found": false, "total": cat.commands.len(),
+                    "said": format!("I don't see an Omarchy command for \u{201c}{q}\u{201d}. I can list its groups if that helps.")}));
+            }
+            Ok(json!({"found": true, "total": cat.commands.len(),
+                "commands": hits.iter().map(|c| omarchy_card(c, false)).collect::<Vec<_>>(),
+                "said": format!("{} match{}: {}.", hits.len(), if hits.len() == 1 { "" } else { "es" },
+                    hits.iter().map(|c| c.route.as_str()).collect::<Vec<_>>().join(", "))}))
+        }
+        "help" => {
+            let said = str_of(p, "command")
+                .ok_or_else(|| bad("\"command\" (like \"theme set\") is required"))?;
+            match cat.get(said) {
+                Some(c) => Ok(json!({"found": true, "command": omarchy_card(c, true),
+                    "said": format!("{}: {}.", c.route, c.summary.trim_end_matches('.'))})),
+                None => Ok(
+                    json!({"found": false, "said": format!("I don't know an Omarchy command called \u{201c}{said}\u{201d}.")}),
+                ),
+            }
+        }
+        "run" => {
+            let said = str_of(p, "command")
+                .ok_or_else(|| bad("\"command\" (like \"theme set\") is required"))?;
+            let Some(c) = cat.get(said) else {
+                let near: Vec<String> = cat
+                    .search(said, 5)
+                    .iter()
+                    .map(|c| c.route.clone())
+                    .collect();
+                return Ok(json!({"found": false, "ran": false, "closest": near,
+                    "said": format!("I don't know an Omarchy command called \u{201c}{said}\u{201d}.{}", if near.is_empty() { String::new() } else { format!(" The closest are {}.", near.join(", ")) })}));
+            };
+            let args: Vec<String> = p
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if args.iter().any(|a| a.contains('\0')) {
+                return Err(bad("an argument has a NUL byte"));
+            }
+            let (reach, why) = om::classify(c);
+            let mut verdict = Verdict::default();
+            verdict.found.push((reach, why));
+            let line = std::iter::once(format!("omarchy {}", c.route))
+                .chain(args.iter().map(|a| quote(a)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let spec = Spec {
+                action: "omarchy",
+                what: line.clone(),
+                verdict,
+                cwd: None,
+                always_ask: None,
+            };
+            let ran = match gate(d, p, &spec, confirmed)? {
+                Go::Reply(r) => return Ok(r),
+                Go::Run(r) => r,
+            };
+            let began = Instant::now();
+            let b = c.binary.trim_start_matches("omarchy-");
+            let detach = b.starts_with("launch-")
+                || b.starts_with("menu")
+                || b.starts_with("capture-screenrecording")
+                || b == "hyprland-monitor-watch";
+            let mut argv = vec![omarchy_root(d)
+                .join("bin/omarchy")
+                .to_string_lossy()
+                .to_string()];
+            argv.extend(c.route.split(' ').map(String::from));
+            argv.extend(args);
+            let out = machine()
+                .run(&Run {
+                    argv,
+                    timeout: Some(Duration::from_secs(60)),
+                    detach,
+                    ..Run::default()
+                })
+                .map_err(|e| (Code::Io, e.to_string()))?;
+            let first = |t: &str| {
+                t.lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let clean = Out {
+                stdout: redact(&out.stdout).text,
+                stderr: redact(&out.stderr).text,
+                ..out.clone()
+            };
+            let said = if out.timed_out {
+                format!("{line} didn't finish in a minute, so I stopped waiting.")
+            } else if out.ok() {
+                let o = first(&clean.stdout);
+                if o.is_empty() || o.len() > 160 {
+                    format!("Ran {line}.")
+                } else {
+                    format!("Ran {line}: {o}")
+                }
+            } else {
+                let e = first(&clean.stderr);
+                format!(
+                    "{line} failed{}.",
+                    if e.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", e.chars().take(160).collect::<String>())
+                    }
+                )
+            };
+            finish(d, p, &spec, &ran, &clean, began, said)
+        }
+        other => Err(bad(format!(
+            "{other:?} isn't an omarchy action: find, help, groups or run"
+        ))),
+    }
 }
 
 // ---- shell ---------------------------------------------------------------------------------------------------------
