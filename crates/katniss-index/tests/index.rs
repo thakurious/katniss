@@ -72,7 +72,7 @@ fn f() -> Filters {
 }
 
 #[test]
-fn searching_mandate_finds_the_ad_1483_work_across_kinds() {
+fn searching_mandate_finds_the_ticket_work_across_kinds() {
     let conn = db();
     let st = sync(&conn).unwrap();
     assert_eq!(

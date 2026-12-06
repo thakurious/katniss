@@ -254,12 +254,7 @@ fn m(v: Value) -> Map<String, Value> {
 fn several_matches_are_a_question_and_nothing_is_done() {
     let d = daemon("ambiguous");
     let f = Fake::new(t3);
-    let r = thread_with(
-        &d,
-        &f,
-        &m(json!({"thread": "keycloak", "project": "acme"})),
-    )
-    .unwrap();
+    let r = thread_with(&d, &f, &m(json!({"thread": "keycloak", "project": "acme"}))).unwrap();
     assert_eq!(r["ambiguous"], true, "{r}");
     let choices: Vec<&str> = r["choices"]
         .as_array()

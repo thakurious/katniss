@@ -1092,7 +1092,7 @@ const STREAMS_SEED: &str = r#"
     INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07JAZER', 'Jazer Ross', 0);
     INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07ROBIN', 'Robin Meyer', 0);
     INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07SASHA', 'Sasha Kemp', 0);
-    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07MIKRANK', 'Mitchell Shaw', 0);
+    INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07MITCHELL', 'Mitchell Shaw', 0);
     INSERT INTO selections(integration, kind, ref, label, created_at) VALUES('slack', 'person', 'U07PIA', 'Pia Nair', 0);
     INSERT INTO sessions(id, tool, title, started_at, last_at, meta) VALUES('t3:thr-auth', 't3', 'Auth: add MFA', 0, 100,
       '{"t3": {"thread_id": "thr-auth", "title": "Auth: add MFA", "project": "acme-platform", "deleted": false}}');"#;

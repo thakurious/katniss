@@ -904,14 +904,14 @@ mod tests {
             )
         );
         // A start of a name that is unique names the project; an ambiguous one stays text.
-        assert_eq!(parse_quick("x #key", &projects, today).project_id, Some(1));
-        let amb = parse_quick("fix #mad now", &projects, today);
-        assert_eq!((amb.project_id, amb.text.as_str()), (None, "fix now #mad"));
+        assert_eq!(parse_quick("x #led", &projects, today).project_id, Some(1));
+        let amb = parse_quick("fix #acm now", &projects, today);
+        assert_eq!((amb.project_id, amb.text.as_str()), (None, "fix now #acm"));
         // An unclear #word does not hide the date before it.
-        let hidden = parse_quick("call tax fri #mad AD-77", &projects, today);
+        let hidden = parse_quick("call tax fri #acm AD-77", &projects, today);
         assert_eq!(
             (hidden.due, hidden.text.as_str()),
-            (NaiveDate::from_ymd_opt(2026, 11, 27), "call tax #mad AD-77")
+            (NaiveDate::from_ymd_opt(2026, 11, 27), "call tax #acm AD-77")
         );
         assert_eq!(
             parse_quick("fix #acme-d", &projects, today).project_id,

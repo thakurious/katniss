@@ -1,6 +1,6 @@
 # Katniss: rules for implementing agents
 
-Katniss is the agent layer of this Omarchy laptop and its voice assistant, one project (D47). It logs all technical work
+Katniss is the agent layer of an Omarchy desktop and its voice assistant, one project (D47). It logs all technical work
 and meetings and understands them with Claude (the memory, `katnissd`), it is the launcher, search, clipboard, timers and
 Island of the desktop (the panel, `katniss-paneld` + QML), and Katniss is the name of the assistant who speaks for both.
 Read this file at the start of **every** session.
@@ -19,8 +19,9 @@ Read this file at the start of **every** session.
 
 ## Start of every session
 
-1. Read `PROGRESS.md`: current phase, last handoff, open questions. (`docs/panel/PROGRESS.md` is the panel's history
-   before D47; read it when working on the panel's internals.)
+1. If a local `PROGRESS.md` exists, read it: current phase, last handoff, open questions. It is a development log kept on
+   the maintainer's machine and git-ignored (it is not in the public repository), as is `docs/panel/PROGRESS.md`; docs
+   that point at them mean those local files.
 2. Read the section of `docs/PLAN.md` for the current phase, plus §0 and §1 (cross-cutting rules) if you haven't read
    them in this session. Never work from memory of a doc you haven't opened in this session.
 3. Panel internals (search, index, protocol, QML): also the docs it names in `docs/panel/README.md` (reading order),
@@ -142,16 +143,17 @@ Slow and flaky checks cost more than the bugs they catch. The rules for how much
   invariants, `reference/`, `evals/` and the performance budgets (Non-negotiables) run when the diff touches the code they
   guard (search math, embedding runtime, chunking, tokenizer, prompts, fingerprints); they are not rerun for unrelated
   changes. Never weaken one to get green.
-- **Machine:** run cargo tests with `TMPDIR=~/.cache/katniss-build/test-tmp` (`/tmp` fills up), and build into a shared
-  target directory rather than a fresh one per worktree. No live model calls, as above.
+- **Build output:** build into a shared target directory rather than a fresh one per worktree. No live model calls, as
+  above. Machine-specific habits (temp directories, disk limits) belong in a git-ignored `CLAUDE.local.md`.
 
 ## End of every session
 
 Update `PROGRESS.md`: what changed, gate status with evidence, verified facts, open questions for the human, and the
 exact next step.
 
-## Machine
+## Reference machine
 
-Intel Core Ultra 7 258V, Arc 140V (Vulkan via Mesa ANV), NPU, 32 GB RAM, Omarchy (Arch, Hyprland 0.56 with a Lua config,
-omarchy-shell = Quickshell 0.3.x, Qt 6.11), eDP-1 1920×1200@60 at scale 1.25, fcitx5, almost always a headphone mic.
+Developed and measured on: Intel Core Ultra 7 258V, Arc 140V (Vulkan via Mesa ANV), NPU, 32 GB RAM, Omarchy (Arch,
+Hyprland 0.56 with a Lua config, omarchy-shell = Quickshell 0.3.x, Qt 6.11), a 1920×1200 panel at scale 1.25. Other
+hardware is untested; performance budgets in the docs were measured on this one.
 Data: `~/.local/share/katniss` (memory, voices, models) and `~/.local/share/katniss-panel` (index, clipboard, search model).

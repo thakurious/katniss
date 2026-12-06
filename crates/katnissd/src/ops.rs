@@ -1949,9 +1949,7 @@ mod tests {
         let d = daemon("quick");
         let r = todo_add(
             &d,
-            &params_of(
-                json!({"text": "call accountant fri #ledger @ronan AD-77", "quick": true}),
-            ),
+            &params_of(json!({"text": "call accountant fri #ledger @ronan AD-77", "quick": true})),
         )
         .unwrap();
         let t = &r["todo"];
@@ -1971,7 +1969,7 @@ mod tests {
             )
         );
         assert!(t["due"].as_str().is_some());
-        let seen = todo_parse(&d, &params_of(json!({"text": "x #key tomorrow"}))).unwrap();
+        let seen = todo_parse(&d, &params_of(json!({"text": "x #led tomorrow"}))).unwrap();
         assert_eq!(seen["project"], "ledger");
         assert!(seen["due"].as_str().is_some());
         let listed = todo_list(&d, &params_of(json!({"status": "waiting"}))).unwrap();

@@ -388,14 +388,7 @@ mod tests {
         assert_eq!(hits[0].id, "b");
         // Both lists agree on "payco mandate" so it leads, and nothing is listed twice.
         let q = fake_vector("payco mandate");
-        let hits = hybrid(
-            &conn,
-            "payco mandate",
-            &f(),
-            Some((MOCK_MODEL, &q)),
-            1_000,
-        )
-        .unwrap();
+        let hits = hybrid(&conn, "payco mandate", &f(), Some((MOCK_MODEL, &q)), 1_000).unwrap();
         assert_eq!(hits[0].id, "a");
         let mut ids: Vec<_> = hits.iter().map(|h| h.id.clone()).collect();
         ids.sort();

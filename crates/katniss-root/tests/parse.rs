@@ -158,8 +158,7 @@ fn the_sudoers_line_names_one_user_and_one_program() {
 
 #[test]
 fn the_install_script_checks_sudoers_before_it_moves_it_in_and_remove_takes_both_away() {
-    let s =
-        katniss_root::install_script("alex", "/home/alex/.local/bin/katniss-root").unwrap();
+    let s = katniss_root::install_script("alex", "/home/alex/.local/bin/katniss-root").unwrap();
     let visudo = s.find("visudo -cf").unwrap();
     let moved = s.find("install -m 0440").unwrap();
     assert!(visudo < moved, "checked first");

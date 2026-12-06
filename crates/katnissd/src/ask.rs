@@ -494,12 +494,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"duration_ms":10,"re
             "Mandate retry flow",
             "Built the payco mandate retry flow",
         );
-        let ev = collect(
-            &f,
-            "payco mandate",
-            false,
-            at(&f.clock, 2026, 11, 23, 15),
-        );
+        let ev = collect(&f, "payco mandate", false, at(&f.clock, 2026, 11, 23, 15));
         assert!(matches!(
             ev[0],
             Event::Reading {

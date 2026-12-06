@@ -30,7 +30,7 @@ def send(obj):
         s.sendall((json.dumps(obj) + "\n").encode())
 
 
-PROJECTS = ["katniss", "analytics-platform", "aurora-gateway", "tempo", "exec-brain", "ledger", "acme-desk", "acme-platform", "maestro", "katniss-panel"]
+PROJECTS = ["katniss", "analytics-platform", "aux-gateway", "tempo", "exec-brain", "ledger", "acme-desk", "acme-platform", "maestro", "katniss-panel"]
 TODOS = [
     ("1", "Send revised mapping to Ronan", "acme-platform", "from Weekly sync", "Fri 20 Nov", "warn", None, "Overdue"),
     ("2", "Confirm the midnight schedule is on", "analytics-platform", "from a session", "Sat 21 Nov", "warn", None, "Overdue"),

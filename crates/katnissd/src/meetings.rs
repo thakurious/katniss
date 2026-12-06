@@ -1550,9 +1550,7 @@ esac
             .collect();
         assert_eq!(dropped, 3, "{texts:?}");
         assert!(
-            !texts
-                .iter()
-                .any(|t| t.starts_with("Send mapping to Ronan")),
+            !texts.iter().any(|t| t.starts_with("Send mapping to Ronan")),
             "an echo of what Them said at the same time"
         );
         assert_eq!(
@@ -1624,10 +1622,7 @@ esac
         .unwrap();
         let g = glossary(&conn, &["ronan".into(), "Mara".into()]);
         assert_eq!(g, ["ronan", "Mara", "Ledger"]);
-        assert_eq!(
-            whisper_prompt(&g),
-            "Names and terms: ronan, Mara, Ledger."
-        );
+        assert_eq!(whisper_prompt(&g), "Names and terms: ronan, Mara, Ledger.");
         assert_eq!(whisper_prompt(&[]), "");
         let many: Vec<String> = (0..300).map(|i| format!("Name{i}")).collect();
         assert!(whisper_prompt(&many).len() < 720);

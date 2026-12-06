@@ -995,11 +995,7 @@ mod tests {
         let f = details_form(
             &m(json!({"attendees": ["Sasha", "Mara"], "description": "Plan"})),
             "We agreed to ship Friday.",
-            &[
-                "Mara".to_string(),
-                "Sasha".to_string(),
-                "Ronan".to_string(),
-            ],
+            &["Mara".to_string(), "Sasha".to_string(), "Ronan".to_string()],
         );
         let fields: Vec<(&str, &str)> = f["fields"]
             .as_array()
@@ -1016,10 +1012,7 @@ mod tests {
             ]
         );
         assert_eq!(f["fields"][0]["value"], json!(["Sasha", "Mara"]));
-        assert_eq!(
-            f["fields"][0]["options"],
-            json!(["Mara", "Sasha", "Ronan"])
-        );
+        assert_eq!(f["fields"][0]["options"], json!(["Mara", "Sasha", "Ronan"]));
         assert_eq!(
             (f["submit"]["id"].clone(), f["submit"]["keys"].clone()),
             (json!("save-details"), json!("enter"))

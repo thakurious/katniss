@@ -178,7 +178,7 @@ test("the picker moves by days and months without leaving the calendar", () => {
 
 test("a searchable choice filters by label or id, shows the current first, and names its value", () => {
   const opts = [{ id: "", label: "No project" }, { id: "1", label: "ledger" }, { id: "2", label: "acme-platform" }, { id: "3", label: "acme-desk" }];
-  assert.deepEqual(plain(X.filterOptions(opts, "mad")).map((o) => o.id), ["2", "3"]);
+  assert.deepEqual(plain(X.filterOptions(opts, "acme")).map((o) => o.id), ["2", "3"]);
   assert.deepEqual(plain(X.filterOptions(opts, "", "3")).map((o) => o.id)[0], "3");
   assert.equal(X.filterOptions(opts, "zzz").length, 0);
   assert.equal(X.filterOptions(opts, "", undefined, 2).length, 2);
@@ -206,8 +206,8 @@ test("tags: suggestions rank prefix, word start, inside; offer Add for a new nam
   const names = (typed, sel = []) => plain(X.tagSuggestions(saved, typed, sel, 6)).map((s) => s.name);
   assert.deepEqual(names(""), saved, "an empty box lists the saved names in the extension's order");
   assert.deepEqual(names("sasha"), ["Sasha Kane", "Rosasha", "sasha"], "prefix, then inside, then Add");
-  assert.deepEqual(names("khan"), ["Sasha Kane", "khan"]);
-  assert.deepEqual(names("me"), ["Mara", "me"]);
+  assert.deepEqual(names("kane"), ["Sasha Kane", "kane"]);
+  assert.deepEqual(names("ma"), ["Mara", "ma"]);
   assert.deepEqual(names("Mara"), ["Mara"], "an exact saved name offers no Add");
   assert.deepEqual(names("", ["mara", "Ronan"]), ["Sasha Kane", "Owen Sanders", "Rosasha"]);
   assert.deepEqual(names("Mara", ["Mara"]), [], "already chosen: nothing to add twice");

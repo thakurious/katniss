@@ -867,10 +867,7 @@ fn katniss_in_panel_registers_answers_asks_and_leaves_with_panel() {
     let names: String = c
         .query_row("SELECT group_concat(name) FROM people", [], |r| r.get(0))
         .unwrap();
-    assert!(
-        names.contains("Sasha") && names.contains("Mara"),
-        "{names}"
-    );
+    assert!(names.contains("Sasha") && names.contains("Mara"), "{names}");
     // The names and the note are searchable: the index has them within a moment.
     wait_for("the meeting's chunks to carry the names", 40, || {
         c.query_row(

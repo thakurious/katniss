@@ -3,7 +3,6 @@
 # ~/.config/systemd/user/ and enables it themselves, as docs/PHONE.md says.
 [Unit]
 Description=Katniss phone gateway (tailscale serve proxies to its unix socket)
-Documentation=file://%h/Projects/katniss/docs/PHONE.md
 # It judges nothing: without the daemon every call answers "your laptop is asleep".
 After=katnissd.service
 Wants=katnissd.service
